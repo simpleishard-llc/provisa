@@ -1129,6 +1129,45 @@ async def _run_scheduled(trigger: dict, org_id: str) -> None:  # REQ-1003, REQ-2
     await run_trigger(trigger, org_id, given=dict(trigger["args"]), fired_by=None)
 
 
+#: REQ-2282 states no cycle cadence and the org's text scan settings hold none (only placement and
+#: the per-cycle budget), so a cycle starts this often; the budget bounds what each one reads.
+TEXT_SCAN_CYCLE_MINUTES = 5
+TEXT_SCAN_JOB = "entities:text_scan"
+
+
+def text_scan_job_id(org_id: str) -> str:
+    return f"{TEXT_SCAN_JOB}:org_{org_id}"
+
+
+async def _text_scan_cycle(org_id: str) -> None:  # REQ-2282
+    """One cycle of ``org_id``'s rotating text scanner, bound to its org."""
+    from provisa.api._entity_text import scan_cycle
+    from provisa.core.request_context import reset_current_org, set_current_org
+
+    token = set_current_org(org_id)
+    try:
+        await scan_cycle()
+    finally:
+        reset_current_org(token)
+
+
+def register_org_text_scan(scheduler: Any, org_id: str) -> None:  # REQ-2282
+    """Run ``org_id``'s text scan cycle every TEXT_SCAN_CYCLE_MINUTES. One instance at a time: a
+    cycle still running when the next is due makes it skip, never overlap."""
+    from apscheduler.triggers.interval import IntervalTrigger
+
+    scheduler.add_job(
+        _text_scan_cycle,
+        trigger=IntervalTrigger(minutes=TEXT_SCAN_CYCLE_MINUTES),
+        args=[org_id],
+        id=text_scan_job_id(org_id),
+        name=TEXT_SCAN_JOB,
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
+
+
 async def register_org_triggers(  # REQ-1003, REQ-1266
     scheduler: Any, org_id: str, env: str | None
 ) -> int:
@@ -1194,6 +1233,12 @@ async def register_org_triggers(  # REQ-1003, REQ-1266
         from provisa.judgments.review import register_org as register_org_review
 
         register_org_review(scheduler, org_id)
+        # REQ-2282: and its rotating text scanner, one cycle per TEXT_SCAN_CYCLE_MINUTES.
+        register_org_text_scan(scheduler, org_id)
+        # REQ-2282, REQ-427: and its natural_language columns' embeddings, refreshed by text hash.
+        from provisa.vector.text_runtime import register_org as register_org_text_embeddings
+
+        register_org_text_embeddings(scheduler, org_id)
     finally:
         reset_current_env(env_token)
         reset_current_org(org_token)

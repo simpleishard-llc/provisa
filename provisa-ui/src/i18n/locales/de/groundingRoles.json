@@ -3,23 +3,23 @@
     "role": {
       "name": "Name",
       "identifier": "Kennung",
-      "surrogate": "Surrogat",
       "attribute": "Attribut"
     },
     "none": "Keine Quelle",
+    "noSuggestion": "keine Rolle",
+    "keyLocates": "Ein ganzzahliger Schlüssel seiner Tabelle: Er lokalisiert die Zeilen der Tabelle und ist nie eine Verankerung.",
     "columnOf": "Verankert {{term}} · {{type}} · vorgeschlagen: {{suggested}}",
     "typeUnknown": "Typ unbekannt",
-    "keySpace": {
-      "identifier": "Kennungsart",
-      "surrogate": "Schlüsselraum",
-      "attribute": "Attributname"
-    },
-    "keySpaceHelp": {
-      "identifier": "Werte einer Art, etwa lei oder email_address, stimmen quellenübergreifend exakt überein.",
-      "surrogate": "Der Schlüsselraum, in dem dieser Schlüssel Zeilen findet; leer: der seiner eigenen Spalte.",
-      "attribute": "Der Name, unter dem die Hub-Zeile diesen Wert führt."
-    },
+    "kindLabel": "Kennungsart",
+    "kindPlaceholder": "Art wählen oder eingeben",
+    "kindHelp": "Werte einer Art, etwa lei oder email_address, stimmen quellenübergreifend exakt überein. Eine Ganzzahlspalte nimmt nur eine numerische Codeart an.",
+    "kindNone": "Keine bekannte Art passt",
+    "createKind": "Art {{kind}} anlegen",
+    "attributeLabel": "Attributname",
+    "attributeHelp": "Der Name, unter dem die Hub-Zeile diesen Wert führt.",
     "survivorshipLabel": "Gewählt nach",
+    "references": "Verweist über {{relationship}} auf {{entity}} ({{table_name}}.{{column_name}})",
+    "referencesHelp": "Ein Fremdschlüssel: Er verweist über seine Beziehung auf die Hub-Zeile der Entität und erhält keine Rolle.",
     "noGroundings": "Der Begriff ist in keiner Spalte verankert, die Sie lesen können."
   }
 }

@@ -56,8 +56,6 @@ const DOC: LibraryDocument = {
   index_total: null,
   terms_note: null,
   domains: ["sales"],
-  embedding_model: "m",
-  needs_reembedding: false,
   passages: 4,
   added_by: "org_admin",
   added_at: "2026-11-01T09:00:00+00:00",

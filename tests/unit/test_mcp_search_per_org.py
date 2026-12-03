@@ -20,6 +20,8 @@ catalog read per bound org (``_catalog`` needs a control plane; the routing is w
 
 from __future__ import annotations
 
+from provisa.api import search_commands
+
 from types import SimpleNamespace
 
 import pytest
@@ -114,7 +116,7 @@ def _publish(world, org: str, catalog: list[CatalogTable]) -> None:
 async def _search(world, org: str, role: str, text: str) -> list[dict]:
     token = set_current_org(org)
     try:
-        return await tools.search_catalog(world.state, role, text, k=5)
+        return await search_commands.search_catalog(world.state, role, text, k=5)
     finally:
         reset_current_org(token)
 

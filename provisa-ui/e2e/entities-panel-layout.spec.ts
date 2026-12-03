@@ -9,10 +9,12 @@
 // permission from the copyright holder.
 
 // REQ-2281 (amended 2026-12-01), REQ-2277 rule 7: the Entities page's detail panel lays its body
-// out with the standard rhythm (PanelBody and its sections: groundings and roles, canonical
-// sources, normalization, scan, references, aliases, exclusions, edges) at 1280 and 1900 wide, with
+// out with the standard rhythm (PanelBody and its sections, in its Overview, Sources, Matching and
+// References tabs: scan; groundings and roles, canonical sources; normalization, aliases,
+// exclusions; references, edges) at 1280 and 1900 wide, with
 // nothing pushing the page wider than the window. The entity, its references and the entity graph
-// are the routes' answers, so the panel shows every section whatever the backend holds.
+// are the routes' answers, so the panel shows every section whatever the backend holds. REQ-2372: the
+// edit form's common-name threshold sits beside the fuzzy-match threshold at both widths.
 
 import { test, expect } from "./coverage";
 
@@ -41,6 +43,10 @@ const PARTY = {
   disclosure: "count",
   survivorship: "most_complete",
   fuzzy_threshold: 0.85,
+  name_frequency_threshold: 0.02,
+  // REQ-2374: the route always sends both; null blocks by the roles' defaults.
+  blocking_keys: null,
+  block_size_limit: 1000,
   owner: "steward@acme",
   created_at: "2026-11-30T10:00:00Z",
   sources: [
@@ -95,10 +101,10 @@ const TYPES = {
   scan: SCAN,
   types: [
     {
-      name: "employs",
+      name: "EMPLOYS",
       from_entity: "company",
       to_entity: "party",
-      inverse_name: "employed_by",
+      inverse_name: "EMPLOYED_BY",
       hierarchical: false,
       transitive: false,
       description: null,
@@ -107,12 +113,11 @@ const TYPES = {
   ],
 };
 
-const DECLARATIONS = {
+const STATING = {
   hidden_count: 0,
-  relationships: [],
-  declarations: [
+  relationships: [
     {
-      id: 4,
+      id: "rel-9",
       relationship_id: "rel-9",
       table_id: 21,
       table_name: "staff",
@@ -121,13 +126,10 @@ const DECLARATIONS = {
       target_table_id: 20,
       target_table_name: "companies",
       target_column: "id",
-      edge_type: "employs",
-      kind_column: null,
-      kind_map: null,
-      valid_from_column: null,
-      valid_to_column: null,
-      declared_by: "steward",
-      can_withdraw: false,
+      edge_type: "EMPLOYS",
+      origin: "accepted",
+      row_entity: "party",
+      end_entity: "company",
     },
   ],
 };
@@ -153,29 +155,55 @@ for (const width of [1280, 1900]) {
       (route) => route.fulfill({ json: TYPES }),
     );
     await page.route(
-      (url) => url.pathname === "/admin/entity-graph/declarations",
-      (route) => route.fulfill({ json: DECLARATIONS }),
+      (url) => url.pathname === "/admin/entity-graph/stating",
+      (route) => route.fulfill({ json: STATING }),
     );
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/context/entities?entity=party");
     const panel = page.getByTestId("entity-detail-party");
     await expect(panel).toBeVisible({ timeout: 90_000 });
     await expect(panel).toHaveClass(/panel-body/);
-    await expect(panel.locator(".panel-section")).toHaveCount(8);
-    await expect(page.getByTestId("entity-grounding-1.email")).toBeVisible();
+    // Each tab holds its own sections; each is laid out at this width.
+    const TABS: [string, number, string][] = [
+      ["overview", 1, "entity-read-party"],
+      ["sources", 2, "entity-grounding-1.email"],
+      ["matching", 3, "entity-alias-form"],
+      ["references", 2, "entity-edge-rel-9"],
+    ];
+    for (const [tab, sections, shown] of TABS) {
+      await panel.getByTestId(`entity-tab-${tab}`).click();
+      await expect(page.getByTestId(shown)).toBeVisible();
+      await expect(panel.locator(".panel-section")).toHaveCount(sections);
+      await testInfo.attach(`entities-panel-${tab}-${width}.png`, {
+        body: await page.screenshot({ fullPage: false }),
+        contentType: "image/png",
+      });
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      );
+      expect(overflow, `${tab} tab wider than the window`).toBeLessThanOrEqual(0);
+    }
+    await panel.getByTestId("entity-tab-sources").click();
     await expect(page.getByTestId("entity-canonical-list")).toContainText(
       "crm.customers.full_name",
     );
+    await panel.getByTestId("entity-tab-references").click();
     await expect(page.getByTestId("entity-references-crm")).toBeVisible();
-    await expect(page.getByTestId("entity-edge-4")).toContainText("employs");
-    await expect(page.getByTestId("entity-alias-form")).toBeVisible();
-    await testInfo.attach(`entities-panel-${width}.png`, {
+    await expect(page.getByTestId("entity-edge-rel-9")).toContainText("EMPLOYS");
+    await panel.getByTestId("entity-tab-matching").click();
+    await expect(page.getByTestId("entity-matching-party")).toContainText("Common-name threshold");
+    await page.getByTestId("entity-edit-party").click();
+    const threshold = page.getByTestId("entity-name-frequency-threshold");
+    await expect(threshold).toBeVisible();
+    await expect(threshold).toHaveValue("0.02");
+    await expect(page.getByTestId("entity-fuzzy-threshold")).toBeVisible();
+    await testInfo.attach(`entities-edit-form-${width}.png`, {
       body: await page.screenshot({ fullPage: false }),
       contentType: "image/png",
     });
-    const overflow = await page.evaluate(
+    const editOverflow = await page.evaluate(
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
     );
-    expect(overflow, "page wider than the window").toBeLessThanOrEqual(0);
+    expect(editOverflow, "edit form wider than the window").toBeLessThanOrEqual(0);
   });
 }

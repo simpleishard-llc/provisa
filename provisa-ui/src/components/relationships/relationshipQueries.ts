@@ -93,8 +93,8 @@ export interface GraphSchemaDoc {
      * columns], then the junction table and its type. */
     join: string;
   }[];
-  /** REQ-1159 (amended 2026-11-27): every command the role's GraphQL schema offers, by the names
-   * its call is written with on each surface. */
+  /** REQ-1159 (amended 2026-11-27): every command the role may use, by the names its call is
+   * written with on each surface. */
   commands: ServedCommand[];
 }
 
@@ -118,6 +118,9 @@ export const RELATIONSHIP_SURFACES = [
   "odata",
 ] as const;
 export type RelationshipSurface = (typeof RELATIONSHIP_SURFACES)[number];
+/** Every surface a Query it link opens: a relationship's and a table's, and MCP, where a command
+ *  is called as its tool. */
+export type QuerySurface = RelationshipSurface | "mcp";
 
 const keys = (stored: string): string[] =>
   stored

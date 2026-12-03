@@ -2,8 +2,10 @@
   "neo4jExportModal": {
     "title": "ייצוא ל-Neo4j",
     "nodeCount_one": "צומת {{count}}",
+    "nodeCount_two": "{{count}} צמתים",
     "nodeCount_other": "{{count}} צמתים",
     "edgeCount_one": "קשר {{count}}",
+    "edgeCount_two": "{{count}} קשרים",
     "edgeCount_other": "{{count}} קשרים",
     "downloadScript": "הורדת סקריפט Cypher (.cypher)",
     "divider": "— או ייצוא ישירות לשרת —",
@@ -15,8 +17,10 @@
     "exportToServer": "ייצוא לשרת",
     "exporting": "מייצא…",
     "statementsImported_one": "יובאה הצהרה {{count}}.",
+    "statementsImported_two": "יובאו {{count}} הצהרות.",
     "statementsImported_other": "יובאו {{count}} הצהרות.",
     "errorsSuffix_one": " ({{count}} שגיאה: {{first}})",
+    "errorsSuffix_two": " ({{count}} שגיאות: {{first}})",
     "errorsSuffix_other": " ({{count}} שגיאות: {{first}})"
   }
 }

@@ -43,7 +43,7 @@ def metas_for(catalog: list[CatalogTable], first_id: int = 1) -> dict[str, Table
 
 def serve_whole(monkeypatch: Any) -> None:
     """Every role is served each table its context holds whole, and holds no mask."""
-    from provisa.api.mcp import tools
+    from provisa.api import catalog_commands
     from provisa.compiler.stage2 import GovernanceContext
 
     def _governance(state: Any, role: str) -> GovernanceContext:
@@ -51,4 +51,4 @@ def serve_whole(monkeypatch: Any) -> None:
         gov.visible_columns = {m.table_id: None for m in state.contexts[role].tables.values()}
         return gov
 
-    monkeypatch.setattr(tools, "_role_governance", _governance)
+    monkeypatch.setattr(catalog_commands, "_role_governance", _governance)

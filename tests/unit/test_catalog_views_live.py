@@ -131,6 +131,7 @@ def _model(conn) -> None:
         target_table_id=1,
         target_column="orderId",
         cardinality="many-to-one",
+        relation_kind="association",
     )
 
 

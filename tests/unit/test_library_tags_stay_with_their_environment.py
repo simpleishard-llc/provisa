@@ -54,14 +54,9 @@ async def _document(db: Database, title: str, tag: str) -> int:
             media_type="text/markdown",
             content_sha256=title.encode().hex().ljust(64, "0")[:64],
             status=store.KEPT,
-            embedding_model="m",
             added_by="org_admin",
             domains=["*"],
-            passages=[
-                store.StoredPassage(
-                    ordinal=0, section="Personal data", page=None, text="t", vector=[0.1, 0.9]
-                )
-            ],
+            passages=[store.StoredPassage(ordinal=0, section="Personal data", page=None, text="t")],
         )
         for heading in (None, "Personal data"):  # the document, and its section
             await tag_repo.assign(

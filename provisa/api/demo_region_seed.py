@@ -358,14 +358,19 @@ def append_logs(dsn: str, schema: str) -> list[str]:
 
 
 def carry_setup_history(
-    setup_org: str, demo_directory: Path, region_urls: dict[str, str]
+    setup_org: str, demo_directory: Path, region_urls: dict[str, str], traces: dict[str, str]
 ) -> dict[str, list[str]]:
     """Carry the setup's bitemporal views' history in each region's seed (REQ-1162): the bundle
     build, once each region's seeding node has written its seed. In each region's store
     (``region_urls``) the setup built its views as ``setup_org``; each append log there
     (:func:`append_logs`) replaces the table the seeding node built in that region's seed -- one
     build, where the setup's holds every close it recorded -- and the seed's record names it. A
-    plain materialized view's table is the seed's own. The tables carried, by region."""
+    plain materialized view's table is the seed's own. The records of the refreshes that built
+    that history (REQ-862), landed by the region's setup server under its ``traces`` folder, are
+    carried beside it, as a demo in no regions carries them (demo_replicas.export_views). The
+    tables carried, by region."""
+    from provisa.api.demo_replicas import REFRESHES_STORE, write_refreshes
+
     carried: dict[str, list[str]] = {}
     for region, url in region_urls.items():
         schema = views_schema(setup_org, region)
@@ -373,13 +378,31 @@ def carry_setup_history(
         carried[region] = copy_tables(
             url, schema, f"duckdb:///{directory / _STORE}", _VIEWS, append_logs(url, schema)
         )
+        refreshes = write_refreshes(traces[region], carried[region], directory / REFRESHES_STORE)
         if not carried[region]:
             continue
         record_path = directory / _RECORD
         record = json.loads(record_path.read_text())
         record["views"] = sorted({*record["views"], *carried[region]})
+        record["refreshes"] = refreshes
         record_path.write_text(json.dumps(record, indent=2, default=str) + "\n")
     return carried
+
+
+def land_refreshes(demo_directory: Path, org_id: str) -> int:
+    """Land the refresh records each region's seed carries (:func:`carry_setup_history`) as
+    ``org_id``'s, in this process's telemetry folder: the one node of a regions tier serves the
+    org's ops view, whichever region keeps the views (REQ-862). How many."""
+    from provisa.api.demo_replicas import REFRESHES_STORE, SEED_DIR, land_refresh_file
+
+    regions = demo_directory / SEED_DIR / REGIONS_DIR
+    if not regions.is_dir():
+        return 0  # a bundle carrying no region seed carries no refresh of one
+    return sum(
+        land_refresh_file(directory / REFRESHES_STORE, org_id)
+        for directory in sorted(regions.iterdir())
+        if directory.is_dir()
+    )
 
 
 async def adopt_seed(template_org: str, demo_directory: Path) -> bool:
@@ -409,6 +432,10 @@ async def adopt_seed(template_org: str, demo_directory: Path) -> bool:
         else:
             await lay_out_state(template_org, store)
         await _write_records(state_db(template_org, store), replicas, builds, replace_replicas=True)
+    if adopted:
+        # REQ-862: the refreshes that built its views' history, as demo_replicas.adopt_views lands
+        # them for a demo in no regions.
+        await asyncio.to_thread(land_refreshes, demo_directory, template_org)
     return adopted
 
 

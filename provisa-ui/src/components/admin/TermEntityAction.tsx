@@ -31,6 +31,7 @@ import { useAuth } from "../../context/AuthContext";
 import { entityLink } from "../../lib/entityHref";
 import { Tip } from "../Tip";
 import { FormField, FormFooter, FormLayout } from "../form/FormLayout";
+import { detailHref } from "../list/useDetailParam";
 import { ModalLayout } from "../modal/ModalLayout";
 import { GroundingRolesFields } from "../entities/GroundingRolesFields";
 import { cleanChoice, groundingKey, initialChoice } from "../entities/groundingChoice";
@@ -83,7 +84,7 @@ export function TermEntityAction({ term }: { term: GlossaryTermDetail }) {
             onCancel={() => setMaking(false)}
             onMade={(name) => {
               setMaking(false);
-              navigate(`/context/entities?entity=${encodeURIComponent(name)}`);
+              navigate(detailHref("entities", name));
             }}
           />
         )}
@@ -154,6 +155,7 @@ function MakeEntityForm({
       {listing !== null && (
         <GroundingRolesFields
           groundings={listing.groundings}
+          kinds={listing.kinds}
           choices={choices}
           onChange={(key, choice) => setChoices((all) => ({ ...all, [key]: choice }))}
           testPrefix="term-entity"

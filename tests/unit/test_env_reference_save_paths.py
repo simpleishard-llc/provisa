@@ -168,10 +168,15 @@ _RAW_TEMPLATED_WRITES: dict[str, str] = {
     "provisa/cypher/merge_writer.py": "a governed Cypher write's SQL (data plane)",
     "provisa/cypher/write_translator.py": "a governed Cypher write's SQL (data plane)",
     "provisa/federation/": "engine, replica and store tables (data plane)",
+    "provisa/entities/build.py": "entity hub rows and their link tables (data plane)",
+    "provisa/entities/graph.py": "entity edge rows (data plane)",
+    "provisa/entities/text/mentions.py": "entity text edge rows (data plane)",
     "provisa/ingest/router.py": "ingested rows into an ingest table (data plane)",
     "provisa/mv/": "a materialized view's rows in its store",
     "provisa/pgwire/": "the session's catalog, COPY and temporary tables",
+    "provisa/reference_library/domain_tables.py": "library document domain rows (data plane)",
     "provisa/scheduler/jobs.py": "telemetry rows",
+    "provisa/vector/text_embedding.py": "text embedding rows in the materialization store (data plane)",
 }
 
 
@@ -274,6 +279,14 @@ _WHOLE_MODEL: dict[tuple[str, str], tuple[str | None, str]] = {
     ("provisa/api/app.py", "_ensure_environment_baselines"): (None, "boot: stored models"),
     ("provisa/api/app.py", "_rebuild_schemas"): (None, "a runtime's build from the stored model"),
     ("provisa/api/demo_sandbox.py", "_build"): (None, "a sandbox's creation from its template"),
+    ("provisa/api/demo_sandbox.py", "_build_in_its_process"): (
+        None,
+        "sandbox opened under process-per-sandbox: template's process prepares it, sandbox's own process finishes the open",
+    ),
+    ("provisa/api/demo_sandbox.py", "finish_in_own_process"): (
+        None,
+        "the sandbox's open finished in its own process (sandbox_process.OPEN_PATH)",
+    ),
     ("provisa/api/demo_synthetic.py", "_give"): (None, "bindings to the demo's synthetic store"),
     ("provisa/core/config_loader.py", "_apply"): (
         None,
@@ -358,23 +371,16 @@ _DIRECT = re.compile(r"engine\.(begin|connect)\(|\bexec_driver_sql\(")
 
 #: Files that execute on an engine directly, and what they write there.
 _DIRECT_ENGINE: dict[str, str] = {
-    "provisa/api/admin/settings_catalog_router.py": "a read",
     "provisa/api_source/engine_cache.py": "an API source's cached rows (data plane)",
     "provisa/api_source/oauth_store.py": "a sign-in's tokens, in its own table",
     "provisa/cli.py": "the operator's command line",
-    "provisa/core/config_stamp.py": "a read of the stamp",
     "provisa/core/database.py": "the connection itself (section 1)",
     "provisa/core/db.py": "schema layout and its backfills",
-    "provisa/core/deployment_settings.py": "the deployment's settings: a platform administrator's",
     "provisa/core/duckdb_store.py": "a store's own files",
-    "provisa/core/org_registry_view.py": "a view's DDL",
-    "provisa/core/platform_state/catalogs.py": "the engine's catalogs: names and hashes",
     "provisa/core/region_purge.py": "deletes",
     "provisa/core/repositories/retired_roles.py": "retired role ids (section 2)",
     "provisa/core/repositories/standard_roles.py": "the standard roles' search path at schema init",
-    "provisa/core/schema_admin.py": "the admin schema's DDL",
     "provisa/core/schema_create.py": "an org schema's DDL",
-    "provisa/discovery/catalog_cache.py": "the catalog cache table's DDL",
     "provisa/executor/drivers/sqlalchemy_driver.py": "a source's own database (data plane)",
     "provisa/federation/replica_locks.py": "a lock",
     "provisa/federation/replica_target.py": "a replica's rows (data plane)",

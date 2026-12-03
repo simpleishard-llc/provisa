@@ -39,6 +39,21 @@
     "fuzzyThresholdLabel": "Drempel voor vage overeenkomst",
     "fuzzyThresholdHelp": "Waarden die minstens zo vergelijkbaar zijn met de waarde van een andere entiteit, worden er ook als gescoorde kandidaten aan gekoppeld; ze worden nooit samengevoegd. Leeg: alleen exacte overeenkomst.",
     "fuzzyThresholdNone": "Geen",
+    "nameFrequencyLabel": "Drempel voor veelvoorkomende namen",
+    "nameFrequencyHelp": "Zulke veelvoorkomende namen worden niet samengevoegd. Als meer dan dit aandeel van de rijen van de entiteit dezelfde naam heeft (0,01 = 1%), blijven de rijen met die naam gescheiden en worden ze in plaats daarvan als mogelijke overeenkomsten aangeboden. Laat leeg om elke exact overeenkomende naam samen te voegen, met een lagere score naarmate de naam vaker voorkomt.",
+    "nameFrequencyNone": "Geen",
+    "blockingKeysLabel": "Blokkeersleutels",
+    "blockingKeysHelp": "Vage overeenkomst vergelijkt een rij alleen met de rijen die een blok met haar delen: dezelfde waarde van een van deze sleutels. Geen gekozen: de fonetische sleutel en het eerste woord van een naam.",
+    "blockingKeysDefault": "Fonetische sleutel en eerste woord",
+    "blockSizeLimitLabel": "Limiet voor blokgrootte",
+    "blockSizeLimitHelp": "Een blok met meer rijen dan dit wordt nooit vergeleken; het staat op Context Health zodat de sleutel kan worden versmald.",
+    "blockingKey": {
+      "phonetic": "Fonetische sleutel",
+      "first_token": "Eerste woord",
+      "last_token": "Laatste woord",
+      "prefix": "Eerste {{n}} tekens",
+      "identifierPrefix": "Eerste {{n}} tekens van {{kind}}"
+    },
     "edit": "Bewerken",
     "definitionLabel": "Definitie",
     "referencesTitle": "Verwijzingen",
@@ -67,11 +82,20 @@
       "built": "Gebouwd",
       "failed": "Mislukt"
     },
+    "lastBuilt": "Laatst gebouwd {{at}}",
     "tabs": "Onderdelen van de entiteitenpagina",
     "tab": {
       "entities": "Entiteiten",
       "types": "Relatietypen",
+      "review": "Beoordeling",
       "settings": "Instellingen"
+    },
+    "panelTabs": "Onderdelen van de entiteit",
+    "panelTab": {
+      "overview": "Overzicht",
+      "sources": "Bronnen",
+      "matching": "Overeenkomst",
+      "references": "Verwijzingen"
     },
     "emptyOntology": "Maak er een vanuit het paneel van een term op de pagina Ontologie.",
     "closedLabel": "Gesloten",

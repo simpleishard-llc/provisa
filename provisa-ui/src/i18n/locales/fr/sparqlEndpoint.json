@@ -3,6 +3,7 @@
     "endpoint": "Point de terminaison",
     "copyEndpoint": "Copier l’URL du point de terminaison",
     "prefixes_one": "{{count}} préfixe",
+    "prefixes_many": "{{count}} de préfixes",
     "prefixes_other": "{{count}} préfixes",
     "prefixName": "Préfixe",
     "namespace": "Espace de noms",

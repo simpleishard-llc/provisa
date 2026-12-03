@@ -32,8 +32,6 @@ const DOC = {
   index_total: null,
   terms_note: null,
   domains: ["sales"],
-  embedding_model: "embed-small",
-  needs_reembedding: false,
   passages: 1,
   added_by: "ada",
   added_at: "2026-10-20T09:12:00Z",

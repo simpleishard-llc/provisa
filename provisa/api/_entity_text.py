@@ -31,6 +31,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 from provisa.api._entity_tables import held
+from provisa.api.engine_error_names import client_value
 from provisa.entities.text.matcher import Detected, Mention, TextScanUnavailable
 from provisa.entities.text.mentions import TextRow
 from provisa.entities.text.ner import REMOTE, Proposal, TextScanSettings
@@ -127,8 +128,9 @@ async def _hub_rows(
 
 
 async def load_patterns(state: Any, conn: "Connection") -> "PatternList":
-    """This cycle's pattern list: every entity's hub values and aliases, every term's name and
-    synonyms, every registered table's and column's name and alias."""
+    """This cycle's pattern list: every entity's hub values and aliases (the built-in text
+    entities' among them), every term's name and synonyms, every registered table's and column's
+    name and alias."""
     from sqlalchemy import or_, select
 
     from provisa.core.schema_org import (
@@ -153,6 +155,13 @@ async def load_patterns(state: Any, conn: "Connection") -> "PatternList":
                 negative_aliases=built.negative_aliases,
             )
         )
+    # REQ-2282 (amended 2026-12-02): each built-in text entity's hub rows are names like any
+    # entity's, so an approved name links wherever it is mentioned.
+    from provisa.entities.text.builtin import TYPES
+
+    for t in TYPES:
+        hub_rows, hub_names = await _hub_rows(state, t.entity, t.term_id)
+        entities.append(pl.EntityValues(name=t.entity, rows=hub_rows, names=hub_names))
     names = {
         r.id: r.name
         for r in (
@@ -242,6 +251,8 @@ class EngineTextSource:
         self._state = state
         self._runtime = state.federation_engine
         self._auth = system_auth("entity text scan")
+        #: The text entities that gained an approved name: their hubs are refreshed after the scan.
+        self.added: set[str] = set()
 
     async def read(self, target: ScanTarget) -> list[TextRow]:
         if target.sections:
@@ -281,34 +292,25 @@ class EngineTextSource:
         return [TextRow(str(r[1]), str(r[2]), str(r[0])) for r in rows]
 
     async def settle(self, proposals: list[Proposal]) -> list[Mention]:
-        from provisa.entities import store
         from provisa.entities.normalize import normalize_sql
+        from provisa.entities.text.builtin import BY_ENTITY
         from provisa.entities.text.found import record_proposals
         from provisa.entities.text.ner import added_mentions
 
         if not proposals:
             return []
         async with self._state.model_db.acquire() as conn:
-            rules: dict[str, tuple[str, ...]] = {}
-            negatives: dict[str, frozenset[str]] = {}
-            excluded: dict[str, frozenset[str]] = {}
-            for name in sorted({p.entity for p in proposals}):
-                built = await store.entity_for_build(conn, name)
-                # A found value is a name (REQ-2281, amended 2026-12-01: rules per role).
-                rules[name] = built.name_rules
-                negatives[name] = built.negative_aliases
-                excluded[name] = frozenset(
-                    e["hub_key"]
-                    for e in await store.active_exclusions(conn, name)
-                    if e["domain_id"] is None
-                )
             normalized: dict[tuple[str, str], str | None] = {}
             for p in proposals:
+                # REQ-2282 (amended 2026-12-02): a found name is normalized by its type's
+                # standard name rules (builtin.BuiltinType.name_rules).
+                rules = BY_ENTITY[p.entity].name_rules
                 normalized[(p.entity, p.surface)] = await conn.fetchval(
-                    f"SELECT {normalize_sql('CAST($1 AS TEXT)', rules[p.entity])}", p.surface
+                    f"SELECT {normalize_sql('CAST($1 AS TEXT)', rules)}", p.surface
                 )
-            await record_proposals(conn, proposals, normalized)
-        return added_mentions(proposals, normalized, negatives, excluded)
+            recorded = await record_proposals(conn, proposals, normalized)
+        self.added |= recorded.added
+        return added_mentions(proposals, normalized, recorded.rejected)
 
     async def write(self, target: ScanTarget, found: list[tuple[TextRow, list[Mention]]]) -> None:
         from provisa.api._entity_tables import entity_store
@@ -367,6 +369,17 @@ async def _prepare(state: Any) -> tuple[list[ScanTarget], TextScanSettings, Any]
     return targets, settings, ctx
 
 
+async def _after_scan(state: Any, source: "EngineTextSource") -> None:
+    """REQ-2282 (amended 2026-12-02): the hubs of the text entities that gained an approved name
+    are refreshed, so the name is a hub row (and a pattern of the next cycle); then the schema
+    serves any hub or link table that now stands."""
+    if source.added:
+        from provisa.api._entity_tables import refresh_entities
+
+        await refresh_entities(set(source.added), edges=False)
+    await _serve_new_link_tables(state)
+
+
 async def _serve_new_link_tables(state: Any) -> bool:
     """Rebuild the schema when a link table now stands that the build does not serve."""
     from provisa.api import _entity_tables
@@ -377,7 +390,7 @@ async def _serve_new_link_tables(state: Any) -> bool:
         built = await _entity_tables._built_ids(state, conn)
     if built == {t.id for t in served.served(*_bound())}:
         return False
-    await _rebuild_schemas(cause="entity text scan built a link table")
+    await _rebuild_schemas()
     return True
 
 
@@ -392,17 +405,18 @@ async def scan_cycle() -> str:
         if ctx is None:
             book.cursor = 0
             return status_line(book, targets, placement=settings.placement, budget=settings.budget)
+        source = EngineTextSource(state)
         try:
             await run_cycle(
                 targets,
-                EngineTextSource(state),
+                source,
                 ctx,
                 book,
                 budget=settings.budget,
                 now=_now(),
             )
         finally:
-            await _serve_new_link_tables(state)
+            await _after_scan(state, source)
     return status_line(book, targets, placement=settings.placement, budget=settings.budget)
 
 
@@ -433,7 +447,7 @@ async def scan_now(table_id: int | None = None, column_name: str | None = None) 
                     book.errors[t.item_id] = str(exc)
                     failed[t.item_id] = str(exc)
         finally:
-            await _serve_new_link_tables(state)
+            await _after_scan(state, source)
         if failed:
             raise TextScanFailed(failed)
     return status_line(book, targets, placement=settings.placement, budget=settings.budget)
@@ -461,7 +475,7 @@ async def status() -> dict:
                 "current": t.item_id in book.done and t.item_id not in book.pending,
                 "scanned_at": book.scanned_at.get(t.item_id),
                 "pending": book.pending.get(t.item_id),
-                "error": book.errors.get(t.item_id),
+                "error": client_value(book.errors.get(t.item_id)),
             }
             for t in targets
         ],

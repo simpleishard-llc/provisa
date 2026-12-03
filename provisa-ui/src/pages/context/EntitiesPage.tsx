@@ -33,10 +33,10 @@ import { useUrlFilter, useUrlTab } from "../../components/list/useUrlFilter";
 import { EntityEditForm } from "./EntityEditForm";
 import { EntityPanel, ScanStatus } from "./EntityPanel";
 import { EntityTypesTab } from "./EntityTypesTab";
+import { EdgeThresholdsForm, EntityEdgeReview } from "./EntityEdgeReview";
 
-/** REQ-2281 (amended 2026-12-01): the Entities page's tabs. Review (proposed edge types and
- * relationship proposals) joins them with the review lists it holds. */
-const ENTITY_TABS = ["entities", "types", "settings"] as const;
+/** REQ-2281 (amended 2026-12-01): the Entities page's four tabs. */
+const ENTITY_TABS = ["entities", "types", "review", "settings"] as const;
 type EntityTab = (typeof ENTITY_TABS)[number];
 
 /** The domains feeding an entity, each once, in name order. */
@@ -70,7 +70,8 @@ function rowTexts(t: TFunction, e: EntitySummary): (string | null)[] {
  * REQ-2281: Context > Entities. Amended 2026-12-01, four tabs: Entities (the list, and a
  * deep-linked panel, ?entity=<name>, with the entity's term, groundings and roles, canonical
  * setting, normalization, aliases, exclusions, references and its edges, read only), Relationship
- * types (the closed list of edge types), Review, and Settings (text scanning). An entity is made
+ * types (the closed list of edge types), Review (the entity relationship review: proposed edge types with their scores and the
+ * thresholds), and Settings (text scanning and the review's thresholds). An entity is made
  * from its term's panel on the Ontology page, never here: the empty list points there. The tab is
  * in the URL (?tab=).
  */
@@ -105,10 +106,14 @@ export function EntitiesPage() {
       </Tabs>
       {tab === "entities" && <EntitiesTab search={search} setSearch={setSearch} />}
       {tab === "types" && <EntityTypesTab />}
+      {tab === "review" && <EntityEdgeReview />}
       {tab === "settings" && (
-        <Stack gap="md" mt="md" data-testid="entities-settings">
+        // The setting takes its natural height and the page scrolls (.page-aux), as an open
+        // form does: inside the sticky-head page it was clipped past the window's bottom.
+        <Stack gap="md" mt="md" className="page-aux" data-testid="entities-settings">
           <TextScanLine />
           <TextScanSettingsForm />
+          <EdgeThresholdsForm />
         </Stack>
       )}
     </div>
@@ -184,6 +189,8 @@ function EntitiesTab({ search, setSearch }: { search: string; setSearch: (v: str
     ) : open !== null ? (
       <EntityPanel
         entity={open}
+        tab={detail.tab ?? "overview"}
+        onTab={detail.setTab}
         onEdit={() => setEditing(true)}
         onChanged={() => loadDetail(open.name)}
       />

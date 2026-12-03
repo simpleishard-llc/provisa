@@ -17,6 +17,7 @@
     "notRows": "{{name}}: incolla un CSV la cui prima riga nomina le colonne, oppure un array JSON di oggetti",
     "overCap": "{{name}}: al massimo {{cap}} righe",
     "notReadable": "{{name}}: la tabella scelta non è una che puoi leggere",
-    "noTableFits": "Nessuna tabella che puoi leggere ha le colonne {{columns}}."
+    "noTableFits": "Nessuna tabella che puoi leggere ha le colonne {{columns}}.",
+    "mcpAsk": "Chiama lo strumento {{tool}} con questi argomenti: {{args}}"
   }
 }

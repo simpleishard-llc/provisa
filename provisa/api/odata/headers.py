@@ -44,6 +44,10 @@ class ODataResponseHeaders:
                 headers = MutableHeaders(scope=message)
                 headers["OData-Version"] = "4.0"
                 if message["status"] == 401:
+                    # Replace any www-authenticate headers the auth middleware added (they may be
+                    # in the wrong order or use a non-OData realm) with exactly the OData challenges
+                    # in canonical order: Basic first, Bearer second (REQ-2193).
+                    del headers["WWW-Authenticate"]
                     for challenge in _CHALLENGES:
                         headers.append("WWW-Authenticate", challenge)
             await send(message)

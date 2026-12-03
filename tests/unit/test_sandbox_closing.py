@@ -120,10 +120,11 @@ def _release(monkeypatch, tmp_path, reaped: list[str]) -> dict[str, str]:
     async def _reap(org_id: str) -> None:
         reaped.append(org_id)
 
-    release = {"now": "0.1.0a500"}
+    release = {"now": "0.1.0a500", "ddl": "0123456789abcdef"}
     monkeypatch.setattr(demo_sandbox, "reap", _reap)
     monkeypatch.setattr("provisa.core.org_files.data_dir", lambda: tmp_path)
     monkeypatch.setattr("provisa.core.demo_bundles.running_provisa", lambda: release["now"])
+    monkeypatch.setattr("provisa.core.schema_org.ddl_fingerprint", lambda: release["ddl"])
     monkeypatch.setattr("provisa.api.demo_region_seed.regional", lambda: False)
     return release
 
@@ -148,10 +149,27 @@ async def test_a_release_change_reaps_the_open_visitors_sandboxes_and_keeps_name
     (tmp_path / "sandbox-release").write_text("0.1.0a499\n")
     assert await demo_sandbox.reap_visitors_of_another_release(started) == [VISITOR_ORG]
     assert reaped == [VISITOR_ORG]
-    assert (tmp_path / "sandbox-release").read_text().strip() == "0.1.0a500"
+    assert (tmp_path / "sandbox-release").read_text().strip() == "0.1.0a500@0123456789abcdef"
     # The same release starting again reaps nothing.
     assert await demo_sandbox.reap_visitors_of_another_release(started) == []
     assert reaped == [VISITOR_ORG]
+
+
+async def test_a_patch_of_the_same_table_shape_keeps_the_visitors_sandboxes(
+    plane, monkeypatch, tmp_path
+):
+    """REQ-2006: a cloud patch restarts the tier on new code of the same release. A sandbox
+    provisioned under the same table shape (schema_org.ddl_fingerprint) is served as it is; only
+    code of another shape, whose reads of the old tables fail (no migrations), reaps it."""
+    reaped: list[str] = []
+    release = _release(monkeypatch, tmp_path, reaped)
+    started = datetime.now(UTC) + timedelta(seconds=1)
+    (tmp_path / "sandbox-release").write_text("0.1.0a500@0123456789abcdef\n")
+    assert await demo_sandbox.reap_visitors_of_another_release(started) == []
+    assert reaped == []
+    release["ddl"] = "fedcba9876543210"
+    assert await demo_sandbox.reap_visitors_of_another_release(started) == [VISITOR_ORG]
+    assert (tmp_path / "sandbox-release").read_text().strip() == "0.1.0a500@fedcba9876543210"
 
 
 async def test_a_visitors_sandbox_opened_since_the_tier_started_is_never_reaped_as_another_releases(

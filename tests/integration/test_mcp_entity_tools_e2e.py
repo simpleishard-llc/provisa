@@ -11,15 +11,17 @@
 """REQ-2281 (amended 2026-12-01): the MCP server's entity tools over the Streamable-HTTP MCP
 transport of one real server, on the entity graph scenario's model (``test_entity_graph_e2e``):
 entity ``lei`` made from a grounded term, fed by GLEIF level 1's LEI (an identifier of kind lei)
-and legal name (a name) and level 2's child (an identifier), ``parent_of`` stated by level 2's
-registered relationship (B2 parent of A1, C3 parent of B2).
+and legal name (a name) and level 2's child (an identifier), ``PARENT_OF`` stated by every row of
+level 2's registered relationship, accepted as ``CHILD_OF`` in the review (B2 parent of A1, C3
+parent of B2, A1 parent of Z9).
 
 * resolve_entity normalizes a name by the entity's name rules, and an identifier by its kind's, to
   its hub key, and scores a near name by similarity when asked;
 * entity_references names A1's links to the analyst, who reads GLEIF, and counts them for the hub
   reader, who does not; with the entity's disclosure hidden, not even the count;
-* entity_neighbors walks from A1 to its ancestors with path confidence for the analyst; for the
-  hub reader the edge is counted, never walked, and with disclosure hidden not counted;
+* entity_neighbors walks from A1 to its ancestors and its branch with path confidence for the
+  analyst; for the hub reader A1's edges are counted, never walked, and with disclosure hidden
+  not counted;
 * request_entity_grounding raises an entity_grounding request and grounds nothing.
 
 Lands on the TEST instance only: one real server over a database the harness creates."""
@@ -121,18 +123,29 @@ def test_entity_neighbors_walks_the_graph_with_path_confidence(graph):  # noqa: 
         "entity_neighbors",
         {"entity": "lei", "hub_key": k["A1"], "depth": 2, "role": "gleif_analyst"},
     )
-    assert [(n["display_name"], n["depth"], n["confidence"]) for n in walked["neighbors"]] == [
-        ("Beta Holdings", 1, 1.0),
-        ("Gamma Group", 2, 1.0),
+    # Neighbors come by depth, then by hub key (opaque), so the expectation is sorted the same way.
+    assert sorted(
+        (n["depth"], n["display_name"], n["confidence"]) for n in walked["neighbors"]
+    ) == [
+        (1, "Beta Holdings", 1.0),
+        (1, "Zeta Branch", 1.0),
+        (2, "Gamma Group", 1.0),
     ]
-    assert [s["rel"] for s in walked["neighbors"][1]["path"]] == ["child_of", "child_of"]
+    assert [n["depth"] for n in walked["neighbors"]] == [1, 1, 2]
+    paths = {n["display_name"]: [s["rel"] for s in n["path"]] for n in walked["neighbors"]}
+    assert paths == {
+        "Beta Holdings": ["CHILD_OF"],
+        "Zeta Branch": ["PARENT_OF"],
+        "Gamma Group": ["CHILD_OF", "CHILD_OF"],
+    }
     assert walked["hidden_edges"] == 0
     hidden = _ok(
         graph,
         "entity_neighbors",
         {"entity": "lei", "hub_key": k["A1"], "depth": 2, "role": "hub_reader"},
     )
-    assert hidden["neighbors"] == [] and hidden["hidden_edges"] == 1
+    # A1's two edges (to its parent B2 and its branch Z9) are counted; the walk stops at them.
+    assert hidden["neighbors"] == [] and hidden["hidden_edges"] == 2
 
 
 def test_hidden_disclosure_hides_the_counts(graph):  # noqa: F811

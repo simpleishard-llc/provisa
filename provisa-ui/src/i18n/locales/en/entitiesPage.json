@@ -22,7 +22,7 @@
       "e164": "Phone number (E.164)",
       "lowercase": "Lowercase",
       "uppercase": "Uppercase",
-      "fold_name": "Fold names (case, punctuation, legal suffixes)"
+      "fold_name": "Normalize names (case, punctuation, legal suffixes)"
     },
     "disclosureLabel": "References in unreadable domains",
     "disclosureHelp": "What a reader sees of references in domains they cannot read.",
@@ -39,6 +39,21 @@
     "fuzzyThresholdLabel": "Fuzzy-match threshold",
     "fuzzyThresholdHelp": "Values at least this similar to another entity's value are also linked to it as scored candidates; they never merge. Blank: exact matching only.",
     "fuzzyThresholdNone": "None",
+    "nameFrequencyLabel": "Common-name threshold",
+    "nameFrequencyHelp": "Names this common don't merge. If more than this share of the entity's rows have the same name (0.01 = 1%), rows with that name are kept apart and offered as possible matches instead. Leave blank to merge every exact name match, with a lower score the more common the name.",
+    "nameFrequencyNone": "None",
+    "blockingKeysLabel": "Blocking keys",
+    "blockingKeysHelp": "Fuzzy matching compares a row only with the rows that share a block with it: the same value of one of these keys. None picked: a name's phonetic key and first word.",
+    "blockingKeysDefault": "Phonetic key and first word",
+    "blockSizeLimitLabel": "Block size limit",
+    "blockSizeLimitHelp": "A block holding more rows than this is never compared; it is listed on Context Health so its key can be narrowed.",
+    "blockingKey": {
+      "phonetic": "Phonetic key",
+      "first_token": "First word",
+      "last_token": "Last word",
+      "prefix": "First {{n}} characters",
+      "identifierPrefix": "First {{n}} characters of {{kind}}"
+    },
     "edit": "Edit",
     "definitionLabel": "Definition",
     "referencesTitle": "References",
@@ -67,11 +82,20 @@
       "built": "Built",
       "failed": "Failed"
     },
+    "lastBuilt": "Last built {{at}}",
     "tabs": "Entities page sections",
     "tab": {
       "entities": "Entities",
       "types": "Relationship types",
+      "review": "Review",
       "settings": "Settings"
+    },
+    "panelTabs": "Entity sections",
+    "panelTab": {
+      "overview": "Overview",
+      "sources": "Sources",
+      "matching": "Matching",
+      "references": "References"
     },
     "emptyOntology": "Make one from a term's panel on the Ontology page.",
     "closedLabel": "Closed",

@@ -523,6 +523,11 @@ relationships = Table(
         "cardinality IN ('many-to-one', 'one-to-many', 'one-to-one')",
         name="relationships_cardinality_check",
     ),
+    # REQ-2371: as schema.sql's column check.
+    CheckConstraint(
+        "relation_kind IN ('identity', 'association')",
+        name="relationships_relation_kind_check",
+    ),
 )
 
 # REQ-1317: governed metric definitions — named aggregates with query-time grain.
@@ -1082,6 +1087,12 @@ entities = Table(
     Column("disclosure", Text, nullable=False, server_default="count"),
     Column("survivorship", Text, nullable=False, server_default="most_complete"),
     Column("fuzzy_threshold", Float),
+    # REQ-2372: the name frequency above which an equal name is a scored candidate, not a merge.
+    Column("name_frequency_threshold", Float),
+    # REQ-2374: the keys fuzzy matching blocks by (NULL: the roles' defaults), and the most rows a
+    # block may hold and still be compared.
+    Column("blocking_keys", JSON(none_as_null=True)),
+    Column("block_size_limit", Integer, nullable=False, server_default="1000"),
     # REQ-2281 (amended 2026-12-01): canonical sources in precedence, and a closed entity.
     Column("canonical", JSON, nullable=False, server_default="[]"),
     Column("closed", Boolean, nullable=False, server_default=false()),
@@ -1098,6 +1109,12 @@ entities = Table(
         "fuzzy_threshold IS NULL OR (fuzzy_threshold > 0 AND fuzzy_threshold < 1)",
         name="entities_fuzzy_threshold_check",
     ),
+    CheckConstraint(
+        "name_frequency_threshold IS NULL OR "
+        "(name_frequency_threshold > 0 AND name_frequency_threshold < 1)",
+        name="entities_name_frequency_threshold_check",
+    ),
+    CheckConstraint("block_size_limit >= 2", name="entities_block_size_limit_check"),
 )
 
 # REQ-2281 (amended 2026-12-01): the role of a column grounding of a term that feeds an entity
@@ -1127,7 +1144,11 @@ entity_groundings = Table(
         "survivorship IN ('most_complete', 'most_recent')",
         name="entity_groundings_survivorship_check",
     ),
-    CheckConstraint("(role = 'name') = (key_space IS NULL)", name="entity_groundings_key_space"),
+    # REQ-2281 (amended 2026-12-02): a name and a surrogate have no key space.
+    CheckConstraint(
+        "(role = 'name' OR role = 'surrogate') = (key_space IS NULL)",
+        name="entity_groundings_role_key_space",
+    ),
     CheckConstraint(
         "(role = 'attribute') = (survivorship IS NOT NULL)",
         name="entity_groundings_attribute_rule",
@@ -1188,12 +1209,12 @@ entity_exclusions = Table(
     ),
 )
 
-# REQ-2282: a value the statistical model found for an entity, approved ('add') or offered for
-# review ('review') (schema.sql).
-entity_found_values = Table(
-    "entity_found_values",
+# REQ-2282 (amended 2026-12-02): a name the statistical model found for a built-in text entity,
+# approved ('add') or offered for review ('review') (schema.sql).
+text_entity_names = Table(
+    "text_entity_names",
     metadata,
-    Column("entity", Text, ForeignKey("entities.name", ondelete="CASCADE"), primary_key=True),
+    Column("entity", Text, primary_key=True),
     Column("norm_value", Text, primary_key=True),
     Column("display_value", Text, nullable=False),
     Column("confidence", Float, nullable=False),
@@ -1206,7 +1227,7 @@ entity_found_values = Table(
     Column("decided_at", DateTime(timezone=True)),
     Column("first_found", DateTime(timezone=True), nullable=False, server_default=func.now()),
     Column("tenant_id", Uuid),
-    CheckConstraint("NOT (approved AND rejected)", name="entity_found_values_one_decision"),
+    CheckConstraint("NOT (approved AND rejected)", name="text_entity_names_one_decision"),
 )
 
 # REQ-2282: a found ontology edge from a scanned text column or section (schema.sql).
@@ -1224,7 +1245,7 @@ entity_text_edges = Table(
     Column("entity", Text),
     Column("score", Float, nullable=False),
     Column("mentions", Integer, nullable=False),
-    Column("origin", Text, nullable=False, server_default="found"),
+    Column("curation_state", Text, nullable=False, server_default="found"),
     Column("reason", Text),
     Column("decided_by", Text),
     Column("decided_at", DateTime(timezone=True)),
@@ -1236,7 +1257,8 @@ entity_text_edges = Table(
         name="entity_text_edges_target_kind_check",
     ),
     CheckConstraint(
-        "origin IN ('found', 'curated', 'excluded')", name="entity_text_edges_origin_check"
+        "curation_state IN ('found', 'curated', 'excluded')",
+        name="entity_text_edges_curation_state_check",
     ),
 )
 
@@ -1257,32 +1279,58 @@ entity_edge_types = Table(
     CheckConstraint("inverse_name <> name", name="entity_edge_types_inverse_differs"),
 )
 
-# REQ-2281 (amended 2026-12-01): a registered relationship declared to state edges of one type,
-# or of the types a kind column's values map to (schema.sql).
-entity_edge_declarations = Table(
-    "entity_edge_declarations",
+# REQ-2281 (amended 2026-12-01, edges follow from the relationship kind, REQ-2371): the decision
+# on an association relationship's entity edges -- accepted, applied by its hybrid score (auto),
+# rejected, or the model's scored guess waiting for review (proposed) (schema.sql).
+entity_relationship_edges = Table(
+    "entity_relationship_edges",
     metadata,
-    Column("id", Integer, primary_key=True, autoincrement=True),
     Column(
         "relationship_id",
         Text,
         ForeignKey("relationships.id", ondelete="CASCADE"),
-        nullable=False,
+        primary_key=True,
     ),
+    Column("state", Text, nullable=False),
     Column("edge_type", Text),
-    Column("kind_column", Text),
-    # none_as_null: a declaration of one type (no kind map) is SQL NULL, which the typing check
-    # requires, never the JSON value null.
-    Column("kind_map", JSON(none_as_null=True)),
-    Column("valid_from_column", Text),
-    Column("valid_to_column", Text),
-    Column("declared_by", Text),
-    Column("declared_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("guess", Text),
+    Column("guess_confidence", Float),
+    Column("guess_error", Text),
+    Column("options", JSON(none_as_null=True)),
+    Column("signals", JSON(none_as_null=True)),
+    Column("score", Float),
+    Column("auto_undone", Boolean, nullable=False, server_default=false()),
+    Column("reason", Text),
+    Column("decided_by", Text),
+    Column("decided_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     Column("tenant_id", Uuid),
     CheckConstraint(
-        "(edge_type IS NOT NULL AND kind_column IS NULL AND kind_map IS NULL)"
-        " OR (edge_type IS NULL AND kind_column IS NOT NULL AND kind_map IS NOT NULL)",
-        name="entity_edge_declarations_one_typing",
+        "state IN ('proposed', 'auto', 'accepted', 'rejected')",
+        name="entity_relationship_edges_state_check",
+    ),
+    CheckConstraint(
+        "(state = 'auto' OR state = 'accepted') = (edge_type IS NOT NULL)",
+        name="entity_relationship_edges_typed",
+    ),
+)
+
+# REQ-2281 (amended 2026-12-01): every decision on a relationship's entity edges, in order
+# (schema.sql).
+entity_relationship_edge_log = Table(
+    "entity_relationship_edge_log",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("relationship_id", Text, nullable=False),
+    Column("action", Text, nullable=False),
+    Column("edge_type", Text),
+    Column("score", Float),
+    Column("reason", Text),
+    Column("acted_by", Text),
+    Column("acted_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("tenant_id", Uuid),
+    CheckConstraint(
+        "action IN ('auto', 'accept', 'reject', 'reopen', 'undo')",
+        name="entity_relationship_edge_log_action_check",
     ),
 )
 
@@ -3004,9 +3052,8 @@ code_source_vectors = Table(
 
 # REQ-2185: the org's reference library -- documents its assistants draw on, each with a status
 # (proposed or kept) and domains (a list, or "*" for the whole org, as a glossary term's). A
-# document's content is held as its passages, each embedded by the org's vector model;
-# ``vector`` is the embedding, a pgvector column of any dimension (provisa.core.pgvector), under one
-# partial HNSW index per dimension in use (provisa.reference_library.store).
+# document's content is held as its passages; each domain's sections table made from them is
+# searched by its natural_language companion embeddings (REQ-2282).
 reference_documents = Table(
     "reference_documents",
     metadata,
@@ -3017,7 +3064,6 @@ reference_documents = Table(
     Column("media_type", Text, nullable=False),
     Column("content_sha256", Text, nullable=False),
     Column("status", Text, nullable=False),  # proposed | kept
-    Column("embedding_model", Text, nullable=False),
     Column("added_by", Text, nullable=True),
     Column("added_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     Column("refreshed_at", DateTime(timezone=True), nullable=True),
@@ -3059,7 +3105,7 @@ reference_document_domains = Table(
 )
 
 # REQ-2185: a library document's passages, in order, each with where it sits (a section heading,
-# a page) and its embedding.
+# a page).
 reference_passages = Table(
     "reference_passages",
     metadata,
@@ -3074,7 +3120,6 @@ reference_passages = Table(
     Column("section", Text, nullable=True),
     Column("page", Integer, nullable=True),
     Column("text", Text, nullable=False),
-    Column("vector", Vector(), nullable=False),
     Column("tenant_id", Uuid),
     UniqueConstraint("document_id", "ordinal"),
 )
@@ -3516,57 +3561,75 @@ admin_audit_log = Table(
 )
 
 
-# REQ-2006: every source of the DDL that lands in an org's control-plane schema from code and stays
-# there, by its path in this package: its tables (beside this metadata, which ddl_fingerprint
-# compiles), functions and triggers. A demo template kept across a cloud patch is trusted only when
-# the code that built it had the same shape here (no migrations: one built by older code lacks what
-# is new, e.g. relation "config_stamp" does not exist). The built-in views are not: every runtime
-# build makes them again from the running code (startup_seed._seed_view) and a sandbox's are made
-# fresh (_make_built_in_views), so a kept template is served the patched code's views. A module
-# that runs DDL is in this list or in the guard's list of DDL that never lands in an org's schema
-# (tests/unit/test_demo_template_warm_start.py), so a new source cannot be missed.
+# REQ-2006: every declaration of the DDL that lands in an org's control-plane schema from code and
+# stays there, beside this metadata (which ddl_fingerprint compiles): a ``.sql`` script by its path
+# in this package, or a module by its path, whose ``org_schema_ddl()`` returns the statements
+# (text) and tables (SQLAlchemy) it creates there. The fingerprint reads these declarations and
+# nothing else, so a patch to any other code -- the rest of these modules included -- keeps every
+# demo template. A demo template kept across a cloud patch is trusted only when the code that built
+# it declared the same here (no migrations: one built by older code lacks what is new, e.g.
+# relation "config_stamp" does not exist). What every runtime build or engine start makes again
+# (the built-in views, CREATE OR REPLACE functions) is not a template's shape, nor is data (a
+# replica, a view's rows). A module that runs DDL is in this list or in the guard's list of DDL that
+# is not an org schema's shape (tests/unit/test_demo_template_warm_start.py), so a new source
+# cannot be missed.
 ORG_SCHEMA_DDL_SOURCES: tuple[str, ...] = (
     "core/schema.sql",
-    "core/db.py",
     "core/config_stamp.py",
     "core/env_changes.py",
-    "core/env_copy.py",
     "audit/query_log.py",
-    "mv/schema.sql",
     "grpc/field_numbering.py",
-    "live/watermark.py",
     "profiler/schema.py",
-    "profiler/carry.py",
     "dq/scan.py",
     "ingest/ddl.py",
-    "federation/materialize_exec.py",
-    "federation/query_residency.py",
-    "federation/row_filter.py",
-    "fakes/pg_functions.py",
-    "transpiler/metadata_server_forms.py",
 )
 
 
-def ddl_sources() -> dict[str, bytes]:
-    """The text of each of :data:`ORG_SCHEMA_DDL_SOURCES`, by its path."""
+def declared_ddl(path: str) -> str:
+    """The DDL ``path`` (one of :data:`ORG_SCHEMA_DDL_SOURCES`) declares, as PostgreSQL text: a
+    ``.sql`` script's text, or each statement and compiled table of a module's ``org_schema_ddl()``."""
+    import importlib
     from pathlib import Path
 
-    package = Path(__file__).resolve().parents[1]
-    return {path: (package / path).read_bytes() for path in ORG_SCHEMA_DDL_SOURCES}
+    from sqlalchemy import Table
+    from sqlalchemy.dialects import postgresql
+    from sqlalchemy.schema import CreateIndex, CreateTable
+
+    if path.endswith(".sql"):
+        return (Path(__file__).resolve().parents[1] / path).read_text()
+    if not path.endswith(".py"):
+        raise ValueError(f"a DDL source is a .sql script or a .py module: {path}")
+    module = importlib.import_module("provisa." + path.removesuffix(".py").replace("/", "."))
+    dialect = postgresql.dialect()
+    statements: list[str] = []
+    for item in module.org_schema_ddl():
+        if isinstance(item, str):
+            statements.append(item)
+        elif isinstance(item, Table):
+            statements.append(str(CreateTable(item).compile(dialect=dialect)))
+            for index in sorted(item.indexes, key=lambda i: str(i.name)):
+                statements.append(str(CreateIndex(index).compile(dialect=dialect)))
+        else:
+            raise TypeError(f"{path}'s org_schema_ddl() holds {item!r}: a statement or a table")
+    return ";\n".join(statements)
 
 
-def fingerprint_of(tables: MetaData, sources: dict[str, bytes]) -> str:
+def ddl_sources() -> dict[str, str]:
+    """The DDL each of :data:`ORG_SCHEMA_DDL_SOURCES` declares, by its path."""
+    return {path: declared_ddl(path) for path in ORG_SCHEMA_DDL_SOURCES}
+
+
+def fingerprint_of(tables: MetaData, sources: dict[str, str]) -> str:
     """The first 16 hex of SHA-256 over an org schema's DDL: each of ``tables``' CREATE TABLE and
-    CREATE INDEX, compiled for PostgreSQL in name order, and the shape of each of ``sources`` (the
-    modules and scripts that run the rest of it; ddl_text.source_shape), in path order. A comment,
-    a docstring or a layout change in a source is not a change of shape: each once reset every
-    demo template at the next cloud patch."""
+    CREATE INDEX, compiled for PostgreSQL in name order, and the shape of each of ``sources``' DDL
+    (ddl_text.sql_shape), in path order. A SQL comment or a layout change is not a change of
+    shape: each once reset every demo template at the next cloud patch."""
     import hashlib
 
     from sqlalchemy.dialects import postgresql
     from sqlalchemy.schema import CreateIndex, CreateTable
 
-    from provisa.core.ddl_text import source_shape
+    from provisa.core.ddl_text import sql_shape
 
     dialect = postgresql.dialect()
     digest = hashlib.sha256()
@@ -3576,14 +3639,14 @@ def fingerprint_of(tables: MetaData, sources: dict[str, bytes]) -> str:
         for index in sorted(table.indexes, key=lambda i: str(i.name)):
             digest.update(str(CreateIndex(index).compile(dialect=dialect)).encode())
     for path in sorted(sources):
-        digest.update(path.encode() + b"\0" + source_shape(path, sources[path]))
+        digest.update(path.encode() + b"\0" + sql_shape(sources[path]).encode())
     return digest.hexdigest()[:16]
 
 
 @functools.cache
 def ddl_fingerprint() -> str:
-    """REQ-2006: the shape of what this code creates in an org's schema (this metadata and
-    :data:`ORG_SCHEMA_DDL_SOURCES`). There are no migrations: a demo template built by code of
+    """REQ-2006: the shape of what this code creates in an org's schema (this metadata and the DDL
+    :data:`ORG_SCHEMA_DDL_SOURCES` declare). There are no migrations: a demo template built by code of
     another shape keeps that code's tables, so its readiness record names this
     (demo_templates.readiness_version), and a cloud patch keeps only the templates recorded under
     the pushed code's (deploy-cloud.sh's reset_sandbox_state reads it from that code)."""

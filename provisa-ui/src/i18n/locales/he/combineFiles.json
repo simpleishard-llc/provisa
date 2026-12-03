@@ -10,6 +10,7 @@
     "noMatch": "אין קובץ התואם ל-Glob הזה.",
     "unmatched": "לא נמצא קובץ עבור {{tables}}.",
     "matched_one": "קובץ {{count}} תואם ל-{{glob}}",
+    "matched_two": "{{count}} קבצים תואמים ל-{{glob}}",
     "matched_other": "{{count}} קבצים תואמים ל-{{glob}}",
     "sharedColumns": "עמודות משותפות: {{columns}}",
     "noSharedColumns": "אין להם עמודה משותפת.",

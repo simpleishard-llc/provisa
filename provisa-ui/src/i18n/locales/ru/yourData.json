@@ -12,6 +12,8 @@
     "copy": "Копировать: {{what}}",
     "close": "Закрыть",
     "relationshipsCreated_one": "Создана {{count}} связь.",
+    "relationshipsCreated_few": "Создано связей: {{count}}.",
+    "relationshipsCreated_many": "Создано связей: {{count}}.",
     "relationshipsCreated_other": "Создано связей: {{count}}."
   }
 }

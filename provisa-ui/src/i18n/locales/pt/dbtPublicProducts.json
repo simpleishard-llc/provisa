@@ -4,6 +4,7 @@
     "modeTables": "Escolher tabelas",
     "modeProducts": "Modelos públicos como produtos de dados",
     "intro_one": "Cada modelo público com contrato aplicado é registrado como tabela, e {{count}} produto de dados é criado como rascunho para um steward revisar.",
+    "intro_many": "Cada modelo público com contrato aplicado é registrado como tabela, e {{count}} de produtos de dados são criados como rascunhos para um steward revisar.",
     "intro_other": "Cada modelo público com contrato aplicado é registrado como tabela, e {{count}} produtos de dados são criados como rascunhos para um steward revisar.",
     "none": "Nenhum modelo deste manifesto é público com contrato aplicado.",
     "groupProduct": "Produto de dados {{id}} (grupo dbt)",
@@ -17,6 +18,7 @@
     "alreadyRegistered": "já registrado",
     "ungrouped": "Fora de qualquer grupo, por isso não registrados aqui: {{models}}. Escolha-os como tabelas.",
     "confirm_one": "Registrar e criar {{count}} rascunho de produto",
+    "confirm_many": "Registrar e criar {{count}} de rascunhos de produto",
     "confirm_other": "Registrar e criar {{count}} rascunhos de produto"
   }
 }

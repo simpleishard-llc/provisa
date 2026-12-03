@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shlex
 import subprocess
 import uuid
@@ -203,6 +204,24 @@ def preload_with(current: str, library: str) -> str | None:
     return ",".join([*present, library])
 
 
+_LIBRARY_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
+
+
+def preload_sql(libraries: list[str]) -> str:
+    """The ALTER SYSTEM that sets ``shared_preload_libraries``: one quoted literal per library.
+
+    The setting is a quoted list, so a single 'a,b' literal is stored as the one library name
+    "a,b" and the server fails to start. Names are validated against a plain identifier
+    pattern before they are put in the statement."""
+    if not libraries:
+        raise ValueError("preload_sql requires at least one library")
+    for library in libraries:
+        if not _LIBRARY_NAME.fullmatch(library):
+            raise ValueError(f"invalid shared_preload_libraries name: {library!r}")
+    listed = ", ".join(f"'{library}'" for library in libraries)
+    return f"ALTER SYSTEM SET shared_preload_libraries = {listed}"
+
+
 def _psql(target: Target, user: str, database: str, sql: str) -> str:
     return target.run(["psql", "-v", "ON_ERROR_STOP=1", "-U", user, "-d", database, "-Atc", sql])
 
@@ -217,7 +236,8 @@ def apply_preload(target: Target, user: str, database: str, libraries: list[str]
         if extended is not None:
             current, changed = extended, True
     if changed:
-        _psql(target, user, database, f"ALTER SYSTEM SET shared_preload_libraries = '{current}'")
+        present = [p.strip() for p in current.split(",") if p.strip()]
+        _psql(target, user, database, preload_sql(present))
     return changed
 
 

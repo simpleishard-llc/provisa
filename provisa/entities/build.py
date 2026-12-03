@@ -13,8 +13,11 @@ its source domains' link tables, written once in PostgreSQL form and transpiled 
 engine's dialect, so they are the same on every engine.
 
 SOURCES (amended 2026-12-01). An entity's sources are the groundings of its term and of every term
-that is a kind of it, each with a role (:mod:`provisa.entities.model`). A source row is one
-distinct combination of a table's grounded columns, keyed by those values hashed (``row_key``).
+that is a kind of it, each with a role (:mod:`provisa.entities.model`). A source row is located by
+its table's key, declared or inferred (amended 2026-12-02, REQ-2141): ``row_key`` is the entity,
+the table and the row's key values hashed (:func:`row_key_sql`), so two rows holding the same
+values are still two rows, and a foreign key holding a row's key locates that row. A table with no
+key is unresolvable and never reaches a build (``groundings.unresolvable_tables``).
 
 OBSERVATIONS. Each source domain keeps the observations of every entity its tables feed: one row
 per grounded value of each source row, with its role, key space and normalized value. A domain's
@@ -23,12 +26,15 @@ they read the sources only, so the serving engine runs them wherever the store i
 approved value the statistical model found in scanned text is one more name observation, of no
 domain (:func:`found_observations`).
 
-RESOLUTION. Every other statement reads and writes the store alone. A source row's name,
-identifier and surrogate values are nodes: a normalized name, an identifier in its kind, a
-surrogate in its key space. Two rows sharing a node are one hub row, and the hub rows are the
+RESOLUTION. Every other statement reads and writes the store alone. A source row's name and
+identifier values are nodes: a normalized name, an identifier in its kind. So is each value of a
+column through which an identity relationship joins its rows to another source table's, in the
+space the relationships give it (a row locator, ``groundings.row_locators``; amended 2026-12-02:
+rows joined by an identity relationship are one entity and merge, an association never joins two,
+and there is no surrogate role). Two rows sharing a node are one hub row, and the hub rows are the
 connected components, found by label propagation (:class:`Resolution`): each row takes the least
-node it reaches until no label moves. A component reached only through surrogates is no hub row:
-a surrogate only locates a row, whose name or identifier gives the hub row. A hub key is the
+node it reaches until no label moves. A component reached only through row locators is no hub
+row: a locator only joins rows, whose names or identifiers give the hub row. A hub key is the
 entity and the component's least name or identifier node hashed, nothing the engine mints, so it
 is the same on every refresh and every engine while that value stands. A closed entity's hub rows
 are the components of its canonical sources' rows alone; every other row links to the hub row it
@@ -48,12 +54,28 @@ never link to a canonical hub row holding a row they conflict with, and a fuzzy 
 proposed between conflicting rows. Each vetoed pair, with both rows and both identifiers, is
 written to its domain's veto table, read by Context Health.
 
+NAME WEIGHTS (REQ-2372). A name agreement is weighted by how common the name is, as probabilistic
+record linkage weights it (:mod:`provisa.entities.weights`): u is the name's frequency among the
+entity's name rows, m is estimated from the rows sharing an identifier value, and a pair scores
+``m / (m + u)``. A name more frequent than the entity's name frequency threshold is a node of its
+own row alone, so it merges nothing, and each row holding it is a scored candidate of every other
+hub row holding it. Each domain's weights table holds the weights of its names.
+
+BLOCKING (REQ-2374). Fuzzy matching compares rows only within blocks
+(:mod:`provisa.entities.blocking`). Each row's blocks are its values under the entity's blocking
+keys (its declared ones, else its roles' defaults), and its candidate hub rows are found by an
+equi-join on them: the hub rows holding a row in one of its blocks. A pair sharing no block is
+never compared. A block holding more rows than the entity's block size limit is never compared
+whole: it is written, with its key, value and size, to each domain's blocks table that holds a row
+of it, which Context Health reads. Exact matches (identifiers, equal names) need no blocking.
+
 LINKS. Each source domain's link table holds every observation of a resolved row, with its hub key,
-a score and how it matched: ``exact`` (score 1: an identifier, a surrogate shared with another
-row, or a row alone in its hub row), ``name`` (:data:`~provisa.entities.model.NAME_SCORE`: reached
-through an equal normalized name), ``fuzzy`` (a scored candidate of another hub row, which never
-merges) or ``unmatched``. A link an active exclusion names, and every link of an excluded hub row,
-is never written, so no refresh recreates them.
+a score and how it matched: ``exact`` (score 1: an identifier, a row locator shared with another
+row, or a row alone in its hub row), ``name`` (reached through an equal normalized name, scored by
+the best name weight it shares), ``candidate`` (a name too common to merge, a scored candidate of
+another hub row holding it), ``fuzzy`` (a scored candidate of another hub row by Levenshtein
+similarity band) or ``unmatched``; a candidate never merges. A link an active exclusion names, and
+every link of an excluded hub row, is never written, so no refresh recreates them.
 
 HUB AND VALUES. One hub table per entity, one row per resolved instance, refreshed in place: a key
 present is kept or added (first seen when added, last seen now), a key absent is retired and never
@@ -62,28 +84,34 @@ the one the entity's survivorship rule picks, and the hub row shows which (``dis
 Each entity's values table holds, per hub row, its normalized names, one identifier per kind
 (``reference`` where it is the top canonical source's), each attribute's survivor by its own rule
 after the canonical sources, and the broader entities' hub rows a narrower entity's rows resolve
-to. A surrogate is never one of them.
+to. A row locator is never one of them, nor written to a link table.
 """
 
-# Requirements: REQ-2281, REQ-2373
+# Requirements: REQ-2281, REQ-2372, REQ-2373, REQ-2374
 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
-from provisa.entities.model import NAME_SCORE, Entity, EntityRefused
+from provisa.compiler.naming import entity_stage_name
+from provisa.entities.blocking import effective_keys
+from provisa.entities.model import Entity, EntityRefused
 from provisa.entities.normalize import effective_rules, normalize_sql
+from provisa.entities.weights import m_sql, pair_score_sql, score_sql, similarity_sql, weight_sql
 
 
 @dataclass(frozen=True)
 class Grounding:
     """A grounding of an entity's term (or of a term that is a kind of it) with its confirmed
     role: its domain, its registered table name (what links record), the SQL reference that reads
-    the table on the serving engine, its column, its role, its key space (an identifier's kind, a
-    surrogate's ``<table>.<column>``, an attribute's name; None for a name), the formatting rules
-    the column adds, the column that dates its table's rows when the table declares one (its
-    watermark column, REQ-260), and an attribute's own survivorship rule."""
+    the table on the serving engine, its column, its role, its key space (an identifier's kind, an
+    attribute's name; None for a name), the formatting rules the column adds, the column that
+    dates its table's rows when the table declares one (its watermark column, REQ-260), an
+    attribute's own survivorship rule, its table's key columns (what locates its rows, REQ-2281
+    amended 2026-12-02) and its table's row locators: the columns through which an identity
+    relationship joins its rows to another source table's, each with its space
+    (``groundings.row_locators``)."""
 
     domain_id: str
     table_name: str
@@ -94,6 +122,8 @@ class Grounding:
     column_rules: tuple[str, ...] = ()
     dating_column: str | None = None
     survivorship: str | None = None
+    key_columns: tuple[str, ...] = ()
+    locators: tuple[tuple[str, str], ...] = ()
 
     @property
     def source_ref(self) -> str:
@@ -126,6 +156,8 @@ class BuildTargets:
     obs_ref: Callable[[str], str]
     values_ref: Callable[[str], str]
     veto_ref: Callable[[str], str]
+    weights_ref: Callable[[str], str]
+    blocks_ref: Callable[[str], str]
 
 
 OBS_COLUMNS: tuple[tuple[str, str], ...] = (
@@ -195,6 +227,36 @@ VETO_COLUMNS: tuple[tuple[str, str], ...] = (
     ),
 )
 
+#: REQ-2372: each normalized name a domain's rows of an entity hold, with its weight as the last
+#: refresh computed it (:class:`provisa.entities.weights.NameWeight`).
+WEIGHT_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("entity", "TEXT"),
+    ("norm_value", "TEXT"),
+    ("rows_n", "BIGINT"),
+    ("total", "BIGINT"),
+    ("frequency", "DOUBLE PRECISION"),
+    ("m", "DOUBLE PRECISION"),
+    ("m_pairs", "BIGINT"),
+    ("weight", "DOUBLE PRECISION"),
+    ("score", "DOUBLE PRECISION"),
+    ("merges", "BOOLEAN"),
+)
+
+#: REQ-2281 (amended 2026-12-02): the observation role of a row locator -- a value of a column
+#: through which an identity relationship joins its rows to another source's. No grounding role:
+#: it joins rows and is never an entity value, a link or a hub row's value.
+LOCATOR = "locator"
+
+#: REQ-2374: a block of an entity's rows past its block size limit, never compared: its key as
+#: declared, its value, how many rows it holds and the limit it passed.
+BLOCK_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("entity", "TEXT"),
+    ("block_key", "TEXT"),
+    ("block_value", "TEXT"),
+    ("size", "BIGINT"),
+    ("size_limit", "BIGINT"),
+)
+
 #: The most label-propagation rounds a resolution runs: a component whose labels still move after
 #: this many is refused by the entity's name, never left half-resolved.
 MAX_ROUNDS = 200
@@ -228,17 +290,21 @@ def _cols(columns: tuple[tuple[str, str], ...], prefix: str = "") -> str:
 def _transpile(sql: str, dialect: str) -> str:
     if dialect == "postgres":
         return sql
-    from provisa.transpiler.transpile import transpile
+    from provisa.transpiler.transpile import transpile, transpile_to_trino
 
     # Provisa's transpiler, not sqlglot's: PostgreSQL's regexp_replace flag is no other engine's.
+    # Trino's entry also writes a replacement's group reference as Trino does ($1, REQ-2374's
+    # phonetic key).
+    if dialect == "trino":
+        return transpile_to_trino(sql, generated=False)
     return transpile(sql, dialect, generated=False)
 
 
 def node_sql(role: str, key_space: str | None, value_sql: str) -> str:
     """The node a value of ``role`` in ``key_space`` is, as SQL: ``i|<kind>|<v>``, ``n||<v>`` or
-    ``s|<space>|<v>``. Identifiers sort before names and names before surrogates, so a
-    component's least node is a name or identifier whenever it has one."""
-    prefix = {"identifier": "i", "name": "n", "surrogate": "s"}[role]
+    ``r|<space>|<v>`` (a row locator). Identifiers sort before names and names before row
+    locators, so a component's least node is a name or identifier whenever it has one."""
+    prefix = {"identifier": "i", "name": "n", LOCATOR: "r"}[role]
     space = key_space or ""
     return f"{_lit(prefix + '|' + space + '|')} || {value_sql}"
 
@@ -247,7 +313,7 @@ def _node_case(alias: str = "") -> str:
     return (
         f"CASE {alias}role WHEN 'identifier' THEN 'i|' || {alias}key_space || '|' || "
         f"{alias}norm_value WHEN 'name' THEN 'n||' || {alias}norm_value "
-        f"WHEN 'surrogate' THEN 's|' || {alias}key_space || '|' || {alias}norm_value END"
+        f"WHEN '{LOCATOR}' THEN 'r|' || {alias}key_space || '|' || {alias}norm_value END"
     )
 
 
@@ -257,9 +323,10 @@ def hub_key_sql(entity_name: str, node: str, *, dialect: str = "postgres") -> st
 
 
 def row_key_sql(entity_name: str, table_name: str, columns: Iterable[str], name_of=_ident) -> str:
-    """The key of a source row of ``table_name``: the entity, the table and the row's grounded
-    ``columns`` (each as ``name_of`` names it) as text, hashed. A grounded edge source reads its
-    rows by the same key (:mod:`provisa.entities.graph`)."""
+    """The key of a source row of ``table_name``: the entity, the table and the row's key
+    ``columns`` (its table's key, each as ``name_of`` names it) as text, hashed. A grounded edge
+    source reads its rows by the same key, and a foreign key holding a row's single-column key
+    locates that row by it (:mod:`provisa.entities.graph`)."""
     parts = " || '␟' || ".join(
         f"COALESCE(CAST({name_of(c)} AS TEXT), '')" for c in sorted(set(columns))
     )
@@ -291,9 +358,25 @@ def _negative(entity: Entity, grounding: Grounding, raw: str) -> str:
 
 
 def _table_observations(entity: Entity, groundings: list[Grounding]) -> str:
-    """Every observation of one table's grounded columns, in the observation table's columns."""
+    """Every observation of one table's grounded columns, and of its row locators, in the
+    observation table's columns. Its rows are located by its key (REQ-2281 amended 2026-12-02);
+    a table with no key is refused by name, never keyed by its values."""
     first = groundings[0]
-    columns = sorted({g.column_name for g in groundings})
+    if not first.key_columns:
+        raise EntityRefused(
+            f"Table {first.table_name!r} has no key, declared or inferred, so the rows of entity "
+            f"{entity.name!r} it holds cannot be located",
+            "entity.table_without_key",
+            entity=entity.name,
+            table=first.table_name,
+        )
+    columns = sorted(
+        {
+            *first.key_columns,
+            *(g.column_name for g in groundings),
+            *(c for c, _ in first.locators),
+        }
+    )
     listed = ", ".join(_ident(c) for c in columns)
     dated = (
         "CAST(NULL AS TIMESTAMP)"
@@ -302,24 +385,42 @@ def _table_observations(entity: Entity, groundings: list[Grounding]) -> str:
     )
     rows = (
         f"SELECT {listed}, {dated} AS seen_at, "
-        f"{row_key_sql(entity.name, first.table_name, columns)} AS row_key "
+        f"{row_key_sql(entity.name, first.table_name, first.key_columns)} AS row_key "
         f"FROM {first.table_ref} GROUP BY {listed}"
     )
-    parts: list[str] = []
-    for g in sorted(groundings, key=lambda g: g.column_name):
-        raw = f"CAST({_ident(g.column_name)} AS TEXT)"
-        norm = (
-            "NULLIF(raw_value, '')" if g.role == "attribute" else value_sql(entity, g, "raw_value")
-        )
-        parts.append(
-            f"SELECT {_lit(entity.name)} AS entity, row_key, {_lit(g.source_ref)} AS source_ref, "
-            f"{_lit(g.table_name)} AS source_table, {_lit(g.column_name)} AS source_column, "
-            f"{_lit(g.role)} AS role, "
-            f"{'CAST(NULL AS TEXT)' if g.key_space is None else _lit(g.key_space)} AS key_space, "
+
+    def observed(column: str, role: str, key_space: str | None, norm: str, extra: str) -> str:
+        raw = f"CAST({_ident(column)} AS TEXT)"
+        return (
+            f"SELECT {_lit(entity.name)} AS entity, row_key, "
+            f"{_lit(f'{first.table_name}.{column}')} AS source_ref, "
+            f"{_lit(first.table_name)} AS source_table, {_lit(column)} AS source_column, "
+            f"{_lit(role)} AS role, "
+            f"{'CAST(NULL AS TEXT)' if key_space is None else _lit(key_space)} AS key_space, "
             f"raw_value, norm_value, seen_at FROM (SELECT row_key, seen_at, raw_value, "
             f"{norm} AS norm_value FROM (SELECT row_key, seen_at, {raw} AS raw_value "
-            f"FROM r) r0) r1 WHERE norm_value IS NOT NULL{_negative(entity, g, 'raw_value')}"
+            f"FROM r) r0) r1 WHERE norm_value IS NOT NULL{extra}"
         )
+
+    parts = [
+        observed(
+            g.column_name,
+            g.role,
+            g.key_space,
+            (
+                "NULLIF(raw_value, '')"
+                if g.role == "attribute"
+                else value_sql(entity, g, "raw_value")
+            ),
+            _negative(entity, g, "raw_value"),
+        )
+        for g in sorted(groundings, key=lambda g: g.column_name)
+    ]
+    # A row locator's value is compared as its text alone: equal values in one space are one row.
+    parts.extend(
+        observed(column, LOCATOR, space, "NULLIF(raw_value, '')", "")
+        for column, space in first.locators
+    )
     return f"SELECT * FROM (WITH r AS ({rows}) {' UNION ALL '.join(parts)}) t"
 
 
@@ -464,12 +565,29 @@ class Resolution:
         self._pass = 1
 
     def _st(self, part: str) -> str:
-        return self.targets.stage_ref(f"{self.entity.name}__{part}")
+        return self.targets.stage_ref(entity_stage_name(self.entity.name, part))
 
     def stages(self) -> list[str]:
         return [
             self._st(p)
-            for p in ("obs", "ids", "rn", "pin", "lab", "lab2", "nl", "pair", "row", "link", "hub")
+            for p in (
+                "obs",
+                "ids",
+                "freq",
+                "mm",
+                "nw",
+                "rn",
+                "pin",
+                "lab",
+                "lab2",
+                "nl",
+                "pair",
+                "row",
+                "link",
+                "hub",
+                "blk",
+                "cand",
+            )
         ]
 
     def setup(self) -> list[str]:
@@ -500,10 +618,17 @@ class Resolution:
             f"norm_value FROM {self._st('obs')} WHERE role = 'identifier' "
             "AND domain_id IS NOT NULL"
         )
-        minting = " AND canon_rank IS NOT NULL" if self.entity.closed else ""
+        out.extend(self._name_weights())
+        minting = " AND o.canon_rank IS NOT NULL" if self.entity.closed else ""
+        # REQ-2372: a name too common to merge is a node of its own row alone.
+        node = (
+            "CASE WHEN o.role = 'name' AND NOT w.merges THEN 'n|' || o.row_key || '|' || "
+            f"o.norm_value ELSE {_node_case('o.')} END"
+        )
         out.append(
-            f"CREATE TABLE {self._st('rn')} AS SELECT DISTINCT row_key, {_node_case()} AS node "
-            f"FROM {self._st('obs')} WHERE role <> 'attribute'{minting}"
+            f"CREATE TABLE {self._st('rn')} AS SELECT DISTINCT o.row_key, {node} AS node "
+            f"FROM {self._st('obs')} o LEFT JOIN {self._st('nw')} w ON o.role = 'name' "
+            f"AND w.norm_value = o.norm_value WHERE o.role <> 'attribute'{minting}"
         )
         # No row is pinned in the first pass.
         out.append(
@@ -517,6 +642,42 @@ class Resolution:
             f"FROM {self._st('rn')} GROUP BY row_key"
         )
         return out
+
+    def _name_weights(self) -> list[str]:
+        """REQ-2372: each normalized name's frequency among the entity's name rows, the entity's
+        m estimated from its confirmed pairs (rows sharing an identifier value) whose names
+        agree, and each name's exact band weight, score and whether it merges."""
+        obs, ids = self._st("obs"), self._st("ids")
+        freq, mm, nw = self._st("freq"), self._st("mm"), self._st("nw")
+        named = f"SELECT DISTINCT row_key, norm_value FROM {obs} WHERE role = 'name'"
+        pairs = (
+            f"SELECT DISTINCT x.row_key AS a, y.row_key AS b FROM {ids} x JOIN {ids} y "
+            "ON y.key_space = x.key_space AND y.norm_value = x.norm_value AND x.row_key < y.row_key"
+        )
+        agreeing = (
+            "SELECT p.a, p.b, MAX(CASE WHEN nb.row_key IS NULL THEN 0 ELSE 1 END) AS agree "
+            f"FROM ({pairs}) p JOIN (SELECT DISTINCT row_key FROM {obs} WHERE role = 'name') hb "
+            f"ON hb.row_key = p.b JOIN ({named}) na ON na.row_key = p.a "
+            f"LEFT JOIN ({named}) nb ON nb.row_key = p.b AND nb.norm_value = na.norm_value "
+            "GROUP BY p.a, p.b"
+        )
+        threshold = self.entity.name_frequency_threshold
+        merges = "TRUE" if threshold is None else f"frequency <= {float(threshold)!r}"
+        frequencies = (
+            "SELECT f.norm_value, f.n AS rows_n, t.total, "
+            "CAST(f.n AS DOUBLE PRECISION) / t.total AS frequency, mm.m, mm.pairs AS m_pairs "
+            f"FROM {freq} f CROSS JOIN (SELECT COUNT(DISTINCT row_key) AS total FROM {obs} "
+            f"WHERE role = 'name') t CROSS JOIN {mm} mm"
+        )
+        return [
+            f"CREATE TABLE {freq} AS SELECT norm_value, COUNT(DISTINCT row_key) AS n FROM {obs} "
+            "WHERE role = 'name' GROUP BY norm_value",
+            f"CREATE TABLE {mm} AS SELECT pairs, {m_sql('agree', 'pairs')} AS m FROM ("
+            f"SELECT COUNT(*) AS pairs, COALESCE(SUM(agree), 0) AS agree FROM ({agreeing}) a) c",
+            f"CREATE TABLE {nw} AS SELECT norm_value, rows_n, total, frequency, m, m_pairs, "
+            f"{weight_sql('m', 'frequency')} AS weight, {score_sql('m', 'frequency')} AS score, "
+            f"{merges} AS merges FROM ({frequencies}) x",
+        ]
 
     def step(self) -> list[str]:
         rn, lab, lab2, nl = self._st("rn"), self._st("lab"), self._st("lab2"), self._st("nl")
@@ -613,33 +774,38 @@ class Resolution:
         """Each resolved row's hub key, score and match."""
         e = self.entity
         rn, lab = self._st("rn"), self._st("lab")
+        nw = self._st("nw")
+        # REQ-2372: a row reached through a name scores the best name it shares.
         strength = (
             f"SELECT rn.row_key, MAX(CASE WHEN rn.node LIKE 'i|%' THEN 1 "
-            f"WHEN rn.node LIKE 's|%' AND c.n > 1 THEN 1 ELSE 0 END) AS strong "
+            f"WHEN rn.node LIKE 'r|%' AND c.n > 1 THEN 1 ELSE 0 END) AS strong, "
+            "MAX(CASE WHEN rn.node LIKE 'n||%' AND c.n > 1 THEN w.score END) AS name_score "
             f"FROM {rn} rn JOIN (SELECT node, COUNT(*) AS n FROM {rn} GROUP BY node) c "
-            "ON c.node = rn.node GROUP BY rn.row_key"
+            f"ON c.node = rn.node LEFT JOIN {nw} w ON rn.node = 'n||' || w.norm_value "
+            "GROUP BY rn.row_key"
         )
         sizes = f"SELECT label, COUNT(*) AS size FROM {lab} GROUP BY label"
-        score = f"CASE WHEN s.strong = 1 OR z.size = 1 THEN 1.0 ELSE {NAME_SCORE!r} END"
+        score = "CASE WHEN s.strong = 1 OR z.size = 1 THEN 1.0 ELSE s.name_score END"
         match = "CASE WHEN s.strong = 1 OR z.size = 1 THEN 'exact' ELSE 'name' END"
         minted = (
             f"SELECT l.row_key, {_key(e.name, 'SUBSTRING(l.label, 2)')} AS hub_key, "
             f"CAST({score} AS DOUBLE PRECISION) AS score, {match} AS match "
             f"FROM {lab} l JOIN ({strength}) s ON s.row_key = l.row_key "
-            f"JOIN ({sizes}) z ON z.label = l.label WHERE l.label NOT LIKE '1s|%'"
+            f"JOIN ({sizes}) z ON z.label = l.label WHERE l.label NOT LIKE '1r|%'"
         )
         if not e.closed:
             return minted
         # A closed entity's other rows link to the canonical hub row they share a node with,
-        # an identifier or surrogate before a name, never to one holding a row they conflict
+        # an identifier or row locator before a name, never to one holding a row they conflict
         # with (REQ-2373).
         obs = self._st("obs")
         nl = f"SELECT rn.node, l.label FROM {rn} rn JOIN {lab} l ON l.row_key = rn.row_key"
         candidates = (
             f"SELECT DISTINCT o.row_key, nl.label, CASE WHEN nl.node LIKE 'n|%' THEN 0 ELSE 1 END "
-            f"AS strong FROM {obs} o JOIN ({nl}) nl ON nl.node = {_node_case('o.')} "
+            f"AS strong, w.score AS name_score FROM {obs} o JOIN ({nl}) nl "
+            f"ON nl.node = {_node_case('o.')} LEFT JOIN {nw} w ON nl.node = 'n||' || w.norm_value "
             f"WHERE o.role <> 'attribute' AND o.canon_rank IS NULL "
-            "AND nl.label NOT LIKE '1s|%'"
+            "AND nl.label NOT LIKE '1r|%'"
         )
         allowed = (
             f"SELECT c.* FROM ({candidates}) c WHERE NOT EXISTS (SELECT 1 FROM {lab} m "
@@ -647,16 +813,18 @@ class Resolution:
         )
         linked = (
             f"SELECT row_key, {_key(e.name, 'SUBSTRING(label, 2)')} AS hub_key, "
-            f"CAST(CASE WHEN strong = 1 THEN 1.0 ELSE {NAME_SCORE!r} END AS DOUBLE PRECISION) "
+            "CAST(CASE WHEN strong = 1 THEN 1.0 ELSE name_score END AS DOUBLE PRECISION) "
             "AS score, CASE WHEN strong = 1 THEN 'exact' ELSE 'name' END AS match FROM ("
-            "SELECT row_key, label, strong, ROW_NUMBER() OVER (PARTITION BY row_key "
-            f"ORDER BY strong DESC, label) AS rn FROM ({allowed}) c) b WHERE rn = 1"
+            "SELECT row_key, label, strong, name_score, ROW_NUMBER() OVER (PARTITION BY row_key "
+            f"ORDER BY strong DESC, name_score DESC, label) AS rn FROM ({allowed}) c) b "
+            "WHERE rn = 1"
         )
         return f"{minted} UNION ALL {linked}"
 
     def finish(self) -> list[str]:
-        """Every statement after the labels settle: links, hub, values, the vetoed pairs, then
-        (for a closed entity) the unmatched rows and (with a threshold) the fuzzy candidates."""
+        """Every statement after the labels settle: links, hub, values, the vetoed pairs, the
+        name weights, the candidates of names too common to merge, then (for a closed entity) the
+        unmatched rows and (with a threshold) the fuzzy candidates."""
         e = self.entity
         obs, row, link = self._st("obs"), self._st("row"), self._st("link")
         out = [f"CREATE TABLE {row} AS {self._rows()}"]
@@ -664,7 +832,7 @@ class Resolution:
             f"SELECT o.entity, r.hub_key, o.source_ref, o.source_table, o.source_column, "
             "o.raw_value, o.norm_value, o.role, o.key_space, o.row_key, r.score, r.match, "
             f"o.seen_at, o.domain_id, o.canon_rank FROM {obs} o JOIN {row} r "
-            "ON r.row_key = o.row_key"
+            f"ON r.row_key = o.row_key WHERE o.role <> {_lit(LOCATOR)}"
         )
         withheld = _withheld(self.exclusions)
         if withheld:
@@ -681,6 +849,9 @@ class Resolution:
         out.extend(self._hub())
         out.extend(self._values())
         out.extend(self._vetoes())
+        out.extend(self._weights())
+        out.extend(self._common())
+        out.extend(self._blocking())
         if e.closed:
             out.extend(self._unmatched())
         if e.fuzzy_threshold is not None:
@@ -846,35 +1017,138 @@ class Resolution:
             + ") v",
         ]
 
-    def _similarity(self, a: str, b: str) -> str:
-        return (
-            f"1.0 - CAST(levenshtein({a}, {b}) AS DOUBLE PRECISION) "
-            f"/ GREATEST(length({a}), length({b}))"
+    def _weights(self) -> list[str]:
+        """REQ-2372: each domain's names of ``entity`` with their weights, replacing the
+        entity's last ones: what a pair's explanation reads."""
+        e = self.entity
+        obs, nw = self._st("obs"), self._st("nw")
+        cols = _cols(WEIGHT_COLUMNS[1:], "w.")
+        out: list[str] = []
+        for d in self.domains:
+            ref = self.targets.weights_ref(d)
+            out.append(_create(ref, WEIGHT_COLUMNS))
+            out.append(f"DELETE FROM {ref} WHERE entity = {_lit(e.name)}")
+            out.append(
+                f"INSERT INTO {ref} ({_cols(WEIGHT_COLUMNS)}) SELECT {_lit(e.name)}, {cols} "
+                f"FROM {nw} w WHERE EXISTS (SELECT 1 FROM {obs} o WHERE o.role = 'name' "
+                f"AND o.norm_value = w.norm_value AND o.domain_id = {_lit(d)})"
+            )
+        return out
+
+    def _common(self) -> list[str]:
+        """REQ-2372: each name too common to merge (its frequency above the entity's
+        threshold), linked as a scored candidate (``candidate``) to every other hub row holding a
+        row of the same name, scored by its exact band. A candidate never merges; an excluded
+        link is never written as one, nor one between rows that conflict (REQ-2373)."""
+        link, nw = self._st("link"), self._st("nw")
+        scored = (
+            "SELECT l.entity, o.hub_key, l.source_ref, l.source_table, l.source_column, "
+            "l.raw_value, l.norm_value, l.role, l.key_space, l.row_key, "
+            "CAST(w.score AS DOUBLE PRECISION) AS score, 'candidate' AS match, l.seen_at, "
+            f"l.domain_id FROM {link} l JOIN {nw} w ON w.norm_value = l.norm_value "
+            f"AND NOT w.merges JOIN (SELECT DISTINCT hub_key, norm_value FROM {link} "
+            "WHERE role = 'name') o ON o.norm_value = l.norm_value AND o.hub_key <> l.hub_key "
+            "WHERE l.role = 'name'"
         )
+        where = (
+            f"NOT EXISTS (SELECT 1 FROM {link} m WHERE m.hub_key = c.hub_key "
+            f"AND {self._conflicts('c.row_key', 'm.row_key')})"
+        )
+        withheld = _withheld(self.exclusions)
+        if withheld:
+            where += f" AND NOT ({withheld})"
+        out: list[str] = []
+        for d in self.domains:
+            ref = self.targets.link_ref(d)
+            out.append(
+                f"INSERT INTO {ref} ({_cols(LINK_COLUMNS)}) SELECT DISTINCT {_cols(LINK_COLUMNS)} "
+                f"FROM ({scored}) c WHERE {where} AND domain_id = {_lit(d)}"
+            )
+        return out
+
+    def _blocking(self) -> list[str]:
+        """REQ-2374: each row's blocks (``blk``: row, domain, key, value), the candidate hub rows
+        of each row (``cand``: the hub rows holding a row of a block of its, by an equi-join on
+        the block, within blocks no larger than the entity's limit), and each domain's blocks past
+        the limit, replacing the entity's last ones. Only fuzzy matching and a closed entity's
+        unmatched rows read the candidates, so an entity with neither only clears its blocks."""
+        e = self.entity
+        obs, blk, cand, link = self._st("obs"), self._st("blk"), self._st("cand"), self._st("link")
+        limit = int(e.block_size_limit)
+        roles = {g.role for g in self.groundings} | ({"name"} if self.found else set())
+        keys = effective_keys(e.blocking_keys, roles)
+        selects = [
+            f"SELECT row_key, domain_id, {_lit(k.spec)} AS block_key, {k.sql('norm_value')} "
+            f"AS block_value FROM {obs} WHERE role = {_lit(k.role)}"
+            + ("" if k.kind is None else f" AND key_space = {_lit(k.kind)}")
+            for k in keys
+        ]
+        if not selects:
+            selects = [
+                "SELECT CAST(NULL AS TEXT) AS row_key, CAST(NULL AS TEXT) AS domain_id, "
+                "CAST(NULL AS TEXT) AS block_key, CAST(NULL AS TEXT) AS block_value WHERE 1 = 0"
+            ]
+        within = (
+            f"SELECT block_key, block_value FROM {blk} GROUP BY block_key, block_value "
+            f"HAVING COUNT(*) <= {limit}"
+        )
+        over = (
+            f"SELECT block_key, block_value, COUNT(*) AS size FROM {blk} "
+            f"GROUP BY block_key, block_value HAVING COUNT(*) > {limit}"
+        )
+        compared = e.fuzzy_threshold is not None or e.closed
+        out: list[str] = []
+        for d in self.domains:
+            ref = self.targets.blocks_ref(d)
+            out.append(_create(ref, BLOCK_COLUMNS))
+            out.append(f"DELETE FROM {ref} WHERE entity = {_lit(e.name)}")
+        if not compared:
+            return out
+        out += [
+            f"CREATE TABLE {blk} AS SELECT DISTINCT row_key, domain_id, block_key, block_value "
+            f"FROM ({' UNION ALL '.join(selects)}) b "
+            "WHERE block_value IS NOT NULL AND block_value <> ''",
+            f"CREATE TABLE {cand} AS SELECT DISTINCT a.row_key, l.hub_key FROM {blk} a "
+            f"JOIN ({within}) k ON k.block_key = a.block_key AND k.block_value = a.block_value "
+            f"JOIN {blk} b ON b.block_key = a.block_key AND b.block_value = a.block_value "
+            f"JOIN (SELECT DISTINCT row_key, hub_key FROM {link}) l ON l.row_key = b.row_key",
+        ]
+        for d in self.domains:
+            out.append(
+                f"INSERT INTO {self.targets.blocks_ref(d)} ({_cols(BLOCK_COLUMNS)}) SELECT {_lit(e.name)}, s.block_key, "
+                f"s.block_value, s.size, {limit} FROM ({over}) s WHERE EXISTS (SELECT 1 FROM {blk} "
+                "x WHERE x.block_key = s.block_key AND x.block_value = s.block_value "
+                f"AND x.domain_id = {_lit(d)})"
+            )
+        return out
 
     def _unmatched(self) -> list[str]:
         """REQ-2281 (amended 2026-12-01): a closed entity's rows that link to no canonical hub
-        row, each listed with its best candidate (by name similarity) and that score."""
+        row, each listed with its best candidate (by name similarity) among the hub rows sharing
+        a block with it (REQ-2374) and that score."""
         e = self.entity
         obs, row = self._st("obs"), self._st("row")
         hub = self.targets.hub_ref(e.name)
         rows = (
-            f"SELECT o.* FROM {obs} o WHERE o.role <> 'attribute' "
+            f"SELECT o.* FROM {obs} o WHERE o.role NOT IN ('attribute', {_lit(LOCATOR)}) "
             f"AND NOT EXISTS (SELECT 1 FROM {row} r WHERE r.row_key = o.row_key)"
         )
+        sim = similarity_sql("u.norm_value", "h.norm_name")
+        # REQ-2372: scored by the band the two names agree in, against the candidate's name.
         best = (
-            "SELECT row_key, hub_key, sim FROM (SELECT u.row_key, h.hub_key, "
-            f"{self._similarity('u.norm_value', 'h.norm_name')} AS sim, ROW_NUMBER() OVER "
-            "(PARTITION BY u.row_key ORDER BY "
-            f"{self._similarity('u.norm_value', 'h.norm_name')} DESC, h.hub_key) AS rn "
-            f"FROM ({rows}) u JOIN (SELECT hub_key, norm_name FROM {hub} WHERE retired = FALSE "
-            "AND excluded = FALSE AND norm_name IS NOT NULL) h ON TRUE "
+            "SELECT row_key, hub_key, score FROM (SELECT u.row_key, h.hub_key, "
+            f"{pair_score_sql(sim, 'w')} AS score, ROW_NUMBER() OVER "
+            f"(PARTITION BY u.row_key ORDER BY {sim} DESC, h.hub_key) AS rn "
+            f"FROM ({rows}) u JOIN {self._st('cand')} p ON p.row_key = u.row_key "
+            f"JOIN (SELECT hub_key, norm_name FROM {hub} WHERE retired = FALSE "
+            "AND excluded = FALSE AND norm_name IS NOT NULL) h ON h.hub_key = p.hub_key "
+            f"JOIN {self._st('nw')} w ON w.norm_value = h.norm_name "
             "WHERE u.role = 'name') c WHERE rn = 1"
         )
         listed = (
             "SELECT u.entity, b.hub_key, u.source_ref, u.source_table, u.source_column, "
             "u.raw_value, u.norm_value, u.role, u.key_space, u.row_key, "
-            f"CAST(b.sim * {NAME_SCORE!r} AS DOUBLE PRECISION) AS score, 'unmatched' AS match, "
+            "CAST(b.score AS DOUBLE PRECISION) AS score, 'unmatched' AS match, "
             f"u.seen_at, u.domain_id FROM ({rows}) u LEFT JOIN ({best}) b ON b.row_key = u.row_key"
         )
         out: list[str] = []
@@ -888,21 +1162,25 @@ class Resolution:
 
     def _fuzzy(self) -> list[str]:
         """REQ-2281 MATCHING: each name linked to a hub row, also linked as a scored candidate to
-        every other in-service hub row whose name is similar enough (``fuzzy_threshold``), scored
-        by that similarity times :data:`NAME_SCORE`. A candidate never merges; an excluded link is
-        never written as one, nor one between rows that conflict (REQ-2373)."""
+        every other in-service hub row sharing a block with its row (REQ-2374) whose name is
+        similar enough (``fuzzy_threshold``), scored
+        by the Levenshtein similarity band the two names agree in against the frequency of the
+        candidate's name (REQ-2372). A candidate never merges; an excluded link is never written
+        as one, nor one between rows that conflict (REQ-2373)."""
         e = self.entity
         assert e.fuzzy_threshold is not None
         link, hub = self._st("link"), self.targets.hub_ref(e.name)
-        sim = self._similarity("l.norm_value", "h.norm_name")
+        sim = similarity_sql("l.norm_value", "h.norm_name")
         scored = (
             "SELECT l.entity, h.hub_key, l.source_ref, l.source_table, l.source_column, "
             "l.raw_value, l.norm_value, l.role, l.key_space, l.row_key, "
-            f"CAST(({sim}) * {NAME_SCORE!r} AS DOUBLE PRECISION) AS score, 'fuzzy' AS match, "
+            f"CAST({pair_score_sql(sim, 'w')} AS DOUBLE PRECISION) AS score, 'fuzzy' AS match, "
             f"l.seen_at, l.domain_id, {sim} AS sim FROM {link} l "
+            f"JOIN {self._st('cand')} p ON p.row_key = l.row_key "
             f"JOIN (SELECT hub_key, norm_name FROM {hub} WHERE retired = FALSE "
-            "AND excluded = FALSE AND norm_name IS NOT NULL) h ON h.hub_key <> l.hub_key "
-            "WHERE l.role = 'name'"
+            "AND excluded = FALSE AND norm_name IS NOT NULL) h ON h.hub_key = p.hub_key "
+            "AND h.hub_key <> l.hub_key "
+            f"JOIN {self._st('nw')} w ON w.norm_value = h.norm_name WHERE l.role = 'name'"
         )
         where = (
             f"sim >= {float(e.fuzzy_threshold)!r} AND sim < 1 AND NOT EXISTS (SELECT 1 FROM {link} "

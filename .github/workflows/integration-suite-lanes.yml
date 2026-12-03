@@ -360,9 +360,29 @@ jobs:
         with:
           phase: prime
 
+  # The pgwire connector bundles (REQ-294) are asked of Maven Central once per pin, here: every
+  # job below that stages or serves one needs this one and restores its cache
+  # (.github/actions/pgwire-bundles), so parallel jobs never fetch the same bundle at once (Demo
+  # bundles run 46896937727: HTTP 429 for pgwire-shared-linux-x86_64 from every job together).
+  pgwire-bundles:
+    name: pgwire bundles
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - uses: ./.github/actions/setup-python
+        with:
+          cache: "true"
+      - uses: ./.github/actions/pgwire-bundles
+        with:
+          phase: prime
+
   suite:
     name: ${{ matrix.lane }}${{ matrix.shard && format(' {0}', matrix.shard) || '' }}
-    needs: [plan, trino-plugins]
+    needs: [plan, trino-plugins, pgwire-bundles]
     if: github.event_name != 'schedule' && needs.plan.outputs.suite == 'true'
     strategy:
       fail-fast: false
@@ -382,10 +402,14 @@ jobs:
       # with Maven against the server it starts; the driver is built for Java 21.
       java: ${{ matrix.lane == 'core' }}
       trino-plugins: true
+      pgwire-bundles: true
       zaychik-image: true
       # tests/integration/test_master_key_survives_recreate_compose.py builds the app image.
       pyodide-downloads: true
       duckdb-ext-wheels: true
+      # test_code_source_remote_host.py and test_code_source_attach_trino.py build a Python code
+      # source's image, whose CPython is the pinned provisa-python-runtime wheel.
+      python-runtime-wheels: true
       image-cache: true
       splunk-cim-cache: true
       env: |
@@ -464,10 +488,32 @@ jobs:
       - name: Tag the zaychik image the chart deploys
         run: docker tag zaychik:latest provisa-zaychik:latest
 
-      # tests/e2e/test_helm_minikube.py builds provisa:latest, starts a minikube profile of its own
+      # provisa:latest is built here, from the layer cache of earlier runs, not by the test: an
+      # uncached build overran the test's 600 s build deadline (release 516 run 46950732630, 17
+      # tests failed with TimeoutExpired). The test is told it is prebuilt and fails if it is absent.
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build the provisa image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.dev
+          load: true
+          provenance: false
+          tags: provisa:latest
+          build-contexts: |
+            pyodide-downloads=${{ env.PROVISA_NOTEBOOK_DOWNLOADS }}
+            duckdb-ext-wheels=${{ env.PROVISA_DUCKDB_EXT_WHEELS }}
+          cache-from: type=gha,scope=cluster-provisa-image
+          cache-to: type=gha,scope=cluster-provisa-image,mode=max
+
+      # tests/e2e/test_helm_minikube.py loads provisa:latest, starts a minikube profile of its own
       # under a kubeconfig of its own, installs the chart with auth.provider=local, and deletes the
       # profile however it ends.
       - name: Run lane
+        env:
+          PROVISA_PREBUILT_APP_IMAGE: "1"
         run: |
           uv run python scripts/ci/run_lane.py cluster --junitxml results/cluster/junit.xml
 
@@ -482,7 +528,7 @@ jobs:
 
   warehouse:
     name: warehouse (live cloud warehouses)
-    needs: [plan, trino-plugins]
+    needs: [plan, trino-plugins, pgwire-bundles]
     if: (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.include_warehouse)) && needs.plan.outputs.warehouse == 'true'
     # REQ-254: one run at a time on the live compute every run shares (the Databricks SQL
     # warehouse, the Snowflake warehouse, the Fabric capacity). This job wakes them and stops them
@@ -660,6 +706,13 @@ jobs:
       - name: Azure CLI login (Synapse provisioning)
         run: az login --service-principal -u "$AZURE_CLIENT_ID" -p "$AZURE_CLIENT_SECRET" --tenant "$AZURE_TENANT_ID" --output none
 
+      # Before any staging: every bundle is restored from the priming job's cache and none is
+      # fetched here (.github/actions/pgwire-bundles).
+      - name: Restore pgwire bundles
+        uses: ./.github/actions/pgwire-bundles
+        with:
+          phase: restore
+
       - name: Stack slots on this runner
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -738,7 +791,7 @@ jobs:
   # the Snowflake warehouse suspended, whatever happened.
   warehouse-ui:
     name: warehouse UI (live cloud warehouses, Playwright)
-    needs: plan
+    needs: [plan, pgwire-bundles]
     if: (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (inputs.include_warehouse || inputs.ui_specs != ''))) && inputs.tests == ''
     concurrency:
       group: live-cloud-warehouses
@@ -755,6 +808,8 @@ jobs:
       python-extras: dev cassandra saphana gx soda
       ui: chromium
       ui-timeout: 12
+      # ui-core-prepare.sh stages the file, Splunk and SharePoint bundles: restored, not fetched.
+      pgwire-bundles: true
       # One worker, a backend and a browser, on the 4-vCPU runner, as each ui-e2e-core.yml shard
       # runs: two held a core runner at a load of about 10 (run 43995449668's sampler), several
       # times slower than the specs' bounds allow. Not sharded: its seven specs took 18.3 min at two
@@ -805,7 +860,7 @@ jobs:
   # on the org, so a rerun within the cache's day costs the test's statements and no describe.
   salesforce:
     name: salesforce (live org)
-    needs: [plan, trino-plugins]
+    needs: [plan, trino-plugins, pgwire-bundles]
     if: (github.event_name == 'workflow_dispatch' && inputs.include_salesforce) && needs.plan.outputs.salesforce == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -829,6 +884,13 @@ jobs:
         with:
           cache: "true"
           client: "true"
+
+      # Before any staging: every bundle is restored from the priming job's cache and none is
+      # fetched here (.github/actions/pgwire-bundles).
+      - name: Restore pgwire bundles
+        uses: ./.github/actions/pgwire-bundles
+        with:
+          phase: restore
 
       # REQ-294: a running Provisa never fetches a bundle; this one is staged here, for the lane.
       - name: Stage the salesforce pgwire bundle
@@ -908,7 +970,7 @@ jobs:
   # makes its own Glue database and S3 prefix and removes them.
   athena:
     name: athena (live account)
-    needs: [plan, trino-plugins]
+    needs: [plan, trino-plugins, pgwire-bundles]
     if: (github.event_name == 'workflow_dispatch' && inputs.include_athena) && needs.plan.outputs.athena == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -953,6 +1015,13 @@ jobs:
             exit 1
           fi
 
+      # Before any staging: every bundle is restored from the priming job's cache and none is
+      # fetched here (.github/actions/pgwire-bundles).
+      - name: Restore pgwire bundles
+        uses: ./.github/actions/pgwire-bundles
+        with:
+          phase: restore
+
       - name: Stack slots on this runner
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -974,7 +1043,7 @@ jobs:
   # The live ServiceNow instance (REQ-1954): a dispatch asks for it, as for the Salesforce org.
   servicenow:
     name: servicenow (live instance)
-    needs: [plan, trino-plugins]
+    needs: [plan, trino-plugins, pgwire-bundles]
     if: (github.event_name == 'workflow_dispatch' && inputs.include_servicenow) && needs.plan.outputs.servicenow == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -1019,6 +1088,13 @@ jobs:
             exit 1
           fi
 
+      # Before any staging: every bundle is restored from the priming job's cache and none is
+      # fetched here (.github/actions/pgwire-bundles).
+      - name: Restore pgwire bundles
+        uses: ./.github/actions/pgwire-bundles
+        with:
+          phase: restore
+
       # The ServiceNow server is the pinned release's pgwire-servicenow bundle
       # (provisa/runtime_deps/pgwire_bundles.py RELEASE_TAG). REQ-294: a running Provisa never
       # fetches a bundle; this one is staged here, for the lane.
@@ -1050,7 +1126,7 @@ jobs:
   # directly, so no stack is brought up (PYTEST_NO_DOCKER) and no Trino plugin is fetched.
   microsoft_365:
     name: microsoft_365 (live tenant)
-    needs: plan
+    needs: [plan, pgwire-bundles]
     if: (github.event_name == 'workflow_dispatch' && inputs.include_microsoft_365) && needs.plan.outputs.microsoft_365 == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -1091,6 +1167,13 @@ jobs:
             exit 1
           fi
 
+      # Before any staging: every bundle is restored from the priming job's cache and none is
+      # fetched here (.github/actions/pgwire-bundles).
+      - name: Restore pgwire bundles
+        uses: ./.github/actions/pgwire-bundles
+        with:
+          phase: restore
+
       # REQ-294: a running Provisa never fetches a bundle; the OneDrive live test reads a folder
       # through the pgwire-file bundle, staged here for the lane.
       - name: Stage the file pgwire bundle
@@ -1116,7 +1199,7 @@ jobs:
   # directly, so no stack is brought up (PYTEST_NO_DOCKER) and no Trino plugin is fetched.
   google_workspace:
     name: google_workspace (live domain)
-    needs: plan
+    needs: [plan, pgwire-bundles]
     if: (github.event_name == 'workflow_dispatch' && inputs.include_google_workspace) && needs.plan.outputs.google_workspace == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -1156,6 +1239,13 @@ jobs:
           fi
           printf '%s' "$GWS_SERVICE_ACCOUNT_KEY" > "$RUNNER_TEMP/gws-key.json"
           echo "GWS_SERVICE_ACCOUNT_KEY_FILE=$RUNNER_TEMP/gws-key.json" >> "$GITHUB_ENV"
+
+      # Before any staging: every bundle is restored from the priming job's cache and none is
+      # fetched here (.github/actions/pgwire-bundles).
+      - name: Restore pgwire bundles
+        uses: ./.github/actions/pgwire-bundles
+        with:
+          phase: restore
 
       # REQ-294: a running Provisa never fetches a bundle; the Drive live test reads a folder
       # through the pgwire-file bundle, staged here for the lane.

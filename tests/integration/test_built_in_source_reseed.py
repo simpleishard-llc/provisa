@@ -98,12 +98,14 @@ async def seeded_schema(docker_postgres, monkeypatch):
         engine.dispose()
 
 
-async def test_derived_sentinel_follows_the_repinned_engine(seeded_schema):
+async def test_derived_sentinel_is_typed_derived_whichever_the_engine(seeded_schema):
+    # REQ-2251: the sentinel is a source type with a descriptor, never the engine's name, so
+    # repinning the engine leaves it as it was.
     await seeded_schema.seed("duckdb")
-    assert (await seeded_schema.row(DERIVED_SOURCE_ID))["type"] == "duckdb"
+    assert (await seeded_schema.row(DERIVED_SOURCE_ID))["type"] == "derived"
 
     await seeded_schema.seed("trino")
-    assert (await seeded_schema.row(DERIVED_SOURCE_ID))["type"] == "trino"
+    assert (await seeded_schema.row(DERIVED_SOURCE_ID))["type"] == "derived"
 
 
 async def test_otel_dialect_follows_the_repinned_engine(seeded_schema):

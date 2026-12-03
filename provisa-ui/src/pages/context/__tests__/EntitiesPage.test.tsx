@@ -4,19 +4,21 @@
 // This source code is licensed under the Business Source License 1.1
 // found in the LICENSE file in the root directory of this source tree.
 
-// REQ-2281 (amended 2026-12-01): Context > Entities. Asserted here: the tabs (Entities,
-// Relationship types, Settings) in the URL; one line per entity with its description, owner and
+// REQ-2281 (amended 2026-12-01): Context > Entities. Asserted here: the four tabs (Entities,
+// Relationship types, Review, Settings with the review's thresholds) in the URL; one line per entity with its description, owner and
 // feeding domains; no + Entity, and an empty list pointing to the Ontology page; the detail panel
 // opens from its deep link with its term (linked), its groundings and roles, its canonical setting
 // in order, its normalization, its references by domain with the count of those the reader cannot
 // read, and its edges as a read-only list linking to their relationships; a reader without the
 // right edits nothing; a steward edits the rules, the canonical setting and the grounding roles.
+// The panel's Edit and Refresh are borderless icon buttons named for what they do; its body is in
+// the Overview, Sources, Matching and References tabs, the tab named in the address (?section=).
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, within } from "../../../test-utils/render";
 import userEvent from "@testing-library/user-event";
 import type { EntityDetail, EntitySummary, TermGrounding } from "../../../api/entities";
-import type { EdgeDeclaration, EdgeType } from "../../../api/entityGraph";
+import type { EdgeType, StatingRelationship } from "../../../api/entityGraph";
 import { expectFilterFindsEveryCell } from "../../../test-utils/listFilter";
 
 const auth = vi.hoisted(() => ({ capabilities: ["glossary_read"], role: { id: "analyst" } }));
@@ -41,7 +43,9 @@ vi.mock("../../../api/entities", async (importOriginal) => ({
 
 const graphApi = vi.hoisted(() => ({
   fetchEdgeTypes: vi.fn(),
-  fetchEdgeDeclarations: vi.fn(),
+  fetchStatingRelationships: vi.fn(),
+  fetchEdgeReview: vi.fn(),
+  fetchEdgeThresholds: vi.fn(),
   createEdgeType: vi.fn(),
   removeEdgeType: vi.fn(),
 }));
@@ -75,6 +79,7 @@ import { EntitiesPage } from "../EntitiesPage";
 const SCAN = {
   state: "built" as const,
   refreshed_at: "2026-11-30 10:00:00",
+  built_at: "2026-11-30 10:00:00",
   domains: ["crm"],
   error: null,
 };
@@ -89,6 +94,9 @@ const PARTY: EntitySummary = {
   disclosure: "count",
   survivorship: "most_complete",
   fuzzy_threshold: null,
+  name_frequency_threshold: null,
+  blocking_keys: null,
+  block_size_limit: 1000,
   owner: "steward@acme",
   created_at: "2026-11-30T10:00:00Z",
   sources: [
@@ -115,12 +123,15 @@ const grounding = (over: Partial<TermGrounding>): TermGrounding => ({
   table_name: "customers",
   column_name: "email",
   data_type: "varchar",
+  integer: false,
+  key: false,
   role: "identifier",
   key_space: "email_address",
   survivorship: null,
   suggested: { role: "identifier", key_space: "email_address" },
   source: true,
   not_a_source: null,
+  references: null,
   ...over,
 });
 
@@ -152,6 +163,7 @@ const detail = (canEdit: boolean): EntityDetail => ({
   can_edit: canEdit,
   groundings: [EMAIL, NAME, PENDING],
   hidden_groundings: 1,
+  kinds: [{ id: "email_address", label: "Email address", numeric: false }],
   aliases: [{ alias: "noreply@x.com", canonical: null, negative: true, reason: "system" }],
   exclusions: [
     {
@@ -168,18 +180,18 @@ const detail = (canEdit: boolean): EntityDetail => ({
 });
 
 const EMPLOYS: EdgeType = {
-  name: "employs",
+  name: "EMPLOYS",
   from_entity: "company",
   to_entity: "party",
-  inverse_name: "employed_by",
+  inverse_name: "EMPLOYED_BY",
   hierarchical: false,
   transitive: false,
   description: null,
   cypher_type: "EMPLOYS",
 };
 
-const STAFF: EdgeDeclaration = {
-  id: 4,
+const STAFF: StatingRelationship = {
+  id: "rel-9",
   relationship_id: "rel-9",
   table_id: 21,
   table_name: "staff",
@@ -188,13 +200,10 @@ const STAFF: EdgeDeclaration = {
   target_table_id: 20,
   target_table_name: "companies",
   target_column: "id",
-  edge_type: "employs",
-  kind_column: null,
-  kind_map: null,
-  valid_from_column: null,
-  valid_to_column: null,
-  declared_by: "steward",
-  can_withdraw: false,
+  edge_type: "EMPLOYS",
+  origin: "accepted",
+  row_entity: "party",
+  end_entity: "company",
 };
 
 beforeEach(() => {
@@ -207,10 +216,21 @@ beforeEach(() => {
     hidden_count: 2,
   });
   graphApi.fetchEdgeTypes.mockResolvedValue({ can_create: false, types: [EMPLOYS], scan: SCAN });
-  graphApi.fetchEdgeDeclarations.mockResolvedValue({
-    declarations: [STAFF],
+  graphApi.fetchStatingRelationships.mockResolvedValue({ relationships: [STAFF], hidden_count: 0 });
+  graphApi.fetchEdgeThresholds.mockResolvedValue({
+    auto_threshold: 0.9,
+    floor: 0.3,
+    can_edit: false,
+  });
+  graphApi.fetchEdgeReview.mockResolvedValue({
+    items: [],
+    applied: [],
+    rejected: [],
+    typed: [],
     hidden_count: 0,
-    relationships: [],
+    thresholds: { auto_threshold: 0.9, floor: 0.3, can_edit: false },
+    types: [EMPLOYS],
+    can_decide: false,
   });
 });
 
@@ -240,16 +260,21 @@ describe("EntitiesPage", () => {
     );
   });
 
-  it("has the Entities, Relationship types and Settings tabs, the tab in the URL", async () => {
+  it("has the Entities, Relationship types, Review and Settings tabs, the tab in the URL", async () => {
     api.fetchEntities.mockResolvedValue({ can_create: false, entities: [PARTY] });
     render(<EntitiesPage />, { initialEntries: ["/context/entities?tab=types"] });
-    expect(await screen.findByTestId("entity-graph-type-employs")).toBeInTheDocument();
+    expect(await screen.findByTestId("entity-graph-type-EMPLOYS")).toBeInTheDocument();
     expect(screen.queryByTestId("entities-table")).toBeNull();
     // No edge declarations: edges follow from relationship kinds.
     expect(screen.queryByTestId("entity-graph-declarations")).toBeNull();
+    await userEvent.click(screen.getByTestId("entities-tab-review"));
+    expect(await screen.findByTestId("entity-review-empty")).toBeInTheDocument();
     await userEvent.click(screen.getByTestId("entities-tab-settings"));
     expect(await screen.findByTestId("text-scan-settings")).toBeInTheDocument();
     expect(screen.getByTestId("text-scan-status")).toBeInTheDocument();
+    // The review's thresholds, read only to a reader who may not change org settings.
+    expect(await screen.findByTestId("entity-thresholds-auto")).toHaveValue("90%");
+    expect(screen.queryByTestId("entity-thresholds-save")).toBeNull();
     await userEvent.click(screen.getByTestId("entities-tab-entities"));
     expect(await screen.findByTestId("entity-row-party")).toBeInTheDocument();
   });
@@ -264,6 +289,9 @@ describe("EntitiesPage", () => {
       "href",
       "/context/ontology?term=7",
     );
+    // A reader who is not the entity's steward edits nothing.
+    expect(within(panel).queryByTestId("entity-edit-party")).not.toBeInTheDocument();
+    await userEvent.click(within(panel).getByTestId("entity-tab-sources"));
     const roles = within(panel).getByTestId("entity-groundings");
     expect(within(roles).getByTestId("entity-grounding-1.email").textContent).toContain(
       "Identifier",
@@ -278,18 +306,103 @@ describe("EntitiesPage", () => {
       "crm.customers.full_name",
       "crm.customers.email",
     ]);
+    await userEvent.click(within(panel).getByTestId("entity-tab-matching"));
     expect(within(panel).getByTestId("entity-normalization").textContent).toContain(
       "email_address",
     );
+    expect(within(panel).getByTestId("entity-aliases").textContent).toContain("noreply@x.com");
+    expect(within(panel).getByTestId("entity-exclusions")).toBeInTheDocument();
+    expect(within(panel).queryByTestId("entity-reverse-3")).not.toBeInTheDocument();
+    expect(within(panel).queryByTestId("entity-alias-form")).not.toBeInTheDocument();
+    await userEvent.click(within(panel).getByTestId("entity-tab-references"));
     expect((await within(panel).findByTestId("entity-references-crm")).textContent).toContain(
       "customers.email",
     );
     expect(within(panel).getByTestId("entity-hidden-references")).toBeInTheDocument();
-    expect(within(panel).getByTestId("entity-aliases").textContent).toContain("noreply@x.com");
-    // A reader who is not the entity's steward edits nothing.
-    expect(within(panel).queryByTestId("entity-edit-party")).not.toBeInTheDocument();
-    expect(within(panel).queryByTestId("entity-reverse-3")).not.toBeInTheDocument();
-    expect(within(panel).queryByTestId("entity-alias-form")).not.toBeInTheDocument();
+  });
+
+  it("shows Edit and Refresh as borderless icon buttons named for what they do", async () => {
+    api.fetchEntities.mockResolvedValue({ can_create: true, entities: [PARTY] });
+    api.fetchEntity.mockResolvedValue(detail(true));
+    render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
+    await screen.findByTestId("entity-detail-party");
+    // In the panel's head, beside the entity's name.
+    const edit = screen.getByRole("button", { name: "Edit" });
+    const refresh = screen.getByRole("button", { name: "Refresh" });
+    expect(edit).toHaveAttribute("data-testid", "entity-edit-party");
+    expect(refresh).toHaveAttribute("data-testid", "entity-refresh-party");
+    for (const icon of [edit, refresh]) {
+      // An icon, no word.
+      expect(icon.querySelector("svg")).not.toBeNull();
+      expect(icon.textContent).toBe("");
+      expect(icon).toHaveAttribute("data-variant", "subtle");
+    }
+  });
+
+  it("puts each section on its tab, Overview first", async () => {
+    api.fetchEntities.mockResolvedValue({ can_create: true, entities: [PARTY] });
+    api.fetchEntity.mockResolvedValue(detail(true));
+    render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
+    const panel = await screen.findByTestId("entity-detail-party");
+    const tabs = within(panel).getAllByRole("tab");
+    expect(tabs.map((tab) => tab.textContent)).toEqual([
+      "Overview",
+      "Sources",
+      "Matching",
+      "References",
+    ]);
+    expect(within(panel).getByTestId("entity-tab-overview")).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    const sectionsOf: Record<string, string[]> = {
+      overview: ["entity-read-party", "entity-scan-detail-party"],
+      sources: ["entity-groundings", "entity-canonical"],
+      matching: [
+        "entity-normalization",
+        "entity-aliases-section",
+        "entity-matching-party",
+        "entity-exclusions-section",
+      ],
+      references: ["entity-references", "entity-edges"],
+    };
+    const every = Object.values(sectionsOf).flat();
+    for (const [tab, ids] of Object.entries(sectionsOf)) {
+      await userEvent.click(within(panel).getByTestId(`entity-tab-${tab}`));
+      for (const id of every)
+        if (ids.includes(id)) expect(await within(panel).findByTestId(id)).toBeInTheDocument();
+        else expect(within(panel).queryByTestId(id)).toBeNull();
+    }
+    const overview = () => within(panel).getByTestId("entity-tab-overview");
+    await userEvent.click(overview());
+    const read = await within(panel).findByTestId("entity-read-party");
+    for (const label of ["Definition", "Owner", "Closed"])
+      expect(read.textContent).toContain(label);
+    expect(read.textContent).not.toContain("Fuzzy-match threshold");
+    await userEvent.click(within(panel).getByTestId("entity-tab-matching"));
+    const matching = within(panel).getByTestId("entity-matching-party");
+    for (const label of [
+      "Fuzzy-match threshold",
+      "Common-name threshold",
+      "Blocking keys",
+      "Block size limit",
+    ])
+      expect(matching.textContent).toContain(label);
+  });
+
+  it("opens the tab the address names", async () => {
+    api.fetchEntities.mockResolvedValue({ can_create: true, entities: [PARTY] });
+    api.fetchEntity.mockResolvedValue(detail(true));
+    render(<EntitiesPage />, {
+      initialEntries: ["/context/entities?entity=party&section=matching"],
+    });
+    const panel = await screen.findByTestId("entity-detail-party");
+    expect(within(panel).getByTestId("entity-tab-matching")).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(within(panel).getByTestId("entity-normalization")).toBeInTheDocument();
+    expect(within(panel).queryByTestId("entity-read-party")).toBeNull();
   });
 
   it("lists the entity's edges read only, each linking to its relationship", async () => {
@@ -297,10 +410,12 @@ describe("EntitiesPage", () => {
     api.fetchEntity.mockResolvedValue(detail(true));
     // The relationship links for a reader who opens the Relationships page.
     auth.capabilities = ["glossary_read", "create_relationship"];
-    render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
-    const edge = await screen.findByTestId("entity-edge-4");
-    expect(edge.textContent).toContain("employs");
-    expect(within(edge).getByTestId("entity-edge-relationship-4")).toHaveAttribute(
+    render(<EntitiesPage />, {
+      initialEntries: ["/context/entities?entity=party&section=references"],
+    });
+    const edge = await screen.findByTestId("entity-edge-rel-9");
+    expect(edge.textContent).toContain("EMPLOYS");
+    expect(within(edge).getByTestId("entity-edge-relationship-rel-9")).toHaveAttribute(
       "href",
       "/relationships?relationship=rel-9",
     );
@@ -313,7 +428,8 @@ describe("EntitiesPage", () => {
     api.updateEntity.mockResolvedValue({ name: "party" });
     render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
     const panel = await screen.findByTestId("entity-detail-party");
-    expect(within(panel).getByTestId("entity-read-party").textContent).toContain("0.9");
+    await userEvent.click(within(panel).getByTestId("entity-tab-matching"));
+    expect(within(panel).getByTestId("entity-matching-party").textContent).toContain("0.9");
     await userEvent.click(screen.getByTestId("entity-edit-party"));
     const field = await screen.findByTestId("entity-fuzzy-threshold");
     expect(field).toHaveValue("0.9");
@@ -327,6 +443,9 @@ describe("EntitiesPage", () => {
       disclosure: "count",
       survivorship: "most_complete",
       fuzzy_threshold: null,
+      name_frequency_threshold: null,
+      blocking_keys: null,
+      block_size_limit: 1000,
       canonical: [
         { table_id: 1, column_name: "full_name" },
         { table_id: 1, column_name: "email" },
@@ -336,6 +455,84 @@ describe("EntitiesPage", () => {
     // No role was changed.
     expect(api.confirmGroundingRole).not.toHaveBeenCalled();
     expect(api.withdrawGroundingRole).not.toHaveBeenCalled();
+  });
+
+  it("shows the common-name threshold and lets a steward set and clear it (REQ-2372)", async () => {
+    api.fetchEntities.mockResolvedValue({ can_create: true, entities: [PARTY] });
+    api.fetchEntity.mockResolvedValue({ ...detail(true), name_frequency_threshold: 0.02 });
+    api.updateEntity.mockResolvedValue({ name: "party" });
+    render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
+    const panel = await screen.findByTestId("entity-detail-party");
+    await userEvent.click(within(panel).getByTestId("entity-tab-matching"));
+    const read = within(panel).getByTestId("entity-matching-party");
+    expect(read.textContent).toContain("Common-name threshold");
+    expect(read.textContent).toContain("0.02");
+    await userEvent.click(screen.getByTestId("entity-edit-party"));
+    const field = await screen.findByTestId("entity-name-frequency-threshold");
+    expect(field).toHaveValue("0.02");
+    await userEvent.clear(field);
+    await userEvent.type(field, "0.005");
+    await userEvent.click(screen.getByTestId("entity-edit-submit"));
+    expect(api.updateEntity).toHaveBeenLastCalledWith(
+      "party",
+      expect.objectContaining({ name_frequency_threshold: 0.005, fuzzy_threshold: null }),
+    );
+    await userEvent.click(await screen.findByTestId("entity-edit-party"));
+    const again = await screen.findByTestId("entity-name-frequency-threshold");
+    await userEvent.clear(again);
+    await userEvent.click(screen.getByTestId("entity-edit-submit"));
+    // Blank lets every equal name merge.
+    expect(api.updateEntity).toHaveBeenLastCalledWith(
+      "party",
+      expect.objectContaining({ name_frequency_threshold: null }),
+    );
+  });
+
+  it("shows the blocking keys and block size limit and lets a steward set them (REQ-2374)", async () => {
+    api.fetchEntities.mockResolvedValue({ can_create: true, entities: [PARTY] });
+    api.fetchEntity.mockResolvedValue({
+      ...detail(true),
+      blocking_keys: ["prefix:4"],
+      block_size_limit: 500,
+    });
+    api.updateEntity.mockResolvedValue({ name: "party" });
+    render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
+    const panel = await screen.findByTestId("entity-detail-party");
+    await userEvent.click(within(panel).getByTestId("entity-tab-matching"));
+    const read = within(panel).getByTestId("entity-matching-party");
+    expect(read.textContent).toContain("Blocking keys");
+    expect(read.textContent).toContain("First 4 characters");
+    expect(read.textContent).toContain("500");
+    await userEvent.click(screen.getByTestId("entity-edit-party"));
+    const limit = await screen.findByTestId("entity-block-size-limit");
+    expect(limit).toHaveValue("500");
+    await userEvent.clear(limit);
+    await userEvent.type(limit, "250");
+    await userEvent.click(screen.getByRole("textbox", { name: "Blocking keys" }));
+    // An identifier kind's prefix is offered for each identifier grounding's kind.
+    expect(
+      screen.getByRole("option", { name: "First 4 characters of email_address", hidden: true }),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("option", { name: "First word", hidden: true }));
+    await userEvent.click(screen.getByTestId("entity-edit-submit"));
+    expect(api.updateEntity).toHaveBeenLastCalledWith(
+      "party",
+      expect.objectContaining({
+        blocking_keys: ["prefix:4", "first_token"],
+        block_size_limit: 250,
+      }),
+    );
+  });
+
+  it("blocks by the roles' defaults when no key is picked (REQ-2374)", async () => {
+    api.fetchEntities.mockResolvedValue({ can_create: true, entities: [PARTY] });
+    api.fetchEntity.mockResolvedValue(detail(true));
+    render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
+    const panel = await screen.findByTestId("entity-detail-party");
+    await userEvent.click(within(panel).getByTestId("entity-tab-matching"));
+    expect(within(panel).getByTestId("entity-matching-party").textContent).toContain(
+      "Phonetic key and first word",
+    );
   });
 
   it("confirms a grounding's role, and says when it went as a request", async () => {
@@ -368,7 +565,9 @@ describe("EntitiesPage", () => {
     api.fetchEntities.mockResolvedValue({ can_create: true, entities: [PARTY] });
     api.fetchEntity.mockResolvedValue(detail(true));
     api.reverseEntityExclusion.mockResolvedValue({ id: 3 });
-    render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
+    render(<EntitiesPage />, {
+      initialEntries: ["/context/entities?entity=party&section=matching"],
+    });
     await userEvent.click(await screen.findByTestId("entity-reverse-3"));
     const form = await screen.findByTestId("entity-reverse-form");
     await userEvent.click(within(form).getByTestId("entity-reverse-submit"));
@@ -382,7 +581,13 @@ describe("EntitiesPage", () => {
     const failed = {
       ...PARTY,
       name: "vessel",
-      scan: { state: "failed", refreshed_at: "2026-11-30 11:00:00", domains: [], error: "boom" },
+      scan: {
+        state: "failed",
+        refreshed_at: "2026-11-30 11:00:00",
+        built_at: "2026-11-30 10:00:00",
+        domains: [],
+        error: "boom",
+      },
     } satisfies EntitySummary;
     api.fetchEntities.mockResolvedValue({ can_create: false, entities: [PARTY, failed] });
     render(<EntitiesPage />);
@@ -390,6 +595,27 @@ describe("EntitiesPage", () => {
     expect(built.textContent).toContain("Built");
     expect(built.textContent).toContain("2026-11-30 10:00:00");
     expect((await screen.findByTestId("entity-scan-vessel")).textContent).toContain("Failed");
+  });
+
+  it("shows the scan status, last built time and error on the Overview tab", async () => {
+    api.fetchEntities.mockResolvedValue({ can_create: false, entities: [PARTY] });
+    api.fetchEntity.mockResolvedValue({
+      ...detail(false),
+      scan: {
+        state: "failed",
+        refreshed_at: "2026-11-30 11:00:00",
+        built_at: "2026-11-30 10:00:00",
+        domains: [],
+        error: "boom",
+      },
+    });
+    render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
+    const scan = await screen.findByTestId("entity-scan-detail-party");
+    expect(scan.textContent).toContain("Failed");
+    expect(scan.textContent).toContain("boom");
+    expect(within(scan).getByTestId("entity-scan-detail-party-built").textContent).toContain(
+      "2026-11-30 10:00:00",
+    );
   });
 
   it("lets a steward refresh an entity from its panel", async () => {
@@ -413,7 +639,13 @@ describe("EntitiesPage", () => {
         { ...source, domain_id: "trade", table_id: 5, table_name: "voyages", column_name: "imo" },
       ],
       hidden_sources: 0,
-      scan: { state: "failed", refreshed_at: "2026-11-29 08:15:00", domains: [], error: "boom" },
+      scan: {
+        state: "failed",
+        refreshed_at: "2026-11-29 08:15:00",
+        built_at: null,
+        domains: [],
+        error: "boom",
+      },
     } satisfies EntitySummary;
     api.fetchEntities.mockResolvedValue({ can_create: false, entities: [PARTY, vessel] });
     render(<EntitiesPage />);

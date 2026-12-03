@@ -39,6 +39,7 @@ if TYPE_CHECKING:
     from provisa.entities.plans import DeclaredEdges, GroundedColumn
     from provisa.entities.served import ServedTable
     from provisa.entities.references import Link
+    from provisa.entities.weights import NameWeight
 
 log = logging.getLogger(__name__)
 
@@ -111,14 +112,20 @@ async def entity_rows(
     groundings and edge declarations generate, as ``conn`` reads the model. Publishes nothing:
     the schema build's step (:func:`register_entity_tables`) and its dry run
     (``apply_dry_run.check_model_build``) read the same rows."""
-    from provisa.entities import graph_store, served, store
+    from provisa.entities import served, store
+    from provisa.entities.edge_derivation import in_force, stating_relationships
     from provisa.entities.groundings import entity_sources
+    from provisa.entities.text.builtin import served_rows
 
     entities = await store.list_entities(conn)
+    # REQ-2282 (amended 2026-12-02): each built-in text entity's hub and values tables are served
+    # in the Entities domain like any entity's, once built; it has no groundings, so no
+    # relationship is generated to a source table.
+    with_builtin = [*entities, *served_rows()]
     declared = await entity_sources(conn)
-    hubs, links = await _candidates(conn, entities, declared)
+    hubs, links = await _candidates(conn, with_builtin, declared)
     rows, rels = served.build_rows(
-        entities,
+        with_builtin,
         declared,
         registered=relationships,
         naming_rules=naming_rules,
@@ -129,11 +136,11 @@ async def entity_rows(
     listed = {r["id"] for r in rows}
     rows.extend(t.row(role_ids) for t in links if built(t) and t.id not in listed)
     # REQ-2281 (amended 2026-11-30): each built edge table, and the relationships between hubs
-    # its declarations state.
-    declarations = await graph_store.list_declarations(conn)
+    # its stating relationships yield (amended 2026-12-01: edges follow from the kind).
+    declarations = await stating_relationships(conn)
     edge_rows, edge_rels = served.edge_build_rows(
         entities,
-        await graph_store.list_types(conn),
+        await in_force(conn),
         declarations,
         naming_rules=naming_rules,
         role_ids=role_ids,
@@ -213,16 +220,25 @@ async def _signal(
 
 
 async def _built_ids(state: Any, conn: "Connection") -> set[int]:
-    """The ids of the hubs, values, link and edge tables standing in the store now."""
-    from provisa.entities import graph_store, served, store
+    """The ids of the hubs, values, link and edge tables standing in the store now, of the
+    entities in service: each listed entity and each built-in text entity holding an approved name
+    (``plans.builtin_plans``, the ones a refresh builds). With none of them, no link domain and no
+    edge declaration there is nothing to look for, and the store is not asked (r516 B3)."""
+    from provisa.entities import served, store
+    from provisa.entities.edge_derivation import stating_relationships
     from provisa.entities.groundings import entity_sources
+    from provisa.entities.plans import builtin_plans
 
+    builtins = [{"name": p.entity.name, "term_id": p.term_id} for p in await builtin_plans(conn)]
     hubs, links = await _candidates(
-        conn, await store.list_entities(conn), await entity_sources(conn)
+        conn, [*await store.list_entities(conn), *builtins], await entity_sources(conn)
     )
-    edges = served.served_edge_candidates(await graph_store.list_declarations(conn))
+    edges = served.served_edge_candidates(await stating_relationships(conn))
+    candidates = [*hubs, *links, *edges]
+    if not candidates:
+        return set()
     writer = entity_store(state, "built tables")
-    return {t.id for t in [*hubs, *links, *edges] if await writer.exists(t)}
+    return {t.id for t in candidates if await writer.exists(t)}
 
 
 async def refresh_entities(names: "set[str] | None" = None, *, edges: bool | None = None) -> bool:
@@ -247,7 +263,6 @@ async def refresh_entities(names: "set[str] | None" = None, *, edges: bool | Non
     with_edges = names is None if edges is None else edges
     async with state.model_db.acquire() as conn:
         plans = await load_plans(conn, table_ref)
-        edge_plan = await load_edge_plan(conn, table_ref) if with_edges else None
     book = scan_book()
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
     for plan in plans:
@@ -267,7 +282,25 @@ async def refresh_entities(names: "set[str] | None" = None, *, edges: bool | Non
     if any(names is None or p.entity.name in names for p in plans):
         async with held(_LOCKS, (*_bound(), "")):
             await map_broader(plans, entity_store(state, "broader entities"))
-    if edge_plan is not None:
+    if with_edges:
+        # REQ-2281 (amended 2026-12-01): each association waiting in the entity relationship
+        # review with no guess against its options is guessed and scored, and applied at or
+        # above the org's auto threshold, before the edges are built. Scored after the hubs, so
+        # its resolution and cycle are measured on the link tables this refresh built.
+        from provisa.entities.edge_derivation import (
+            engine_measurer,
+            model_guesser,
+            score_pending,
+        )
+
+        guesser = await model_guesser(state.model_db)
+        async with state.model_db.acquire() as conn:
+            measurer = await engine_measurer(
+                conn, entity_store(state, "entity edge scores"), table_ref
+            )
+            await score_pending(conn, guesser, measure=measurer)
+        async with state.model_db.acquire() as conn:
+            edge_plan = await load_edge_plan(conn, table_ref)
         # REQ-2281 (amended 2026-11-30): an edge's ends are hub rows the links resolve, so the
         # edges are refreshed after the hubs, from their own declarations.
         async with held(_LOCKS, (*_bound(), "")):
@@ -284,7 +317,7 @@ async def refresh_entities(names: "set[str] | None" = None, *, edges: bool | Non
         built = await _built_ids(state, conn)
     if built == {t.id for t in served.served(*_bound())}:
         return False
-    await _rebuild_schemas(cause="entity refresh built a table")
+    await _rebuild_schemas()
     return True
 
 
@@ -299,13 +332,14 @@ async def _declared() -> list[dict]:
 
 
 async def _declarations() -> list[dict]:
-    """Every edge declaration, as the bound org environment's model holds it."""
+    """Every relationship whose edges follow from its kind, as the bound org environment's model
+    holds it."""
     from provisa.api.app import state
-    from provisa.entities import graph_store
+    from provisa.entities.edge_derivation import stating_relationships
 
     assert state.model_db is not None, "an org's entities are its model"
     async with state.model_db.acquire() as conn:
-        return await graph_store.list_declarations(conn)
+        return await stating_relationships(conn)
 
 
 async def refresh_fed_by(key: tuple[str, str, str]) -> None:
@@ -322,6 +356,13 @@ async def refresh_fed_by(key: tuple[str, str, str]) -> None:
 def _as_fed(declarations: list[dict]) -> list[dict]:
     """Declarations in the shape :func:`entities_fed_by` reads (each names an "entity")."""
     return [{**d, "entity": f"#{d['id']}"} for d in declarations]
+
+
+async def relationship_kind_changed() -> None:
+    """REQ-2281 (amended 2026-12-01): a relationship's kind changed (or a relationship was made)
+    in an org that lists a relationship type, so the entity edges that follow from the kinds are
+    derived again and the edge tables refreshed."""
+    await refresh_entities(set(), edges=True)
 
 
 async def refresh_all() -> None:
@@ -345,6 +386,15 @@ async def unmatched(name: str, domains: list[str]) -> list[dict]:
     return await read_unmatched(entity_store(state, f"unmatched of {name}"), name, domains)
 
 
+async def name_weights(name: str, domains: list[str], names: list[str]) -> "dict[str, NameWeight]":
+    """REQ-2372: the weights of the normalized ``names`` of entity ``name`` in the weights tables
+    of ``domains``, read as the system."""
+    from provisa.api.app import state
+    from provisa.entities.runner import read_weights
+
+    return await read_weights(entity_store(state, f"name weights of {name}"), name, domains, names)
+
+
 async def vetoes(name: str, domains: list[str]) -> list[dict]:
     """REQ-2373: entity ``name``'s vetoed pairs in the veto tables of ``domains``, read as the
     system."""
@@ -352,6 +402,15 @@ async def vetoes(name: str, domains: list[str]) -> list[dict]:
     from provisa.entities.runner import read_vetoes
 
     return await read_vetoes(entity_store(state, f"vetoes of {name}"), name, domains)
+
+
+async def blocks(name: str, domains: list[str]) -> list[dict]:
+    """REQ-2374: entity ``name``'s blocks past its block size limit in the blocks tables of
+    ``domains``, read as the system."""
+    from provisa.api.app import state
+    from provisa.entities.runner import read_blocks
+
+    return await read_blocks(entity_store(state, f"blocks of {name}"), name, domains)
 
 
 async def governed_links(name: str, domains: list[str], role_id: str) -> "list[Link]":
@@ -388,6 +447,18 @@ async def _refresh_named(names: set[str]) -> None:
         # The change has its answer; the refresh's failure is each entity's scan status
         # (runner.refresh_plan records it), shown on the Entities page, and logged here.
         log.exception("entities %s: refresh after a grounding change failed", sorted(names))
+
+
+def refresh_in_background(names: set[str]) -> None:
+    """Refresh entities ``names`` on a background worker, as a grounding change does: a failure
+    is each entity's scan status, shown on the Entities page, and logged."""
+    from provisa.core.connection_loop import spawn_background
+
+    future = spawn_background(
+        _refresh_named(set(names)), name=f"entities:refresh:{','.join(sorted(names))}"
+    )
+    _REFRESHES.add(future)
+    future.add_done_callback(_REFRESHES.discard)
 
 
 async def after_grounding_change(names: set[str]) -> bool:

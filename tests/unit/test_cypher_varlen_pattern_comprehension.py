@@ -43,8 +43,10 @@ def test_a_variable_length_comprehension_in_with(monkeypatch):
 
 def test_the_comprehension_s_walk_still_fails_past_the_depth_limit(monkeypatch):
     s = GovernedSession(monkeypatch)
-    s.run("CREATE (:A)-[:T]->(:B)")
-    s.run("MATCH (a:A), (b:B) RETURN size([p = (a)-[*]->(b) | p]) AS n")
+    # A walk the model's schema ends is no walk the limit can cut: it is cut only where the schema
+    # has a longer path between its ends (path_functions, REQ-2135), as one over a cycle has.
+    s.run("CREATE (:A)-[:T]->(:A)")
+    s.run("MATCH (a:A), (b:A) RETURN size([p = (a)-[*]->(b) | p]) AS n")
     sql = s.judged[-1]
     inner = sql[sql.index("ARRAY(") :]
     assert f"AS {CUT_COLUMN}" not in inner.split(") AS", 1)[0], sql

@@ -7,6 +7,8 @@
     "noMatch": "אין סוג מקור תואם.",
     "browse": "עיון…",
     "reachLive": "חי (נקרא במקום)",
+    "reachLiveDev": "חי במצב פיתוח; מקורות בנויים מועתקים",
+    "reachLiveDevIdentity": "חי במצב פיתוח; מקורות בנויים דורשים את ספריית הזהות של המנוע",
     "reachReplica": "העתק (עותק מתרענן)",
     "reachLiveOn": "חי רק ב-{{engines}}",
     "reachNone": "לא נגיש ממנוע זה",

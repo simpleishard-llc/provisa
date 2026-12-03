@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING
 
 from provisa.entities import store
 from provisa.entities.build import Exclusion, Grounding
-from provisa.entities.graph import EdgeEnd, EdgeExclusion, EdgeSource, EdgeType
+from provisa.entities.graph import EdgeExclusion, EdgeSource, EdgeType
 from provisa.entities.model import Entity
 from provisa.entities.text.found import approved_values
 
@@ -66,8 +66,8 @@ class EntityPlan:
     exclusions: list[Exclusion]
     #: REQ-2281 (amended 2026-12-01): the entities whose terms this entity's term is a kind of.
     broader: tuple[str, ...] = field(default=())
-    #: REQ-2282: the approved values the statistical model found, (normalized, display), each
-    #: resolved as one more name observation (``build.found_observations``).
+    #: REQ-2282: a built-in text entity's approved names, (normalized, display), each resolved
+    #: as one name observation (``build.found_observations``).
     found: tuple[tuple[str, str], ...] = ()
 
     @property
@@ -90,13 +90,16 @@ def _grounding(row: dict, table_ref: str, rules: dict[tuple[str, str], list[str]
         column_rules=tuple(rules.get((row["table_name"], row["column_name"]), [])),
         dating_column=row["watermark_column"],
         survivorship=row["survivorship"],
+        key_columns=tuple(row["key_columns"]),
+        locators=tuple(row["locators"]),
     )
 
 
 async def load_plans(
     conn: "Connection", table_ref: Callable[[dict], Awaitable[str]]
 ) -> list[EntityPlan]:
-    """Every entity in service, as a build reads it. ``table_ref(row)`` is the SQL reference that
+    """Every entity in service, and each built-in text entity holding a name
+    (:func:`builtin_plans`), as a build reads it. ``table_ref(row)`` is the SQL reference that
     reads the row's table on the serving engine (its source, schema and table)."""
     from provisa.entities.groundings import entity_sources, kind_of_closure
 
@@ -141,9 +144,23 @@ async def load_plans(
                 grounded,
                 exclusions,
                 broader,
-                tuple(await approved_values(conn, name)),
             )
         )
+    plans.extend(await builtin_plans(conn))
+    return plans
+
+
+async def builtin_plans(conn: "Connection") -> list[EntityPlan]:
+    """REQ-2282 (amended 2026-12-02): each built-in text entity holding an approved name, as a
+    build reads it: no groundings, its approved names its only observations, merged by the
+    normal build into one hub row per normalized name."""
+    from provisa.entities.text.builtin import TYPES
+
+    plans: list[EntityPlan] = []
+    for t in TYPES:
+        names = tuple(await approved_values(conn, t.entity))
+        if names:
+            plans.append(EntityPlan(t.term_id, t.as_entity(), [], [], (), names))
     return plans
 
 
@@ -191,13 +208,21 @@ class EdgePlan:
 async def load_edge_plan(
     conn: "Connection", table_ref: Callable[[dict], Awaitable[str]]
 ) -> EdgePlan:
-    """The entity graph as a refresh reads it. A declaration that no longer holds (a type taken
-    off the list, a grounding gone) is refused by name: the refresh fails, never narrowed."""
+    """The entity graph as a refresh reads it: every relationship whose edges follow from its
+    kind (REQ-2281, amended 2026-12-01, :mod:`provisa.entities.edge_derivation`), each of one
+    type."""
     from provisa.entities import graph_store
+    from provisa.entities.edge_derivation import (
+        in_force,
+        referenced_end,
+        row_key_columns,
+        stating_relationships,
+    )
     from provisa.entities.graph import typings
     from provisa.entities.groundings import entity_sources
 
-    types = await graph_store.list_types(conn)
+    # REQ-2371 (amended 2026-12-02): the closed list and every association's own type.
+    types = await in_force(conn)
     rules = await store.column_rules(conn)
     sources = await entity_sources(conn)
     named = {row["name"] for row in await store.list_entities(conn)}
@@ -206,8 +231,7 @@ async def load_edge_plan(
     for s in sources:
         feeding[s["entity"]].add(s["domain_id"])
     declared: list[DeclaredEdges] = []
-    for d in await graph_store.list_declarations(conn):
-        await graph_store.check_declaration(conn, d)
+    for d in await stating_relationships(conn):
         typed = tuple(
             typings(
                 edge_type=d["edge_type"],
@@ -217,22 +241,8 @@ async def load_edge_plan(
             )
         )
         row_entity, end_entity = typed[0].from_column_entity, typed[0].to_column_entity
-        [end] = [
-            s
-            for s in sources
-            if s["entity"] == end_entity
-            and s["table_id"] == d["target_table_id"]
-            and s["column_name"] == d["target_column"]
-        ]
-        row_columns = tuple(
-            sorted(
-                {
-                    s["column_name"]
-                    for s in sources
-                    if s["entity"] == row_entity and s["table_id"] == d["table_id"]
-                }
-            )
-        )
+        end = referenced_end(sources, end_entity, d["target_table_id"], d["target_column"], rules)
+        assert end is not None  # a stating relationship's end resolves (edge_derivation._ends)
         declared.append(
             DeclaredEdges(
                 table_id=d["table_id"],
@@ -244,15 +254,9 @@ async def load_edge_plan(
                     table_name=d["table_name"],
                     table_ref=await table_ref(d),
                     fk_column=d["source_column"],
-                    end=EdgeEnd(
-                        table_name=end["table_name"],
-                        column_name=end["column_name"],
-                        role=end["role"],
-                        key_space=end["key_space"],
-                        column_rules=tuple(rules.get((end["table_name"], end["column_name"]), [])),
-                    ),
+                    end=end,
                     typings=typed,
-                    row_columns=row_columns,
+                    row_columns=row_key_columns(sources, row_entity, d["table_id"]),
                     kind_column=d["kind_column"],
                     valid_from_column=d["valid_from_column"],
                     valid_to_column=d["valid_to_column"],

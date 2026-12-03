@@ -13,7 +13,9 @@
 // at 1280 and 1900 wide with nothing pushing the page wider than the window; a term that is an
 // entity shows Open entity, which opens the entity's panel on the Entities page. The term the
 // harness opens is its own first term; whether it is an entity, and its groundings, are the
-// routes' answers.
+// routes' answers. Amended 2026-12-02: an identifier's kind is a select of the org's known kinds,
+// an integer key column is offered no role (there is no surrogate role) and starts as not a source,
+// and a foreign key is shown read-only as referencing the entity through its relationship.
 
 import { test, expect, type Page } from "./coverage";
 
@@ -24,6 +26,10 @@ const GROUNDINGS = (termId: number) => ({
   entity: null,
   can_create: true,
   hidden_groundings: 1,
+  kinds: [
+    { id: "email_address", label: "Email address", numeric: false },
+    { id: "lei", label: "lei", numeric: false },
+  ],
   groundings: [
     {
       term_id: termId,
@@ -33,12 +39,15 @@ const GROUNDINGS = (termId: number) => ({
       table_name: "customers",
       column_name: "email",
       data_type: "varchar",
+      integer: false,
+      key: false,
       role: null,
       key_space: null,
       survivorship: null,
       suggested: { role: "identifier", key_space: "email_address" },
       source: false,
       not_a_source: "role_unconfirmed",
+      references: null,
     },
     {
       term_id: termId,
@@ -48,12 +57,56 @@ const GROUNDINGS = (termId: number) => ({
       table_name: "customers",
       column_name: "full_name",
       data_type: "varchar",
+      integer: false,
+      key: false,
       role: null,
       key_space: null,
       survivorship: null,
       suggested: { role: "name", key_space: null },
       source: false,
       not_a_source: "role_unconfirmed",
+      references: null,
+    },
+    {
+      term_id: termId,
+      term_name: "party",
+      domain_id: "crm",
+      table_id: 1,
+      table_name: "customers",
+      column_name: "id",
+      data_type: "integer",
+      integer: true,
+      key: true,
+      role: null,
+      key_space: null,
+      survivorship: null,
+      suggested: null,
+      source: false,
+      not_a_source: "role_unconfirmed",
+      references: null,
+    },
+    {
+      term_id: termId,
+      term_name: "party",
+      domain_id: "sales",
+      table_id: 2,
+      table_name: "orders",
+      column_name: "customer_id",
+      data_type: "integer",
+      integer: true,
+      key: false,
+      role: null,
+      key_space: null,
+      survivorship: null,
+      suggested: { role: "attribute", key_space: "customer_id", survivorship: "most_complete" },
+      source: false,
+      not_a_source: "foreign_key",
+      references: {
+        entity: "party",
+        relationship: "orders-customers",
+        table_name: "customers",
+        column_name: "id",
+      },
     },
   ],
 });
@@ -89,8 +142,14 @@ for (const width of [1280, 1900]) {
     const form = page.getByTestId("term-entity-form");
     await expect(form).toBeVisible();
     await expect(page.getByTestId("term-entity-role-1.email")).toHaveValue("Identifier");
-    await expect(page.getByTestId("term-entity-key-space-1.email")).toHaveValue("email_address");
+    await expect(page.getByTestId("term-entity-kind-1.email")).toHaveValue("email_address");
     await expect(page.getByTestId("term-entity-role-1.full_name")).toHaveValue("Name");
+    await expect(page.getByTestId("term-entity-role-1.id")).toHaveValue("Not a source");
+    await expect(page.getByTestId("term-entity-kind-1.id")).toHaveCount(0);
+    await expect(page.getByTestId("term-entity-references-2.customer_id")).toHaveValue(
+      "References party via orders-customers (customers.id)",
+    );
+    await expect(page.getByTestId("term-entity-role-2.customer_id")).toHaveCount(0);
     await expect(page.getByTestId("term-entity-hidden")).toBeVisible();
     await expect(page.getByTestId("term-entity-submit")).toBeVisible();
     await testInfo.attach(`make-entity-${width}.png`, {

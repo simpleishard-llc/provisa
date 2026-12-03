@@ -68,6 +68,12 @@
       "column_value": "值",
       "table_ref": "表引用",
       "result_set": "结果集"
-    }
+    },
+    "system": "系统",
+    "systemNote": "Provisa 自带的系统命令。其定义不可编辑；可像任何命令一样授予角色。",
+    "editGrantAria": "编辑授予 {{name}} 的角色",
+    "grantDefault": "默认角色：{{roles}}",
+    "useDefaultGrant": "使用默认角色",
+    "grantResetMessage": "“{{name}}”已授予其默认角色"
   }
 }

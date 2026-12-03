@@ -20,6 +20,7 @@
     "noStores": "Aucun stockage pour l'instant.",
     "notSaved": "Non enregistré",
     "heldStores_one": "{{count}} stockage n'est pas encore enregistré. Il est enregistré avec la première région.",
+    "heldStores_many": "{{count}} de stockages ne sont pas encore enregistrés. Ils sont enregistrés avec la première région.",
     "heldStores_other": "{{count}} stockages ne sont pas encore enregistrés. Ils sont enregistrés avec la première région.",
     "edit": "Modifier",
     "remove": "Supprimer",

@@ -62,9 +62,7 @@ KINDS = ["source", "table", "column", "relationship", "command", "product", "ter
 
 
 def _passage(ordinal: int, section: str | None, page: int | None) -> store.StoredPassage:
-    return store.StoredPassage(
-        ordinal=ordinal, section=section, page=page, text=f"text {ordinal}", vector=[0.1, 0.9]
-    )
+    return store.StoredPassage(ordinal=ordinal, section=section, page=page, text=f"text {ordinal}")
 
 
 async def _document(conn, title: str, domains: list[str], passages) -> int:
@@ -76,7 +74,6 @@ async def _document(conn, title: str, domains: list[str], passages) -> int:
         media_type="text/markdown",
         content_sha256=title.encode().hex().ljust(64, "0")[:64],
         status=store.KEPT,
-        embedding_model="sentence-transformers/all-MiniLM-L6-v2",
         added_by="org_admin",
         domains=domains,
         passages=passages,

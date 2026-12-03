@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import pytest
 
-from provisa.api.mcp import tools
+from provisa.api import catalog_commands
 from provisa.api.mcp.cypher_check import check_graph_read, graph_query
 from provisa.compiler import naming as _naming
 from provisa.compiler.context import build_context
@@ -126,11 +126,15 @@ def state() -> RoleState:
 
 
 async def test_the_label_tool_gives_the_pattern_and_the_typed_relationships(state):
-    orders = await tools.cypher_field_names(state, _ROLE, "shop", "orders")
+    orders = await catalog_commands.cypher_field_names(state, _ROLE, "shop", "orders")
     assert orders["node_pattern"] == f"(n:{orders['label']})"
     assert ":" in orders["label"] and "`" not in orders["node_pattern"]
-    customers = (await tools.cypher_field_names(state, _ROLE, "shop", "customers"))["label"]
-    items = (await tools.cypher_field_names(state, _ROLE, "shop", "order_items"))["label"]
+    customers = (await catalog_commands.cypher_field_names(state, _ROLE, "shop", "customers"))[
+        "label"
+    ]
+    items = (await catalog_commands.cypher_field_names(state, _ROLE, "shop", "order_items"))[
+        "label"
+    ]
     assert f"(:{orders['label']})-[:PLACED_BY]->(:{customers})" in orders["relationships"]
     assert f"(:{items})-[:ON_ORDER]->(:{orders['label']})" in orders["relationships"]
     assert all("-[:" in r for r in orders["relationships"])  # every one typed
@@ -138,7 +142,7 @@ async def test_the_label_tool_gives_the_pattern_and_the_typed_relationships(stat
 
 async def _labels(state) -> dict[str, str]:
     return {
-        table: (await tools.cypher_field_names(state, _ROLE, "shop", table))["label"]
+        table: (await catalog_commands.cypher_field_names(state, _ROLE, "shop", table))["label"]
         for table in ("customers", "orders", "order_items", "products")
     }
 

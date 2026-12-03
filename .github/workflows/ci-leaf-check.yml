@@ -297,6 +297,37 @@ jobs:
       - name: The image is loaded
         run: docker image inspect zaychik:latest --format '{{.Id}}'
 
+  # The real key, primed (a hit fetches nothing; a miss stages every bundle from Maven once and
+  # saves it), then a restore on a runner whose staged bundles were removed: every launcher is back
+  # without a fetch.
+  pgwire-bundles:
+    name: action / pgwire-bundles (prime, then a restore that brings every launcher back)
+    needs: scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-python
+        with:
+          cache: "true"
+      - name: Prime
+        uses: ./.github/actions/pgwire-bundles
+        with:
+          phase: prime
+      - name: Remove the staged bundles
+        run: rm -rf "$HOME/.cache/provisa/runtime_deps"
+      - name: Restore
+        id: restore
+        uses: ./.github/actions/pgwire-bundles
+        with:
+          phase: restore
+      - name: Every bundle is staged, none fetched
+        env:
+          HIT: ${{ steps.restore.outputs.cache-hit }}
+        run: |
+          [ "$HIT" = "true" ]
+          uv run --no-sync python -m provisa.runtime_deps.pgwire_bundles
+
   # The real key, not one of this run's own: what the action keeps is the pinned files themselves,
   # each checked against its recorded sha256, so a save from here is the entry any job would save.
   # A miss downloads them (the one request to Pyodide's CDN per pin); a hit asks it for nothing.
@@ -329,6 +360,47 @@ jobs:
           names = build.download_only()
           assert {build.LOCK, *build.CORE} < set(names), names
           print(f"{len(names)} files kept, none downloaded")
+          EOF
+
+  # The real key: a miss builds every pinned wheel with the release's own builder and saves it, a
+  # hit builds nothing. Either way pip then finds the pinned wheel through PIP_FIND_LINKS alone
+  # (no index at all), by its pinned hash: what a code source's image build asks for in a lane.
+  python-runtime-wheels:
+    name: action / python-runtime-wheels (every pinned wheel, found by pip with no index)
+    needs: scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: provisa-python-runtime wheels
+        id: wheels
+        uses: ./.github/actions/python-runtime-wheels
+      - name: The directory is in PIP_FIND_LINKS and pip takes the pinned wheel from it
+        env:
+          DIR: ${{ steps.wheels.outputs.dir }}
+        run: |
+          [ -n "$DIR" ]
+          case " $PIP_FIND_LINKS " in *" $DIR "*) ;; *) echo "PIP_FIND_LINKS=$PIP_FIND_LINKS"; exit 1 ;; esac
+          python3 - <<'EOF'
+          import importlib.util, os, subprocess, sys, tempfile
+          from pathlib import Path
+
+          spec = importlib.util.spec_from_file_location("pins", "provisa/runtime_deps/python_runtime_wheels.py")
+          pins = importlib.util.module_from_spec(spec)
+          sys.modules["pins"] = pins
+          spec.loader.exec_module(pins)
+          for wheel in pins.WHEELS.values():
+              assert (Path(os.environ["DIR"]) / wheel.filename).is_file(), wheel.filename
+              with tempfile.TemporaryDirectory() as work:
+                  req = Path(work) / "r.txt"
+                  req.write_text(wheel.requirement + "\n")
+                  subprocess.run(
+                      [sys.executable, "-m", "pip", "download", "--no-index", "--no-deps",
+                       "--only-binary=:all:", "--platform", wheel.platform_tag, "--require-hashes",
+                       "--dest", work, "-r", str(req)],
+                      check=True,
+                  )
+          print(f"{len(pins.WHEELS)} wheels, each found with no index")
           EOF
 
   # The real key, primed (a hit builds nothing; a miss mirrors the extensions and builds the
@@ -522,6 +594,8 @@ jobs:
       - zaychik-image
       - duckdb-ext-wheels
       - pyodide-downloads
+      - python-runtime-wheels
+      - pgwire-bundles
       - release-metadata
       - ensure-release-off
       - attach-release-assets-off
@@ -743,6 +817,8 @@ jobs:
       - zaychik-image
       - duckdb-ext-wheels
       - pyodide-downloads
+      - python-runtime-wheels
+      - pgwire-bundles
       - release-metadata
       - ensure-release-off
       - attach-release-assets-off

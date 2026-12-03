@@ -32,7 +32,7 @@
     "all": "alle"
   },
   "dropdown": {
-    "moreMatch_one": "1 weitere Option passt. Tippen Sie, um die Liste einzugrenzen.",
+    "moreMatch_one": "{{count}} weitere Option passt. Tippen Sie, um die Liste einzugrenzen.",
     "moreMatch_other": "{{count}} weitere Optionen passen. Tippen Sie, um die Liste einzugrenzen."
   },
   "roleSelector": {

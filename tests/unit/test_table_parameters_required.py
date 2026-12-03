@@ -70,6 +70,8 @@ def _openapi_state(*params: dict) -> SimpleNamespace:
         hot_manager=None,
         api_endpoints={("src", "orders"): endpoint},
         replica_routes=ReplicaRoutes(),
+        source_types={"src": "openapi"},
+        openapi_specs={"src": {"spec": {}}},  # its spec, with no table read by keys (REQ-2100)
         graphql_remote_sources={},
         tables=[_table("orders", *params)],
     )
@@ -95,6 +97,7 @@ def _graphql_state(*params: dict) -> SimpleNamespace:
         api_endpoints={},
         replica_routes=ReplicaRoutes(),
         graphql_remote_sources={"src": reg},
+        source_types={"src": "graphql_remote"},
         tables=[_table("pets", *params)],
     )
 
@@ -107,6 +110,7 @@ def _grpc_state(*params: dict) -> SimpleNamespace:
         replica_routes=ReplicaRoutes(),
         graphql_remote_sources={},
         grpc_remote_sources={"src": {"namespace": "", "queries": [query]}},
+        source_types={"src": "grpc_remote"},
         tables=[_table("Accounts__List", *params)],
     )
 

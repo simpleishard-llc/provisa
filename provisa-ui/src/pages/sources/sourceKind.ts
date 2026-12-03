@@ -15,6 +15,9 @@
 // - sentinel_path: a source of the kind can have a sentinel marker (REQ-1148);
 // - tables_land: every table of a source of the kind is served from a replica under the engine
 //   bound here, so one registered under a ttl signal needs a Cache TTL, its own or its source's;
+//   For a code source this depends on the source itself, not only its kind (its mode, dev or
+//   built, and the engine's attach rule), so the Register Table form asks per source
+//   (/admin/source-kinds/{kind}/sources/{id}, REQ-2267);
 // - live_only: its tables are read live, never replicated, so no replication setting is offered.
 
 import { useEffect, useState } from "react";
@@ -27,11 +30,13 @@ export interface SourceKind {
 }
 
 const asked = new Map<string, Promise<SourceKind>>();
+const askedSource = new Map<string, Promise<boolean>>();
 
 /** Forget what was asked, so each kind is asked again (its facts follow the engine the server is
  * bound to, which a running deployment may change). */
 export function forgetSourceKinds(): void {
   asked.clear();
+  askedSource.clear();
 }
 
 /** The kind's facts, asked of the server once per kind. */
@@ -47,6 +52,43 @@ export function sourceKind(kind: string): Promise<SourceKind> {
     asked.set(kind, answer);
   }
   return answer;
+}
+
+/** Whether the tables of source `sourceId` (of `kind`) are served from a replica under the bound
+ * engine, asked of the server once per source. */
+export function sourceTablesLand(kind: string, sourceId: string): Promise<boolean> {
+  const key = `${kind}/${sourceId}`;
+  let answer = askedSource.get(key);
+  if (!answer) {
+    answer = fetch(
+      `/admin/source-kinds/${encodeURIComponent(kind)}/sources/${encodeURIComponent(sourceId)}`,
+    ).then(async (reply) => {
+      if (!reply.ok) throw new Error(`source ${sourceId}: ${reply.status}`);
+      return ((await reply.json()) as { tables_land: boolean }).tables_land;
+    });
+    answer.catch(() => askedSource.delete(key));
+    askedSource.set(key, answer);
+  }
+  return answer;
+}
+
+/** Whether the tables of the chosen source land, or null until the server has said (and when it
+ * could not be asked: the server states the rule again when the table is saved). */
+export function useSourceTablesLand(kind: string, sourceId: string): boolean | null {
+  const [known, setKnown] = useState<{ key: string; said: boolean } | null>(null);
+  const key = `${kind}/${sourceId}`;
+  useEffect(() => {
+    if (!kind || !sourceId) return;
+    let current = true;
+    sourceTablesLand(kind, sourceId).then(
+      (said) => current && setKnown({ key, said }),
+      () => undefined,
+    );
+    return () => {
+      current = false;
+    };
+  }, [kind, sourceId, key]);
+  return known !== null && known.key === key ? known.said : null;
 }
 
 /** The kind's facts, or null until the server has said them (and when it could not be asked:

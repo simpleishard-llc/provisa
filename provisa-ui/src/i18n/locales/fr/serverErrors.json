@@ -15,7 +15,9 @@
       "written_table_not_registered": "'{{table}}' n'est pas une table enregistrée de la source '{{source_id}}'",
       "function_exists": "La fonction « {{name}} » existe déjà",
       "webhook_exists": "Le webhook « {{name}} » existe déjà",
-      "mask_constant_not_text": "Un masque constant sur une colonne non textuelle est lu comme NULL ; seul NULL peut être enregistré : {{column}} ({{type}})"
+      "mask_constant_not_text": "Un masque constant sur une colonne non textuelle est lu comme NULL ; seul NULL peut être enregistré : {{column}} ({{type}})",
+      "system_command_read_only": "'{{name}}' est une commande système : sa définition ne peut pas être modifiée",
+      "system_command_not_found": "'{{name}}' n'est pas une commande système"
     },
     "ai_models": {
       "vector_model_fields_required": "chaque entrée vector_models requiert id, provider et dimensions",

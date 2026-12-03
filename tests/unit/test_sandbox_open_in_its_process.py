@@ -279,20 +279,17 @@ def _refresh_records(folder: Path) -> list[tuple[str, str]]:
     ]
 
 
-@pytest.mark.asyncio
-async def test_the_refreshes_its_history_carries_land_in_the_sandboxs_own_folder(tier, tmp_path):
-    """REQ-862: the records of the refreshes that built the demo's views' history are landed by the
-    sandbox's own process, in the telemetry folder its ops view reads; landed by its template's
-    process they were in the template's folder, and the sandbox's tour read no refresh."""
+def _carry_refresh(path: Path, trace_id: str) -> None:
+    """A bundle carrying, in ``path``, the record of one refresh of view ``view-v`` (REQ-862), as
+    the build's setup server landed it."""
     import pyarrow as pa
     import pyarrow.parquet as pq
 
     from provisa.observability import native_traces
     from provisa.observability.ops_schema import MV_REFRESH_LINEAGE_SPAN, trace_row
 
-    _events, _seen, demo = tier
     record = trace_row(
-        trace_id="ab" * 16,
+        trace_id=trace_id,
         span_id="cd" * 8,
         parent_span_id=None,
         name=MV_REFRESH_LINEAGE_SPAN,
@@ -305,19 +302,54 @@ async def test_the_refreshes_its_history_carries_land_in_the_sandboxs_own_folder
         status_code=0,
         status_message=None,
     )
-    seeded = demo.directory / demo_replicas.SEED_DIR / demo_replicas.REFRESHES_STORE
-    seeded.parent.mkdir(parents=True)
+    path.parent.mkdir(parents=True)
     pq.write_table(
         pa.Table.from_pylist(
             [{**record, "tenant_id": "default"}], schema=native_traces.TRACES_SCHEMA
         ),
-        seeded,
+        path,
+    )
+
+
+@pytest.mark.asyncio
+async def test_the_refreshes_its_history_carries_land_in_the_sandboxs_own_folder(tier, tmp_path):
+    """REQ-862: the records of the refreshes that built the demo's views' history are landed by the
+    sandbox's own process, in the telemetry folder its ops view reads; landed by its template's
+    process they were in the template's folder, and the sandbox's tour read no refresh."""
+    _events, _seen, demo = tier
+    _carry_refresh(
+        demo.directory / demo_replicas.SEED_DIR / demo_replicas.REFRESHES_STORE, "ab" * 16
     )
 
     await demo_sandbox.open_sandbox(DEMO_NAME, kind=demo_sandbox.VISITOR)
 
     telemetry = tmp_path / "telemetry"
     assert _refresh_records(telemetry / SANDBOX) == [("ab" * 16, SANDBOX)]
+    assert _refresh_records(telemetry / TEMPLATE) == []
+
+
+@pytest.mark.asyncio
+async def test_a_regional_sandboxs_refreshes_land_in_its_own_folder(tier, tmp_path, monkeypatch):
+    """REQ-862, REQ-2068: on the regions tier each region's seed carries the records of the
+    refreshes that built the views' history it keeps; the sandbox's own process lands every
+    region's in its own telemetry folder, which its ops view reads. Its views and their history
+    are copied region by region (demo_region_seed.copy_to_sandbox), never by the copy that lands a
+    demo in no regions' records, and its ops view once read no refresh."""
+    from provisa.api import demo_region_seed
+
+    monkeypatch.setattr(demo_region_seed, "regional", lambda: True)
+    _events, _seen, demo = tier
+    for region, trace in (("ledger", "ab" * 16), ("warehouse", "ef" * 16)):
+        seed = demo_region_seed.seed_dir(demo.directory, region)
+        _carry_refresh(seed / demo_replicas.REFRESHES_STORE, trace)
+
+    await demo_sandbox.open_sandbox(DEMO_NAME, kind=demo_sandbox.VISITOR)
+
+    telemetry = tmp_path / "telemetry"
+    assert sorted(_refresh_records(telemetry / SANDBOX)) == [
+        ("ab" * 16, SANDBOX),
+        ("ef" * 16, SANDBOX),
+    ]
     assert _refresh_records(telemetry / TEMPLATE) == []
 
 

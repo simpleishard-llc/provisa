@@ -505,6 +505,77 @@ def test_the_registration_input_carries_a_cache_ttl():
     assert _table_input(cache_ttl=120).cache_ttl == 120
 
 
+@pytest.mark.parametrize("kind", ["node", "odata", "openapi", "graphql_remote"])
+@pytest.mark.parametrize(
+    "engine_key,identity,mode,lands",
+    [
+        ("duckdb", None, "dev", False),
+        ("duckdb", None, "built", False),
+        ("clickhouse", None, "dev", False),
+        ("clickhouse", None, "built", True),
+        ("pg", True, "dev", False),
+        ("pg", True, "built", False),
+        ("pg", False, "dev", False),
+        ("pg", False, "built", False),  # refused by name at its attach: lands nothing
+    ],
+)
+def test_source_lands_follows_the_sources_mode_and_the_attach_rule(
+    monkeypatch, tmp_path, kind, engine_key, identity, mode, lands
+):
+    """The form's Cache TTL is asked per source: its mode and the CodeHost.attaches rule the
+    attach uses (REQ-2267), not its kind alone."""
+    import provisa.api.app as appmod
+    from provisa.api.admin._landing_ttl import source_lands
+    from provisa.federation.codehost_connectors import PG_FILES_AT_ENV, PG_FILES_ENV
+    from provisa.federation.engine import build_engine
+
+    if identity:
+        monkeypatch.setenv(PG_FILES_ENV, str(tmp_path / "app"))
+        monkeypatch.setenv(PG_FILES_AT_ENV, str(tmp_path / "server"))
+    else:
+        monkeypatch.delenv(PG_FILES_ENV, raising=False)
+        monkeypatch.delenv(PG_FILES_AT_ENV, raising=False)
+    monkeypatch.setattr(appmod.state, "federation_engine", build_engine(engine_key), raising=False)
+    assert source_lands(kind, {"mode": mode}) is lands
+
+
+def test_source_lands_leaves_a_non_code_kind_to_the_kind_rule(monkeypatch):
+    import provisa.api.app as appmod
+    from provisa.api.admin._landing_ttl import source_lands
+    from provisa.federation.engine import build_engine
+
+    monkeypatch.setattr(appmod.state, "federation_engine", build_engine("duckdb"), raising=False)
+    assert source_lands("postgresql", {}) is False
+    assert source_lands("elasticsearch", {}) is True
+    assert source_lands("ingest", {}) is False
+
+
+@pytest.mark.asyncio
+async def test_the_form_is_told_whether_a_sources_tables_land(monkeypatch):
+    import provisa.api.app as appmod
+    from provisa.api.admin import source_kinds_router as kinds
+    from provisa.federation.engine import build_engine
+
+    monkeypatch.setattr(kinds, "require_capability_request", lambda request, capability: None)
+    monkeypatch.setattr(
+        appmod.state, "federation_engine", build_engine("clickhouse"), raising=False
+    )
+    monkeypatch.setattr(
+        appmod.state,
+        "runtime_sources",
+        {
+            "dev1": {"type": "node", "mapping": {"mode": "dev"}},
+            "built1": {"type": "node", "mapping": {"mode": "built"}},
+        },
+        raising=False,
+    )
+    assert (await kinds.source_tables_land(None, "node", "dev1"))["tables_land"] is False
+    assert (await kinds.source_tables_land(None, "node", "built1"))["tables_land"] is True
+    with pytest.raises(Exception) as refused:
+        await kinds.source_tables_land(None, "node", "missing")
+    assert getattr(refused.value, "status_code", None) == 404
+
+
 @pytest.mark.asyncio
 async def test_the_form_is_told_whether_a_kinds_tables_land(monkeypatch):
     import provisa.api.app as appmod
@@ -916,3 +987,37 @@ def test_a_mail_table_registered_with_the_landing_stamp_takes_it_as_its_watermar
     )
     default_mail_watermark(model, source_type)
     assert model.watermark_column == watermark
+
+
+@pytest.mark.parametrize("engine_key", ["duckdb", "pg", "clickhouse"])
+def test_a_kind_the_picker_tags_live_does_not_land(monkeypatch, engine_key):
+    """The form's Cache TTL follows the picker's rule (federation.engine.live_source_types): every
+    kind it tags live lands nothing, code kinds included. A dev-only engine's kinds are not tagged
+    live: a built source of one lands."""
+    import provisa.api.app as appmod
+    from provisa.api.admin._landing_ttl import kind_lands
+    from provisa.federation.engine import build_engine, live_source_types
+
+    monkeypatch.setattr(appmod.state, "federation_engine", build_engine(engine_key), raising=False)
+    for kind in live_source_types(engine_key):
+        assert kind_lands(kind) is False, kind
+
+
+@pytest.mark.parametrize(
+    "engine_key,kind,lands",
+    [
+        ("duckdb", "node", False),
+        ("duckdb", "odata", False),
+        ("pg", "node", False),
+        ("pg", "odata", False),
+        ("clickhouse", "node", True),
+        ("clickhouse", "odata", True),
+    ],
+)
+def test_kind_lands_pins_code_and_builtin_types_per_engine(monkeypatch, engine_key, kind, lands):
+    import provisa.api.app as appmod
+    from provisa.api.admin._landing_ttl import kind_lands
+    from provisa.federation.engine import build_engine
+
+    monkeypatch.setattr(appmod.state, "federation_engine", build_engine(engine_key), raising=False)
+    assert kind_lands(kind) is lands

@@ -86,6 +86,8 @@
     "tagPrefix": "тег:",
     "labelTag": "Тег:",
     "tagTableCount_one": "на {{count}} таблице",
+    "tagTableCount_few": "на {{count}} таблицах",
+    "tagTableCount_many": "на {{count}} таблицах",
     "tagTableCount_other": "на {{count}} таблицах",
     "alsoReaches": "Также охватывает домены под ними: {{domains}}",
     "attributesPlaceholder": "например, region",

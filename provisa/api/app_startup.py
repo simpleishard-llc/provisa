@@ -1222,9 +1222,8 @@ async def _auto_register_graphql_demo(_log: logging.Logger) -> None:
             # The demo service is down: an outage its launcher (REQ-1100) should have prevented,
             # named in one line. A traceback is for a failure nobody expects.
             _log.warning(
-                "graphql-demo auto-registration skipped: %s; the source is registered by the "
-                "next start with the service up",
-                describe_http_failure(exc),
+                "graphql-demo auto-registration skipped: %s; the source is registered by the next start with the service up",  # noqa: E501
+                f"{describe_http_failure(exc)}",
             )
 
     async def _register_graphql_demo_as_one_change() -> None:

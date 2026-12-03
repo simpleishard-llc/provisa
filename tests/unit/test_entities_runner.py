@@ -32,13 +32,29 @@ CRM = GroundedColumn(
     7,
     "pg",
     "public",
-    Grounding("crm", "customers", '"src"."customers"', "email", "identifier", "email_address"),
+    Grounding(
+        "crm",
+        "customers",
+        '"src"."customers"',
+        "email",
+        "identifier",
+        "email_address",
+        key_columns=("id",),
+    ),
 )
 BILLING = GroundedColumn(
     9,
     "pg",
     "public",
-    Grounding("billing", "accounts", '"src"."accounts"', "email", "identifier", "email_address"),
+    Grounding(
+        "billing",
+        "accounts",
+        '"src"."accounts"',
+        "email",
+        "identifier",
+        "email_address",
+        key_columns=("id",),
+    ),
 )
 
 
@@ -144,6 +160,7 @@ def test_a_refresh_builds_the_hub_and_each_domains_links_as_engine_sql(con):
     status = book.status("party")
     assert status.state == "built"
     assert status.refreshed_at == "2026-11-30 10:00:00"
+    assert status.built_at == "2026-11-30 10:00:00"
     assert status.domains == ("billing", "crm")
 
 
@@ -244,7 +261,23 @@ def test_a_failed_refresh_is_recorded_with_its_error(con):
 
 
 def test_an_entity_never_refreshed_has_no_status():
-    assert ScanBook().status("party").state == "never"
+    status = ScanBook().status("party")
+    assert status.state == "never" and status.built_at is None
+
+
+def test_a_failed_refresh_keeps_the_last_built_time(con):
+    runtime = FakeRuntime(con)
+    store = _engine_store(runtime)
+    book = ScanBook()
+    _run(_plan(), store, book, Signals())
+    con.execute("DROP TABLE src.accounts")
+    with pytest.raises(duckdb.Error):
+        _run(_plan(), store, book, Signals(), at="2026-11-30 11:00:00")
+    status = book.status("party")
+    assert status.state == "failed"
+    assert status.refreshed_at == "2026-11-30 11:00:00"
+    assert status.built_at == "2026-11-30 10:00:00"
+    assert status.error is not None
 
 
 def test_an_embedded_duckdb_store_is_written_through_its_broker(con, tmp_path: Path):

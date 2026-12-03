@@ -2,6 +2,7 @@
   "sqlModelingResultsPanel": {
     "downloadCsv": "Baixar CSV",
     "rowCount_one": "{{count}} linha",
+    "rowCount_many": "{{count}} de linhas",
     "rowCount_other": "{{count}} linhas",
     "filteredFrom": "(filtrado de {{count}})",
     "firstPage": "Primeira página",

@@ -16,7 +16,7 @@ from its ``api_endpoints`` row. That row is derived from the table's registratio
 admin's one-at-a-time registration): one function, one row, so the two origins cannot drift.
 """
 
-# Requirements: REQ-316, REQ-318, REQ-320
+# Requirements: REQ-316, REQ-318, REQ-320, REQ-2100
 
 from __future__ import annotations
 
@@ -30,6 +30,7 @@ from provisa.core.paging import PaginationConfig, paging_row
 from provisa.core.schema_org import api_endpoints, api_sources, registered_tables, table_columns
 
 if TYPE_CHECKING:
+    from provisa.api_source.models import ApiEndpoint
     from provisa.core.database import Connection
     from provisa.core.models import Table
     from provisa.openapi.mapper import OpenAPIQuery
@@ -317,13 +318,182 @@ async def stored_openapi_auth(conn: Connection, source_id: str) -> dict | None: 
     return json.loads(encryption_service().decrypt(bytes(row.auth)).decode("utf-8"))
 
 
+#: Where an OpenAPI source's row keeps what each registered table is read by: its mapping's
+#: ``tables``, by table name, each table's key fetches under ``by_keys`` (graphql_remote.by_keys's
+#: layout). A process holds them with the source's spec (``state.openapi_specs[source]``).
+TABLE_SPECS_KEY = "tables"
+BY_KEYS = "by_keys"
+
+
+def table_key_fetches(spec: dict, match: OpenAPIQuery, columns: list[dict]) -> dict[str, dict]:
+    """REQ-2100: each column a registered table read from ``match`` (its endpoint ``columns``)
+    fetches its rows by, a list of values in one call, as it is kept (openapi.by_keys.stored):
+    the table's own operation, another GET answering a list of its row type that requires the
+    list, a batch POST, then another collection of its row type taking the list as an option.
+    A table joined on its parameter is read one call per key; these batch them."""
+    from provisa.openapi.by_keys import key_fetches, stored
+    from provisa.openapi.mapper import parse_spec
+
+    queries, mutations = parse_spec(spec)
+    rows = [{"name": c["name"], "type": c["type"]} for c in columns if not c.get("param_only")]
+    same = [
+        q
+        for q in queries
+        if match.returns_type is not None
+        and q.returns_type == match.returns_type
+        and q.is_list
+        and not q.path_params
+        and q.operation_id != match.operation_id
+    ]
+    lookups = [q for q in same if any(p.get("required") for p in q.query_params)]
+    found = key_fetches(spec, match, rows, lookups, mutations, inputs_are_keys=True)
+    for q in same:
+        if q in lookups:
+            continue
+        for column, fetch in key_fetches(spec, q, rows, [], [], inputs_are_keys=True).items():
+            found.setdefault(column, fetch)
+    return {column: stored(fetch, match, spec) for column, fetch in found.items()}
+
+
+async def store_key_fetches(
+    conn: Connection, source_id: str, table_name: str, by_keys: dict[str, dict]
+) -> None:
+    """Keep ``table_name``'s key fetches (:func:`table_key_fetches`) on its source's row."""
+    from provisa.core.schema_org import sources
+
+    row = (
+        await conn.execute_core(select(sources.c.mapping).where(sources.c.id == source_id))
+    ).fetchone()
+    if row is None:
+        raise LookupError(f"OpenAPI source {source_id!r} is not registered")
+    mapping = dict(row.mapping or {})  # a source registered with no mapping has none
+    specs = dict(mapping.get(TABLE_SPECS_KEY) or {})
+    specs[table_name] = {**(specs.get(table_name) or {}), BY_KEYS: by_keys}
+    mapping[TABLE_SPECS_KEY] = specs
+    await conn.execute_core(
+        update(sources).where(sources.c.id == source_id).values(mapping=mapping)
+    )
+
+
+async def registered_key_fetches(conn: Connection, source_id: str, spec: dict) -> dict[str, dict]:
+    """REQ-2100: the key fetches each table already registered of OpenAPI source ``source_id``
+    is read by under ``spec``, the source's spec as it is registered again, in its row's layout
+    (``mapping["tables"]``, by table name). Each is computed as its registration computes it
+    (:func:`register_openapi_endpoint`): from the operation of the table's name and the table's
+    paging, over the response's fields, or the columns its steward declared for an operation that
+    declares none. A table whose operation ``spec`` no longer has raises :class:`NoOperation`: it
+    would have nothing to be read from."""
+    from provisa.core.paging import stored_paging
+
+    rows = (
+        await conn.execute_core(
+            select(api_endpoints.c.table_name, api_endpoints.c.columns, api_endpoints.c.pagination)
+            .where(api_endpoints.c.source_id == source_id)
+            .order_by(api_endpoints.c.table_name)
+        )
+    ).fetchall()
+    tables: dict[str, dict] = {}
+    for row in rows:
+        match = openapi_operation(spec, source_id, row.table_name, stored_paging(row.pagination))
+        # A declared table's response fields are the stored endpoint's (endpoint_columns wrote
+        # them from its registration); table_key_fetches reads only the non-parameter columns.
+        columns = list(row.columns) if match.columns_declared else endpoint_columns(match)
+        tables[row.table_name] = {BY_KEYS: table_key_fetches(spec, match, columns)}
+    return tables
+
+
+def held_key_fetches(state: Any, source_id: str, table_name: str) -> dict[str, dict]:
+    """The key fetches registered ``table_name`` of OpenAPI source ``source_id`` is read by, as
+    this process holds them with the source's spec; none for a table registered with none."""
+    entry = state.openapi_specs[source_id]
+    return ((entry.get(TABLE_SPECS_KEY) or {}).get(table_name) or {}).get(BY_KEYS) or {}
+
+
+def spec_key_fetches(state: Any, table: Table) -> dict[str, dict]:
+    """The key fetches ``table`` will be read by, computed off its source's held spec as its
+    registration computes them (:func:`register_openapi_endpoint`), so a table not yet registered
+    is judged by what its registration will keep. Raises what that registration raises
+    (:class:`NoOperation`, :class:`NoDeclaredColumns`) for a table it would refuse."""
+    spec = state.openapi_specs[table.source_id]["spec"]
+    match = openapi_operation(spec, table.source_id, table.table_name, table.pagination)
+    columns = endpoint_columns(match, (table.table_name, list(table.columns)))
+    return table_key_fetches(spec, match, columns)
+
+
+def hold_key_fetches(state: Any, source_id: str, table_name: str, by_keys: dict) -> None:
+    """This process reads ``table_name`` by ``by_keys`` from now on."""
+    entry = state.openapi_specs[source_id]
+    specs = dict(entry.get(TABLE_SPECS_KEY) or {})
+    specs[table_name] = {**(specs.get(table_name) or {}), BY_KEYS: by_keys}
+    entry[TABLE_SPECS_KEY] = specs
+
+
+def batch_endpoint(endpoint: ApiEndpoint, fetch: dict) -> ApiEndpoint:
+    """The endpoint a kept key fetch (:func:`table_key_fetches`) of ``endpoint``'s table is called
+    through: the table's response columns and the parameter its keys are sent in. The table's
+    own operation is its endpoint, without the parameter a join gave one key at a time."""
+    from provisa.api_source.models import ApiColumn, ApiColumnType, ApiEndpoint, ParamType
+    from provisa.core.paging import stored_paging
+    from provisa.openapi.by_keys import BODY
+
+    rows = [c for c in endpoint.columns if not c.param_only]
+    if fetch["own"]:
+        sent = {fetch["parameter"]}
+        if not any((c.param_name or c.name) in sent for c in endpoint.columns):
+            raise ValueError(
+                f"table {endpoint.table_name!r}: its endpoint takes no parameter "
+                f"{fetch['parameter']!r} its key fetch sends"
+            )
+        defaults = {k: v for k, v in endpoint.default_params.items() if k != fetch["input"]}
+        return endpoint.model_copy(update={"default_params": defaults})
+    body = fetch["style"] == BODY
+    keys = ApiColumn(
+        name=fetch["parameter"] or _KEYS_BODY,
+        type=ApiColumnType.jsonb,
+        filterable=False,
+        param_type=ParamType.body if body else ParamType.query,
+        param_name=fetch["parameter"] or _KEYS_BODY,
+        param_only=True,
+    )
+    return ApiEndpoint(
+        source_id=endpoint.source_id,
+        path=fetch["path"],
+        method=fetch["method"],
+        table_name=endpoint.table_name,
+        columns=[*rows, keys],
+        ttl=endpoint.ttl,
+        response_root=fetch["rows_field"],
+        error_path=endpoint.error_path,
+        pagination=stored_paging(fetch["pagination"]),
+        default_params=fetch["default_params"] or {},
+        body_encoding="json_value" if body and fetch["parameter"] is None else None,
+    )
+
+
+def keys_given(fetch: dict, values: list) -> dict:
+    """What a call of :func:`batch_endpoint` for the rows keyed ``values`` is given: the keys in
+    the fetch's parameter as its style says; a body that is the list itself, under the one
+    parameter whose value is the whole body."""
+    from provisa.openapi.by_keys import keys_sent
+
+    query, body = keys_sent(fetch["style"], fetch["parameter"], values)
+    if body is None:
+        return query
+    return body if fetch["parameter"] is not None else {_KEYS_BODY: body}
+
+
+#: The body parameter a batch POST whose body is the list of keys itself is given under.
+_KEYS_BODY = "keys"
+
+
 async def register_openapi_endpoint(
     conn: Connection, table: Table, *, spec: dict, ttl: int
-) -> None:
+) -> dict[str, dict]:
     """Write the ``api_endpoints`` row ``table`` (a registered table of an OpenAPI source) is
     served from, derived from its registration: the operation of its name, its columns and
     default params, and a copy of the table's own paging. The source's ``api_sources`` row
-    (:func:`register_openapi_source`) is written before it."""
+    (:func:`register_openapi_source`) is written before it. Its key fetches (REQ-2100) are kept
+    on the source's row and returned."""
     match = openapi_operation(spec, table.source_id, table.table_name, table.pagination)
     columns = endpoint_columns(match, (table.table_name, list(table.columns)))
     # REQ-2061: the table's fixed arguments are sent on every call, over the spec's defaults; each
@@ -336,6 +506,9 @@ async def register_openapi_endpoint(
             f"its operation {match.operation_id!r} (it takes {', '.join(sorted(taken)) or 'none'})"
         )
     defaults = {**default_params_from_spec(spec, match.path), **table.arguments}
+    # REQ-2100: how its rows are fetched by a list of keys, kept with the table's spec.
+    by_keys = table_key_fetches(spec, match, columns)
+    await store_key_fetches(conn, table.source_id, table.table_name, by_keys)
     await conn.upsert(
         api_endpoints,
         {
@@ -380,3 +553,4 @@ async def register_openapi_endpoint(
                 )
                 .values(object_fields=col["object_fields"])
             )
+    return by_keys

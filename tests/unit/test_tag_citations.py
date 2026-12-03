@@ -47,7 +47,7 @@ def _passages(personal: list[str], retention: str | None = RETENTION_TEXT):
         texts.append((RETENTION, 2, retention))
     texts.append((None, 3, "Appendix: contacts."))
     return [
-        store.StoredPassage(ordinal=i, section=s, page=p, text=t, vector=[0.1, 0.9])
+        store.StoredPassage(ordinal=i, section=s, page=p, text=t)
         for i, (s, p, t) in enumerate(texts)
     ]
 
@@ -76,7 +76,6 @@ async def library(control_plane):
             media_type="text/markdown",
             content_sha256="a" * 64,
             status=store.KEPT,
-            embedding_model="m",
             added_by="org_admin",
             domains=["*"],
             passages=_passages(PERSONAL_TEXT),
@@ -100,7 +99,6 @@ async def _revise(conn, document: int, **passages) -> None:
         document,
         media_type="text/markdown",
         content_sha256="b" * 64,
-        embedding_model="m",
         passages=_passages(**passages),
         source=None,
         refreshed=True,

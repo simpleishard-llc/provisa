@@ -68,6 +68,12 @@
       "column_value": "valore",
       "table_ref": "riferimento a tabella",
       "result_set": "result set"
-    }
+    },
+    "system": "Sistema",
+    "systemNote": "Un comando di sistema fornito con Provisa. La sua definizione non può essere modificata; concedilo ai ruoli come qualsiasi comando.",
+    "editGrantAria": "Modifica i ruoli a cui è concesso {{name}}",
+    "grantDefault": "Ruoli predefiniti: {{roles}}",
+    "useDefaultGrant": "Usa i ruoli predefiniti",
+    "grantResetMessage": "\"{{name}}\" è concesso ai suoi ruoli predefiniti"
   }
 }

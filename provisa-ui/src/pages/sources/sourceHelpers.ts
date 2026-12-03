@@ -63,18 +63,21 @@ const REVERSE_TYPE_ALIAS: Record<string, string> = Object.fromEntries(
 );
 export const uiType = (backendValue: string) => REVERSE_TYPE_ALIAS[backendValue] ?? backendValue;
 
-export type ReachTag = "live" | "replica" | "unreachable";
+export type ReachTag = "live" | "liveDev" | "liveDevIdentity" | "replica" | "unreachable";
 export interface ReachInfo {
   tag: ReachTag;
-  /** LIVE (attach) and REPLICA (landed) are selectable on the current engine; unreachable is not. */
+  /** LIVE (attach), LIVE IN DEV MODE (a code type whose built sources land) and REPLICA (landed)
+   *  are selectable on the current engine; unreachable is not. */
   selectable: boolean;
   /** Engine labels that read this type LIVE — the hint for a type unreachable on the current engine. */
   liveEngines: string[];
 }
 
 // Classify a source type against the CURRENTLY-configured engine, so the dropdown can annotate and
-// gate it — LIVE (engine attaches it in place), REPLICA (Provisa lands a refreshed copy the engine
-// reads), or unreachable here but LIVE on another engine (REQ-947). Educates on the engine choice.
+// gate it — LIVE (engine attaches it in place), LIVE IN DEV MODE (a code type whose dev-mode
+// sources the engine attaches through their sidecar while its built sources land, REQ-2267),
+// REPLICA (Provisa lands a refreshed copy the engine reads), or unreachable here but LIVE on another
+// engine (REQ-947). Educates on the engine choice.
 export function reachInfoFor(uiValue: string, reach: SourceReach | null): ReachInfo {
   if (!reach) return { tag: "live", selectable: true, liveEngines: [] };
   const t = backendType(uiValue);
@@ -91,6 +94,12 @@ export function reachInfoFor(uiValue: string, reach: SourceReach | null): ReachI
   if (current) {
     if ((current.live_source_types ?? []).includes(t))
       return { tag: "live", selectable: true, liveEngines };
+    if ((current.dev_live_source_types ?? []).includes(t)) {
+      // A built source is refused by name until the engine's server shares the identity directory.
+      if ((current.identity_gated_source_types ?? []).includes(t))
+        return { tag: "liveDevIdentity", selectable: true, liveEngines };
+      return { tag: "liveDev", selectable: true, liveEngines };
+    }
     if ((current.reachable_source_types ?? []).includes(t))
       return { tag: "replica", selectable: true, liveEngines };
   }
@@ -99,6 +108,7 @@ export function reachInfoFor(uiValue: string, reach: SourceReach | null): ReachI
 
 export function reachSuffix(info: ReachInfo): string {
   if (info.tag === "live") return " · LIVE";
+  if (info.tag === "liveDev" || info.tag === "liveDevIdentity") return " · LIVE in dev mode";
   if (info.tag === "replica") return " · REPLICA";
   return info.liveEngines.length ? ` · LIVE w/ ${info.liveEngines.join(", ")}` : " · unreachable";
 }

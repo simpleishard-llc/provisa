@@ -108,7 +108,8 @@ def test_terraform_writes_the_node_file_from_the_template_deploy_cloud_renders()
     assert _REPO / _assignment("CONTROL_DB_TEMPLATE") == _TEMPLATE
     # One source: the compose is in the template only.
     assert "max_connections" not in (_TF / "main.tf").read_text()
-    assert '"max_connections=800"' in _TEMPLATE.read_text()
+    # Its size is test_sandbox_supervisor_deploy.py's to check (the tier's budget fits it).
+    assert re.search(r'"max_connections=\d+"', _TEMPLATE.read_text())
 
 
 def _run(tmp_path: Path, script: str) -> subprocess.CompletedProcess[str]:
@@ -135,7 +136,8 @@ def test_the_rendered_file_is_what_terraform_renders(tmp_path):
     expected = _templatefile(_TEMPLATE.read_text(), {"coordinator_internal_address": _ADDRESS})
     assert rendered == expected
     services = yaml.safe_load(rendered)["services"]
-    assert services["control-db"]["command"] == ["postgres", "-c", "max_connections=800"]
+    command = services["control-db"]["command"]
+    assert command[:2] == ["postgres", "-c"] and re.fullmatch(r"max_connections=\d+", command[2])
     assert services["control-db"]["ports"] == [f"{_ADDRESS}:5432:5432"]
     # Compose's own interpolation is left for the node, as terraform's $${...} escape leaves it.
     assert services["control-db"]["environment"]["POSTGRES_DB"] == "${CONFIG_DB_NAME:?}"

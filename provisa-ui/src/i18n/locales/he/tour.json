@@ -79,10 +79,12 @@
       },
       "step2": {
         "title": "רישום מקור",
-        "description": "➕ חיבורים חדשים מתחילים בכפתור הזה: PostgreSQL, Snowflake, MongoDB, REST API, קובץ CSV, ושאר 82 המחברים."
+        "description": "➕ חיבורים חדשים מתחילים בכפתור הזה: PostgreSQL, Snowflake, MongoDB, REST API, קובץ CSV, ושאר {{count}} המחברים."
       },
       "step3": {
-        "title": "83 סוגי מקורות, 14 קטגוריות",
+        "title_one": "סוגי מקורות: {{count}}, קטגוריות: {{categories}}",
+        "title_two": "סוגי מקורות: {{count}}, קטגוריות: {{categories}}",
+        "title_other": "סוגי מקורות: {{count}}, קטגוריות: {{categories}}",
         "description": "בורר אחד מפרט כל סוג, מקובץ לפי קטגוריה: <strong>מינויים, RDBMS, מחסן נתונים בענן, אנליטיקה, Data Lake, NoSQL, Resolvers של קוד, גרפים, קבצים, API, סטרימינג, ארגוני, איכות נתונים, אחר</strong>. חפשו לפי שם או כינוי, או צמצמו בעזרת תוויות הקטגוריה. כל סוג מציג את הלוגו שלו וסמל טווח: ⚡ קריאה חיה במקום, או סמל העתק במקום ש-Provisa קורא רפליקה מרועננת.<p>בחרו סוג, מלאו את החיבור ושמרו.</p>"
       },
       "stepBuildSource": {
@@ -1902,8 +1904,8 @@
         "description": "מילות הכלל מוגדרות ב-31 CFR 1010.100: אדם, יום עסקים, מוסד פיננסי, פיצול. כל הגדרה היא קטע נפרד, ולכן כל מונח מוצע עם הפסקה שמגדירה אותו."
       },
       "banksecrecyLibrary": {
-        "title": "נשמר בספריית העיון",
-        "description": "בנייה של ההדגמה שמרה כל מסמך סרוק בספריית העיון, כך שהתקנה נשארת עם המודל כהפניה מנוהלת: Polly והסוכנים של הארגון מצטטים את הקטעים שלה כשהם עונים."
+        "title": "נשמר עם המודל",
+        "description": "בנייה של ההדגמה שמרה כל מסמך שנסרק, כך שהתקנה נשארת עם המודל כהפניה מבוקרת: Polly והסוכנים של הארגון מצטטים את קטעיה כשהם עונים."
       },
       "banksecrecyGrounded": {
         "title": "מילות החוק, מעוגנות",
@@ -2060,6 +2062,70 @@
       "affirmationRecap": {
         "title": "מה ראיתם",
         "description": "ארבע מערכות שנקראו בזמן אמת, הותאמו בפונקציית Python הרשומה כטבלה, כל פער צוין עם הזמן עד מועד החיתוך והעלות שלו, והעסקאות שהותאמו אושרו בפקודה. בהמשך שאלו את שאלות הדסק ב-Explore."
+      },
+      "realcustomersScenario": {
+        "title": "מי הלקוחות האמיתיים שלנו?",
+        "description": "המכירות מנהלות לקוחות ב-<strong>CRM</strong>, הכספים ב-<strong>billing</strong>, השירות ב-<strong>support</strong>. אותה חברה מופיעה לעיתים קרובות פעמיים או שלוש, באיות שונה. הסיור בונה את התשובה צעד אחר צעד: קליטת הנתונים, קישור הטבלאות, מתן שם למשמעותן ופתרון הלקוחות."
+      },
+      "realcustomersRecap": {
+        "title": "מה ראיתם",
+        "description": "שלושה מקורות נקלטו ונקראים בזמן אמת; קשרים עם הסוג שלהם; מונחים למשמעות הטבלאות, ללא חותמות הטעינה. בהמשך הרשומות נפתרות ללקוחות: הישויות customer ו-document."
+      },
+      "realcustomersIngest": {
+        "title": "שלושה מקורות, נקראים בזמן אמת",
+        "description": "<strong>billing</strong> ו-<strong>support</strong> נמצאים לצד ה-CRM, כל אחד מסד Postgres משלו, רשום כמקור ונקרא במקומו. שום דבר לא מועתק."
+      },
+      "realcustomersRecords": {
+        "title": "רשומות הלקוחות",
+        "description": "<strong>customers</strong> מכילה שורה לכל רשומה כפי שהמכירות הקלידו אותה: Northwind Traders ו-Northwind Traders Inc., Contoso Ltd ו-Contoso Limited. <strong>aka</strong> מפרטת שמות נוספים של החברה, מופרדים ב-';'."
+      },
+      "realcustomersTechnical": {
+        "title": "צנרת נשארת בחוץ",
+        "description": "בכל טבלה יש <strong>loaded_at</strong>, מתי הטעינה הלילית כתבה את השורה. העמודה מתויגת <em>technical</em>: אין לה משמעות עסקית, ולכן היא לא מגיעה לשום מונח ואינה מאפיין של לקוח."
+      },
+      "realcustomersIdentity": {
+        "title": "זהות: החשבון הוא הלקוח",
+        "description": "<strong>IS_CUSTOMER</strong> מקשר כל חשבון חיוב לרשומת ה-CRM שהוא, אחד לאחד לפי מפתח הרשומה. הסוג הוא זהות: שתי השורות מציינות את אותו לקוח ולכן נפתרות לאחד."
+      },
+      "realcustomersLookup": {
+        "title": "קוד והתווית שלו",
+        "description": "<strong>HAS_STATUS</strong> מקשר חשבונית לשורה שאומרת מה פירוש קוד הסטטוס שלה. השורה המופנית מתארת ערך של החשבונית; היא אינה דבר נפרד."
+      },
+      "realcustomersHierarchy": {
+        "title": "היררכיה",
+        "description": "<strong>ROLLS_UP_TO</strong> מקשר חשבון לחשבון שמעליו: Adventure Works Europe והחנות המקוונת שייכות ל-Adventure Works Cycles. החשבון בצד ה'אחד' הוא ההורה."
+      },
+      "realcustomersRelated": {
+        "title": "שני דברים שונים",
+        "description": "<strong>RAISED_BY</strong> מקשר קריאה לרשומת ה-CRM שעבורה נפתחה. קריאה ולקוח הם דברים שונים: לא מוסק דבר מעבר לקשת."
+      },
+      "realcustomersJunction": {
+        "title": "דרך טבלת צומת",
+        "description": "<strong>CONTAINS</strong> מקשר חשבונית למוצרים שהיא מחייבת עליהם, דרך <strong>invoice_lines</strong>. הכמות והסכום של כל שורה נלווים לקשת."
+      },
+      "realcustomersTermCustomer": {
+        "title": "המונח: customer",
+        "description": "<strong>customer</strong> הוא מה שגם רשומת ה-CRM וגם חשבון החיוב מציינים, מאושר עם ההגדרה שלו. מונח אומר מה הנתונים מציינים, בכל מערכת שמחזיקה אותם."
+      },
+      "realcustomersTermAddress": {
+        "title": "שני סוגי כתובת",
+        "description": "<strong>billing address</strong> ו-<strong>shipping address</strong> הם שניהם סוגים של <strong>address</strong>. שתי משמעויות בין אותם מושגים הן שני מונחים צרים יותר, כך שכתובת לחשבוניות וכתובת למשלוח לעולם אינן מתמזגות."
+      },
+      "realcustomersTermDocument": {
+        "title": "חשבונית, מוצר, מסמך",
+        "description": "<strong>invoice</strong>, <strong>product</strong> ו-<strong>document</strong> מכנים את השאר. מסמך הוא הערה, מכתב או תמליל שתויקו עם פנייה לתמיכה; הטקסט שלו מזכיר לקוחות כפי שאנשים כתבו אותם."
+      },
+      "realcustomersRecordsAnswer": {
+        "title": "השאלה, נשאלת על הרשומות",
+        "description": "שורה לכל רשומת CRM עם החשבון שלה, חשבוניות שלא שולמו וקריאות פתוחות. Northwind, Contoso, Adventure Works, Wide World ו-Fourth Coffee מופיעות כל אחת יותר מפעם אחת: הרשומות עדיין אינן הלקוחות."
+      },
+      "realcustomersGraphql": {
+        "title": "על מה כל חשבון מחויב",
+        "description": "אותם נתונים דרך GraphQL: על מה חויב כל חשבון, לפי מוצר וסטטוס, דרך צומת שורות החשבונית."
+      },
+      "realcustomersGraph": {
+        "title": "חשבון, רשומה, קריאה, מסמך",
+        "description": "כל חשבון חיוב, רשומת ה-CRM שהוא, הקריאות שנפתחו עבורה והמסמכים שתויקו איתן, כגרף."
       }
     },
     "status": {
@@ -2201,6 +2267,10 @@
       "affirmation": {
         "title": "אישור עסקאות",
         "summary": "מנהל השקעות מתאים כל עסקה של היום בין מערכת ההוראות, מערכת הביצוע, הברוקר והקסטודיאן. כל פער מציג את הזמן שנותר עד מועד החיתוך ואת מה שסליקה כושלת תעלה, והעסקאות שהותאמו מאושרות."
+      },
+      "realcustomers": {
+        "title": "לקוחות אמיתיים",
+        "summary": "ה-CRM, החיוב והתמיכה מחזיקים כל אחד רשומות משלו של לקוח; קשרים, מונחים וישויות פותרים אותן ללקוחות שיש לכם באמת."
       }
     }
   }

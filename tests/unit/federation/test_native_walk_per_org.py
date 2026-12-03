@@ -83,6 +83,7 @@ def _org_state(org: str, store: str) -> SimpleNamespace:
         model_db=None,
         replica_routes=ReplicaRoutes(),
         source_catalogs={"lake": f"org_{org}__lake"},
+        source_types={"lake": "sqlite"},  # is_native_read types each table by it
     )
 
 

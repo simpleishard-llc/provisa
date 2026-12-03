@@ -32,6 +32,13 @@
     "syncRunFailed_other": "上次同步：{{count}} 项失败",
     "vetoesTitle": "标识符冲突",
     "vetoesCount": "保持分开的行对",
-    "vetoesPair": "{{domain}} 中的 {{entity}}：{{kind}} 不同"
+    "vetoesPair": "{{domain}} 中的 {{entity}}：{{kind}} 不同",
+    "unresolvableTitle": "没有键的实体表",
+    "unresolvableCount": "无法定位其行的表",
+    "unresolvableTable": "{{domain}} 中的 {{entity}}：{{table}}（{{columns}}）没有键",
+    "blocksTitle": "过大的分块",
+    "blocksCount": "从未比较的分块",
+    "blocksBlock": "{{domain}} 中的 {{entity}}：{{key}} = {{value}}",
+    "blocksSize": "{{size}} 行，上限 {{limit}}"
   }
 }

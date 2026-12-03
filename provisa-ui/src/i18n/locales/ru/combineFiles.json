@@ -10,6 +10,8 @@
     "noMatch": "Ни один файл не соответствует этому glob.",
     "unmatched": "Не найден файл для {{tables}}.",
     "matched_one": "Файлов, соответствующих {{glob}}: {{count}}",
+    "matched_few": "Файлов, соответствующих {{glob}}: {{count}}",
+    "matched_many": "Файлов, соответствующих {{glob}}: {{count}}",
     "matched_other": "Файлов, соответствующих {{glob}}: {{count}}",
     "sharedColumns": "Общие столбцы: {{columns}}",
     "noSharedColumns": "У них нет общих столбцов.",

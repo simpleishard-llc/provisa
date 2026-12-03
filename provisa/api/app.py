@@ -3712,6 +3712,26 @@ async def _rebuild_schemas_impl(
         from provisa.synthetic.datasets import as_generated, synthetic_sources
 
         tables = as_generated(tables, await synthetic_sources(_pg))
+        from provisa.api.model_reload import registered_source_rows
+
+        sources = await registered_source_rows(conn)
+        # Every source this build reads is typed, and given its catalog name, before any reader of
+        # the build's tables or of ``source_types`` runs (the notify triggers below, the views,
+        # the engine's registry walk): a source another worker registered is in these rows before
+        # this worker has built anything for it.
+        # REQ-1729: also backfill state.source_catalogs — a source registered through a REST
+        # router (graphql-remote, openapi) writes straight to the ``sources`` table and never
+        # runs create_source's catalog-naming step, so catalog_for() raised "no catalog in org"
+        # for every one of them until this mirrored that step here too.
+        from provisa.api.app_loaders import catalog_name_for_source
+
+        for _sid, _src_dict in sources.items():
+            if _sid not in state.source_types and _src_dict.get("type"):
+                state.source_types[_sid] = _src_dict["type"]
+            if _sid not in state.source_catalogs and _src_dict.get("type"):
+                state.source_catalogs[_sid] = catalog_name_for_source(
+                    state, _src_dict["type"], _sid
+                )
         # REQ-1921: withdrawn -- serves no role and is named by no context; kept only for its
         # steward's preview (admin/table_read.py).
         withdrawn_tables = await _fetch_tables(_pg, withdrawn=True)
@@ -3862,30 +3882,15 @@ async def _rebuild_schemas_impl(
             ),
         )
         _build.phase(rebuild_trace.SOURCES)
-        from provisa.api.model_reload import registered_source_rows
-
-        sources = await registered_source_rows(conn)
-        # Backfill state.source_types; patch postgresql sources to use the engine catalog names.
-        # REQ-1729: also backfill state.source_catalogs — a source registered through a REST
-        # router (graphql-remote, openapi) writes straight to the ``sources`` table and never
-        # runs create_source's catalog-naming step, so catalog_for() raised "no catalog in org"
-        # for every one of them until this mirrored that step here too.
-        from provisa.api.app_loaders import catalog_name_for_source
-
+        # Patch postgresql sources to use the engine catalog names.
         # The rows as registered, kept for the engine's attach (published below as
         # ``runtime_sources``): the patch that follows replaces a postgresql row's ``database``
         # with its catalog name, and an attach handed that dials a database named after the
         # source id.
         _connection_rows = {_sid: dict(_row) for _sid, _row in sources.items()}
         for _sid, _src_dict in list(sources.items()):
-            if _sid not in state.source_types and _src_dict.get("type"):
-                state.source_types[_sid] = _src_dict["type"]
             if _src_dict.get("type") == "postgresql":
                 sources[_sid] = {**_src_dict, "database": source_to_catalog(_sid)}
-            if _sid not in state.source_catalogs and _src_dict.get("type"):
-                state.source_catalogs[_sid] = catalog_name_for_source(
-                    state, _src_dict["type"], _sid
-                )
         # REQ-1491: a branch's ``sources`` row carries its own bound flag and, once somebody has
         # bound it, its own connection columns — there is nothing to resolve from another
         # environment. An unbound row is left exactly as it is; the write guard refuses it

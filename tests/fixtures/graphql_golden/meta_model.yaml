@@ -551,7 +551,7 @@ tables:
   table: catalog_pg_attribute
   columns:
   - name: attacl
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: attalign
@@ -575,7 +575,7 @@ tables:
     visible_to:
     - viewer
   - name: attfdwoptions
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: attgenerated
@@ -631,7 +631,7 @@ tables:
     visible_to:
     - viewer
   - name: attoptions
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: attrelid
@@ -762,7 +762,7 @@ tables:
     visible_to:
     - viewer
   - name: requires
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: schema
@@ -882,7 +882,7 @@ tables:
     visible_to:
     - viewer
   - name: relacl
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: relallvisible
@@ -962,7 +962,7 @@ tables:
     visible_to:
     - viewer
   - name: reloptions
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: relowner
@@ -1093,11 +1093,11 @@ tables:
     visible_to:
     - viewer
   - name: conexclop
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: confdelsetcols
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: confdeltype
@@ -1105,11 +1105,11 @@ tables:
     visible_to:
     - viewer
   - name: conffeqop
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: confkey
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: confmatchtype
@@ -1137,7 +1137,7 @@ tables:
     visible_to:
     - viewer
   - name: conkey
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: conname
@@ -1157,11 +1157,11 @@ tables:
     visible_to:
     - viewer
   - name: conpfeqop
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: conppeqop
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: conrelid
@@ -1256,7 +1256,7 @@ tables:
   table: catalog_pg_database
   columns:
   - name: datacl
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: datallowconn
@@ -1333,7 +1333,7 @@ tables:
   table: catalog_pg_db_role_setting
   columns:
   - name: setconfig
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: setdatabase
@@ -1350,7 +1350,7 @@ tables:
   table: catalog_pg_default_acl
   columns:
   - name: defaclacl
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: defaclnamespace
@@ -1470,7 +1470,7 @@ tables:
     visible_to:
     - viewer
   - name: evttags
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: oid
@@ -1483,11 +1483,11 @@ tables:
   table: catalog_pg_extension
   columns:
   - name: extcondition
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: extconfig
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: extname
@@ -1553,7 +1553,7 @@ tables:
   table: catalog_pg_foreign_data_wrapper
   columns:
   - name: fdwacl
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: fdwhandler
@@ -1565,7 +1565,7 @@ tables:
     visible_to:
     - viewer
   - name: fdwoptions
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: fdwowner
@@ -1590,7 +1590,7 @@ tables:
     visible_to:
     - viewer
   - name: srvacl
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: srvfdw
@@ -1602,7 +1602,7 @@ tables:
     visible_to:
     - viewer
   - name: srvoptions
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: srvowner
@@ -1623,7 +1623,7 @@ tables:
   table: catalog_pg_foreign_table
   columns:
   - name: ftoptions
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: ftrelid
@@ -1640,7 +1640,7 @@ tables:
   table: catalog_pg_group
   columns:
   - name: grolist
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: groname
@@ -1665,7 +1665,7 @@ tables:
     visible_to:
     - viewer
   - name: database
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: error
@@ -1685,7 +1685,7 @@ tables:
     visible_to:
     - viewer
   - name: options
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: rule_number
@@ -1697,7 +1697,7 @@ tables:
     visible_to:
     - viewer
   - name: user_name
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
 - source_id: provisa-admin
@@ -1882,7 +1882,7 @@ tables:
     visible_to:
     - viewer
   - name: initprivs
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: objoid
@@ -1903,7 +1903,7 @@ tables:
   table: catalog_pg_language
   columns:
   - name: lanacl
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: laninline
@@ -1961,7 +1961,7 @@ tables:
   table: catalog_pg_largeobject_metadata
   columns:
   - name: lomacl
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: lomowner
@@ -2080,7 +2080,7 @@ tables:
   table: catalog_pg_namespace
   columns:
   - name: nspacl
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: nspname
@@ -2236,7 +2236,7 @@ tables:
     visible_to:
     - viewer
   - name: paracl
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: parname
@@ -2302,7 +2302,7 @@ tables:
     visible_to:
     - viewer
   - name: roles
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: schemaname
@@ -2347,7 +2347,7 @@ tables:
     visible_to:
     - viewer
   - name: polroles
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: polwithcheck
@@ -2376,7 +2376,7 @@ tables:
     visible_to:
     - viewer
   - name: parameter_types
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: prepare_time
@@ -2384,7 +2384,7 @@ tables:
     visible_to:
     - viewer
   - name: result_types
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: statement
@@ -2426,11 +2426,11 @@ tables:
     visible_to:
     - viewer
   - name: proacl
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: proallargtypes
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: proargdefaults
@@ -2438,11 +2438,11 @@ tables:
     visible_to:
     - viewer
   - name: proargmodes
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: proargnames
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: proargtypes
@@ -2454,7 +2454,7 @@ tables:
     visible_to:
     - viewer
   - name: proconfig
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: procost
@@ -2530,7 +2530,7 @@ tables:
     visible_to:
     - viewer
   - name: protrftypes
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: provariadic
@@ -2634,7 +2634,7 @@ tables:
   table: catalog_pg_publication_tables
   columns:
   - name: attnames
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: pubname
@@ -2860,7 +2860,7 @@ tables:
     visible_to:
     - viewer
   - name: rolconfig
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: rolconnlimit
@@ -3086,7 +3086,7 @@ tables:
     visible_to:
     - viewer
   - name: enumvals
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: extra_desc
@@ -3155,7 +3155,7 @@ tables:
     visible_to:
     - viewer
   - name: useconfig
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: usecreatedb
@@ -5519,23 +5519,23 @@ tables:
     visible_to:
     - viewer
   - name: stanumbers1
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: stanumbers2
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: stanumbers3
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: stanumbers4
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: stanumbers5
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: staop1
@@ -5604,7 +5604,7 @@ tables:
     visible_to:
     - viewer
   - name: stxkind
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: stxname
@@ -5674,7 +5674,7 @@ tables:
     visible_to:
     - viewer
   - name: elem_count_histogram
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: histogram_bounds
@@ -5686,7 +5686,7 @@ tables:
     visible_to:
     - viewer
   - name: most_common_elem_freqs
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: most_common_elems
@@ -5694,7 +5694,7 @@ tables:
     visible_to:
     - viewer
   - name: most_common_freqs
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: most_common_vals
@@ -5735,7 +5735,7 @@ tables:
   table: catalog_pg_stats_ext
   columns:
   - name: attnames
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: dependencies
@@ -5743,7 +5743,7 @@ tables:
     visible_to:
     - viewer
   - name: exprs
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: inherited
@@ -5751,23 +5751,23 @@ tables:
     visible_to:
     - viewer
   - name: kinds
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: most_common_base_freqs
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: most_common_freqs
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: most_common_val_nulls
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: most_common_vals
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: n_distinct
@@ -5808,7 +5808,7 @@ tables:
     visible_to:
     - viewer
   - name: elem_count_histogram
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: expr
@@ -5824,7 +5824,7 @@ tables:
     visible_to:
     - viewer
   - name: most_common_elem_freqs
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: most_common_elems
@@ -5832,7 +5832,7 @@ tables:
     visible_to:
     - viewer
   - name: most_common_freqs
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: most_common_vals
@@ -5917,7 +5917,7 @@ tables:
     visible_to:
     - viewer
   - name: subpublications
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: subrunasowner
@@ -6016,7 +6016,7 @@ tables:
     visible_to:
     - viewer
   - name: spcacl
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: spcname
@@ -6024,7 +6024,7 @@ tables:
     visible_to:
     - viewer
   - name: spcoptions
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: spcowner
@@ -6322,7 +6322,7 @@ tables:
     visible_to:
     - viewer
   - name: typacl
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: typalign
@@ -6459,7 +6459,7 @@ tables:
     visible_to:
     - viewer
   - name: useconfig
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: usecreatedb
@@ -6496,7 +6496,7 @@ tables:
     visible_to:
     - viewer
   - name: umoptions
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: umserver
@@ -6525,7 +6525,7 @@ tables:
     visible_to:
     - viewer
   - name: umoptions
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: umuser
@@ -6726,7 +6726,7 @@ tables:
     visible_to:
     - viewer
   - name: custom_properties
-    data_type: text
+    data_type: jsonb
     visible_to:
     - viewer
   - name: domain_id
@@ -6983,7 +6983,7 @@ tables:
     visible_to:
     - viewer
   - name: fdwoptions
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: fdwowner
@@ -7044,7 +7044,7 @@ tables:
     visible_to:
     - viewer
   - name: srvoptions
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
 - source_id: provisa-admin
@@ -7053,7 +7053,7 @@ tables:
   table: is__pg_foreign_table_columns
   columns:
   - name: attfdwoptions
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: attname
@@ -7098,7 +7098,7 @@ tables:
     visible_to:
     - viewer
   - name: ftoptions
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
 - source_id: provisa-admin
@@ -7127,7 +7127,7 @@ tables:
     visible_to:
     - viewer
   - name: umoptions
-    data_type: text
+    data_type: array
     visible_to:
     - viewer
   - name: umuser
@@ -10186,6 +10186,44 @@ tables:
 - source_id: provisa-admin
   domain_id: meta
   schema: org_default
+  table: library_sections
+  columns:
+  - name: body
+    data_type: text
+    visible_to:
+    - viewer
+  - name: content_sha256
+    data_type: text
+    visible_to:
+    - viewer
+  - name: document_id
+    data_type: integer
+    visible_to:
+    - viewer
+  - name: heading
+    data_type: text
+    visible_to:
+    - viewer
+  - name: id
+    data_type: text
+    visible_to:
+    - viewer
+    is_primary_key: true
+  - name: ordinal
+    data_type: integer
+    visible_to:
+    - viewer
+  - name: page
+    data_type: integer
+    visible_to:
+    - viewer
+  - name: read_document_domains
+    data_type: text
+    visible_to:
+    - viewer
+- source_id: provisa-admin
+  domain_id: meta
+  schema: org_default
   table: listed_names
   columns:
   - name: column_name
@@ -10238,7 +10276,7 @@ tables:
     visible_to:
     - viewer
   - name: visible_to
-    data_type: text
+    data_type: jsonb
     visible_to:
     - viewer
 - source_id: provisa-admin
@@ -10294,11 +10332,11 @@ tables:
     - viewer
     is_primary_key: true
   - name: table_id
-    data_type: integer
+    data_type: bigint
     visible_to:
     - viewer
   - name: warnings
-    data_type: text
+    data_type: jsonb
     visible_to:
     - viewer
 - source_id: provisa-admin
@@ -10593,7 +10631,7 @@ tables:
     visible_to:
     - viewer
   - name: parameters
-    data_type: text
+    data_type: jsonb
     visible_to:
     - viewer
   - name: refresh_interval
@@ -10707,7 +10745,7 @@ tables:
     visible_to:
     - viewer
   - name: why
-    data_type: text
+    data_type: jsonb
     visible_to:
     - viewer
 - source_id: provisa-admin
@@ -10716,7 +10754,7 @@ tables:
   table: roles
   columns:
   - name: capabilities
-    data_type: text
+    data_type: jsonb
     visible_to:
     - viewer
   - name: description
@@ -11017,7 +11055,7 @@ tables:
     visible_to:
     - viewer
   - name: masks
-    data_type: text
+    data_type: jsonb
     visible_to:
     - viewer
   - name: native_filter_type
@@ -11025,7 +11063,7 @@ tables:
     visible_to:
     - viewer
   - name: object_fields
-    data_type: text
+    data_type: jsonb
     visible_to:
     - viewer
   - name: parameter_opaque
@@ -11061,7 +11099,7 @@ tables:
     visible_to:
     - viewer
   - name: visible_to
-    data_type: text
+    data_type: jsonb
     visible_to:
     - viewer
 - source_id: provisa-admin
@@ -11610,7 +11648,7 @@ tables:
   table: tracked_functions
   columns:
   - name: arguments
-    data_type: text
+    data_type: jsonb
     visible_to:
     - viewer
   - name: created_at
@@ -11643,7 +11681,7 @@ tables:
     visible_to:
     - viewer
   - name: return_schema
-    data_type: text
+    data_type: jsonb
     visible_to:
     - viewer
   - name: returns
@@ -11663,7 +11701,7 @@ tables:
     visible_to:
     - viewer
   - name: visible_to
-    data_type: text
+    data_type: jsonb
     visible_to:
     - viewer
 - source_id: provisa-admin
@@ -11672,7 +11710,7 @@ tables:
   table: tracked_webhooks
   columns:
   - name: arguments
-    data_type: text
+    data_type: jsonb
     visible_to:
     - viewer
   - name: created_at
@@ -11693,7 +11731,7 @@ tables:
     - viewer
     is_primary_key: true
   - name: inline_return_type
-    data_type: text
+    data_type: jsonb
     visible_to:
     - viewer
   - name: kind
@@ -11725,7 +11763,7 @@ tables:
     visible_to:
     - viewer
   - name: visible_to
-    data_type: text
+    data_type: jsonb
     visible_to:
     - viewer
 relationships:
@@ -11738,6 +11776,8 @@ relationships:
   disable_cypher: true
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -11753,6 +11793,8 @@ relationships:
   disable_cypher: true
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -11770,6 +11812,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -11787,6 +11831,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -11804,6 +11850,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -11821,6 +11869,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -11836,6 +11886,8 @@ relationships:
   disable_cypher: true
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -11851,6 +11903,8 @@ relationships:
   disable_cypher: true
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -11868,6 +11922,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   via_source_column: product_id
   via_target_column: command_name
   via_label_source: fixed
@@ -11887,6 +11943,8 @@ relationships:
   disable_cypher: true
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -11904,6 +11962,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -11919,6 +11979,8 @@ relationships:
   disable_cypher: true
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -11934,6 +11996,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -11951,6 +12015,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   via_source_column: product_id
   via_target_column: table_id
   via_label_source: fixed
@@ -11972,6 +12038,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -11989,6 +12057,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12004,6 +12074,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12021,6 +12093,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12038,6 +12112,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12053,6 +12129,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12068,6 +12146,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12083,6 +12163,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12100,6 +12182,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12115,6 +12199,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12130,6 +12216,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12147,6 +12235,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12164,6 +12254,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12181,12 +12273,33 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
   retired: false
   source_table_id: library_documents
   target_table_id: section_tags
+- id: meta:library_documents:sections
+  source_column: id
+  target_column: document_id
+  cardinality: one-to-many
+  materialize: false
+  refresh_interval: 300
+  alias: SECTIONS
+  graphql_alias: sections
+  disable_cypher: false
+  hide_target_meta: false
+  same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
+  parameters: {}
+  version: 1
+  needs_review: false
+  retired: false
+  source_table_id: library_documents
+  target_table_id: library_sections
 - id: meta:library_documents:tag_citations
   source_column: id
   target_column: document_id
@@ -12198,12 +12311,33 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
   retired: false
   source_table_id: library_documents
   target_table_id: tag_citations
+- id: meta:library_sections:document
+  source_column: document_id
+  target_column: id
+  cardinality: many-to-one
+  materialize: false
+  refresh_interval: 300
+  alias: DOCUMENT
+  graphql_alias: document
+  disable_cypher: false
+  hide_target_meta: false
+  same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
+  parameters: {}
+  version: 1
+  needs_review: false
+  retired: false
+  source_table_id: library_sections
+  target_table_id: library_documents
 - id: meta:policy_coverage:column
   source_column: column_key
   target_column: column_key
@@ -12215,6 +12349,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12232,6 +12368,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12249,6 +12387,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12266,6 +12406,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12283,6 +12425,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12299,6 +12443,8 @@ relationships:
   disable_cypher: true
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12316,6 +12462,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12333,6 +12481,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12350,6 +12500,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12365,6 +12517,8 @@ relationships:
   disable_cypher: true
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12382,6 +12536,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12397,6 +12553,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12414,6 +12572,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12431,6 +12591,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12448,6 +12610,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   via_source_column: table_id
   via_target_column: product_id
   via_label_source: fixed
@@ -12469,6 +12633,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12486,6 +12652,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12503,6 +12671,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12520,6 +12690,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12535,6 +12707,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12552,6 +12726,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12567,6 +12743,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12584,6 +12762,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12601,6 +12781,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12618,6 +12800,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12635,6 +12819,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12652,6 +12838,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12669,6 +12857,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12684,6 +12874,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12699,6 +12891,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12714,6 +12908,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12729,6 +12925,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12744,6 +12942,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12761,6 +12961,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12776,6 +12978,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12791,6 +12995,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12808,6 +13014,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12823,6 +13031,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12840,6 +13050,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12857,6 +13069,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12874,6 +13088,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12891,6 +13107,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12907,6 +13125,8 @@ relationships:
   disable_cypher: true
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12924,6 +13144,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12941,6 +13163,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12957,6 +13181,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12974,6 +13200,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -12989,6 +13217,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -13004,6 +13234,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -13021,6 +13253,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -13038,6 +13272,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -13055,6 +13291,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -13072,6 +13310,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -13089,6 +13329,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -13106,6 +13348,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -13123,6 +13367,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -13140,6 +13386,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -13157,6 +13405,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -13174,6 +13424,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -13191,6 +13443,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -13206,6 +13460,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -13223,6 +13479,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   via_source_column: command_name
   via_target_column: product_id
   via_label_source: fixed
@@ -13242,6 +13500,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -13258,6 +13518,8 @@ relationships:
   disable_cypher: true
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -13274,6 +13536,8 @@ relationships:
   disable_cypher: true
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -13290,6 +13554,8 @@ relationships:
   disable_cypher: true
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -13305,6 +13571,8 @@ relationships:
   disable_cypher: true
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -13321,6 +13589,8 @@ relationships:
   disable_cypher: true
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -13337,6 +13607,8 @@ relationships:
   disable_cypher: true
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -13352,6 +13624,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   via_source_column: from_term_id
   via_target_column: to_term_id
   via_type_column: rel_type
@@ -13374,6 +13648,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   via_source_column: term_id
   via_target_column: column_key
   via_label_source: fixed
@@ -13393,6 +13669,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   via_source_column: from_term_id
   via_target_column: to_term_id
   via_type_column: rel_type
@@ -13415,6 +13693,8 @@ relationships:
   disable_cypher: true
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -13431,6 +13711,8 @@ relationships:
   disable_cypher: true
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -13447,6 +13729,8 @@ relationships:
   disable_cypher: true
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -13464,6 +13748,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -13479,6 +13765,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   via_source_column: from_term_id
   via_target_column: to_term_id
   via_type_column: rel_type
@@ -13500,6 +13788,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   via_source_column: from_term_id
   via_target_column: to_term_id
   via_type_column: rel_type
@@ -13521,6 +13811,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   via_source_column: from_term_id
   via_target_column: to_term_id
   via_type_column: rel_type
@@ -13543,6 +13835,8 @@ relationships:
   disable_cypher: true
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -13558,6 +13852,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   via_source_column: from_term_id
   via_target_column: to_term_id
   via_type_column: rel_type
@@ -13579,6 +13875,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   via_source_column: from_term_id
   via_target_column: to_term_id
   via_type_column: rel_type
@@ -13600,6 +13898,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   via_source_column: from_term_id
   via_target_column: to_term_id
   via_type_column: rel_type
@@ -13623,6 +13923,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -13640,6 +13942,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   parameters: {}
   version: 1
   needs_review: false
@@ -13656,6 +13960,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   via_source_column: term_id
   via_target_column: domain_id
   via_label_source: fixed
@@ -13675,6 +13981,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   via_source_column: from_term_id
   via_target_column: to_term_id
   via_type_column: rel_type
@@ -13696,6 +14004,8 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
+  relation_kind: association
+  relation_kind_confirmed: false
   via_source_column: from_term_id
   via_target_column: to_term_id
   via_type_column: rel_type

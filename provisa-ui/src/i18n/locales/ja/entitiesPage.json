@@ -39,6 +39,21 @@
     "fuzzyThresholdLabel": "あいまい一致のしきい値",
     "fuzzyThresholdHelp": "別のエンティティの値と少なくともこの程度類似する値は、スコア付きの候補としてそのエンティティにもリンクされます。統合されることはありません。空欄: 完全一致のみ。",
     "fuzzyThresholdNone": "なし",
+    "nameFrequencyLabel": "一般的な名前のしきい値",
+    "nameFrequencyHelp": "これほど一般的な名前は統合されません。エンティティの行のうちこの割合 (0.01 = 1%) を超える行が同じ名前の場合、その名前の行は統合せず、代わりに一致の候補として提示されます。空欄にすると、名前が完全に一致するものをすべて統合し、名前が一般的なほどスコアが低くなります。",
+    "nameFrequencyNone": "なし",
+    "blockingKeysLabel": "ブロッキングキー",
+    "blockingKeysHelp": "あいまい一致では、ある行をブロックを共有する行、つまりこれらのキーのいずれかで同じ値を持つ行とだけ比較します。何も選ばない場合: 名前の発音キーと最初の単語。",
+    "blockingKeysDefault": "発音キーと最初の単語",
+    "blockSizeLimitLabel": "ブロックサイズの上限",
+    "blockSizeLimitHelp": "この数を超える行を持つブロックは比較されません。キーを絞り込めるよう Context Health に一覧表示されます。",
+    "blockingKey": {
+      "phonetic": "発音キー",
+      "first_token": "最初の単語",
+      "last_token": "最後の単語",
+      "prefix": "先頭 {{n}} 文字",
+      "identifierPrefix": "{{kind}} の先頭 {{n}} 文字"
+    },
     "edit": "編集",
     "definitionLabel": "定義",
     "referencesTitle": "参照",
@@ -67,11 +82,20 @@
       "built": "構築済み",
       "failed": "失敗"
     },
+    "lastBuilt": "最終構築 {{at}}",
     "tabs": "エンティティページのセクション",
     "tab": {
       "entities": "エンティティ",
       "types": "リレーションシップの種類",
+      "review": "レビュー",
       "settings": "設定"
+    },
+    "panelTabs": "エンティティのセクション",
+    "panelTab": {
+      "overview": "概要",
+      "sources": "ソース",
+      "matching": "一致",
+      "references": "参照"
     },
     "emptyOntology": "オントロジーページで用語のパネルから作成してください。",
     "closedLabel": "クローズ",

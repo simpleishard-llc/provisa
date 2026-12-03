@@ -73,14 +73,17 @@ def detect_sql_function_call(sql: str, state, role_id: str) -> tuple[str, list] 
         tree = sqlglot.parse_one(sql, dialect="postgres")
     except (SqlglotError, RecursionError):
         return None
-    cmd_nodes = [n for n in tree.find_all(exp.Anonymous) if n.name in callables]
+    from provisa.executor.command_localize import called_name
+
+    # REQ-1008: a system command is called qualified, provisa.<name>.
+    cmd_nodes = [n for n in tree.find_all(exp.Anonymous) if called_name(n, callables) is not None]
     if len(cmd_nodes) != 1:
         return None  # zero commands, or several composed → not the standalone path
     if list(tree.find_all(exp.Join)):
         return None  # joined with another relation → composed → localization owns it
     for tbl in tree.find_all(exp.Table):
         inner = tbl.this
-        if not (isinstance(inner, exp.Anonymous) and inner.name in callables):
+        if not (isinstance(inner, exp.Anonymous) and called_name(inner, callables) is not None):
             return None  # a non-command table source is present → composed
     # REQ-2226: a WHERE clause or a non-* projection means the caller is composing the result
     # inline — that is localization's path (REQ-1159), not the standalone executor path.
@@ -89,14 +92,17 @@ def detect_sql_function_call(sql: str, state, role_id: str) -> tuple[str, list] 
     exprs = tree.expressions
     # Accept the table-valued form (SELECT * FROM fn(args)) OR the scalar form (SELECT fn(args)).
     # The scalar form has the command call as the single expression (no FROM clause, no tables).
-    scalar_call = (
-        len(exprs) == 1 and isinstance(exprs[0], exp.Anonymous) and exprs[0].name in callables
-    )
+    node = cmd_nodes[0]
+    scalar = exprs[0] if len(exprs) == 1 else None
+    if isinstance(scalar, exp.Dot):
+        scalar = scalar.expression  # written qualified: provisa.<name>(...)
+    scalar_call = scalar is node
     if not (len(exprs) == 1 and isinstance(exprs[0], exp.Star)) and not scalar_call:
         return None
-    node = cmd_nodes[0]
     # REQ-2168: written as its SQL command binding; answered as the command it names.
-    return callables[node.name]["name"], [_literal_value(a) for a in node.expressions]
+    called = called_name(node, callables)
+    assert called is not None  # selected above
+    return callables[called]["name"], [_literal_value(a) for a in node.expressions]
 
 
 def rows_to_query_result(rows: list[dict]) -> QueryResult:

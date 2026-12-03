@@ -205,12 +205,12 @@ def test_a_link_table_is_served_once_for_every_entity_its_domain_feeds():
     assert sorted(t["domain_id"] for t in links) == ["billing", "crm"]
 
 
-def test_only_a_text_name_identifier_or_surrogate_grounding_relates_its_table_to_the_hub():
-    # REQ-2281 (amended 2026-12-01): an attribute is carried, not matched; a surrogate of another
-    # type than text locates its rows by row key and joins no text raw value.
-    # One relationship per table (its most decisive grounded column), so each case is its own
-    # table: 11 is grounded by an attribute only, 12 by a non-text surrogate only, 13 by a text
-    # surrogate only.
+def test_only_a_text_name_or_identifier_grounding_relates_its_table_to_the_hub():
+    # REQ-2281 (amended 2026-12-01): an attribute is carried, not matched; an identifier of
+    # another type than text joins no text raw value (amended 2026-12-02: there is no surrogate
+    # role). One relationship per table (its most decisive grounded column), so each case is its
+    # own table: 11 is grounded by an attribute only, 12 by a numeric identifier only, 13 by a
+    # text name only.
     def only(table_id, column, role, **kw):
         return {
             **DECLARED[0],
@@ -224,8 +224,8 @@ def test_only_a_text_name_identifier_or_surrogate_grounding_relates_its_table_to
     declared = [
         *DECLARED,
         only(11, "tier", "attribute", key_space="tier"),
-        only(12, "id", "surrogate", data_type="integer"),
-        only(13, "code", "surrogate", data_type="varchar"),
+        only(12, "ssn", "identifier", key_space="us_ssn", data_type="integer"),
+        only(13, "code", "name", data_type="varchar"),
     ]
     _, rels = build_rows(
         ENTITIES, declared, registered=[], naming_rules=[], role_ids=[], built=_all_built

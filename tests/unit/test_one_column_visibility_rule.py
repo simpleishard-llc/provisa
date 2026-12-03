@@ -36,7 +36,7 @@ _NOT_COLUMN_VISIBILITY: dict[tuple[str, str], str] = {
     ("security/inheritance.py", "expand_meta_grants"): "writes meta's grants at the build",
     ("api/admin/schema_query.py", "_sees_metric"): "a metric's grant",
     ("api/flight/catalog.py", "role_sees_metric"): "a metric's grant",
-    ("api/mcp/tools.py", "_visible_metrics"): "a metric's grant",
+    ("api/metric_commands.py", "visible_metrics"): "a metric's grant",
     ("bolt/session.py", "_maybe_invoke_metric_call"): "a metric's grant",
     ("nl/runner.py", "run_nl_job"): "a metric's grant",
     ("pgwire/catalog_populate.py", "role_catalog_index"): "a metric's grant",

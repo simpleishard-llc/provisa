@@ -44,7 +44,9 @@ def _store(control_plane, org_id: str, holds: str) -> Database:
     """A store of its own: the org schema ``org_id`` laid out whole, held on one side."""
     db = control_plane.org(org_id, holds=holds)
     if org_id != "default":
-        asyncio.run(init_schema(db, SCHEMA_SQL, org_id=org_id))
+        # The layout is written through a handle holding no side (region_stores): it reads the
+        # model's relationships table, which a state handle refuses (REQ-1922).
+        asyncio.run(init_schema(control_plane.org(org_id), SCHEMA_SQL, org_id=org_id))
     return db
 
 

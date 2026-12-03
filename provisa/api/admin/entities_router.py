@@ -37,11 +37,14 @@ from provisa.api.admin.capabilities import (
     require_right_in_domains_request,
     right_domain_refusal,
 )
+from provisa.api.engine_error_names import client_value
 from provisa.api.errors import ApiError
 from provisa.compiler.context import ModelNotServable
+from provisa.compiler.sql_types import is_integer_type
 from provisa.entities import groundings, store
-from provisa.entities.model import ENTITIES_DOMAIN_ID, EntityRefused
+from provisa.entities.model import DEFAULT_BLOCK_SIZE_LIMIT, ENTITIES_DOMAIN_ID, EntityRefused
 from provisa.entities.normalize import UnknownRule
+from provisa.entities.weights import explain
 from provisa.security.rights import Capability
 
 if TYPE_CHECKING:
@@ -132,15 +135,17 @@ def _feeding(columns: list[dict], allowed: frozenset[str] | None) -> dict[str, A
     }
 
 
-def _threshold(value: Any) -> float | None:
-    """A request's fuzzy-matching threshold: a number, or null for none."""
+def _threshold(value: Any, kind: str = "fuzzy") -> float | None:
+    """A request's fuzzy-matching (``kind`` fuzzy) or name frequency (``kind`` name_frequency,
+    REQ-2372) threshold: a number, or null for none."""
     if value is None:
         return None
     if isinstance(value, bool) or not isinstance(value, (int, float)):
+        what = "fuzzy-matching" if kind == "fuzzy" else "name frequency"
         raise ApiError(
             400,
-            "entity.bad_fuzzy_threshold",
-            f"A fuzzy-matching threshold is a number, not {value!r}",
+            f"entity.bad_{kind}_threshold",
+            f"A {what} threshold is a number, not {value!r}",
             threshold=str(value),
         )
     return float(value)
@@ -174,9 +179,37 @@ def _scan(name: str) -> dict:
     return {
         "state": status.state,
         "refreshed_at": status.refreshed_at,
+        "built_at": status.built_at,
         "domains": list(status.domains),
-        "error": status.error,
+        "error": client_value(status.error),
     }
+
+
+def _blocking_keys(value: Any) -> list[str] | None:
+    """REQ-2374: a request's blocking keys: a list of key names, or null for the roles'
+    defaults."""
+    if value is None:
+        return None
+    if not isinstance(value, list) or not all(isinstance(k, str) for k in value):
+        raise ApiError(
+            400,
+            "entity.bad_blocking_key",
+            f"Blocking keys are a list of key names, not {value!r}",
+            key=str(value),
+        )
+    return value
+
+
+def _block_size_limit(value: Any) -> int:
+    """REQ-2374: a request's block size limit: a whole number of rows (checked by the store)."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ApiError(
+            400,
+            "entity.bad_block_size_limit",
+            f"A block size limit is a whole number of rows, not {value!r}",
+            limit=str(value),
+        )
+    return value
 
 
 def _public(entity: dict) -> dict:
@@ -190,6 +223,10 @@ def _public(entity: dict) -> dict:
         "disclosure": entity["disclosure"],
         "survivorship": entity["survivorship"],
         "fuzzy_threshold": entity["fuzzy_threshold"],
+        "name_frequency_threshold": entity["name_frequency_threshold"],
+        # REQ-2374: null blocks by the roles' defaults.
+        "blocking_keys": entity["blocking_keys"],
+        "block_size_limit": entity["block_size_limit"],
         "owner": entity["created_by"],
         "created_at": entity["created_at"].isoformat() if entity["created_at"] else None,
         "scan": _scan(entity["name"]),
@@ -200,7 +237,7 @@ def _public(entity: dict) -> dict:
 async def grounded_columns(request: Request) -> dict:
     """The entities each grounded column the caller reaches feeds, by table id and column: what
     the tables page shows beside a column."""
-    require_active_org_id(request)
+    _require_reader(request)
     allowed = allowed_domains_request(request)
     pool = await _pool()
     async with pool.acquire() as conn:
@@ -212,6 +249,20 @@ async def grounded_columns(request: Request) -> dict:
                 c["entity"]
             )
     return out
+
+
+@router.get("/unresolvable")
+async def unresolvable_tables(request: Request) -> dict:
+    """REQ-2281 (amended 2026-12-02, Context Health): each table feeding an entity whose rows
+    cannot be located, having no key, declared or inferred, in the domains the caller reaches;
+    the others are counted."""
+    _require_steward(request)
+    allowed = allowed_domains_request(request)
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        rows = await groundings.unresolvable_tables(cast("Connection", conn))
+    shown = [r for r in rows if allowed is None or r["domain_id"] in allowed]
+    return {"tables": shown, "hidden_count": len(rows) - len(shown)}
 
 
 @router.get("/vetoes")
@@ -236,9 +287,43 @@ async def vetoed_pairs(request: Request) -> dict:
     return {"vetoes": shown, "hidden_count": len(rows) - len(shown)}
 
 
-def _grounding_row(g: dict, entity: str | None) -> dict:
+@router.get("/blocks")
+async def oversized_blocks(request: Request) -> dict:
+    """REQ-2374 (Context Health): every entity's blocks past its block size limit -- never
+    compared, so no fuzzy candidate comes of them -- each with its key, value and size, in the
+    domains the caller reaches; the others are counted."""
+    from provisa.api import _entity_tables
+
+    _require_steward(request)
+    allowed = allowed_domains_request(request)
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        sources = await groundings.entity_sources(cast("Connection", conn))
+    domains: dict[str, set[str]] = {}
+    for s in sources:
+        domains.setdefault(s["entity"], set()).add(s["domain_id"])
+    rows: list[dict] = []
+    for name, fed in sorted(domains.items()):
+        rows.extend(await _entity_tables.blocks(name, sorted(fed)))
+    shown = [r for r in rows if allowed is None or r["domain_id"] in allowed]
+    return {"blocks": shown, "hidden_count": len(rows) - len(shown)}
+
+
+def _grounding_row(g: dict, entity: str | None, reference: dict | None) -> dict:
     """A grounding as the entity panel and the Make an entity action list it: its role when
-    confirmed, its suggestion, and why it is not a source when it is not one."""
+    confirmed, its suggestion, and why it is not a source when it is not one. A foreign key
+    (REQ-2281 amended 2026-12-02) takes no role: ``references`` names the entity it references,
+    the relationship and the column it references through, and it is never a source."""
+    if reference is not None:
+        return {
+            **_grounding_row(g, entity, None),
+            "role": None,
+            "key_space": None,
+            "survivorship": None,
+            "source": False,
+            "not_a_source": "foreign_key",
+            "references": reference,
+        }
     return {
         "term_id": g["term_id"],
         "term_name": g["term_name"],
@@ -247,12 +332,17 @@ def _grounding_row(g: dict, entity: str | None) -> dict:
         "table_name": g["table_name"],
         "column_name": g["column_name"],
         "data_type": g["data_type"],
+        # REQ-2281 (amended 2026-12-02): an integer column takes no name, and an identifier only
+        # of a declared numeric code kind; an integer key column takes no role at all.
+        "integer": is_integer_type(g["data_type"]),
+        "key": g["key"],
         "role": g["role"],
         "key_space": g["key_space"],
         "survivorship": g["survivorship"],
         "suggested": g["suggested"],
         "source": entity is not None and g["role"] is not None,
         "not_a_source": None if g["role"] is not None else "role_unconfirmed",
+        "references": None,
     }
 
 
@@ -264,11 +354,20 @@ async def _term_listing(
         conn,
         await groundings.term_groundings(conn, await groundings.kind_of_closure(conn, term_id)),
     )
+    fks = await groundings.foreign_keys(conn, rows)
+    # The entity a foreign key references: the term's, named after it (store.create_entity).
+    referenced = entity or await groundings.term_name(conn, term_id)
     shown = [r for r in rows if allowed is None or r["domain_id"] in allowed]
+
+    def reference(r: dict) -> dict | None:
+        fk = fks.get((r["table_id"], r["column_name"]))
+        return None if fk is None else {"entity": referenced, **fk}
+
     return {
         "term_id": term_id,
         "entity": entity,
-        "groundings": [_grounding_row(r, entity) for r in shown],
+        "groundings": [_grounding_row(r, entity, reference(r)) for r in shown],
+        "kinds": await groundings.known_kinds(conn),
         "hidden_groundings": len(rows) - len(shown),
     }
 
@@ -492,6 +591,7 @@ async def get_entity(request: Request, name: str) -> dict:
         **_feeding(columns, allowed),
         "groundings": listing["groundings"],
         "hidden_groundings": listing["hidden_groundings"],
+        "kinds": listing["kinds"],
         "can_edit": _is_steward(request),
         "aliases": [
             {
@@ -629,6 +729,16 @@ async def create_entity(request: Request) -> dict:
                     disclosure=str(body.get("disclosure", "count")),
                     survivorship=str(body.get("survivorship", "most_complete")),
                     fuzzy_threshold=_threshold(body.get("fuzzy_threshold")),
+                    name_frequency_threshold=_threshold(
+                        body.get("name_frequency_threshold"), "name_frequency"
+                    ),
+                    blocking_keys=_blocking_keys(body.get("blocking_keys")),
+                    # REQ-2374: a body stating no limit takes the entity's design default.
+                    block_size_limit=(
+                        DEFAULT_BLOCK_SIZE_LIMIT
+                        if body.get("block_size_limit") is None
+                        else _block_size_limit(body["block_size_limit"])
+                    ),
                     by=by,
                 )
                 await _servable(c)
@@ -657,6 +767,18 @@ async def update_entity(request: Request, name: str) -> dict:
                     survivorship=body.get("survivorship"),
                     fuzzy_threshold=_threshold(body.get("fuzzy_threshold")),
                     no_fuzzy="fuzzy_threshold" in body and body["fuzzy_threshold"] is None,
+                    name_frequency_threshold=_threshold(
+                        body.get("name_frequency_threshold"), "name_frequency"
+                    ),
+                    no_name_frequency="name_frequency_threshold" in body
+                    and body["name_frequency_threshold"] is None,
+                    blocking_keys=_blocking_keys(body.get("blocking_keys")),
+                    default_blocking="blocking_keys" in body and body["blocking_keys"] is None,
+                    block_size_limit=(
+                        None
+                        if body.get("block_size_limit") is None
+                        else _block_size_limit(body["block_size_limit"])
+                    ),
                     canonical=body.get("canonical"),
                     closed=body.get("closed"),
                 )
@@ -686,6 +808,46 @@ async def unmatched_rows(request: Request, name: str) -> dict:
     rows = await _entity_tables.unmatched(name, domains)
     shown = [r for r in rows if allowed is None or r["domain_id"] in allowed]
     return {"unmatched": shown, "hidden_count": len(rows) - len(shown)}
+
+
+@router.get("/{name}/explanation")
+async def name_explanation(request: Request, name: str, a: str, b: str) -> dict:
+    """REQ-2372: why two names score as they do: ``a`` and ``b`` normalized by the entity's name
+    rules (an alias as the name it stands for), the band they agree in, the frequency of ``b``
+    used as u, m, the band's weight and the pair's score, read from the weights of the domains
+    the caller reaches. A name no such domain holds is refused by name."""
+    from provisa.api import _entity_tables
+
+    _require_reader(request)
+    allowed = allowed_domains_request(request)
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        c = cast("Connection", conn)
+        try:
+            built = await store.entity_for_build(c, name)
+            pair = [
+                built.aliases.get(n, n)
+                for n in [await store._normalized(c, list(built.name_rules), v) for v in (a, b)]
+            ]
+        except EntityRefused as exc:
+            raise _refused(exc) from exc
+        domains = sorted(
+            {
+                s["domain_id"]
+                for s in await groundings.entity_sources(c, name)
+                if allowed is None or s["domain_id"] in allowed
+            }
+        )
+    held = await _entity_tables.name_weights(name, domains, [pair[1]])
+    if pair[1] not in held:
+        raise ApiError(
+            404,
+            "entity.name_not_weighted",
+            f"No source of entity {name!r} you can read holds the name {b!r}",
+            entity=name,
+            name=b,
+        )
+    return explain(pair[0], pair[1], held[pair[1]])
 
 
 @router.post("/{name}/aliases")

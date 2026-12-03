@@ -1,0 +1,182 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: c9423427-497d-4123-9165-d5cd86546fb5
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""REQ-2281: a schema build on the ClickHouse engine with no materialization store DSN (embedded
+chdb, no engine URL) registers the entity tables without asking for a store it never reads.
+
+The startup crash (r516 B3): ``_entity_tables._built_ids`` asked whether each built-in text
+entity's hub stood, even with no entity in service, and the native backend resolved
+``engine.materialize_store()`` -- which raises ``MaterializeStoreUnconfigured`` on ClickHouse with no
+URL -- only to pick the write face that every engine with a native store takes. The entity tables
+on ClickHouse are its own tables (``EngineStore``: engine SQL into the replicas schema), so the
+engine's own catalog (``system.tables``) answers. Proven on the embedded engine, in this process."""
+
+# Requirements: REQ-2281
+
+from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace
+
+import pytest
+
+from provisa.core.models import DERIVED_SOURCE_ID
+from provisa.entities.served import hub_table
+from provisa.entities.text.builtin import TYPES
+from provisa.federation.clickhouse_quoting import ch_ident
+from provisa.federation.clickhouse_runtime import ClickHouseFederationRuntime
+from provisa.federation.engine import MaterializeStoreUnconfigured, build_clickhouse_engine
+from provisa.federation.runtime import EngineRuntime
+
+
+@pytest.fixture(scope="module")
+def chdb_runtime():
+    rt = ClickHouseFederationRuntime.embedded()
+    yield rt
+    rt.close()
+
+
+@pytest.fixture
+def no_store(monkeypatch):
+    """No store anywhere: no engine URL (so embedded chdb), no configured store, no org store."""
+    monkeypatch.setattr("provisa.federation.engine.configured_engine_url", lambda: None)
+    monkeypatch.setattr("provisa.federation.engine.configured_materialize_url", lambda: None)
+    monkeypatch.setattr("provisa.storage.byo.org_store_dsn", lambda org_id: None)
+
+
+@pytest.fixture
+def clickhouse(chdb_runtime, no_store, monkeypatch):
+    """The ClickHouse engine, its runtime the embedded chdb, bound to an app state."""
+    engine = build_clickhouse_engine()
+    monkeypatch.setattr(engine.backend, "_runtime_for", lambda state: chdb_runtime)
+    monkeypatch.setattr(engine.backend, "_store_runtime", lambda: chdb_runtime)
+    state = SimpleNamespace()
+    state.federation_engine = EngineRuntime(engine, state)
+    monkeypatch.setattr("provisa.api.app.state", state, raising=False)
+    return state
+
+
+@pytest.fixture
+def model(monkeypatch):
+    """The org's model, as the entity reads see it: no entities, groundings, scanned text columns
+    or stated relationships; ``names`` holds each built-in entity's approved names."""
+    names: dict[str, list[tuple[str, str]]] = {}
+
+    async def _none(conn, *args):
+        return []
+
+    async def _approved(conn, entity):
+        return names.get(entity, [])
+
+    monkeypatch.setattr("provisa.entities.store.list_entities", _none)
+    monkeypatch.setattr("provisa.entities.groundings.entity_sources", _none)
+    monkeypatch.setattr("provisa.entities.text.scope.load_targets", _none)
+    monkeypatch.setattr("provisa.entities.edge_derivation.stating_relationships", _none)
+    monkeypatch.setattr("provisa.entities.plans.approved_values", _approved)
+    return names
+
+
+def _built(state) -> set[int]:
+    from provisa.api._entity_tables import _built_ids
+
+    return asyncio.run(_built_ids(state, conn=None))
+
+
+def test_the_engine_has_no_store_dsn(clickhouse):
+    with pytest.raises(MaterializeStoreUnconfigured):
+        clickhouse.federation_engine.engine.materialize_store()
+
+
+def test_with_no_entity_in_service_startup_asks_no_store(clickhouse, model, monkeypatch):
+    def _no_store(state, reason):
+        raise AssertionError(f"the store was asked for ({reason}) with no entity in service")
+
+    monkeypatch.setattr("provisa.api._entity_tables.entity_store", _no_store)
+    assert _built(clickhouse) == set()
+
+
+def test_a_landed_table_is_answered_from_the_engines_own_tables(clickhouse, chdb_runtime):
+    runtime = clickhouse.federation_engine
+    db = "r516_b3_landed"
+    chdb_runtime.run_sync(f"DROP DATABASE IF EXISTS {ch_ident(db)}")
+    assert asyncio.run(runtime.landed_table_exists(schema=db, table="t")) is False
+    chdb_runtime.run_sync(f"CREATE DATABASE {ch_ident(db)}")
+    chdb_runtime.run_sync(f"CREATE TABLE {ch_ident(db, 't')} (k Int64) ENGINE = Memory")
+    try:
+        assert asyncio.run(runtime.landed_table_exists(schema=db, table="t")) is True
+    finally:
+        chdb_runtime.run_sync(f"DROP DATABASE IF EXISTS {ch_ident(db)}")
+
+
+def test_a_built_in_entitys_hub_is_found_built_in_clickhouse(clickhouse, chdb_runtime, model):
+    builtin = TYPES[0]
+    model[builtin.entity] = [("acme", "Acme")]
+    hub = hub_table(builtin.entity, builtin.term_id)
+    assert _built(clickhouse) == set()
+
+    address = clickhouse.federation_engine.replica_address(
+        source_id=DERIVED_SOURCE_ID, schema_name=hub.schema_name, table_name=hub.table_name
+    )
+    chdb_runtime.run_sync(f"CREATE DATABASE IF NOT EXISTS {ch_ident(address.schema)}")
+    chdb_runtime.run_sync(
+        f"CREATE TABLE {ch_ident(address.schema, address.table)} (hub_key String) ENGINE = Memory"
+    )
+    try:
+        assert _built(clickhouse) == {hub.id}
+    finally:
+        chdb_runtime.run_sync(f"DROP DATABASE IF EXISTS {ch_ident(address.schema)}")
+
+
+def test_an_entity_refresh_on_clickhouse_is_refused_by_name(clickhouse, chdb_runtime):
+    """Creating an entity on ClickHouse writes into the engine's own tables (no store DSN asked)
+    and its build is refused by the function ClickHouse has no form for: the name weights'
+    ``ln()`` (engine_refusals: its double precision differs from libm's). The refusal is the
+    entity's scan status, never a syntax error of PostgreSQL text sent as-is (``prepare``)."""
+    from provisa.entities.build import Grounding
+    from provisa.entities.model import Entity
+    from provisa.entities.plans import EntityPlan, GroundedColumn
+    from provisa.entities.runner import EngineStore, ScanBook, refresh_plan
+    from provisa.transpiler.function_macros import FunctionRefused
+
+    db = "r516_b3_src"
+    chdb_runtime.run_sync(f"CREATE DATABASE IF NOT EXISTS {ch_ident(db)}")
+    chdb_runtime.run_sync(
+        f"CREATE TABLE IF NOT EXISTS {ch_ident(db, 'customers')} (id Int32, email String) "
+        "ENGINE = Memory"
+    )
+    chdb_runtime.run_sync(f"INSERT INTO {ch_ident(db, 'customers')} VALUES (1, 'Bob@X.com')")
+    grounded = GroundedColumn(
+        7,
+        "pg",
+        "public",
+        Grounding(
+            "crm", "customers", f'"{db}"."customers"', "email", "identifier", "email_address"
+        ),
+    )
+    plan = EntityPlan(3, Entity(name="party"), [grounded], [])
+    store = EngineStore(clickhouse.federation_engine, catalog=None, reason="test")
+    book = ScanBook()
+
+    async def _no_signal(domain_id, tagged):
+        return None
+
+    try:
+        with pytest.raises(FunctionRefused, match=r"ln\(\) has no form on clickhouse"):
+            asyncio.run(
+                refresh_plan(plan, store, book=book, now="2026-12-02 10:00:00", signals=_no_signal)
+            )
+        status = book.status("party")
+        assert status.state == "failed" and "ln() has no form on clickhouse" in (status.error or "")
+    finally:
+        chdb_runtime.run_sync(f"DROP DATABASE IF EXISTS {ch_ident(db)}")
+        address = clickhouse.federation_engine.replica_address(
+            source_id=DERIVED_SOURCE_ID, schema_name="x", table_name="x"
+        )
+        chdb_runtime.run_sync(f"DROP DATABASE IF EXISTS {ch_ident(address.schema)}")

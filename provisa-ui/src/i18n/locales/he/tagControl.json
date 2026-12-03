@@ -14,6 +14,7 @@
     "piiViaTerm": "אותה משמעות כמו {{term}}",
     "piiSetHere": "הוגדר כאן: {{reason}}",
     "piiAlsoTerm_one": "לסמן גם את העמודה האחרת ({{count}}) שמשמעותה '{{term}}'?",
+    "piiAlsoTerm_two": "לסמן גם את {{count}} העמודות האחרות שמשמעותן '{{term}}'?",
     "piiAlsoTerm_other": "לסמן גם את {{count}} העמודות האחרות שמשמעותן '{{term}}'?",
     "piiAlsoTermNone": "לסמן את '{{term}}', כך שכל עמודה שזו משמעותה תכוסה, גם עתידיות?",
     "piiYes": "כן",

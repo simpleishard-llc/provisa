@@ -32,7 +32,7 @@
     "all": "全部"
   },
   "dropdown": {
-    "moreMatch_one": "尚有 1 項相符。輸入以收窄清單範圍。",
+    "moreMatch_one": "尚有 {{count}} 項相符。輸入以收窄清單範圍。",
     "moreMatch_other": "尚有 {{count}} 項相符。輸入以收窄清單範圍。"
   },
   "roleSelector": {

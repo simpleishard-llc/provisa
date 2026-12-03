@@ -13,15 +13,19 @@
 An entity is a glossary term the Entities domain has made a shared key. Its value sources are its
 term's groundings and those of every term that is a kind of it, each with a role (amended
 2026-12-01): a name (text, equal normalized names resolve to one hub row at a lower score than an
-identifier, fuzzy matches are scored candidates), an identifier (a text code of a kind such as an
-LEI or an email, matched exactly across sources), a surrogate (a key of any type, never an entity
-value, which locates a row in its key space so that the row's name or identifier gives the hub
-row), or an attribute (carried for survivorship). Its hub (one row per resolved instance, a stable
-key) is a governed table of the Entities domain; each source domain's link table maps that
+identifier, weighted by how common the name is (REQ-2372), fuzzy matches are scored candidates),
+an identifier (a code of a kind such as an LEI or an email, matched exactly across sources; amended
+2026-12-02, the kind is one of the org's known kinds, and an integer column is one only of a
+declared numeric code kind), or an attribute (carried for survivorship). There is no surrogate
+role (amended 2026-12-02): each row is located by its table's key, declared or inferred
+(REQ-2141), a table with no key is unresolvable, a row with no name or identifier of its own
+reaches a hub row only through relationships, and integer key columns are never groundings. An entity needs a text grounding: a name or
+identifier whose column is text. Its hub (one row per resolved instance, a stable key) is a
+governed table of the Entities domain; each source domain's link table maps that
 domain's rows to hub keys with a score.
 """
 
-# Requirements: REQ-2281
+# Requirements: REQ-2281, REQ-2374
 
 from __future__ import annotations
 
@@ -32,10 +36,11 @@ from provisa.core.domain_policy import ENTITIES_DOMAIN_ID
 from provisa.entities.normalize import IDENTIFIER_KIND_RULES, NAME_RULES
 
 __all__ = [
+    "DEFAULT_BLOCK_SIZE_LIMIT",
     "DISCLOSURES",
     "ENTITIES_DOMAIN_ID",
     "MATCHED_ROLES",
-    "NAME_SCORE",
+    "RETIRED_ROLE",
     "ROLES",
     "SURVIVORSHIP",
     "Entity",
@@ -53,15 +58,19 @@ DISCLOSURES: frozenset[str] = frozenset({"count", "hidden"})
 SURVIVORSHIP: frozenset[str] = frozenset({"most_complete", "most_recent"})
 
 #: REQ-2281 (amended 2026-12-01): the role of each grounding of an entity's term.
-ROLES: tuple[str, ...] = ("name", "identifier", "surrogate", "attribute")
-#: The roles whose values are the entity's own (human-readable text): a term becomes an entity
-#: only with a grounding in one of them.
+ROLES: tuple[str, ...] = ("name", "identifier", "attribute")
+#: REQ-2281 (amended 2026-12-02, supersedes the surrogate grounding role): the retired role. A
+#: grounding stored with it before the amendment is read as unconfirmed and feeds nothing
+#: (:func:`provisa.entities.groundings.term_groundings`); confirming it is refused by name.
+RETIRED_ROLE = "surrogate"
+#: The roles whose values are the entity's own: a term becomes an entity only with a grounding in
+#: one of them whose column is text (amended 2026-12-02).
 MATCHED_ROLES: frozenset[str] = frozenset({"name", "identifier"})
 
-#: REQ-2281 (amended 2026-12-01): "equal normalized names resolve to the same hub row with a lower
-#: score than an identifier match". A link that reaches its hub row only through an exact name
-#: match scores this; one reached through an identifier or a surrogate scores 1.
-NAME_SCORE = 0.9
+
+#: REQ-2374: the most rows a block may hold and still be compared, where an entity states no limit
+#: of its own; a block past its entity's limit is reported, never compared whole.
+DEFAULT_BLOCK_SIZE_LIMIT = 1000
 
 
 class EntityRefused(ValueError):
@@ -77,8 +86,10 @@ class EntityRefused(ValueError):
 class Entity:
     """An entity as a build reads it: its name, its normalization rules per role and identifier
     kind, its aliases (normalized name -> normalized name it matches as), its negative aliases,
-    its disclosure, its survivorship rule, its fuzzy-matching threshold, its canonical sources
-    (``<table>.<column>`` in precedence) and whether it is closed."""
+    its disclosure, its survivorship rule, its fuzzy-matching threshold, its name frequency
+    threshold, its canonical sources
+    (``<table>.<column>`` in precedence), whether it is closed, and its blocking keys and block
+    size limit."""
 
     name: str
     #: REQ-2281 (amended 2026-12-01): the name role's rules; the requirement states them
@@ -93,8 +104,17 @@ class Entity:
     #: REQ-2281 MATCHING: the similarity at or above which a name is also written as a scored
     #: candidate of another hub row; None: no fuzzy matching. A candidate never merges.
     fuzzy_threshold: float | None = None
+    #: REQ-2372: the frequency (share of the entity's name rows) above which an exact name
+    #: agreement is a scored candidate instead of a merge; None: every equal name merges, scored by
+    #: its frequency (:mod:`provisa.entities.weights`).
+    name_frequency_threshold: float | None = None
     canonical: tuple[str, ...] = ()
     closed: bool = False
+    #: REQ-2374: the keys fuzzy matching blocks by (:mod:`provisa.entities.blocking`); None: the
+    #: defaults of the roles of the entity's groundings.
+    blocking_keys: tuple[str, ...] | None = None
+    #: REQ-2374: the most rows a block may hold and still be compared.
+    block_size_limit: int = DEFAULT_BLOCK_SIZE_LIMIT
 
     def identifier_kind_rules(self, kind: str) -> tuple[str, ...] | None:
         """The rules identifiers of ``kind`` are normalized by: the entity's, else the ones the
@@ -104,9 +124,9 @@ class Entity:
         return IDENTIFIER_KIND_RULES.get(kind)
 
     def rules_for(self, role: str, key_space: str | None) -> tuple[str, ...]:
-        """The rules a value of ``role`` (in ``key_space``) is normalized by. Surrogates and
-        attributes are compared as their text alone: a surrogate is only ever equal to itself,
-        and an attribute is not compared. An identifier kind without rules is refused by name."""
+        """The rules a value of ``role`` (an identifier of kind ``key_space``) is normalized by.
+        An attribute is not compared, so it takes none. An identifier kind without rules is
+        refused by name."""
         if role == "name":
             return self.name_rules
         if role == "identifier":

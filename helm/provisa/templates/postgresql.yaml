@@ -122,11 +122,11 @@ metadata:
   name: {{ .Release.Name }}-init-sql
 data:
   init.sql: |
-    -- Pre-create org_default schema so asyncpg pool setup can SET search_path
-    -- before provisa's init_schema runs on first startup.
-    CREATE SCHEMA IF NOT EXISTS org_default;
-    CREATE SCHEMA IF NOT EXISTS org_default_mv_cache;
-    ALTER USER provisa SET search_path TO org_default, public;
+    -- Pre-create the app's org schema (org_<ORG_ID>, from the same value the app reads) so
+    -- asyncpg pool setup can SET search_path before provisa's init_schema runs on first startup.
+    CREATE SCHEMA IF NOT EXISTS org_{{ .Values.provisa.env.ORG_ID }};
+    CREATE SCHEMA IF NOT EXISTS org_{{ .Values.provisa.env.ORG_ID }}_mv_cache;
+    ALTER USER provisa SET search_path TO org_{{ .Values.provisa.env.ORG_ID }}, public;
 
     CREATE TABLE IF NOT EXISTS customers (
         id SERIAL PRIMARY KEY,

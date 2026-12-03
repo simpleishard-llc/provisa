@@ -88,7 +88,7 @@ import {
   RequiredMark,
 } from "../../components/form/FormLayout";
 import { useRequiredFields } from "../../components/form/useRequiredFields";
-import { useSourceKind } from "../sources/sourceKind";
+import { useSourceTablesLand } from "../sources/sourceKind";
 import { ttlSignalMissingCacheTtl } from "../sources/loadManagement";
 import { usePanelDirty } from "../../components/list/panelLeave";
 import { ProfilerResultSelect } from "./ProfilerResultSelect";
@@ -219,10 +219,10 @@ export function RegisterTableForm({
   );
   const [registeringProducts, setRegisteringProducts] = useState(false);
   const chosenSource = sources.find((s) => s.id === sourceId);
-  // The server says whether a table of this kind is served from a replica under the engine
+  // The server says whether a table of this source is served from a replica under the engine
   // bound here; then a ttl signal with no Cache TTL on the source needs one on the table.
   const needsCacheTtl =
-    useSourceKind(sourceType)?.tables_land === true &&
+    useSourceTablesLand(sourceType, sourceId) === true &&
     chosenSource !== undefined &&
     ttlSignalMissingCacheTtl(chosenSource.changeSignal, chosenSource.cacheTtl, true);
   // REQ-1934: a Data Profiler source's tables are the result relations it produces per member;

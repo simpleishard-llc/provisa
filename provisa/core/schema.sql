@@ -116,7 +116,6 @@ DO $$ BEGIN
     ALTER TABLE sources DROP CONSTRAINT IF EXISTS sources_binding_check;
     ALTER TABLE sources ADD CONSTRAINT sources_binding_check
         CHECK (binding IN ('own', 'copied', 'unbound', 'synthetic'));
-EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 ALTER TABLE sources ADD COLUMN IF NOT EXISTS synthetic JSONB;
 -- REQ-2248: deleting a source that holds no live table retires it, as a table is retired: why
@@ -234,7 +233,6 @@ DO $$ BEGIN
     ALTER TABLE data_products ADD COLUMN IF NOT EXISTS support TEXT;
     ALTER TABLE data_products ADD COLUMN IF NOT EXISTS support_contact TEXT;
     ALTER TABLE data_products ADD COLUMN IF NOT EXISTS custom_properties JSONB NOT NULL DEFAULT '{}';
-EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 
 CREATE TABLE IF NOT EXISTS naming_rules (
@@ -330,6 +328,8 @@ ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS pagination JSONB;
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS arguments JSONB;
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS landing_filter TEXT;
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS gql_naming_convention TEXT;
+-- REQ-194, REQ-627: Hasura custom root field -> its name.
+ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS root_fields JSONB NOT NULL DEFAULT '{}';
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS mv_hold_on_failing_checks BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS approval_hook BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS hot BOOLEAN;
@@ -478,7 +478,6 @@ DO $$ BEGIN
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS enable_aggregates BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS enable_group_by BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS live JSONB;
-EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 
 CREATE TABLE IF NOT EXISTS relationships (
@@ -593,7 +592,13 @@ DO $$ BEGIN
     -- (core.relationship_names), so the meta domain reads what the admin API and Cypher use.
     ALTER TABLE relationships ADD COLUMN IF NOT EXISTS cypher_type TEXT;
     ALTER TABLE relationships ADD COLUMN IF NOT EXISTS graphql_field TEXT;
-EXCEPTION WHEN OTHERS THEN NULL;
+    -- REQ-2371: the kind reaches a relationships table that predates it as a nullable column; a row
+    -- laid out before it has none until relationship_kind.suggest_unstated gives it the suggested kind,
+    -- and db.py then sets NOT NULL (the CREATE above declares it NOT NULL for a new plane). No DEFAULT:
+    -- the kind is never invented here.
+    ALTER TABLE relationships ADD COLUMN IF NOT EXISTS relation_kind TEXT
+        CHECK (relation_kind IN ('identity', 'association'));
+    ALTER TABLE relationships ADD COLUMN IF NOT EXISTS relation_kind_confirmed BOOLEAN NOT NULL DEFAULT FALSE;
 END $$;
 
 -- REQ-1586: the junction CHECKs the CREATE TABLE above declares, for a table that predates them.
@@ -840,7 +845,6 @@ ALTER TABLE rls_rules ADD COLUMN IF NOT EXISTS tag_id TEXT;  -- REQ-1384
 DO $$ BEGIN
     ALTER TABLE rls_rules ADD COLUMN IF NOT EXISTS domain_id TEXT REFERENCES domains(id) ON DELETE CASCADE;
     ALTER TABLE rls_rules ALTER COLUMN table_id DROP NOT NULL;
-EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 
 -- J1158: uniqueness constraints removed from rls_rules (commit 78be70ea) survive on planes
@@ -925,7 +929,6 @@ DO $$ BEGIN
     -- REQ-1467: tags_meta unions this column in, so a database created before REQ-1467 fails
     -- every startup at the meta-view DDL until the column exists.
     ALTER TABLE tags ADD COLUMN IF NOT EXISTS param_policy TEXT NOT NULL DEFAULT 'none';
-EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 
 -- REQ-1467: the CHECK the CREATE TABLE above declares, for a table that predates it.
@@ -996,7 +999,6 @@ DO $$ BEGIN
     ALTER TABLE tag_assignments ADD COLUMN IF NOT EXISTS reason TEXT;
     ALTER TABLE tag_assignments ADD COLUMN IF NOT EXISTS command_name TEXT;
     ALTER TABLE tag_assignments ADD COLUMN IF NOT EXISTS expires_on TEXT;
-EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 
 -- REQ-1634: product-level tags, added to a table that predates them.
@@ -1005,7 +1007,6 @@ DO $$ BEGIN
     ALTER TABLE tag_assignments DROP CONSTRAINT IF EXISTS tag_assignments_object_type_check;
     ALTER TABLE tag_assignments ADD CONSTRAINT tag_assignments_object_type_check
         CHECK (object_type IN ('source', 'table', 'column', 'relationship', 'command', 'command_column', 'product', 'term', 'rls_rule', 'role', 'metric'));
-EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 
 -- REQ-1467: base_tag_id on a table that predates it. Added nullable and backfilled from the
@@ -1018,7 +1019,6 @@ DO $$ BEGIN
     ALTER TABLE tag_assignments ALTER COLUMN base_tag_id SET NOT NULL;
     CREATE UNIQUE INDEX IF NOT EXISTS tag_assignments_base_tag_object_key
         ON tag_assignments (base_tag_id, object_key);
-EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 
 -- J1158: the original UNIQUE (tag_id, object_key) was replaced by UNIQUE (base_tag_id, object_key)
@@ -1065,7 +1065,6 @@ END $$;
 
 DO $$ BEGIN
     ALTER TABLE catalog_bindings ADD COLUMN IF NOT EXISTS tenant_id UUID;
-EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 
 -- REQ-2247, REQ-2122: the value last exchanged with a Syncing entry, per entry, direction (export:
@@ -1217,7 +1216,6 @@ ALTER TABLE glossary_terms ADD COLUMN IF NOT EXISTS changed_at TIMESTAMPTZ NOT N
 -- column's.
 DO $$ BEGIN
     ALTER TABLE tag_assignments ADD COLUMN IF NOT EXISTS term_id INTEGER;
-EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 DO $$ BEGIN
     ALTER TABLE tag_assignments ADD CONSTRAINT tag_assignments_term_id_fkey
@@ -1294,7 +1292,6 @@ DO $$ BEGIN
         'KIND_OF', 'RELATED_TO', 'PART_OF', 'SYNONYM_OF',
         'VALID_VALUE_OF', 'DERIVED_FROM', 'REPLACES', 'PREFERRED_TERM_FOR',
         'TRANSLATION_OF', 'ANTONYM_OF'));
-EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 
 -- REQ-1591: a term's DECLARED domains. A rooted term's domains are derived from its refs'
@@ -1399,13 +1396,24 @@ CREATE TABLE IF NOT EXISTS entities (
     status_at     TIMESTAMPTZ,
     tenant_id     UUID
 );
+-- REQ-2372: the frequency (share of the entity's name rows) above which an equal normalized name
+-- is a scored candidate instead of a merge (NULL: every equal name merges, scored by frequency).
+ALTER TABLE entities ADD COLUMN IF NOT EXISTS name_frequency_threshold DOUBLE PRECISION
+    CHECK (name_frequency_threshold IS NULL
+           OR (name_frequency_threshold > 0 AND name_frequency_threshold < 1));
+-- REQ-2374: the keys fuzzy matching blocks by (NULL: the defaults of the groundings' roles), and
+-- the most rows a block may hold and still be compared; a block past it is reported.
+ALTER TABLE entities ADD COLUMN IF NOT EXISTS blocking_keys JSONB;
+ALTER TABLE entities ADD COLUMN IF NOT EXISTS block_size_limit INTEGER NOT NULL DEFAULT 1000
+    CHECK (block_size_limit >= 2);
 
 -- REQ-2281 (amended 2026-12-01): the role of a column grounding (glossary_term_refs) of a term
 -- that feeds an entity, confirmed by a steward of the column's domain. A name or identifier is
--- matched (an identifier exactly within its kind, key_space); a surrogate (key_space: the column
--- whose rows it locates, '<table>.<column>') only locates a row; an attribute (key_space: its
--- attribute name) is carried for survivorship by its own rule. A row is read only while the
--- column is still grounded to term_id.
+-- matched (an identifier exactly within its kind, key_space); a surrogate only locates a row and
+-- has no key space (amended 2026-12-02: which surrogate values denote the same row comes from the
+-- relationships between their columns); an attribute (key_space: its attribute name) is carried
+-- for survivorship by its own rule. A row is read only while the column is still grounded to
+-- term_id.
 CREATE TABLE IF NOT EXISTS entity_groundings (
     table_id      INTEGER NOT NULL REFERENCES registered_tables(id) ON DELETE CASCADE,
     column_name   TEXT NOT NULL,
@@ -1417,10 +1425,16 @@ CREATE TABLE IF NOT EXISTS entity_groundings (
     confirmed_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     tenant_id     UUID,
     PRIMARY KEY (table_id, column_name),
-    CONSTRAINT entity_groundings_key_space CHECK ((role = 'name') = (key_space IS NULL)),
+    CONSTRAINT entity_groundings_role_key_space
+        CHECK ((role = 'name' OR role = 'surrogate') = (key_space IS NULL)),
     CONSTRAINT entity_groundings_attribute_rule
         CHECK ((role = 'attribute') = (survivorship IS NOT NULL))
 );
+
+-- REQ-2281 (amended 2026-12-02): a surrogate has no key space. A plane laid out before the
+-- amendment kept the check that every role but a name names one; it refuses a surrogate now. Its
+-- surrogates' stored key spaces stay and are never read (entities/groundings.py).
+ALTER TABLE entity_groundings DROP CONSTRAINT IF EXISTS entity_groundings_key_space;
 
 -- REQ-2281: an entity's aliases, normalized by its rules. An alias stands for a canonical value
 -- (matched as that value); a negative alias (canonical NULL) never matches the entity anywhere.
@@ -1473,14 +1487,14 @@ CREATE TABLE IF NOT EXISTS entity_exclusions (
     )
 );
 
--- REQ-2282: a value the statistical model found for an entity (its type handled 'review' or
--- 'add'): normalized by the entity's rules, with its display form, the model's best confidence,
--- how many texts it was found in and a few of them. An 'add' value is approved at once; a 'review'
--- value waits for the entity's stewards. An approved value is a name observation the hub resolves
--- (build.found_observations),
--- marked found by the model here; exclusions and negative aliases still apply to it.
-CREATE TABLE IF NOT EXISTS entity_found_values (
-    entity        TEXT NOT NULL REFERENCES entities(name) ON DELETE CASCADE,
+-- REQ-2282 (amended 2026-12-02): a name the statistical model found for a built-in text entity
+-- (text_person, text_organization, ...; its type handled 'review' or 'add'): normalized by its
+-- type's name rules, with its display form, the model's best confidence, how many texts it was
+-- found in and a few of them. An 'add' name is approved at once; a 'review' name waits in the
+-- review list. An approved name is a name observation the text entity's hub resolves
+-- (build.found_observations), marked found by the model here.
+CREATE TABLE IF NOT EXISTS text_entity_names (
+    entity        TEXT NOT NULL,
     norm_value    TEXT NOT NULL,
     display_value TEXT NOT NULL,
     confidence    DOUBLE PRECISION NOT NULL,
@@ -1494,7 +1508,7 @@ CREATE TABLE IF NOT EXISTS entity_found_values (
     first_found   TIMESTAMPTZ NOT NULL DEFAULT now(),
     tenant_id     UUID,
     PRIMARY KEY (entity, norm_value),
-    CONSTRAINT entity_found_values_one_decision CHECK (NOT (approved AND rejected))
+    CONSTRAINT text_entity_names_one_decision CHECK (NOT (approved AND rejected))
 );
 
 -- REQ-2282: a found ontology edge, aggregated from the row-level mentions of one scanned text
@@ -1513,7 +1527,7 @@ CREATE TABLE IF NOT EXISTS entity_text_edges (
     entity          TEXT,
     score           DOUBLE PRECISION NOT NULL,
     mentions        INTEGER NOT NULL,
-    origin          TEXT NOT NULL DEFAULT 'found' CHECK (origin IN ('found', 'curated', 'excluded')),
+    curation_state  TEXT NOT NULL DEFAULT 'found' CHECK (curation_state IN ('found', 'curated', 'excluded')),
     reason          TEXT,
     decided_by      TEXT,
     decided_at      TIMESTAMPTZ,
@@ -1522,9 +1536,24 @@ CREATE TABLE IF NOT EXISTS entity_text_edges (
     UNIQUE (source_table_id, source_column, section_id, target_kind, target_key)
 );
 
+-- REQ-2282: curation_state reaches an entity_text_edges table that predates it. That table's
+-- column was named origin, which the config seed forbids as a column name; a plane laid out with it
+-- keeps each edge's state, then loses the old column (its NOT NULL and CHECK would fail every
+-- insert that no longer sets it).
+ALTER TABLE entity_text_edges ADD COLUMN IF NOT EXISTS curation_state TEXT NOT NULL DEFAULT 'found'
+    CHECK (curation_state IN ('found', 'curated', 'excluded'));
+DO $$ BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.columns
+               WHERE table_schema = current_schema() AND table_name = 'entity_text_edges'
+                 AND column_name = 'origin') THEN
+        UPDATE entity_text_edges SET curation_state = origin;
+    END IF;
+END $$;
+ALTER TABLE entity_text_edges DROP COLUMN IF EXISTS origin;
+
 -- REQ-2281 (amended 2026-11-30): the closed list of entity relationship types, kept in the
 -- Entities domain like the entity tag's closed list. Each names its from and to entity (possibly
--- the same), its inverse name (parent_of / child_of), and whether it is hierarchical (acyclic,
+-- the same), its inverse name (PARENT_OF / CHILD_OF), and whether it is hierarchical (acyclic,
 -- walked as a tree) and transitive. A name and an inverse name share one namespace.
 CREATE TABLE IF NOT EXISTS entity_edge_types (
     name          TEXT PRIMARY KEY,
@@ -1540,26 +1569,50 @@ CREATE TABLE IF NOT EXISTS entity_edge_types (
     CONSTRAINT entity_edge_types_inverse_differs CHECK (inverse_name <> name)
 );
 
--- REQ-2281 (amended 2026-12-01): a steward of a source domain declares that a registered
--- relationship (a foreign key such as customers.sub to customers.id) states entity edges, of one
--- type or its inverse (edge_type) or of the type each value of a kind column of its source table
--- maps to (kind_column, kind_map: value -> a type's name or inverse name). Its source row is one
--- end; the column it references, by that column's grounding role, is the other. The source
--- table's columns that bound each edge's validity are optional.
-CREATE TABLE IF NOT EXISTS entity_edge_declarations (
-    id                SERIAL PRIMARY KEY,
-    relationship_id   TEXT NOT NULL REFERENCES relationships(id) ON DELETE CASCADE,
-    edge_type         TEXT,
-    kind_column       TEXT,
-    kind_map          JSONB,
-    valid_from_column TEXT,
-    valid_to_column   TEXT,
-    declared_by       TEXT,
-    declared_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
-    tenant_id         UUID,
-    CONSTRAINT entity_edge_declarations_one_typing CHECK (
-        (edge_type IS NOT NULL AND kind_column IS NULL AND kind_map IS NULL)
-        OR (edge_type IS NULL AND kind_column IS NOT NULL AND kind_map IS NOT NULL)
+-- REQ-2281 (amended 2026-12-01, edges follow from the relationship kind, REQ-2371): an association
+-- relationship whose two ends resolve to entities yields edges of the one relationship type that
+-- connects them; where several or none do, it waits in the entity relationship review. Each row is
+-- the decision on one relationship: a type a steward accepted (accepted), one its hybrid score
+-- applied (auto, undoable), no edges (rejected, reversible), or the model's scored guess waiting
+-- for review (proposed). The options it was scored against are kept, so a changed list rescores.
+CREATE TABLE IF NOT EXISTS entity_relationship_edges (
+    relationship_id  TEXT PRIMARY KEY REFERENCES relationships(id) ON DELETE CASCADE,
+    state            TEXT NOT NULL,
+    edge_type        TEXT,
+    guess            TEXT,
+    guess_confidence DOUBLE PRECISION,
+    guess_error      TEXT,
+    options          JSONB,
+    signals          JSONB,
+    score            DOUBLE PRECISION,
+    auto_undone      BOOLEAN NOT NULL DEFAULT FALSE,
+    reason           TEXT,
+    decided_by       TEXT,
+    decided_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    tenant_id        UUID,
+    CONSTRAINT entity_relationship_edges_state_check CHECK (
+        state IN ('proposed', 'auto', 'accepted', 'rejected')
+    ),
+    CONSTRAINT entity_relationship_edges_typed CHECK (
+        (state = 'auto' OR state = 'accepted') = (edge_type IS NOT NULL)
+    )
+);
+
+-- REQ-2281 (amended 2026-12-01): every decision on a relationship's entity edges, in order: an
+-- automatic application (auto) with its score, a steward's accept, reject, reopen, and the undo
+-- of an automatic application.
+CREATE TABLE IF NOT EXISTS entity_relationship_edge_log (
+    id              SERIAL PRIMARY KEY,
+    relationship_id TEXT NOT NULL,
+    action          TEXT NOT NULL,
+    edge_type       TEXT,
+    score           DOUBLE PRECISION,
+    reason          TEXT,
+    acted_by        TEXT,
+    acted_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    tenant_id       UUID,
+    CONSTRAINT entity_relationship_edge_log_action_check CHECK (
+        action IN ('auto', 'accept', 'reject', 'reopen', 'undo')
     )
 );
 
@@ -2017,7 +2070,6 @@ DO $$ BEGIN
     ALTER TABLE api_endpoints ADD COLUMN IF NOT EXISTS body_encoding TEXT;
     ALTER TABLE api_endpoints ADD COLUMN IF NOT EXISTS query_template TEXT;
     ALTER TABLE api_endpoints ADD COLUMN IF NOT EXISTS response_normalizer TEXT;
-EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 
 -- An endpoint belongs to its source's table: the key moved from table_name alone to the pair, so
@@ -2035,7 +2087,6 @@ DO $$ BEGIN
     ALTER TABLE api_sources DROP CONSTRAINT IF EXISTS api_sources_type_check;
     ALTER TABLE api_sources ADD CONSTRAINT api_sources_type_check
         CHECK (type IN ('openapi', 'graphql_api', 'grpc_api', 'neo4j', 'sparql', 'quickbooks'));
-EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 
 -- REQ-434/063: creation-request queue. A governed create (view, relationship)
@@ -2527,13 +2578,11 @@ CREATE TABLE IF NOT EXISTS synthetic_report (
 DO $$ BEGIN
     ALTER TABLE tracked_functions ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'mutation';
     ALTER TABLE tracked_webhooks ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'mutation';
-EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 
 -- Migration: add return_schema to tracked_functions (custom shape for non-table returns)
 DO $$ BEGIN
     ALTER TABLE tracked_functions ADD COLUMN IF NOT EXISTS return_schema JSONB;
-EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 
 -- REQ-885: implementation-kind dimension + swappable binding (transport+location),
@@ -2542,7 +2591,6 @@ DO $$ BEGIN
     ALTER TABLE tracked_functions ADD COLUMN IF NOT EXISTS impl_kind TEXT NOT NULL DEFAULT 'source_procedure';
     ALTER TABLE tracked_functions ADD COLUMN IF NOT EXISTS binding JSONB NOT NULL DEFAULT '{}';
     ALTER TABLE tracked_functions ADD COLUMN IF NOT EXISTS materialize BOOLEAN NOT NULL DEFAULT FALSE;
-EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 
 -- REQ-1634: data-product membership is many-to-many, a relation of its own: one row per product and
@@ -2733,27 +2781,23 @@ CREATE TABLE IF NOT EXISTS org_secrets (
 -- the column is left unstamped rather than filled with a value that is wrong by construction.
 DO $$ BEGIN
     ALTER TABLE domains ADD COLUMN IF NOT EXISTS org_id TEXT;
-EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 
 -- Add org_id to roles (nullable = system role: admin, superadmin)
 DO $$ BEGIN
     ALTER TABLE roles ADD COLUMN IF NOT EXISTS org_id TEXT;
-EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 
 -- Add demonstrated to roles (REQ-1602) -- pre-1602 control planes lack it, and the roles query
 -- selects every column.
 DO $$ BEGIN
     ALTER TABLE roles ADD COLUMN IF NOT EXISTS demonstrated JSONB NOT NULL DEFAULT '[]';
-EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 
 -- Add rate_limit to roles (REQ-1174) — pre-1174 control planes lack it, so the role
 -- repository's rate_limit upsert fails against an existing Postgres roles table.
 DO $$ BEGIN
     ALTER TABLE roles ADD COLUMN IF NOT EXISTS rate_limit JSONB;
-EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 
 -- User role:domain assignment pairs.
@@ -2884,7 +2928,6 @@ DO $$ BEGIN
     ALTER TABLE tags ADD COLUMN IF NOT EXISTS tenant_id UUID;
     ALTER TABLE tag_assignments ADD COLUMN IF NOT EXISTS tenant_id UUID;
     ALTER TABLE tag_param_values ADD COLUMN IF NOT EXISTS tenant_id UUID;  -- REQ-1467
-EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 
 -- REQ-2155: the standard roles (org_admin, analyst, sandbox, platform_admin and the rest) are not
@@ -2900,7 +2943,6 @@ DO $$ BEGIN
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS l2_cluster INTEGER;
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS l3_cluster INTEGER;
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS clusters_computed_at TIMESTAMPTZ;
-EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 
 -- Stable integer node identity registry.
@@ -2941,7 +2983,6 @@ DO $$ BEGIN
     ALTER TABLE events DROP CONSTRAINT IF EXISTS events_event_type_check;
     ALTER TABLE events ADD CONSTRAINT events_event_type_check
         CHECK (event_type IN ('delta','append','replace','warn','error','quarantine','row_refresh'));
-EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 
 -- One row per (event x dependent node): the fanout work item, dispatched from the SQLGlot lineage
@@ -3218,9 +3259,8 @@ CREATE TABLE IF NOT EXISTS code_source_vectors (
 
 -- REQ-2185: the org's reference library: documents its assistants draw on, each proposed or kept,
 -- with domains (a list, or '*' for the whole org, as a glossary term's). A document's content is
--- held as its passages, each embedded by the org's vector model; vector is the embedding, a pgvector
--- column of any dimension (provisa.core.pgvector), under one partial HNSW index per dimension in use
--- (provisa.reference_library.store). Mirrors schema_org.reference_documents,
+-- held as its passages; each domain's sections table made from them is searched by its
+-- natural_language companion embeddings (REQ-2282). Mirrors schema_org.reference_documents,
 -- reference_document_domains and reference_passages.
 CREATE TABLE IF NOT EXISTS reference_documents (
     id              SERIAL PRIMARY KEY,
@@ -3232,7 +3272,6 @@ CREATE TABLE IF NOT EXISTS reference_documents (
     content_sha256  TEXT NOT NULL,
     status          TEXT NOT NULL CONSTRAINT reference_documents_status_check
                         CHECK (status IN ('proposed', 'kept')),
-    embedding_model TEXT NOT NULL,
     added_by        TEXT,
     added_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
     refreshed_at    TIMESTAMPTZ,
@@ -3257,6 +3296,13 @@ ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS index_launch TEXT;
 ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS index_progress_at TIMESTAMPTZ;
 ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS pending_content BYTEA;
 ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS terms_note TEXT;
+-- Maintainer decision 2026-12-02 (REQ-2185 / REQ-2282, amended 2026-12-02): the library keeps one
+-- embedding, the sections tables' natural_language companion; the per-document model name and the
+-- passage vector are retired. A control plane laid out before still has both columns NOT NULL, so
+-- an insert that omits them fails; dropping them (and, with the vector column, its per-dimension
+-- reference_passages_vector_<n> indexes, which depend on it) is idempotent. This is a design-required
+-- schema change, not a fallback.
+ALTER TABLE reference_documents DROP COLUMN IF EXISTS embedding_model;
 
 CREATE TABLE IF NOT EXISTS reference_document_domains (
     id          SERIAL PRIMARY KEY,
@@ -3273,10 +3319,12 @@ CREATE TABLE IF NOT EXISTS reference_passages (
     section     TEXT,
     page        INTEGER,
     text        TEXT NOT NULL,
-    vector      public.vector NOT NULL,
     tenant_id   UUID,
     UNIQUE (document_id, ordinal)
 );
+-- Same maintainer decision 2026-12-02 (REQ-2185 / REQ-2282, amended 2026-12-02): see
+-- reference_documents above. DROP COLUMN removes the column's per-dimension HNSW indexes with it.
+ALTER TABLE reference_passages DROP COLUMN IF EXISTS vector;
 
 -- REQ-2208: the registry's tags on library documents and their sections. They live with the library,
 -- the environment's own as the documents are (env_classes), never in tag_assignments, which travels

@@ -84,7 +84,6 @@ async def _library(srv) -> tuple[int, dict[str, str]]:
                 media_type="text/markdown",
                 content_sha256="a" * 64,
                 status=store.KEPT,
-                embedding_model="m",
                 added_by="org_admin",
                 domains=["tps", "tph"],
                 passages=[
@@ -93,7 +92,6 @@ async def _library(srv) -> tuple[int, dict[str, str]]:
                         section=_PERSONAL,
                         page=1,
                         text="Personal data is any information about a person.",
-                        vector=[0.1, 0.9],
                     )
                 ],
             )

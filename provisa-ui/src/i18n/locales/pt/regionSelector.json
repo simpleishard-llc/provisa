@@ -6,6 +6,7 @@
     "connectedRegion": "{{region}} (conectada)",
     "columnHeader": "Região",
     "hidden_one": "{{count}} oculto por região",
+    "hidden_many": "{{count}} ocultos por região",
     "hidden_other": "{{count}} ocultos por região",
     "loadError": "Não foi possível carregar as regiões"
   }

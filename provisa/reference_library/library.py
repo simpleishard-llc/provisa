@@ -21,9 +21,10 @@ document's content with the uploaded file. Either keeps the document's place, st
 and earlier content is not kept. Nothing is re-reviewed when content changes (REQ-2185, RESCANNED
 ON DEMAND).
 
-The content is read into sections (extract.py), cut into passages (passages.py) and each passage
-embedded by the org's vector model (:class:`Embedder`) before anything is written, so a document
-that cannot be read or embedded leaves the library as it was.
+The content is read into sections (extract.py) and cut into passages (passages.py) before anything
+is written, so a document that cannot be read leaves the library as it was. Nothing is embedded
+here: a domain's sections table is searched by its ``natural_language`` companion embeddings
+(REQ-2282, amended 2026-12-02).
 
 From the Library page a document is added in one step (ADD NOW, INDEX IN THE BACKGROUND):
 :func:`add_pending` makes it exist at once and :func:`index_pending`, in a background job, reads and
@@ -60,8 +61,6 @@ WHOLE_ORG = "*"
 MAX_BYTES = 20 * 1024 * 1024
 #: How long a URL document's fetch may take, in seconds.
 FETCH_TIMEOUT = 30.0
-#: How many passages are embedded in one call to the vector model.
-EMBED_BATCH = 64
 
 
 class LibraryRefused(ValueError):
@@ -93,13 +92,6 @@ class FetchFailed(LibraryRefused):
     status = 502
 
 
-class EmbeddingFailed(LibraryRefused):
-    """The vector model could not embed a document's passages; the document is as it was."""
-
-    code = "reference_library.embed_failed"
-    status = 502
-
-
 class NotReady(LibraryRefused):
     """A document used before it is ready, said naming what it is waiting on."""
 
@@ -117,7 +109,8 @@ class NotFailed(LibraryRefused):
 
 @dataclass(frozen=True)
 class Embedder:
-    """The org's vector model: its id and the call that embeds texts with it."""
+    """The org's vector model: its id and the call that embeds texts with it (the glossary terms'
+    embeddings and a question's, terms.py and retrieve.py)."""
 
     model: str
     embed: Callable[[list[str]], Awaitable[list[list[float]]]]
@@ -216,41 +209,14 @@ class _Read:
     passages: list[store.StoredPassage]
 
 
-#: What a job is told after each batch of passages it embeds: how many are done, of how many.
-Progress = Callable[[int, int], Awaitable[None]]
-
-
-async def _embed_texts(
-    texts: Sequence[str], embedder: Embedder, progress: Progress | None = None
-) -> list[list[float]]:
-    vectors: list[list[float]] = []
-    for start in range(0, len(texts), EMBED_BATCH):
-        batch = list(texts[start : start + EMBED_BATCH])
-        embedded = await embedder.embed(batch)
-        if len(embedded) != len(batch):
-            raise LibraryRefused(
-                f"the vector model {embedder.model!r} returned {len(embedded)} embeddings "
-                f"for {len(batch)} passages"
-            )
-        vectors.extend(embedded)
-        if progress is not None:
-            await progress(len(vectors), len(texts))
-    return vectors
-
-
-async def _read(content: Content, embedder: Embedder, progress: Progress | None = None) -> _Read:
+async def _read(content: Content) -> _Read:
     document = _readable(
         lambda: extract.read(content.data, content.media_type, content.name, content.charset)
     )
-    cuts = cut(document)
-    vectors = await _embed_texts([p.text for p in cuts], embedder, progress)
     return _Read(
         title=document.title,
         sha256=hashlib.sha256(content.data).hexdigest(),
-        passages=[
-            store.StoredPassage(p.ordinal, p.section, p.page, p.text, v)
-            for p, v in zip(cuts, vectors, strict=True)
-        ],
+        passages=[store.StoredPassage(p.ordinal, p.section, p.page, p.text) for p in cut(document)],
     )
 
 
@@ -277,7 +243,6 @@ async def add(
     source_kind: str,
     domains: Sequence[str],
     status: str,
-    embedder: Embedder,
     added_by: str | None,
     title: Any = None,
 ) -> int:
@@ -288,7 +253,7 @@ async def add(
         existing = await store.find_url(conn, content.name)
         if existing is not None:
             raise AlreadyInLibrary(existing, content.name)
-    read = await _read(content, embedder)
+    read = await _read(content)
     existing = await store.find_content(conn, read.sha256)
     if existing is not None:
         raise AlreadyInLibrary(existing, f"the content of {content.name!r}")
@@ -301,7 +266,6 @@ async def add(
             media_type=content.media_type,
             content_sha256=read.sha256,
             status=status,
-            embedding_model=embedder.model,
             added_by=added_by,
             domains=domains,
             passages=read.passages,
@@ -364,7 +328,6 @@ SHUTDOWN = "the server stopped while the document was being indexed; retry it"
 async def index_pending(
     pool: Database,
     document_id: int,
-    embedder: Callable[[], Awaitable[Embedder]],
     org_id: str | None,
 ) -> store.DocumentRow | None:
     """Read and index a document added by :func:`add_pending`; the document once it is ready, or
@@ -378,9 +341,6 @@ async def index_pending(
             ):
                 raise _IndexingEnded
 
-    async def embedded(done: int, total: int) -> None:
-        await report("indexing", done, total)
-
     try:
         await report("reading")
         async with pool.acquire() as conn:
@@ -392,8 +352,8 @@ async def index_pending(
             raise LibraryRefused(f"{held.source!r} is no longer held: add the file again")
         else:
             content = Content(pending, held.media_type, None, held.source)
-        model = await embedder()
-        read = await _read(content, model, embedded)
+        await report("indexing")
+        read = await _read(content)
         async with pool.acquire() as conn:
             other = await store.find_content(conn, read.sha256)
             if other is not None and other != document_id:
@@ -406,7 +366,6 @@ async def index_pending(
                     title=read_title or held.title,
                     media_type=content.media_type,
                     content_sha256=read.sha256,
-                    embedding_model=model.model,
                     passages=read.passages,
                 )
             return await store.document(conn, document_id) if finished else None
@@ -455,9 +414,7 @@ async def _ready(conn: Connection, document_id: int) -> store.DocumentRow:
     return held
 
 
-async def refresh(
-    conn: Connection, document_id: int, embedder: Embedder, org_id: str | None
-) -> None:
+async def refresh(conn: Connection, document_id: int, org_id: str | None) -> None:
     """Fetch a URL document again and replace its content with what the URL serves now."""
     held = await _ready(conn, document_id)
     if held.source_kind != store.URL:
@@ -465,30 +422,27 @@ async def refresh(
             f"document {document_id} was uploaded as a file: upload a new version of it instead"
         )
     content = await fetch(held.source, org_id)
-    read = await _read(content, embedder)
+    read = await _read(content)
     async with conn.transaction():
         await store.replace_content(
             conn,
             document_id,
             media_type=content.media_type,
             content_sha256=read.sha256,
-            embedding_model=embedder.model,
             passages=read.passages,
             source=None,
             refreshed=True,
         )
 
 
-async def new_version(
-    conn: Connection, document_id: int, content: Content, embedder: Embedder
-) -> None:
+async def new_version(conn: Connection, document_id: int, content: Content) -> None:
     """Replace a file document's content with an uploaded file, which names it from now on."""
     held = await _ready(conn, document_id)
     if held.source_kind != store.FILE:
         raise LibraryRefused(
             f"document {document_id} was added from its URL: refresh it to fetch it again instead"
         )
-    read = await _read(content, embedder)
+    read = await _read(content)
     other = await store.find_content(conn, read.sha256)
     if other is not None and other != document_id:
         raise AlreadyInLibrary(other, f"the content of {content.name!r}")
@@ -498,67 +452,10 @@ async def new_version(
             document_id,
             media_type=content.media_type,
             content_sha256=read.sha256,
-            embedding_model=embedder.model,
             passages=read.passages,
             source=content.name,
             refreshed=False,
         )
-
-
-@dataclass(frozen=True)
-class FailedDocument:
-    """A document whose re-embedding failed, and why; it is as it was."""
-
-    document_id: int
-    title: str
-    reason: str
-
-
-@dataclass(frozen=True)
-class ReembedOutcome:
-    reembedded: list[int]
-    failed: list[FailedDocument]
-
-
-async def needing_re_embedding(conn: Connection, embedder: Embedder) -> list[store.DocumentRow]:
-    """The documents embedded by a model other than the org's current one."""
-    return [
-        d for d in await store.documents(conn, ready=True) if d.embedding_model != embedder.model
-    ]
-
-
-async def reembed(conn: Connection, document_id: int, embedder: Embedder) -> None:
-    """Re-embed a document's stored passage text with the org's current model. The file is not read
-    again and the URL is not fetched; nothing but the embeddings (and the model they name) changes.
-    A document the model cannot embed is left as it was (:class:`EmbeddingFailed`)."""
-    held = await _ready(conn, document_id)
-    texts = [text for _, _, _, text in await store.passages(conn, document_id)]
-    try:
-        vectors = await _embed_texts(texts, embedder)
-    except Exception as exc:
-        raise EmbeddingFailed(
-            f"document {document_id} ({held.title!r}) could not be re-embedded with "
-            f"{embedder.model!r}: {exc}"
-        ) from exc
-    async with conn.transaction():
-        await store.replace_vectors(
-            conn, document_id, embedding_model=embedder.model, vectors=vectors
-        )
-
-
-async def reembed_all(conn: Connection, embedder: Embedder) -> ReembedOutcome:
-    """Re-embed every document embedded by an earlier model. A document that fails is reported by
-    name with its reason and left as it was; the others are still re-embedded."""
-    done: list[int] = []
-    failed: list[FailedDocument] = []
-    for held in sorted(await needing_re_embedding(conn, embedder), key=lambda d: d.id):
-        try:
-            await reembed(conn, held.id, embedder)
-        except EmbeddingFailed as exc:
-            failed.append(FailedDocument(held.id, held.title, str(exc.__cause__ or exc)))
-        else:
-            done.append(held.id)
-    return ReembedOutcome(done, failed)
 
 
 async def keep(conn: Connection, document_id: int) -> None:

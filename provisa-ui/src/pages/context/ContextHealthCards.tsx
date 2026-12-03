@@ -28,7 +28,13 @@ import {
   type AwaitingTable,
   type TagLoss,
 } from "../../api/contextViews";
-import { fetchEntityVetoes, type VetoedPair, type VetoedRow } from "../../api/entities";
+import {
+  fetchEntityBlocks,
+  fetchEntityVetoes,
+  fetchUnresolvableTables,
+  type VetoedPair,
+  type VetoedRow,
+} from "../../api/entities";
 import { fetchReviewsDue, type DocumentReviewsDue } from "../../api/referenceLibrary";
 import { fetchReview, fetchSyncing, type SyncEntry } from "../../api/syncing";
 import { detailHref } from "../../components/list/useDetailParam";
@@ -507,6 +513,89 @@ export function VetoesCard() {
             ))}
             {hidden_count > 0 && (
               <Text size="xs" c="dimmed" data-testid="health-vetoes-hidden">
+                {t("contextViews.hiddenPlaces", { count: hidden_count })}
+              </Text>
+            )}
+          </Stack>
+        )}
+      </Body>
+    </HealthCard>
+  );
+}
+
+/** REQ-2374: each block of an entity's rows past its block size limit, which fuzzy matching
+ * never compares, with its key, value and size, listed when in a domain the viewer reaches; the
+ * rest counted. */
+export function OversizedBlocksCard() {
+  const { t } = useTranslation();
+  const read = useRead(fetchEntityBlocks);
+  return (
+    <HealthCard title={t("contextHealth.blocksTitle")} testId="health-blocks">
+      <Body read={read} testId="health-blocks">
+        {({ blocks, hidden_count }) => (
+          <Stack gap={4}>
+            <Group justify="space-between" wrap="nowrap" gap="sm">
+              <Text size="sm">{t("contextHealth.blocksCount")}</Text>
+              <Text size="sm" fw={600} data-testid="health-blocks-total">
+                {blocks.length + hidden_count}
+              </Text>
+            </Group>
+            {blocks.map((block, i) => (
+              <Stack key={i} gap={0} data-testid={`health-blocks-block-${i}`}>
+                <Text size="sm" fw={500}>
+                  {t("contextHealth.blocksBlock", {
+                    entity: block.entity,
+                    domain: block.domain_id,
+                    key: block.block_key,
+                    value: block.block_value,
+                  })}
+                </Text>
+                <Text size="xs" c="dimmed">
+                  {t("contextHealth.blocksSize", { size: block.size, limit: block.size_limit })}
+                </Text>
+              </Stack>
+            ))}
+            {hidden_count > 0 && (
+              <Text size="xs" c="dimmed" data-testid="health-blocks-hidden">
+                {t("contextViews.hiddenPlaces", { count: hidden_count })}
+              </Text>
+            )}
+          </Stack>
+        )}
+      </Body>
+    </HealthCard>
+  );
+}
+
+/** REQ-2281 (amended 2026-12-02): each table feeding an entity whose rows cannot be located,
+ * having no key, declared or inferred -- unresolvable until it declares one -- listed when in a
+ * domain the viewer reaches; the rest counted. */
+export function UnresolvableCard() {
+  const { t } = useTranslation();
+  const read = useRead(fetchUnresolvableTables);
+  return (
+    <HealthCard title={t("contextHealth.unresolvableTitle")} testId="health-unresolvable">
+      <Body read={read} testId="health-unresolvable">
+        {({ tables, hidden_count }) => (
+          <Stack gap={4}>
+            <Group justify="space-between" wrap="nowrap" gap="sm">
+              <Text size="sm">{t("contextHealth.unresolvableCount")}</Text>
+              <Text size="sm" fw={600} data-testid="health-unresolvable-total">
+                {tables.length + hidden_count}
+              </Text>
+            </Group>
+            {tables.map((table, i) => (
+              <Text key={i} size="xs" data-testid={`health-unresolvable-table-${i}`}>
+                {t("contextHealth.unresolvableTable", {
+                  entity: table.entity,
+                  domain: table.domain_id,
+                  table: table.table_name,
+                  columns: table.columns.join(", "),
+                })}
+              </Text>
+            ))}
+            {hidden_count > 0 && (
+              <Text size="xs" c="dimmed" data-testid="health-unresolvable-hidden">
                 {t("contextViews.hiddenPlaces", { count: hidden_count })}
               </Text>
             )}

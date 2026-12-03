@@ -219,6 +219,7 @@
     },
     "result": {
       "created_one": "{{count}} tabella creata",
+      "created_many": "{{count}} di tabelle create",
       "created_other": "{{count}} tabelle create",
       "stopped": "Interrotto a {{name}}",
       "draftNote": "Le loro descrizioni sono prime bozze: rivedile nella pagina Tabelle.",

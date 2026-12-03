@@ -28,6 +28,8 @@ from provisa.pg_extensions.external_install import (
     BundleUnavailable,
     TargetFacts,
     install,
+    apply_preload,
+    preload_sql,
     preload_with,
     read_facts,
     select_bundle,
@@ -182,3 +184,31 @@ class TestPreload:
     )
     def test_pg_duckdb_is_appended_never_replacing(self, current, expected):
         assert preload_with(current, "pg_duckdb") == expected
+
+
+class TestPreloadSql:
+    def test_two_libraries_are_two_literals(self):
+        assert (
+            preload_sql(["pg_duckdb", "pg_analytics"])
+            == "ALTER SYSTEM SET shared_preload_libraries = 'pg_duckdb', 'pg_analytics'"
+        )
+
+    @pytest.mark.parametrize("bad", ["a'b", "a,b", "", "a b", "x'; DROP TABLE t; --"])
+    def test_bad_name_is_refused(self, bad):
+        with pytest.raises(ValueError):
+            preload_sql(["pg_duckdb", bad])
+
+    def test_apply_preload_writes_one_literal_per_library(self):
+        statements = []
+
+        class _T:
+            def run(self, cmd):
+                sql = cmd[-1]
+                statements.append(sql)
+                return "pg_stat_statements" if sql.startswith("SHOW") else ""
+
+        assert apply_preload(_T(), "u", "d", ["pg_duckdb", "pg_analytics"]) is True
+        assert statements[-1] == (
+            "ALTER SYSTEM SET shared_preload_libraries = "
+            "'pg_stat_statements', 'pg_duckdb', 'pg_analytics'"
+        )

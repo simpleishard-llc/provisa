@@ -5,6 +5,8 @@
     "hideInheriting_one": "Hide the {{count}} role inheriting from {{role}}",
     "hideInheriting_other": "Hide the {{count}} roles inheriting from {{role}}",
     "inheritsFrom": "Admitted because it inherits from {{role}}",
-    "noRole": "No role"
+    "noRole": "No role",
+    "alsoAdmits_one": "Also admits {{count}} role through inheritance",
+    "alsoAdmits_other": "Also admits {{count}} roles through inheritance"
   }
 }

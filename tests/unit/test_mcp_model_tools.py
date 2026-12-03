@@ -34,18 +34,32 @@ from provisa.api.mcp import chat, model_tool_specs, model_tools
 from provisa.profiler.governance import ColumnRule
 from tests.unit.gate_identity import serve_every_column
 
+# REQ-1008: the data changes run as system commands, admitted like any command: a role holding
+# command_execution that reaches meta, granted the command (``_granted_commands``).
+_COMMAND_REACH = {"domain_access": ["*", "meta"]}
 _ROLES = {
-    "viewer": {"capabilities": ["query_development"]},
+    "viewer": {
+        "id": "viewer",
+        "capabilities": ["query_development", "command_execution"],
+        **_COMMAND_REACH,
+    },
     "steward": {
+        "id": "steward",
+        **_COMMAND_REACH,
         "capabilities": [
+            "command_execution",
             "table_registration",
             "source_registration",
             "environment_management",
             "dq_read",  # REQ-2155: data quality's own rights
             "dq_rw",
-        ]
+        ],
     },
-    "org_admin": {"capabilities": ["user_management", "table_registration"]},
+    "org_admin": {
+        "id": "org_admin",
+        **_COMMAND_REACH,
+        "capabilities": ["command_execution", "user_management", "table_registration"],
+    },
 }
 
 
@@ -113,9 +127,24 @@ class _Pool:
         return _Ctx()
 
 
+def _granted_commands() -> dict:
+    """The data-change system commands, granted to every role here: which roles a command is
+    granted to is the parity test's (test_mcp_tool_commands); here the route's own right decides."""
+    from provisa.api.mcp import tool_commands
+    from provisa.core.builtin_commands import declared
+
+    changes = set(tool_commands.COMMAND_OF.values())
+    return {
+        fn["name"]: {**fn, "visible_to": list(_ROLES)}
+        for fn in declared()
+        if fn["name"] in changes and fn["kind"] == "mutation"
+    }
+
+
 @pytest.fixture
 def app_state(monkeypatch):
     from provisa.api.app import state
+    from provisa.audit.context import audit_identity_scope
 
     monkeypatch.setattr(state, "roles", _ROLES, raising=False)
     monkeypatch.setattr(
@@ -124,7 +153,30 @@ def app_state(monkeypatch):
         {"viewer": object(), "steward": object(), "org_admin": object()},
         raising=False,
     )
-    return state
+    # What the command invocation reads; an org runtime's attribute is the app state's property.
+    commanded = {
+        "tracked_functions": _granted_commands(),
+        **dict.fromkeys(
+            (
+                "tracked_webhooks",
+                "undefined_commands",
+                "ruled_columns",
+                "meta_roles",
+                "role_chains",
+                "rls_contexts",
+            ),
+            {},
+        ),
+    }
+    for name, value in commanded.items():
+        if isinstance(getattr(type(state), name, None), property):
+            monkeypatch.setattr(type(state), name, property(lambda _s, v=value: v))
+        else:
+            monkeypatch.setattr(state, name, value, raising=False)
+    monkeypatch.setattr("provisa.audit.pipeline.enqueue_audit", lambda *a, **k: None)
+    # The principal every surface binds, as _request names it (the org is the test's own).
+    with audit_identity_scope("u1", "http"):
+        yield state
 
 
 def _use_db(monkeypatch, app_state, by_table: dict[str, list[dict]]) -> _Conn:

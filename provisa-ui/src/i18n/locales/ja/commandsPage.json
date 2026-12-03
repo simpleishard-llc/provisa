@@ -68,6 +68,12 @@
       "column_value": "値",
       "table_ref": "テーブル参照",
       "result_set": "結果セット"
-    }
+    },
+    "system": "システム",
+    "systemNote": "Provisa に同梱されたシステムコマンドです。定義は編集できません。他のコマンドと同様にロールに付与してください。",
+    "editGrantAria": "{{name}} を付与するロールを編集",
+    "grantDefault": "既定のロール: {{roles}}",
+    "useDefaultGrant": "既定のロールを使用",
+    "grantResetMessage": "「{{name}}」は既定のロールに付与されています"
   }
 }

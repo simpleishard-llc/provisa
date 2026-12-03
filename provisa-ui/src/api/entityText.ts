@@ -15,19 +15,27 @@ import { requestFailed, serverMessage } from "../i18n/serverMessage";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
 
-/** How a statistical entity type is handled (provisa/entities/text/ner.py HANDLINGS). */
-export const TEXT_SCAN_HANDLINGS = ["ignore", "link_only", "review", "add"] as const;
+/** How a built-in text entity's type is handled (provisa/entities/text/ner.py HANDLINGS). */
+export const TEXT_SCAN_HANDLINGS = ["add", "review", "ignore"] as const;
 export type TextScanHandling = (typeof TEXT_SCAN_HANDLINGS)[number];
 
 export const TEXT_SCAN_PLACEMENTS = ["server", "remote"] as const;
 export type TextScanPlacement = (typeof TEXT_SCAN_PLACEMENTS)[number];
 
+/**
+ * REQ-2282 (amended 2026-12-02): one type the statistical model detects, a built-in text entity
+ * of its own (provisa/entities/text/builtin.py).
+ */
 export interface TextScanType {
-  /** The model's entity type (PERSON, ORG, ...); value types are never listed. */
+  /** The type's key (person, organization, place, product, ...); value types are never listed. */
   type: string;
-  /** The entity the type is mapped to; null: none, so the type can only be ignored. */
-  entity: string | null;
+  /** Its built-in text entity (text_person, ...). */
+  entity: string;
+  /** The model's labels it gathers (place: GPE, LOC and FAC). */
+  labels: string[];
   handling: TextScanHandling;
+  /** The table-based entity a mention also resolves against; null: none. */
+  resolve_against: string | null;
 }
 
 export interface TextScanSettings {
@@ -35,6 +43,7 @@ export interface TextScanSettings {
   placement: TextScanPlacement;
   /** Texts read afresh per cycle at the placement. */
   budget: number;
+  /** The table-based entities a type may resolve against. */
   entities: string[];
   can_edit: boolean;
 }
@@ -74,7 +83,7 @@ export const fetchTextScanSettings = () =>
   call<TextScanSettings>("fetchTextScanSettings", "/admin/entity-text/settings");
 
 export const saveTextScanSettings = (body: {
-  types: TextScanType[];
+  types: { type: string; handling: TextScanHandling; resolve_against: string | null }[];
   placement: TextScanPlacement;
   budget: number;
 }) =>

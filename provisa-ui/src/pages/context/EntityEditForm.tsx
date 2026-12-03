@@ -10,7 +10,8 @@
 
 // REQ-2281 (amended 2026-12-01): a steward edits an entity's rules from its panel: normalization
 // (name rules, and rules per identifier kind), disclosure, survivorship, the fuzzy-matching
-// threshold, the canonical setting (name and identifier groundings in order of precedence: the
+// threshold, the name frequency threshold (REQ-2372), the blocking keys and block size limit
+// (REQ-2374), the canonical setting (name and identifier groundings in order of precedence: the
 // order picked), whether the entity is closed, and its groundings' roles. A role is confirmed at
 // once in a domain where the steward may create relationships, else asked of that domain's
 // stewards as a request.
@@ -50,12 +51,16 @@ import {
   FormLayout,
 } from "../../components/form/FormLayout";
 import { PanelBody } from "../../components/list/PanelBody";
-import { identifierKinds, placeOf } from "./entityPlaces";
+import { blockingKeyLabel, identifierKinds, placeOf } from "./entityPlaces";
 
-/** REQ-2281: the threshold a fuzzy-threshold field holds; a blank field is no fuzzy matching. */
+/** REQ-2281, REQ-2372: the threshold a threshold field holds; a blank field is none. */
 function thresholdOf(value: number | string): number | null {
   return typeof value === "number" ? value : null;
 }
+
+/** REQ-2374: the name blocking keys a steward picks from, and the prefix lengths offered. */
+const NAME_BLOCKING_KEYS = ["phonetic", "first_token", "last_token"] as const;
+const BLOCKING_PREFIXES = [3, 4, 5] as const;
 
 export function EntityEditForm({
   entity,
@@ -89,6 +94,12 @@ export function EntityEditForm({
   const [fuzzyThreshold, setFuzzyThreshold] = useState<number | string>(
     entity.fuzzy_threshold ?? "",
   );
+  const [nameFrequency, setNameFrequency] = useState<number | string>(
+    entity.name_frequency_threshold ?? "",
+  );
+  // REQ-2374: none picked blocks by the roles' defaults.
+  const [blockingKeys, setBlockingKeys] = useState<string[]>([...(entity.blocking_keys ?? [])]);
+  const [blockLimit, setBlockLimit] = useState<number | string>(entity.block_size_limit);
   const [canonical, setCanonical] = useState<string[]>(
     entity.canonical.map((c) => groundingKey(c)),
   );
@@ -121,6 +132,14 @@ export function EntityEditForm({
       { table_id: c.table_id, column_name: c.column_name },
     ]),
   );
+  const blockingOptions = [
+    ...new Set([
+      ...NAME_BLOCKING_KEYS,
+      ...BLOCKING_PREFIXES.map((n) => `prefix:${n}`),
+      ...kinds.flatMap((k) => BLOCKING_PREFIXES.map((n) => `identifier_prefix:${k}:${n}`)),
+      ...(entity.blocking_keys ?? []),
+    ]),
+  ].map((key) => ({ id: key, label: blockingKeyLabel(key, t) }));
   const ruleOptions = ENTITY_RULES.map((r) => ({ id: r, label: t(`entitiesPage.rule.${r}`) }));
 
   const save = async () => {
@@ -149,6 +168,10 @@ export function EntityEditForm({
         disclosure,
         survivorship,
         fuzzy_threshold: thresholdOf(fuzzyThreshold),
+        name_frequency_threshold: thresholdOf(nameFrequency),
+        blocking_keys: blockingKeys.length > 0 ? blockingKeys : null,
+        // A field cleared while typing changes no limit.
+        ...(typeof blockLimit === "number" ? { block_size_limit: blockLimit } : {}),
         // Every key picked is an option, and every option is a place.
         canonical: canonical.map((key) => places.get(key)!),
         closed,
@@ -229,7 +252,56 @@ export function EntityEditForm({
               data-testid="entity-fuzzy-threshold"
             />
           </FormField>
+          {/* REQ-2372: blank is every equal name merging, scored by how common it is. */}
+          <FormField
+            help={t("entitiesPage.nameFrequencyHelp")}
+            docs="ontology/#the-same-entity-in-several-tables"
+            size="short"
+          >
+            <NumberInput
+              label={t("entitiesPage.nameFrequencyLabel")}
+              placeholder={t("entitiesPage.nameFrequencyNone")}
+              min={0}
+              max={1}
+              step={0.01}
+              decimalScale={4}
+              value={nameFrequency}
+              onChange={setNameFrequency}
+              data-testid="entity-name-frequency-threshold"
+            />
+          </FormField>
+          {/* REQ-2374: a block past the limit is reported on Context Health, never compared. */}
+          <FormField
+            help={t("entitiesPage.blockSizeLimitHelp")}
+            docs="ontology/#the-same-entity-in-several-tables"
+            size="short"
+          >
+            <NumberInput
+              label={t("entitiesPage.blockSizeLimitLabel")}
+              min={2}
+              step={100}
+              allowDecimal={false}
+              value={blockLimit}
+              onChange={setBlockLimit}
+              data-testid="entity-block-size-limit"
+            />
+          </FormField>
         </FieldGroup>
+        {/* REQ-2374: none picked is the roles' defaults: a name's phonetic key and first word. */}
+        <FormField
+          help={t("entitiesPage.blockingKeysHelp")}
+          docs="ontology/#the-same-entity-in-several-tables"
+          size="long"
+        >
+          <MultiSelect
+            label={t("entitiesPage.blockingKeysLabel")}
+            ariaLabel={t("entitiesPage.blockingKeysLabel")}
+            placeholder={t("entitiesPage.blockingKeysDefault")}
+            options={blockingOptions}
+            value={blockingKeys}
+            onChange={setBlockingKeys}
+          />
+        </FormField>
         <FormField hint={t("entitiesPage.canonicalHelpOrder")} size="long">
           <MultiSelect
             label={t("entitiesPage.canonicalTitle")}
@@ -240,7 +312,7 @@ export function EntityEditForm({
           />
         </FormField>
         <FormChecks>
-          <FormField size="medium" help={t("entitiesPage.closedHelp")}>
+          <FormField size="medium" help={t("entitiesPage.closedHelp")} docs="ontology/#closed-entities-and-canonical-sources">
             <Switch
               label={t("entitiesPage.closedLabel")}
               checked={closed}
@@ -251,6 +323,7 @@ export function EntityEditForm({
         </FormChecks>
         <GroundingRolesFields
           groundings={entity.groundings}
+          kinds={entity.kinds}
           choices={choices}
           onChange={(key, choice) => setChoices((all) => ({ ...all, [key]: choice }))}
           testPrefix="entity-edit"

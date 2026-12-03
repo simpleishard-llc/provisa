@@ -23,7 +23,6 @@ vi.mock("../../../context/AuthContext", () => ({ useAuth: () => auth }));
 
 const api = vi.hoisted(() => ({
   fetchEdgeTypes: vi.fn(),
-  fetchEdgeDeclarations: vi.fn(),
   createEdgeType: vi.fn(),
   removeEdgeType: vi.fn(),
 }));
@@ -42,17 +41,23 @@ vi.mock("../../../api/entities", async (importOriginal) => ({
 import { EntityTypesTab } from "../EntityTypesTab";
 
 const PARENT: EdgeType = {
-  name: "parent_of",
+  name: "PARENT_OF",
   from_entity: "lei",
   to_entity: "lei",
-  inverse_name: "child_of",
+  inverse_name: "CHILD_OF",
   hierarchical: true,
   transitive: true,
   description: null,
   cypher_type: "PARENT_OF",
 };
 
-const SCAN = { state: "built" as const, refreshed_at: null, domains: [], error: null };
+const SCAN = {
+  state: "built" as const,
+  refreshed_at: null,
+  built_at: null,
+  domains: [],
+  error: null,
+};
 
 function serve(canCreate: boolean) {
   api.fetchEdgeTypes.mockResolvedValue({ can_create: canCreate, types: [PARENT], scan: SCAN });
@@ -75,8 +80,8 @@ describe("EntityTypesTab", () => {
   it("lists the relationship types and declares no edges", async () => {
     serve(false);
     render(<EntityTypesTab />);
-    const row = await screen.findByTestId("entity-graph-type-parent_of");
-    expect(within(row).getByText("child_of")).toBeInTheDocument();
+    const row = await screen.findByTestId("entity-graph-type-PARENT_OF");
+    expect(within(row).getByText("CHILD_OF")).toBeInTheDocument();
     expect(within(row).getByText("Hierarchical")).toBeInTheDocument();
     expect(within(row).getByText("Transitive")).toBeInTheDocument();
     // Each end links to its entity's panel.
@@ -90,29 +95,63 @@ describe("EntityTypesTab", () => {
     expect(screen.queryByTestId("entity-graph-declaration-add")).toBeNull();
     // Not a steward of the Entities domain: no + Type, no removing a type.
     expect(screen.queryByTestId("entity-graph-type-add")).toBeNull();
-    expect(screen.queryByTestId("entity-graph-type-remove-parent_of")).toBeNull();
+    expect(screen.queryByTestId("entity-graph-type-remove-PARENT_OF")).toBeNull();
   });
 
   it("adds a relationship type for a steward", async () => {
     serve(true);
-    api.createEdgeType.mockResolvedValue({ name: "owns" });
+    api.createEdgeType.mockResolvedValue({ name: "OWNS" });
     const user = userEvent.setup();
     render(<EntityTypesTab />);
     await user.click(await screen.findByTestId("entity-graph-type-add"));
-    await user.type(screen.getByTestId("entity-graph-type-name"), "owns");
-    await user.type(screen.getByTestId("entity-graph-type-inverse"), "owned_by");
+    await user.type(screen.getByTestId("entity-graph-type-name"), "OWNS");
+    await user.type(screen.getByTestId("entity-graph-type-inverse"), "OWNED_BY");
     await choose(user, "entity-graph-type-from", "lei");
     await choose(user, "entity-graph-type-to", "lei");
     await user.click(screen.getByTestId("entity-graph-type-submit"));
     expect(api.createEdgeType).toHaveBeenCalledWith({
-      name: "owns",
-      inverse_name: "owned_by",
+      name: "OWNS",
+      inverse_name: "OWNED_BY",
       from_entity: "lei",
       to_entity: "lei",
       hierarchical: false,
       transitive: false,
       description: null,
     });
-    expect(await screen.findByText("Relationship type owns added.")).toBeInTheDocument();
+    expect(await screen.findByText("Relationship type OWNS added.")).toBeInTheDocument();
+  });
+
+  // REQ-2371 (amended 2026-12-02): names are Cypher relationship types, a type and its inverse
+  // one type with two names, each unique across every type's names and inverses.
+  it("refuses a name not in upper snake case, an inverse equal to it, or a name taken", async () => {
+    serve(true);
+    const user = userEvent.setup();
+    render(<EntityTypesTab />);
+    await user.click(await screen.findByTestId("entity-graph-type-add"));
+    const name = screen.getByTestId("entity-graph-type-name");
+    const inverse = screen.getByTestId("entity-graph-type-inverse");
+    await user.type(name, "owns");
+    await user.type(inverse, "owned by");
+    await choose(user, "entity-graph-type-from", "lei");
+    await choose(user, "entity-graph-type-to", "lei");
+    await user.click(screen.getByTestId("entity-graph-type-submit"));
+    expect(api.createEdgeType).not.toHaveBeenCalled();
+    expect(await screen.findAllByText("Use upper snake case, such as PARENT_OF.")).toHaveLength(2);
+
+    await user.clear(name);
+    await user.type(name, "OWNS");
+    await user.clear(inverse);
+    await user.type(inverse, "OWNS");
+    await user.click(screen.getByTestId("entity-graph-type-submit"));
+    expect(await screen.findByText("The inverse needs a name of its own.")).toBeInTheDocument();
+    expect(api.createEdgeType).not.toHaveBeenCalled();
+
+    await user.clear(inverse);
+    await user.type(inverse, "CHILD_OF");
+    await user.click(screen.getByTestId("entity-graph-type-submit"));
+    expect(
+      await screen.findByText("CHILD_OF already names relationship type PARENT_OF."),
+    ).toBeInTheDocument();
+    expect(api.createEdgeType).not.toHaveBeenCalled();
   });
 });

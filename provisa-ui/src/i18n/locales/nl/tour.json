@@ -79,10 +79,11 @@
       },
       "step2": {
         "title": "Registreer een bron",
-        "description": "➕ Nieuwe verbindingen beginnen met deze knop: PostgreSQL, Snowflake, MongoDB, een REST-API, een CSV en de rest van de 82 connectoren."
+        "description": "➕ Nieuwe verbindingen beginnen met deze knop: PostgreSQL, Snowflake, MongoDB, een REST-API, een CSV en de rest van de {{count}} connectoren."
       },
       "step3": {
-        "title": "83 brontypen, 14 categorieën",
+        "title_one": "{{count}} brontype, {{categories}} categorieën",
+        "title_other": "{{count}} brontypen, {{categories}} categorieën",
         "description": "Eén kiezer toont elk type, gegroepeerd per categorie: <strong>Abonnementen, RDBMS, Cloud-datawarehouse, Analytics, Data lake, NoSQL, Code-resolvers, Grafen, Bestanden, API, Streaming, Enterprise, Datakwaliteit, Overig</strong>. Zoek op naam of alias, of beperk met de categoriechips. Elk type toont zijn logo en een bereikpictogram: ⚡ ter plekke live gelezen, of een kopiepictogram waar Provisa een ververst replica leest.<p>Kies er een, vul de verbinding in en sla op.</p>"
       },
       "stepBuildSource": {
@@ -1902,8 +1903,8 @@
         "description": "De woorden van de regel staan gedefinieerd in 31 CFR 1010.100: persoon, werkdag, financiële instelling, opsplitsen. Elke definitie is een eigen passage, dus elk begrip komt met de alinea die het definieert."
       },
       "banksecrecyLibrary": {
-        "title": "Bewaard in de referentiebibliotheek",
-        "description": "Bij het bouwen van de demo werd elk gescand document in de referentiebibliotheek bewaard, zodat de regelgeving als beheerde referentie bij het model blijft: Polly en de agents van de organisatie citeren de passages als ze antwoorden."
+        "title": "Bij het model bewaard",
+        "description": "De build van de demo heeft elk gescand document bewaard, zodat de regelgeving als beheerde referentie bij het model blijft: Polly en de agenten van de organisatie citeren de passages wanneer ze antwoorden."
       },
       "banksecrecyGrounded": {
         "title": "De woorden van de wet, verankerd",
@@ -2060,6 +2061,70 @@
       "affirmationRecap": {
         "title": "Wat je hebt gezien",
         "description": "Vier systemen live gelezen, afgestemd door een Python-functie die als tabel is geregistreerd, elke break benoemd met zijn tijd tot de cutoff en zijn kosten, en de afgestemde transacties geaffirmeerd door een opdracht. Stel daarna de eigen vragen van de desk in Explore."
+      },
+      "realcustomersScenario": {
+        "title": "Wie zijn onze echte klanten?",
+        "description": "Verkoop houdt klanten bij in het <strong>CRM</strong>, financiën in <strong>billing</strong>, service in <strong>support</strong>. Hetzelfde bedrijf staat er vaak twee of drie keer in, anders gespeld. Deze rondleiding bouwt het antwoord stap voor stap op: de gegevens inlezen, de tabellen relateren, benoemen wat ze betekenen en de klanten herleiden."
+      },
+      "realcustomersRecap": {
+        "title": "Wat u zag",
+        "description": "Drie bronnen ingelezen en live gelezen; relaties met hun soort; termen voor wat de tabellen betekenen, zonder de laadtijdstempels. Hierna worden de records tot klanten herleid: de entiteiten customer en document."
+      },
+      "realcustomersIngest": {
+        "title": "Drie bronnen, live gelezen",
+        "description": "<strong>billing</strong> en <strong>support</strong> staan naast het CRM, elk een eigen Postgres-database, geregistreerd als bron en gelezen waar die staat. Er wordt niets gekopieerd."
+      },
+      "realcustomersRecords": {
+        "title": "De klantrecords",
+        "description": "<strong>customers</strong> bevat één rij per record zoals verkoop het intypte: Northwind Traders en Northwind Traders Inc., Contoso Ltd en Contoso Limited. <strong>aka</strong> noemt de andere namen van een bedrijf, gescheiden door ';'."
+      },
+      "realcustomersTechnical": {
+        "title": "Techniek blijft buiten",
+        "description": "Elke tabel heeft <strong>loaded_at</strong>, wanneer de nachtelijke laadrun de rij schreef. De kolom is getagd als <em>technical</em>: zonder zakelijke betekenis bereikt ze geen term en is ze geen attribuut van een klant."
+      },
+      "realcustomersIdentity": {
+        "title": "Identiteit: de rekening is de klant",
+        "description": "<strong>IS_CUSTOMER</strong> koppelt elke factuurrekening aan het CRM-record dat ze is, één op één op de sleutel van het record. De soort is identiteit: beide rijen noemen dezelfde klant en worden tot één herleid."
+      },
+      "realcustomersLookup": {
+        "title": "Een code en zijn label",
+        "description": "<strong>HAS_STATUS</strong> koppelt een factuur aan de rij die zegt wat haar statuscode betekent. De gerefereerde rij beschrijft een waarde van de factuur; het is geen apart ding."
+      },
+      "realcustomersHierarchy": {
+        "title": "Een hiërarchie",
+        "description": "<strong>ROLLS_UP_TO</strong> koppelt een rekening aan de rekening waar ze onder valt: Adventure Works Europe en de webwinkel vallen onder Adventure Works Cycles. De rekening aan de één-kant is de ouder."
+      },
+      "realcustomersRelated": {
+        "title": "Twee verschillende dingen",
+        "description": "<strong>RAISED_BY</strong> koppelt een ticket aan het CRM-record waarvoor het is aangemaakt. Een ticket en een klant zijn verschillende dingen: verder dan de verbinding wordt niets afgeleid."
+      },
+      "realcustomersJunction": {
+        "title": "Via een koppeltabel",
+        "description": "<strong>CONTAINS</strong> koppelt een factuur via <strong>invoice_lines</strong> aan de producten die ze in rekening brengt. Aantal en bedrag van elke regel horen bij de verbinding."
+      },
+      "realcustomersTermCustomer": {
+        "title": "De term: customer",
+        "description": "<strong>customer</strong> is wat het CRM-record en de factuurrekening allebei betekenen, goedgekeurd met een definitie. Een term zegt wat de gegevens betekenen, welk systeem ze ook bevat."
+      },
+      "realcustomersTermAddress": {
+        "title": "Twee soorten adres",
+        "description": "<strong>billing address</strong> en <strong>shipping address</strong> zijn allebei soorten <strong>address</strong>. Twee betekenissen tussen dezelfde concepten zijn twee smallere termen, zodat factuuradres en afleveradres nooit samenvallen."
+      },
+      "realcustomersTermDocument": {
+        "title": "Factuur, product, document",
+        "description": "<strong>invoice</strong>, <strong>product</strong> en <strong>document</strong> benoemen de rest. Een document is een notitie, brief of transcript bij een supportzaak; de tekst noemt klanten zoals mensen ze schreven."
+      },
+      "realcustomersRecordsAnswer": {
+        "title": "De vraag, gesteld aan de records",
+        "description": "Eén rij per CRM-record met rekening, onbetaalde facturen en open tickets. Northwind, Contoso, Adventure Works, Wide World en Fourth Coffee komen elk meer dan eens voor: de records zijn nog niet de klanten."
+      },
+      "realcustomersGraphql": {
+        "title": "Wat elke rekening gefactureerd krijgt",
+        "description": "Dezelfde gegevens via GraphQL: wat elke rekening gefactureerd is, per product en status, via de koppeling van factuurregels."
+      },
+      "realcustomersGraph": {
+        "title": "Rekening, record, ticket, document",
+        "description": "Elke factuurrekening, het CRM-record dat ze is, de tickets voor dat record en de documenten die erbij zijn opgeslagen, als graaf."
       }
     },
     "status": {
@@ -2201,6 +2266,10 @@
       "affirmation": {
         "title": "Transactiebevestiging",
         "summary": "Een vermogensbeheerder stemt elke transactie van vandaag af tussen zijn ordersysteem, zijn executiesysteem, de broker en de bewaarder. Elke break toont de resterende tijd tot de cutoff en wat een mislukte afwikkeling zou kosten, en de afgestemde transacties worden geaffirmeerd."
+      },
+      "realcustomers": {
+        "title": "Echte klanten",
+        "summary": "CRM, facturatie en support houden elk hun eigen records van een klant bij; relaties, termen en entiteiten herleiden ze tot de klanten die u echt hebt."
       }
     }
   }

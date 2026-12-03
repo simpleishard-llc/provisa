@@ -14,7 +14,6 @@
     "invite": "Laden Sie eine Person per E-Mail ein und wählen Sie die Rollen, die sie erhält.",
     "glossaryDomains": "Nur die Begriffe der gewählten Domänen anzeigen.",
     "reviewsDue": "Nur die Dokumente anzeigen, deren Prüfdatum überschritten ist.",
-    "reembedAll": "Berechnen Sie die Such-Embeddings der Dokumente neu, die mit einem älteren Modell eingelesen wurden.",
     "addDocument": "Fügen Sie ein Dokument hinzu, dessen Text das Glossar und Agenten zitieren können.",
     "addDomain": "Fügen Sie eine Domäne hinzu: eine Gruppe von Tabellen mit eigenen Eigentümern und Rechten.",
     "addPackageRegistry": "Fügen Sie eine Registry hinzu, aus der Code-Quellen ihre Pakete installieren.",

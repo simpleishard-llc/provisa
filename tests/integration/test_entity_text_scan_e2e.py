@@ -50,7 +50,14 @@ _FIRST_BUILD_SECONDS = 180
 
 def _config(sqlite_path: str) -> dict:
     def col(name: str, data_type: str, readers: list[str]) -> dict:
-        return {"name": name, "data_type": data_type, "visible_to": readers}
+        # Each table's id is its key, which locates an entity source's rows (REQ-2281 amended
+        # 2026-12-02).
+        return {
+            "name": name,
+            "data_type": data_type,
+            "visible_to": readers,
+            "is_primary_key": name == "id",
+        }
 
     everyone = [_ADMIN, "linker"]
     return {
@@ -167,13 +174,10 @@ async def _add_policy(srv) -> int:
                 media_type="text/markdown",
                 content_sha256="c" * 64,
                 status=store.KEPT,
-                embedding_model="m",
                 added_by=_ADMIN,
                 domains=["policy"],
                 passages=[
-                    store.StoredPassage(
-                        ordinal=0, section="Encryption", page=None, text=_POLICY, vector=[0.1, 0.9]
-                    )
+                    store.StoredPassage(ordinal=0, section="Encryption", page=None, text=_POLICY)
                 ],
             )
     finally:
@@ -263,6 +267,25 @@ async def scanned(tmp_path_factory):
         await _sections_built(srv, document)
         ids = await _table_ids(srv)
         await _tag(srv, "natural_language:product", ids["sales_notes"], "body")
+        # REQ-2282 (amended 2026-12-02): organization, person, place and product add by default,
+        # which runs the statistical model; this scenario is the phrase matching, so every type is
+        # ignored and no model is loaded (the types' handling is covered with the model stubbed,
+        # tests/unit/test_entity_text_builtin.py).
+        setting = await _send(srv, "GET", "/admin/entity-text/settings")
+        saved = await _send(
+            srv,
+            "PUT",
+            "/admin/entity-text/settings",
+            {
+                "types": [
+                    {"type": t["type"], "handling": "ignore", "resolve_against": None}
+                    for t in setting["types"]
+                ],
+                "placement": "server",
+                "budget": setting["budget"],
+            },
+        )
+        assert {t["handling"] for t in saved["types"]} == {"ignore"}, saved
         status = await _send(srv, "POST", "/admin/entity-text/scan", {})
         assert status["items"] and all(i["current"] for i in status["items"]), status
         yield srv, ids
@@ -310,7 +333,7 @@ async def test_a_policy_section_mentioning_customer_email_links_to_the_column(sc
     ]
     edges = (await _send(srv, "GET", "/admin/entity-text/edges"))["edges"]
     found = [e for e in edges if e["source_domain"] == "policy" and e["target_key"] == key]
-    assert [(e["target_kind"], e["origin"], e["mentions"]) for e in found] == [
+    assert [(e["target_kind"], e["curation_state"], e["mentions"]) for e in found] == [
         ("column", "found", 1)
     ]
 

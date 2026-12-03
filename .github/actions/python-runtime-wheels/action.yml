@@ -1,0 +1,55 @@
+name: provisa-python-runtime wheels
+description: >-
+  A Python code source's remote-host image takes its CPython from the provisa-python-runtime wheel
+  (REQ-2098, provisa/runtime_deps/code_runtimes.py pip_download_wheel): `pip download
+  --require-hashes` of the pinned version from the index pip is configured for. PyPI holds a
+  version only once a release has published it, and a pin moves on main before any release does:
+  run 46950726191's tests asked PyPI for 3.12.14.20260924 before its first publish and every
+  code-source test failed. So a CI job never asks PyPI for it.
+
+  This action builds the wheels of this commit's pins with packaging/python-runtime/build_wheels.py
+  (the release's own builder: each archive from python-build-standalone checked against its pinned
+  sum, each wheel against its pinned sum, so the bytes are the ones the release uploads), from the
+  cache keyed by the pins and the builder, and on a miss builds and saves them. It names the
+  directory in PIP_FIND_LINKS for the job's later steps, where pip finds the pinned wheel; the
+  hash check still decides what is accepted.
+inputs:
+  python:
+    description: The Python that runs the build (standard library only).
+    default: python3
+outputs:
+  dir:
+    description: The directory holding the wheels (also in PIP_FIND_LINKS).
+    value: ${{ steps.dir.outputs.dir }}
+runs:
+  using: composite
+  steps:
+    # Outside the checkout, so no image build's context carries it.
+    - name: provisa-python-runtime wheels directory
+      id: dir
+      shell: bash
+      run: |
+        dir="$HOME/.cache/provisa-python-runtime-wheels"
+        echo "dir=$dir" >> "$GITHUB_OUTPUT"
+        echo "PIP_FIND_LINKS=${PIP_FIND_LINKS:+$PIP_FIND_LINKS }$dir" >> "$GITHUB_ENV"
+
+    - name: Restore provisa-python-runtime wheels
+      id: restore
+      uses: actions/cache/restore@v4
+      with:
+        path: ~/.cache/provisa-python-runtime-wheels
+        key: python-runtime-wheels-${{ hashFiles('provisa/runtime_deps/python_runtime_wheels.py', 'packaging/python-runtime/build_wheels.py') }}
+
+    - name: Build provisa-python-runtime wheels
+      if: steps.restore.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        OUT: ${{ steps.dir.outputs.dir }}
+      run: ${{ inputs.python }} packaging/python-runtime/build_wheels.py build "$OUT"
+
+    - name: Cache provisa-python-runtime wheels
+      if: steps.restore.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ~/.cache/provisa-python-runtime-wheels
+        key: python-runtime-wheels-${{ hashFiles('provisa/runtime_deps/python_runtime_wheels.py', 'packaging/python-runtime/build_wheels.py') }}

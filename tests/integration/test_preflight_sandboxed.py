@@ -209,6 +209,8 @@ async def test_code_in_the_confined_process_opens_no_file_and_no_connection(held
         "PROVISA_CODE_HASH",
         "PROVISA_DISCOVERED",  # REQ-2267: its own generated items' handlers, from its manifest
         "PROVISA_SERVICES",  # the worker's own grant: its organization's, the builds' role
+        # REQ-2267 (amended 2026-11-30): the egress proxy Python's services module reaches them by
+        "PROVISA_SERVICES_PROXY",
         "UV_THREADPOOL_SIZE",
         "HTTP_PROXY",
         "HTTPS_PROXY",

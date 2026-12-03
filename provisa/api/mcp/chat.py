@@ -52,8 +52,11 @@ from provisa.api.mcp import (
     polly_pages,
     polly_usage,
     tag_edit,
+    tool_commands,
 )
+from provisa.api import catalog_commands, search_commands
 from provisa.api.mcp import tools as mcp_tools
+from provisa.vector.text_runtime import from_rows as text_from_rows
 from provisa.api.mcp import code_upload
 from provisa.api.mcp.code_upload import UPLOAD_CODE
 from provisa.api.mcp.column_state import DESCRIBE_TABLE
@@ -179,6 +182,28 @@ _TOOLS: list[Any] = [
                 "k": {"type": "integer", "description": "max results (default 5)"},
             },
             "required": ["query"],
+        },
+    },
+    {
+        "name": "search_text",
+        "description": (
+            "Find the rows whose prose answers a question -- notes, descriptions, comments, "
+            "each domain's library sections: every natural_language column you may read, "
+            "searched by meaning and by keyword. Each hit carries domain, table, row_key, column, "
+            "snippet, score and the entity mentions found in that text; not_searched names the "
+            "columns that could not be searched and why. Use it for what records say; use "
+            "search_catalog to find which tables hold data, and search_reference_library for "
+            "document passages to cite."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "question": {"type": "string"},
+                "domains": {"type": "array", "items": {"type": "string"}},
+                "tables": {"type": "array", "items": {"type": "string"}},
+                "k": {"type": "integer", "description": "max hits (default 5)"},
+            },
+            "required": ["question"],
         },
     },
     {
@@ -2098,25 +2123,79 @@ async def _dispatch_tool(
     to the tools that act as the user through the admin API (REQ-2114). Every other tool ignores
     it. ``attachments`` are the files the person attached in this chat (REQ-2114), the only
     files read_attachment reads."""
+    # REQ-1008: the catalog reads call their system commands, as the caller.
     if name == "list_schemas":
-        return await mcp_tools.list_schemas(state, role)
+        return await tool_commands.call(state, role, "list_schemas", {})
     if name == "list_tables":
-        return await mcp_tools.list_tables(state, role, args["schema"])
+        return await tool_commands.call(state, role, "list_tables", {"schema": args["schema"]})
     if name == "describe_table":
-        return await mcp_tools.describe_table(state, role, args["schema"], args["table"])
+        return catalog_commands.describe_from_rows(
+            await tool_commands.call(
+                state,
+                role,
+                "describe_table",
+                {"schema": args["schema"], "table": args["table"]},
+            )
+        )
     if name == "graphql_field_names":
-        return await mcp_tools.graphql_field_names(state, role, args["schema"], args["table"])
+        return catalog_commands.graphql_from_rows(
+            await tool_commands.call(
+                state,
+                role,
+                "graphql_field_names",
+                {"schema": args["schema"], "table": args["table"]},
+            )
+        )
     if name == "cypher_field_names":
-        return await mcp_tools.cypher_field_names(state, role, args["schema"], args["table"])
+        return catalog_commands.cypher_from_rows(
+            await tool_commands.call(
+                state,
+                role,
+                "cypher_field_names",
+                {"schema": args["schema"], "table": args["table"]},
+            )
+        )
+    # REQ-1008: the search tools call their system commands, as the caller.
     if name == "generate_explore_queries":
-        return await mcp_tools.generate_explore_queries(
-            state, role, args["question"], domains=None if scope is None else sorted(scope)
+        return search_commands.explore_from_rows(
+            await tool_commands.call(
+                state,
+                role,
+                "generate_explore_queries",
+                {
+                    "question": args["question"],
+                    "domains": search_commands.domain_list(
+                        None if scope is None else sorted(scope)
+                    ),
+                },
+            )
         )
     if name == "search_catalog":
-        return await mcp_tools.search_catalog(state, role, args["query"], k=int(args.get("k", 5)))
+        return search_commands.catalog_from_rows(
+            await tool_commands.call(
+                state, role, "search_catalog", {"query": args["query"], "k": int(args.get("k", 5))}
+            )
+        )
+    if name == "search_text":  # REQ-2282
+        return text_from_rows(
+            await tool_commands.call(
+                state,
+                role,
+                "search_text",
+                {
+                    "question": args["question"],
+                    "k": int(args.get("k", 5)),
+                    "domains": ",".join(args.get("domains") or []),
+                    "tables": ",".join(args.get("tables") or []),
+                },
+            )
+        )
     if name == "search_reference_library":  # REQ-2185
-        return await mcp_tools.search_reference_library(
-            state, role, args["question"], k=int(args.get("k", 5))
+        return await tool_commands.call(
+            state,
+            role,
+            "search_reference_library",
+            {"question": args["question"], "k": int(args.get("k", 5))},
         )
     if name == "search_docs":  # REQ-2114
         return docs_tools.search_docs(args["query"], args["language"])

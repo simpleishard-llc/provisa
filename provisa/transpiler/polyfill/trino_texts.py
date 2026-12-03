@@ -51,8 +51,21 @@ def replaced(node: exp.Expr, dialect: str) -> exp.Expr | None:
     if call is None or "replace" not in call[0] or len(call[1]) != 3:  # noqa: PLR2004
         return None
     string, old, new = call[1]
+    if _text(old) not in (None, "") and _text(new) is not None:
+        # A text to replace that is not empty and a replacement that is not NULL: Trino's replace,
+        # strict as PostgreSQL's, answers as it does.
+        return trino.written(
+            "replace($a, $b, $c)", "replace($a, $b, $c)", {"a": string, "b": old, "c": new}
+        )
     form = "CASE WHEN $c IS NULL THEN NULL WHEN $b = '' THEN $a ELSE replace($a, $b, $c) END"
     return trino.written(form, "replace($a, $b, $c)", {"a": string, "b": old, "c": new})
+
+
+def _text(node: exp.Expr) -> str | None:
+    """The text a string literal says (through a cast or parentheses); None for anything else."""
+    while isinstance(node, (exp.Paren, exp.Cast)):
+        node = node.this
+    return node.this if isinstance(node, exp.Literal) and node.is_string else None
 
 
 FEATURES: tuple[Feature, ...] = tuple(
@@ -61,7 +74,12 @@ FEATURES: tuple[Feature, ...] = tuple(
         FAMILY,
         summary,
         read=Side(
-            rules=(Rule(None, trino.on_trino(Rewrite(form, mentions=mentions, first=True))),),
+            rules=(
+                Rule(
+                    None,
+                    trino.on_trino(Rewrite(form, mentions=mentions, first=True, argued=True)),
+                ),
+            ),
             limitations=dict.fromkeys(trino.TRINO, (Limitation(stated),)),
         ),
     )

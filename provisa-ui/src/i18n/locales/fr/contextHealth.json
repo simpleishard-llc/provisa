@@ -32,6 +32,17 @@
     "syncRunFailed_other": "Dernière synchronisation : {{count}} échecs",
     "vetoesTitle": "Conflits d'identifiants",
     "vetoesCount": "Paires de lignes tenues séparées",
-    "vetoesPair": "{{entity}} dans {{domain}} : {{kind}} différents"
+    "vetoesPair": "{{entity}} dans {{domain}} : {{kind}} différents",
+    "unresolvableTitle": "Tables d'entités sans clé",
+    "unresolvableCount": "Tables dont les lignes ne peuvent pas être localisées",
+    "unresolvableTable": "{{entity}} dans {{domain}} : {{table}} ({{columns}}) n'a pas de clé",
+    "blocksTitle": "Blocs trop grands",
+    "blocksCount": "Blocs jamais comparés",
+    "blocksBlock": "{{entity}} dans {{domain}} : {{key}} = {{value}}",
+    "blocksSize": "{{size}} lignes, limite {{limit}}",
+    "documentsReviews_many": "{{count}} de revues",
+    "syncWaiting_many": "{{count}} de différences en attente",
+    "syncRunOk_many": "Dernière synchronisation : {{count}} d'éléments publiés",
+    "syncRunFailed_many": "Dernière synchronisation : {{count}} d'échecs"
   }
 }

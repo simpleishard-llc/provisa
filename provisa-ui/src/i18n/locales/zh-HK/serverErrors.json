@@ -15,7 +15,9 @@
       "written_table_not_registered": "'{{table}}' 不是資料來源 '{{source_id}}' 的已註冊表",
       "function_exists": "函數「{{name}}」已存在",
       "webhook_exists": "Webhook「{{name}}」已存在",
-      "mask_constant_not_text": "非文字欄上的常數遮罩讀取為 NULL；只能儲存 NULL：{{column}} ({{type}})"
+      "mask_constant_not_text": "非文字欄上的常數遮罩讀取為 NULL；只能儲存 NULL：{{column}} ({{type}})",
+      "system_command_read_only": "'{{name}}' 是系統命令：其定義不可編輯",
+      "system_command_not_found": "'{{name}}' 不是系統命令"
     },
     "ai_models": {
       "vector_model_fields_required": "每個 vector_models 項目都需要 id、provider 及 dimensions",

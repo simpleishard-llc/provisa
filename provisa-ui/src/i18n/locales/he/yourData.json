@@ -12,6 +12,7 @@
     "copy": "העתקת {{what}}",
     "close": "סגירה",
     "relationshipsCreated_one": "נוצר {{count}} קשר.",
+    "relationshipsCreated_two": "נוצרו {{count}} קשרים.",
     "relationshipsCreated_other": "נוצרו {{count}} קשרים."
   }
 }

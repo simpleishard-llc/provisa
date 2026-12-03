@@ -404,3 +404,20 @@ def test_reloading_a_catalog_provisa_does_not_own_is_refused(_record):
 )
 def test_a_statement_naming_provisa_admin_without_a_schema_is_found(sql, unqualified):
     assert tsc.unqualified_admin_references(sql) == unqualified
+
+
+def test_store_catalog_maps_postgres_arrays_so_embeddings_are_created_and_read():
+    """REQ-427: a companion table's ``REAL[]`` vector column is created and read through the
+    store's catalog; Trino's postgresql connector refuses ``array(real)`` unless array mapping
+    is AS_ARRAY ("Unsupported column type: array(real)")."""
+    spec = tsc.store_catalog_spec("org_acme__store", "postgresql://u:p@store:5433/db")
+    assert spec.connector == "postgresql"
+    assert spec.properties["postgresql.array-mapping"] == "AS_ARRAY"
+
+
+def test_store_catalog_ddl_carries_the_array_mapping():
+    conn = _Conn()
+    tsc.register_catalog(conn, tsc.store_catalog_spec("org_acme__store", "postgresql://u@store/db"))
+    create = conn.executed[1]
+    assert create.startswith("CREATE CATALOG org_acme__store USING postgresql WITH (")
+    assert "\"postgresql.array-mapping\" = 'AS_ARRAY'" in create

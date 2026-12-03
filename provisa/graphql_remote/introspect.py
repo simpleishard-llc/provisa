@@ -13,6 +13,7 @@
 # Requirements: REQ-307, REQ-311
 from __future__ import annotations
 
+from provisa.graphql_remote.by_keys import ENTITY_KEYS, entity_keys
 from provisa.security import sandbox_egress  # REQ-2006
 import httpx
 
@@ -75,4 +76,30 @@ async def introspect_schema(url: str, auth: dict | None = None) -> dict:  # REQ-
         data = resp.json()
     if "errors" in data:
         raise ValueError(f"Introspection errors: {data['errors']}")
-    return data["data"]["__schema"]
+    schema = data["data"]["__schema"]
+    if _serves_entities(schema):
+        schema[ENTITY_KEYS] = entity_keys(await _subgraph_sdl(url, headers))
+    return schema
+
+
+def _serves_entities(schema: dict) -> bool:
+    """Whether the remote is an Apollo Federation subgraph: its query root serves ``_service``
+    and ``_entities`` (REQ-2100)."""
+    root = (schema.get("queryType") or {}).get("name")
+    query = next((t for t in schema.get("types") or [] if t.get("name") == root), None)
+    names = {f["name"] for f in (query or {}).get("fields") or []}
+    return {"_service", "_entities"} <= names
+
+
+async def _subgraph_sdl(url: str, headers: dict) -> str:
+    """A federated subgraph's SDL, which carries its entities' ``@key`` directives that
+    introspection does not (REQ-2100)."""
+    async with httpx.AsyncClient(
+        timeout=30.0, event_hooks=sandbox_egress.http_event_hooks()
+    ) as client:
+        resp = await client.post(url, json={"query": "{ _service { sdl } }"}, headers=headers)
+        resp.raise_for_status()
+        data = resp.json()
+    if "errors" in data:
+        raise ValueError(f"Subgraph SDL errors: {data['errors']}")
+    return data["data"]["_service"]["sdl"]

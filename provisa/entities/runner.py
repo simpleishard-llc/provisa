@@ -58,10 +58,13 @@ from provisa.entities.graph import (
 )
 from provisa.entities.plans import DeclaredEdges, EdgePlan, EntityPlan, GroundedColumn
 from provisa.entities.references import REFERENCE_LINKS, Link
+from provisa.entities.weights import NameWeight
 from provisa.entities.served import (
+    BLOCKS_TABLE,
     EDGE_OBS_TABLE,
     OBS_TABLE,
     VETO_TABLE,
+    WEIGHTS_TABLE,
     ServedTable,
     edge_table,
     hub_table,
@@ -83,6 +86,16 @@ def obs_table(domain_id: str) -> ServedTable:
 def veto_table(domain_id: str) -> ServedTable:
     """REQ-2373: domain ``domain_id``'s veto table: a store table, never served."""
     return ServedTable(0, domain_id, domain_id, VETO_TABLE, (), None, "", None)
+
+
+def weights_table(domain_id: str) -> ServedTable:
+    """REQ-2372: domain ``domain_id``'s name weights table: a store table, never served."""
+    return ServedTable(0, domain_id, domain_id, WEIGHTS_TABLE, (), None, "", None)
+
+
+def blocks_table(domain_id: str) -> ServedTable:
+    """REQ-2374: domain ``domain_id``'s blocks table: a store table, never served."""
+    return ServedTable(0, domain_id, domain_id, BLOCKS_TABLE, (), None, "", None)
 
 
 def edge_obs_table(domain_id: str) -> ServedTable:
@@ -165,11 +178,11 @@ class EngineStore(_Addressed):
         return self._ref(self._stage(entity_name))
 
     async def prepare(self) -> None:
+        # In the engine's dialect like every other statement here: ClickHouse names a schema a
+        # DATABASE, and refused the PostgreSQL text as a syntax error (r516 B3).
         schema = self._stage("_").schema
         target = _quote(schema) if self._catalog is None else _quote(self._catalog, schema)
-        await self._runtime.execute_engine(
-            f"CREATE SCHEMA IF NOT EXISTS {target}", authorization=self._auth
-        )
+        await self.run(f"CREATE SCHEMA IF NOT EXISTS {target}")
 
     async def run(self, pg_sql: str) -> None:
         await self._runtime.execute_engine(
@@ -276,12 +289,14 @@ class BrokerStore(_Addressed):
 @dataclass(frozen=True)
 class ScanStatus:
     """An entity's last refresh: ``never``, ``running``, ``built`` or ``failed``, when, the domains
-    whose links it rebuilt, and why it failed."""
+    whose links it rebuilt, and why it failed. ``refreshed_at`` is the last attempt's time;
+    ``built_at`` the last attempt that built, which a failure leaves."""
 
     state: str
     refreshed_at: str | None = None
     domains: tuple[str, ...] = ()
     error: str | None = None
+    built_at: str | None = None
 
 
 NEVER = ScanStatus("never")
@@ -337,6 +352,8 @@ def targets_of(store: EntityStore, plan_terms: dict[str, int]) -> BuildTargets:
         obs_ref=lambda d: store.ref(obs_table(d)),
         values_ref=lambda n: store.ref(values_table(n, plan_terms[n])),
         veto_ref=lambda d: store.ref(veto_table(d)),
+        weights_ref=lambda d: store.ref(weights_table(d)),
+        blocks_ref=lambda d: store.ref(blocks_table(d)),
     )
 
 
@@ -368,7 +385,9 @@ async def refresh_plan(
     entity = plan.entity
     name = entity.name
     hub = hub_table(name, plan.term_id)
-    book.statuses[name] = ScanStatus("running", book.status(name).refreshed_at)
+    book.statuses[name] = ScanStatus(
+        "running", book.status(name).refreshed_at, (), None, book.status(name).built_at
+    )
     try:
         newly_built = not await store.exists(hub)
         await store.prepare()
@@ -401,7 +420,12 @@ async def refresh_plan(
             if await store.exists(obs):
                 for sql in observation_store_statements(entity, store.ref(obs), None):
                     await store.run(sql)
-            for gone in (link_table(domain_id), veto_table(domain_id)):
+            for gone in (
+                link_table(domain_id),
+                veto_table(domain_id),
+                weights_table(domain_id),
+                blocks_table(domain_id),
+            ):
                 if await store.exists(gone):
                     await store.run(f"DELETE FROM {store.ref(gone)} WHERE entity = {_lit(name)}")
             book.tokens.pop((name, domain_id), None)
@@ -417,9 +441,9 @@ async def refresh_plan(
         )
         await _resolve(resolution, store)
     except Exception as exc:
-        book.statuses[name] = ScanStatus("failed", now, (), str(exc))
+        book.statuses[name] = ScanStatus("failed", now, (), str(exc), book.status(name).built_at)
         raise
-    book.statuses[name] = ScanStatus("built", now, tuple(sorted(rebuilt)))
+    book.statuses[name] = ScanStatus("built", now, tuple(sorted(rebuilt)), None, now)
     return RefreshResult(newly_built=newly_built)
 
 
@@ -460,7 +484,7 @@ async def refresh_edges(
     hierarchical type whose edges, across every domain's edge table, form a cycle is refused by
     name: the edges of that type the domains just rebuilt are removed, and the refresh fails with
     :class:`EdgeCycle`."""
-    book.edges = ScanStatus("running", book.edges.refreshed_at)
+    book.edges = ScanStatus("running", book.edges.refreshed_at, (), None, book.edges.built_at)
     rebuilt: list[str] = []
     try:
         tables = [edge_table(d) for d in sorted(plan.domains | book.edge_fed)]
@@ -509,9 +533,11 @@ async def refresh_edges(
         book.edge_fed = set(plan.domains)
         await _refuse_cycles(plan, store, book, rebuilt)
     except Exception as exc:
-        book.edges = ScanStatus("failed", now, tuple(sorted(rebuilt)), str(exc))
+        book.edges = ScanStatus(
+            "failed", now, tuple(sorted(rebuilt)), str(exc), book.edges.built_at
+        )
         raise
-    book.edges = ScanStatus("built", now, tuple(sorted(rebuilt)))
+    book.edges = ScanStatus("built", now, tuple(sorted(rebuilt)), None, now)
     return RefreshResult(newly_built=newly_built)
 
 
@@ -623,4 +649,66 @@ async def read_vetoes(store: EntityStore, entity_name: str, domains: list[str]) 
                     "rows": [dict(zip(sides, a, strict=True)), dict(zip(sides, b, strict=True))],
                 }
             )
+    return out
+
+
+async def read_weights(
+    store: EntityStore, entity_name: str, domains: list[str], names: list[str]
+) -> dict[str, NameWeight]:
+    """REQ-2372: the weights of the normalized ``names`` among ``entity_name``'s names in the
+    weights tables of ``domains`` that stand in the store, by name. Read as the system; the
+    caller names only the domains its reader reaches."""
+    if not names:
+        return {}
+    entity = entity_name.replace("'", "''")
+    listed = ", ".join("'" + n.replace("'", "''") + "'" for n in sorted(set(names)))
+    out: dict[str, NameWeight] = {}
+    for domain_id in domains:
+        table = weights_table(domain_id)
+        if not await store.exists(table):
+            continue
+        rows = await store.read(
+            "SELECT norm_value, rows_n, total, frequency, m, m_pairs, weight, score, merges "
+            f"FROM {store.ref(table)} WHERE entity = '{entity}' AND norm_value IN ({listed})"
+        )
+        for value, n, total, frequency, m, pairs, weight, score, merges in rows:
+            out[value] = NameWeight(
+                value,
+                int(n),
+                int(total),
+                float(frequency),
+                float(m),
+                int(pairs),
+                float(weight),
+                float(score),
+                bool(merges),
+            )
+    return out
+
+
+async def read_blocks(store: EntityStore, entity_name: str, domains: list[str]) -> list[dict]:
+    """REQ-2374: ``entity_name``'s blocks past its block size limit in the blocks tables of
+    ``domains`` that stand in the store, each with its key, value, size and the limit. Read as the
+    system; the caller names only the domains its reader reaches."""
+    name = entity_name.replace("'", "''")
+    out: list[dict] = []
+    for domain_id in domains:
+        table = blocks_table(domain_id)
+        if not await store.exists(table):
+            continue
+        rows = await store.read(
+            f"SELECT block_key, block_value, size, size_limit FROM {store.ref(table)} "
+            f"WHERE entity = '{name}' ORDER BY block_key, block_value"
+        )
+        out.extend(
+            {
+                "entity": entity_name,
+                "domain_id": domain_id,
+                "block_key": key,
+                "block_value": value,
+                "size": int(size),
+                "size_limit": int(limit),
+            }
+            for key, value, size, limit in rows
+        )
     return out

@@ -25,6 +25,7 @@ import { GLYPH } from "./queryGlyphs";
 import {
   relationshipQueryLinks,
   type QueryLink,
+  type QuerySurface,
   type RelationshipQueryRef,
   type RelationshipSurface,
   type RelationshipSurfaces,
@@ -91,7 +92,7 @@ function QueryLinkButton({
  * beside its glyph, as a relationship's detail panel and a table's sections draw them; without one
  * an icon button each, as a data product's Access section draws them. Choosing one calls
  * ``onChoose`` with it. */
-export function QuerySurfaceRow<S extends RelationshipSurface>({
+export function QuerySurfaceRow<S extends QuerySurface>({
   surfaces,
   onChoose,
   labelOf,
@@ -101,7 +102,7 @@ export function QuerySurfaceRow<S extends RelationshipSurface>({
   surfaces: readonly S[];
   onChoose: (surface: S) => void;
   /** Each link's tip: what it reads, on which surface. */
-  labelOf: (surface: RelationshipSurface) => string;
+  labelOf: (surface: S) => string;
   /** Shown before the links, where they stand on their own. */
   heading?: string;
   testIdPrefix: string;

@@ -15,7 +15,9 @@
       "written_table_not_registered": "'{{table}}' is geen geregistreerde tabel van bron '{{source_id}}'",
       "function_exists": "Functie '{{name}}' bestaat al",
       "webhook_exists": "Webhook '{{name}}' bestaat al",
-      "mask_constant_not_text": "Een constant masker op een kolom die geen tekst is, wordt gelezen als NULL; alleen NULL kan worden opgeslagen: {{column}} ({{type}})"
+      "mask_constant_not_text": "Een constant masker op een kolom die geen tekst is, wordt gelezen als NULL; alleen NULL kan worden opgeslagen: {{column}} ({{type}})",
+      "system_command_read_only": "'{{name}}' is een systeemopdracht: de definitie kan niet worden bewerkt",
+      "system_command_not_found": "'{{name}}' is geen systeemopdracht"
     },
     "ai_models": {
       "vector_model_fields_required": "elk vector_models-item vereist id, provider en dimensions",

@@ -163,6 +163,8 @@ async def _ensure_openapi_spec(source_id: str) -> bool:
         base_url = urljoin(resolved_path, base_url)
     if not hasattr(state, "openapi_specs"):
         state.openapi_specs = {}
+    from provisa.api_source.openapi_endpoint import TABLE_SPECS_KEY
+
     state.openapi_specs[source_id] = {
         "spec_path": row["path"],
         "spec": spec,
@@ -170,6 +172,9 @@ async def _ensure_openapi_spec(source_id: str) -> bool:
         "domain_id": "",
         "cache_ttl": 300,
         "setup": row["brand_setup"],  # REQ-2265: what a brand's setup was given
+        # REQ-2100: what each registered table is read by, kept on the source's row; a source
+        # with no mapping, or no table registered, keeps none (held_key_fetches reads it so).
+        TABLE_SPECS_KEY: (row["mapping"] or {}).get(TABLE_SPECS_KEY),
     }
     return True
 

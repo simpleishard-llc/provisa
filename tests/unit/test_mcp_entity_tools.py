@@ -14,10 +14,11 @@ Every hub, link and edge row a tool returns is read through the governed pipelin
 (here a recorded stand-in for it); the link and edge tables of a domain the caller cannot read are
 read as the system only to count them, and never reach the answer by value."""
 
-# Requirements: REQ-2281
+# Requirements: REQ-2281, REQ-2372
 
 from __future__ import annotations
 
+import math
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -26,12 +27,13 @@ import pytest
 from provisa.api.mcp import entity_tools
 from provisa.entities.graph import EdgeType
 from provisa.entities.model import Entity
+from provisa.entities.weights import NameWeight, explain
 from tests.role_state import RoleState
 
 pytestmark = pytest.mark.asyncio
 
 _A1, _B2, _C3, _X9 = "key-a1", "key-b2", "key-c3", "key-x9"
-_PARENT_OF = EdgeType("parent_of", "lei", "lei", "child_of", hierarchical=True, transitive=True)
+_PARENT_OF = EdgeType("PARENT_OF", "lei", "lei", "CHILD_OF", hierarchical=True, transitive=True)
 
 
 class _Acquire:
@@ -123,14 +125,30 @@ def _normalizer(by_rules: dict[tuple[str, ...], str]):
     return normalized
 
 
-async def _resolve(governed, entity: Entity, normalized: str | dict, **kw):
+#: REQ-2372: the weights of the names the CRM's rows hold, as a refresh wrote them.
+_WEIGHTS = {
+    "acme ltd": NameWeight("acme ltd", 2, 8, 0.25, 0.9, 0, math.log2(0.9 / 0.25), 0.9 / 1.15, True)
+}
+
+
+async def _resolve(governed, entity: Entity, normalized: str | dict, weights=None, **kw):
     by_rules = normalized if isinstance(normalized, dict) else {entity.name_rules: normalized}
-    reader, allowed = _readers(None)
+    reader, allowed = _readers(frozenset({"crm"}))
+    held = _WEIGHTS if weights is None else weights
+
+    async def name_weights(name, domains, names):
+        # Only the domains the caller reaches are read.
+        assert (name, domains) == ("lei", ["crm"])
+        return {n: held[n] for n in names if n in held}
+
+    sources = [{"domain_id": "crm"}, {"domain_id": "hr"}]
     with (
         reader,
         allowed,
         patch("provisa.entities.store.entity_for_build", new=AsyncMock(return_value=entity)),
         patch("provisa.entities.store._normalized", new=_normalizer(by_rules)),
+        patch("provisa.entities.groundings.entity_sources", new=AsyncMock(return_value=sources)),
+        patch("provisa.api._entity_tables.name_weights", new=name_weights),
         patch.object(entity_tools, "_governed", new=governed),
     ):
         return await entity_tools.resolve_entity(_state(), "analyst", _request(), "lei", **kw)
@@ -143,7 +161,15 @@ async def test_resolve_entity_reads_the_hub_row_holding_the_name_as_the_caller()
         "entity": "lei",
         "value": " Acme Ltd ",
         "normalized": "acme ltd",
-        "matches": [{"hub_key": _A1, "display_name": "Acme Ltd", "score": 1.0}],
+        "matches": [
+            {
+                "hub_key": _A1,
+                "display_name": "Acme Ltd",
+                "score": 1.0,
+                "matched": "acme ltd",
+                "explanation": explain("acme ltd", "acme ltd", _WEIGHTS["acme ltd"]),
+            }
+        ],
     }
     [sql] = governed.statements
     # The hub row is found by its values (its names), never by a column the hub does not have.
@@ -164,6 +190,8 @@ async def test_resolve_entity_matches_an_identifier_by_its_kinds_rules():
         kind="lei",
     )
     assert answer["normalized"] == "5493001KJTIIGC8Y1R12" and answer["kind"] == "lei"
+    # An identifier matches exactly: no name band explains it.
+    assert "explanation" not in answer["matches"][0]
     [sql] = governed.statements
     assert "v.role = 'identifier'" in sql and "v.key_space = 'lei'" in sql
     assert "v.value = '5493001KJTIIGC8Y1R12'" in sql
@@ -197,15 +225,34 @@ async def test_resolve_entity_matches_nothing_for_a_negative_alias():
 
 
 async def test_resolve_entity_below_one_scores_names_by_similarity():
-    governed = _Governed([("entities.lei", [(_A1, "Acme Ltd", 0.5)])])
+    governed = _Governed([("entities.lei", [(_A1, "Acme Ltd", 0.5, "acme ltd")])])
     with patch(
         "provisa.api._entity_tables.entity_store", return_value=SimpleNamespace(matches_fuzzy=True)
     ):
         answer = await _resolve(governed, _lei(), "acme", value="Acme", min_score=0.5)
-    assert answer["matches"] == [{"hub_key": _A1, "display_name": "Acme Ltd", "score": 0.5}]
+    told = explain("acme", "acme ltd", _WEIGHTS["acme ltd"])
+    assert answer["matches"] == [
+        {
+            "hub_key": _A1,
+            "display_name": "Acme Ltd",
+            "score": 0.5,
+            "matched": "acme ltd",
+            "explanation": told,
+        }
+    ]
+    # REQ-2372: 1 - 4/8 is the far band, a twentieth of m, against the hub name's frequency.
+    assert (told["band"], told["similarity"]) == ("far", 0.5)
+    assert told["score"] == pytest.approx(0.045 / (0.045 + 0.25))
     [sql] = governed.statements
     assert "levenshtein(v.value, 'acme')" in sql.lower() and "score >= 0.5" in sql
+    assert "rn = 1" in sql
     assert "v.role = 'name'" in sql
+
+
+async def test_resolve_entity_explains_nothing_for_a_name_no_readable_domain_weighs():
+    governed = _Governed([("entities.lei", [(_A1, "Acme Ltd", 1)])])
+    answer = await _resolve(governed, _lei(), "acme ltd", weights={}, value="Acme Ltd")
+    assert answer["matches"][0]["explanation"] is None
 
 
 async def test_resolve_entity_refuses_similarity_on_an_engine_without_edit_distance():
@@ -388,7 +435,7 @@ async def _neighbors(allowed, disclosure: str = "count", **kw):
         [
             (
                 "gleif.gleif_entity_edges",
-                [(_B2, "parent_of", _A1, 1.0, "level2"), (_C3, "parent_of", _B2, 0.9, "level2")],
+                [(_B2, "PARENT_OF", _A1, 1.0, "level2"), (_C3, "PARENT_OF", _B2, 0.9, "level2")],
             ),
             ("entities.lei", [(_B2, "B2"), (_C3, "C3")]),
         ]
@@ -403,8 +450,8 @@ async def _neighbors(allowed, disclosure: str = "count", **kw):
 
     system = _SystemStore(
         {
-            '"crm"."entity_edges"': [(_X9, "parent_of", _A1)],
-            '"gleif"."entity_edges"': [(_B2, "parent_of", _A1), (_C3, "parent_of", _B2)],
+            '"crm"."entity_edges"': [(_X9, "PARENT_OF", _A1)],
+            '"gleif"."entity_edges"': [(_B2, "PARENT_OF", _A1), (_C3, "PARENT_OF", _B2)],
         }
     )
     reader, allowed_patch = _readers(allowed)
@@ -415,7 +462,9 @@ async def _neighbors(allowed, disclosure: str = "count", **kw):
             "provisa.entities.store.get_entity",
             new=AsyncMock(return_value={"name": "lei", "disclosure": disclosure}),
         ),
-        patch("provisa.entities.graph_store.list_types", new=AsyncMock(return_value=[_PARENT_OF])),
+        patch(
+            "provisa.entities.edge_derivation.in_force", new=AsyncMock(return_value=[_PARENT_OF])
+        ),
         patch.object(entity_tools, "_built", return_value={"gleif", "crm"}),
         patch("provisa.api._entity_tables.entity_store", return_value=system),
         patch.object(entity_tools, "_governed", new=edges),
@@ -434,10 +483,10 @@ async def test_entity_neighbors_walks_with_path_confidence_and_counts_hidden_edg
     ]
     b2, c3 = answer["neighbors"]
     assert b2["confidence"] == 1.0 and c3["confidence"] == pytest.approx(0.9)
-    # Walked backward along parent_of: A1 is child_of B2, which is child_of C3.
+    # Walked backward along PARENT_OF: A1 is CHILD_OF B2, which is CHILD_OF C3.
     assert [(s["from_key"], s["rel"], s["to_key"]) for s in c3["path"]] == [
-        (_A1, "child_of", _B2),
-        (_B2, "child_of", _C3),
+        (_A1, "CHILD_OF", _B2),
+        (_B2, "CHILD_OF", _C3),
     ]
     assert answer["hidden_edges"] == 1
     assert all("crm" not in s for s in governed.statements)
@@ -455,9 +504,9 @@ async def test_entity_neighbors_drops_a_path_below_min_score():
 
 
 async def test_entity_neighbors_walks_one_direction_by_type_name():
-    forward, _, _ = await _neighbors(frozenset({"entities", "gleif"}), rel_type="parent_of")
+    forward, _, _ = await _neighbors(frozenset({"entities", "gleif"}), rel_type="PARENT_OF")
     assert forward["neighbors"] == []
-    backward, _, _ = await _neighbors(frozenset({"entities", "gleif"}), rel_type="child_of")
+    backward, _, _ = await _neighbors(frozenset({"entities", "gleif"}), rel_type="CHILD_OF")
     assert [n["hub_key"] for n in backward["neighbors"]] == [_B2]
 
 
@@ -477,7 +526,7 @@ async def test_entity_neighbors_refuses_a_type_not_on_the_list():
     from provisa.api.errors import ApiError
 
     with pytest.raises(ApiError, match="no relationship type"):
-        await _neighbors(None, rel_type="owns")
+        await _neighbors(None, rel_type="OWNS")
 
 
 async def test_entity_neighbors_refuses_a_depth_below_one():
@@ -517,14 +566,14 @@ _LISTED = {
 
 
 async def test_list_entities_carries_definitions_rules_and_relationship_types():
-    other = EdgeType("supplies", "duns", "duns", "supplied_by")
+    other = EdgeType("SUPPLIES", "duns", "duns", "SUPPLIED_BY")
     with (
         patch(
             "provisa.api.admin.entities_router.list_entities",
             new=AsyncMock(return_value={"can_create": False, "entities": [_LISTED]}),
         ),
         patch(
-            "provisa.entities.graph_store.list_types",
+            "provisa.entities.edge_derivation.in_force",
             new=AsyncMock(return_value=[_PARENT_OF, other]),
         ),
     ):
@@ -533,8 +582,8 @@ async def test_list_entities_carries_definitions_rules_and_relationship_types():
     assert lei["definition"] == "A Legal Entity Identifier"
     assert lei["term_id"] == 7 and lei["normalization"] == {"name": ["trim"]}
     assert lei["sources"] == _LISTED["sources"] and lei["hidden_sources"] == 1
-    assert [t["name"] for t in lei["relationship_types"]] == ["parent_of"]
-    assert lei["relationship_types"][0]["inverse_name"] == "child_of"
+    assert [t["name"] for t in lei["relationship_types"]] == ["PARENT_OF"]
+    assert lei["relationship_types"][0]["inverse_name"] == "CHILD_OF"
     assert "scan" not in lei
 
 
@@ -551,13 +600,15 @@ async def test_describe_entity_adds_its_relationship_types():
         patch(
             "provisa.api.admin.entities_router.get_entity", new=AsyncMock(return_value=found)
         ) as get,
-        patch("provisa.entities.graph_store.list_types", new=AsyncMock(return_value=[_PARENT_OF])),
+        patch(
+            "provisa.entities.edge_derivation.in_force", new=AsyncMock(return_value=[_PARENT_OF])
+        ),
     ):
         answer = await entity_tools.describe_entity(_state(), "analyst", _request(), "lei")
     assert get.await_args.args[1] == "lei"
     assert answer["aliases"] == [] and answer["exclusions"] == []
     assert answer["groundings"] == found["groundings"]
-    assert [t["name"] for t in answer["relationship_types"]] == ["parent_of"]
+    assert [t["name"] for t in answer["relationship_types"]] == ["PARENT_OF"]
     assert "can_edit" not in answer and "scan" not in answer
 
 
@@ -732,7 +783,7 @@ async def test_request_entity_grounding_of_an_ungrounded_column_is_refused_by_na
 async def test_request_entity_grounding_refuses_a_role_that_does_not_fit():
     from provisa.api.errors import ApiError
 
-    with pytest.raises(ApiError, match="name has no key space"):
+    with pytest.raises(ApiError, match="A name has no key space"):
         await _ground(_TERM_CODE, grounding_role="name", key_space="lei")
 
 
@@ -808,3 +859,45 @@ async def test_the_entity_tools_are_registered_in_their_group():
     }
     assert tools <= names
     assert {GROUP_OF[t] for t in tools} == {"entities"}
+
+
+def _duckdb_hub():
+    import duckdb
+
+    conn = duckdb.connect()
+    conn.execute("CREATE SCHEMA entities")
+    conn.execute(
+        "CREATE TABLE entities.lei (hub_key VARCHAR, display_name VARCHAR, excluded BOOLEAN, "
+        "retired BOOLEAN)"
+    )
+    conn.execute(
+        "CREATE TABLE entities.lei__values (hub_key VARCHAR, role VARCHAR, key_space VARCHAR, "
+        "value VARCHAR)"
+    )
+    conn.execute(
+        "INSERT INTO entities.lei VALUES ('k1', 'Alpha Ltd', FALSE, FALSE), "
+        "('k2', 'Beta', FALSE, FALSE), ('k3', 'Alpho Gone', TRUE, FALSE)"
+    )
+    conn.execute(
+        "INSERT INTO entities.lei__values VALUES ('k1', 'name', NULL, 'alpha'), "
+        "('k1', 'name', NULL, 'alpha holdings'), ('k1', 'identifier', 'lei', 'A1'), "
+        "('k2', 'name', NULL, 'beta'), ('k3', 'name', NULL, 'alpho')"
+    )
+    return conn
+
+
+async def test_resolve_sql_runs_on_duckdb_by_similarity_and_exactly():
+    """REQ-2281, REQ-2372: the resolve read runs on DuckDB as the governed pipeline transpiles it.
+    A similarity read ranks each hub row's names by their computed score: DuckDB refuses the
+    transpiled similarity (a division guarded by a raise, so volatile) in a window's ORDER BY."""
+    from provisa.transpiler.transpile import transpile_to_duckdb
+
+    conn = _duckdb_hub()
+
+    def run(sql: str) -> list[tuple]:
+        return conn.execute(transpile_to_duckdb(sql, generated=True)).fetchall()
+
+    near = run(entity_tools._resolve_sql("lei", "alpho", None, 0.75))
+    assert [(k, dn, round(s, 6), v) for k, dn, s, v in near] == [("k1", "Alpha Ltd", 0.8, "alpha")]
+    assert run(entity_tools._resolve_sql("lei", "alpha", None, None)) == [("k1", "Alpha Ltd", 1.0)]
+    assert run(entity_tools._resolve_sql("lei", "A1", "lei", None)) == [("k1", "Alpha Ltd", 1.0)]

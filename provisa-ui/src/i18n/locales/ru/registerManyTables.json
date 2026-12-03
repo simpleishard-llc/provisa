@@ -12,6 +12,8 @@
     "registerOne": "Зарегистрировать",
     "registerOneLabel": "Зарегистрировать {{table}} отдельно",
     "register_one": "Зарегистрировать таблиц: {{count}}",
+    "register_few": "Зарегистрировать таблиц: {{count}}",
+    "register_many": "Зарегистрировать таблиц: {{count}}",
     "register_other": "Зарегистрировать таблиц: {{count}}",
     "refused": "Таблица {{table}} не зарегистрирована: {{message}}",
     "skip": "Пропустить регистрацию таблиц",

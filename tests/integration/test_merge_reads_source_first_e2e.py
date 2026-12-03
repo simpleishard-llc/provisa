@@ -336,7 +336,10 @@ def test_a_column_the_role_is_not_served_is_refused_and_nothing_is_written(serve
 
 @pytest.mark.usefixtures("code")
 def test_a_role_without_the_delete_grant_may_not_merge_with_a_delete(server, bridge):
-    with _pgwire(server, _NO_DELETE) as conn, pytest.raises(psycopg.Error, match="delete grant"):
+    with (
+        _pgwire(server, _NO_DELETE) as conn,
+        pytest.raises(psycopg.Error, match="not permitted to delete this table"),
+    ):
         conn.execute(_MERGE)
     assert bridge() == _SEED
 

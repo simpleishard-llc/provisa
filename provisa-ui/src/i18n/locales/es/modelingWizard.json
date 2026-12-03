@@ -219,6 +219,7 @@
     },
     "result": {
       "created_one": "{{count}} tabla creada",
+      "created_many": "{{count}} de tablas creadas",
       "created_other": "{{count}} tablas creadas",
       "stopped": "Detenido en {{name}}",
       "draftNote": "Sus descripciones son primeros borradores: revíselas en la página Tablas.",

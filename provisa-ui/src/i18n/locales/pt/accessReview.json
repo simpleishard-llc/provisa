@@ -12,6 +12,7 @@
     "noRows": "Nenhuma linha nesta revisão para os domínios que você possui.",
     "start": "Iniciar uma revisão",
     "started_one": "Revisão iniciada: {{count}} atribuição para revisar",
+    "started_many": "Revisão iniciada: {{count}} de atribuições para revisar",
     "started_other": "Revisão iniciada: {{count}} atribuições para revisar",
     "export": "Exportar CSV",
     "colDomain": "Domínio",

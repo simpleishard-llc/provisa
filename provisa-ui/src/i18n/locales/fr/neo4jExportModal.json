@@ -2,8 +2,10 @@
   "neo4jExportModal": {
     "title": "Export Neo4j",
     "nodeCount_one": "{{count}} nœud",
+    "nodeCount_many": "{{count}} de nœuds",
     "nodeCount_other": "{{count}} nœuds",
     "edgeCount_one": "{{count}} relation",
+    "edgeCount_many": "{{count}} de relations",
     "edgeCount_other": "{{count}} relations",
     "downloadScript": "Télécharger le script Cypher (.cypher)",
     "divider": "— ou exporter directement vers un serveur —",
@@ -15,8 +17,10 @@
     "exportToServer": "Exporter vers le serveur",
     "exporting": "Export en cours…",
     "statementsImported_one": "{{count}} instruction importée.",
+    "statementsImported_many": "{{count}} d'instructions importées.",
     "statementsImported_other": "{{count}} instructions importées.",
     "errorsSuffix_one": " ({{count}} erreur : {{first}})",
+    "errorsSuffix_many": " ({{count}} d'erreurs : {{first}})",
     "errorsSuffix_other": " ({{count}} erreurs : {{first}})"
   }
 }

@@ -14,7 +14,6 @@
     "invite": "Nodig iemand uit per e-mail en kies de rollen die diegene krijgt.",
     "glossaryDomains": "Toon alleen de termen van de domeinen die je kiest.",
     "reviewsDue": "Toon alleen de documenten waarvan de reviewdatum is verstreken.",
-    "reembedAll": "Bereken de zoek-embeddings opnieuw van de documenten die met een ouder model zijn gelezen.",
     "addDocument": "Voeg een document toe waarvan de tekst door de woordenlijst en agents geciteerd kan worden.",
     "addDomain": "Voeg een domein toe: een groep tabellen met eigen eigenaren en rechten.",
     "addPackageRegistry": "Voeg een register toe waaruit codebronnen hun pakketten installeren.",

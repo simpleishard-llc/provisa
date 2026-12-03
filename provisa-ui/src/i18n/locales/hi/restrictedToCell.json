@@ -5,6 +5,8 @@
     "hideInheriting_one": "{{role}} से विरासत लेने वाली {{count}} भूमिका छिपाएँ",
     "hideInheriting_other": "{{role}} से विरासत लेने वाली {{count}} भूमिकाएँ छिपाएँ",
     "inheritsFrom": "अनुमत, क्योंकि यह {{role}} से विरासत लेती है",
-    "noRole": "कोई भूमिका नहीं"
+    "noRole": "कोई भूमिका नहीं",
+    "alsoAdmits_one": "Also admits {{count}} role through inheritance",
+    "alsoAdmits_other": "Also admits {{count}} roles through inheritance"
   }
 }
