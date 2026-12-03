@@ -355,7 +355,13 @@ def test_a_numeric_is_listed_and_read_as_the_model_declares_it_on_every_surface(
         declared_gql = {f["name"]: _named_type(f["type"]) for f in row["fields"]}
         assert declared_gql["amount"] == "String"
         assert declared_gql["ratio"] == "Float"
-        for spec_path in ("/data/rest/openapi.json", "/data/jsonapi/openapi.json"):
+        # The REST spec declares a nullable column's type as admitting null (OpenAPI 3.1,
+        # openapi_spec._nullable); the JSON:API spec states the bare type.
+        declared = {
+            "/data/rest/openapi.json": (["string", "null"], ["number", "null"]),
+            "/data/jsonapi/openapi.json": ("string", "number"),
+        }
+        for spec_path, (amount_type, ratio_type) in declared.items():
             spec = _get(http_port, spec_path)
             described = [
                 props
@@ -364,8 +370,8 @@ def test_a_numeric_is_listed_and_read_as_the_model_declares_it_on_every_surface(
             ]
             assert described, spec_path
             for props in described:
-                assert props["amount"]["type"] == "string", (spec_path, props["amount"])
-                assert props["ratio"]["type"] == "number", (spec_path, props["ratio"])
+                assert props["amount"]["type"] == amount_type, (spec_path, props["amount"])
+                assert props["ratio"]["type"] == ratio_type, (spec_path, props["ratio"])
 
         # A GraphQL comparison on a sized numeric compares numbers, not text: as text "12.50"
         # sorts before "9.75".

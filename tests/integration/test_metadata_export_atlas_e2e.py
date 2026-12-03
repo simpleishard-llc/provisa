@@ -249,7 +249,10 @@ async def test_provisa_assigns_its_terms_as_semantic_assignments_it_sourced(publ
         assigned = found["relationshipAttributes"]["assignedEntities"]
         assert sorted(
             (a["guid"], a["relationshipAttributes"]["attributes"]["source"]) for a in assigned
-        ) == sorted((entity["guid"], ASSIGNMENT_SOURCE) for entity in entities)
+        ) == sorted((entity["guid"], ASSIGNMENT_SOURCE) for entity in entities), (
+            term,
+            sorted(a.get("displayText") for a in assigned),
+        )
 
 
 async def test_each_term_carries_its_role(published):
