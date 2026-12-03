@@ -52,6 +52,11 @@ export function PageCommand({ description, docs, children, inMenu = false }: Pag
   );
 }
 
+/** A command's own menu is open: its target (the control's chevron) says so through Mantine's data-expanded. */
+function menuOpen(row: HTMLElement): boolean {
+  return row.querySelector("[data-expanded]") !== null;
+}
+
 function InRow({ description, docs, children }: Omit<PageCommandProps, "inMenu">) {
   const { opened, open, closeSoon, set } = useStayOpen();
   return (
@@ -69,12 +74,19 @@ function InRow({ description, docs, children }: Omit<PageCommandProps, "inMenu">
         <span
           className="page-command"
           data-testid="page-command"
-          // A pointer crossing the row opens nothing; one that rests on the command does.
-          onMouseEnter={() => open(TIP_OPEN_DELAY_MS)}
+          // A pointer crossing the row opens nothing; one that rests on the command does. While the
+          // command's own menu is open the card stays closed: it would cover the menu's items. The
+          // menu is a portal, so a pointer entering it also enters this span in React's tree; that
+          // (an event target outside the span's DOM) opens nothing either.
+          onMouseEnter={(e) => {
+            if (menuOpen(e.currentTarget) || !e.currentTarget.contains(e.target as Node)) return;
+            open(TIP_OPEN_DELAY_MS);
+          }}
           onMouseLeave={closeSoon}
           // Pressing the command runs it (or opens its own menu): the card gives way.
           onClickCapture={() => set(false)}
           onFocus={(e) => {
+            if (menuOpen(e.currentTarget)) return;
             if ((e.target as HTMLElement).matches(":focus-visible")) open();
           }}
           onBlur={closeSoon}

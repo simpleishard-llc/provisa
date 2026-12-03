@@ -19,7 +19,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { Button } from "@mantine/core";
+import { Button, Menu } from "@mantine/core";
 import { renderWithProviders } from "../../test-utils/render";
 import { PageActions } from "../PageActions";
 import { PageCommand } from "../PageCommand";
@@ -207,6 +207,48 @@ describe("a page command's description and documentation", () => {
         </PageActions>,
       ),
     ).toThrow(/only PageCommand children/);
+  });
+});
+
+describe("a page command that owns a menu", () => {
+  function renderSplit() {
+    renderWithProviders(
+      <PageActions>
+        <PageCommand description="Models a thing." docs="modeling/">
+          <Menu withinPortal transitionProps={{ duration: 0 }}>
+            <Menu.Target>
+              <Button data-testid="split-chevron">v</Button>
+            </Menu.Target>
+            <Menu.Dropdown>
+              <Menu.Item data-testid="split-item">Data Vault</Menu.Item>
+            </Menu.Dropdown>
+          </Menu>
+        </PageCommand>
+      </PageActions>,
+    );
+    return screen.getByTestId("split-chevron").closest<HTMLElement>(".page-command")!;
+  }
+
+  it("still opens its card on hover while the menu is closed", async () => {
+    const command = renderSplit();
+    fireEvent.mouseEnter(command);
+    expect(await screen.findByTestId("page-command-card")).toHaveTextContent("Models a thing.");
+  });
+
+  it("closes its card when the menu opens and keeps it closed while the menu is open", async () => {
+    const command = renderSplit();
+    fireEvent.mouseEnter(command);
+    await screen.findByTestId("page-command-card");
+    fireEvent.click(screen.getByTestId("split-chevron"));
+    await waitFor(() => expect(screen.queryByTestId("page-command-card")).toBeNull());
+    // The pointer re-entering the command, or crossing onto the menu items (a portal, so still the
+    // command's React subtree), reopens nothing while the menu is open.
+    fireEvent.mouseEnter(command);
+    await act(() => new Promise((r) => setTimeout(r, 400)));
+    expect(screen.queryByTestId("page-command-card")).toBeNull();
+    fireEvent.mouseOver(screen.getByTestId("split-item"));
+    await act(() => new Promise((r) => setTimeout(r, 400)));
+    expect(screen.queryByTestId("page-command-card")).toBeNull();
   });
 });
 
