@@ -44,13 +44,15 @@ _ROLES = ["org_admin"]
 
 
 def _table(domain: str, table: str, columns: list[tuple[str, str]]) -> dict:
+    # Each table's key locates its rows (REQ-2281 amended 2026-12-02).
     return {
         "source_id": "sales-pg",
         "domain_id": domain,
         "schema": "public",
         "table": table,
         "columns": [
-            {"name": name, "data_type": kind, "visible_to": _ROLES} for name, kind in columns
+            {"name": "id", "data_type": "integer", "visible_to": _ROLES, "is_primary_key": True},
+            *({"name": name, "data_type": kind, "visible_to": _ROLES} for name, kind in columns),
         ],
     }
 
@@ -96,19 +98,25 @@ def server():
     own = sa.create_engine(boot.url, isolation_level="AUTOCOMMIT")
     with own.connect() as conn:
         conn.execute(
-            sa.text("CREATE TABLE public.alias_companies (cname text, aka text, akas text[])")
+            sa.text(
+                "CREATE TABLE public.alias_companies "
+                "(id integer PRIMARY KEY, cname text, aka text, akas text[])"
+            )
         )
         conn.execute(
             sa.text(
                 "INSERT INTO public.alias_companies VALUES "
-                "('International Business Machines', ' IBM ;Big Blue;; ', ARRAY['Armonk']), "
-                "('Acme Industries', 'ACME', NULL), ('Acme Labs', 'ACME', NULL)"
+                "(1, 'International Business Machines', ' IBM ;Big Blue;; ', ARRAY['Armonk']), "
+                "(2, 'Acme Industries', 'ACME', NULL), (3, 'Acme Labs', 'ACME', NULL)"
             )
         )
-        conn.execute(sa.text("CREATE TABLE public.alias_orders (buyer text)"))
+        conn.execute(
+            sa.text("CREATE TABLE public.alias_orders (id integer PRIMARY KEY, buyer text)")
+        )
         conn.execute(
             sa.text(
-                "INSERT INTO public.alias_orders VALUES ('IBM'), ('Big Blue'), ('Armonk'), ('Acme')"
+                "INSERT INTO public.alias_orders VALUES "
+                "(1, 'IBM'), (2, 'Big Blue'), (3, 'Armonk'), (4, 'Acme')"
             )
         )
     own.dispose()

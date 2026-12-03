@@ -3,7 +3,6 @@
     "role": {
       "name": "名稱",
       "identifier": "識別碼",
-      "surrogate": "代理鍵",
       "attribute": "屬性",
       "alias": "別名"
     },
@@ -26,6 +25,8 @@
     "aliasListHelp": "該欄保存文字陣列：每個元素都是同一行中名稱的一個別名。",
     "references": "透過 {{relationship}} 引用 {{entity}}（{{table_name}}.{{column_name}}）",
     "referencesHelp": "外部索引鍵：透過其關係引用實體的中心表列，不承擔角色。",
-    "noGroundings": "該術語未錨定到您可讀取的任何欄。"
+    "noGroundings": "該術語未錨定到您可讀取的任何欄。",
+    "noSuggestion": "無角色",
+    "keyLocates": "其表的整數鍵：它用於定位表的列，從不作為錨定。"
   }
 }

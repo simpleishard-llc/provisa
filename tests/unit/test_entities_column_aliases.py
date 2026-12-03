@@ -21,11 +21,13 @@ from provisa.entities.groundings import check_role
 from provisa.entities.model import Entity, EntityRefused
 
 PARTY = Entity(name="party")
-NAME = Grounding("crm", "companies", '"companies"', "cname", "name")
+# REQ-2281 (amended 2026-12-02): a table's rows are located by its key.
+KEY = ("id",)
+NAME = Grounding("crm", "companies", '"companies"', "cname", "name", key_columns=KEY)
 
 
 def _alias(**kw) -> Grounding:
-    return Grounding("crm", "companies", '"companies"', "aka", "alias", **kw)
+    return Grounding("crm", "companies", '"companies"', "aka", "alias", key_columns=KEY, **kw)
 
 
 def _select(dialect: str, alias: Grounding) -> str:

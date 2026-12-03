@@ -172,6 +172,7 @@ def _state(db: Database, backend: _Backend) -> SimpleNamespace:
             native_store="postgres",
             connectors={},
             asks_in_place=FederationEngine.asks_in_place,  # REQ-1867, REQ-2100: as the engine asks
+            computes=FederationEngine.computes,  # REQ-2251: as the engine computes its derived type
             materialize_store=lambda: "postgresql://unused/materialize",
         )
     )

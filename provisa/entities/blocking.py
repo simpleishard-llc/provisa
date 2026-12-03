@@ -42,7 +42,6 @@ from provisa.entities.model import EntityRefused
 ROLE_DEFAULTS: dict[str, tuple[str, ...]] = {
     "name": ("phonetic", "first_token"),
     "identifier": (),
-    "surrogate": (),
     "attribute": (),
     # REQ-2281 (amended 2026-12-03): an alias is matched as the name it maps to, so it blocks
     # nothing of its own.

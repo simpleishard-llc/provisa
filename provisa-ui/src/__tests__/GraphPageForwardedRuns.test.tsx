@@ -50,6 +50,8 @@ import {
 } from "../components/commands/commandQueries";
 import { explorerHandoff } from "../lib/explorerHandoff";
 
+const ASK = (tool: string, args: string) => `Call ${tool} with ${args}`;
+
 const QUERY = "MATCH (t:Ontology:Terms)-[r:KIND_OF]->(b:Ontology:Terms) RETURN t, r, b";
 
 const cypherCalls: string[] = [];
@@ -89,9 +91,10 @@ function HandOff({ state }: { state: Record<string, unknown> }) {
 const SERVED: ServedCommand = {
   command: "refund_order",
   domain_id: "sales",
+  impl_kind: "python",
   graphql_root: "Mutation",
   graphql_field: "sales__refundOrder",
-  names: { sql: "refund_order", cypher: "refund_order", rest: "refund_order" },
+  names: { sql: "refund_order", cypher: "refund_order", rest: "refund_order", mcp: null },
 };
 const callOf = (kind: CommandCall["kind"]): CommandCall => ({
   name: "refund_order",
@@ -99,15 +102,20 @@ const callOf = (kind: CommandCall["kind"]): CommandCall => ({
   arguments: [{ name: "order_id", type: "Int" }],
 });
 const commandState = (kind: CommandCall["kind"]) =>
-  commandQueryLink("cypher", callOf(kind), SERVED, null, {
-    order_id: { kind: "scalar", value: 7 },
-  }).state;
+  commandQueryLink(
+    "cypher",
+    callOf(kind),
+    SERVED,
+    null,
+    {
+      order_id: { kind: "scalar", value: 7 },
+    },
+    ASK,
+  ).state;
 
 /** Settle, then say whether ``query`` is in the editor and never ran. */
 async function openedUnrun(query: string) {
-  await waitFor(() =>
-    expect(screen.getByTestId("graph-query-block")).toHaveTextContent(query),
-  );
+  await waitFor(() => expect(screen.getByTestId("graph-query-block")).toHaveTextContent(query));
   await act(() => new Promise((r) => setTimeout(r, 50)));
   expect(runsOf(query)).toBe(0);
 }

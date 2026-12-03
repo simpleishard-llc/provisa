@@ -61,7 +61,6 @@ async def _kept_document(api, domain: str) -> int:
             source_kind=store.FILE,
             domains=[domain],
             status=store.KEPT,
-            embedder=EMBEDDER,
             added_by="admin",
         )
 

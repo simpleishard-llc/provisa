@@ -53,9 +53,10 @@ export const ENTITY_SURVIVORSHIP = ["most_complete", "most_recent"] as const;
 export type EntitySurvivorship = (typeof ENTITY_SURVIVORSHIP)[number];
 
 /** REQ-2281 (amended 2026-12-01): the role of each grounding of an entity's term
- * (provisa/entities/model.py ROLES). Amended 2026-12-03: an alias column holds aliases of the name
- * in the same row. */
-export const GROUNDING_ROLES = ["name", "identifier", "surrogate", "attribute", "alias"] as const;
+ * (provisa/entities/model.py ROLES). Amended 2026-12-02: there is no surrogate role; a row is
+ * located by its table's key, and integer key columns are never groundings. Amended 2026-12-03: an
+ * alias column holds aliases of the name in the same row. */
+export const GROUNDING_ROLES = ["name", "identifier", "attribute", "alias"] as const;
 export type GroundingRole = (typeof GROUNDING_ROLES)[number];
 
 /** A confirmed grounding feeding an entity, in a domain the caller reaches. */
@@ -72,8 +73,8 @@ export interface EntitySource {
   separator: string | null;
 }
 
-/** A role, its key space (an identifier's kind, an attribute's name; none for a name or a surrogate,
- * REQ-2281 amended 2026-12-02) and an attribute's survivorship rule. */
+/** A role, its key space (an identifier's kind, an attribute's name; none for a name, REQ-2281
+ * amended 2026-12-02) and an attribute's survivorship rule. */
 export interface GroundingRoleChoice {
   role: GroundingRole;
   key_space: string | null;
@@ -94,6 +95,9 @@ export interface TermGrounding {
   data_type: string | null;
   /** The column holds integers: no name, and an identifier only of a numeric kind. */
   integer: boolean;
+  /** The column is its table's key, declared or inferred: it locates the table's rows, and an
+   * integer key column is never a grounding (REQ-2281 amended 2026-12-02). */
+  key: boolean;
   /** Its confirmed role; null: none confirmed, so it feeds nothing. */
   role: GroundingRole | null;
   key_space: string | null;
@@ -102,8 +106,8 @@ export interface TermGrounding {
   separator: string | null;
   /** The column holds arrays of text: an alias column is read one alias per element. */
   text_array: boolean;
-  /** The role suggested from the column. */
-  suggested: GroundingRoleChoice;
+  /** The role suggested from the column; null: none (an integer key column). */
+  suggested: GroundingRoleChoice | null;
   source: boolean;
   not_a_source: "role_unconfirmed" | "foreign_key" | null;
   /** REQ-2281 (amended 2026-12-02): a foreign key references its entity through its relationship
@@ -367,6 +371,22 @@ export interface VetoedPair {
 
 /** REQ-2373 (Context Health): every entity's vetoed pairs in the domains the caller reaches; the
  * others are counted in ``hidden_count``. */
+/** REQ-2281 (amended 2026-12-02): a table feeding an entity whose rows cannot be located, having
+ * no key, declared or inferred; Context Health reports it as unresolvable. */
+export interface UnresolvableTable {
+  entity: string;
+  table_id: number;
+  table_name: string;
+  domain_id: string;
+  columns: string[];
+}
+
+export const fetchUnresolvableTables = () =>
+  call<{ tables: UnresolvableTable[]; hidden_count: number }>(
+    "fetchUnresolvableTables",
+    "/admin/entities/unresolvable",
+  );
+
 export const fetchEntityVetoes = () =>
   call<{ vetoes: VetoedPair[]; hidden_count: number }>(
     "fetchEntityVetoes",

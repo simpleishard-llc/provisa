@@ -3,7 +3,6 @@
     "role": {
       "name": "Name",
       "identifier": "Kennung",
-      "surrogate": "Surrogat",
       "attribute": "Attribut",
       "alias": "Alias"
     },
@@ -26,6 +25,8 @@
     "aliasListHelp": "Die Spalte enthält Text-Arrays: Jedes Element ist ein Alias des Namens in derselben Zeile.",
     "references": "Verweist über {{relationship}} auf {{entity}} ({{table_name}}.{{column_name}})",
     "referencesHelp": "Ein Fremdschlüssel: Er verweist über seine Beziehung auf die Hub-Zeile der Entität und erhält keine Rolle.",
-    "noGroundings": "Der Begriff ist in keiner Spalte verankert, die Sie lesen können."
+    "noGroundings": "Der Begriff ist in keiner Spalte verankert, die Sie lesen können.",
+    "noSuggestion": "keine Rolle",
+    "keyLocates": "Ein ganzzahliger Schlüssel seiner Tabelle: Er lokalisiert die Zeilen der Tabelle und ist nie eine Verankerung."
   }
 }

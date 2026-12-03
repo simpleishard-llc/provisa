@@ -13,9 +13,11 @@ nothing declared on the relationship.
 
 WHICH RELATIONSHIPS. An association relationship (confirmed or suggested) from a column to a column
 whose source table holds a name or identifier grounding of an entity (each of its rows resolves to
-a hub row) and whose referenced column is a name, identifier or surrogate grounding of an entity
-(the value it holds resolves to a hub row). An identity relationship feeds resolution and yields no
-edge; a junction-backed relationship has no referenced column of its own and yields none here.
+a hub row) and whose referenced column is a name or identifier grounding of an entity, or the key
+of a table holding one (the value it holds resolves to a hub row: amended 2026-12-02, a row is
+located by its table's key and there is no surrogate role). An identity relationship feeds
+resolution and yields no edge; a junction-backed relationship has no referenced column of its own
+and yields none here.
 
 WHICH TYPE (REQ-2371, amended 2026-12-02). The association is the edge: nothing classifies or
 gates it. Its own type is its name in the Cypher convention (the type Cypher serves the
@@ -74,8 +76,8 @@ from provisa.core.schema_org import (
     relationships,
 )
 from provisa.entities.build import Grounding, _ident, _lit, row_key_sql, value_sql
-from provisa.entities.graph import EdgeEnd, EdgeType, _links
-from provisa.entities.model import MATCHED_ROLES, UNKEYED_ROLES, Entity, EntityRefused
+from provisa.entities.graph import KEY_END, EdgeEnd, EdgeType, _links
+from provisa.entities.model import MATCHED_ROLES, Entity, EntityRefused
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
@@ -92,9 +94,44 @@ TYPED: frozenset[str] = frozenset({OWN, REVIEW, AUTO, ACCEPTED, REJECTED})
 #: The prefix of an own type's inverse name (REQ-2371: a type carries one inverse name).
 INVERSE_PREFIX = "INVERSE_OF_"
 
-#: The roles an end resolves through: the row end through a name or identifier of its own row; the
-#: referenced end through the column it references, a surrogate locating its row.
-END_ROLES: frozenset[str] = frozenset({*MATCHED_ROLES, "surrogate"})
+
+def referenced_end(
+    sources: Iterable[Mapping[str, Any]],
+    entity: str,
+    table_id: int,
+    column: str,
+    rules: Mapping[tuple[str, str], list[str]],
+) -> EdgeEnd | None:
+    """The end a foreign key referencing ``column`` of table ``table_id`` resolves through, as a
+    source of ``entity`` (``groundings.entity_sources`` rows): the column's own name or identifier
+    grounding, matched as one; else, where the table holds a grounding of ``entity`` and
+    ``column`` is its single-column key, the row the key locates (:data:`KEY_END`, REQ-2281
+    amended 2026-12-02). None when the column resolves to no hub row of ``entity``."""
+    mine = [s for s in sources if s["entity"] == entity and s["table_id"] == table_id]
+    for s in mine:
+        if s["column_name"] == column and s["role"] in MATCHED_ROLES:
+            return EdgeEnd(
+                table_name=s["table_name"],
+                column_name=column,
+                role=s["role"],
+                key_space=s["key_space"],
+                column_rules=tuple(rules.get((s["table_name"], column), [])),
+            )
+    if mine and tuple(mine[0]["key_columns"]) == (column,):
+        return EdgeEnd(table_name=mine[0]["table_name"], column_name=column, role=KEY_END)
+    return None
+
+
+def row_key_columns(sources: Iterable[Mapping[str, Any]], entity: str, table_id: int) -> tuple:
+    """The key columns locating ``entity``'s rows of table ``table_id`` (its source rows)."""
+    keys = {
+        tuple(s["key_columns"])
+        for s in sources
+        if s["entity"] == entity and s["table_id"] == table_id
+    }
+    [key] = keys  # one table has one key (groundings.table_keys)
+    return key
+
 
 #: The org setting the thresholds are kept in (``org_settings``).
 SETTINGS_KEY = "entity_edges"
@@ -271,15 +308,14 @@ def _ends(
 ) -> tuple[list[str], list[str]]:
     """The entities each end resolves to: the row's (a name or identifier grounding in its source
     table) and the referenced value's (the referenced column's own grounding)."""
+    listed = list(sources)
     rows: set[str] = set()
     ends: set[str] = set()
-    for s in sources:
+    for s in listed:
         if s["table_id"] == rel["table_id"] and s["role"] in MATCHED_ROLES:
             rows.add(s["entity"])
-        if (
-            s["table_id"] == rel["target_table_id"]
-            and s["column_name"] == rel["target_column"]
-            and s["role"] in END_ROLES
+        if s["table_id"] == rel["target_table_id"] and (
+            referenced_end(listed, s["entity"], s["table_id"], rel["target_column"], {}) is not None
         ):
             ends.add(s["entity"])
     return sorted(rows), sorted(ends)
@@ -480,8 +516,17 @@ class Referencing:
 
 
 def _referencing_rows(r: Referencing) -> str:
-    """Each source row holding a key: its row key and the normalized value its key holds, as the
-    referenced column's grounding compares it (as the edge build reads it)."""
+    """Each source row holding a key: its row key and the value its key resolves its end by: the
+    referenced row's key, or the normalized value as the referenced column's grounding compares it
+    (as the edge build reads it)."""
+    fk = _ident(r.fk_column)
+    read = (
+        f"SELECT {row_key_sql(r.row_entity, r.table_name, r.row_columns)} AS row_key, "
+        f"CAST({fk} AS TEXT) AS fk FROM {r.table_ref} WHERE {fk} IS NOT NULL"
+    )
+    if r.end.role == KEY_END:
+        located = row_key_sql(r.end_entity.name, r.end.table_name, ["fk"])
+        return f"SELECT row_key, {located} AS end_value FROM ({read}) r0"
     grounding = Grounding(
         domain_id="",
         table_name=r.end.table_name,
@@ -491,18 +536,19 @@ def _referencing_rows(r: Referencing) -> str:
         key_space=r.end.key_space,
         column_rules=r.end.column_rules,
     )
-    fk = _ident(r.fk_column)
-    read = (
-        f"SELECT {row_key_sql(r.row_entity, r.table_name, r.row_columns)} AS row_key, "
-        f"CAST({fk} AS TEXT) AS fk FROM {r.table_ref} WHERE {fk} IS NOT NULL"
-    )
     return (
         f"SELECT row_key, {value_sql(r.end_entity, grounding, 'fk')} AS end_value FROM ({read}) r0"
     )
 
 
 def _end_links(r: Referencing) -> str:
-    """The links resolving a referenced value: the referenced column's role in its key space."""
+    """The links resolving a referenced value: the row a key locates (its row key standing as the
+    value), else the referenced column's role in its kind."""
+    if r.end.role == KEY_END:
+        return (
+            f"SELECT row_key AS norm_value, hub_key, score "
+            f"FROM ({_links(r.end_entity.name, r.end_links)}) l"
+        )
     space = (
         "key_space IS NULL" if r.end.key_space is None else f"key_space = {_lit(r.end.key_space)}"
     )
@@ -602,25 +648,10 @@ async def engine_measurer(
 
     async def measured(d: Derived) -> Measured:
         rel = d.relationship
-        [end] = [
-            s
-            for s in sources
-            if s["entity"] == d.end_entity
-            and s["table_id"] == rel["target_table_id"]
-            and s["column_name"] == rel["target_column"]
-            and s["role"] in END_ROLES
-        ]
-        row_columns = tuple(
-            sorted(
-                {
-                    s["column_name"]
-                    for s in sources
-                    if s["entity"] == d.row_entity
-                    and s["table_id"] == rel["table_id"]
-                    and s["role"] not in UNKEYED_ROLES
-                }
-            )
+        end = referenced_end(
+            sources, d.end_entity, rel["target_table_id"], rel["target_column"], rules
         )
+        assert end is not None  # derived only where the end resolves (_ends)
         hierarchical = any(
             t.hierarchical for t in types if {t.name, t.inverse_name} & set(d.options)
         )
@@ -629,15 +660,9 @@ async def engine_measurer(
             table_ref=await table_ref(dict(rel)),
             fk_column=str(rel["source_column"]),
             row_entity=d.row_entity,
-            row_columns=row_columns,
+            row_columns=row_key_columns(sources, d.row_entity, rel["table_id"]),
             end_entity=entities[d.end_entity],
-            end=EdgeEnd(
-                table_name=end["table_name"],
-                column_name=end["column_name"],
-                role=end["role"],
-                key_space=end["key_space"],
-                column_rules=tuple(rules.get((end["table_name"], end["column_name"]), [])),
-            ),
+            end=end,
             row_links=links[d.row_entity],
             end_links=links[d.end_entity],
         )

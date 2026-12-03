@@ -25,6 +25,7 @@ const grounding = (over: Partial<TermGrounding>): TermGrounding => ({
   column_name: "aka",
   data_type: "varchar",
   integer: false,
+  key: false,
   role: null,
   key_space: null,
   survivorship: null,

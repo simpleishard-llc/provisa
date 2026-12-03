@@ -28,6 +28,7 @@ both (``core.glossary.agent_view``).
 
 from provisa.core import model_change, model_uri
 from provisa.core.model_row_rules import as_delete
+from provisa.core.ontology_exclusion import excluded_columns
 from collections.abc import Collection
 from typing import TYPE_CHECKING, Any
 
@@ -442,8 +443,10 @@ async def inferred_key(conn: "Connection", table_id: int) -> tuple[str, int] | N
     return column, rank
 
 
-async def _keys(conn: "Connection", table_id: int) -> set[str]:
-    """The table's own key columns: its declared primary key, else its inferred key."""
+async def table_key(conn: "Connection", table_id: int) -> set[str]:
+    """The table's own key columns: its declared primary key, else its inferred key (REQ-2141);
+    empty for a table with neither. REQ-2281 (amended 2026-12-02): what locates an entity
+    source's rows."""
     declared = await _primary_keys(conn, table_id)
     if declared:
         return declared
@@ -519,7 +522,7 @@ async def _undeclared_references(
         ):
             if here != table_id or there == table_id or col not in wanted or col in out:
                 continue
-            if other_col is None or other_col not in await _keys(conn, there):
+            if other_col is None or other_col not in await table_key(conn, there):
                 continue
             class_id = assume[there] if there in assume else await _class_term_of(conn, there)
             if class_id is not None:
@@ -624,7 +627,13 @@ async def _property_term(
     """The Property term a column that is no key derives (REQ-1387): its normalized phrase; when
     that names a Class, the phrase qualified with its own table's concept -- a column with no
     declared relationship is not its Class's (REQ-2141). TermIsClass when that too is a Class.
-    ``domain`` is the column's table's, which tells same-named terms apart (REQ-1591)."""
+    ``domain`` is the column's table's, which tells same-named terms apart (REQ-1591).
+
+    Exception: when the qualified form equals the wanted form (the column's phrase already carries
+    the table's concept as a prefix and matches the Class term), the column is a code-style
+    reference to that Class -- the lookup table shape (REQ-2371, REQ-1387 proxy-token rule:
+    invoices.status_code sheds "code" and qualifies to "invoice status" = the invoice_status
+    Class). Return the Class term directly; a boot must never fail on this ordinary shape."""
     wanted = normalize_term(business, table_context=table_context)
     term_id = await _find_or_create_term(conn, wanted, domain)
     if table_context is None or not await _term_table_ids(conn, term_id):
@@ -632,7 +641,11 @@ async def _property_term(
     concept = table_concept(table_context)
     qualified = wanted if wanted.startswith(f"{concept} ") else f"{concept} {wanted}"
     if qualified == wanted:
-        await refuse_property_on_class(conn, term_id)
+        # REQ-1387/REQ-2371: qualified == wanted means the column's phrase already starts with
+        # the table's concept and matches an existing Class term -- it IS a code reference to
+        # that Class (e.g. invoices.status_code → "invoice status" = invoice_status Class).
+        # The same as breed_code landing on "breed". Return the Class term; not a violation.
+        return term_id
     term_id = await _find_or_create_term(conn, qualified, domain)
     await refuse_property_on_class(conn, term_id)
     return term_id
@@ -806,6 +819,11 @@ async def sync_table_refs(
     table's business name -- it qualifies TOO-GENERIC phrases (employees.first_name ->
     "employee first name") so unrelated tables' name/date/id columns never over-merge.
     """
+    # REQ-1387 (THE TECHNICAL TAG EXCLUDES): a column tagged technical holds no ref. Left out of
+    # the current set, an excluded column's existing ref departs and its term settles as for any
+    # departed column; an untagged column is new again and derives its term.
+    excluded = await excluded_columns(conn, table_id)
+    columns = [c for c in columns if c[0] not in excluded]
     existing = {
         r.column_name: r.term_id
         for r in (
@@ -832,7 +850,7 @@ async def sync_table_refs(
     # REQ-2141 (TABLE PROPOSALS, KEYS ON THE CLASS): the table's Class term -- its grounding, or a
     # draft derived now from its concept -- and the key columns whose refs belong on a Class.
     if await _class_term_of(conn, table_id) is None and table_context is not None:
-        if await _keys(conn, table_id):
+        if await table_key(conn, table_id):
             await _derive_class(conn, table_id, table_concept(table_context), domain)
     targets = await _class_targets(conn, table_id)
     graph = await _load_graph(conn) if existing else None
@@ -872,6 +890,40 @@ async def sync_table_refs(
         orphaned.discard(term_id)
     if orphaned:
         await _settle_terms(conn, orphaned, domains_before=domains_before)
+
+
+async def resync_table_refs(conn: "Connection", table_id: int) -> None:
+    """Reconcile the table's refs from its stored columns, as its registration does -- for a
+    change to the table's ontology exclusion (REQ-1387), which moves no column."""
+    row = (
+        await conn.execute_core(
+            select(
+                registered_tables.c.alias,
+                registered_tables.c.table_name,
+                registered_tables.c.domain_id,
+            ).where(registered_tables.c.id == table_id)
+        )
+    ).fetchone()
+    if row is None:
+        raise ValueError(f"table {table_id} is not registered")
+    stored = (
+        await conn.execute_core(
+            select(table_columns.c.column_name, table_columns.c.alias)
+            .where(
+                (table_columns.c.table_id == table_id)
+                & table_columns.c.native_filter_type.is_(None)
+                & ~table_columns.c.column_name.startswith("_nf_")
+            )
+            .order_by(table_columns.c.id)
+        )
+    ).fetchall()
+    await sync_table_refs(
+        conn,
+        table_id,
+        [(c.column_name, c.alias or c.column_name) for c in stored],
+        domain=row.domain_id,
+        table_context=row.alias or row.table_name,
+    )
 
 
 @dataclass(frozen=True)
@@ -2875,7 +2927,7 @@ async def unground_table(conn: "Connection", term_id: int, table_id: int) -> boo
     ungrounded = (result.rowcount or 0) > 0
     if ungrounded:
         # REQ-2141: the table goes back to its draft class, as a sync would derive it.
-        if await _keys(conn, table_id):
+        if await table_key(conn, table_id):
             await _derive_class(
                 conn,
                 table_id,

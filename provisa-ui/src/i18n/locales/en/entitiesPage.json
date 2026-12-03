@@ -89,6 +89,13 @@
       "review": "Review",
       "settings": "Settings"
     },
+    "panelTabs": "Entity sections",
+    "panelTab": {
+      "overview": "Overview",
+      "sources": "Sources",
+      "matching": "Matching",
+      "references": "References"
+    },
     "emptyOntology": "Make one from a term's panel on the Ontology page.",
     "closedLabel": "Closed",
     "closedYes": "Yes: only canonical sources mint hub rows",

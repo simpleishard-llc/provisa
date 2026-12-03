@@ -3,7 +3,6 @@
     "role": {
       "name": "Naam",
       "identifier": "Identificatie",
-      "surrogate": "Surrogaat",
       "attribute": "Attribuut",
       "alias": "Alias"
     },
@@ -26,6 +25,8 @@
     "aliasListHelp": "De kolom bevat tekstarrays: elk element is een alias van de naam in dezelfde rij.",
     "references": "Verwijst via {{relationship}} naar {{entity}} ({{table_name}}.{{column_name}})",
     "referencesHelp": "Een refererende sleutel: verwijst via zijn relatie naar de hubrij van de entiteit en krijgt geen rol.",
-    "noGroundings": "De term is verankerd in geen enkele kolom die u kunt lezen."
+    "noGroundings": "De term is verankerd in geen enkele kolom die u kunt lezen.",
+    "noSuggestion": "geen rol",
+    "keyLocates": "Een gehele-getalsleutel van zijn tabel: hij lokaliseert de rijen van de tabel en is nooit een verankering."
   }
 }

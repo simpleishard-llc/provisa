@@ -3,7 +3,6 @@
     "role": {
       "name": "名称",
       "identifier": "标识符",
-      "surrogate": "代理键",
       "attribute": "属性",
       "alias": "别名"
     },
@@ -26,6 +25,8 @@
     "aliasListHelp": "该列保存文本数组：每个元素都是同一行中名称的一个别名。",
     "references": "通过 {{relationship}} 引用 {{entity}}（{{table_name}}.{{column_name}}）",
     "referencesHelp": "外键：通过其关系引用实体的中心表行，不承担角色。",
-    "noGroundings": "该术语未锚定到您可读取的任何列。"
+    "noGroundings": "该术语未锚定到您可读取的任何列。",
+    "noSuggestion": "无角色",
+    "keyLocates": "其表的整数键：它用于定位表的行，从不作为锚定。"
   }
 }

@@ -1039,9 +1039,23 @@ class Connection:
         opens an implicit transaction on the first statement, so SET LOCAL and the actual
         statement share that transaction and DISCARD ALL between acquire() and here does not
         wipe the scope.  Inside an explicit transaction() (_tx_depth > 0) this injection is
-        skipped because transaction() already set it at the transaction's start."""
+        skipped because transaction() already set it at the transaction's start.
+
+        Exception: in autocommit mode (read_alone, REQ-2176) psycopg 3 does not open an
+        implicit transaction, so SET LOCAL would apply only to its own implicit transaction
+        and be gone before the actual statement.  Session-level SET is used instead; acquire()
+        resets it on checkin (RESET search_path) so it never leaks to another checkout."""
         if self._tx_depth == 0 and self._search_path and self.capabilities.dialect == "postgresql":
-            self._sc.exec_driver_sql(f'SET LOCAL search_path TO "{self._search_path}"')
+            driver = self._sc.connection.driver_connection
+            if driver is not None and getattr(driver, "autocommit", False):
+                # Autocommit mode (read_alone, REQ-2176): psycopg3 runs each driver call as
+                # its own implicit transaction, so SET LOCAL would apply only to itself and
+                # be gone before the actual statement.  Use session-level SET here; acquire()
+                # resets it with RESET search_path before checkin (safe against PgBouncer
+                # DISCARD ALL: that cannot land between two calls on a held connection).
+                self._sc.exec_driver_sql(f'SET search_path TO "{self._search_path}"')
+            else:
+                self._sc.exec_driver_sql(f'SET LOCAL search_path TO "{self._search_path}"')
         try:
             if request_deadline.current() is None:
                 yield

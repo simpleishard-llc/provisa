@@ -3,7 +3,6 @@
     "role": {
       "name": "Nombre",
       "identifier": "Identificador",
-      "surrogate": "Subrogado",
       "attribute": "Atributo",
       "alias": "Alias"
     },
@@ -26,6 +25,8 @@
     "aliasListHelp": "La columna contiene arrays de texto: cada elemento es un alias del nombre de la misma fila.",
     "references": "Hace referencia a {{entity}} mediante {{relationship}} ({{table_name}}.{{column_name}})",
     "referencesHelp": "Una clave foránea: hace referencia a la fila del hub de la entidad mediante su relación y no toma ningún rol.",
-    "noGroundings": "El término no está anclado en ninguna columna que pueda leer."
+    "noGroundings": "El término no está anclado en ninguna columna que pueda leer.",
+    "noSuggestion": "ningún rol",
+    "keyLocates": "Una clave entera de su tabla: localiza las filas de la tabla y nunca es un anclaje."
   }
 }

@@ -3,7 +3,6 @@
     "role": {
       "name": "Nom",
       "identifier": "Identifiant",
-      "surrogate": "Substitut",
       "attribute": "Attribut",
       "alias": "Alias"
     },
@@ -26,6 +25,8 @@
     "aliasListHelp": "La colonne contient des tableaux de texte : chaque élément est un alias du nom de la même ligne.",
     "references": "Référence {{entity}} via {{relationship}} ({{table_name}}.{{column_name}})",
     "referencesHelp": "Une clé étrangère : elle référence la ligne du hub de l'entité via sa relation et ne prend aucun rôle.",
-    "noGroundings": "Le terme n'est ancré dans aucune colonne que vous pouvez lire."
+    "noGroundings": "Le terme n'est ancré dans aucune colonne que vous pouvez lire.",
+    "noSuggestion": "aucun rôle",
+    "keyLocates": "Une clé entière de sa table : elle localise les lignes de la table et n'est jamais un ancrage."
   }
 }

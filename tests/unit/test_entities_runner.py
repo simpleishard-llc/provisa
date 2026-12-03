@@ -32,13 +32,29 @@ CRM = GroundedColumn(
     7,
     "pg",
     "public",
-    Grounding("crm", "customers", '"src"."customers"', "email", "identifier", "email_address"),
+    Grounding(
+        "crm",
+        "customers",
+        '"src"."customers"',
+        "email",
+        "identifier",
+        "email_address",
+        key_columns=("id",),
+    ),
 )
 BILLING = GroundedColumn(
     9,
     "pg",
     "public",
-    Grounding("billing", "accounts", '"src"."accounts"', "email", "identifier", "email_address"),
+    Grounding(
+        "billing",
+        "accounts",
+        '"src"."accounts"',
+        "email",
+        "identifier",
+        "email_address",
+        key_columns=("id",),
+    ),
 )
 
 
@@ -334,10 +350,10 @@ def test_a_column_alias_is_read_back_from_each_store_with_its_conflicts(con, tmp
     from provisa.entities.runner import read_column_aliases
     from provisa.federation.materialize_broker import get_broker
 
-    con.execute("CREATE TABLE src.companies (cname VARCHAR, aka VARCHAR[])")
+    con.execute("CREATE TABLE src.companies (id INTEGER, cname VARCHAR, aka VARCHAR[])")
     con.execute(
-        "INSERT INTO src.companies VALUES ('Acme Industries', ['ACME', 'AI']), "
-        "('Acme Labs', ['ACME'])"
+        "INSERT INTO src.companies VALUES (1, 'Acme Industries', ['ACME', 'AI']), "
+        "(2, 'Acme Labs', ['ACME'])"
     )
     plan = EntityPlan(
         3,
@@ -347,13 +363,23 @@ def test_a_column_alias_is_read_back_from_each_store_with_its_conflicts(con, tmp
                 11,
                 "pg",
                 "public",
-                Grounding("crm", "companies", '"src"."companies"', "cname", "name"),
+                Grounding(
+                    "crm", "companies", '"src"."companies"', "cname", "name", key_columns=("id",)
+                ),
             ),
             GroundedColumn(
                 11,
                 "pg",
                 "public",
-                Grounding("crm", "companies", '"src"."companies"', "aka", "alias", array=True),
+                Grounding(
+                    "crm",
+                    "companies",
+                    '"src"."companies"',
+                    "aka",
+                    "alias",
+                    array=True,
+                    key_columns=("id",),
+                ),
             ),
         ],
         [],

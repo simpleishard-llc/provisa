@@ -113,7 +113,6 @@ export function libraryRowTexts(d: LibraryDocument, t: TFunction, language: stri
     d.status === "proposed" ? t("referenceLibrary.statusProposed") : "",
     d.source,
     indexLabel(d, t),
-    d.needs_reembedding ? t("referenceLibrary.needsReembedding") : "",
     ...d.domains.map((domain) => readerLabel(domain, t)),
     when(addedOrRefreshed(d), language),
   ];

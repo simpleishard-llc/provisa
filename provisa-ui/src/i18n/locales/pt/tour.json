@@ -2062,6 +2062,70 @@
       "affirmationRecap": {
         "title": "O que você viu",
         "description": "Quatro sistemas lidos ao vivo, conciliados por uma função Python registrada como tabela, cada divergência nomeada com seu tempo até o horário-limite e seu custo, e as operações conciliadas afirmadas por um comando. Faça em seguida as perguntas da mesa no Explore."
+      },
+      "realcustomersScenario": {
+        "title": "Quem são os nossos clientes reais?",
+        "description": "Vendas guarda os clientes no <strong>CRM</strong>, finanças em <strong>billing</strong>, atendimento em <strong>support</strong>. A mesma empresa aparece muitas vezes duas ou três vezes, escrita de formas diferentes. Este tour constrói a resposta passo a passo: ingerir os dados, relacionar as tabelas, nomear o que significam e resolver os clientes."
+      },
+      "realcustomersRecap": {
+        "title": "O que você viu",
+        "description": "Três fontes ingeridas e lidas ao vivo; relacionamentos com seu tipo; termos para o que as tabelas significam, sem os carimbos de carga. Em seguida, os registros se resolvem em clientes: as entidades customer e document."
+      },
+      "realcustomersIngest": {
+        "title": "Três fontes, lidas ao vivo",
+        "description": "<strong>billing</strong> e <strong>support</strong> ficam ao lado do CRM, cada uma o seu próprio banco Postgres, registrado como fonte e lido onde está. Nada é copiado."
+      },
+      "realcustomersRecords": {
+        "title": "Os registros de clientes",
+        "description": "<strong>customers</strong> tem uma linha por registro como vendas o digitou: Northwind Traders e Northwind Traders Inc., Contoso Ltd e Contoso Limited. <strong>aka</strong> lista os outros nomes de uma empresa, separados por ';'."
+      },
+      "realcustomersTechnical": {
+        "title": "A tubulação fica de fora",
+        "description": "Toda tabela tem <strong>loaded_at</strong>, quando a carga noturna gravou a linha. Ela é marcada como <em>technical</em>: sem significado de negócio, não chega a nenhum termo e não é atributo de um cliente."
+      },
+      "realcustomersIdentity": {
+        "title": "Identidade: a conta é o cliente",
+        "description": "<strong>IS_CUSTOMER</strong> liga cada conta de faturamento ao registro do CRM que ela é, um para um pela chave do registro. O tipo é identidade: as duas linhas nomeiam o mesmo cliente e se resolvem em um."
+      },
+      "realcustomersLookup": {
+        "title": "Um código e seu rótulo",
+        "description": "<strong>HAS_STATUS</strong> liga uma fatura à linha que diz o que significa seu código de status. A linha referenciada descreve um valor da fatura; não é uma coisa à parte."
+      },
+      "realcustomersHierarchy": {
+        "title": "Uma hierarquia",
+        "description": "<strong>ROLLS_UP_TO</strong> liga uma conta à conta à qual se subordina: Adventure Works Europe e a loja online subordinam-se a Adventure Works Cycles. A conta do lado um é a mãe."
+      },
+      "realcustomersRelated": {
+        "title": "Duas coisas diferentes",
+        "description": "<strong>RAISED_BY</strong> liga um ticket ao registro do CRM contra o qual foi aberto. Um ticket e um cliente são coisas diferentes: nada é inferido além da aresta."
+      },
+      "realcustomersJunction": {
+        "title": "Através de uma tabela de junção",
+        "description": "<strong>CONTAINS</strong> liga uma fatura aos produtos que ela cobra, através de <strong>invoice_lines</strong>. A quantidade e o valor de cada linha acompanham a aresta."
+      },
+      "realcustomersTermCustomer": {
+        "title": "O termo: customer",
+        "description": "<strong>customer</strong> é o que o registro do CRM e a conta de faturamento significam, aprovado com sua definição. Um termo diz o que os dados significam, seja qual for o sistema que os guarda."
+      },
+      "realcustomersTermAddress": {
+        "title": "Dois tipos de endereço",
+        "description": "<strong>billing address</strong> e <strong>shipping address</strong> são ambos tipos de <strong>address</strong>. Dois significados entre os mesmos conceitos são dois termos mais estreitos, então um endereço de cobrança e um de entrega nunca se fundem."
+      },
+      "realcustomersTermDocument": {
+        "title": "Fatura, produto, documento",
+        "description": "<strong>invoice</strong>, <strong>product</strong> e <strong>document</strong> nomeiam o resto. Um documento é uma nota, carta ou transcrição arquivada com um caso de suporte; seu texto nomeia os clientes como as pessoas os escreveram."
+      },
+      "realcustomersRecordsAnswer": {
+        "title": "A pergunta, feita aos registros",
+        "description": "Uma linha por registro do CRM com sua conta, faturas em aberto e tickets abertos. Northwind, Contoso, Adventure Works, Wide World e Fourth Coffee aparecem mais de uma vez: os registros ainda não são os clientes."
+      },
+      "realcustomersGraphql": {
+        "title": "O que cada conta é cobrada",
+        "description": "Os mesmos dados via GraphQL: o que foi faturado a cada conta, por produto e status, através da junção das linhas de fatura."
+      },
+      "realcustomersGraph": {
+        "title": "Conta, registro, ticket, documento",
+        "description": "Cada conta de faturamento, o registro do CRM que ela é, os tickets abertos contra esse registro e os documentos arquivados com eles, como grafo."
       }
     },
     "status": {
@@ -2203,6 +2267,10 @@
       "affirmation": {
         "title": "Afirmação de operações",
         "summary": "Uma gestora de ativos concilia cada operação de hoje entre o sistema de ordens, o sistema de execução, a corretora e o custodiante. Cada divergência mostra o tempo restante até o horário-limite e quanto custaria uma liquidação falhada, e as operações conciliadas são afirmadas."
+      },
+      "realcustomers": {
+        "title": "Clientes reais",
+        "summary": "CRM, faturamento e suporte guardam cada um seus próprios registros de um cliente; relacionamentos, termos e entidades os resolvem nos clientes que você realmente tem."
       }
     }
   }

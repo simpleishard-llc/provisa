@@ -3,7 +3,6 @@
     "role": {
       "name": "名前",
       "identifier": "識別子",
-      "surrogate": "代理キー",
       "attribute": "属性",
       "alias": "別名"
     },
@@ -26,6 +25,8 @@
     "aliasListHelp": "この列はテキストの配列を保持します。各要素は同じ行の名前の別名です。",
     "references": "{{relationship}} を介して {{entity}} を参照 ({{table_name}}.{{column_name}})",
     "referencesHelp": "外部キー: そのリレーションシップを介してエンティティのハブ行を参照し、ロールを持ちません。",
-    "noGroundings": "この用語は、読み取れる列に紐付いていません。"
+    "noGroundings": "この用語は、読み取れる列に紐付いていません。",
+    "noSuggestion": "ロールなし",
+    "keyLocates": "テーブルの整数キー: テーブルの行を特定するもので、紐付けにはなりません。"
   }
 }

@@ -14,7 +14,7 @@ A scan reads a document with the org's AI model, a call after a call for minutes
 cannot wait on one, and a sandbox may have no key. So the bundle build runs the demo's setup.yaml
 ``scan`` steps on a throwaway control plane, and :func:`export_scans` writes what they left out as
 ``seeded/term_scans.json`` beside the demo's seed: each library document scanned (its passages
-and their embeddings, its domains) and each scan of it, with the drafts it queued. A template of
+and its domains) and each scan of it, with the drafts it queued. A template of
 the bundle then loads them with :func:`load_scans`, and every sandbox is cloned with them
 (env_copy.copy_term_scans), as the profile runs are carried (provisa.profiler.carry, REQ-2052).
 
@@ -50,13 +50,12 @@ _DOCUMENT_FIELDS = (
     "media_type",
     "content_sha256",
     "status",
-    "embedding_model",
     "added_by",
     "added_at",
     "refreshed_at",
     "replaced_at",
 )
-_PASSAGE_FIELDS = ("ordinal", "section", "page", "text", "vector")
+_PASSAGE_FIELDS = ("ordinal", "section", "page", "text")
 _SCAN_FIELDS = (
     "document_title",
     "document_source",
@@ -222,10 +221,11 @@ async def load_scans(conn: Any, path: Path) -> list[str]:
         if document["passages"]:
             await conn.execute_core_many(
                 sa.insert(passages_t),
-                [{**p, "document_id": ids[source]} for p in document["passages"]],
+                [
+                    {**{f: p[f] for f in _PASSAGE_FIELDS}, "document_id": ids[source]}
+                    for p in document["passages"]
+                ],
             )
-    # REQ-2185: the loaded passages searchable under their dimension's vector index.
-    await store.index_vectors(conn)
     for scan in carried["scans"]:
         source = scan["document_source"]
         values = _decoded({f: scan[f] for f in _SCAN_FIELDS})

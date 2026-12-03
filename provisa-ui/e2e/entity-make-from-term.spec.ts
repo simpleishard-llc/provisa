@@ -14,9 +14,10 @@
 // entity shows Open entity, which opens the entity's panel on the Entities page. The term the
 // harness opens is its own first term; whether it is an entity, and its groundings, are the
 // routes' answers. Amended 2026-12-02: an identifier's kind is a select of the org's known kinds,
-// an integer surrogate has no key-space field, and a foreign key is shown read-only as referencing
-// the entity through its relationship. Amended 2026-12-03: an alias text column shows its
-// separator, and an alias array column shows that it is read as a list.
+// an integer key column is offered no role (there is no surrogate role) and starts as not a source,
+// and a foreign key is shown read-only as referencing the entity through its relationship. Amended
+// 2026-12-03: an alias text column shows its separator, and an alias array column shows that it is
+// read as a list.
 
 import { test, expect, type Page } from "./coverage";
 
@@ -41,6 +42,7 @@ const GROUNDINGS = (termId: number) => ({
       column_name: "email",
       data_type: "varchar",
       integer: false,
+      key: false,
       role: null,
       key_space: null,
       survivorship: null,
@@ -60,6 +62,7 @@ const GROUNDINGS = (termId: number) => ({
       column_name: "full_name",
       data_type: "varchar",
       integer: false,
+      key: false,
       role: null,
       key_space: null,
       survivorship: null,
@@ -79,12 +82,13 @@ const GROUNDINGS = (termId: number) => ({
       column_name: "id",
       data_type: "integer",
       integer: true,
+      key: true,
       role: null,
       key_space: null,
       survivorship: null,
       separator: null,
       text_array: false,
-      suggested: { role: "surrogate", key_space: null },
+      suggested: null,
       source: false,
       not_a_source: "role_unconfirmed",
       references: null,
@@ -138,6 +142,7 @@ const GROUNDINGS = (termId: number) => ({
       column_name: "customer_id",
       data_type: "integer",
       integer: true,
+      key: false,
       role: null,
       key_space: null,
       survivorship: null,
@@ -189,7 +194,7 @@ for (const width of [1280, 1900]) {
     await expect(page.getByTestId("term-entity-role-1.email")).toHaveValue("Identifier");
     await expect(page.getByTestId("term-entity-kind-1.email")).toHaveValue("email_address");
     await expect(page.getByTestId("term-entity-role-1.full_name")).toHaveValue("Name");
-    await expect(page.getByTestId("term-entity-role-1.id")).toHaveValue("Surrogate");
+    await expect(page.getByTestId("term-entity-role-1.id")).toHaveValue("Not a source");
     await expect(page.getByTestId("term-entity-kind-1.id")).toHaveCount(0);
     await expect(page.getByTestId("term-entity-references-2.customer_id")).toHaveValue(
       "References party via orders-customers (customers.id)",

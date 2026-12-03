@@ -3,7 +3,6 @@
     "role": {
       "name": "Nome",
       "identifier": "Identificador",
-      "surrogate": "Substituto",
       "attribute": "Atributo",
       "alias": "Alias"
     },
@@ -26,6 +25,8 @@
     "aliasListHelp": "A coluna contém arrays de texto: cada elemento é um alias do nome na mesma linha.",
     "references": "Referencia {{entity}} via {{relationship}} ({{table_name}}.{{column_name}})",
     "referencesHelp": "Uma chave estrangeira: referencia a linha do hub da entidade pelo seu relacionamento e não assume nenhum papel.",
-    "noGroundings": "O termo não está ancorado em nenhuma coluna que você possa ler."
+    "noGroundings": "O termo não está ancorado em nenhuma coluna que você possa ler.",
+    "noSuggestion": "nenhum papel",
+    "keyLocates": "Uma chave inteira da sua tabela: localiza as linhas da tabela e nunca é uma ancoragem."
   }
 }

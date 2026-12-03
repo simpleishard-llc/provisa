@@ -9,13 +9,14 @@
 // permission from the copyright holder.
 
 // REQ-2281 (amended 2026-12-01): a term's groundings, each with its role to confirm -- name,
-// identifier, surrogate or attribute, or none (the grounding feeds nothing). An identifier names its
+// identifier or attribute, or none (the grounding feeds nothing). An identifier names its
 // kind, an attribute its name and the survivorship rule that chooses it. Make an entity starts each
 // row at its confirmed role, else the one suggested from the column; the entity's edit form starts
 // each at its confirmed role.
 //
-// Amended 2026-12-02: a surrogate has no key space. The roles offered follow the column's type: an
-// integer column is a surrogate or an attribute, and an identifier only of a declared numeric code
+// Amended 2026-12-02: there is no surrogate role; a row is located by its table's key. The roles
+// offered follow the column's type: an integer key column is offered none (it locates its table's
+// rows), another integer column is an attribute, and an identifier only of a declared numeric code
 // kind. An identifier's kind is chosen from the org's known kinds, near matches first, or a new kind
 // is created, normalized (lowercase, underscores). A foreign-key column takes no role: it is shown
 // read-only as referencing its entity through its relationship.
@@ -160,11 +161,18 @@ export function GroundingRolesFields({
           <FieldGroup row key={key} data-testid={`${testPrefix}-grounding-${key}`}>
             <FormField
               size="medium"
-              hint={t("groundingRoles.columnOf", {
-                term: g.term_name,
-                type: g.data_type ?? t("groundingRoles.typeUnknown"),
-                suggested: t(`groundingRoles.role.${g.suggested.role}`),
-              })}
+              hint={
+                g.integer && g.key
+                  ? t("groundingRoles.keyLocates")
+                  : t("groundingRoles.columnOf", {
+                      term: g.term_name,
+                      type: g.data_type ?? t("groundingRoles.typeUnknown"),
+                      suggested:
+                        g.suggested === null
+                          ? t("groundingRoles.noSuggestion")
+                          : t(`groundingRoles.role.${g.suggested.role}`),
+                    })
+              }
             >
               <Select
                 label={place}

@@ -13,9 +13,10 @@
 // Asserted here: Open entity opens the entity's panel; Make an entity lists the term's groundings
 // at their confirmed or suggested roles, sends the roles confirmed as the entity's sources, opens
 // the new entity, and shows the server's reason when the term has no name or identifier grounding;
-// a caller without the right sees neither. Amended 2026-12-02: a surrogate has no key-space field;
-// an integer column is offered Surrogate and Attribute, and Identifier only with a numeric code kind;
-// an identifier's kind is picked from the known kinds, near matches first, or created normalized; a
+// a caller without the right sees neither. Amended 2026-12-02: there is no surrogate role; an
+// integer key column is offered no role (it locates its table's rows) and starts as not a source;
+// another integer column is offered Attribute, and Identifier only with a numeric code kind; an
+// identifier's kind is picked from the known kinds, near matches first, or created normalized; a
 // foreign key is shown read-only as referencing the entity through its relationship. Amended
 // 2026-12-03: a text column may be an alias column stating the separator its values are split on;
 // an array column is an alias column read one alias per element, with no separator.
@@ -54,6 +55,7 @@ const grounding = (over: Partial<TermGrounding>): TermGrounding => ({
   column_name: "email",
   data_type: "varchar",
   integer: false,
+  key: false,
   role: null,
   key_space: null,
   survivorship: null,
@@ -71,7 +73,14 @@ const ID = grounding({
   column_name: "id",
   data_type: "integer",
   integer: true,
-  suggested: { role: "surrogate", key_space: null },
+  key: true,
+  suggested: null,
+});
+const HEADCOUNT = grounding({
+  column_name: "headcount",
+  data_type: "integer",
+  integer: true,
+  suggested: { role: "attribute", key_space: "headcount", survivorship: "most_complete" },
 });
 const NAME = grounding({
   column_name: "full_name",
@@ -133,19 +142,13 @@ describe("TermEntityAction", () => {
     expect(api.fetchTermGroundings).toHaveBeenCalledWith(7);
     expect(within(form).getByTestId("term-entity-role-1.email")).toHaveValue("Identifier");
     expect(within(form).getByTestId("term-entity-kind-1.email")).toHaveValue("email_address");
-    expect(within(form).getByTestId("term-entity-role-1.id")).toHaveValue("Surrogate");
-    // A surrogate has no key space to fill in.
+    // The integer key is suggested no role: it only locates its table's rows, so it starts as
+    // not a source and is left out.
+    expect(within(form).getByTestId("term-entity-role-1.id")).toHaveValue("Not a source");
     expect(within(form).queryByTestId("term-entity-kind-1.id")).toBeNull();
     expect(within(form).queryByTestId("term-entity-attribute-name-1.id")).toBeNull();
     expect(within(form).getByTestId("term-entity-role-1.full_name")).toHaveValue("Name");
     expect(within(form).getByTestId("term-entity-hidden")).toBeInTheDocument();
-    // The surrogate is left out: it is not a source.
-    const role = within(form).getByTestId("term-entity-role-1.id");
-    await user.click(role);
-    const listbox = document.getElementById(role.getAttribute("aria-controls") ?? "");
-    await user.click(
-      within(listbox as HTMLElement).getByRole("option", { name: "Not a source", hidden: true }),
-    );
     await user.click(screen.getByTestId("term-entity-submit"));
     expect(api.createEntity).toHaveBeenCalledWith({
       term_id: 7,
@@ -188,33 +191,53 @@ describe("TermEntityAction", () => {
     expect(navigate).not.toHaveBeenCalled();
   });
 
-  it("offers an integer column no name, and an identifier only with a numeric code kind", async () => {
+  it("offers no surrogate, and an integer key column no role at all", async () => {
     const user = userEvent.setup();
     render(<TermEntityAction term={TERM} />);
     await user.click(screen.getByTestId("term-make-entity"));
-    const role = await screen.findByTestId("term-entity-role-1.id");
+    const email = await screen.findByTestId("term-entity-role-1.email");
+    expect((await options(user, email)).map((o) => o.textContent)).toEqual([
+      "Name",
+      "Identifier",
+      "Attribute",
+      "Alias",
+      "Not a source",
+    ]);
+    const role = screen.getByTestId("term-entity-role-1.id");
+    expect((await options(user, role)).map((o) => o.textContent)).toEqual(["Not a source"]);
+    expect(
+      screen.getByText(
+        "An integer key of its table: it locates the table's rows and is never a grounding.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("offers another integer column no name, and an identifier only with a numeric code kind", async () => {
+    api.fetchTermGroundings.mockResolvedValue(listing([HEADCOUNT]));
+    const user = userEvent.setup();
+    render(<TermEntityAction term={TERM} />);
+    await user.click(screen.getByTestId("term-make-entity"));
+    const role = await screen.findByTestId("term-entity-role-1.headcount");
     expect((await options(user, role)).map((o) => o.textContent)).toEqual([
-      "Surrogate",
       "Attribute",
       "Not a source",
     ]);
   });
 
   it("offers an integer column an identifier of a numeric code kind only", async () => {
-    api.fetchTermGroundings.mockResolvedValue(listing([ID], [...TEXT_KINDS, SSN]));
+    api.fetchTermGroundings.mockResolvedValue(listing([HEADCOUNT], [...TEXT_KINDS, SSN]));
     const user = userEvent.setup();
     render(<TermEntityAction term={TERM} />);
     await user.click(screen.getByTestId("term-make-entity"));
-    const role = await screen.findByTestId("term-entity-role-1.id");
+    const role = await screen.findByTestId("term-entity-role-1.headcount");
     const offered = await options(user, role);
     expect(offered.map((o) => o.textContent)).toEqual([
       "Identifier",
-      "Surrogate",
       "Attribute",
       "Not a source",
     ]);
     await user.click(offered[0]);
-    const kind = await screen.findByTestId("term-entity-kind-1.id");
+    const kind = await screen.findByTestId("term-entity-kind-1.headcount");
     expect((await options(user, kind)).map((o) => o.textContent)).toEqual(["us_ssn US SSN"]);
   });
 

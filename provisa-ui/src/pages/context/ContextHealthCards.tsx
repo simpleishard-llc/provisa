@@ -31,6 +31,7 @@ import {
 import {
   fetchEntityBlocks,
   fetchEntityVetoes,
+  fetchUnresolvableTables,
   type VetoedPair,
   type VetoedRow,
 } from "../../api/entities";
@@ -556,6 +557,45 @@ export function OversizedBlocksCard() {
             ))}
             {hidden_count > 0 && (
               <Text size="xs" c="dimmed" data-testid="health-blocks-hidden">
+                {t("contextViews.hiddenPlaces", { count: hidden_count })}
+              </Text>
+            )}
+          </Stack>
+        )}
+      </Body>
+    </HealthCard>
+  );
+}
+
+/** REQ-2281 (amended 2026-12-02): each table feeding an entity whose rows cannot be located,
+ * having no key, declared or inferred -- unresolvable until it declares one -- listed when in a
+ * domain the viewer reaches; the rest counted. */
+export function UnresolvableCard() {
+  const { t } = useTranslation();
+  const read = useRead(fetchUnresolvableTables);
+  return (
+    <HealthCard title={t("contextHealth.unresolvableTitle")} testId="health-unresolvable">
+      <Body read={read} testId="health-unresolvable">
+        {({ tables, hidden_count }) => (
+          <Stack gap={4}>
+            <Group justify="space-between" wrap="nowrap" gap="sm">
+              <Text size="sm">{t("contextHealth.unresolvableCount")}</Text>
+              <Text size="sm" fw={600} data-testid="health-unresolvable-total">
+                {tables.length + hidden_count}
+              </Text>
+            </Group>
+            {tables.map((table, i) => (
+              <Text key={i} size="xs" data-testid={`health-unresolvable-table-${i}`}>
+                {t("contextHealth.unresolvableTable", {
+                  entity: table.entity,
+                  domain: table.domain_id,
+                  table: table.table_name,
+                  columns: table.columns.join(", "),
+                })}
+              </Text>
+            ))}
+            {hidden_count > 0 && (
+              <Text size="xs" c="dimmed" data-testid="health-unresolvable-hidden">
                 {t("contextViews.hiddenPlaces", { count: hidden_count })}
               </Text>
             )}

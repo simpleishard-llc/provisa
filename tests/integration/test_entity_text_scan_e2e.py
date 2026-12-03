@@ -50,7 +50,14 @@ _FIRST_BUILD_SECONDS = 180
 
 def _config(sqlite_path: str) -> dict:
     def col(name: str, data_type: str, readers: list[str]) -> dict:
-        return {"name": name, "data_type": data_type, "visible_to": readers}
+        # Each table's id is its key, which locates an entity source's rows (REQ-2281 amended
+        # 2026-12-02).
+        return {
+            "name": name,
+            "data_type": data_type,
+            "visible_to": readers,
+            "is_primary_key": name == "id",
+        }
 
     everyone = [_ADMIN, "linker"]
     return {
@@ -167,13 +174,10 @@ async def _add_policy(srv) -> int:
                 media_type="text/markdown",
                 content_sha256="c" * 64,
                 status=store.KEPT,
-                embedding_model="m",
                 added_by=_ADMIN,
                 domains=["policy"],
                 passages=[
-                    store.StoredPassage(
-                        ordinal=0, section="Encryption", page=None, text=_POLICY, vector=[0.1, 0.9]
-                    )
+                    store.StoredPassage(ordinal=0, section="Encryption", page=None, text=_POLICY)
                 ],
             )
     finally:
@@ -329,7 +333,7 @@ async def test_a_policy_section_mentioning_customer_email_links_to_the_column(sc
     ]
     edges = (await _send(srv, "GET", "/admin/entity-text/edges"))["edges"]
     found = [e for e in edges if e["source_domain"] == "policy" and e["target_key"] == key]
-    assert [(e["target_kind"], e["origin"], e["mentions"]) for e in found] == [
+    assert [(e["target_kind"], e["curation_state"], e["mentions"]) for e in found] == [
         ("column", "found", 1)
     ]
 

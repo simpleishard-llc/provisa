@@ -1312,8 +1312,8 @@ def build_mcp_server(state: Any):
         role: str | None = None,
     ) -> dict:
         """Ask the column's stewards to ground it to an entity and confirm its grounding_role
-        (name, identifier, surrogate, attribute, alias; an alias text column may state the
-        separator its aliases are split on)."""
+        (name, identifier, attribute, alias; an alias text column may state the separator its
+        aliases are split on)."""
         resolved = _role(role)
         return await entity_tools.request_entity_grounding(
             state,

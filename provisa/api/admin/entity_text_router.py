@@ -211,7 +211,7 @@ def _edge_view(edge: dict) -> dict:
             "entity",
             "score",
             "mentions",
-            "origin",
+            "curation_state",
             "reason",
         )
     }
@@ -245,7 +245,7 @@ async def list_edges(request: Request) -> dict:
     }
 
 
-async def _decide(request: Request, edge_id: int, origin: str) -> dict:
+async def _decide(request: Request, edge_id: int, curation_state: str) -> dict:
     _require_steward(request)
     body = await request.json() if await request.body() else {}
     pool = await _pool()
@@ -254,7 +254,7 @@ async def _decide(request: Request, edge_id: int, origin: str) -> dict:
             await found.decide_edge(
                 cast("Connection", conn),
                 edge_id,
-                origin=origin,
+                curation_state=curation_state,
                 reason=body.get("reason"),
                 by=_by(request),
             )
@@ -263,7 +263,7 @@ async def _decide(request: Request, edge_id: int, origin: str) -> dict:
             error = ApiError(status, exc.code, str(exc))
             error.params = dict(exc.params)
             raise error from exc
-    return {"id": edge_id, "origin": origin}
+    return {"id": edge_id, "curation_state": curation_state}
 
 
 @router.post("/edges/{edge_id}/promote")

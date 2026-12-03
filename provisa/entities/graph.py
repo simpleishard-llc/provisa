@@ -27,9 +27,11 @@ a type's inverse name states the edge the other way round.
 EDGES. Each source domain keeps the edges it states in its own entity edge table: a from hub key,
 a type, a to hub key, a score, an origin (declared, found or curated), its source domain and row,
 and valid from and to. One end is the source row's hub row (through its entity's links of the
-row); the other is the hub row of the value the foreign key holds, through the referenced
-column's grounding role: a surrogate locates its row in its key space, whatever its column type,
-and an identifier or name matches as one. The referencing column needs no grounding. An edge
+row); the other is the hub row of the value the foreign key holds: where it references its
+table's key (declared or inferred) the value locates that row, whatever its column type, and the
+row's hub row is the end (REQ-2281 amended 2026-12-02: rows are located by their table's key, and
+there is no surrogate role); where it references a name or identifier grounding the value matches
+as one. The referencing column needs no grounding. An edge
 scores the product of its ends' link scores. An excluded edge, and every edge of an excluded hub
 row, is never written. A hierarchical type refuses a cycle by name (:func:`find_cycle`).
 """
@@ -245,13 +247,18 @@ def typings(
     return out
 
 
+#: REQ-2281 (amended 2026-12-02): an end whose foreign key references its table's key: the value
+#: locates the referenced row (``build.row_key_sql``), whose hub row is the end.
+KEY_END = "key"
+
+
 @dataclass(frozen=True)
 class EdgeEnd:
     """The referenced end of a declaration: the column its foreign key references, with that
-    column's grounding role and key space (its kind or key space; None for a name), and the
-    formatting rules the column adds. A foreign key's value resolves to the hub row the
-    referenced column's value resolves to: a surrogate locates its row in its key space, an
-    identifier or name matches as one."""
+    column's grounding role and key space (its kind; None for a name), or :data:`KEY_END` where
+    the column is its table's key, and the formatting rules the column adds. A foreign key's
+    value resolves to the hub row the referenced column's value resolves to: a key locates its
+    row, an identifier or name matches as one."""
 
     table_name: str
     column_name: str
@@ -264,8 +271,9 @@ class EdgeEnd:
 class EdgeSource:
     """A declaration as an edge build reads it (REQ-2281, amended 2026-12-01): its id, the
     registered relationship's source table (domain, registered name, SQL reference on the serving
-    engine), its foreign key column, the end the key references, its typings, and the columns of
-    the source row that its entity is grounded in (what keys the row: ``build.row_key_sql``).
+    engine), its foreign key column, the end the key references, its typings, and the source
+    table's key columns (what locates the row: ``build.row_key_sql``, REQ-2281 amended
+    2026-12-02).
     Each source row is the edge's row end; the referenced row is the other."""
 
     id: int | str
@@ -338,9 +346,14 @@ def _dated(column: str | None) -> str:
     return "CAST(NULL AS TIMESTAMP)" if column is None else f"CAST({_ident(column)} AS TIMESTAMP)"
 
 
-def _source_observations(source: EdgeSource, entities: Mapping[str, Entity]) -> str:
+def _end_value(source: EdgeSource, entities: Mapping[str, Entity]) -> str:
+    """The SQL of the value the foreign key ``fk`` (as text) resolves its end by: the referenced
+    row's key (:data:`KEY_END`), else the value normalized as the referenced column's role
+    compares it."""
     end = source.end
     target = entities[source.end_entity]
+    if end.role == KEY_END:
+        return f"CASE WHEN fk IS NULL THEN NULL ELSE {row_key_sql(target.name, end.table_name, ['fk'])} END"
     grounding = Grounding(
         domain_id=source.domain_id,
         table_name=end.table_name,
@@ -350,6 +363,10 @@ def _source_observations(source: EdgeSource, entities: Mapping[str, Entity]) -> 
         key_space=end.key_space,
         column_rules=end.column_rules,
     )
+    return value_sql(target, grounding, "fk")
+
+
+def _source_observations(source: EdgeSource, entities: Mapping[str, Entity]) -> str:
     kind = (
         "CAST(NULL AS TEXT)"
         if source.kind_column is None
@@ -365,7 +382,7 @@ def _source_observations(source: EdgeSource, entities: Mapping[str, Entity]) -> 
     return (
         f"SELECT DISTINCT {_lit(source.source_ref)} AS source_ref, "
         f"{_lit(source.table_name)} AS source_table, row_key, end_value, kind, source_row, "
-        f"valid_from, valid_to FROM (SELECT row_key, {value_sql(target, grounding, 'fk')} "
+        f"valid_from, valid_to FROM (SELECT row_key, {_end_value(source, entities)} "
         f"AS end_value, kind, source_row, valid_from, valid_to FROM ({read}) e0) e1 "
         "WHERE end_value IS NOT NULL"
     )
@@ -426,13 +443,19 @@ def _typing_edges(
     source: EdgeSource, typing: Typing, obs_ref: str, link_refs: Mapping[str, list[str]]
 ) -> str:
     """The edges ``source`` states under ``typing``: each source row's hub row (through its
-    entity's links of the row) to the hub row of the value its foreign key holds (through the
-    referenced column's role in its key space), the other way round where ``typing`` is inverted.
-    An edge scores the product of the two ends' link scores."""
+    entity's links of the row) to the hub row of the value its foreign key holds (the row it
+    locates by its key, or through the referenced column's role in its kind), the other way round
+    where ``typing`` is inverted. An edge scores the product of the two ends' link scores."""
     end = source.end
-    space = (
-        "t.key_space IS NULL" if end.key_space is None else f"t.key_space = {_lit(end.key_space)}"
-    )
+    if end.role == KEY_END:
+        end_on = "t.row_key = e.end_value"
+    else:
+        space = (
+            "t.key_space IS NULL"
+            if end.key_space is None
+            else f"t.key_space = {_lit(end.key_space)}"
+        )
+        end_on = f"t.role = {_lit(end.role)} AND {space} AND t.norm_value = e.end_value"
     row_hub, end_hub = "f.hub_key", "t.hub_key"
     from_key, to_key = (end_hub, row_hub) if typing.inverted else (row_hub, end_hub)
     kinds = "" if typing.kinds is None else f" AND e.kind IN ({_in_list(typing.kinds)})"
@@ -445,7 +468,7 @@ def _typing_edges(
         f"JOIN ({_links(source.row_entity, link_refs[source.row_entity])}) f "
         "ON f.row_key = e.row_key "
         f"JOIN ({_links(source.end_entity, link_refs[source.end_entity])}) t "
-        f"ON t.role = {_lit(end.role)} AND {space} AND t.norm_value = e.end_value "
+        f"ON {end_on} "
         f"WHERE e.source_ref = {_lit(source.source_ref)}{kinds}"
     )
 

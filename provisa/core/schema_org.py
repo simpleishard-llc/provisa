@@ -3059,9 +3059,8 @@ code_source_vectors = Table(
 
 # REQ-2185: the org's reference library -- documents its assistants draw on, each with a status
 # (proposed or kept) and domains (a list, or "*" for the whole org, as a glossary term's). A
-# document's content is held as its passages, each embedded by the org's vector model;
-# ``vector`` is the embedding, a pgvector column of any dimension (provisa.core.pgvector), under one
-# partial HNSW index per dimension in use (provisa.reference_library.store).
+# document's content is held as its passages; each domain's sections table made from them is
+# searched by its natural_language companion embeddings (REQ-2282).
 reference_documents = Table(
     "reference_documents",
     metadata,
@@ -3072,7 +3071,6 @@ reference_documents = Table(
     Column("media_type", Text, nullable=False),
     Column("content_sha256", Text, nullable=False),
     Column("status", Text, nullable=False),  # proposed | kept
-    Column("embedding_model", Text, nullable=False),
     Column("added_by", Text, nullable=True),
     Column("added_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     Column("refreshed_at", DateTime(timezone=True), nullable=True),
@@ -3114,7 +3112,7 @@ reference_document_domains = Table(
 )
 
 # REQ-2185: a library document's passages, in order, each with where it sits (a section heading,
-# a page) and its embedding.
+# a page).
 reference_passages = Table(
     "reference_passages",
     metadata,
@@ -3129,7 +3127,6 @@ reference_passages = Table(
     Column("section", Text, nullable=True),
     Column("page", Integer, nullable=True),
     Column("text", Text, nullable=False),
-    Column("vector", Vector(), nullable=False),
     Column("tenant_id", Uuid),
     UniqueConstraint("document_id", "ordinal"),
 )

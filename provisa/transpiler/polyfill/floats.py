@@ -988,6 +988,19 @@ _T_IN_RANGE_FLOATS = (
 )
 #: The same on DuckDB, ported: each comparison is read only where no value is NaN.
 _D_IN_RANGE_FLOATS = duckdb_of_trino(_T_IN_RANGE_FLOATS)
+#: in_range of integers on DuckDB: HUGEINT arithmetic prevents INT32/INT64 overflow on extreme
+#: operands that DuckDB evaluates eagerly on column references (REQ-2236, K26).
+_D_INTEGER_SUM = (
+    "CASE WHEN $s THEN CAST($b AS HUGEINT) - CAST($o AS HUGEINT) "
+    "ELSE CAST($b AS HUGEINT) + CAST($o AS HUGEINT) END"
+)
+# REQ-913: template in_range integer form on DuckDB, holes take the argument nodes
+_D_IN_RANGE_INTEGERS = (
+    f"CASE WHEN {_IN_RANGE_NULL} THEN CAST(NULL AS BOOLEAN) "
+    f"WHEN $o < 0 THEN {raising('22013', repr('invalid preceding or following size in window function'))} "
+    f"WHEN $l THEN CAST($v AS HUGEINT) <= ({_D_INTEGER_SUM}) "
+    f"ELSE CAST($v AS HUGEINT) >= ({_D_INTEGER_SUM}) END"
+)
 _IN_RANGE = "in_range($v, $b, $o, $s, $l)"
 _INTEGER_NAMES = frozenset({"smallint", "integer", "bigint"})
 _FLOAT_NAMES = frozenset({"real", "double precision"})
@@ -1009,6 +1022,9 @@ def in_range_of_numbers(
     if dialect == "duckdb" and value in _FLOAT_NAMES and offset in _FLOAT_NAMES:
         bindings = dict(zip("vbosl", args, strict=True))
         return graft(replacement(_D_IN_RANGE_FLOATS, dialect, _IN_RANGE), bindings)
+    if dialect == "duckdb" and value in _INTEGER_NAMES and offset in _INTEGER_NAMES:
+        bindings = dict(zip("vbosl", args, strict=True))
+        return graft(replacement(_D_IN_RANGE_INTEGERS, dialect, _IN_RANGE), bindings)
     if dialect != "clickhouse":
         return None
     if value in _INTEGER_NAMES and offset in _INTEGER_NAMES:

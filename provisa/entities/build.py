@@ -13,8 +13,11 @@ its source domains' link tables, written once in PostgreSQL form and transpiled 
 engine's dialect, so they are the same on every engine.
 
 SOURCES (amended 2026-12-01). An entity's sources are the groundings of its term and of every term
-that is a kind of it, each with a role (:mod:`provisa.entities.model`). A source row is one
-distinct combination of a table's grounded columns, keyed by those values hashed (``row_key``).
+that is a kind of it, each with a role (:mod:`provisa.entities.model`). A source row is located by
+its table's key, declared or inferred (amended 2026-12-02, REQ-2141): ``row_key`` is the entity,
+the table and the row's key values hashed (:func:`row_key_sql`), so two rows holding the same
+values are still two rows, and a foreign key holding a row's key locates that row. A table with no
+key is unresolvable and never reaches a build (``groundings.unresolvable_tables``).
 
 OBSERVATIONS. Each source domain keeps the observations of every entity its tables feed: one row
 per grounded value of each source row, with its role, key space and normalized value. A domain's
@@ -23,15 +26,15 @@ they read the sources only, so the serving engine runs them wherever the store i
 approved value the statistical model found in scanned text is one more name observation, of no
 domain (:func:`found_observations`).
 
-RESOLUTION. Every other statement reads and writes the store alone. A source row's name,
-identifier and surrogate values are nodes: a normalized name, an identifier in its kind, a
-surrogate in the space its relationships give it (amended 2026-12-02: a surrogate has no key space
-of its own; surrogates joined by identity relationships share one space and merge, an association
-never joins two, and a surrogate with no relationship identifies rows of its own table only --
-groundings.surrogate_spaces). Two rows sharing a node are one hub row, and the hub rows are the
+RESOLUTION. Every other statement reads and writes the store alone. A source row's name and
+identifier values are nodes: a normalized name, an identifier in its kind. So is each value of a
+column through which an identity relationship joins its rows to another source table's, in the
+space the relationships give it (a row locator, ``groundings.row_locators``; amended 2026-12-02:
+rows joined by an identity relationship are one entity and merge, an association never joins two,
+and there is no surrogate role). Two rows sharing a node are one hub row, and the hub rows are the
 connected components, found by label propagation (:class:`Resolution`): each row takes the least
-node it reaches until no label moves. A component reached only through surrogates is no hub row:
-a surrogate only locates a row, whose name or identifier gives the hub row. A hub key is the
+node it reaches until no label moves. A component reached only through row locators is no hub
+row: a locator only joins rows, whose names or identifiers give the hub row. A hub key is the
 entity and the component's least name or identifier node hashed, nothing the engine mints, so it
 is the same on every refresh and every engine while that value stands. A closed entity's hub rows
 are the components of its canonical sources' rows alone; every other row links to the hub row it
@@ -67,7 +70,7 @@ whole: it is written, with its key, value and size, to each domain's blocks tabl
 of it, which Context Health reads. Exact matches (identifiers, equal names) need no blocking.
 
 LINKS. Each source domain's link table holds every observation of a resolved row, with its hub key,
-a score and how it matched: ``exact`` (score 1: an identifier, a surrogate shared with another
+a score and how it matched: ``exact`` (score 1: an identifier, a row locator shared with another
 row, or a row alone in its hub row), ``name`` (reached through an equal normalized name, scored by
 the best name weight it shares), ``candidate`` (a name too common to merge, a scored candidate of
 another hub row holding it), ``fuzzy`` (a scored candidate of another hub row by Levenshtein
@@ -92,7 +95,7 @@ the one the entity's survivorship rule picks, and the hub row shows which (``dis
 Each entity's values table holds, per hub row, its normalized names, one identifier per kind
 (``reference`` where it is the top canonical source's), each attribute's survivor by its own rule
 after the canonical sources, and the broader entities' hub rows a narrower entity's rows resolve
-to. A surrogate is never one of them.
+to. A row locator is never one of them, nor written to a link table.
 """
 
 # Requirements: REQ-2281, REQ-2372, REQ-2373, REQ-2374
@@ -104,7 +107,7 @@ from dataclasses import dataclass
 
 from provisa.compiler.naming import entity_stage_name
 from provisa.entities.blocking import effective_keys
-from provisa.entities.model import UNKEYED_ROLES, Entity, EntityRefused
+from provisa.entities.model import Entity, EntityRefused
 from provisa.entities.normalize import effective_rules, normalize_sql
 from provisa.entities.weights import m_sql, pair_score_sql, score_sql, similarity_sql, weight_sql
 
@@ -113,11 +116,13 @@ from provisa.entities.weights import m_sql, pair_score_sql, score_sql, similarit
 class Grounding:
     """A grounding of an entity's term (or of a term that is a kind of it) with its confirmed
     role: its domain, its registered table name (what links record), the SQL reference that reads
-    the table on the serving engine, its column, its role, its key space (an identifier's kind, the
-    ``<table>.<column>`` space a surrogate's relationships give it, an attribute's name; None for
-    a name), the formatting rules
-    the column adds, the column that dates its table's rows when the table declares one (its
-    watermark column, REQ-260), and an attribute's own survivorship rule."""
+    the table on the serving engine, its column, its role, its key space (an identifier's kind, an
+    attribute's name; None for a name), the formatting rules the column adds, the column that
+    dates its table's rows when the table declares one (its watermark column, REQ-260), an
+    attribute's own survivorship rule, its table's key columns (what locates its rows, REQ-2281
+    amended 2026-12-02) and its table's row locators: the columns through which an identity
+    relationship joins its rows to another source table's, each with its space
+    (``groundings.row_locators``)."""
 
     domain_id: str
     table_name: str
@@ -133,6 +138,8 @@ class Grounding:
     separator: str | None = None
     #: Whether the column holds arrays of text: an alias column read as a list.
     array: bool = False
+    key_columns: tuple[str, ...] = ()
+    locators: tuple[tuple[str, str], ...] = ()
 
     @property
     def source_ref(self) -> str:
@@ -252,6 +259,11 @@ WEIGHT_COLUMNS: tuple[tuple[str, str], ...] = (
     ("merges", "BOOLEAN"),
 )
 
+#: REQ-2281 (amended 2026-12-02): the observation role of a row locator -- a value of a column
+#: through which an identity relationship joins its rows to another source's. No grounding role:
+#: it joins rows and is never an entity value, a link or a hub row's value.
+LOCATOR = "locator"
+
 #: REQ-2374: a block of an entity's rows past its block size limit, never compared: its key as
 #: declared, its value, how many rows it holds and the limit it passed.
 BLOCK_COLUMNS: tuple[tuple[str, str], ...] = (
@@ -321,9 +333,9 @@ def _transpile(sql: str, dialect: str) -> str:
 
 def node_sql(role: str, key_space: str | None, value_sql: str) -> str:
     """The node a value of ``role`` in ``key_space`` is, as SQL: ``i|<kind>|<v>``, ``n||<v>`` or
-    ``s|<space>|<v>``. Identifiers sort before names and names before surrogates, so a
-    component's least node is a name or identifier whenever it has one."""
-    prefix = {"identifier": "i", "name": "n", "surrogate": "s"}[role]
+    ``r|<space>|<v>`` (a row locator). Identifiers sort before names and names before row
+    locators, so a component's least node is a name or identifier whenever it has one."""
+    prefix = {"identifier": "i", "name": "n", LOCATOR: "r"}[role]
     space = key_space or ""
     return f"{_lit(prefix + '|' + space + '|')} || {value_sql}"
 
@@ -332,7 +344,7 @@ def _node_case(alias: str = "") -> str:
     return (
         f"CASE {alias}role WHEN 'identifier' THEN 'i|' || {alias}key_space || '|' || "
         f"{alias}norm_value WHEN 'name' THEN 'n||' || {alias}norm_value "
-        f"WHEN 'surrogate' THEN 's|' || {alias}key_space || '|' || {alias}norm_value END"
+        f"WHEN '{LOCATOR}' THEN 'r|' || {alias}key_space || '|' || {alias}norm_value END"
     )
 
 
@@ -342,9 +354,10 @@ def hub_key_sql(entity_name: str, node: str, *, dialect: str = "postgres") -> st
 
 
 def row_key_sql(entity_name: str, table_name: str, columns: Iterable[str], name_of=_ident) -> str:
-    """The key of a source row of ``table_name``: the entity, the table and the row's grounded
-    ``columns`` (each as ``name_of`` names it) as text, hashed. A grounded edge source reads its
-    rows by the same key (:mod:`provisa.entities.graph`)."""
+    """The key of a source row of ``table_name``: the entity, the table and the row's key
+    ``columns`` (its table's key, each as ``name_of`` names it) as text, hashed. A grounded edge
+    source reads its rows by the same key, and a foreign key holding a row's single-column key
+    locates that row by it (:mod:`provisa.entities.graph`)."""
     parts = " || '␟' || ".join(
         f"COALESCE(CAST({name_of(c)} AS TEXT), '')" for c in sorted(set(columns))
     )
@@ -396,13 +409,39 @@ def _alias_pieces(grounding: Grounding) -> str:
     return f"SELECT row_key, seen_at, CAST({column} AS TEXT) AS raw_value FROM r"
 
 
+def _observed_norm(entity: Entity, grounding: Grounding) -> str:
+    """The SQL normalizing one grounding's ``raw_value``: an alias by the entity's name rules
+    (REQ-2281 amended 2026-12-03), an attribute as its text alone, else its role's rules."""
+    if grounding.role == "alias":
+        return normalize_sql(
+            "raw_value", effective_rules(entity.name_rules, grounding.column_rules)
+        )
+    if grounding.role == "attribute":
+        return "NULLIF(raw_value, '')"
+    return value_sql(entity, grounding, "raw_value")
+
+
 def _table_observations(entity: Entity, groundings: list[Grounding]) -> str:
-    """Every observation of one table's grounded columns, in the observation table's columns. A
-    source row is keyed by the columns of every role but an alias: an alias column's values are
-    aliases of the row's name, not part of what the row is."""
+    """Every observation of one table's grounded columns, and of its row locators, in the
+    observation table's columns. Its rows are located by its key (REQ-2281 amended 2026-12-02);
+    a table with no key is refused by name, never keyed by its values. An alias column observes
+    one row per alias it holds (amended 2026-12-03)."""
     first = groundings[0]
-    columns = sorted({g.column_name for g in groundings})
-    keyed = sorted({g.column_name for g in groundings if g.role not in UNKEYED_ROLES})
+    if not first.key_columns:
+        raise EntityRefused(
+            f"Table {first.table_name!r} has no key, declared or inferred, so the rows of entity "
+            f"{entity.name!r} it holds cannot be located",
+            "entity.table_without_key",
+            entity=entity.name,
+            table=first.table_name,
+        )
+    columns = sorted(
+        {
+            *first.key_columns,
+            *(g.column_name for g in groundings),
+            *(c for c, _ in first.locators),
+        }
+    )
     listed = ", ".join(_ident(c) for c in columns)
     dated = (
         "CAST(NULL AS TIMESTAMP)"
@@ -411,33 +450,42 @@ def _table_observations(entity: Entity, groundings: list[Grounding]) -> str:
     )
     rows = (
         f"SELECT {listed}, {dated} AS seen_at, "
-        f"{row_key_sql(entity.name, first.table_name, keyed)} AS row_key "
+        f"{row_key_sql(entity.name, first.table_name, first.key_columns)} AS row_key "
         f"FROM {first.table_ref} GROUP BY {listed}"
     )
-    parts: list[str] = []
-    for g in sorted(groundings, key=lambda g: g.column_name):
-        if g.role == "alias":
-            pieces = _alias_pieces(g)
-            norm = normalize_sql("raw_value", effective_rules(entity.name_rules, g.column_rules))
-        else:
-            pieces = (
-                f"SELECT row_key, seen_at, CAST({_ident(g.column_name)} AS TEXT) AS raw_value "
-                "FROM r"
-            )
-            norm = (
-                "NULLIF(raw_value, '')"
-                if g.role == "attribute"
-                else value_sql(entity, g, "raw_value")
-            )
-        parts.append(
-            f"SELECT {_lit(entity.name)} AS entity, row_key, {_lit(g.source_ref)} AS source_ref, "
-            f"{_lit(g.table_name)} AS source_table, {_lit(g.column_name)} AS source_column, "
-            f"{_lit(g.role)} AS role, "
-            f"{'CAST(NULL AS TEXT)' if g.key_space is None else _lit(g.key_space)} AS key_space, "
-            f"raw_value, norm_value, seen_at FROM (SELECT row_key, seen_at, raw_value, "
-            f"{norm} AS norm_value FROM ({pieces}) r0) r1 "
-            f"WHERE norm_value IS NOT NULL{_negative(entity, g, 'raw_value')}"
+
+    def observed(column: str, role: str, key_space: str | None, norm: str, extra: str) -> str:
+        pieces = (
+            _alias_pieces(by_column[column])
+            if role == "alias"
+            else f"SELECT row_key, seen_at, CAST({_ident(column)} AS TEXT) AS raw_value FROM r"
         )
+        return (
+            f"SELECT {_lit(entity.name)} AS entity, row_key, "
+            f"{_lit(f'{first.table_name}.{column}')} AS source_ref, "
+            f"{_lit(first.table_name)} AS source_table, {_lit(column)} AS source_column, "
+            f"{_lit(role)} AS role, "
+            f"{'CAST(NULL AS TEXT)' if key_space is None else _lit(key_space)} AS key_space, "
+            f"raw_value, norm_value, seen_at FROM (SELECT row_key, seen_at, raw_value, "
+            f"{norm} AS norm_value FROM ({pieces}) r0) r1 WHERE norm_value IS NOT NULL{extra}"
+        )
+
+    by_column = {g.column_name: g for g in groundings}
+    parts = [
+        observed(
+            g.column_name,
+            g.role,
+            g.key_space,
+            _observed_norm(entity, g),
+            _negative(entity, g, "raw_value"),
+        )
+        for g in sorted(groundings, key=lambda g: g.column_name)
+    ]
+    # A row locator's value is compared as its text alone: equal values in one space are one row.
+    parts.extend(
+        observed(column, LOCATOR, space, "NULLIF(raw_value, '')", "")
+        for column, space in first.locators
+    )
     return f"SELECT * FROM (WITH r AS ({rows}) {' UNION ALL '.join(parts)}) t"
 
 
@@ -842,7 +890,7 @@ class Resolution:
         # REQ-2372: a row reached through a name scores the best name it shares.
         strength = (
             f"SELECT rn.row_key, MAX(CASE WHEN rn.node LIKE 'i|%' THEN 1 "
-            f"WHEN rn.node LIKE 's|%' AND c.n > 1 THEN 1 ELSE 0 END) AS strong, "
+            f"WHEN rn.node LIKE 'r|%' AND c.n > 1 THEN 1 ELSE 0 END) AS strong, "
             "MAX(CASE WHEN rn.node LIKE 'n||%' AND c.n > 1 THEN w.score END) AS name_score "
             f"FROM {rn} rn JOIN (SELECT node, COUNT(*) AS n FROM {rn} GROUP BY node) c "
             f"ON c.node = rn.node LEFT JOIN {nw} w ON rn.node = 'n||' || w.norm_value "
@@ -855,12 +903,12 @@ class Resolution:
             f"SELECT l.row_key, {_key(e.name, 'SUBSTRING(l.label, 2)')} AS hub_key, "
             f"CAST({score} AS DOUBLE PRECISION) AS score, {match} AS match "
             f"FROM {lab} l JOIN ({strength}) s ON s.row_key = l.row_key "
-            f"JOIN ({sizes}) z ON z.label = l.label WHERE l.label NOT LIKE '1s|%'"
+            f"JOIN ({sizes}) z ON z.label = l.label WHERE l.label NOT LIKE '1r|%'"
         )
         if not e.closed:
             return minted
         # A closed entity's other rows link to the canonical hub row they share a node with,
-        # an identifier or surrogate before a name, never to one holding a row they conflict
+        # an identifier or row locator before a name, never to one holding a row they conflict
         # with (REQ-2373).
         obs = self._st("obs")
         nl = f"SELECT rn.node, l.label FROM {rn} rn JOIN {lab} l ON l.row_key = rn.row_key"
@@ -869,7 +917,7 @@ class Resolution:
             f"AS strong, w.score AS name_score FROM {obs} o JOIN ({nl}) nl "
             f"ON nl.node = {_node_case('o.')} LEFT JOIN {nw} w ON nl.node = 'n||' || w.norm_value "
             f"WHERE o.role <> 'attribute' AND o.canon_rank IS NULL "
-            "AND nl.label NOT LIKE '1s|%'"
+            "AND nl.label NOT LIKE '1r|%'"
         )
         allowed = (
             f"SELECT c.* FROM ({candidates}) c WHERE NOT EXISTS (SELECT 1 FROM {lab} m "
@@ -896,7 +944,7 @@ class Resolution:
             f"SELECT o.entity, r.hub_key, o.source_ref, o.source_table, o.source_column, "
             "o.raw_value, o.norm_value, o.role, o.key_space, o.row_key, r.score, r.match, "
             f"o.seen_at, o.domain_id, o.canon_rank FROM {obs} o JOIN {row} r "
-            "ON r.row_key = o.row_key"
+            f"ON r.row_key = o.row_key WHERE o.role <> {_lit(LOCATOR)}"
         )
         withheld = _withheld(self.exclusions)
         if withheld:
@@ -1222,7 +1270,7 @@ class Resolution:
         obs, row = self._st("obs"), self._st("row")
         hub = self.targets.hub_ref(e.name)
         rows = (
-            f"SELECT o.* FROM {obs} o WHERE o.role <> 'attribute' "
+            f"SELECT o.* FROM {obs} o WHERE o.role NOT IN ('attribute', {_lit(LOCATOR)}) "
             f"AND NOT EXISTS (SELECT 1 FROM {row} r WHERE r.row_key = o.row_key)"
         )
         sim = similarity_sql("u.norm_value", "h.norm_name")

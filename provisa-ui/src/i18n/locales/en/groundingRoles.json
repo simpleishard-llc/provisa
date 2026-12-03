@@ -3,7 +3,6 @@
     "role": {
       "name": "Name",
       "identifier": "Identifier",
-      "surrogate": "Surrogate",
       "attribute": "Attribute",
       "alias": "Alias"
     },
@@ -26,6 +25,8 @@
     "aliasListHelp": "The column holds arrays of text: each element is an alias of the name in the same row.",
     "references": "References {{entity}} via {{relationship}} ({{table_name}}.{{column_name}})",
     "referencesHelp": "A foreign key: it references the entity's hub row through its relationship and takes no role.",
-    "noGroundings": "The term is grounded to no column you can read."
+    "noGroundings": "The term is grounded to no column you can read.",
+    "noSuggestion": "no role",
+    "keyLocates": "An integer key of its table: it locates the table's rows and is never a grounding."
   }
 }
