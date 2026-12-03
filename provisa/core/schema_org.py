@@ -1245,7 +1245,7 @@ entity_text_edges = Table(
     Column("entity", Text),
     Column("score", Float, nullable=False),
     Column("mentions", Integer, nullable=False),
-    Column("origin", Text, nullable=False, server_default="found"),
+    Column("curation_state", Text, nullable=False, server_default="found"),
     Column("reason", Text),
     Column("decided_by", Text),
     Column("decided_at", DateTime(timezone=True)),
@@ -1257,7 +1257,8 @@ entity_text_edges = Table(
         name="entity_text_edges_target_kind_check",
     ),
     CheckConstraint(
-        "origin IN ('found', 'curated', 'excluded')", name="entity_text_edges_origin_check"
+        "curation_state IN ('found', 'curated', 'excluded')",
+        name="entity_text_edges_curation_state_check",
     ),
 )
 
