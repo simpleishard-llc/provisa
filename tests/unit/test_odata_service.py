@@ -2062,3 +2062,23 @@ def test_the_options_of_an_expansion_are_kept_as_sent():
 
 def test_the_app_times_the_service_by_its_own_transport():
     assert http_transport_for_path("/data/odata/orders") == "odata"
+
+
+async def test_odata_401_exact_order_basic_before_bearer():
+    """REQ-2193: bearer-first provider (as the simple provider is) must still yield
+    Basic realm="Provisa" first, Bearer realm="Provisa" second.
+    ODataResponseHeaders must replace, not skip, so the canonical _CHALLENGES order wins."""
+
+    class _Provider:
+        token_validators = {"bearer": lambda t: None, "basic": lambda t: None}
+
+    app = FastAPI()
+    app.add_middleware(AuthMiddleware, provider=_Provider())
+    app.add_middleware(ODataResponseHeaders)
+    client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
+    resp = await client.get("/data/odata/orders")
+    assert resp.status_code == 401
+    assert resp.headers.get_list("www-authenticate") == [
+        'Basic realm="Provisa"',
+        'Bearer realm="Provisa"',
+    ]
