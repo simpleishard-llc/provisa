@@ -647,6 +647,7 @@ def _sized(name: str, value: str, typmod: str, explicit: str) -> str:
     null = f"WHEN ({typmod}) IS NULL OR ({explicit}) IS NULL THEN NULL"
     # The length without the header. An engine evaluates every branch of a CASE, so INT_MIN - 4
     # would overflow in a branch the < 4 test excludes: the typmod is raised to the header first.
+    # REQ-913: template bpchar length form, holes take the argument SQL
     length = f"(GREATEST(({typmod}), 4) - 4)"
     if name == "varchar":
         return f"CASE {null} WHEN ({typmod}) < 4 THEN {value} ELSE LEFT({value}, {length}) END"

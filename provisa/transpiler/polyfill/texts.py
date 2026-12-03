@@ -544,6 +544,7 @@ def _duckdb_padded(left: bool) -> str:
     """lpad or rpad on DuckDB: guards against an empty fill string, which DuckDB raises on
     natively (REQ-2236, K26). An empty fill returns the text's first $n characters."""
     fn = "LPAD" if left else "RPAD"
+    # REQ-913: template DuckDB lpad/rpad form, holes take the argument nodes
     return (
         f"CASE WHEN $t IS NULL OR $n IS NULL OR $f IS NULL THEN CAST(NULL AS VARCHAR) "
         f"WHEN $n <= 0 THEN '' "
