@@ -207,6 +207,9 @@ def _without_ends(rel: dict) -> dict:
             "targetTableId",
             "sourceTableName",
             "targetTableName",
+            # Derived from the target table's own GraphQL field (derive_graphql_alias), so it
+            # differs per source here; each source's value is asserted on its own.
+            "graphqlAlias",
         )
     }
 
@@ -275,10 +278,12 @@ def test_a_relationship_created_by_command_reads_back_as_one_created_on_the_page
     page = held["page_sightings"]
     # sourceTableName and targetTableName are the registered tables' own names (schema_query
     # `relationships`), the same for every source here; the ids tell the sources apart.
-    for name, source_id in (
-        ("page_sightings", "rel_page"),
-        ("sql_sightings", "rel_sql"),
-        ("cypher_sightings", "rel_cypher"),
+    # graphqlAlias is derived from the target table's GraphQL field (rel_<x>_birds, many-to-one),
+    # so each source reads back its own: the same derivation for every path.
+    for name, source_id, graphql_alias in (
+        ("page_sightings", "rel_page", "relPageBird"),
+        ("sql_sightings", "rel_sql", "relSqlBird"),
+        ("cypher_sightings", "rel_cypher", "relCypherBird"),
     ):
         made = held[name]
         assert (
@@ -286,7 +291,14 @@ def test_a_relationship_created_by_command_reads_back_as_one_created_on_the_page
             made["targetTableId"],
             made["sourceTableName"],
             made["targetTableName"],
-        ) == (ids[(source_id, "sightings")], ids[(source_id, "birds")], "sightings", "birds")
+            made["graphqlAlias"],
+        ) == (
+            ids[(source_id, "sightings")],
+            ids[(source_id, "birds")],
+            "sightings",
+            "birds",
+            graphql_alias,
+        )
         assert _without_ends(made) == _without_ends(page)
     assert page_schema == sql_schema == cypher_schema
 
