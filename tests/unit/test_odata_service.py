@@ -728,7 +728,37 @@ async def test_the_auth_middleware_refusal_carries_the_challenge():
     client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
     resp = await client.get("/data/odata/orders")
     assert resp.status_code == 401
-    assert 'Basic realm="Provisa"' in resp.headers.get_list("www-authenticate")
+    assert 'Bearer realm="Provisa"' in resp.headers.get_list("www-authenticate")
+
+
+async def test_odata_401_carries_exactly_one_basic_and_one_bearer_challenge():
+    """REQ-2193 / REQ-074: a 401 on an OData path has exactly one Basic and one Bearer
+    challenge, not four, whichever schemes the auth middleware supplied; ODataResponseHeaders
+    adds only the missing one."""
+    await _assert_one_basic_one_bearer({"basic": lambda t: None, "bearer": lambda t: None})
+
+
+async def test_odata_401_bearer_only_provider_gains_basic_exactly_once():
+    await _assert_one_basic_one_bearer({"bearer": lambda t: None})
+
+
+async def _assert_one_basic_one_bearer(validators):
+    class _Provider:
+        token_validators = validators
+
+    app = FastAPI()
+    app.add_middleware(AuthMiddleware, provider=_Provider())
+    app.add_middleware(ODataResponseHeaders)
+    client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
+    resp = await client.get("/data/odata/orders")
+    assert resp.status_code == 401
+    challenges = resp.headers.get_list("www-authenticate")
+    basic = [c for c in challenges if c.startswith("Basic")]
+    bearer = [c for c in challenges if c.startswith("Bearer")]
+    assert len(basic) == 1, f"expected 1 Basic, got {basic}"
+    assert len(bearer) == 1, f"expected 1 Bearer, got {bearer}"
+    assert basic[0] == 'Basic realm="Provisa"'
+    assert bearer[0] == 'Bearer realm="Provisa"'
 
 
 async def test_the_headers_stay_off_every_other_route():
@@ -2032,3 +2062,23 @@ def test_the_options_of_an_expansion_are_kept_as_sent():
 
 def test_the_app_times_the_service_by_its_own_transport():
     assert http_transport_for_path("/data/odata/orders") == "odata"
+
+
+async def test_odata_401_exact_order_basic_before_bearer():
+    """REQ-2193: bearer-first provider (as the simple provider is) must still yield
+    Basic realm="Provisa" first, Bearer realm="Provisa" second.
+    ODataResponseHeaders must replace, not skip, so the canonical _CHALLENGES order wins."""
+
+    class _Provider:
+        token_validators = {"bearer": lambda t: None, "basic": lambda t: None}
+
+    app = FastAPI()
+    app.add_middleware(AuthMiddleware, provider=_Provider())
+    app.add_middleware(ODataResponseHeaders)
+    client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
+    resp = await client.get("/data/odata/orders")
+    assert resp.status_code == 401
+    assert resp.headers.get_list("www-authenticate") == [
+        'Basic realm="Provisa"',
+        'Bearer realm="Provisa"',
+    ]
