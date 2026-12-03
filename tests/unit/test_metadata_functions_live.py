@@ -150,6 +150,7 @@ def _register(conn) -> None:
             target_table_id=target,
             target_column=target_column,
             cardinality=cardinality,
+            relation_kind="association",
         )
     tags = (
         ("pii-b", "table", 3, None),
