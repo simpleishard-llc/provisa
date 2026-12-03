@@ -220,18 +220,25 @@ async def _signal(
 
 
 async def _built_ids(state: Any, conn: "Connection") -> set[int]:
-    """The ids of the hubs, values, link and edge tables standing in the store now."""
+    """The ids of the hubs, values, link and edge tables standing in the store now, of the
+    entities in service: each listed entity and each built-in text entity holding an approved name
+    (``plans.builtin_plans``, the ones a refresh builds). With none of them, no link domain and no
+    edge declaration there is nothing to look for, and the store is not asked (r516 B3)."""
     from provisa.entities import served, store
     from provisa.entities.edge_derivation import stating_relationships
     from provisa.entities.groundings import entity_sources
-    from provisa.entities.text.builtin import served_rows
+    from provisa.entities.plans import builtin_plans
 
+    builtins = [{"name": p.entity.name, "term_id": p.term_id} for p in await builtin_plans(conn)]
     hubs, links = await _candidates(
-        conn, [*await store.list_entities(conn), *served_rows()], await entity_sources(conn)
+        conn, [*await store.list_entities(conn), *builtins], await entity_sources(conn)
     )
     edges = served.served_edge_candidates(await stating_relationships(conn))
+    candidates = [*hubs, *links, *edges]
+    if not candidates:
+        return set()
     writer = entity_store(state, "built tables")
-    return {t.id for t in [*hubs, *links, *edges] if await writer.exists(t)}
+    return {t.id for t in candidates if await writer.exists(t)}
 
 
 async def refresh_entities(names: "set[str] | None" = None, *, edges: bool | None = None) -> bool:

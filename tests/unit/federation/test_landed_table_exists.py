@@ -205,29 +205,28 @@ def test_every_runtime_that_lands_says_what_it_landed():
 
 
 async def test_a_native_engine_asks_its_runtime_and_a_federator_asks_the_store(monkeypatch):
+    """An engine with a native store asks its runtime (``select_write_face`` ENGINE_NATIVE, keyed
+    on ``native_store`` alone) without resolving a store DSN, so one that declares none (embedded
+    chdb, r516 B3) answers too; an engine with none asks the store's catalog."""
     from provisa.federation import native_backend
     from provisa.federation.backend import EngineBackend
-    from provisa.federation.materialization import WriteFace
+    from provisa.federation.engine import MaterializeStoreUnconfigured
+
+    def _no_dsn():
+        raise MaterializeStoreUnconfigured("clickhouse")
 
     runtime = SimpleNamespace(land_table=object(), landed_table_exists=AsyncMock(return_value=True))
     backend = native_backend.NativeEngineBackend.__new__(native_backend.NativeEngineBackend)
-    backend.engine = SimpleNamespace(materialize_store=lambda: "postgresql://x/y")  # type: ignore[attr-defined]
+    backend.engine = SimpleNamespace(native_store="clickhouse", materialize_store=_no_dsn)  # type: ignore[attr-defined]
     backend._runtime_for = lambda _state: runtime  # type: ignore[method-assign]
     store = AsyncMock(return_value=False)
     monkeypatch.setattr(EngineBackend, "landed_table_exists", store)
 
-    monkeypatch.setattr(
-        "provisa.federation.materialization.select_write_face",
-        lambda *_a, **_k: WriteFace.ENGINE_NATIVE,
-    )
     assert await backend.landed_table_exists(None, schema="s", table="t") is True
     runtime.landed_table_exists.assert_awaited_once_with(schema="s", table="t")
     store.assert_not_awaited()
 
-    monkeypatch.setattr(
-        "provisa.federation.materialization.select_write_face",
-        lambda *_a, **_k: WriteFace.SQLALCHEMY_UPSERT,
-    )
+    backend.engine = SimpleNamespace(native_store=None)  # type: ignore[attr-defined]
     assert await backend.landed_table_exists(None, schema="s", table="t") is False
     store.assert_awaited_once()
 
