@@ -20,6 +20,7 @@ Phase 2 SQL (WHERE/ORDER BY/LIMIT) is applied by the caller via rewrite_from_cac
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 
 import logging
@@ -40,6 +41,11 @@ from provisa.otel_compat import stage as _stage
 
 log = logging.getLogger(__name__)
 _tracer = _get_tracer(__name__)
+
+#: In-flight cache-miss fetches: keyed by (catalog, schema, cache_table_name).
+#: A concurrent cold read of the same whole-table endpoint awaits the in-flight
+#: Future instead of calling the API a second time (single-flight coalescing).
+_inflight: dict[tuple[str, str, str], asyncio.Future] = {}
 
 
 @dataclass
@@ -128,25 +134,51 @@ async def handle_api_query(  # REQ-119, REQ-295, REQ-297, REQ-298, REQ-299, REQ-
 
         span.set_attribute("api_source.cache_hit", False)
 
+        # Single-flight coalescing: a concurrent cold read of the same cache-table key awaits
+        # the first in-flight fetch's result instead of calling the API a second time.
+        _inflight_key = (loc.catalog, loc.schema, tbl)
+        existing = _inflight.get(_inflight_key)
+        if existing is not None:
+            try:
+                result = await asyncio.shield(existing)
+            except Exception:
+                pass  # first fetch failed; fall through to try our own
+            else:
+                return result
+
         # Cache miss: the endpoint's call, through its source's contract (REQ-1756)
         from provisa.api_source.contract import call_endpoint
 
         if source is None:
             raise ValueError(f"API table {endpoint.table_name!r}: its source is not registered")
-        answer = await call_endpoint(endpoint, source, params)
-        all_rows, cut = answer_rows(endpoint, answer)
-        if cut is not None:
-            # A cut answer is never cached as the call's answer: it lands under a name of its
-            # own, which no later request looks up, and the statement carries the warning.
-            warn(answer_cut_warning(endpoint.table_name, cut))
-            tbl = cache_table_name(
-                endpoint.source_id,
-                endpoint.table_name,
-                {**params, "__cut__": secrets.token_hex(8)},
-            )
 
-        # The rows are returned and not written here: the statement that asked stores them once,
-        # under the columns it reads (api.data.materialization). Writing them here as well put
-        # the same rows in the same table twice, and under this endpoint's parameter columns
-        # too, which the statement's own write does not carry.
-        return QueryResult(rows=all_rows, from_cache=False, cache_table=tbl, cut=cut)
+        loop = asyncio.get_running_loop()
+        fut: asyncio.Future = loop.create_future()
+        _inflight[_inflight_key] = fut
+        try:
+            answer = await call_endpoint(endpoint, source, params)
+            all_rows, cut = answer_rows(endpoint, answer)
+            if cut is not None:
+                # A cut answer is never cached as the call's answer: it lands under a name of
+                # its own, which no later request looks up, and the statement carries the warning.
+                warn(answer_cut_warning(endpoint.table_name, cut))
+                tbl = cache_table_name(
+                    endpoint.source_id,
+                    endpoint.table_name,
+                    {**params, "__cut__": secrets.token_hex(8)},
+                )
+
+            # The rows are returned and not written here: the statement that asked stores them
+            # once, under the columns it reads (api.data.materialization). Writing them here as
+            # well put the same rows in the same table twice, and under this endpoint's parameter
+            # columns too, which the statement's own write does not carry.
+            result = QueryResult(rows=all_rows, from_cache=False, cache_table=tbl, cut=cut)
+            if not fut.done():
+                fut.set_result(result)
+            return result
+        except BaseException as exc:
+            if not fut.done():
+                fut.set_exception(exc)
+            raise
+        finally:
+            _inflight.pop(_inflight_key, None)
