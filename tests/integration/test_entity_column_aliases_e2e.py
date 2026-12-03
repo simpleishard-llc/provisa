@@ -10,8 +10,8 @@
 
 """REQ-2281 (amended 2026-12-03, ALIASES FROM A COLUMN), on one real server with auth enforced.
 
-A CRM table ``companies(cname, aka, akas)``: ``cname`` a name, ``aka`` an alias column split on
-``;``, ``akas`` an alias column of arrays of text. An orders table ``orders(buyer)`` in another
+A CRM table ``alias_companies(cname, aka, akas)``: ``cname`` a name, ``aka`` an alias column split on
+``;``, ``akas`` an alias column of arrays of text. An orders table ``alias_orders(buyer)`` in another
 domain names buyers as people write them. When the hub is built on the serving engine:
 * a buyer written as an alias -- a piece of ``aka`` (trimmed, empty pieces dropped) or an element
   of ``akas`` -- is one hub row with the company whose row holds the alias;
@@ -74,9 +74,11 @@ def _model() -> dict:
         ],
         "tables": [
             _table(
-                "crm", "companies", [("cname", "varchar"), ("aka", "varchar"), ("akas", "text[]")]
+                "crm",
+                "alias_companies",
+                [("cname", "varchar"), ("aka", "varchar"), ("akas", "text[]")],
             ),
-            _table("sales", "orders", [("buyer", "varchar")]),
+            _table("sales", "alias_orders", [("buyer", "varchar")]),
         ],
     }
 
@@ -93,17 +95,21 @@ def server():
     boot.create_database()
     own = sa.create_engine(boot.url, isolation_level="AUTOCOMMIT")
     with own.connect() as conn:
-        conn.execute(sa.text("CREATE TABLE public.companies (cname text, aka text, akas text[])"))
+        conn.execute(
+            sa.text("CREATE TABLE public.alias_companies (cname text, aka text, akas text[])")
+        )
         conn.execute(
             sa.text(
-                "INSERT INTO public.companies VALUES "
+                "INSERT INTO public.alias_companies VALUES "
                 "('International Business Machines', ' IBM ;Big Blue;; ', ARRAY['Armonk']), "
                 "('Acme Industries', 'ACME', NULL), ('Acme Labs', 'ACME', NULL)"
             )
         )
-        conn.execute(sa.text("CREATE TABLE public.orders (buyer text)"))
+        conn.execute(sa.text("CREATE TABLE public.alias_orders (buyer text)"))
         conn.execute(
-            sa.text("INSERT INTO public.orders VALUES ('IBM'), ('Big Blue'), ('Armonk'), ('Acme')")
+            sa.text(
+                "INSERT INTO public.alias_orders VALUES ('IBM'), ('Big Blue'), ('Armonk'), ('Acme')"
+            )
         )
     own.dispose()
     try:
@@ -159,15 +165,15 @@ def party(server):
     graphql = _steward(server, "POST", "/admin/graphql", {"query": "{ tables { id tableName } }"})
     tables = {t["tableName"]: t["id"] for t in graphql["data"]["tables"]}
     sources = [
-        {"table_id": tables["companies"], "column_name": "cname", "role": "name"},
+        {"table_id": tables["alias_companies"], "column_name": "cname", "role": "name"},
         {
-            "table_id": tables["companies"],
+            "table_id": tables["alias_companies"],
             "column_name": "aka",
             "role": "alias",
             "separator": ";",
         },
-        {"table_id": tables["companies"], "column_name": "akas", "role": "alias"},
-        {"table_id": tables["orders"], "column_name": "buyer", "role": "name"},
+        {"table_id": tables["alias_companies"], "column_name": "akas", "role": "alias"},
+        {"table_id": tables["alias_orders"], "column_name": "buyer", "role": "name"},
     ]
     for source in sources:
         moved = _steward(
@@ -219,6 +225,6 @@ def test_an_alias_two_companies_hold_resolves_to_neither_and_is_listed(party):
     assert sorted(
         (c["alias"], c["canonical"], c["table_name"], c["column_name"]) for c in listed["conflicts"]
     ) == [
-        ("acme", "acme industries", "companies", "aka"),
-        ("acme", "acme labs", "companies", "aka"),
+        ("acme", "acme industries", "alias_companies", "aka"),
+        ("acme", "acme labs", "alias_companies", "aka"),
     ]
