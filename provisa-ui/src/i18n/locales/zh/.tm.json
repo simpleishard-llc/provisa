@@ -2451,6 +2451,7 @@
   "zh/entitiesPage.json::entitiesPage.identifierRulesLabel": "{{kind}} rules",
   "zh/entitiesPage.json::entitiesPage.intro": "An entity says which records across sources are the same thing. Its sources are its term's groundings, each with a role; Provisa builds its hub and links.",
   "zh/entitiesPage.json::entitiesPage.keySpaceOf": "key space {{keySpace}}",
+  "zh/entitiesPage.json::entitiesPage.lastBuilt": "Last built {{at}}",
   "zh/entitiesPage.json::entitiesPage.linkCount_one": "{{count}} link",
   "zh/entitiesPage.json::entitiesPage.linkCount_other": "{{count}} links",
   "zh/entitiesPage.json::entitiesPage.loading": "Loading entities...",
