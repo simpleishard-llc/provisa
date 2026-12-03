@@ -29,7 +29,7 @@ curl() {
   while [ $# -gt 0 ]; do
     case "$1" in
       -o) out="$2"; shift ;;
-      -H | --retry | --retry-delay) shift ;;
+      -H | --retry | --retry-delay | --connect-timeout | --speed-limit | --speed-time) shift ;;
       -*) ;;
       *) url="$1" ;;
     esac
