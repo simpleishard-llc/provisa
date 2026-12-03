@@ -18,6 +18,10 @@ something Provisa has none of (publications, security labels, extended statistic
 
 from __future__ import annotations
 
+import functools
+
+import sqlglot.expressions as exp
+
 from provisa.pgwire.catalog_pg17 import RELATIONS, STATIC_ROWS
 
 # A PG 17 column type, as the catalog DB stores it (the types catalog_types then describes it as).
@@ -189,20 +193,31 @@ def populate_client_relations(db) -> None:  # REQ-2167
     )
 
 
+@functools.lru_cache(maxsize=256)
+def insert_rows(table: str, width: int, count: int = 1) -> str:
+    """``INSERT INTO table VALUES (?, ...)``: ``count`` rows of ``width`` parameters each."""
+    row = exp.Tuple(expressions=[exp.Placeholder() for _ in range(width)])
+    values = exp.Values(expressions=[row.copy() for _ in range(count)])
+    return exp.insert(values, exp.to_table(table)).sql(dialect="duckdb")
+
+
 # What each other PostgreSQL 17 relation holds (REQ-2167, tier 4), where Provisa has
 # something to list in it: the rows derived, as PostgreSQL derives them, from relations the catalog
 # already serves. Any other is empty.
 _DERIVED_ROWS: dict[str, str] = {
     "_pg_shadow": (
+        "INSERT INTO _pg_shadow "
         "SELECT rolname, oid, rolcreatedb, rolsuper, rolreplication, rolbypassrls, NULL, "
         "rolvaliduntil, rolconfig FROM _pg_roles WHERE rolcanlogin"
     ),
     "_pg_group": (
+        "INSERT INTO _pg_group "
         "SELECT r.rolname, r.oid, (SELECT list(m.member) FROM _pg_auth_members m "
         "WHERE m.roleid = r.oid) FROM _pg_roles r WHERE NOT r.rolcanlogin"
     ),
     # A key's index, with the definition PostgreSQL writes for it (pg_get_indexdef).
     "_pg_indexes": (
+        "INSERT INTO _pg_indexes "
         "SELECT n.nspname, c.relname, ci.relname, NULL, "
         "'CREATE ' || CASE WHEN i.indisunique THEN 'UNIQUE ' ELSE '' END || 'INDEX ' || "
         "ci.relname || ' ON ' || n.nspname || '.' || c.relname || ' USING btree (' || "
@@ -215,6 +230,7 @@ _DERIVED_ROWS: dict[str, str] = {
     ),
     # Provisa keeps no view's text (pg_get_viewdef): the definition is NULL.
     "_pg_views": (
+        "INSERT INTO _pg_views "
         "SELECT n.nspname, c.relname, r.rolname, NULL FROM _pg_class c "
         "JOIN _pg_namespace n ON n.oid = c.relnamespace "
         "LEFT JOIN _pg_roles r ON r.oid = c.relowner WHERE c.relkind = 'v'"
@@ -222,6 +238,7 @@ _DERIVED_ROWS: dict[str, str] = {
     # PostgreSQL 17 lists each NOT NULL column of a table as a check constraint, named
     # <namespace oid>_<table oid>_<attnum>_not_null.
     "_is_check_constraints": (
+        "INSERT INTO _is_check_constraints "
         "SELECT (SELECT datname FROM _pg_database), n.nspname, "
         "n.oid || '_' || c.oid || '_' || a.attnum || '_not_null', "
         "a.attname || ' IS NOT NULL' FROM _pg_attribute a "
@@ -232,6 +249,7 @@ _DERIVED_ROWS: dict[str, str] = {
     ),
     # The table a key constraint is on, or a foreign key references.
     "_is_constraint_table_usage": (
+        "INSERT INTO _is_constraint_table_usage "
         "SELECT (SELECT datname FROM _pg_database), nr.nspname, r.relname, "
         "(SELECT datname FROM _pg_database), nc.nspname, k.conname FROM _pg_constraint k "
         "JOIN _pg_namespace nc ON nc.oid = k.connamespace "
@@ -241,6 +259,7 @@ _DERIVED_ROWS: dict[str, str] = {
     ),
     # Its columns: a key's own, or the referenced columns of a foreign key.
     "_is_constraint_column_usage": (
+        "INSERT INTO _is_constraint_column_usage "
         "SELECT (SELECT datname FROM _pg_database), nr.nspname, r.relname, a.attname, "
         "(SELECT datname FROM _pg_database), nc.nspname, k.conname FROM _pg_constraint k "
         "JOIN _pg_namespace nc ON nc.oid = k.connamespace "
@@ -253,13 +272,14 @@ _DERIVED_ROWS: dict[str, str] = {
     ),
     # The database's encoding, UTF8; its collation where pg_collation has one matching it.
     "_is_character_sets": (
+        "INSERT INTO _is_character_sets "
         "SELECT NULL, NULL, 'UTF8', 'UCS', 'UTF8', "
         "CASE WHEN nc.nspname IS NOT NULL THEN d.datname END, nc.nspname, c.collname "
         "FROM _pg_database d LEFT JOIN (_pg_collation c JOIN _pg_namespace nc "
         "ON c.collnamespace = nc.oid) ON d.datcollate = c.collcollate "
         "AND d.datctype = c.collctype ORDER BY length(c.collname) DESC, c.collname LIMIT 1"
     ),
-    "_is_information_schema_catalog_name": "SELECT datname FROM _pg_database",
+    "_is_information_schema_catalog_name": "INSERT INTO _is_information_schema_catalog_name SELECT datname FROM _pg_database",
 }
 
 
@@ -272,7 +292,7 @@ def populate_unqueried_relations(db, relations) -> None:  # REQ-2167
         create_relation(db, schema, name)
         table = served_table(schema, name)
         if table in _DERIVED_ROWS:
-            db.execute(f"INSERT INTO {table} {_DERIVED_ROWS[table]}")
+            db.execute(_DERIVED_ROWS[table])
     for name, rows in STATIC_ROWS.items():
         width = len(RELATIONS[("information_schema", name)])
-        db.executemany(f"INSERT INTO _is_{name} VALUES ({', '.join(['?'] * width)})", list(rows))
+        db.executemany(insert_rows(served_table("information_schema", name), width), list(rows))

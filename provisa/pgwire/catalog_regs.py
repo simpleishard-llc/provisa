@@ -22,6 +22,8 @@ binary; a regtype result column is its oid, sent by its own wire type."""
 
 from __future__ import annotations
 
+import functools
+
 import sqlglot
 import sqlglot.expressions as exp
 from provisa.transpiler.node_names import pg_type_name
@@ -98,12 +100,90 @@ def _quoted(name_sql: str) -> str:
 #: A kind of object's undefined_table (relation), undefined_schema or undefined_object SQLSTATE.
 _UNDEFINED = {"relation": "42P01", "schema": "3F000", "type": "42704"}
 
+_CLASS_JOIN = "FROM _pg_class _rc JOIN _pg_namespace _rn ON _rn.oid = _rc.relnamespace"
+_PATH = ", ".join(_literal(s) for s in _SEARCH_PATH)
 
-def _required(lookup: str, kind: str, written: str) -> str:
+
+# The forms below are each authored once with ``:name`` holes, parsed once (``_template``), and
+# filled with argument nodes (``_fill``): exp.replace_placeholders was considered, but it puts one
+# node at every hole of its name, where a hole repeated here (``:oid``) needs its own copy.
+@functools.cache
+def _template(form: str) -> exp.Expr:
+    if form == "class_in_schema":
+        # REQ-913: template -- a catalog form authored once, its holes take argument nodes
+        text = (
+            f"SELECT _rc.oid {_CLASS_JOIN} WHERE _rc.relname = :relation AND _rn.nspname = :schema"
+        )
+    elif form == "class_on_path":
+        # REQ-913: template -- a catalog form authored once, its holes take argument nodes
+        text = (
+            f"SELECT _rc.oid {_CLASS_JOIN} WHERE _rc.relname = :relation "
+            f"AND _rn.nspname IN ({_PATH}) ORDER BY _rn.nspname = 'pg_catalog' DESC LIMIT 1"
+        )
+    elif form == "namespace_lookup":
+        text = "SELECT _rn.oid FROM _pg_namespace _rn WHERE _rn.nspname = :name"
+    elif form == "type_lookup":
+        text = "SELECT _rt.oid FROM _pg_type _rt WHERE _rt.typname = :name"
+    elif form.startswith("required:"):
+        missing = raising(_UNDEFINED[form.removeprefix("required:")], ":message")
+        # REQ-913: template -- a catalog form authored once, its holes take argument nodes
+        text = f"CASE WHEN :lookup IS NULL THEN {missing} ELSE :lookup END"
+    else:
+        reg, _, shape = form.partition(":")
+        # REQ-913: template -- a catalog form authored once, its holes take argument nodes
+        name = f"coalesce({_name_form(reg)}, CAST(:oid AS VARCHAR))"
+        # REQ-913: template -- a catalog form authored once, its holes take argument nodes
+        text = (
+            f"CASE WHEN :oid IS NOT NULL THEN struct_pack(oid := :oid, name := {name}) END"
+            if shape == "pair"
+            else name
+        )
+    # REQ-913: template -- a catalog form authored once above, its holes take argument nodes
+    return sqlglot.parse_one(text, read="duckdb")
+
+
+def _name_form(reg: str) -> str:
+    """The name regclassout, regnamespaceout or regtypeout writes for the oid ``:oid``."""
+    if reg == "regclass":
+        # REQ-913: template -- a catalog form authored once, its holes take argument nodes
+        known = " ".join(
+            f"WHEN {oid} THEN {_literal(name)}" for name, oid in _catalog_class_oids().items()
+        )
+        # REQ-913: template -- a catalog form authored once, its holes take argument nodes
+        return (
+            f"CASE :oid {known} ELSE (SELECT CASE WHEN _rn.nspname IN ({_PATH}) "
+            f"THEN {_quoted('_rc.relname')} "
+            f"ELSE {_quoted('_rn.nspname')} || '.' || {_quoted('_rc.relname')} END "
+            f"{_CLASS_JOIN} WHERE _rc.oid = :oid) END"
+        )
+    if reg == "regnamespace":
+        # REQ-913: template -- a catalog form authored once, its holes take argument nodes
+        return f"(SELECT {_quoted('_rn.nspname')} FROM _pg_namespace _rn WHERE _rn.oid = :oid)"
+    from provisa.pgwire.catalog_macros import type_display_name
+
+    return type_display_name(":oid")
+
+
+def _fill(form: str, **holes: exp.Expr) -> exp.Expr:
+    """The form ``form`` with each hole a copy of its node, an operand in parentheses."""
+
+    def put(node: exp.Expr) -> exp.Expr:
+        if not (isinstance(node, exp.Placeholder) and node.name in holes):
+            return node
+        value = holes[node.name].copy()
+        if isinstance(value, exp.Query) and not isinstance(value, exp.Subquery):
+            return value.subquery()
+        if isinstance(value, (exp.Literal, exp.Column, exp.Paren, exp.Subquery, exp.Func)):
+            return value
+        return exp.Paren(this=value)
+
+    return _template(form).transform(put)
+
+
+def _required(lookup: exp.Expr, kind: str, written: str) -> exp.Expr:
     """``lookup``, or PostgreSQL's error when it names nothing."""
-    message = _literal(f'{kind} "{written}" does not exist')
-    missing = raising(_UNDEFINED[kind], message)
-    return f"CASE WHEN ({lookup}) IS NULL THEN {missing} ELSE ({lookup}) END"
+    message = exp.Literal.string(f'{kind} "{written}" does not exist')
+    return _fill(f"required:{kind}", lookup=lookup, message=message)
 
 
 def _catalog_class_oids() -> dict[str, int]:
@@ -114,80 +194,43 @@ def _catalog_class_oids() -> dict[str, int]:
     return _CATALOG_CLASS_OIDS
 
 
-def _class_oid(written: str) -> str:
+def _class_oid(written: str) -> exp.Expr:
     parts = _name_parts(written)
     if len(parts) == 1 or parts[-2] == "pg_catalog":
         known = _catalog_class_oids().get(parts[-1])
         if known is not None:
-            return str(known)
-    relation = _literal(parts[-1])
-    joined = "FROM _pg_class _rc JOIN _pg_namespace _rn ON _rn.oid = _rc.relnamespace"
+            return exp.Literal.number(known)
+    relation = exp.Literal.string(parts[-1])
     if len(parts) > 1:
-        lookup = (
-            f"SELECT _rc.oid {joined} WHERE _rc.relname = {relation} "
-            f"AND _rn.nspname = {_literal(parts[-2])}"
-        )
+        lookup = _fill("class_in_schema", relation=relation, schema=exp.Literal.string(parts[-2]))
     else:
-        path = ", ".join(_literal(s) for s in _SEARCH_PATH)
-        lookup = (
-            f"SELECT _rc.oid {joined} WHERE _rc.relname = {relation} "
-            f"AND _rn.nspname IN ({path}) ORDER BY _rn.nspname = 'pg_catalog' DESC LIMIT 1"
-        )
+        lookup = _fill("class_on_path", relation=relation)
     return _required(lookup, "relation", written)
 
 
-def _namespace_oid(written: str) -> str:
+def _namespace_oid(written: str) -> exp.Expr:
     (name,) = _name_parts(written)[-1:]
-    lookup = f"SELECT _rn.oid FROM _pg_namespace _rn WHERE _rn.nspname = {_literal(name)}"
-    return _required(lookup, "schema", written)
+    return _required(_fill("namespace_lookup", name=exp.Literal.string(name)), "schema", written)
 
 
-def _type_oid(written: str) -> str:
+def _type_oid(written: str) -> exp.Expr:
     name = written.strip().lower().removeprefix("pg_catalog.")
     if name in _TYPE_BY_NAME:
-        return str(_TYPE_BY_NAME[name])
-    lookup = f"SELECT _rt.oid FROM _pg_type _rt WHERE _rt.typname = {_literal(name)}"
-    return _required(lookup, "type", written)
+        return exp.Literal.number(_TYPE_BY_NAME[name])
+    return _required(_fill("type_lookup", name=exp.Literal.string(name)), "type", written)
 
 
-def _oid_of(reg: str, operand: exp.Expr) -> str:
+def _oid_of(reg: str, operand: exp.Expr) -> exp.Expr:
     if isinstance(operand, exp.Literal) and operand.is_string:
         return {"regclass": _class_oid, "regnamespace": _namespace_oid, "regtype": _type_oid}[reg](
             operand.this
         )
-    return f"CAST(({operand.sql(dialect='duckdb')}) AS BIGINT)"
-
-
-def _name_of(reg: str, oid_sql: str) -> str:
-    """The name regclassout, regnamespaceout or regtypeout writes for the oid ``oid_sql``: the
-    oid's number when it names no object, as each of them writes it."""
-    if reg == "regclass":
-        path = ", ".join(_literal(s) for s in _SEARCH_PATH)
-        known = " ".join(
-            f"WHEN {oid} THEN {_literal(name)}" for name, oid in _catalog_class_oids().items()
-        )
-        name = (
-            f"CASE {oid_sql} {known} ELSE (SELECT CASE WHEN _rn.nspname IN ({path}) THEN {_quoted('_rc.relname')} "
-            f"ELSE {_quoted('_rn.nspname')} || '.' || {_quoted('_rc.relname')} END "
-            "FROM _pg_class _rc JOIN _pg_namespace _rn ON _rn.oid = _rc.relnamespace "
-            f"WHERE _rc.oid = {oid_sql}) END"
-        )
-    elif reg == "regnamespace":
-        name = f"(SELECT {_quoted('_rn.nspname')} FROM _pg_namespace _rn WHERE _rn.oid = {oid_sql})"
-    else:
-        from provisa.pgwire.catalog_macros import type_display_name
-
-        name = type_display_name(oid_sql)
-    return f"coalesce({name}, CAST({oid_sql} AS VARCHAR))"
-
-
-def _duckdb(sql: str) -> exp.Expr:
-    return sqlglot.parse_one(sql, read="duckdb")
+    return exp.Cast(this=exp.Paren(this=operand.copy()), to=exp.DataType.build("BIGINT"))
 
 
 def reg_oid(reg: str, operand: exp.Expr) -> exp.Expr:
     """``operand::reg`` as the oid it is (``operand`` already rewritten for the catalog)."""
-    return _duckdb(_oid_of(reg, operand))
+    return _oid_of(reg, operand)
 
 
 def reg_name(reg: str, operand: exp.Expr) -> exp.Expr:
@@ -196,17 +239,16 @@ def reg_name(reg: str, operand: exp.Expr) -> exp.Expr:
         oid = int(operand.this)
         if oid in TYPES:
             return exp.Literal.string(TYPES[oid][-1])
-    return _duckdb(_name_of(reg, f"({_oid_of(reg, operand)})"))
+    return _fill(f"{reg}:name", oid=_oid_of(reg, operand))
 
 
 def reg_value(reg: str, operand: exp.Expr) -> exp.Expr:
     """``operand::reg`` as a statement's result column: a regclass or regnamespace is its oid
     and its name together; a regtype its oid."""
-    oid_sql = _oid_of(reg, operand)
+    oid = _oid_of(reg, operand)
     if reg not in NAMED_REG_TYPES:
-        return _duckdb(oid_sql)
-    pair = f"struct_pack(oid := ({oid_sql}), name := {_name_of(reg, f'({oid_sql})')})"
-    return _duckdb(f"CASE WHEN ({oid_sql}) IS NOT NULL THEN {pair} END")
+        return oid
+    return _fill(f"{reg}:pair", oid=oid)
 
 
 _COMPARISONS = (exp.EQ, exp.NEQ, exp.GT, exp.GTE, exp.LT, exp.LTE)
