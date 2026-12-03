@@ -2684,10 +2684,13 @@ async def seed_config(  # REQ-1919
 
 async def store_raw(raw: dict, conn: "Connection") -> dict:  # REQ-1919
     """The file's settings (``raw``, as written) with every model section taken from the model
-    store: the raw configuration every reader of a model section reads, never the file's."""
-    from provisa.core.store_config import store_model, with_store_model
+    store: the raw configuration every reader of a model section reads, never the file's.
 
-    return with_store_model(raw, await store_model(conn), stored=True)
+    REQ-1921: uses :func:`~provisa.core.store_config.runtime_model` so withdrawn sources and
+    their tables are never in the config the process runs."""
+    from provisa.core.store_config import runtime_model, with_store_model
+
+    return with_store_model(raw, await runtime_model(conn), stored=True)
 
 
 def parse_store_raw(raw: dict) -> ProvisaConfig:  # REQ-1919
