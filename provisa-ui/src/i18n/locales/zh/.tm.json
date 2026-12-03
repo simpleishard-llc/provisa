@@ -7001,6 +7001,8 @@
   "zh/residencyGrant.json::residencyGrant.right": "data_residency",
   "zh/residencyGrant.json::residencyGrant.values": "Region values covered",
   "zh/residencyGrant.json::residencyGrant.valuesPlaceholder": "Choose regions",
+  "zh/restrictedToCell.json::restrictedToCell.alsoAdmits_one": "Also admits {{count}} role through inheritance",
+  "zh/restrictedToCell.json::restrictedToCell.alsoAdmits_other": "Also admits {{count}} roles through inheritance",
   "zh/restrictedToCell.json::restrictedToCell.hideInheriting_one": "Hide the {{count}} role inheriting from {{role}}",
   "zh/restrictedToCell.json::restrictedToCell.hideInheriting_other": "Hide the {{count}} roles inheriting from {{role}}",
   "zh/restrictedToCell.json::restrictedToCell.inheritsFrom": "Admitted because it inherits from {{role}}",

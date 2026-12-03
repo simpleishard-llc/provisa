@@ -35,6 +35,8 @@ const NOT_PANELS: Readonly<Record<string, string>> = {
     "a list entry's text, cut at three lines and shown whole in place",
   "components/RestrictedToCell.tsx":
     "a column restriction chip's inheriting roles, shown as chips in place after it (REQ-2365)",
+  "components/RestrictedToInherited.tsx":
+    "the editor's inherited-roles summary line, expanded in place beneath the MultiSelect (REQ-2365)",
   "pages/tables/ColumnsTable.tsx": "a column row's mask list, opened beneath the row",
   "pages/tables/TableColumnsSection.tsx": "a column row's mask list, opened beneath the row",
   "pages/JsonApiPage.tsx": "a request builder's field and include pickers",
