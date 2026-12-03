@@ -879,8 +879,10 @@ class NativeEngineBackend(EngineBackend):
         The native case resolves no store DSN: its tables are the runtime's own, so an engine whose
         runtime is its store and that declares no DSN (embedded chdb, ``_own_warehouse_materialize_
         default`` with no engine URL) answers from the runtime instead of raising
-        ``MaterializeStoreUnconfigured`` for a store it never reads (r516 B3)."""
-        runtime = self._runtime_for(state)
+        ``MaterializeStoreUnconfigured`` for a store it never reads (r516 B3). Asked of the store
+        alone (REQ-1912): no registered source is attached for it, so any org the engine serves is
+        answered (REQ-2281)."""
+        runtime = self._store_runtime()
         if self.engine.native_store is not None and hasattr(runtime, "land_table"):
             return await runtime.landed_table_exists(schema=schema, table=table)
         return await super().landed_table_exists(state, schema=schema, table=table)
@@ -1061,8 +1063,12 @@ class NativeEngineBackend(EngineBackend):
 
     def mv_store_broker(self, state: Any) -> Any:
         """The runtime's store broker when MV writes cannot run as engine SQL (REQ-1901: an embedded
-        DuckDB-file store), else ``None`` — the runtime decides; one without a broker has none."""
-        runtime = self._runtime_for(state)
+        DuckDB-file store), else ``None`` — the runtime decides; one without a broker has none.
+        A property of the engine and its store, like the store's catalog (``_store_catalog``,
+        REQ-1912), so no registered source is attached for it: any org the engine serves is
+        answered, its tables addressed by its own replicas schema (REQ-2281)."""
+        del state
+        runtime = self._store_runtime()
         return runtime.mv_store_broker() if hasattr(runtime, "mv_store_broker") else None
 
     async def persist_mv_table(
