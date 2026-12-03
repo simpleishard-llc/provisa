@@ -129,7 +129,7 @@ def test_the_table_is_the_target_of_the_join_the_rule_names():
     sql = _semantic(ctx, _compiled(ctx))
     assert 'LEFT JOIN "perf_bench"."order_docs"' in sql
     assert "(SELECT json_object(KEY 'status'" not in sql
-    assert "json_agg" in sql  # the to-many field beside it keeps its list form
+    assert "JSON_AGG" in sql  # the to-many field beside it keeps its list form
 
 
 def test_a_table_the_engine_attaches_keeps_its_one_json_value():

@@ -459,8 +459,7 @@ class TestAggregate:
         assert q.has_nodes
         assert "COUNT(*)" in q.sql and 'FROM "public"."orders"' in q.sql
         assert (
-            "json_agg(json_object(KEY 'id' VALUE \"id\", KEY 'amount' VALUE \"amount\", "
-            "KEY 'region' VALUE \"region\"))"
+            "JSON_AGG(JSON_OBJECT('id': \"id\", 'amount': \"amount\", 'region': \"region\"))"
         ) in q.sql
         assert [c.field_name for c in q.columns if c.nested_in is None] == ["nodes"]
 
@@ -484,7 +483,7 @@ class TestAggregate:
             } }
         """)
         q = compile_query(doc, ctx)[0]
-        assert not q.has_nodes and "json_agg" not in q.sql
+        assert not q.has_nodes and "JSON_AGG" not in q.sql.upper()
 
     def test_aggregate_per_role_gating_admin_vs_analyst(self):
         _naming.configure(gql="snake")

@@ -43,8 +43,11 @@ def _entry(name: str, rows: list[dict], cols: list[str]) -> HotTableEntry:
 
 
 def _compiled(sql: str) -> CompiledQuery:
-    return CompiledQuery(
-        sql=sql,
+    """A compiled query of ``sql`` with its statement tree, as the compiler hands one over."""
+    from provisa.compiler.sql_gen import compiled_statement
+
+    return compiled_statement(
+        sqlglot.parse_one(sql, read="postgres"),
         params=[],
         root_field="orders",
         columns=[],
@@ -84,7 +87,7 @@ def test_hot_inlining_does_not_touch_a_string_literal_matching_the_table_name():
     sql = 'SELECT \'customers\' AS "label", "id" FROM "public"."orders"'
     out = rewrite_hot_joins(_compiled(sql), mgr).sql
     # No hot Table node present → SQL unchanged, literal intact.
-    assert out == sql
+    assert out == _compiled(sql).sql
     assert "'customers'" in out
     assert "_hot_customers" not in out
 

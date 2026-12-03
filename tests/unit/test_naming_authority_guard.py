@@ -104,7 +104,6 @@ _BASELINE: dict[str, int] = {
     "provisa/compiler/context.py": 2,
     "provisa/compiler/list_cap.py": 3,
     "provisa/compiler/schema_gen.py": 4,
-    "provisa/compiler/sql_gen.py": 2,
     "provisa/compiler/sql_selection.py": 2,
     "provisa/core/glossary.py": 2,
     "provisa/core/relationship_names.py": 1,

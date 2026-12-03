@@ -80,7 +80,7 @@ def _groups(groups: list[dict]) -> list[dict]:
 def test_the_statement_joins_nothing_and_passes_the_join_guard(model):
     [compiled] = compile_query(parse(READ), model)
     sql = make_semantic_sql(compiled.sql, model)
-    assert "JOIN" not in sql.upper() and "json_agg" in sql
+    assert "JOIN" not in sql.upper().replace("JSON_AGG", "") and "JSON_AGG" in sql
     gov = GovernanceContext()
     gov.table_map = {t.table_name: t.table_id for t in model.tables.values()}
     violations = validate_sql(compiled.sql, model, gov, {"domain_access": ["*"]}, [])

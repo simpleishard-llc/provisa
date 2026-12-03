@@ -416,6 +416,23 @@ class CompiledQuery:
     gql_remote_extra_selections: dict[str, dict[str, str]] = field(default_factory=dict)
     # REQ-194: a Hasura ``_by_pk`` read, answered as its one row (or null), not a list.
     single_row: bool = False
+    # REQ-913: the statement as the compiler built it -- (its rendering, its SQLGlot tree) --
+    # handed to the pipeline so the statement is never parsed back from ``sql``. It is the tree
+    # of that rendering only: a step that changes ``sql`` makes it another statement, whose tree
+    # this is not (``tree_of``).
+    built: tuple[str, Any] | None = field(default=None, repr=False, compare=False)
+
+    def tree_of(self, sql: str) -> Any:  # noqa: ANN401 -- a sqlglot statement
+        """The compiler's tree of the statement ``sql`` (REQ-913), None when ``sql`` is not the
+        statement the compiler built (none was built, or a later step rewrote its text)."""
+        if self.built is None or self.built[0] != sql:
+            return None
+        return self.built[1]
+
+    @property
+    def statement_tree(self) -> Any:  # noqa: ANN401 -- a sqlglot statement
+        """The compiler's tree of this query's ``sql`` (:meth:`tree_of`)."""
+        return self.tree_of(self.sql)
 
     def with_sql(self, new_sql: str) -> "CompiledQuery":
         """Return a copy of this CompiledQuery with sql replaced."""

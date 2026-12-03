@@ -13,10 +13,13 @@
 Single SQL statement per query field. No resolver chain, no N+1.
 Double-quoted identifiers, $1-style positional parameters.
 Table aliases (t0, t1, ...) used when JOINs are present.
+
+REQ-913 (amended 2026-12-02): each statement is built as a SQLGlot expression and handed to the
+pipeline as that tree (``CompiledQuery.statement_tree``); ``CompiledQuery.sql`` is its rendering.
 """
 
-# Requirements: REQ-007, REQ-008, REQ-009, REQ-010, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035, REQ-036, REQ-037, REQ-066, REQ-151, REQ-152, REQ-153, REQ-196, REQ-197, REQ-198, REQ-199, REQ-252, REQ-253, REQ-259, REQ-262, REQ-263, REQ-264, REQ-265, REQ-301, REQ-367, REQ-372, REQ-393, REQ-403, REQ-411, REQ-412, REQ-416, REQ-423, REQ-426, REQ-429, REQ-478
-# complexity-gate: allow-cc=85 allow-ble=1 allow-magic=1 reason="_compile_root_field is the GraphQL root-field compiler — an inherently large dispatch over field/argument kinds (aggregate, sample, relationship, pagination, …), pre-existing and untouched by the REQ-913 AST change (which only converted rewrite_hot_joins off regex). The one blind-except is the best-effort PROVISA_DEFAULT_ROW_LIMIT env read (falls back to the documented default limit); the one magic literal is the 100 upper bound of a sample percentage. Separate refactor tracked for the root-field compiler."
+# Requirements: REQ-007, REQ-008, REQ-009, REQ-010, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035, REQ-036, REQ-037, REQ-066, REQ-151, REQ-152, REQ-153, REQ-196, REQ-197, REQ-198, REQ-199, REQ-252, REQ-253, REQ-259, REQ-262, REQ-263, REQ-264, REQ-265, REQ-301, REQ-367, REQ-372, REQ-393, REQ-403, REQ-411, REQ-412, REQ-416, REQ-423, REQ-426, REQ-429, REQ-478, REQ-913
+# complexity-gate: allow-cc=85 allow-ble=1 allow-magic=1 reason="_compile_root_field is the GraphQL root-field compiler — an inherently large dispatch over field/argument kinds (aggregate, sample, relationship, pagination, …), pre-existing; the REQ-913 AST change builds the same statement as expressions. The one blind-except is the best-effort PROVISA_DEFAULT_ROW_LIMIT env read (falls back to the documented default limit); the one magic literal is the 100 upper bound of a sample percentage. Separate refactor tracked for the root-field compiler."
 
 from __future__ import annotations
 
@@ -25,6 +28,9 @@ import dataclasses
 
 from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, Protocol
+
+import sqlglot.expressions as exp
+
 from provisa.otel_compat import get_tracer as _get_tracer
 from provisa.otel_compat import stage as _stage
 
@@ -53,22 +59,13 @@ from provisa.compiler.sql_types import (
     TableMeta,  # noqa: F401 — re-exported; many modules import TableMeta from sql_gen
     registered_type,
 )
-from provisa.compiler.sql_rewrite import (
-    _q,
-    _sql_str_literal,
-    _table_ref,
-    travel_ref,
-)
+from provisa.compiler.sql_rewrite import _q  # noqa: F401 — re-exported; mutation_gen imports it
 from provisa.compiler.sql_where import (
     RelationshipConditions,
-    join_exprs,
-    junction_hop,
     where_names_relationship,
     native_arg_conditions,
     native_args,
     _VIRTUAL_COLS,
-    _compile_order_by,
-    _compile_where,
     _extract_value,
     _has_joins,
     _below_takes_lateral_args,
@@ -78,9 +75,26 @@ from provisa.compiler.sql_where import (
 )
 from provisa.compiler.sql_selection import (
     _build_gql_selection,
-    rel_read,
     _collect_nested_columns,
     _lateral_join,
+    all_of,
+    as_,
+    col,
+    emit_json_columns,
+    grouped_read,
+    hop_nodes,
+    join_sides,
+    left_join,
+    order_items,
+    param,
+    relation,
+    select,
+    sql_text,
+    str_value,
+    subquery,
+    table_node,
+    where_node,
+    distinct_on,
 )
 
 _tracer = _get_tracer(__name__)
@@ -89,6 +103,19 @@ _tracer = _get_tracer(__name__)
 # Hard cap on rows returned when the caller supplies no explicit LIMIT — REQ-1678: read from
 # core.limits, which the API layer publishes at config load, never from api.app.
 from provisa.core.limits import default_row_limit as _get_default_row_limit  # noqa: E402
+
+
+def compiled_statement(tree: exp.Query, **fields: object) -> CompiledQuery:  # object-ok: fields
+    """A compiled query of the statement ``tree``: its SQL is the tree's rendering, and the tree
+    travels with it to the pipeline (REQ-913, ``CompiledQuery.statement_tree``)."""
+    sql = tree.sql(dialect="postgres")
+    return CompiledQuery(sql=sql, built=(sql, tree), **fields)  # pyright: ignore[reportArgumentType]
+
+
+def _ordered(node: exp.Expr, desc: bool) -> exp.Ordered:
+    """``node ASC`` / ``node DESC`` as the PostgreSQL reader reads it: nulls sort large, so first
+    under DESC."""
+    return exp.Ordered(this=node, desc=desc, nulls_first=desc)
 
 
 def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035, REQ-036, REQ-151, REQ-152, REQ-153, REQ-262, REQ-264, REQ-265, REQ-300, REQ-301, REQ-372, REQ-403, REQ-478
@@ -115,24 +142,24 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
     has_lateral_ops_joins = False
 
     # Collect SELECT columns and JOINs
-    select_parts: list[str] = []
+    select_parts: list[exp.Expr] = []
     columns: list[ColumnRef] = []
-    join_clauses: list[str] = []
+    join_clauses: list[exp.Join] = []
     # REQ-430: a ``similar`` search ranks the rows by this score, and _similarity reads it.
-    similar_sql = _similarity_expr(field_node, variables, ctx, table, root_alias, collector)
+    similar = _similarity_expr(field_node, variables, ctx, table, root_alias, collector)
 
     assert field_node.selection_set is not None
     for sel in field_node.selection_set.selections:
         if not isinstance(sel, FieldNode):
             continue
         if sel.name.value == "_similarity":
-            if similar_sql is None:
+            if similar is None:
                 raise ValueError(
                     f"_similarity is the score of a similar search; give {root_name} a similar "
                     "argument"
                 )
             response_key = sel.alias.value if sel.alias else sel.name.value
-            select_parts.append(f"{similar_sql} AS {_q(response_key)}")
+            select_parts.append(as_(similar.copy(), response_key))
             columns.append(
                 ColumnRef(
                     alias=None,
@@ -147,7 +174,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
         if sel_name == "__typename":
             # The object's GraphQL type, not a column of its table: emitted as its value.
             response_key = sel.alias.value if sel.alias else sel_name
-            select_parts.append(f"{_sql_str_literal(table.type_name)} AS {_q(response_key)}")
+            select_parts.append(as_(str_value(table.type_name), response_key))
             columns.append(
                 ColumnRef(
                     alias=root_alias if use_aliases else None,
@@ -167,10 +194,14 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
             alias_counter += 1
             sources.add_table(join_meta.target)
 
-            src_expr, tgt_expr = join_exprs(join_meta, root_alias, join_alias, ctx, table.table_id)
+            src_expr, tgt_expr = join_sides(join_meta, root_alias, join_alias, ctx, table.table_id)
             # REQ-1586: a junction-backed relationship reaches its rows through its junction.
-            hop = junction_hop(join_meta, root_alias, join_alias, use_catalog, sources)
-            joined = hop.joined if hop is not None else f"{tgt_expr} = {src_expr}"
+            hop = hop_nodes(join_meta, root_alias, join_alias, use_catalog, sources)
+            joined = (
+                hop.joined
+                if hop is not None
+                else exp.EQ(this=tgt_expr.copy(), expression=src_expr.copy())
+            )
             _below = _below_takes_lateral_args(sel, ctx, join_meta.target.type_name)
             _use_agg = (
                 not flat
@@ -229,7 +260,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
             elif _use_agg and sel.selection_set:
                 _rel_key = sel.alias.value if sel.alias else sel_name
                 _json_text: set[str] = set()
-                json_expr, read_join, alias_counter = rel_read(
+                json_expr, read_join, alias_counter = grouped_read(
                     sel,
                     join_meta,
                     ctx,
@@ -245,7 +276,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                     collector=collector,
                 )
                 join_clauses.append(read_join)
-                select_parts.append(f"{json_expr} AS {_q(_rel_key)}")
+                select_parts.append(as_(json_expr, _rel_key))
                 columns.append(
                     ColumnRef(
                         alias=join_alias,
@@ -259,15 +290,13 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                     )
                 )
             else:
-                _target_from = (
-                    f"{travel_ref(_table_ref(join_meta.target, use_catalog), sel, variables)}"
-                    f" {_q(join_alias)}"
-                )
-                join_clauses.append(
-                    f"LEFT JOIN {_target_from} ON {src_expr} = {tgt_expr}"
-                    if hop is None
-                    else hop.left_joins(_target_from)
-                )
+                _target = relation(join_meta.target, use_catalog, sel, variables, join_alias)
+                if hop is None:
+                    join_clauses.append(
+                        left_join(_target, exp.EQ(this=src_expr, expression=tgt_expr))
+                    )
+                else:
+                    join_clauses.extend(hop.left_joins(_target))
                 if sel.selection_set:
                     alias_counter, _child_lateral = _collect_nested_columns(
                         sel.selection_set.selections,
@@ -304,45 +333,16 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                 )
             # GQL OBJECT column stored as JSON — expand sub-selections recursively via -> / ->>
             if sel.selection_set and (table.table_id, sel_name) in ctx.gql_json_columns:
-
-                def _emit_root_json_cols(
-                    sels,
-                    json_base: str,
-                    col_prefix: str,
-                    nesting: str,
-                ) -> None:
-                    for ss in sels:
-                        if not isinstance(ss, FieldNode):
-                            continue
-                        sn = ss.name.value
-                        sk = ss.alias.value if ss.alias else sn
-                        if ss.selection_set:
-                            _emit_root_json_cols(
-                                ss.selection_set.selections,
-                                f"{json_base}->'{sn}'",
-                                f"{col_prefix}__{sn}",
-                                f"{nesting}.{sn}",
-                            )
-                        else:
-                            expr = f"{json_base}->>'{sn}'"
-                            col_alias = f"{col_prefix}__{sn}"
-                            select_parts.append(f"{expr} AS {_q(col_alias)}")
-                            columns.append(
-                                ColumnRef(
-                                    alias=root_alias,
-                                    column=col_alias,
-                                    field_name=sk,
-                                    nested_in=nesting,
-                                    cardinality=None,
-                                )
-                            )
-
-                if use_aliases:
-                    assert root_alias is not None
-                    base = f"{_q(root_alias)}.{_q(sel_name)}"
-                else:
-                    base = _q(sel_name)
-                _emit_root_json_cols(sel.selection_set.selections, base, sel_name, sel_name)
+                emit_json_columns(
+                    sel.selection_set.selections,
+                    col(sel_name, root_alias if use_aliases else None),
+                    sel_name,
+                    sel_name,
+                    root_alias,
+                    None,
+                    select_parts,
+                    columns,
+                )
                 continue
             # Scalar field. A column registered at a path in its document is read by its own
             # name: its governed relation serves it so (stage2; on Trino's MongoDB catalog the
@@ -353,20 +353,10 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
             sql_name = ctx.physical_to_sql.get((table.table_id, phys_name), phys_name)
             if phys_name in _VIRTUAL_COLS:
                 vval = (ctx.virtual_columns.get(table.table_id) or {}).get(phys_name, "")
-                expr = _sql_str_literal(vval)
-                select_parts.append(f"{expr} AS {_q(response_key)}")
-            elif use_aliases:
-                assert root_alias is not None
-                col_expr = f"{_q(root_alias)}.{_q(sql_name)}"
-                if sel.alias:
-                    select_parts.append(f"{col_expr} AS {_q(response_key)}")
-                else:
-                    select_parts.append(col_expr)
+                select_parts.append(as_(str_value(vval), response_key))
             else:
-                if sel.alias:
-                    select_parts.append(f"{_q(sql_name)} AS {_q(response_key)}")
-                else:
-                    select_parts.append(_q(sql_name))
+                column = col(sql_name, root_alias if use_aliases else None)
+                select_parts.append(as_(column, response_key) if sel.alias else column)
             columns.append(
                 ColumnRef(
                     alias=root_alias if use_aliases else None,
@@ -382,12 +372,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
 
     # FROM clause. REQ-1163: a relation that has versions is read at the time its field's
     # as_of / as_recorded say, written as the SQL call form the pipeline lifts per reference.
-    ref = travel_ref(_table_ref(table, use_catalog), field_node, variables)
-    if use_aliases:
-        assert root_alias is not None
-        from_clause = f"{ref} {_q(root_alias)}"
-    else:
-        from_clause = ref
+    from_node: exp.Expr = relation(table, use_catalog, field_node, variables, root_alias)
 
     args = {}
     if field_node.arguments:
@@ -405,7 +390,10 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
         _pct = float(args["sample"])
         if not 0 < _pct <= 100:
             raise ValueError(f"sample must be a percentage in (0, 100], got {_pct}")
-        from_clause = f"{from_clause} TABLESAMPLE BERNOULLI ({_pct})"
+        from_node.set(
+            "sample",
+            exp.TableSample(method=exp.var("BERNOULLI"), percent=exp.Literal.number(_pct)),
+        )
 
     # Native filter args (any arg not handled by SQL compilation): each a _nf_-prefixed condition
     # of the root's WHERE, so the SQL/CQL preview shows the filter. nf_extractor strips them before
@@ -413,11 +401,11 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
     api_args = native_args(args, _STANDARD_ARGS, ctx.parameter_names.get(table.table_id, {}))
 
     # WHERE
-    where_parts: list[str] = []
+    where_parts: list[exp.Expr] = []
     if "where" in args:
         _vvals = ctx.virtual_columns.get(table.table_id)
         where_parts.append(
-            _compile_where(
+            where_node(
                 args["where"],
                 collector,
                 root_alias,
@@ -428,19 +416,16 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                 ctx.aggregate_columns,
             )
         )
-    where_parts += native_arg_conditions(api_args)
-    where_sql = f" WHERE {' AND '.join(where_parts)}" if where_parts else ""
+    where_parts += [sql_text(c) for c in native_arg_conditions(api_args)]
+    where = all_of(where_parts) if where_parts else None
 
     # ORDER BY -- a similar search first: the rows most like the query lead (REQ-430).
-    order_parts = [f"{similar_sql} DESC"] if similar_sql is not None else []
+    order = [_ordered(similar.copy(), desc=True)] if similar is not None else []
     if "order_by" in args:
         order_by_val = args["order_by"]
         if isinstance(order_by_val, dict):
             order_by_val = [order_by_val]
-        order_parts.append(
-            _compile_order_by(order_by_val, root_alias, table.table_id, ctx.exposed_to_physical)
-        )
-    order_sql = f" ORDER BY {', '.join(order_parts)}" if order_parts else ""
+        order += order_items(order_by_val, root_alias, table.table_id, ctx.exposed_to_physical)
 
     if has_lateral_ops_joins:
         # A lateral join repeats each root row once per joined row: the root rows are chosen
@@ -449,50 +434,55 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
         # row it keeps, not per row of the table. result_limit truncates the grouped rows.
         base_limit = int(args["limit"]) if "limit" in args else _get_default_row_limit()
         result_limit = base_limit if "limit" in args else None
-        base = f"SELECT * FROM {from_clause}{where_sql}{order_sql} LIMIT {base_limit}"
-        if "offset" in args:
-            base += f" OFFSET {collector.add(int(args['offset']))}"
-        if use_aliases:
-            assert root_alias is not None
-            from_clause = f"({base}) {_q(root_alias)}"
-        else:
-            from_clause = f"({base})"
-        where_sql = ""
+        base = select(
+            [exp.Star()],
+            from_node,
+            where=where,
+            order=[o.copy() for o in order],
+            limit=exp.Literal.number(base_limit),
+            offset=param(collector, int(args["offset"])) if "offset" in args else None,
+        )
+        from_node = (
+            subquery(base, root_alias) if root_alias is not None else exp.Subquery(this=base)
+        )
+        where = None
 
-    sql = f"SELECT {', '.join(select_parts)} FROM {from_clause}"
+    statement = select(select_parts, from_node, joins=join_clauses)
 
-    # JOIN clauses
-    for join_clause in join_clauses:
-        sql += f" {join_clause}"
-
-    # DISTINCT ON — inject after SELECT keyword
+    # DISTINCT ON
     if "distinct_on" in args:
         distinct_cols = args["distinct_on"]
         if isinstance(distinct_cols, str):
             distinct_cols = [distinct_cols]
         _e2p_d = ctx.exposed_to_physical
         _tid_d = table.table_id
-        parts_d = [
-            _q(_e2p_d.get((_tid_d, c), c))
-            if root_alias is None
-            else f"{_q(root_alias)}.{_q(_e2p_d.get((_tid_d, c), c))}"
-            for c in distinct_cols
-        ]
+        parts_d = [col(_e2p_d.get((_tid_d, c), c), root_alias) for c in distinct_cols]
         if not table.source_type or table.source_type in types_with("distinct_on"):
             # The source answers DISTINCT ON itself (its type's ``distinct_on``, REQ-2251).
-            distinct_prefix = f"DISTINCT ON ({', '.join(parts_d)}) "
-            sql = f"SELECT {distinct_prefix}{sql[len('SELECT ') :]}"
+            statement.set("distinct", distinct_on(parts_d))
         else:
             # Any other source (the engine, Iceberg, etc.) does not support DISTINCT ON.
             # Wrap as ROW_NUMBER() window function to deduplicate by the distinct columns.
-            partition_cols = ", ".join(parts_d)
-            inner_alias = "__distinct_inner"
-            rn_expr = f"ROW_NUMBER() OVER (PARTITION BY {partition_cols}) AS __rn"
-            inner_sql = f"SELECT *, {rn_expr} FROM ({sql}) AS {_q(inner_alias)}"
-            sql = f"SELECT * FROM ({inner_sql}) AS {_q('__distinct_dedup')} WHERE __rn = 1"
+            number = exp.Window(this=exp.RowNumber(), partition_by=parts_d, over="OVER")
+            inner = select(
+                [exp.Star(), exp.alias_(number, "__rn")],
+                subquery(statement, "__distinct_inner"),
+            )
+            statement = select(
+                [exp.Star()],
+                subquery(inner, "__distinct_dedup"),
+                where=exp.EQ(this=exp.column("__rn"), expression=exp.Literal.number(1)),
+            )
 
     # The root rows' order holds over the expanded rows too.
-    sql += f"{where_sql}{order_sql}"
+    if where is not None:
+        held = statement.args.get("where")
+        statement.set(
+            "where",
+            exp.Where(this=where if held is None else exp.And(this=held.this, expression=where)),
+        )
+    if order:
+        statement.set("order", exp.Order(expressions=order))
 
     # LIMIT / OFFSET: with a lateral join they chose the root rows in the subquery above.
     if not has_lateral_ops_joins:
@@ -502,12 +492,12 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
         # configured default_row_limit. (The lateral-ops base guard above is a
         # Cartesian-explosion guard, not the governance cap, and is kept.)
         if "limit" in args:
-            sql += f" LIMIT {collector.add(int(args['limit']))}"
+            statement.set("limit", exp.Limit(expression=param(collector, int(args["limit"]))))
         if "offset" in args:
-            sql += f" OFFSET {collector.add(int(args['offset']))}"
+            statement.set("offset", exp.Offset(expression=param(collector, int(args["offset"]))))
 
-    return CompiledQuery(
-        sql=sql,
+    return compiled_statement(
+        statement,
         params=collector.params,
         root_field=root_name,
         canonical_field=field_node.name.value,
@@ -537,36 +527,33 @@ def rewrite_hot_joins(  # REQ-230, REQ-232
     query. The hot tables are those among the tables the query reads (``compiled.table_ids``),
     each under the name the SQL carries for it.
 
-    REQ-913: structural, AST-only. The set of hot tables is read from the parsed
-    tree and the rewrite is delegated to ``build_values_ctes_sql``, which renames
-    the table node and attaches the CTE on the AST — no regex over the SQL text
-    derives the JOIN structure, alias binding, or WITH injection point.
+    REQ-913: structural, AST-only, on the compiler's statement tree: the set of hot tables is
+    read from it and the rewrite (``with_values_ctes``) renames each table node and attaches its
+    CTE on a copy of it.
     """
-    import sqlglot
-    import sqlglot.expressions as exp
+    from provisa.cache.values_cte import with_values_ctes
 
-    from provisa.cache.values_cte import build_values_ctes_sql
-
+    tree = compiled.statement_tree
+    if tree is None:
+        raise ValueError("rewrite_hot_joins rewrites a statement as the compiler built it")
     hot = hot_manager.entries_for(compiled.table_ids)
-    tree = sqlglot.parse_one(compiled.sql, read="postgres")
     hot_names: list[str] = []
     for tbl in tree.find_all(exp.Table):
         if tbl.name in hot and tbl.name not in hot_names:
             hot_names.append(tbl.name)
-
-    sql = build_values_ctes_sql(compiled.sql, {name: hot[name] for name in hot_names})
-
-    if sql != compiled.sql:
-        return CompiledQuery(
-            sql=sql,
-            params=compiled.params,
-            root_field=compiled.root_field,
-            canonical_field=compiled.canonical_field,
-            columns=compiled.columns,
-            sources=compiled.sources,
-            table_ids=compiled.table_ids,
-        )
-    return compiled
+    entries = {name: hot[name] for name in hot_names if hot[name].column_names}
+    if not entries:
+        return compiled
+    rewritten = with_values_ctes(tree.copy(), entries)
+    return compiled_statement(
+        rewritten,
+        params=compiled.params,
+        root_field=compiled.root_field,
+        canonical_field=compiled.canonical_field,
+        columns=compiled.columns,
+        sources=compiled.sources,
+        table_ids=compiled.table_ids,
+    )
 
 
 def _extract_node_selections(field_node: FieldNode) -> list:
@@ -597,7 +584,7 @@ def _compile_connection_field(  # REQ-218
     collector = ParamCollector()
     sources = StatementSources(table)
 
-    select_parts: list[str] = []
+    select_parts: list[exp.Expr] = []
     columns: list[ColumnRef] = []
     for sel in _extract_node_selections(field_node):
         if not isinstance(sel, FieldNode):
@@ -605,11 +592,11 @@ def _compile_connection_field(  # REQ-218
         sel_name = sel.name.value
         if sel_name == "__typename":  # the node's GraphQL type, not a column
             response_key = sel.alias.value if sel.alias else sel_name
-            select_parts.append(f"{_sql_str_literal(table.type_name)} AS {_q(response_key)}")
+            select_parts.append(as_(str_value(table.type_name), response_key))
             columns.append(ColumnRef(None, response_key, response_key, None))
             continue
         phys_name = ctx.exposed_to_physical.get((table.table_id, sel_name), sel_name)
-        select_parts.append(_q(phys_name))
+        select_parts.append(col(phys_name))
         columns.append(
             ColumnRef(
                 None,
@@ -624,9 +611,8 @@ def _compile_connection_field(  # REQ-218
         )
 
     if not select_parts:
-        select_parts.append("1")
+        select_parts.append(exp.Literal.number(1))
 
-    ref = _table_ref(table, use_catalog)
     args = {}
     if field_node.arguments:
         for arg in field_node.arguments:
@@ -635,7 +621,7 @@ def _compile_connection_field(  # REQ-218
     sort_columns = extract_sort_columns(args)
     for sc in sort_columns:
         if sc not in [c.field_name for c in columns]:
-            select_parts.append(_q(sc))
+            select_parts.append(col(sc))
             phys_sc = ctx.exposed_to_physical.get((table.table_id, sc), sc)
             columns.append(
                 ColumnRef(
@@ -643,13 +629,11 @@ def _compile_connection_field(  # REQ-218
                 )
             )
 
-    sql = f"SELECT {', '.join(select_parts)} FROM {ref}"
-
-    where_parts: list[str] = []
+    where_parts: list[exp.Expr] = []
     if "where" in args:
         _conn_vvals = ctx.virtual_columns.get(table.table_id)
         where_parts.append(
-            _compile_where(
+            where_node(
                 args["where"],
                 collector,
                 None,
@@ -667,28 +651,29 @@ def _compile_connection_field(  # REQ-218
         None,
     )
     if cursor_where:
-        where_parts.append(cursor_where)
-    if where_parts:
-        sql += f" WHERE {' AND '.join(where_parts)}"
+        where_parts.append(sql_text(cursor_where))
 
     if "order_by" in args:
         order_by_val = args["order_by"]
         if isinstance(order_by_val, dict):
             order_by_val = [order_by_val]
-        order_sql = _compile_order_by(
+        order = order_items(
             order_by_val, None, table.table_id, ctx.exposed_to_physical, reverse=is_backward
         )
-        sql += f" ORDER BY {order_sql}"
     else:
-        direction = "DESC" if is_backward else "ASC"
-        sql += f' ORDER BY "id" {direction}'
+        order = [_ordered(col("id"), desc=is_backward)]
 
     page_size = args.get("first") or args.get("last")
-    if effective_limit is not None:
-        sql += f" LIMIT {collector.add(int(effective_limit))}"
+    statement = select(
+        select_parts,
+        table_node(table, use_catalog),
+        where=all_of(where_parts) if where_parts else None,
+        order=order,
+        limit=param(collector, int(effective_limit)) if effective_limit is not None else None,
+    )
 
-    return CompiledQuery(
-        sql=sql,
+    return compiled_statement(
+        statement,
         params=collector.params,
         root_field=root_name,
         canonical_field=field_node.name.value,
@@ -743,7 +728,7 @@ def _similarity_expr(
     table: TableMeta,
     root_alias: str | None,
     collector: ParamCollector,
-) -> str | None:  # REQ-430
+) -> exp.Expr | None:  # REQ-430
     """The field's ``similar: {column, text | vector}`` as ``cosine_similarity(<column>, $N)``,
     the query a bound value; None when the field has no such argument. Governance completes the
     call and the pipeline makes the value a vector of the column's model."""
@@ -758,9 +743,8 @@ def _similarity_expr(
     column = str(spec["column"])
     physical = ctx.exposed_to_physical.get((table.table_id, column), column)
     sql_name = ctx.physical_to_sql.get((table.table_id, physical), physical)
-    ref = f"{_q(root_alias)}.{_q(sql_name)}" if root_alias else _q(sql_name)
-    query = collector.add(text if text is not None else list(vector))  # pyright: ignore[reportArgumentType]
-    return f"cosine_similarity({ref}, {query})"
+    query = param(collector, text if text is not None else list(vector))  # pyright: ignore[reportArgumentType]
+    return exp.Anonymous(this="cosine_similarity", expressions=[col(sql_name, root_alias), query])
 
 
 def compile_query(  # REQ-007, REQ-009, REQ-010, REQ-011, REQ-262, REQ-263, REQ-266, REQ-300
