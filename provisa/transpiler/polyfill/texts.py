@@ -540,6 +540,18 @@ def _padded(left: bool, fill: str) -> str:
     )
 
 
+def _duckdb_padded(left: bool) -> str:
+    """lpad or rpad on DuckDB: guards against an empty fill string, which DuckDB raises on
+    natively (REQ-2236, K26). An empty fill returns the text's first $n characters."""
+    fn = "LPAD" if left else "RPAD"
+    return (
+        f"CASE WHEN $t IS NULL OR $n IS NULL OR $f IS NULL THEN CAST(NULL AS VARCHAR) "
+        f"WHEN $n <= 0 THEN '' "
+        f"WHEN $f = '' THEN LEFT($t, $n) "
+        f"ELSE {fn}($t, $n, $f) END"
+    )
+
+
 PADS: tuple[Feature, ...] = tuple(
     Feature(
         name,
@@ -548,7 +560,10 @@ PADS: tuple[Feature, ...] = tuple(
         read=Side(
             rules=(
                 Rule(f"{name}($t::text, $n::integer)", _ch(_padded(left, "' '"))),
-                Rule(f"{name}($t::text, $n::integer, $f::text)", _ch(_padded(left, "$f"))),
+                Rule(
+                    f"{name}($t::text, $n::integer, $f::text)",
+                    {**_ch(_padded(left, "$f")), _DUCKDB: _duckdb_padded(left)},
+                ),
             )
         ),
     )
