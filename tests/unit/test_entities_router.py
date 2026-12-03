@@ -251,13 +251,16 @@ async def test_each_entity_carries_its_scan_status(plane, monkeypatch):
     term_id, _ids = plane
     await _create(term_id)
     book = ScanBook()
-    book.statuses["party"] = ScanStatus("built", "2026-11-30 10:00:00", ("crm",))
+    book.statuses["party"] = ScanStatus(
+        "built", "2026-11-30 10:00:00", ("crm",), None, "2026-11-30 10:00:00"
+    )
     monkeypatch.setattr(_entity_tables, "scan_book", lambda: book)
     listed = await entities_router.list_entities(_request("entity_reader"))  # type: ignore[arg-type]
     detail = await entities_router.get_entity(_request("entity_steward"), "party")  # type: ignore[arg-type]
     expected = {
         "state": "built",
         "refreshed_at": "2026-11-30 10:00:00",
+        "built_at": "2026-11-30 10:00:00",
         "domains": ["crm"],
         "error": None,
     }
@@ -276,10 +279,24 @@ async def test_a_steward_refreshes_an_entity(plane, monkeypatch):
         asked.append(names)
         return True
 
-    monkeypatch.setattr(_entity_tables, "refresh_entities", refresh)
+    from provisa.entities.runner import ScanBook, ScanStatus
+
+    book = ScanBook()
+    monkeypatch.setattr(_entity_tables, "scan_book", lambda: book)
+
+    async def refresh_and_record(names=None) -> bool:
+        asked.append(names)
+        book.statuses["party"] = ScanStatus(
+            "built", "2026-12-03 09:00:00", (), None, "2026-12-03 09:00:00"
+        )
+        return True
+
+    monkeypatch.setattr(_entity_tables, "refresh_entities", refresh_and_record)
     out = await entities_router.refresh_entity(_request("entity_steward"), "party")  # type: ignore[arg-type]
     assert asked == [{"party"}]
     assert out["schema_rebuilt"] is True
+    assert out["scan"]["state"] == "built"
+    assert out["scan"]["built_at"] == "2026-12-03 09:00:00"
     with pytest.raises(ApiError) as refused:
         await entities_router.refresh_entity(_request("entity_reader"), "party")  # type: ignore[arg-type]
     assert refused.value.status_code == 403

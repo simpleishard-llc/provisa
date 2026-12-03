@@ -76,6 +76,11 @@ export function ScanStatus({ name, scan }: { name: string; scan: EntityScan }) {
           {scan.refreshed_at}
         </Text>
       )}
+      {scan.state === "failed" && scan.built_at && (
+        <Text fz="xs" c="dimmed" data-testid={`entity-scan-${name}-built`}>
+          {t("entitiesPage.lastBuilt", { at: scan.built_at })}
+        </Text>
+      )}
       {scan.error && (
         <Text fz="xs" c="red">
           {scan.error}

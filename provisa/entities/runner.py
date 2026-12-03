@@ -289,12 +289,14 @@ class BrokerStore(_Addressed):
 @dataclass(frozen=True)
 class ScanStatus:
     """An entity's last refresh: ``never``, ``running``, ``built`` or ``failed``, when, the domains
-    whose links it rebuilt, and why it failed."""
+    whose links it rebuilt, and why it failed. ``refreshed_at`` is the last attempt's time;
+    ``built_at`` the last attempt that built, which a failure leaves."""
 
     state: str
     refreshed_at: str | None = None
     domains: tuple[str, ...] = ()
     error: str | None = None
+    built_at: str | None = None
 
 
 NEVER = ScanStatus("never")
@@ -383,7 +385,9 @@ async def refresh_plan(
     entity = plan.entity
     name = entity.name
     hub = hub_table(name, plan.term_id)
-    book.statuses[name] = ScanStatus("running", book.status(name).refreshed_at)
+    book.statuses[name] = ScanStatus(
+        "running", book.status(name).refreshed_at, (), None, book.status(name).built_at
+    )
     try:
         newly_built = not await store.exists(hub)
         await store.prepare()
@@ -437,9 +441,9 @@ async def refresh_plan(
         )
         await _resolve(resolution, store)
     except Exception as exc:
-        book.statuses[name] = ScanStatus("failed", now, (), str(exc))
+        book.statuses[name] = ScanStatus("failed", now, (), str(exc), book.status(name).built_at)
         raise
-    book.statuses[name] = ScanStatus("built", now, tuple(sorted(rebuilt)))
+    book.statuses[name] = ScanStatus("built", now, tuple(sorted(rebuilt)), None, now)
     return RefreshResult(newly_built=newly_built)
 
 
@@ -480,7 +484,7 @@ async def refresh_edges(
     hierarchical type whose edges, across every domain's edge table, form a cycle is refused by
     name: the edges of that type the domains just rebuilt are removed, and the refresh fails with
     :class:`EdgeCycle`."""
-    book.edges = ScanStatus("running", book.edges.refreshed_at)
+    book.edges = ScanStatus("running", book.edges.refreshed_at, (), None, book.edges.built_at)
     rebuilt: list[str] = []
     try:
         tables = [edge_table(d) for d in sorted(plan.domains | book.edge_fed)]
@@ -529,9 +533,11 @@ async def refresh_edges(
         book.edge_fed = set(plan.domains)
         await _refuse_cycles(plan, store, book, rebuilt)
     except Exception as exc:
-        book.edges = ScanStatus("failed", now, tuple(sorted(rebuilt)), str(exc))
+        book.edges = ScanStatus(
+            "failed", now, tuple(sorted(rebuilt)), str(exc), book.edges.built_at
+        )
         raise
-    book.edges = ScanStatus("built", now, tuple(sorted(rebuilt)))
+    book.edges = ScanStatus("built", now, tuple(sorted(rebuilt)), None, now)
     return RefreshResult(newly_built=newly_built)
 
 
