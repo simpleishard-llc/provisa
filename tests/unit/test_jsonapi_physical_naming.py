@@ -393,6 +393,8 @@ def test_the_relationship_physical_name_comes_from_the_naming_authority():
         refresh_interval=300,
         target_function_name=None,
         function_arg=None,
+        relation_kind="association",
+        relation_kind_confirmed=False,
         graphql_alias="petBreed",
     )
     assert rel.physical_name() == physical_rel_name("petBreed") == "pet_breed"
