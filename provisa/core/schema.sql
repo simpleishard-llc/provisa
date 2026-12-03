@@ -116,7 +116,6 @@ DO $$ BEGIN
     ALTER TABLE sources DROP CONSTRAINT IF EXISTS sources_binding_check;
     ALTER TABLE sources ADD CONSTRAINT sources_binding_check
         CHECK (binding IN ('own', 'copied', 'unbound', 'synthetic'));
-EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 ALTER TABLE sources ADD COLUMN IF NOT EXISTS synthetic JSONB;
 -- REQ-2248: deleting a source that holds no live table retires it, as a table is retired: why
@@ -234,7 +233,6 @@ DO $$ BEGIN
     ALTER TABLE data_products ADD COLUMN IF NOT EXISTS support TEXT;
     ALTER TABLE data_products ADD COLUMN IF NOT EXISTS support_contact TEXT;
     ALTER TABLE data_products ADD COLUMN IF NOT EXISTS custom_properties JSONB NOT NULL DEFAULT '{}';
-EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 
 CREATE TABLE IF NOT EXISTS naming_rules (
@@ -480,7 +478,6 @@ DO $$ BEGIN
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS enable_aggregates BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS enable_group_by BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS live JSONB;
-EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 
 CREATE TABLE IF NOT EXISTS relationships (
@@ -602,7 +599,6 @@ DO $$ BEGIN
     ALTER TABLE relationships ADD COLUMN IF NOT EXISTS relation_kind TEXT
         CHECK (relation_kind IN ('identity', 'association'));
     ALTER TABLE relationships ADD COLUMN IF NOT EXISTS relation_kind_confirmed BOOLEAN NOT NULL DEFAULT FALSE;
-EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 
 -- REQ-1586: the junction CHECKs the CREATE TABLE above declares, for a table that predates them.
@@ -849,7 +845,6 @@ ALTER TABLE rls_rules ADD COLUMN IF NOT EXISTS tag_id TEXT;  -- REQ-1384
 DO $$ BEGIN
     ALTER TABLE rls_rules ADD COLUMN IF NOT EXISTS domain_id TEXT REFERENCES domains(id) ON DELETE CASCADE;
     ALTER TABLE rls_rules ALTER COLUMN table_id DROP NOT NULL;
-EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 
 -- J1158: uniqueness constraints removed from rls_rules (commit 78be70ea) survive on planes
@@ -934,7 +929,6 @@ DO $$ BEGIN
     -- REQ-1467: tags_meta unions this column in, so a database created before REQ-1467 fails
     -- every startup at the meta-view DDL until the column exists.
     ALTER TABLE tags ADD COLUMN IF NOT EXISTS param_policy TEXT NOT NULL DEFAULT 'none';
-EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 
 -- REQ-1467: the CHECK the CREATE TABLE above declares, for a table that predates it.
@@ -1005,7 +999,6 @@ DO $$ BEGIN
     ALTER TABLE tag_assignments ADD COLUMN IF NOT EXISTS reason TEXT;
     ALTER TABLE tag_assignments ADD COLUMN IF NOT EXISTS command_name TEXT;
     ALTER TABLE tag_assignments ADD COLUMN IF NOT EXISTS expires_on TEXT;
-EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 
 -- REQ-1634: product-level tags, added to a table that predates them.
@@ -1014,7 +1007,6 @@ DO $$ BEGIN
     ALTER TABLE tag_assignments DROP CONSTRAINT IF EXISTS tag_assignments_object_type_check;
     ALTER TABLE tag_assignments ADD CONSTRAINT tag_assignments_object_type_check
         CHECK (object_type IN ('source', 'table', 'column', 'relationship', 'command', 'command_column', 'product', 'term', 'rls_rule', 'role', 'metric'));
-EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 
 -- REQ-1467: base_tag_id on a table that predates it. Added nullable and backfilled from the
@@ -1027,7 +1019,6 @@ DO $$ BEGIN
     ALTER TABLE tag_assignments ALTER COLUMN base_tag_id SET NOT NULL;
     CREATE UNIQUE INDEX IF NOT EXISTS tag_assignments_base_tag_object_key
         ON tag_assignments (base_tag_id, object_key);
-EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 
 -- J1158: the original UNIQUE (tag_id, object_key) was replaced by UNIQUE (base_tag_id, object_key)
@@ -1074,7 +1065,6 @@ END $$;
 
 DO $$ BEGIN
     ALTER TABLE catalog_bindings ADD COLUMN IF NOT EXISTS tenant_id UUID;
-EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 
 -- REQ-2247, REQ-2122: the value last exchanged with a Syncing entry, per entry, direction (export:
@@ -1226,7 +1216,6 @@ ALTER TABLE glossary_terms ADD COLUMN IF NOT EXISTS changed_at TIMESTAMPTZ NOT N
 -- column's.
 DO $$ BEGIN
     ALTER TABLE tag_assignments ADD COLUMN IF NOT EXISTS term_id INTEGER;
-EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 DO $$ BEGIN
     ALTER TABLE tag_assignments ADD CONSTRAINT tag_assignments_term_id_fkey
@@ -1303,7 +1292,6 @@ DO $$ BEGIN
         'KIND_OF', 'RELATED_TO', 'PART_OF', 'SYNONYM_OF',
         'VALID_VALUE_OF', 'DERIVED_FROM', 'REPLACES', 'PREFERRED_TERM_FOR',
         'TRANSLATION_OF', 'ANTONYM_OF'));
-EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 
 -- REQ-1591: a term's DECLARED domains. A rooted term's domains are derived from its refs'
@@ -2067,7 +2055,6 @@ DO $$ BEGIN
     ALTER TABLE api_endpoints ADD COLUMN IF NOT EXISTS body_encoding TEXT;
     ALTER TABLE api_endpoints ADD COLUMN IF NOT EXISTS query_template TEXT;
     ALTER TABLE api_endpoints ADD COLUMN IF NOT EXISTS response_normalizer TEXT;
-EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 
 -- An endpoint belongs to its source's table: the key moved from table_name alone to the pair, so
@@ -2085,7 +2072,6 @@ DO $$ BEGIN
     ALTER TABLE api_sources DROP CONSTRAINT IF EXISTS api_sources_type_check;
     ALTER TABLE api_sources ADD CONSTRAINT api_sources_type_check
         CHECK (type IN ('openapi', 'graphql_api', 'grpc_api', 'neo4j', 'sparql', 'quickbooks'));
-EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 
 -- REQ-434/063: creation-request queue. A governed create (view, relationship)
@@ -2577,13 +2563,11 @@ CREATE TABLE IF NOT EXISTS synthetic_report (
 DO $$ BEGIN
     ALTER TABLE tracked_functions ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'mutation';
     ALTER TABLE tracked_webhooks ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'mutation';
-EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 
 -- Migration: add return_schema to tracked_functions (custom shape for non-table returns)
 DO $$ BEGIN
     ALTER TABLE tracked_functions ADD COLUMN IF NOT EXISTS return_schema JSONB;
-EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 
 -- REQ-885: implementation-kind dimension + swappable binding (transport+location),
@@ -2592,7 +2576,6 @@ DO $$ BEGIN
     ALTER TABLE tracked_functions ADD COLUMN IF NOT EXISTS impl_kind TEXT NOT NULL DEFAULT 'source_procedure';
     ALTER TABLE tracked_functions ADD COLUMN IF NOT EXISTS binding JSONB NOT NULL DEFAULT '{}';
     ALTER TABLE tracked_functions ADD COLUMN IF NOT EXISTS materialize BOOLEAN NOT NULL DEFAULT FALSE;
-EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 
 -- REQ-1634: data-product membership is many-to-many, a relation of its own: one row per product and
@@ -2783,27 +2766,23 @@ CREATE TABLE IF NOT EXISTS org_secrets (
 -- the column is left unstamped rather than filled with a value that is wrong by construction.
 DO $$ BEGIN
     ALTER TABLE domains ADD COLUMN IF NOT EXISTS org_id TEXT;
-EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 
 -- Add org_id to roles (nullable = system role: admin, superadmin)
 DO $$ BEGIN
     ALTER TABLE roles ADD COLUMN IF NOT EXISTS org_id TEXT;
-EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 
 -- Add demonstrated to roles (REQ-1602) -- pre-1602 control planes lack it, and the roles query
 -- selects every column.
 DO $$ BEGIN
     ALTER TABLE roles ADD COLUMN IF NOT EXISTS demonstrated JSONB NOT NULL DEFAULT '[]';
-EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 
 -- Add rate_limit to roles (REQ-1174) — pre-1174 control planes lack it, so the role
 -- repository's rate_limit upsert fails against an existing Postgres roles table.
 DO $$ BEGIN
     ALTER TABLE roles ADD COLUMN IF NOT EXISTS rate_limit JSONB;
-EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 
 -- User role:domain assignment pairs.
@@ -2934,7 +2913,6 @@ DO $$ BEGIN
     ALTER TABLE tags ADD COLUMN IF NOT EXISTS tenant_id UUID;
     ALTER TABLE tag_assignments ADD COLUMN IF NOT EXISTS tenant_id UUID;
     ALTER TABLE tag_param_values ADD COLUMN IF NOT EXISTS tenant_id UUID;  -- REQ-1467
-EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 
 -- REQ-2155: the standard roles (org_admin, analyst, sandbox, platform_admin and the rest) are not
@@ -2950,7 +2928,6 @@ DO $$ BEGIN
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS l2_cluster INTEGER;
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS l3_cluster INTEGER;
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS clusters_computed_at TIMESTAMPTZ;
-EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 
 -- Stable integer node identity registry.
@@ -2991,7 +2968,6 @@ DO $$ BEGIN
     ALTER TABLE events DROP CONSTRAINT IF EXISTS events_event_type_check;
     ALTER TABLE events ADD CONSTRAINT events_event_type_check
         CHECK (event_type IN ('delta','append','replace','warn','error','quarantine','row_refresh'));
-EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 
 -- One row per (event x dependent node): the fanout work item, dispatched from the SQLGlot lineage
