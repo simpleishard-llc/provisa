@@ -72,7 +72,8 @@
         "rest": "REST",
         "grpc": "gRPC",
         "jsonapi": "JSON:API",
-        "odata": "OData"
+        "odata": "OData",
+        "mcp": "MCP"
       },
       "aggregate": {
         "cypher": "{{name}} を Cypher で数える",

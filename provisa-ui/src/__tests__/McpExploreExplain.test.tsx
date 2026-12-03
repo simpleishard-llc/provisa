@@ -23,8 +23,9 @@ vi.mock("../context/AuthContext", () => ({
 
 import { McpExplorePage } from "../pages/McpExplorePage";
 
-const SENT = "SELECT c.name, c.email FROM \"shop\".\"customers\" AS c";
-const RAN = "SELECT c.name, REGEXP_REPLACE(c.email, '^[^@]+', '***') FROM customers c WHERE region = 'West'";
+const SENT = 'SELECT c.name, c.email FROM "shop"."customers" AS c';
+const RAN =
+  "SELECT c.name, REGEXP_REPLACE(c.email, '^[^@]+', '***') FROM customers c WHERE region = 'West'";
 
 const explained: { sql: string; role: string | null }[] = [];
 
@@ -95,6 +96,23 @@ describe("McpExplorePage -- what the agent's calls ran", () => {
     expect(await screen.findByTestId("mcp-explain-sent")).toHaveTextContent(SENT);
     expect(await screen.findByTestId("mcp-explain-ran")).toHaveTextContent("region = 'West'");
     expect(explained).toEqual([{ sql: SENT, role: "support_west" }]);
+  });
+
+  it("puts a handed draft (a command that writes, REQ-1159) in the input without sending it", async () => {
+    const DRAFT = 'Call the archive_orders tool with these arguments: {"before":"2026-01-31"}';
+    render(
+      <>
+        <Handoff label="draft" state={{ mcpDraft: DRAFT }} />
+        <McpExplorePage />
+      </>,
+      { initialEntries: ["/explore"] },
+    );
+    act(() => screen.getByText("draft").click());
+    await waitFor(() => expect(screen.getByTestId("mcp-chat-input")).toHaveTextContent(DRAFT));
+    const sent = vi
+      .mocked(fetch)
+      .mock.calls.filter(([url]) => String(url).endsWith("/admin/mcp/chat"));
+    expect(sent).toHaveLength(0);
   });
 
   it("opens the Connect Claude Desktop panel when a hand-off asks for it", async () => {

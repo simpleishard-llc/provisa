@@ -160,6 +160,7 @@ def test_a_refresh_builds_the_hub_and_each_domains_links_as_engine_sql(con):
     status = book.status("party")
     assert status.state == "built"
     assert status.refreshed_at == "2026-11-30 10:00:00"
+    assert status.built_at == "2026-11-30 10:00:00"
     assert status.domains == ("billing", "crm")
 
 
@@ -260,7 +261,23 @@ def test_a_failed_refresh_is_recorded_with_its_error(con):
 
 
 def test_an_entity_never_refreshed_has_no_status():
-    assert ScanBook().status("party").state == "never"
+    status = ScanBook().status("party")
+    assert status.state == "never" and status.built_at is None
+
+
+def test_a_failed_refresh_keeps_the_last_built_time(con):
+    runtime = FakeRuntime(con)
+    store = _engine_store(runtime)
+    book = ScanBook()
+    _run(_plan(), store, book, Signals())
+    con.execute("DROP TABLE src.accounts")
+    with pytest.raises(duckdb.Error):
+        _run(_plan(), store, book, Signals(), at="2026-11-30 11:00:00")
+    status = book.status("party")
+    assert status.state == "failed"
+    assert status.refreshed_at == "2026-11-30 11:00:00"
+    assert status.built_at == "2026-11-30 10:00:00"
+    assert status.error is not None
 
 
 def test_an_embedded_duckdb_store_is_written_through_its_broker(con, tmp_path: Path):
@@ -341,3 +358,61 @@ def test_an_exact_entity_needs_no_edit_distance(con):
     book = ScanBook()
     _run(_plan(), _engine_store(runtime), book, Signals())
     assert book.status("party").state == "built"
+
+
+# -- REQ-2281 (amended 2026-12-03): aliases from a sibling column of the name -------------------
+
+
+def test_a_column_alias_is_read_back_from_each_store_with_its_conflicts(con, tmp_path: Path):
+    from provisa.entities.runner import read_column_aliases
+    from provisa.federation.materialize_broker import get_broker
+
+    con.execute("CREATE TABLE src.companies (id INTEGER, cname VARCHAR, aka VARCHAR[])")
+    con.execute(
+        "INSERT INTO src.companies VALUES (1, 'Acme Industries', ['ACME', 'AI']), "
+        "(2, 'Acme Labs', ['ACME'])"
+    )
+    plan = EntityPlan(
+        3,
+        PARTY,
+        [
+            GroundedColumn(
+                11,
+                "pg",
+                "public",
+                Grounding(
+                    "crm", "companies", '"src"."companies"', "cname", "name", key_columns=("id",)
+                ),
+            ),
+            GroundedColumn(
+                11,
+                "pg",
+                "public",
+                Grounding(
+                    "crm",
+                    "companies",
+                    '"src"."companies"',
+                    "aka",
+                    "alias",
+                    array=True,
+                    key_columns=("id",),
+                ),
+            ),
+        ],
+        [],
+    )
+    runtime = FakeRuntime(con)
+    for store in (
+        _engine_store(runtime),
+        BrokerStore(runtime, get_broker(str(tmp_path / "s.duckdb")), reason="test"),
+    ):
+        _run(plan, store, ScanBook(), Signals())
+        listed = asyncio.run(read_column_aliases(store, "party", ["crm"]))
+        assert [(a["alias"], a["canonical"], a["conflict"]) for a in listed] == [
+            ("acme", "acme industries", True),
+            ("acme", "acme labs", True),
+            ("ai", "acme industries", False),
+        ]
+        assert {(a["domain_id"], a["table_name"], a["column_name"]) for a in listed} == {
+            ("crm", "companies", "aka")
+        }

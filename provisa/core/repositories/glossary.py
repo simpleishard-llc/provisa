@@ -627,7 +627,13 @@ async def _property_term(
     """The Property term a column that is no key derives (REQ-1387): its normalized phrase; when
     that names a Class, the phrase qualified with its own table's concept -- a column with no
     declared relationship is not its Class's (REQ-2141). TermIsClass when that too is a Class.
-    ``domain`` is the column's table's, which tells same-named terms apart (REQ-1591)."""
+    ``domain`` is the column's table's, which tells same-named terms apart (REQ-1591).
+
+    Exception: when the qualified form equals the wanted form (the column's phrase already carries
+    the table's concept as a prefix and matches the Class term), the column is a code-style
+    reference to that Class -- the lookup table shape (REQ-2371, REQ-1387 proxy-token rule:
+    invoices.status_code sheds "code" and qualifies to "invoice status" = the invoice_status
+    Class). Return the Class term directly; a boot must never fail on this ordinary shape."""
     wanted = normalize_term(business, table_context=table_context)
     term_id = await _find_or_create_term(conn, wanted, domain)
     if table_context is None or not await _term_table_ids(conn, term_id):
@@ -635,7 +641,11 @@ async def _property_term(
     concept = table_concept(table_context)
     qualified = wanted if wanted.startswith(f"{concept} ") else f"{concept} {wanted}"
     if qualified == wanted:
-        await refuse_property_on_class(conn, term_id)
+        # REQ-1387/REQ-2371: qualified == wanted means the column's phrase already starts with
+        # the table's concept and matches an existing Class term -- it IS a code reference to
+        # that Class (e.g. invoices.status_code → "invoice status" = invoice_status Class).
+        # The same as breed_code landing on "breed". Return the Class term; not a violation.
+        return term_id
     term_id = await _find_or_create_term(conn, qualified, domain)
     await refuse_property_on_class(conn, term_id)
     return term_id

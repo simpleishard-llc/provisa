@@ -17,6 +17,7 @@
     "notRows": "{{name}}: plak CSV waarvan de eerste regel de kolommen benoemt, of een JSON-array van objecten",
     "overCap": "{{name}}: hoogstens {{cap}} rijen",
     "notReadable": "{{name}}: de gekozen tabel is geen tabel die u mag lezen",
-    "noTableFits": "Geen tabel die u mag lezen heeft de kolommen {{columns}}."
+    "noTableFits": "Geen tabel die u mag lezen heeft de kolommen {{columns}}.",
+    "mcpAsk": "Roep de tool {{tool}} aan met deze argumenten: {{args}}"
   }
 }
