@@ -65,8 +65,9 @@ def serve_release(
 ) -> None:
     """Write the API documents of ``repo``'s release ``tag`` holding ``assets`` into ``api_dir``.
 
-    The release is named like its first asset, and each asset carries an uploader with its own
-    ``url``, as GitHub's documents do: an asset is found by its own ``name`` and API ``url``."""
+    The release is named like its first asset and lists its assets, and each asset carries an
+    uploader with its own ``url``, as GitHub's documents do: an asset is found by its own ``name``
+    and API ``url``."""
     api_dir.mkdir(parents=True, exist_ok=True)
     names = list(assets)
     entries = []
@@ -88,6 +89,7 @@ def serve_release(
         "id": 1,
         "name": names[0] if names else tag,
         "tag_name": tag,
+        "assets": entries,
     }
     (api_dir / "release.json").write_text(json.dumps(release, indent=2))
     for page, start in enumerate(range(0, len(entries), page_size), start=1):
