@@ -77,6 +77,13 @@
       "review": "Prüfung",
       "settings": "Einstellungen"
     },
+    "panelTabs": "Bereiche der Entität",
+    "panelTab": {
+      "overview": "Übersicht",
+      "sources": "Quellen",
+      "matching": "Abgleich",
+      "references": "Verweise"
+    },
     "emptyOntology": "Erstellen Sie eine im Bereich eines Begriffs auf der Ontologie-Seite.",
     "closedLabel": "Geschlossen",
     "closedYes": "Ja: nur kanonische Quellen erzeugen Hub-Zeilen",

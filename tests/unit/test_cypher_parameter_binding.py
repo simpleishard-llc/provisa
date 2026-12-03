@@ -181,6 +181,7 @@ def _write_map() -> CypherLabelMap:
             "Owner": _node("Owner", "owner"),
         },
         relationships={"DETAIL": detail, "ADOPTED": adopted},
+        nodes_by_table={name: [name] for name in ("PetByStatus", "PetById", "Owner")},
         aliases={"DETAIL": [detail], "ADOPTED": [adopted]},
     )
 

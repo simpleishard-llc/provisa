@@ -98,3 +98,15 @@ def test_a_typed_allof_stays_a_schema_typed_table():
     (query,) = queries
     assert query.columns_declared is False
     assert set(query.response_schema["properties"]) == {"id"}
+
+
+def test_a_map_of_typed_values_stays_a_schema_typed_table():
+    # petstore getInventory: {"additionalProperties": {"type": "integer"}} is rows of
+    # (status, count), as register._schema_to_columns reads it; it is not an untyped answer.
+    spec = _spec({"type": "object", "additionalProperties": {"type": "integer", "format": "int32"}})
+    queries, mutations = parse_spec(spec)
+    assert mutations == []
+    (query,) = queries
+    assert (query.operation_id, query.columns_declared) == ("listDogs", False)
+    assert query.response_schema["additionalProperties"]["type"] == "integer"
+    assert list(plan_spec(spec).tables) == ["listDogs"]

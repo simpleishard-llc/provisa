@@ -151,7 +151,8 @@ describe("EntityEdgeReview", () => {
     render(<EntityEdgeReview />);
     const parent = await screen.findByTestId("entity-review-item-parent");
     await userEvent.click(within(parent).getByRole("checkbox"));
-    expect(screen.getByTestId("entity-review-reject")).toBeDisabled();
+    await userEvent.click(screen.getByTestId("entity-review-reject"));
+    expect(api.rejectEdgeRelationships).not.toHaveBeenCalled();
     await userEvent.type(screen.getByTestId("entity-review-reason"), "not a hierarchy");
     await userEvent.click(screen.getByTestId("entity-review-reject"));
     expect(api.rejectEdgeRelationships).toHaveBeenCalledWith(["parent"], "not a hierarchy");

@@ -2,16 +2,21 @@
  {
   "lowered": true,
   "origin": "demo:hasuramigration/1-my-orders.graphql",
-  "root_field": "s__orders"
+  "root_field": "orders"
  },
  {
-  "lowered": true,
+  "lowered": "the argument id of customers_by_pk",
   "origin": "demo:hasuramigration/2-my-profile.graphql",
-  "root_field": "s__customers"
+  "root_field": "customers_by_pk"
+ },
+ {
+  "lowered": "the argument id of orders_by_pk",
+  "origin": "demo:hasuramigration/3-support-order.graphql",
+  "root_field": "orders_by_pk"
  },
  {
   "lowered": "reads other sources",
-  "origin": "demo:hasuramigration/3-order-with-account.graphql",
-  "root_field": "s__orders"
+  "origin": "demo:hasuramigration/4-order-with-account.graphql",
+  "root_field": "orders"
  }
 ]

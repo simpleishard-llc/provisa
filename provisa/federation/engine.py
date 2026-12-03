@@ -1789,16 +1789,32 @@ def _code_host_reach(engine: Any) -> tuple[frozenset[str], frozenset[str], froze
     CodeHost connectors, read as the attach reads them: ``(live, dev_only, gated)``.
 
     ``live``: built and dev-mode sources alike (``attaches_built`` and the identity the host
-    accepts given now, ``identity_given``). ``dev_only``: dev-mode sources alone; a built source of
+    accepts given now, ``identity_given``); built-in types (openapi, graphql_remote, odata) are
+    always live on any engine with a CodeHost connector for them because they are always dev-mode
+    and never need the identity directory. ``dev_only``: dev-mode sources alone; a built source of
     the type is landed (ClickHouse, ``attaches_built`` False) or refused by name
     (``refuse_built``: a Postgres engine sharing no identity directory). ``gated``: the part of
     ``dev_only`` that is refused for want of the identity, a subset of it. An attached code table
     is read live unless it is landed by its own settings (codesource.attach.answered_live)."""
+    from provisa.codesource.languages import BUILTIN_TYPES
     from provisa.federation.codehost_connectors import CodeHost
 
     hosts = {t: c for t, c in engine.scan_connectors.items() if isinstance(c, CodeHost)}
-    live = frozenset(t for t, c in hosts.items() if c.attaches_built and c.identity_given())
-    gated = frozenset(t for t, c in hosts.items() if c.attaches_built and not c.identity_given())
+    # REQ-2267: a built-in source (openapi, graphql_remote, odata) is always dev-mode and never
+    # needs an identity directory; it is live whenever the engine's CodeHost connector can attach
+    # built sources (``attaches_built``), even without ``identity_given`` (e.g. a Postgres engine
+    # whose shared directory is not yet configured). An engine that cannot attach built sources
+    # (ClickHouse) puts built-in types in dev_only, not live.
+    live = frozenset(
+        t
+        for t, c in hosts.items()
+        if c.attaches_built and (t in BUILTIN_TYPES or c.identity_given())
+    )
+    gated = frozenset(
+        t
+        for t, c in hosts.items()
+        if t not in BUILTIN_TYPES and c.attaches_built and not c.identity_given()
+    )
     return live, frozenset(hosts) - live, gated
 
 

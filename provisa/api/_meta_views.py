@@ -486,7 +486,7 @@ def _library_sections_sql() -> str:
         grouped AS (
             SELECT p.document_id, p.section AS heading, p.page, MIN(p.ordinal) AS first_passage,
                    STRING_AGG(p.text, CHR(10) || CHR(10) ORDER BY p.ordinal) AS body,
-                   -- REQ-2282: the section's content fingerprint, as a citation hashes a
+                   -- the section's content fingerprint, as a citation hashes a
                    -- section's text (reference_library.citations.text_hash): work on a section
                    -- is keyed by it and done once, whichever domains hold a copy.
                    ENCODE(SHA256(CONVERT_TO(BTRIM(REGEXP_REPLACE(

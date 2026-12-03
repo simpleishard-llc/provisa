@@ -28,7 +28,7 @@ const t = i18n.getFixedT("en");
 
 const registerEntity = vi.fn();
 const registerFact = vi.fn();
-const upsertRelationship = vi.fn();
+const createRelationships = vi.fn();
 
 const cols = (...names: string[]) =>
   names.map((columnName) => ({ columnName, dataType: "varchar" }));
@@ -58,7 +58,7 @@ vi.mock("../../../../hooks/useAdminQueries", async (importOriginal) => ({
   useTables: () => TABLES,
   useRegisterEntity: () => ({ registerEntity }),
   useRegisterFact: () => ({ registerFact }),
-  useUpsertRelationship: () => ({ upsertRelationship }),
+  useCreateRelationships: () => ({ createRelationships }),
 }));
 
 const DOMAINS = [{ id: "sales", description: "" }] as unknown as Domain[];
@@ -82,7 +82,11 @@ const next = () => userEvent.click(screen.getByTestId("wizard-next"));
 beforeEach(() => {
   registerEntity.mockReset().mockResolvedValue({ success: true, message: "" });
   registerFact.mockReset().mockResolvedValue({ success: true, message: "" });
-  upsertRelationship.mockReset().mockResolvedValue({ success: true, message: "" });
+  createRelationships
+    .mockReset()
+    .mockImplementation(async (inputs: { id: string }[]) =>
+      inputs.map(({ id }) => ({ id, result: { success: true, message: "" } })),
+    );
 });
 
 describe("the star schema wizard", () => {
@@ -316,8 +320,8 @@ describe("the Data Vault wizard", () => {
         description: expect.stringMatching(/^Draft: Data Vault link/),
       }),
     );
-    expect(upsertRelationship).toHaveBeenCalledTimes(1);
-    expect(upsertRelationship).toHaveBeenCalledWith(
+    expect(createRelationships).toHaveBeenCalledTimes(1);
+    expect(createRelationships).toHaveBeenCalledWith([
       {
         id: "sat_customer__hub_customer",
         sourceTableId: "sat_customer",
@@ -326,10 +330,9 @@ describe("the Data Vault wizard", () => {
         targetColumn: "id",
         cardinality: "many-to-one",
       },
-      true,
-    );
+    ]);
     // Created after every table.
-    expect(upsertRelationship.mock.invocationCallOrder[0]).toBeGreaterThan(
+    expect(createRelationships.mock.invocationCallOrder[0]).toBeGreaterThan(
       registerFact.mock.invocationCallOrder[0],
     );
     await waitFor(() =>

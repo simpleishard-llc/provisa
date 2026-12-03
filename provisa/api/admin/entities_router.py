@@ -37,6 +37,7 @@ from provisa.api.admin.capabilities import (
     require_right_in_domains_request,
     right_domain_refusal,
 )
+from provisa.api.engine_error_names import client_value
 from provisa.api.errors import ApiError
 from provisa.compiler.context import ModelNotServable
 from provisa.compiler.sql_types import is_integer_type
@@ -179,7 +180,7 @@ def _scan(name: str) -> dict:
         "state": status.state,
         "refreshed_at": status.refreshed_at,
         "domains": list(status.domains),
-        "error": status.error,
+        "error": client_value(status.error),
     }
 
 
@@ -235,7 +236,7 @@ def _public(entity: dict) -> dict:
 async def grounded_columns(request: Request) -> dict:
     """The entities each grounded column the caller reaches feeds, by table id and column: what
     the tables page shows beside a column."""
-    require_active_org_id(request)
+    _require_reader(request)
     allowed = allowed_domains_request(request)
     pool = await _pool()
     async with pool.acquire() as conn:

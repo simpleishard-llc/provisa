@@ -28,10 +28,12 @@ REPO = Path(__file__).resolve().parents[2]
 WORKFLOWS = sorted((REPO / ".github" / "workflows").glob("*.yml"))
 ACTIONS = sorted((REPO / ".github" / "actions").glob("*/action.yml"))
 
-# A command that resolves or downloads a release asset through provisa.runtime_deps.
+# A command that resolves or downloads a release asset through provisa.runtime_deps. The pgwire
+# bundles are not release assets: they come from Maven Central (maven_bundles.py), which takes no
+# GitHub token, so their commands, and paths that merely name runtime_deps, are not stagers.
 STAGERS = re.compile(
     r"stage_duckdb_extensions"
-    r"|stage_pgwire_bundles|pgwire_bundles|code_runtimes|runtime_deps"
+    r"|code_runtimes|provisa\.runtime_deps\.(?!(?:stage_)?pgwire_bundles)"
     r"|patched_extensions|mirror_duckdb_extensions|reasoner_maven_bundle"
     r"|scripts/demo_bundle\.py"
     r"|scripts/ci/lanes/(suite|trino-stack|ui-core)-prepare\.sh"

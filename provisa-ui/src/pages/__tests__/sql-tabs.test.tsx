@@ -18,6 +18,7 @@ const t = i18n.getFixedT("en");
 
 vi.mock("react-router-dom", () => ({
   MemoryRouter: ({ children }: { children: React.ReactNode }) => <Fragment>{children}</Fragment>,
+  useSearchParams: () => [new URLSearchParams(), vi.fn()],
   useNavigate: () => vi.fn(),
   useLocation: () => ({ state: null, pathname: "/sql", search: "", hash: "", key: "x" }),
 }));

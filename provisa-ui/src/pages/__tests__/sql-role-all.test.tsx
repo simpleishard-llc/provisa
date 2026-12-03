@@ -23,6 +23,7 @@ import { Fragment } from "react";
 const navigateTo = vi.fn();
 vi.mock("react-router-dom", () => ({
   MemoryRouter: ({ children }: { children: React.ReactNode }) => <Fragment>{children}</Fragment>,
+  useSearchParams: () => [new URLSearchParams(), vi.fn()],
   useNavigate: () => navigateTo,
   useLocation: () => ({ state: null, pathname: "/sql", search: "", hash: "", key: "x" }),
 }));

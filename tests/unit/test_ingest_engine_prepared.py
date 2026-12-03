@@ -56,7 +56,7 @@ def test_direct_ingest_engine_prepares_on_first_execution(captured: list[dict[st
     engine = _ingest("direct", use_pgbouncer=False, search_path="org_1")
     assert engine.url.drivername == "postgresql+psycopg"
     assert captured[-1]["connect_args"] == {
-        "options": "-csearch_path=org_1",
+        "options": f"{D._IDLE_TXN_TIMEOUT_OPTION} -csearch_path=org_1",  # REQ-2006
         "prepare_threshold": 0,
     }
     assert event.contains(engine, "connect", D._on_pg_connect)  # bounds prepared_max
@@ -91,8 +91,11 @@ def test_control_plane_and_ingest_share_one_policy(captured: list[dict[str, Any]
     tenant = D.create_engine_from_url("postgresql+psycopg://u:p@h:5432/db")
     try:
         _ingest("same", use_pgbouncer=False)
+        # REQ-2006: a PostgreSQL connection bounds its idle transactions, under PgBouncer or not.
         assert (
-            captured[0]["connect_args"] == captured[-1]["connect_args"] == {"prepare_threshold": 0}
+            captured[0]["connect_args"]
+            == captured[-1]["connect_args"]
+            == {"options": D._IDLE_TXN_TIMEOUT_OPTION, "prepare_threshold": 0}
         )
     finally:
         tenant.dispose()

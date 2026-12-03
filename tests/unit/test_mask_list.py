@@ -106,6 +106,7 @@ def test_a_meta_role_is_judged_by_its_own_set(monkeypatch):
         masking_rules={},
         meta_roles={},
         meta_qualifiers={},
+        entity_link_inputs=[],  # REQ-2281
     )
     from provisa.compiler.rls import RLSContext
 
@@ -122,12 +123,16 @@ def test_a_meta_role_is_judged_by_its_own_set(monkeypatch):
 
 def test_a_rebuild_publishes_a_live_meta_roles_masks_from_its_chain():
     state = SimpleNamespace(
-        meta_roles={"meta:a": ("analyst",)}, meta_qualifiers={"meta:a": ("region__eu",)}
+        meta_roles={"meta:a": ("analyst",)},
+        meta_qualifiers={"meta:a": ("region__eu",)},
+        entity_link_inputs=[],  # REQ-2281
     )
     masked = [(1, "email", MASKS, "varchar")]
     rules = meta_role.with_meta_masks(state, {}, masked, CHAINS)
     assert (1, "meta:a") not in rules
-    gone = SimpleNamespace(meta_roles={"meta:x": ("left",)}, meta_qualifiers={})
+    gone = SimpleNamespace(
+        meta_roles={"meta:x": ("left",)}, meta_qualifiers={}, entity_link_inputs=[]
+    )
     assert meta_role.with_meta_masks(gone, {}, masked, CHAINS) == {}
 
 

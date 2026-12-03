@@ -274,7 +274,7 @@ def planned_timeout(lane_name: str) -> int:
 # are their own jobs, not matrix entries. A planned lane's shards and limit come from its measured
 # time and target (SHARD_TARGET_S), set where the module ends.
 SUITE: dict[str, tuple[int, int]] = {
-    "app": (3, 120),
+    "app": (2, 120),
     "hive_s3": (1, 90),
     "kafka": (1, 90),
     "neo4j": (1, 90),

@@ -77,6 +77,13 @@
       "review": "Revisione",
       "settings": "Impostazioni"
     },
+    "panelTabs": "Sezioni dell'entità",
+    "panelTab": {
+      "overview": "Panoramica",
+      "sources": "Origini",
+      "matching": "Corrispondenza",
+      "references": "Riferimenti"
+    },
     "emptyOntology": "Creane una dal pannello di un termine nella pagina Ontologia.",
     "closedLabel": "Chiusa",
     "closedYes": "Sì: solo le fonti canoniche creano righe dell'hub",

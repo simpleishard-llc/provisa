@@ -160,6 +160,7 @@ async def _seed(org, env=None, *, burn_serials: int = 0):
         source_column="customer_id",
         target_column="id",
         cardinality="many-to-one",
+        relation_kind="association",
         alias="customer",
     )
     return {"customer": customer, "order": order}
