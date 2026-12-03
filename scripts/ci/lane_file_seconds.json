@@ -801,6 +801,7 @@
   "tests/integration/test_role_rate_limits_e2e.py": 90.0,
   "tests/integration/test_ingest_subscription_governance_e2e.py": 60.0,
   "tests/integration/test_source_registration_e2e.py": 60.0,
+  "tests/integration/test_source_system_commands_e2e.py": 60.0,
   "tests/integration/test_remote_schema_refresh_e2e.py": 240.0,
   "tests/integration/test_approval_hook_grpc_e2e.py": 45.0,
   "tests/integration/test_neo4j_query_preview_e2e.py": 45.0,

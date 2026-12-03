@@ -77,6 +77,10 @@ _REGISTRY: dict[str, str] = {
     "provisa.environment_reset_mutations": (
         "provisa.api.data_change_commands:environment_reset_mutations"
     ),
+    # The model edits, each the admin mutation the Sources page sends, run as the caller.
+    "provisa.register_source": "provisa.api.source_commands:register_source",
+    "provisa.update_source": "provisa.api.source_commands:update_source",
+    "provisa.remove_source": "provisa.api.source_commands:remove_source",
 }
 
 # The files the shipped commands are declared in, beside this module.
