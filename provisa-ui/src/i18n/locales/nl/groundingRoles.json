@@ -3,11 +3,10 @@
     "role": {
       "name": "Naam",
       "identifier": "Identificatie",
-      "attribute": "Attribuut"
+      "attribute": "Attribuut",
+      "alias": "Alias"
     },
     "none": "Geen bron",
-    "noSuggestion": "geen rol",
-    "keyLocates": "Een gehele-getalsleutel van zijn tabel: hij lokaliseert de rijen van de tabel en is nooit een verankering.",
     "columnOf": "Verankert {{term}} · {{type}} · voorgesteld: {{suggested}}",
     "typeUnknown": "type onbekend",
     "kindLabel": "Soort identificatie",
@@ -18,8 +17,16 @@
     "attributeLabel": "Attribuutnaam",
     "attributeHelp": "De naam waaronder de hubrij deze waarde draagt.",
     "survivorshipLabel": "Gekozen door",
+    "separatorLabel": "Scheidingsteken",
+    "separatorPlaceholder": "Geen: één alias per waarde",
+    "separatorHelp": "Elke waarde is een lijst met aliassen van de naam in dezelfde rij, gesplitst op precies deze tekst; elk stuk wordt bijgesneden en lege stukken worden weggelaten. Laat leeg wanneer elke waarde één alias is.",
+    "aliasReadAs": "Gelezen als",
+    "aliasList": "Een lijst: één alias per element",
+    "aliasListHelp": "De kolom bevat tekstarrays: elk element is een alias van de naam in dezelfde rij.",
     "references": "Verwijst via {{relationship}} naar {{entity}} ({{table_name}}.{{column_name}})",
     "referencesHelp": "Een refererende sleutel: verwijst via zijn relatie naar de hubrij van de entiteit en krijgt geen rol.",
-    "noGroundings": "De term is verankerd in geen enkele kolom die u kunt lezen."
+    "noGroundings": "De term is verankerd in geen enkele kolom die u kunt lezen.",
+    "noSuggestion": "geen rol",
+    "keyLocates": "Een gehele-getalsleutel van zijn tabel: hij lokaliseert de rijen van de tabel en is nooit een verankering."
   }
 }

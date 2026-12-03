@@ -128,6 +128,7 @@ def _feeding(columns: list[dict], allowed: frozenset[str] | None) -> dict[str, A
                 "role": c["role"],
                 "key_space": c["key_space"],
                 "survivorship": c["survivorship"],
+                "separator": c["separator"],
             }
             for c in named
         ],
@@ -309,6 +310,31 @@ async def oversized_blocks(request: Request) -> dict:
     return {"blocks": shown, "hidden_count": len(rows) - len(shown)}
 
 
+@router.get("/alias-conflicts")
+async def alias_conflicts(request: Request) -> dict:
+    """REQ-2281 (amended 2026-12-03, Context Health): every entity's column aliases the column
+    data maps to two different names -- each resolving to neither until a steward's alias decides
+    it -- with each name, column and spelling, in the domains the caller reaches; the others are
+    counted."""
+    from provisa.api import _entity_tables
+
+    _require_steward(request)
+    allowed = allowed_domains_request(request)
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        sources = await groundings.entity_sources(cast("Connection", conn))
+    domains: dict[str, set[str]] = {}
+    for s in sources:
+        domains.setdefault(s["entity"], set()).add(s["domain_id"])
+    rows: list[dict] = []
+    for name, fed in sorted(domains.items()):
+        rows.extend(
+            r for r in await _entity_tables.column_aliases(name, sorted(fed)) if r["conflict"]
+        )
+    shown = [r for r in rows if allowed is None or r["domain_id"] in allowed]
+    return {"conflicts": shown, "hidden_count": len(rows) - len(shown)}
+
+
 def _grounding_row(g: dict, entity: str | None, reference: dict | None) -> dict:
     """A grounding as the entity panel and the Make an entity action list it: its role when
     confirmed, its suggestion, and why it is not a source when it is not one. A foreign key
@@ -320,6 +346,7 @@ def _grounding_row(g: dict, entity: str | None, reference: dict | None) -> dict:
             "role": None,
             "key_space": None,
             "survivorship": None,
+            "separator": None,
             "source": False,
             "not_a_source": "foreign_key",
             "references": reference,
@@ -339,6 +366,10 @@ def _grounding_row(g: dict, entity: str | None, reference: dict | None) -> dict:
         "role": g["role"],
         "key_space": g["key_space"],
         "survivorship": g["survivorship"],
+        # REQ-2281 (amended 2026-12-03): an alias column's separator, and whether the column holds
+        # arrays of text (an alias column read as a list, which states no separator).
+        "separator": g["separator"],
+        "text_array": g["text_array"],
         "suggested": g["suggested"],
         "source": entity is not None and g["role"] is not None,
         "not_a_source": None if g["role"] is not None else "role_unconfirmed",
@@ -397,6 +428,7 @@ def _role_payload(body: dict) -> dict:
         "role": str(body["role"]),
         "key_space": body.get("key_space"),
         "survivorship": body.get("survivorship"),
+        "separator": body.get("separator"),
     }
 
 
@@ -411,6 +443,7 @@ async def _confirm(
         role=payload["role"],
         key_space=payload["key_space"],
         survivorship=payload["survivorship"],
+        separator=payload["separator"],
         by=by,
     )
     return await groundings.entities_fed_by_term(conn, term_id)
@@ -433,7 +466,9 @@ async def confirm_grounding(request: Request, table_id: int, column_name: str) -
         c = cast("Connection", conn)
         domain = await table_domain(c, table_id)
         try:
-            groundings.check_role(payload["role"], payload["key_space"], payload["survivorship"])
+            groundings.check_role(
+                payload["role"], payload["key_space"], payload["survivorship"], payload["separator"]
+            )
         except EntityRefused as exc:
             raise _refused(exc) from exc
         if not _holds_grounding_right(request, domain):
@@ -720,6 +755,7 @@ async def create_entity(request: Request) -> dict:
                         role=str(source["role"]),
                         key_space=source.get("key_space"),
                         survivorship=source.get("survivorship"),
+                        separator=source.get("separator"),
                         by=by,
                     )
                 name = await store.create_entity(
