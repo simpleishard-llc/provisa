@@ -981,7 +981,7 @@ class Connection:
         self._handle = database.name if database is not None else ""
         # PgBouncer (REQ-828): session-level SET search_path is wiped by DISCARD ALL between
         # acquire() and the first transaction.  Stored here so _cancellable() and transaction()
-        # can inject SET LOCAL at the start of every server transaction instead.
+        # set it (SET LOCAL) in the BEGIN of every server transaction instead.
         self._search_path = database.search_path if database is not None else None
 
     @property
@@ -1035,27 +1035,24 @@ class Connection:
         Without the rollback PostgreSQL keeps the implicit transaction aborted and refuses every
         later statement on this connection with "current transaction is aborted".
 
-        SET LOCAL search_path is injected here for standalone statements (REQ-828): psycopg 3
-        opens an implicit transaction on the first statement, so SET LOCAL and the actual
-        statement share that transaction and DISCARD ALL between acquire() and here does not
-        wipe the scope.  Inside an explicit transaction() (_tx_depth > 0) this injection is
-        skipped because transaction() already set it at the transaction's start.
+        The org's search_path reaches the transaction psycopg 3 opens for the statement in that
+        transaction's own BEGIN (REQ-828, :func:`_scope_transactions`): no round trip of its own.
 
-        Exception: in autocommit mode (read_alone, REQ-2176) psycopg 3 does not open an
-        implicit transaction, so SET LOCAL would apply only to its own implicit transaction
-        and be gone before the actual statement.  Session-level SET is used instead; acquire()
-        resets it on checkin (RESET search_path) so it never leaks to another checkout."""
+        Exception: in autocommit mode (read_alone, REQ-2176) psycopg 3 sends no BEGIN, so a
+        session-level SET is used instead; acquire() resets it on checkin (RESET search_path) so
+        it never leaks to another checkout."""
         if self._tx_depth == 0 and self._search_path and self.capabilities.dialect == "postgresql":
             driver = self._sc.connection.driver_connection
-            if driver is not None and getattr(driver, "autocommit", False):
+            assert driver is not None, "a checked-out connection holds its driver connection"
+            if driver.autocommit:
                 # Autocommit mode (read_alone, REQ-2176): psycopg3 runs each driver call as
-                # its own implicit transaction, so SET LOCAL would apply only to itself and
-                # be gone before the actual statement.  Use session-level SET here; acquire()
-                # resets it with RESET search_path before checkin (safe against PgBouncer
-                # DISCARD ALL: that cannot land between two calls on a held connection).
+                # its own implicit transaction, with no BEGIN to carry SET LOCAL.  Use
+                # session-level SET here; acquire() resets it with RESET search_path before
+                # checkin (safe against PgBouncer DISCARD ALL: that cannot land between two
+                # calls on a held connection).
                 self._sc.exec_driver_sql(f'SET search_path TO "{self._search_path}"')
             else:
-                self._sc.exec_driver_sql(f'SET LOCAL search_path TO "{self._search_path}"')
+                _scope_transactions(self._sc, self._search_path)
         try:
             if request_deadline.current() is None:
                 yield
@@ -1672,16 +1669,16 @@ class Connection:
         Mirrors ``asyncpg.Connection.transaction``: the outermost block is a
         real transaction; nested blocks use savepoints.
 
-        SET LOCAL search_path is issued at the start of every outermost transaction
-        (REQ-828): with PgBouncer in transaction mode the server connection is bound
-        for the transaction's duration, so SET LOCAL is transaction-scoped and survives
-        DISCARD ALL issued between acquire() and here.
+        The org's search_path is set (SET LOCAL) in the outermost transaction's own BEGIN
+        (REQ-828, :func:`_scope_transactions`): with PgBouncer in transaction mode the server
+        connection is bound for the transaction's duration, so the setting survives DISCARD ALL
+        issued between acquire() and here, and costs no round trip of its own.
         """
         if self._tx_depth == 0:
             self._tx_depth += 1
             try:
                 if self._search_path and self.capabilities.dialect == "postgresql":
-                    self._sc.exec_driver_sql(f'SET LOCAL search_path TO "{self._search_path}"')
+                    _scope_transactions(self._sc, self._search_path)
                 yield
                 self._sc.commit()
             except BaseException:
@@ -1812,6 +1809,35 @@ def _session_statement(sc: sa.Connection, sql: str) -> None:
         return
     sc.execute(text(sql))
     sc.commit()
+
+
+def _scope_transactions(sc: sa.Connection, search_path: str) -> None:
+    """Make every transaction psycopg opens on ``sc`` from here on set ``search_path`` locally in
+    its own BEGIN (REQ-828): ``BEGIN; SET LOCAL search_path TO ...`` sent as one simple-protocol
+    query, one round trip, where a separate SET LOCAL statement is a second one on every
+    transaction and every standalone statement. SET LOCAL binds the transaction, so it holds behind
+    PgBouncer in transaction mode, whose DISCARD ALL lands only between transactions.
+
+    psycopg 3 sends the text it caches as ``_begin_statement`` to open a transaction (simple
+    protocol, outside pipeline mode, which this module never enters) and clears that cache when the
+    connection's isolation level, read-only or deferrable setting changes; so this is applied
+    before each transaction or standalone statement, not once per checkout.
+    ``_unscope_transactions`` puts psycopg's own BEGIN back before the connection is checked in.
+    tests/unit/test_pgbouncer_search_path.py pins this psycopg behaviour."""
+    driver = sc.connection.driver_connection
+    assert driver is not None, "a checked-out connection holds its driver connection"
+    scoped = f'; SET LOCAL search_path TO "{search_path}"'.encode()
+    if not driver._begin_statement.endswith(scoped):
+        driver._begin_statement = b""  # psycopg rebuilds its own BEGIN from the settings
+        driver._begin_statement = driver._get_tx_start_command() + scoped
+
+
+def _unscope_transactions(sc: sa.Connection) -> None:
+    """Undo :func:`_scope_transactions`: the next transaction on the connection opens with
+    psycopg's own BEGIN, which it rebuilds from the connection's settings."""
+    driver = sc.connection.driver_connection
+    assert driver is not None, "a checked-out connection holds its driver connection"
+    driver._begin_statement = b""
 
 
 def _prepared_for_scope(sc: sa.Connection, search_path: str | None) -> None:
@@ -1975,6 +2001,7 @@ class Database:
                 with shield.lock:
                     shield.settle()
                     if self.dialect == "postgresql" and not sc.invalidated:
+                        _unscope_transactions(sc)
                         _session_statement(sc, "RESET search_path")
 
     # -- PG-only LISTEN/NOTIFY: served by the listener thread's own connection, so a listener
