@@ -1029,9 +1029,12 @@ def test_a_live_lane_runs_only_the_named_tests_of_a_targeted_run(lane):
     # minutes): the live jobs were not handed the run's named tests.
     job = _lanes_workflow()["jobs"][lane]
     assert job["env"]["PROVISA_LANE_TESTS"] == "${{ inputs.tests }}"
-    # microsoft_365 and google_workspace run with PYTEST_NO_DOCKER: they need no plugin jars.
+    # microsoft_365 and google_workspace run with PYTEST_NO_DOCKER: they need no plugin jars. Every
+    # live lane restores the pgwire bundles the run's priming job staged (923ee1179d).
     expected = (
-        "plan" if lane in ("microsoft_365", "google_workspace") else ["plan", "trino-plugins"]
+        ["plan", "pgwire-bundles"]
+        if lane in ("microsoft_365", "google_workspace")
+        else ["plan", "trino-plugins", "pgwire-bundles"]
     )
     assert job["needs"] == expected
     assert job["if"].endswith(f"&& needs.plan.outputs.{lane} == 'true'")
