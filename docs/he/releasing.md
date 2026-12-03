@@ -1,6 +1,6 @@
 # שחרור גרסאות (Releasing)
 
-שחרורי גרסאות מופעלים על ידי דחיפת תגית git. שם התגית קובע את הערוץ (channel).
+שחרורי גרסאות מופעלים על ידי דחיפת תגית git. שם התגית קובע את הערוץ (channel). על הדרך שבה שינוי מגיע לשחרור ועל השלבים שבשימוש כיום, ראו [תהליך השחרור](release-process.md).
 
 ## מוסכמות תגיות {: #tag-conventions }
 
@@ -29,16 +29,26 @@ git tag v1.2.3 && git push origin v1.2.3
 
 זרימת ה-CI (`build-dmg.yml`, בשם "Build Provisa Packages") מופעלת על כל תגית `v*` ומריצה jobs אלה, רובם במקביל:
 
-1. **פתירת מטא-דאטת שחרור** — מזהה ערוץ מסיומת התגית, גוזר גרסת PEP 440 ושמות assets
-2. **הורדה/אריזה של תוספי Trino** — מושך מחברי Trino של Calcite ואורז tarball
-3. **משיכת image-י Docker ליבה/obs/הדגמה** — שומר tarballs של image שירות (arm64, בתוספת amd64 ליבה עבור שכבת ה-container של Windows)
-4. **בניית DMG-ים ל-macOS Core/Obs/Demo** — רץ על `macos-15` (Apple Silicon), air-gapped
-5. **בניית AppImage ל-Linux** — ליבה, air-gapped
-6. **בניית מתקין Core ל-Windows** — ילידי, Python מוטמע, ללא Docker
-7. **בניית מתקין שכבת-Container ל-Windows** — WSL2 + Trino, מושך images לפי דרישה (ללא VirtualBox/OVA)
-8. **בניית דרייבר JDBC** — Maven shaded JAR
+1. **פתירת מטא-דאטת שחרור.** מזהה ערוץ מסיומת התגית, גוזר גרסת PEP 440 ושמות assets.
+2. **הורדה/אריזה של תוספי Trino.** מושך מחברי Trino של Calcite ואורז tarball.
+3. **משיכת image-י Docker ליבה/obs/הדגמה.** שומר tarballs של image שירות (arm64, בתוספת amd64 ליבה עבור שכבת ה-container של Windows)
+4. **בניית DMG-ים ל-macOS Core/Obs/Demo.** רץ על `macos-15` (Apple Silicon), air-gapped.
+5. **בניית AppImage ל-Linux.** ליבה, air-gapped.
+6. **בניית מתקין Core ל-Windows.** ילידי, Python מוטמע, ללא Docker.
+7. **בניית מתקין שכבת-Container ל-Windows.** WSL2 + Trino, מושך images לפי דרישה (ללא VirtualBox/OVA)
+8. **בניית דרייבר JDBC.** Maven shaded JAR.
 9. **בנייה ובדיקת לקוח Python**, ואז **פרסום ל-PyPI**
-10. **פרסום GitHub Release** — מעלה את כל ה-assets, מגדיר דגל pre-release עבור alpha/beta/rc
+10. **פרסום GitHub Release.** בודק שה-release הטיוטה נושא כל asset, ואז מבטל את מצב הטיוטה ומגדיר דגל pre-release עבור beta/rc.
+
+## איך ה-assets מגיעים ל-release {: #how-assets-reach-the-release }
+
+כל job שבונה asset של שחרור מצרף אותו בעצמו ל-release הטיוטה, מיד אחרי הבנייה, באמצעות הפעולה `attach-release-assets` ‏(`.github/actions/attach-release-assets`). הפעולה יוצרת את הטיוטה של התגית כשהיא עדיין לא קיימת (דרך `ensure-release`, שלעולם אינו מבטל טיוטה) ומריצה `gh release upload <tag> <files> --clobber`. כל קובץ מועלה פעם אחת. ל-GitHub אין העתקה בצד השרת מ-artifact של workflow ל-asset של release, והתכנון הקודם, שהוריד כל artifact ב-job הפרסום והעלה אותו שוב, לקח יותר מ-30 דקות עבור v0.1.0-alpha.510.
+
+שלב ההצמדה רץ רק בשחרור אמיתי: ה-`if: inputs.publish` שלו נכון רק כשההרצה התחילה על התגית שהוא נקוב בה עם `publish` מסומן. הרצת ניסיון אינה מצרפת דבר. במקום זאת היא מעלה כל asset להרצה כ-artifact של workflow, וההעלאה הזו נכשלת כשהקובץ חסר, כך שהרצת ניסיון ירוקה מראה שכל asset נבנה. בשחרור, job שומר artifact של workflow רק כש-job אחר באותה הרצה קורא אותו: jobs ה-PyPI קוראים את ה-wheels של הלקוח ושל ה-notebook, והמתקינים קוראים את בניית ה-UI, את tarballs של ה-image ואת תוספי Trino.
+
+ה-job של הפרסום ("Release: attach and publish", ‏`release-publish.yml`) אינו מוריד דבר ואינו מצרף דבר. הוא קורא את רשימת ה-assets של הטיוטה ומסרב לבטל את מצב הטיוטה אם חסר מתקין, tarball של image, JAR או wheel צפוי (wheel אחד של `provisa` לכל פלטפורמה, הלקוח וה-notebook). אחר כך הוא מבטל את מצב הטיוטה של ה-release. ה-attestation של Sigstore ל-JAR של JDBC נעשה ב-job שבונה את ה-JAR.
+
+כדי לפרסם שחרור שה-job של הפרסום שלו לא רץ, הפעילו ידנית את "Release: attach and publish" עם ה-`version` של השחרור ו-`publish` מסומן. ה-assets כבר על הטיוטה, ולכן ההפעלה בודקת אותם, מבטלת את מצב הטיוטה של השחרור ודוחפת את ה-images של המנוע ושל ה-Flight proxy.
 
 ## Assets של שחרור {: #release-assets }
 
@@ -53,7 +63,7 @@ git tag v1.2.3 && git push origin v1.2.3
 | `Provisa-<tag>-linux-x86_64.AppImage` | ליבת Linux x86_64 (air-gapped) |
 | `Provisa-<tag>-windows-x64.exe` | מתקין ילידי Windows x64 (Python מוטמע, ללא Docker) |
 | `Provisa-Container-<tag>-windows-x64.exe` | שדרוג שכבת-container ל-Windows x64 (WSL2 + Trino) |
-| `provisa-jdbc-<tag>.jar` | דרייבר JDBC — Tableau, PowerBI, DBeaver |
+| `provisa-jdbc-<tag>.jar` | דרייבר JDBC ל-Tableau, PowerBI ו-DBeaver |
 | `provisa_client-<pep440>-py3-none-any.whl` | לקוח Python (גם PyPI) |
 | `provisa-core-images-<arch>-<tag>.sha256` | מניפסט image-י שירותי ליבה (arm64, amd64): כל asset של image עם ה-sha256 שלו |
 | `provisa-core-image-<name>-<arch>-<tag>.tar.gz` | image אחד של שירותי ליבה (arm64, amd64; air-gap); image של 1 GiB ומעלה מתפרסם כ-`.part1`, `.part2`, ... |
@@ -96,7 +106,7 @@ git tag v1.2.3 && git push origin v1.2.3
 
 - תלויות Python ננעלות עם גיבובים ב-`uv.lock`; ה-CI מתקין אותן עם `uv sync --frozen`.
 - זרימת העבודה `CVE Audit` (‏`.github/workflows/cve-audit.yml`) מריצה `pip-audit` על הקבוצה הנעולה בכל push ל-`main`, בכל pull request ופעם בשבוע.
-- בשחרור, הבניות של `provisa` ושל `provisa-client` מפיקות כל אחת SBOM בפורמט CycloneDX ומריצות `pip-audit` על מה שנשלח. דרייבר ה-JDBC נסרק עם `grype --fail-on medium`. ממצא מכשיל את ה-job, והשחרור אינו מפרסם דבר: העלאות ה-PyPI וגם ה-release ב-GitHub ממתינים ל-jobs האלה. ה-SBOMs ודוחות ה-CVE מצורפים לכל שחרור.
+- בשחרור, הבניות של `provisa` ושל `provisa-client` מפיקות כל אחת SBOM בפורמט CycloneDX ומריצות `pip-audit` על מה שנשלח. דרייבר ה-JDBC נסרק עם `grype --fail-on medium`. ממצא מכשיל את ה-job, והשחרור אינו מפרסם דבר, כי העלאות ה-PyPI וגם ה-release ב-GitHub ממתינים ל-jobs האלה. ה-SBOMs ודוחות ה-CVE מצורפים לכל שחרור.
 - מתקני ה-desktop בונים את ה-wheel של `provisa` מקוד המקור על ה-runner של השחרור ופותרים את תלויותיו עם `pip` בזמן הבנייה, לא מ-`uv.lock`; שער ה-CVE של השחרור סורק את הקבוצה הנעולה, לא את התלויות המצורפות למתקנים.
 - `packaging/pypi/requirements-embedded.lock` הוא פתרון עם גיבובים מקובעים של `provisa[embedded]` עבור mirrors באוויר סגור (airgap) (ראו `packaging/pypi/MIRROR-CHECKLIST.md`). הוא נוצר מחדש ידנית, לא בכל שחרור.
 

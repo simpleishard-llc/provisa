@@ -2,7 +2,7 @@
 
 ## בחירת נתיב פריסה {: #choosing-a-deployment-path }
 
-Provisa תומכת בשישה נתיבי פריסה. בחרו בהתבסס על הקהל וההקשר התפעולי שלכם:
+Provisa תומכת בשבעה נתיבי פריסה. בחרו בהתבסס על הקהל וההקשר התפעולי שלכם:
 
 | נתיב | Artifact / סקריפט | הכי מתאים ל |
 | ------ | ------------------- | ---------- |
@@ -10,6 +10,7 @@ Provisa תומכת בשישה נתיבי פריסה. בחרו בהתבסס על 
 | **מתקין macOS** | `Provisa-<version>-macOS.dmg` | תחנות עבודה למפתחים, הערכה |
 | **מתקין Windows** | `Provisa-<version>-windows-x64.exe` | תחנות עבודה למפתחים, הערכה |
 | **AppImage ל-Linux** | `Provisa.AppImage` | שרתי on-prem, VM-ים בענן, סביבות air-gapped |
+| **מארח Linux עם Trino** | [`scripts/install-host.sh`](install-host.md) | VM או שרת bare-metal שכבר מופעל אצלכם, עם Trino כמנוע |
 | **VM-ים בענן (AWS)** | `terraform/deploy.sh` | פריסה רב-node בענן עם load balancer-ים |
 | **Kubernetes** | `helm/provisa/` | צוותים המפעילים כבר K8s |
 
@@ -28,6 +29,20 @@ Provisa תומכת בשישה נתיבי פריסה. בחרו בהתבסס על 
 **נתיב AppImage:** הורידו אותו מ[עמוד השחרורים ב-GitHub](https://github.com/provisa/provisa/releases) והעתיקו אותו למכונת היעד. ה-AppImage אורז כל אימג' של רכיב כ-tarball בתוך מערכת קבצים squashfs, שרוב סורקי המאגרים לא יכולים לבדוק במקום. בקשו מצוות החשבון שלכם ב-Provisa את ה-digests של אימג'י הרכיבים כדי לבדוק אותם בעצמכם מול הסורק שלכם.
 
 **נתיב Terraform:** העלו את ה-AppImage ל-S3 לפני שמריצים את `terraform/deploy.sh`. צמתי EC2 מורידים אותו בעת האתחול דרך תפקיד ה-IAM שלהם, ולכן הם צריכים גישה יוצאת ל-S3, ישירות או דרך נקודת קצה של שער VPC. החילו את אותה מדיניות סריקה כמו בנתיב ה-AppImage.
+
+**הרחבות DuckDB וחבילות מחברים.** כל מתקין עובד באותו אופן: הוא נשאר קטן, ופקודת שלב אחת, `python -m provisa.runtime_deps.stage_assets [home]`, מציבה את הרחבות DuckDB ואת חבילות המחברים (file, SharePoint, Salesforce, ServiceNow, Jira, CloudOps, Splunk, GovData) בתיקיות מקומיות מחוץ לאפליקציה המותקנת. היא רצה פעם אחת, בהתקנה או בהפעלה הראשונה, בהתקנות macOS, Windows, Linux ו-`pip`; image הקונטיינר נבנה עם הנכסים האלה בתוכו. DuckDB והמחברים לעולם אינם מורידים דבר בזמן ריצה: הרחבה או חבילה חסרות נכשלות תוך ציון שמן ושל הפקודה הזו.
+
+הנכסים מגיעים ממאגרי חבילות ש-proxy של Artifactory ארגוני נושא בדרך כלל. הרחבות הליבה של DuckDB הן פרויקטי `duckdb-extension-*` ב-PyPI, וההרחבות של הקהילה הן חלקי הגרסה של `provisa-duckdb-ext`, שנשלפים עם `pip download` מהאינדקס ש-pip מוגדר אליו (`pip.conf`, `PIP_INDEX_URL`). חבילות המחברים הן ארטיפקטים של Maven (`io.simpleishard:pgwire-<connector>-<platform>` והקבצים `pgwire-shared-<platform>` שהם חולקים) שנשלפים מ-`PROVISA_MAVEN_REPOSITORY`, אחרת מה-mirror של `central` ב-`~/.m2/settings.xml`, אחרת מ-Maven Central.
+
+`python -m provisa.federation.duckdb_extensions` ו-`python -m provisa.runtime_deps.pgwire_bundles` בודקים התקנה ונוקבים בכל מה שחסר. הרחבה שמצהיר עליה [מחבר מותאם](sources.md#custom-connectors) אינה מוצבת; שימו אותה ב-`PROVISA_DUCKDB_EXT_DIR` בעצמכם. מקור MotherDuck דורש שהשירות שלו יהיה נגיש: ההרחבה שואלת את `api.motherduck.com` את הבנייה שלה כשהיא נטענת.
+
+**אתרים מבודדים (air-gapped).** מלאו את התיקיות פעם אחת, במכונה מאותה מערכת הפעלה וארכיטקטורה שמגיעה למאגרי החבילות, עם אותה גרסת Provisa:
+
+```bash
+python -m provisa.runtime_deps.stage_assets ./provisa-assets
+```
+
+העתיקו את שתי התיקיות שהיא ממלאת (`duckdb-ext` ו-`runtime-deps`) לתיקיות התואמות ביעד (`~/.provisa/` להתקנה מקורית, `PROVISA_DUCKDB_EXT_DIR` ו-`PROVISA_RUNTIME_DEPS_CACHE` במקומות אחרים), תוך שמירה על המבנה שלהן. תיקייה שכבר מלאה משמשת בלי לשלוף דבר.
 
 **נתיב Helm / Kubernetes:** דחפו את האימג'ים הנפרדים למאגר שהאשכול מגיע אליו. הנתיב הזה מתאים ביותר לסריקה מבוססת מאגר (Prisma Cloud, Aqua, Trivy, AWS Inspector), כי אימג'ים הם אובייקטים שסורקים כבר מבינים. לאשכול מבודד, שכפלו את האימג'ים למאגר פנימי ודרסו את ההפניות ב-`values.yaml`.
 
@@ -74,9 +89,19 @@ UI:      http://localhost:3000
 
 **אפשרויות:**
 
-`--reset-volumes` — מריץ `docker compose down -v` לפני ההתחלה, הורס את כל volume-י ה-Docker (נתוני PostgreSQL, אובייקטי MinIO, מצב Redis, וכו'). השתמשו כשאתם רוצים slate נקי לחלוטין: אחרי שינוי סכמה בזמן פיתוח, או כאשר Docker קרס והשאיר volumes פגומים. **כל הנתונים יאבדו.**
+`--reset-volumes` מריץ `docker compose down -v` לפני ההתחלה, הורס את כל volume-י ה-Docker (נתוני PostgreSQL, אובייקטי MinIO, מצב Redis, וכו'). השתמשו כשאתם רוצים slate נקי לחלוטין: אחרי שינוי סכמה בזמן פיתוח, או כאשר Docker קרס והשאיר volumes פגומים. **כל הנתונים יאבדו.**
 
-`--observability` — מוסיף instrumentation מלא של tracing ומטריקות. מוריד את סוכן ה-Java של OpenTelemetry ומתקן את `jvm.config` של Trino לטעון אותו, מציין (instruments) את ה-backend של Provisa עם ייצוא OTLP, ומתחיל את ה-collector של OTel, Prometheus, Tempo, ו-Grafana (`http://localhost:3100`). התיקון ל-`jvm.config` מוחזר אוטומטית ב-Ctrl+C.
+`--observability` מוסיף instrumentation מלא של tracing ומטריקות. מוריד את סוכן ה-Java של OpenTelemetry ומתקן את `jvm.config` של Trino לטעון אותו, מציין (instruments) את ה-backend של Provisa עם ייצוא OTLP, ומתחיל את ה-collector של OTel, Prometheus, Tempo, ו-Grafana (`http://localhost:3100`). התיקון ל-`jvm.config` מוחזר אוטומטית ב-Ctrl+C.
+
+### הרחבות DuckDB בצ'ק-אאוט של מקור {: #duckdb-extensions-on-a-source-checkout }
+
+Provisa לעולם אינה מורידה הרחבת DuckDB בזמן שהיא רצה. היא טוענת רק מה שכבר הוצב, והרחבה חסרה נכשלת תוך ציון ההרחבה והשלב הזה. בצ'ק-אאוט של מקור, הריצו זאת פעם אחת במכונה מחוברת (ושוב אחרי שינוי גרסת DuckDB):
+
+```bash
+python scripts/stage_duckdb_extensions.py
+```
+
+היא מתקינה כל הרחבה ממאגרי DuckDB עצמם לתיקייה לכל משתמש שלו, או אל `PROVISA_DUCKDB_EXT_DIR` כשזה מוגדר, ואז טוענת כל אחת כדי לאשר. התקנה משתמשת במקום זאת ב-`python -m provisa.runtime_deps.stage_assets`.
 
 ### שלבים ידניים (backend בלבד, ללא UI) {: #manual-steps-backend-only-no-ui }
 
@@ -152,7 +177,7 @@ OTLP/HTTP הכותב traces, מטריקות, ולוגים למסד נתונים 
 | *(לא מוגדר)* | DuckDB ייעודי תחת `~/.provisa/telemetry/` | ברירת מחדל; ללא שרת, ללא Docker |
 | `clickhouse+native://user@host/otel` | ClickHouse | קליטה בקצב-גבוה עם מיזוגי רקע אוטומטיים |
 | `postgresql+psycopg2://user@host/otel` | PostgreSQL | נפח בינוני |
-| `trino://user@host:8080/otel` | Trino / Iceberg | עובד טכנית, **לא מומלץ** — ראו למטה |
+| `trino://user@host:8080/otel` | Trino / Iceberg | עובד טכנית, **לא מומלץ**; ראו למטה |
 
 **עם `trino://`:** הניב של Trino ב-SQLAlchemy מפיק DDL ו-`INSERT` תקינים של Trino, כך שאפשר להשתמש בו כ-backend של `otlp2sql`, אבל אנחנו ממליצים עליו רק לקצבי קליטה נמוכים. כל ריקון של אצווה הופך ל-`INSERT` מבוזר של Trino ועוד תמונת מצב של Iceberg, ולכן טלמטריה בקצב גבוה יוצרת הרבה קבצים ותמונות מצב קטנים, ועדיין צריכה `ALTER TABLE ... EXECUTE optimize` / `expire_snapshots` תקופתי, ש-`otlp2sql` לא מריץ. זה גם שם את מנוע השאילתות בנתיב החם של הקליטה.
 
@@ -165,13 +190,15 @@ Trino מגלגל את הקבצים הגולמיים לתוך טבלאות Iceber
 נקודת הקצה של `otlp2sql`, ורשמו את דומיין ה-ops מול אותו
 `PROVISA_OPS_DB_URL` כך שהוא קורא את מה שהמקלט כתב.
 
+כדי לשלוח טלמטריה גם ל-Datadog, Honeycomb, Grafana Cloud או ספק אחר בלי לאבד את טבלאות ה-trace, ראו [שליחת טלמטריה לספק משלכם](configuration.md#sending-telemetry-to-your-own-provider).
+
 ---
 
 ## מתקין macOS {: #macos-installer }
 
 לתחנות עבודה של מפתחים ולהערכה. מבודד לגמרי ולא צריך אינטרנט אחרי ההורדה.
 
-תוכנת ההתקנה הבסיסית היא **התקנה מקורית**: מנוע הפדרציה DuckDB, מישור בקרה מוטמע של PostgreSQL (pgserver) ומטמון בזיכרון (fakeredis), בלי Docker, VM, Trino, Redis או MinIO. את מנוע הפדרציה בוחרים באשף: DuckDB (מקורי, ברירת המחדל), Trino על Docker או מנוע חיצוני. הניטור הוא טלמטריה עצמית שתמיד פועלת וגלויה ב-Admin; מחסנית ה-Docker של collector, Prometheus ו-Grafana היא הדגמה אופציונלית נפרדת, והיא לא מדליקה או מכבה אותו. חבילת נתוני ההדגמה אופציונלית וכבויה כברירת מחדל. Trino, מחסנית הניטור ב-Docker וההדגמה הם תוספות כבדות. מחפשים אותם קודם מקומית (התיקייה שליד תוכנת ההתקנה, אמצעי אחסון מחוברים, `~/Downloads`) ורק אחר כך מורידים אותם משחרור ה-GitHub, כך שארגונים יכולים להכין את קובצי ה-tarball מראש להתקנות מבודדות.
+תוכנת ההתקנה הבסיסית היא **התקנה מקורית**: מנוע הפדרציה DuckDB, מאגר מודל מוטמע של PostgreSQL (pgserver) ומטמון בזיכרון (fakeredis), בלי Docker, VM, Trino, Redis או MinIO. את מנוע הפדרציה בוחרים באשף: DuckDB (מקורי, ברירת המחדל), Trino על Docker או מנוע חיצוני. הניטור הוא טלמטריה עצמית שתמיד פועלת וגלויה ב-Admin; מחסנית ה-Docker של collector, Prometheus ו-Grafana היא הדגמה אופציונלית נפרדת, והיא לא מדליקה או מכבה אותו. חבילת נתוני ההדגמה אופציונלית וכבויה כברירת מחדל. Trino, מחסנית הניטור ב-Docker וההדגמה הם תוספות כבדות. מחפשים אותם קודם מקומית (התיקייה שליד תוכנת ההתקנה, אמצעי אחסון מחוברים, `~/Downloads`) ורק אחר כך מורידים אותם משחרור ה-GitHub, כך שארגונים יכולים להכין את קובצי ה-tarball מראש להתקנות מבודדות.
 
 ### שלבים {: #steps }
 
@@ -196,7 +223,7 @@ Trino מגלגל את הקבצים הגולמיים לתוך טבלאות Iceber
 
 לתחנות עבודה של מפתחים ולהערכה. מבודד לגמרי ולא צריך אינטרנט אחרי ההורדה.
 
-כמו macOS, מתקין ה-Windows הבסיסי הוא **שכבה ילידית**: runtime‏ Python עצמאי + wheel‏ provisa + DuckDB/pg_duckdb + control plane‏ PostgreSQL מוטמע (pgserver), ללא משלוח Docker, VM, או image-י קונטיינר. מנוע הפדרציה (Trino), מחסנית ה-observability, וחבילת נתוני ההדגמה נוספים מאוחר יותר דרך מתקינים שכבתיים נפרדים, לפי סדר: מתקין ה-Container (‏`Provisa-Container-<version>.exe`, המוסיף WSL2 + containerd + Trino), אז מתקין ה-Obs (דורש את שכבת ה-container), ואז מתקין ה-Demo (דורש Core + Obs). הנחיית הפעלה-ראשונה מסבירה כיצד לאתחל את מנוע הפדרציה על ידי הרצת מתקין ה-Container.
+כמו macOS, מתקין ה-Windows הבסיסי הוא **שכבה ילידית**: runtime‏ Python עצמאי + wheel‏ provisa + DuckDB/pg_duckdb + מאגר מודל PostgreSQL מוטמע (pgserver), ללא משלוח Docker, VM, או image-י קונטיינר. מנוע הפדרציה (Trino), מחסנית ה-observability, וחבילת נתוני ההדגמה נוספים מאוחר יותר דרך מתקינים שכבתיים נפרדים, לפי סדר: מתקין ה-Container (‏`Provisa-Container-<version>.exe`, המוסיף WSL2 + containerd + Trino), אז מתקין ה-Obs (דורש את שכבת ה-container), ואז מתקין ה-Demo (דורש Core + Obs). הנחיית הפעלה-ראשונה מסבירה כיצד לאתחל את מנוע הפדרציה על ידי הרצת מתקין ה-Container.
 
 ### שלבים {: #steps_1 }
 
@@ -574,9 +601,9 @@ ssh ubuntu@<primary-public-ip> cat ~/.provisa/config.yaml | grep admin_token
    ב-`values.yaml`.
 
    ה-coordinator של Trino מריץ את ההצהרות של כל ארגון בקבוצת המשאבים שלו,
-   `global.tenant-<org>`, מתוך קובץ קבוצות המשאבים שה-chart מספק. הצהרות שעוברות דרך
-   ה-proxy של Arrow Flight חולקות קבוצה אחת, `global.flight`: ה-proxy פותח חיבור Trino משלו
-   ואינו יכול לשאת את הארגון.
+   `global.tenant-<org>`, מתוך קובץ קבוצות המשאבים שה-chart מספק. ההצהרות של Provisa מגיעות
+   ל-Trino דרך ה-proxy של Arrow Flight כשהן נושאות את הארגון שלהן, ולכן הן רצות גם הן בקבוצה הזו.
+   הצהרה שנשלחת ל-proxy בלי ההקשר הזה (לקוח שאינו Provisa) רצה ב-`global.flight`.
 
    אם משתמשים ברישום פנימי, הוסיפו דריסות image:
 
@@ -653,6 +680,14 @@ kubectl create configmap provisa-config \
   --namespace provisa --dry-run=client -o yaml | kubectl apply -f -
 kubectl rollout restart deployment/provisa --namespace provisa
 ```
+
+---
+
+## מצבי תהליך וקנה מידה {: #process-modes-and-scaling }
+
+תהליך Provisa יחיד רץ כברירת מחדל במצב `every`, ומשרת שאילתות ועושה עבודת רקע יחד. כדי להגדיל את תפוקת השאילתות, הריצו תהליכים נוספים במצב `query` מאחורי load balancer, והריצו תהליך אחד או יותר במצב `coordinator` לעבודת רקע.
+
+ראו [How to Scale](how-to-scale.md) לטופולוגיה המלאה, לפקודות ההפעלה, לתצורת Helm ולהקצאת אזורים.
 
 ---
 
@@ -842,7 +877,7 @@ export REQUESTS_CA_BUNDLE=/path/to/your/proxy-ca.pem
 | `TRINO_PORT` | `8080` | פורט HTTP‏ קואורדינטור מנוע פדרציית Trino |
 | `PROVISA_ENGINE` | `duckdb` | מפתח מנוע הפדרציה הפעיל; דורס תצורה מתמידה |
 | `PROVISA_ENGINE_URL` | | URL חיבור עבור מנועים מונעי-URL (Databricks, Snowflake, ClickHouse, BigQuery, Fabric, Synapse, SQLAlchemy) |
-| `PROVISA_MATERIALIZE_URL` | | דריסת URL מאגר מימוש; ברירת מחדל למאגר המנוע עצמו |
+| `PROVISA_MATERIALIZE_URL` | | דריסת URL מאגר מימוש; ברירת מחדל למאגר המנוע עצמו; ב-`pg`, חייב לנקוב במסד הנתונים של המנוע |
 | `PROVISA_MSSQL_ODBC_DRIVER` | `ODBC Driver 18 for SQL Server` | שם דרייבר ODBC עבור Fabric / Synapse |
 | `GOOGLE_APPLICATION_CREDENTIALS` | | נתיב למפתח service-account JSON של GCP (BigQuery) |
 | `GOOGLE_CLOUD_PROJECT` | | מזהה פרויקט GCP (BigQuery; מוסק מ-service account כשלא מוגדר) |
@@ -855,6 +890,7 @@ export REQUESTS_CA_BUNDLE=/path/to/your/proxy-ca.pem
 | `AZURE_CLIENT_ID` | | מזהה client של אפליקציית Azure AD |
 | `AZURE_CLIENT_SECRET` | | סוד client של אפליקציית Azure AD |
 | `REQUESTS_CA_BUNDLE` | | נתיב חבילת CA מותאמת אישית (מחבר Databricks, proxy‏ TLS לפיתוח) |
+| `HF_ENDPOINT` | `https://huggingface.co` | ה-hub של Hugging Face שממנו מורד מודל embedding מקומי; קובע את `embedding.hub_endpoint` כשלא נשמר ערך |
 
 ---
 
@@ -887,4 +923,4 @@ git pull
 provisa import config.yaml
 ```
 
-ראו גם: [סביבות](environments.md) מסביר כיצד לנהל עותקים בעלי שם, מבודדי-סכמה, של המודל הממושל שלכם.
+ראו גם: [סביבות](environments.md) מסביר כיצד לנהל עותקים בעלי שם, מבודדי-סכמה, של המודל הממושל שלכם. [How to Scale](how-to-scale.md) מכסה מצבי תהליך, צמתי שאילתות ו-coordinators.
