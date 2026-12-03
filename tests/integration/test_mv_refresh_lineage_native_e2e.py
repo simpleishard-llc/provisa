@@ -26,7 +26,7 @@ from httpx import ASGITransport, AsyncClient
 
 pytestmark = [pytest.mark.e2e, pytest.mark.asyncio(loop_scope="session")]
 
-_ENV = ("PROVISA_MATERIALIZE_URL", "PROVISA_TELEMETRY_DIR", "OTEL_SDK_DISABLED")
+_ENV = ("PROVISA_MATERIALIZE_URL", "PROVISA_TELEMETRY_DIR", "OTEL_SDK_DISABLED", "PROVISA_ENGINE")
 
 
 @pytest_asyncio.fixture(scope="module", loop_scope="session")
@@ -38,6 +38,9 @@ async def client():
     os.environ["PROVISA_TELEMETRY_DIR"] = os.path.join(scratch, "telemetry")
     # Spans are recorded only with the SDK on.
     os.environ["OTEL_SDK_DISABLED"] = "false"
+    # This test is exercising the native (DuckDB) engine's landed-signals path; force duckdb
+    # so a CI environment with PROVISA_ENGINE=trino does not override it.
+    os.environ["PROVISA_ENGINE"] = "duckdb"
     try:
         from provisa.api.app import create_app
 
