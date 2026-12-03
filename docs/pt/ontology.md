@@ -2,7 +2,7 @@
 
 A ontologia é um vocabulário vivo sobre o seu modelo de dados. Cada coluna física se resolve em um termo, e colunas que têm o mesmo significado compartilham um termo, por mais diferente que seja a grafia. Cada termo pode ter uma definição, relacionamentos tipados com outros termos, uma lista de especialistas no assunto e tags como `pii` que toda coluna com esse significado carrega.
 
-É um grafo de conceitos, suas definições e os relacionamentos entre eles. O Provisa o mapeia para as tabelas e colunas que contêm os valores, e é isso que lhe permite responder a perguntas sobre os seus dados. Um termo é um rascunho até que um steward o aprove, e se ele alcança dados é determinado a partir do grafo. A ontologia é separada das métricas: um termo diz o que um conceito é, uma métrica diz como um número é calculado.
+É um grafo de conceitos, suas definições e os relacionamentos entre eles. O Provisa o mapeia para as tabelas e colunas que contêm os valores, e é isso que lhe permite responder a perguntas sobre os seus dados. Um termo é um rascunho até que um steward o aprove, e se ele alcança dados é determinado a partir do grafo. A ontologia é separada das métricas. Um termo diz o que um conceito é, e uma métrica diz como um número é calculado.
 
 Esse vocabulário compartilhado conecta a linguagem do negócio aos dados físicos. Um agente de IA que sabe que "customer" nomeia toda coluna com um identificador de cliente não precisa adivinhar qual de `cust_id`, `customerId` e `CUSTOMER_KEY` é a certa. Todas se resolvem no mesmo termo, e o termo carrega a definição.
 
@@ -115,9 +115,9 @@ Uma definição sozinha não aprova nada. Aprove um termo quando a definição d
 
 ## Ancoragem {: #grounding }
 
-A ancoragem diz se um termo alcança dados. Ninguém a define: o Provisa a calcula a partir dos relacionamentos do termo toda vez que o grafo muda.
+A ancoragem diz se um termo alcança dados. Ninguém a define. O Provisa a calcula a partir dos relacionamentos do termo toda vez que o grafo muda.
 
-A ancoragem de um termo olha para baixo pelos seus próprios caminhos até os dados. Um caminho vai do termo, pelos seus relacionamentos, até o primeiro termo que contém uma coluna ou uma tabela: o termo na ponta dos dados, que detém a vinculação. Só contam os termos estritamente entre as duas pontas. O próprio termo nunca conta contra a sua ancoragem, nem nada acima dele.
+A ancoragem de um termo olha para baixo pelos seus próprios caminhos até os dados. Um caminho vai do termo, pelos seus relacionamentos, até o primeiro termo que contém uma coluna ou uma tabela, o termo na ponta dos dados, que detém a vinculação. Só contam os termos estritamente entre as duas pontas. O próprio termo nunca conta contra a sua ancoragem, nem nada acima dele.
 
 | Ancoragem | Marca | Significado |
 | --- | --- | --- |
@@ -258,7 +258,7 @@ Um termo que não alcança dados e só tem ligações Relacionado a mostra uma n
 
 Siga a ancoragem para baixo em cada linha. Nas duas primeiras formas, bolo alcança os dados de velas pelo termo novo. Nas três últimas, o termo novo é a ponta mais ampla das duas arestas, então alcança os dados de ambos. Nem bolo nem velas alcança os do outro.
 
-Às vezes o termo intermediário já existe, e basta mudar o tipo das ligações. A demo do abrigo incluída tem um conceito, `shift coverage`, definido como a janela e o local em que um funcionário está escalado para trabalhar. Suas partes `shift start`, `shift end` e `schedule location` contêm uma coluna cada. Ligado a elas por Relacionado a, shift coverage não alcançava dados. Com cada uma das três ligada como Parte de shift coverage, ele fica ancorado pelas três colunas. É um todo comum, e o todo estava lá o tempo todo.
+Às vezes o termo intermediário já existe, e basta mudar o tipo das ligações. A demo do abrigo incluída tem um conceito, `shift coverage`, definido como a janela e o local em que um funcionário está escalado para trabalhar. Suas partes `shift start`, `shift end` e `schedule location` contêm uma coluna cada. Ligado a elas por Relacionado a, shift coverage não alcançava dados. Com cada uma das três ligada como Parte de shift coverage, ele fica ancorado pelas três colunas. É um todo comum, que estava lá o tempo todo.
 
 ### Prefira a forma mais justa {: #prefer-the-tightest-shape }
 
@@ -298,6 +298,8 @@ O relatório **Ontology quality** mede o glossário a partir do modelo, por dom�
 
 Cada linha leva ao seu termo, e cada linha de marcador de lugar às ligações Relacionado a desse termo, para revisão. Como todo relatório, ele é lido pelo pipeline governado sob o seu papel, e você pode exportá-lo.
 
+A deriva é mostrada abaixo do relatório e é calculada a partir do histórico de versões do modelo, em vez de lida de uma view, então não é exportada com as linhas do relatório. O período anterior é o último mês civil completo: a linha de base é o commit mais recente no branch do ambiente em ou antes do primeiro dia do mês passado (UTC), e ela é comparada com o modelo atual. Um termo presente na linha de base que passou entre ancorado, ancorado com o caminho pendente de aprovação e não ancorado aparece como perdido ou ganho, e um termo que não existia então aparece como novo. Os termos são casados pelo nome, então uma renomeação aparece como um perdido e um novo. Se o branch não tem um commit tão antigo, a deriva aparece como sem histórico, não como zero. Só os termos que você pode ler são listados, e um termo que foi excluído desde então só é listado se o seu acesso não tem limite de domínio.
+
 ## Conceitos {: #concepts }
 
 Um conceito não tem colunas nem tabelas próprias. Use um para uma ideia de negócio que abrange vários termos concretos, e depois ligue-o aos termos que contêm dados. `revenue`, por exemplo, poderia ser um conceito, com arestas `PART_OF` a partir de `order amount`, `adjustment amount` e `refund amount`.
@@ -321,7 +323,7 @@ Uma coluna que é PII pelo seu termo não pode ser desmarcada sozinha. Desmarque
 
 ### Movimentos que perdem tags {: #moves-that-lose-tags }
 
-Mover uma coluna para outro termo pode tirar uma tag dela: mover `customers.email` de `customer email` (com a tag `pii`) para um termo sem tag deixaria a coluna de e-mail desprotegida. Todo movimento feito por uma pessoa é verificado antes. Isso inclui reivindicar ou mover uma coluna, retirar um termo, e salvar ou excluir um relacionamento que realoca colunas de chave.
+Mover uma coluna para outro termo pode tirar uma tag dela. Mover `customers.email` de `customer email` (com a tag `pii`) para um termo sem tag deixaria a coluna de e-mail desprotegida. Todo movimento feito por uma pessoa é verificado antes. Isso inclui reivindicar ou mover uma coluna, retirar um termo, e salvar ou excluir um relacionamento que realoca colunas de chave.
 
 Quando uma coluna deixaria de carregar `pii` por completo, o movimento é recusado até você decidir. A UI mostra um resumo do que cada coluna movida perde e ganha, perdas primeiro.
 
@@ -363,7 +365,7 @@ O que conta é se o negócio usa a palavra. Um identificador de lote de ETL tem 
 
 ## Trabalhar com a ontologia {: #working-with-the-ontology }
 
-Abra **Ontologia** na barra de navegação. O painel esquerdo lista cada termo com seu papel, seu status quando não aprovado e seu chip de ancoragem. Os filtros **Status** e **Ancoragem** reduzem a lista por cada um, a caixa **Obsoleto** mostra ou oculta termos obsoletos, **Para revisão** a reduz a termos com achados, e **Relacionado a** a reduz a termos com uma ligação Relacionado a. Clique em um termo para abrir o painel dele.
+Abra **Contexto** na barra de navegação, depois **Ontologia**. O painel esquerdo lista cada termo com seu papel, seu status quando não aprovado e seu chip de ancoragem. Os filtros **Status** e **Ancoragem** reduzem a lista por cada um, a caixa **Obsoleto** mostra ou oculta termos obsoletos, **Para revisão** a reduz a termos com achados, e **Relacionado a** a reduz a termos com uma ligação Relacionado a. Clique em um termo para abrir o painel dele.
 
 O painel mostra lado a lado o papel, o status e a ancoragem do termo, e, para uma propriedade, a marca de PII com o número de colunas que ela cobre. Um termo ⏚ esmaecido nomeia os rascunhos cuja aprovação o ancoraria. Um termo obsoleto ou retirado mostra quem mudou o status e por quê. Um termo com achados abre com uma seção **Para revisão**: clique em um achado para ver o que foi encontrado e a ação que o corrige.
 
@@ -377,8 +379,8 @@ Aprovar, retirar e vincular um termo mudam, cada um, o que alcança dados. Antes
 
 **Editar** abre o termo inteiro como um formulário. Salvar aplica todas as alterações juntas.
 
-- **Renomeie** o termo para mudar a redação sem mover as colunas.
-- **Adicione uma definição** digitando-a, ou clique no botão de rascunho de IA para gerar um ponto de partida a partir do nome do termo, das colunas e dos relacionamentos. O rascunho só é salvo quando você salva o formulário.
+- **Renomeie** o termo para mudar a redação sem mover as colunas. O nome de um termo deve ser único dentro de cada um dos seus domínios; criar ou renomear um termo só é recusado quando outro termo com o mesmo nome já pertence a um dos seus domínios. Dois termos podem ter o mesmo nome quando pertencem a domínios diferentes.
+- **Adicione uma definição** digitando-a, ou clique no botão de rascunho de IA para gerar um ponto de partida. O assistente recebe a descrição e o tipo de cada coluna vinculada, o nome e a descrição da sua tabela e alguns valores de amostra lidos como você pelo caminho governado (máscaras e redação aplicadas, nenhum para uma coluna sensível). Ele recebe também as definições dos termos relacionados que têm uma. O rascunho define o conceito de negócio, não a coluna, e só é salvo quando você salva o formulário. Onde a tabela de uma coluna vinculada não pode ser lida para amostras (a fonte está inalcançável, ou o seu papel não pode lê-la), o assistente redige sem as amostras dessa tabela e nomeia as tabelas que não deram nenhuma.
 - **Reivindique colunas** para mover colunas de outros termos para este, ou escolha **Mover para termo** ao lado de uma das suas próprias colunas. Cada coluna pertence a um termo. Colunas de chave seguem a sua classe e não podem ser movidas.
 - **Ancore tabelas** em uma classe, ou remova-as.
 - **Marque PII** em uma propriedade.
@@ -387,9 +389,39 @@ Aprovar, retirar e vincular um termo mudam, cada um, o que alcança dados. Antes
 
 Ao lado de Editar, o painel oferece as ações de status que o termo permite: **Aprovar** um rascunho definido, **Marcar obsoleto** um termo aprovado, **Retirar** qualquer termo em serviço, e **Restaurar** um obsoleto ou retirado.
 
-No menu ✨, **Definições** preenche toda definição em branco em uma passada e nunca sobrescreve o texto de uma pessoa. **Relações** adiciona arestas tipadas em toda a lista de termos; propostas que nomeiam termos desconhecidos, o mesmo termo duas vezes ou um tipo não reconhecido são descartadas. Cada Relacionado a que ele adiciona é listado para revisão, como descreve [Como o assistente de relacionamentos escolhe](#how-the-relationship-assistant-chooses).
+No menu ✨, **Definições** preenche toda definição em branco em uma passada e nunca sobrescreve o texto de uma pessoa. **Relações** adiciona arestas tipadas em toda a lista de termos; propostas que nomeiam termos desconhecidos, o mesmo termo duas vezes ou um tipo não reconhecido são descartadas. Cada Relacionado a que ele adiciona é listado para revisão, como descreve [Como o assistente de relacionamentos escolhe](#how-the-relationship-assistant-chooses). Os dois assistentes trabalham dentro dos domínios selecionados no momento no filtro de domínio: o que leem, propõem e escrevem fica limitado a esses domínios.
 
-O banner **Rascunho** em um termo diz se ele ainda precisa de uma definição (dê um alias à coluna ou adicione uma) ou só da sua aprovação. Um banner separado diz quando um termo não alcança dados: relacione-o a um termo que tenha dados.
+O banner **Rascunho** em um termo diz se ele ainda precisa de uma definição (dê um alias à coluna ou adicione uma) ou só da sua aprovação. Um banner separado diz quando um termo não alcança dados. Relacione-o a um termo que tenha dados.
+
+### Encontrar termos em documentos e tabelas {: #finding-terms-in-documents-and-tables }
+
+**Find terms**, no menu ✨, propõe termos novos a partir de uma fonte em que a sua organização já escreve as suas definições. Toda proposta cai em uma fila de revisão como rascunho, com as passagens de onde veio. Nada entra na ontologia até você aceitar. Você precisa do direito de curar o glossário.
+
+Escolha de onde vêm os termos e depois os domínios em que você está trabalhando. Os termos novos são colocados nesses domínios.
+
+| Fonte | O que é lido | Modelo de IA |
+| --- | --- | --- |
+| **Um documento**, da biblioteca de referência | Um documento que já está na biblioteca | Sim |
+| **Um documento**, como um arquivo novo | PDF, Word (`.docx`), Markdown, HTML, texto simples ou XML do eCFR. Ele entra na biblioteca de referência como proposto | Sim |
+| **Um documento**, como uma URL | Uma página ou arquivo servido por `http` ou `https`, buscado uma vez. Ele entra na biblioteca de referência como proposto | Sim |
+| **Uma tabela**, Termos e definições | Uma linha por termo: uma coluna de termo e uma coluna de definição | Não |
+| **Uma tabela**, Texto a ler | Uma passagem por linha: uma coluna de ID e uma coluna de texto | Sim |
+
+**Documentos.** O modelo de IA lê as passagens do documento em busca dos conceitos que ele define e usa, como conceitos de negócio, papéis, políticas e regulamentos. Ele nunca propõe uma pessoa ou empresa nomeada. Variantes de um conceito viram sinônimos de um candidato. A definição de um candidato recebe o selo **Defined in the document** quando uma passagem a define de forma explícita, ou **Synthesized** quando é tirada de várias passagens. Um regulamento publicado no eCFR pode ser lido direto da sua API XML, citado por seção e por cada termo definido:
+
+```text
+https://www.ecfr.gov/api/versioner/v1/full/2026-10-15/title-31.xml?part=1010&section=1010.311
+```
+
+**Uma tabela de termos e definições.** Use para um dicionário de dados, um glossário de negócio mantido como linhas, ou qualquer tabela registrada que já pareie um termo com a sua definição. Escolha o seu domínio, a tabela, a coluna de termo e a coluna de definição. Nenhum modelo é consultado, então nenhum precisa ser definido e nada conta contra o orçamento de IA do seu papel. Cada linha é oferecida como um termo cuja definição recebe o selo **Defined in the table**. Linhas que nomeiam o mesmo termo viram um candidato: a definição da primeira linha é a sua definição, e as outras são mantidas como passagens de apoio. A varredura termina assim que você a inicia.
+
+**Uma tabela de texto.** Use para documentação mantida como linhas, como texto de políticas ou artigos de base de conhecimento. Escolha o domínio, a tabela, uma coluna de ID e uma coluna de texto. O modelo lê cada linha como uma passagem, e toda proposta cita as linhas de onde veio pelo seu ID. Deixe de fora texto transacional, como chamados de suporte. Ele raramente define um termo.
+
+De qualquer forma, uma tabela é lida como o seu papel atuante a lê, então as regras de linha e as máscaras dela se aplicam, e nenhum texto que você não possa ler chega ao modelo. Uma varredura de tabela não acrescenta nada à biblioteca de referência. Se um limite de linhas corta a leitura, a varredura é recusada e nomeia o limite, porque uma varredura de parte de uma tabela deixaria linhas de fora sem avisar.
+
+**O modelo e o seu orçamento.** Uma varredura que lê texto usa o modelo de IA que a sua organização escolheu para **Find terms** em **Admin → AI Models**. Até que um seja escolhido, a varredura é recusada e a mensagem diz onde defini-lo. Uma varredura de texto conta contra o orçamento de IA do seu papel, e uma tabela cujas linhas não caberiam no orçamento é recusada antes de a varredura começar. Uma varredura em andamento mostra o seu modelo e o seu progresso, e **Cancel scan** a interrompe.
+
+**Revisão.** A fila de revisão de cada varredura lista todo candidato como um termo novo, um duplicado de um termo existente, ou outro nome para um. **Accept** adiciona um termo novo, **Merge** incorpora um candidato ao termo com que ele corresponde e **Reject** o descarta. **Accept selected** decide vários de uma vez, como cada um propõe. **Propose relationships** então executa o assistente de relacionamentos sobre a ontologia, inclusive os termos que você acabou de aceitar. **Scan again** relê o documento ou a tabela. As decisões anteriores permanecem, e a nova varredura mostra apenas o que a ontologia ainda não tem e o que corresponde aos seus termos.
 
 ## Consultar a ontologia {: #querying-the-ontology }
 
@@ -479,7 +511,7 @@ Uma **vinculação de termo**, isto é, um termo vinculado a uma coluna e regist
 
 Todo termo de classe que não está retirado vira uma view no esquema `ontology` com o nome desse termo, com espaços trocados por sublinhados. Uma classe ancorada em uma tabela gera uma view; uma classe ancorada em várias tabelas gera a união dessas tabelas.
 
-Em uma view de união, aparecem as linhas de toda tabela de origem. A coluna `_source_table` identifica de qual tabela veio cada linha: contém o nome qualificado da tabela, `domain.table`. Uma coluna de propriedade que uma tabela de origem não vincula é `NULL` para as linhas dela. Uma propriedade vinculada a várias colunas de uma mesma tabela vira uma coluna de array.
+Em uma view de união, aparecem as linhas de toda tabela de origem. A coluna `_source_table` identifica de qual tabela veio cada linha ao conter o nome qualificado da tabela, `domain.table`. Uma coluna de propriedade que uma tabela de origem não vincula é `NULL` para as linhas dela. Uma propriedade vinculada a várias colunas de uma mesma tabela vira uma coluna de array.
 
 Toda coluna de uma view de classe corresponde a uma propriedade vinculada. A view é governada pelo mesmo pipeline que qualquer outra leitura.
 

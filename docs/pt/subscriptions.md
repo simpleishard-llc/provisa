@@ -14,7 +14,7 @@ Subscriptions têm como alvo uma **tabela registrada**:
 
 ### Auto-instalação de trigger PostgreSQL {: #postgresql-trigger-auto-installation }
 
-O Provisa automaticamente instala triggers `AFTER INSERT OR UPDATE OR DELETE` em todas as tabelas PostgreSQL **pré-aprovadas** na inicialização. Esses triggers chamam `pg_notify('provisa_{table}', ...)` para que DML bruto (não apenas mutações do Provisa) seja captado pelas subscriptions.
+O Provisa automaticamente instala triggers `AFTER INSERT OR UPDATE OR DELETE` em todas as tabelas PostgreSQL **pré-aprovadas** na inicialização. Esses triggers chamam `pg_notify('provisa_{table}', ...)` para que as subscriptions captem o DML bruto, e não apenas as mutações do Provisa.
 
 Se a instalação do trigger falhar (ex.: privilégio insuficiente, porque a função do banco de dados deve possuir a tabela), o Provisa recorre ao polling por marca d'água para aquela tabela, desde que um `watermark_column` esteja configurado. Um aviso é registrado no log.
 
@@ -67,11 +67,11 @@ A entrega é selecionada por `live.strategy` na config da tabela:
 
 ### LISTEN/NOTIFY
 
-O Provisa emite `LISTEN <channel>` em uma conexão PG persistente. Mutações do Provisa disparam `NOTIFY` automaticamente. Escritores externos devem chamar `NOTIFY <channel>, '<payload>'` após escritas. Nenhuma infraestrutura adicional é exigida.
+O Provisa emite `LISTEN <channel>` em uma conexão PG persistente. Mutações do Provisa disparam `NOTIFY` automaticamente. Escritores externos devem chamar `NOTIFY <channel>, '<payload>'` após escritas. Isso não exige infraestrutura adicional.
 
 ### Polling
 
-O Provisa reexecuta a consulta de origem periodicamente, selecionando apenas linhas onde `watermark_column > last_watermark`. Diffs são emitidos como eventos SSE. O poll não consegue ver hard deletes: uma linha removida não deixa marca d'água avançando. Para tornar uma exclusão visível, use um soft delete (ex.: defina uma flag `deleted_at`) que avance a coluna de marca d'água; a exclusão então chega como um evento de atualização carregando o marcador de soft-delete.
+O Provisa reexecuta a consulta de origem periodicamente, selecionando apenas linhas onde `watermark_column > last_watermark`. Diffs são emitidos como eventos SSE. O poll não consegue ver hard deletes, porque uma linha removida não deixa marca d'água avançando. Para tornar uma exclusão visível, use um soft delete (ex.: defina uma flag `deleted_at`) que avance a coluna de marca d'água; a exclusão então chega como um evento de atualização carregando o marcador de soft-delete.
 
 Config de poll de tabela (em `provisa.yaml`):
 
@@ -89,7 +89,7 @@ tables:
 
 ### CDC Debezium {: #debezium-cdc }
 
-Requer um conector Debezium em execução escrevendo no Kafka. O Provisa consome o tópico Kafka e encaminha eventos de mudança para os clientes SSE conectados.
+Isso exige um conector Debezium em execução escrevendo no Kafka. O Provisa consome o tópico Kafka e encaminha eventos de mudança para os clientes SSE conectados.
 
 O transporte CDC é configurado uma vez por fonte em um bloco `cdc`; tópicos são derivados como `{topic_prefix}.{schema}.{table}` e nunca repetidos por tabela. Cada tabela então seleciona `strategy: debezium`:
 
@@ -140,7 +140,7 @@ Um registry fora do ar ou que rejeita as credenciais é recusado quando a assina
 | `bearer` | `schema_registry_token` | `Authorization: Bearer <token>` (um token estático) |
 | `mtls` | `schema_registry_client_cert`, `schema_registry_client_key` | O certificado do cliente, no handshake TLS |
 
-`schema_registry_ca` é opcional com qualquer método: um pacote de CA em que confiar quando o certificado do registry não é assinado por uma autoridade pública.
+`schema_registry_ca` é opcional com qualquer método. É um pacote de CA em que confiar quando o certificado do registry não é assinado por uma autoridade pública.
 
 A senha e o token seguem o contrato de segredos. Um valor digitado no formulário da fonte é guardado no cofre da organização e a fonte mantém uma referência `${secret:NAME}`; uma referência escrita em um arquivo de configuração (`${env:...}`, `${secret:...}`) é mantida como foi escrita. O certificado, a chave e o pacote de CA são arquivos que o processo do servidor do Provisa abre, nomeados por caminho absoluto.
 

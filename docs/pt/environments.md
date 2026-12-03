@@ -1,6 +1,6 @@
 # Ambientes {: #environments }
 
-Um ambiente é uma cópia com nome do modelo governado de uma organização. Fisicamente, a cópia é um esquema PostgreSQL à parte: um esquema de verdade, sem coluna discriminadora nem prefixo. Por isso toda consulta de repositório existente está correta dentro de um ambiente sem ser reescrita, e um predicado esquecido não consegue deixar as linhas de um ambiente serem lidas a partir de outro.
+Um ambiente é uma cópia com nome do modelo governado de uma organização. Fisicamente, a cópia é um esquema PostgreSQL à parte, um esquema de verdade com nenhuma coluna discriminadora e nenhum prefixo. Por isso toda consulta de repositório existente está correta dentro de um ambiente sem ser reescrita, e um predicado esquecido não consegue deixar as linhas de um ambiente serem lidas a partir de outro.
 
 Toda organização começa com um ambiente chamado `prod`. Ele não pode ser excluído nem renomeado.
 Uma requisição que não nomeia ambiente algum é servida por `prod`; uma requisição que nomeia um ambiente inexistente
@@ -13,6 +13,24 @@ Para preencher um ambiente que não é de produção com dados seguros de usar, 
 ## Nomes de ambiente {: #environment-names }
 
 Um nome precisa corresponder a `[a-z][a-z0-9_]{1,31}`: de dois a trinta e dois caracteres entre letras minúsculas, dígitos e sublinhados, começando por uma letra. `prod` e nomes que começam com `pg_` são recusados. O comprimento máximo para uma organização depende do id dela. O PostgreSQL trunca em silêncio um identificador com mais de 63 bytes, e o limite protege contra o nome de esquema mais longo que um ambiente deriva.
+
+## Estágios {: #stages }
+
+Todo ambiente declara um de quatro estágios: produção, pré-produção, teste e desenvolvimento. `prod` começa como produção, e um ambiente novo começa como desenvolvimento. Qualquer número de ambientes pode compartilhar um estágio, então você pode ter vários ambientes de produção, um por região, por exemplo.
+
+Use pré-produção para um ambiente que espelha a produção. Ele guarda o mesmo modelo, e suas fontes costumam estar vinculadas a espelhos da produção. Depure incidentes de produção ali.
+
+O estágio é um rótulo para relatórios e exibição. Ele nunca muda o que alguém pode fazer. Isso vem apenas das funções atribuídas no ambiente. Você vê o estágio ao lado do nome de cada ambiente no seletor de ambientes. Os relatórios de uso, saúde das consultas, negação de políticas e custo podem ser filtrados e agrupados por ele. O log de auditoria e as exportações de catálogo e de linhagem também o carregam, para que um catálogo a jusante distinga os ativos de produção dos demais.
+
+Mude um estágio na coluna Stage da página Ambientes, ou pela API:
+
+```bash
+curl -X PATCH https://provisa.example.com/admin/orgs/acme/environments/eu_prod \
+  -H 'Content-Type: application/json' \
+  -d '{"stage": "production"}'
+```
+
+O criador de um ambiente pode mudar o estágio dele, e um org admin também. Cada mudança é registrada no log de auditoria com o estágio que ela substituiu.
 
 ## O que uma cópia carrega {: #what-a-copy-carries }
 
@@ -27,18 +45,14 @@ Toda tabela do esquema da organização cai em exatamente uma classe. A classifi
 | NEVER_SENSITIVE | org_secrets, user_directory | Nunca copiadas |
 | NEVER_RUNTIME | mv_refresh_log, relationship_candidates, admin_audit_log, e outras | Nunca copiadas |
 
-`SEEDED_AT_CREATION` existe para resolver um problema específico. Um ambiente novo precisa de funções e
-atribuições ou abre sem ninguém capaz de agir. Mas um merge posterior que carregasse a linha `developer`
-de `prod` sobrescreveria a versão restrita de que uma branch restrita poderia precisar, tornando o caminho de revisão
-a rota de escalada. Então funções e atribuições viajam uma vez, na criação, e depois disso são a resposta
-de cada ambiente.
+`SEEDED_AT_CREATION` existe porque um ambiente novo precisa de funções e atribuições, ou abre sem ninguém capaz de agir. Então funções e atribuições viajam uma vez, na criação, e depois cada ambiente guarda as suas. Um merge posterior nunca leva as atribuições de `prod` para um branch, nem as de um branch para `prod`. Quem tem qual função em um ambiente continua sendo decisão desse ambiente.
 
 ## Vínculos {: #bindings }
 
 Vínculos são as colunas que dizem para onde uma fonte aponta de fato: `host`, `port`, `database`, `username` e as demais. Eles nunca viajam numa cópia. Um ambiente ainda não vinculado é marcado como `unbound` em vez de ficar em branco, porque um host vazio não é o mesmo que nenhum host, e o montador de conexões o leria como `localhost:5432`.
 
 Um ambiente criado de qualquer forma exceto Unbound copia a conexão de cada fonte do seu pai,
-exatamente como o pai a escreveu: uma referência `${secret:...}` ou `${env:...}` é copiada como essa
+exatamente como o pai a escreveu. Uma referência `${secret:...}` ou `${env:...}` é copiada como essa
 referência, nunca resolvida. Após a criação a cópia é a linha própria do ambiente, editável na página
 Fontes, e nada é resolvido por meio do pai quando o runtime do ambiente é construído.
 O campo `binding` de cada fonte diz de onde veio sua conexão: `copied`, `own` (informada neste
@@ -48,7 +62,7 @@ Um merge ou deploy não leva conexões, então uma fonte que ele introduz chega 
 
 ## A projeção git {: #the-git-projection }
 
-Toda escrita no modelo faz commit do resultado no branch git do ambiente. Fazer deploy de uma árvore exige uma chamada explícita: um pull request mesclado no host git não faz o próprio deploy.
+Toda escrita no modelo faz commit do resultado no branch git do ambiente. Fazer deploy de uma árvore exige uma chamada explícita. Um pull request mesclado no host git não faz o próprio deploy.
 
 Cada entidade ganha um arquivo. O caminho é o endereço `provisa://` da entidade sem o esquema e a organização: `provisa://acme/sales/tables/Order` vira `sales/tables/Order.yaml`. Fontes vão para `sources/`, commands para `commands/` e métricas para `metrics/`. Linhas filhas que dependem de um pai (colunas, relacionamentos, regras de RLS) são gravadas dentro do arquivo do pai, sem arquivos próprios.
 
@@ -94,33 +108,35 @@ Um pull é recusado quando as duas linhas **divergiram**, ou seja, cada uma tem 
 
 ## Histórico {: #history }
 
-Todo deploy avança o cursor do ambiente na sua própria linha de commits. Desfazer volta um commit, e refazer avança de novo em direção ao ponto de onde o desfazer partiu. Nenhum dos dois remove um commit: voltar acrescenta uma posição e deixa o histórico como está.
+Todo deploy avança o cursor do ambiente na sua própria linha de commits. Desfazer volta um commit, e refazer avança de novo em direção ao ponto de onde o desfazer partiu. Nenhum dos dois remove um commit. Voltar acrescenta uma posição e deixa o histórico como está.
 
 Uma branch é semeada na ponta do ambiente do qual foi criada, então um desfazer para naquele
 ponto de semeadura e não caminha para os commits do ambiente pai.
 
-As flags `can_undo` e `can_redo` vêm com a resposta da lista de ambientes. As duas valem `false` quando a projeção não tem o commit que o plano de controle nomeia, um estado que o desenho admite e chama de **divergente**. Um nó cujo armazenamento de repositório nunca recebeu um certo commit continua listando seus ambientes; só as respostas do histórico mudam.
+As flags `can_undo` e `can_redo` vêm com a resposta da lista de ambientes. As duas valem `false` quando a projeção não tem o commit que o model store nomeia, um estado que o desenho admite e chama de **divergente**. Um nó cujo armazenamento de repositório nunca recebeu um certo commit continua listando seus ambientes; só as respostas do histórico mudam.
 
 ## Autorização {: #authorization }
 
-Ambientes são governados por dois direitos. Nenhum deles é de um analista por padrão.
+O que você pode fazer em um ambiente vem apenas das funções atribuídas a você ali. As funções e suas atribuições ficam no esquema próprio de cada ambiente, então atribuir a alguém Developer em `dev` não lhe dá nada em `prod`. Nenhum ambiente acrescenta, remove ou substitui um direito. As funções padrão significam a mesma coisa em todo lugar.
 
-| Direito | Quem o detém (semeado) | O que ele governa |
+Molde `prod` por atribuição. Um membro que não deve gravar dados nem alterar o modelo em produção tem Analyst ali e Developer nos próprios ambientes. Um pipeline que grava em produção tem Data writer apenas em `prod`. Em `prod`, membros, atribuições de funções e de direitos, conexões, credenciais e metadados de negócio são alterados diretamente por quem tem o direito. A estrutura do modelo e a política de acesso costumam chegar por merge ou deploy, mas quem tem o direito também pode alterá-las em `prod`.
+
+Quatro direitos governam os próprios ambientes.
+
+| Direito | Quem o detém (funções padrão) | O que ele governa |
 | --- | --- | --- |
-| `environment_management` | org_admin, developer | Criar e excluir ambientes |
-| `environment_switch` | org_admin, developer | Ser servido por qualquer ambiente que não seja prod |
+| `environment_switch` | Viewer, e portanto toda função padrão construída sobre ela | Ser servido por um ambiente que não seja `prod` |
+| `environment_owned_management` | Developer | Criar um ambiente, e excluir ou mudar o estágio de um que você criou |
+| `environment_management` | Org admin | Criar, excluir e proteger qualquer ambiente |
+| `environment_data` | Org admin | As escolhas de dados de um ambiente, como o modo de dados e os vínculos de fontes |
 
-`prod` não precisa de direito nenhum. É ele que atende uma requisição que não nomeia ambiente, e recusá-lo seria recusar toda requisição.
+`prod` não precisa de direito nenhum. Ele atende toda requisição que não nomeia ambiente, e recusá-lo seria recusar toda requisição.
 
-A verificação acontece onde o ambiente é escolhido, antes de chegar a qualquer rota. Um membro sem `environment_switch` é recusado em todas as superfícies de uma vez (HTTP, GraphQL, SQL e os protocolos de rede), porque o ambiente é fixado no middleware e não em handlers individuais.
-
-Um analista sem direito de ambiente algum pode consultar `prod` e não vê o seletor de ambiente.
-Um contratado a quem se concede a função de analista não vê interface de ambientes e não pode criar nem entrar em
-nenhum ambiente que não seja produção.
+A verificação acontece onde o ambiente é escolhido, antes de chegar a qualquer rota. Como o ambiente é fixado no middleware, uma única verificação cobre HTTP, GraphQL, SQL e os protocolos de rede de uma vez. Um login que não tem função no ambiente que nomeia é recusado ali, então os ambientes em que você pode entrar são aqueles em que você está atribuído.
 
 ### Autoridade do dono do ambiente {: #environment-owner-authority }
 
-Criar um ambiente é o único caminho pelo qual um membro só de leitura ganha direitos de edição do modelo. Dentro de um ambiente que criou, o criador tem as capacidades do papel `developer`, menos os direitos sobre dados (`write`, `full_results`, `usage`): direitos para construir o modelo, sem direitos sobre os dados.
+Dentro de um ambiente que você criou, você tem as capacidades da função Developer, sejam quais forem as funções atribuídas a você ali, menos `usage`. Isso permite construir o modelo no seu próprio branch. Consultar, gravar e obter resultados completos vêm apenas das funções atribuídas a você nesse ambiente.
 
 A concessão é derivada de `environments.created_by` no momento da autorização, nunca escrita em uma
 tabela de concessões. Excluir o ambiente a remove no mesmo ato.
@@ -138,7 +154,7 @@ quando solicitado; ele é proposto, e alguém diferente de quem solicitou precis
 Um pedido de mesclagem é uma linha gravada, e nenhuma caixa de confirmação o substitui. Quem aprova é, por definição, outra pessoa que não o solicitante e não está presente no momento do pedido. Uma confirmação passageira forçaria a aprovação dentro da sessão do solicitante, que é justamente o que a regra proíbe.
 
 A linha da requisição carrega o relatório de merge ao lado da mensagem de quem solicitou. A obsolescência é derivada
-no momento da leitura, nunca armazenada: replanejar na leitura e comparar com o relatório armazenado é
+no momento da leitura, nunca armazenada, porque replanejar na leitura e comparar com o relatório armazenado é
 a única versão que não pode estar errada. Uma requisição obsoleta precisa ser refeita. Quem solicita não pode
 aprovar a própria requisição.
 
@@ -182,7 +198,7 @@ provisa env deploy --org acme --env prod --ref "origin/main" \
 
 ## Veja também {: #see-also }
 
-- [Implantação](deployment.md) — como levantar o plano de controle ao qual os ambientes se conectam
-- [Commands](commands.md) — funções rastreadas e webhooks que aparecem na árvore de cada ambiente
-- [Criar ambientes de teste](test-data.md) — perfilar a produção, declarar dados falsos, gerar dados sintéticos para um ambiente que não é de produção
-- [Métodos de dados falsos](fake-methods.md) — cada tipo de dado falso e cada método que uma coluna pode declarar
+- [Implantação](deployment.md): como levantar o plano de controle ao qual os ambientes se conectam
+- [Commands](commands.md): funções rastreadas e webhooks que aparecem na árvore de cada ambiente
+- [Criar ambientes de teste](test-data.md): perfilar a produção, declarar dados falsos, gerar dados sintéticos para um ambiente que não é de produção
+- [Métodos de dados falsos](fake-methods.md): cada tipo de dado falso e cada método que uma coluna pode declarar
