@@ -2259,6 +2259,10 @@ def transpile(
     Returns:
         SQL string in target dialect.
     """
+    if isinstance(pg_sql, str) and not pg_sql.strip():
+        # PostgreSQL's empty query holds no statement, so it is written as none in every dialect,
+        # as SQLGlot's own transpile of it answered before the steps read one tree.
+        return ""
     tree, said = _statement(pg_sql)
     tree, identify = _lowered(
         tree,
@@ -2866,5 +2870,5 @@ def _strip_schema_qualifiers(tree: exp.Expr) -> exp.Expr:
 
 # ── CTE rewriter ──────────────────────────────────────────────────────────────
 # Trino does not support correlated scalar subqueries in SELECT.
-# _rewrite_correlated_json_to_ctes hoists each json_object/json_agg correlated
+# rewrite_correlated_subqueries_for_trino hoists each correlated scalar
 # subquery from SELECT into a CTE, then replaces it with a LEFT JOIN reference.

@@ -81,8 +81,11 @@ def pg_type_name(data_type: exp.DataType, *, sized: bool = False) -> str:
         return f"{pg_type_name(data_type.expressions[0], sized=sized)}[]"
     if this == _T.USERDEFINED:
         kind = data_type.args["kind"]
-        parts = kind.flatten() if isinstance(kind, exp.Dot) else [kind]
-        name = ".".join(_identifier(p) for p in parts).lower()
+        if isinstance(kind, str):  # a type built by its name (DataType.build(..., udt=True))
+            name = kind.lower()
+        else:
+            parts = kind.flatten() if isinstance(kind, exp.Dot) else [kind]
+            name = ".".join(_identifier(p) for p in parts).lower()
     else:
         params = data_type.expressions
         if this in (_T.DOUBLE, _T.FLOAT) and params:
