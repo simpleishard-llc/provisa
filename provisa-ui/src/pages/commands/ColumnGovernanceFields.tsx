@@ -11,14 +11,18 @@
 // REQ-1679: per-column governance of an action's response — the shape a table column carries
 // (visible_to and its ordered mask list), on an output-contract column or an inline return field. The
 // keys are the wire keys: the column dict is stored as posted and read back by the server as is.
+// REQ-2365: the editor shows only the explicitly chosen roles; the optional `roles` prop enables the
+// "Also admits N roles through inheritance" line beneath the MultiSelect.
 
 import React from "react";
 import { useTranslation } from "react-i18next";
 import { Text } from "@mantine/core";
 import { MultiSelect } from "../../components/MultiSelect";
+import { RestrictedToInherited } from "../../components/RestrictedToInherited";
 import { MaskListEditor } from "../../components/MaskListEditor";
 import type { MaskEntry } from "../../lib/masks";
 import { FieldGroup, FormField } from "../../components/form/FormLayout";
+import type { RoleNode } from "../../components/restrictedToRoles";
 
 export interface GovernedColumn {
   name: string;
@@ -32,6 +36,8 @@ interface Props {
   onChange: (patch: Partial<GovernedColumn>) => void;
   testId: string;
   roleOptions: { id: string; label: string }[];
+  /** The roles tree for the "also admits N roles through inheritance" line (REQ-2365). */
+  roles?: RoleNode[];
 }
 
 export function ColumnGovernanceFields({
@@ -39,6 +45,7 @@ export function ColumnGovernanceFields({
   onChange,
   testId,
   roleOptions,
+  roles,
 }: Props): React.ReactElement {
   const { t } = useTranslation();
   return (
@@ -54,8 +61,15 @@ export function ColumnGovernanceFields({
           options={roleOptions}
           value={col.visible_to ?? []}
           // No grant list is the command's public shape (REQ-1679), so none is stored as null.
-          onChange={(roles) => onChange({ visible_to: roles.length ? roles : null })}
+          onChange={(r) => onChange({ visible_to: r.length ? r : null })}
         />
+        {roles && (
+          <RestrictedToInherited
+            value={col.visible_to ?? []}
+            roles={roles}
+            testId={`${testId}-inherited`}
+          />
+        )}
       </FormField>
       <FormField size="full">
         <Text size="sm" fw={500} mb={4}>

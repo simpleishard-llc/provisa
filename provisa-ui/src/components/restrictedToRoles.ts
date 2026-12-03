@@ -12,6 +12,8 @@
 // every role that inherits from it (security/inheritance.py: a union up the chain), so a restriction
 // entry admits, beyond the roles it names, every role whose ancestors include all of them. The cell
 // shows the topmost admitted roles, each opening to the roles inheriting directly from it.
+// The editor shows only the explicitly chosen roles; allInheritingRoles counts those admitted by
+// inheritance (not explicitly named) for the "Also admits N roles through inheritance" line.
 
 import { grantParts } from "../lib/grants";
 
@@ -115,6 +117,18 @@ export function topmostEntries(entries: readonly string[], roles: readonly RoleN
     if (parts.length > 1) return true;
     return !(parentsOf.get(e) ?? []).some((p) => admitted.has(p));
   });
+}
+
+/** All roles admitted by inheritance across a list of entries, excluding the explicitly named roles
+ *  themselves. Used by the editor to show "Also admits N roles through inheritance" (REQ-2365). */
+export function allInheritingRoles(entries: readonly string[], roles: readonly RoleNode[]): string[] {
+  if (entries.length === 0) return [];
+  const explicitParts = new Set(entries.flatMap((e) => grantParts(e)));
+  const admitted = new Set<string>();
+  for (const entry of entries) {
+    for (const r of inheritingRoles(entry, roles)) admitted.add(r);
+  }
+  return roles.map((r) => r.id).filter((id) => admitted.has(id) && !explicitParts.has(id));
 }
 
 /** The roles an entry's chip expands to: for a role entry, the roles inheriting directly from it;
