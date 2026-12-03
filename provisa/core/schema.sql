@@ -1466,7 +1466,8 @@ CREATE TABLE IF NOT EXISTS entity_column_rules (
 -- reversal is recorded on the row. A refresh never recreates what an active exclusion names.
 CREATE TABLE IF NOT EXISTS entity_exclusions (
     id              SERIAL PRIMARY KEY,
-    entity          TEXT NOT NULL REFERENCES entities(name),
+    -- DEFERRABLE: a deploy clears then re-inserts entities in one transaction; exclusions survive.
+    entity          TEXT NOT NULL REFERENCES entities(name) DEFERRABLE INITIALLY DEFERRED,
     hub_key         TEXT NOT NULL,
     domain_id       TEXT,
     table_name      TEXT,
@@ -3617,3 +3618,21 @@ CREATE TABLE IF NOT EXISTS access_review_rows (
     reason        TEXT,
     UNIQUE (review_id, user_id, role_id, domain_id)
 );
+
+-- REQ-2281: entity_exclusions.entity FK must be DEFERRABLE so a deploy can clear then re-insert
+-- entities within one transaction without violating the constraint on the intermediate state.
+-- Exclusions are environment-local (NEVER_RUNTIME) and must survive a deploy unchanged.
+DO $$ BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.table_constraints
+        WHERE table_name = 'entity_exclusions'
+          AND constraint_name = 'entity_exclusions_entity_fkey'
+    ) THEN
+        ALTER TABLE entity_exclusions DROP CONSTRAINT entity_exclusions_entity_fkey;
+    END IF;
+    -- The constraint may have been created with a different name on some backends; remove any FK
+    -- on entity_exclusions.entity before adding the deferred one.
+    ALTER TABLE entity_exclusions ADD CONSTRAINT entity_exclusions_entity_fkey
+        FOREIGN KEY (entity) REFERENCES entities(name) DEFERRABLE INITIALLY DEFERRED;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;

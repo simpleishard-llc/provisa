@@ -1187,7 +1187,15 @@ entity_exclusions = Table(
     "entity_exclusions",
     metadata,
     Column("id", Integer, primary_key=True, autoincrement=True),
-    Column("entity", Text, ForeignKey("entities.name"), nullable=False),
+    # DEFERRABLE INITIALLY DEFERRED: a deploy clears and re-inserts entities within one transaction;
+    # checking this FK immediately would fail between the delete and the re-insert. Exclusions are
+    # environment-local (NEVER_RUNTIME), so they must survive the deploy intact (REQ-2281).
+    Column(
+        "entity",
+        Text,
+        ForeignKey("entities.name", deferrable=True, initially="DEFERRED"),
+        nullable=False,
+    ),
     Column("hub_key", Text, nullable=False),
     Column("domain_id", Text),
     Column("table_name", Text),
