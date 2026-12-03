@@ -2917,11 +2917,11 @@ def _govern_returning(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # py
     returning.set("expressions", governed)
 
 
-def govern_fragment(sql: str, gov_ctx: GovernanceContext) -> str:
-    """``sql`` — a read that becomes part of a larger statement (a view's body) — with the
+def govern_fragment(tree: exp.Expr, gov_ctx: GovernanceContext) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
+    """``tree`` — a read that becomes part of a larger statement (a view's body) — with the
     role's row filters, masks and column visibility applied. No row cap and no sampling: those
     bound the statement the fragment is put into."""
-    return _govern_selects(sqlglot.parse_one(sql, read="postgres"), gov_ctx).sql(dialect="postgres")
+    return _govern_selects(tree, gov_ctx)
 
 
 def apply_governance(
