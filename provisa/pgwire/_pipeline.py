@@ -5981,7 +5981,15 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
         _governed = _slot.cached()
         if _governed is None:
             _governed = await _govern_compiled(
-                sql, role_id, state, _session_vars, exec_params, sdl_joins=sdl_joins, as_of=as_of
+                sql,
+                role_id,
+                state,
+                _session_vars,
+                exec_params,
+                sdl_joins=sdl_joins,
+                as_of=as_of,
+                # REQ-913: the compiler's tree of this statement, when it built one.
+                tree=api_compiled.tree_of(sql) if api_compiled is not None else None,
             )
             # A write is not kept: its admission checks (view writes, unbound branch writes) run
             # per call.
@@ -6255,21 +6263,31 @@ async def _govern_compiled(
     *,
     sdl_joins: bool,
     as_of: str | None = None,
+    tree: Any | None = None,
 ) -> _GovernedCompiled:
     """The value-independent half of the compiled stage: parse, metric expansion, write admission,
-    validation, governance. ``sdl_joins``: see :func:`_govern_and_route_compiled`."""
+    validation, governance. ``sdl_joins``: see :func:`_govern_and_route_compiled`.
+
+    ``tree``: the statement as the GraphQL compiler built it (``CompiledQuery.tree_of(sql)``,
+    REQ-913), governed in place of a parse of ``sql``; None for a statement that arrives as
+    text (Cypher, SPARQL, a surface's own SQL), which is read once here."""
     import sqlglot as _sg
 
     from provisa.audit.pipeline import resolve_table_ids
     from provisa.compiler.sql_validator import READ, as_postgres
     from provisa.compiler.stage2 import govern, governed_tree
 
-    # REQ-1882: sqlglot tokenization off-loaded — see _off_loop's own docstring. This is the
-    # Flight SQL / gRPC compiled path's own parse, the same class of blocking call the raw-SQL
-    # path's prepare_front_end/_govern_and_route_planned already off-load above. REQ-913: read
-    # once, as written (the reading validation judges), the compiler still handing its statement
-    # over as text (the ast-graphql-compiler job hands it over as a tree).
-    _compiled_tree = await _off_loop(lambda: _sg.parse_one(sql, read=READ))
+    if tree is not None:
+        # REQ-913: the compiler's own tree, never parsed back from its text. Governed on a copy:
+        # the compiled query (and its tree) is kept and served again, and governance rewrites
+        # the statement in place (as_postgres, metric expansion).
+        _compiled_tree = tree.copy()
+    else:
+        # REQ-1882: sqlglot tokenization off-loaded — see _off_loop's own docstring. This is the
+        # compiled path's own parse of a statement handed over as text, the same class of
+        # blocking call the raw-SQL path's prepare_front_end/_govern_and_route_planned already
+        # off-load above. REQ-913: read once, as written (the reading validation judges).
+        _compiled_tree = await _off_loop(lambda: _sg.parse_one(sql, read=READ))
     # Nothing is defined through a query protocol: the compiled path's statements (Flight, gRPC,
     # Cypher, GraphQL, REST) meet the same refusal the raw-SQL path's do, at the same point —
     # parsed, not yet governed (provisa/compiler/definitions.py).
