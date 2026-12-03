@@ -375,6 +375,33 @@ async def store_key_fetches(
     )
 
 
+async def registered_key_fetches(conn: Connection, source_id: str, spec: dict) -> dict[str, dict]:
+    """REQ-2100: the key fetches each table already registered of OpenAPI source ``source_id``
+    is read by under ``spec``, the source's spec as it is registered again, in its row's layout
+    (``mapping["tables"]``, by table name). Each is computed as its registration computes it
+    (:func:`register_openapi_endpoint`): from the operation of the table's name and the table's
+    paging, over the response's fields, or the columns its steward declared for an operation that
+    declares none. A table whose operation ``spec`` no longer has raises :class:`NoOperation`: it
+    would have nothing to be read from."""
+    from provisa.core.paging import stored_paging
+
+    rows = (
+        await conn.execute_core(
+            select(api_endpoints.c.table_name, api_endpoints.c.columns, api_endpoints.c.pagination)
+            .where(api_endpoints.c.source_id == source_id)
+            .order_by(api_endpoints.c.table_name)
+        )
+    ).fetchall()
+    tables: dict[str, dict] = {}
+    for row in rows:
+        match = openapi_operation(spec, source_id, row.table_name, stored_paging(row.pagination))
+        # A declared table's response fields are the stored endpoint's (endpoint_columns wrote
+        # them from its registration); table_key_fetches reads only the non-parameter columns.
+        columns = list(row.columns) if match.columns_declared else endpoint_columns(match)
+        tables[row.table_name] = {BY_KEYS: table_key_fetches(spec, match, columns)}
+    return tables
+
+
 def held_key_fetches(state: Any, source_id: str, table_name: str) -> dict[str, dict]:
     """The key fetches registered ``table_name`` of OpenAPI source ``source_id`` is read by, as
     this process holds them with the source's spec; none for a table registered with none."""

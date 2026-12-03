@@ -13,7 +13,7 @@ lands it (``materialize_only``); every engine with a code host attach for it rea
 its pgwire sidecar instead (codesource.attach, federation.codehost_connectors), and a table of it
 lands by the code table rules: floored or replicated, kept for good, or a landing TTL above 0."""
 
-# Requirements: REQ-2251, REQ-2267
+# Requirements: REQ-1865, REQ-2100, REQ-2251, REQ-2267
 from __future__ import annotations
 
 from provisa.core.source_type_descriptor import SourceDescriptor
@@ -28,7 +28,10 @@ DESCRIPTORS: tuple[SourceDescriptor, ...] = (
         adapter_fetch=True,
         materialize_only=True,
         path_columns="resolved",
-        row_materialize_refused="an API source is filtered by its own parameters, not replicated row by row",
+        # REQ-2100, REQ-1865: a table's rows are fetched by a list of its key where its spec has
+        # an operation for it (openapi.by_keys, kept per table at registration); each table's own.
+        row_fetch_by_keys="provisa.events.source_loader:make_openapi_keyed_loader",
+        row_fetch_by_keys_per_table=True,
         takes_arguments=True,
     ),
 )
