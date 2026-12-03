@@ -182,6 +182,26 @@ def test_a_source_another_worker_deleted_loses_its_pool_and_entries(worker):
     assert set(worker.runtime.source_rows) == {"a"}
 
 
+def test_a_source_dropped_takes_its_tables_out_with_its_type(worker):
+    """A source leaves the rows a build reads (withdrawn, deleted, REQ-1921) and its type leaves
+    ``source_types`` here: its tables leave the published ``tables`` in the same step, so no
+    reader between this reconcile and the build's publish meets a table whose source has no type
+    (``is_native_read`` reads ``source_types[table["source_id"]]``)."""
+    from provisa.api.data.materialization import is_native_read
+
+    _reconcile([_row("a"), _row("b")])
+    worker.runtime.source_types.update(a="postgresql", b="postgresql")
+    kept = {"id": 1, "source_id": "a", "schema_name": "public", "table_name": "orders"}
+    dropped = {"id": 2, "source_id": "b", "schema_name": "public", "table_name": "items"}
+    worker.runtime.tables = [kept, dropped]
+    _reconcile([_row("a")])
+    assert worker.runtime.source_types == {"a": "postgresql"}
+    assert worker.runtime.tables == [kept]
+    assert [
+        is_native_read(t, worker.runtime.source_types, worker.state) for t in worker.runtime.tables
+    ] == [False]
+
+
 def test_a_source_another_worker_deleted_is_detached_from_this_workers_engine(worker, monkeypatch):
     """The deleting worker detaches the source from its engine (``_drop_source_on_engine``).
     Every other worker learns of the deletion only from its model reload, and must detach it

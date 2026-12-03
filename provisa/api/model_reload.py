@@ -163,6 +163,13 @@ async def _reconcile_sources(rows: dict[str, dict]) -> None:
             getattr(rt, name).pop(sid, None)
         state.graphql_remote_sources.pop(sid, None)
         forget_source_enums(rt, sid)
+    if removed:
+        # A source's tables leave with its type: every reader of the published tables types each
+        # one by its source (materialization.is_native_read), and the build publishes its own
+        # tables only at its end. Withdrawn or deleted (REQ-1921), the source's tables are served
+        # by no role from here on.
+        gone = set(removed)
+        rt.tables = [t for t in rt.tables if t["source_id"] not in gone]
     if added or changed:
         # REQ-1919: each source as the store holds it — an admin's edit governs, and the file's
         # declaration of the same id is never read.
