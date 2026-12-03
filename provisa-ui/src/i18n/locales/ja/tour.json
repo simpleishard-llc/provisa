@@ -79,7 +79,7 @@
       },
       "step2": {
         "title": "ソースを登録する",
-        "description": "➕ 新規接続はこのボタンから始まります。PostgreSQL、Snowflake、MongoDB、REST API、CSV、そして残りの 82 種類のコネクターです。"
+        "description": "➕ 新規接続はこのボタンから始まります。PostgreSQL、Snowflake、MongoDB、REST API、CSV、そして残りの {{count}} 種類のコネクターです。"
       },
       "step3": {
         "title_one": "{{count}}種類のソース、{{categories}}カテゴリ",

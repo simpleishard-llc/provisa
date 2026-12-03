@@ -32,7 +32,7 @@
     "all": "全部"
   },
   "dropdown": {
-    "moreMatch_one": "还有 1 项匹配。输入以缩小列表范围。",
+    "moreMatch_one": "还有 {{count}} 项匹配。输入以缩小列表范围。",
     "moreMatch_other": "还有 {{count}} 项匹配。输入以缩小列表范围。"
   },
   "roleSelector": {

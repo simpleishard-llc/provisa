@@ -79,7 +79,7 @@
       },
       "step2": {
         "title": "Register a source",
-        "description": "➕ New connections start with this button: PostgreSQL, Snowflake, MongoDB, a REST API, a CSV, and the rest of the 82 connectors."
+        "description": "➕ New connections start with this button: PostgreSQL, Snowflake, MongoDB, a REST API, a CSV, and the rest of the {{count}} connectors."
       },
       "step3": {
         "title_one": "{{count}} source type, {{categories}} categories",

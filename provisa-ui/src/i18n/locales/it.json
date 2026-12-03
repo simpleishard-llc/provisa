@@ -32,7 +32,7 @@
     "all": "tutti"
   },
   "dropdown": {
-    "moreMatch_one": "Corrisponde 1 altra opzione. Digita per restringere l'elenco.",
+    "moreMatch_one": "Corrisponde {{count}} altra opzione. Digita per restringere l'elenco.",
     "moreMatch_many": "Corrispondono altre {{count}} di opzioni. Digita per restringere l'elenco.",
     "moreMatch_other": "Corrispondono altre {{count}} opzioni. Digita per restringere l'elenco."
   },

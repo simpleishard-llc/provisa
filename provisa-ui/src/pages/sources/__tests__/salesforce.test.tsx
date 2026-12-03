@@ -25,9 +25,21 @@ import tour from "../../../i18n/locales/en/tour.json";
 import tourFr from "../../../i18n/locales/fr/tour.json";
 import tourRu from "../../../i18n/locales/ru/tour.json";
 import tourJa from "../../../i18n/locales/ja/tour.json";
+import tourDe from "../../../i18n/locales/de/tour.json";
+import tourEs from "../../../i18n/locales/es/tour.json";
+import tourHe from "../../../i18n/locales/he/tour.json";
+import tourHi from "../../../i18n/locales/hi/tour.json";
+import tourIt from "../../../i18n/locales/it/tour.json";
+import tourNl from "../../../i18n/locales/nl/tour.json";
+import tourPt from "../../../i18n/locales/pt/tour.json";
+import tourZh from "../../../i18n/locales/zh/tour.json";
+import tourZhHk from "../../../i18n/locales/zh-HK/tour.json";
 import { stepCopyParams } from "../../../tour/stepCopyParams";
 
-const TOURS = { en: tour, fr: tourFr, ru: tourRu, ja: tourJa } as const;
+const TOURS = {
+  en: tour, fr: tourFr, ru: tourRu, ja: tourJa, de: tourDe, es: tourEs, he: tourHe, hi: tourHi,
+  it: tourIt, nl: tourNl, pt: tourPt, zh: tourZh, "zh-HK": tourZhHk,
+} as const;
 
 // The tour text as the tour renders it: the catalog's own plural and {{count}} lookup.
 function tourText(lng: keyof typeof TOURS = "en") {
@@ -56,6 +68,12 @@ describe("the source pick list", () => {
     );
     for (const lng of ["fr", "ru", "ja"] as const) {
       expect(tourText(lng)("tour.steps.step3.title", params!)).toContain(String(SOURCE_TYPES.length));
+    }
+    const step2 = stepCopyParams("step2");
+    expect(step2).toEqual(params);
+    expect(t("tour.steps.step2.description", step2!)).toContain(`the rest of the ${SOURCE_TYPES.length} connectors`);
+    for (const lng of ["de", "es", "fr", "he", "hi", "it", "ja", "nl", "pt", "ru", "zh", "zh-HK"] as const) {
+      expect(tourText(lng)("tour.steps.step2.description", step2!)).toContain(String(SOURCE_TYPES.length));
     }
   });
 });

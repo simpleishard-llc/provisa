@@ -79,10 +79,11 @@
       },
       "step2": {
         "title": "Registra una sorgente",
-        "description": "➕ Le nuove connessioni iniziano da questo pulsante: PostgreSQL, Snowflake, MongoDB, un'API REST, un CSV e il resto dei 82 connettori."
+        "description": "➕ Le nuove connessioni iniziano da questo pulsante: PostgreSQL, Snowflake, MongoDB, un'API REST, un CSV e il resto dei {{count}} connettori."
       },
       "step3": {
         "title_one": "{{count}} tipo di fonte, {{categories}} categorie",
+        "title_many": "{{count}} di tipi di fonte, {{categories}} categorie",
         "title_other": "{{count}} tipi di fonte, {{categories}} categorie",
         "description": "Un selettore elenca ogni tipo, raggruppato per categoria: <strong>Abbonamenti, RDBMS, Data warehouse cloud, Analytics, Data lake, NoSQL, Resolver di codice, Grafi, File, API, Streaming, Enterprise, Qualità dei dati, Altro</strong>. Cerchi per nome o alias, oppure restringa con i chip di categoria. Ogni tipo mostra il proprio logo e un'icona di portata: ⚡ lettura diretta sul posto, oppure un'icona di copia dove Provisa legge una replica aggiornata.<p>Ne scelga uno, compili la connessione e salvi.</p>"
       },

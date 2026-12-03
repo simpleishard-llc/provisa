@@ -79,7 +79,7 @@
       },
       "step2": {
         "title": "注册一个数据源",
-        "description": "➕ 新连接从这个按钮开始：PostgreSQL、Snowflake、MongoDB、REST API、CSV，以及其余的 82 个连接器。"
+        "description": "➕ 新连接从这个按钮开始：PostgreSQL、Snowflake、MongoDB、REST API、CSV，以及其余的 {{count}} 个连接器。"
       },
       "step3": {
         "title_one": "{{count}} 种数据源类型，{{categories}} 个类别",
