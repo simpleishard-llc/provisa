@@ -62,9 +62,12 @@ _PLURAL_EXTRA = re.compile(r"_(zero|two|few|many)$")
 def _extra_keys(theirs: dict[str, str]) -> list[str]:
     extra = set(theirs) - set(_ENGLISH)
     return sorted(
-        k for k in extra
+        k
+        for k in extra
         if not (_PLURAL_EXTRA.search(k) and _PLURAL_EXTRA.sub("_other", k) in _ENGLISH)
     )
+
+
 _OTHERS = sorted(p.name for p in _LOCALES.iterdir() if p.is_dir() and p.name != "en")
 
 
