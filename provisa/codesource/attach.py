@@ -133,6 +133,24 @@ def _schemas(tables: list, source_ids: Any) -> dict[str, str]:
     }
 
 
+async def seed_config_declared_builtin(
+    source_id: str,
+    source_type: str,
+    mapping: dict,
+    path: str | None,
+    ctx: Any,
+    graphql_remote_config: Any,
+) -> None:
+    """REQ-2267: a config-declared built-in source (openapi, graphql_remote, odata) that was
+    not saved through the admin path lacks ``code: {kind: builtin}``; write its code and record
+    it in ``mapping`` (in place) — the same path an admin save uses, so there is one path for
+    both admin saves and startup seeds.  ``ctx`` is a :class:`~provisa.codesource.source.Context`;
+    ``graphql_remote_config`` is the deployment's graphql_remote limits."""
+    from provisa.codesource import builtin
+
+    await builtin.write(source_id, source_type, mapping, path, ctx, graphql_remote_config)
+
+
 async def prepare(state: Any) -> None:
     """Write the organisation's remote-host identity, and each built source's host certificate,
     where the bound engine reads them, and tell its attach connectors where they are and which
@@ -160,8 +178,12 @@ async def _prepare_dev(state: Any) -> None:
     prepared now, whose sidecar the attach starts, and the schemas its tables are registered
     under. A sidecar serving other code than the source's now is stopped first, and the engine's
     catalog of it dropped (pgwire_sidecar.retire_changed); the engine drops its catalog of a
-    forgotten source's too (:func:`_drop_on_engine`)."""
+    forgotten source's too (:func:`_drop_on_engine`).
+    A config-declared built-in source (openapi, graphql_remote, odata) that was not saved through
+    the admin path lacks ``code: {kind: builtin}``; it is written here before it is prepared,
+    the same path the admin save uses (:func:`seed_config_declared_builtin`)."""
     from provisa.codesource import pgwire_sidecar
+    from provisa.codesource.languages import BUILTIN_TYPES
     from provisa.codesource.remote_sources import BUILT, mode_of
     from provisa.codesource.source import context_for
     from provisa.codesource.source import prepare as prepare_code
@@ -181,13 +203,33 @@ async def _prepare_dev(state: Any) -> None:
     org_id = require_current_org()
     ctx = await context_for(state)
     tables = getattr(state, "tables", None) or []
+    graphql_remote_config = getattr(getattr(state, "config", None), "graphql_remote", None)
     for connector in attaching:
         source_type = getattr(connector, "source_type")
         mine = {sid: row for sid, row in dev.items() if row["type"] == source_type}
         schemas = _schemas(tables, mine)
         named: dict[str, DevSource] = {}
         for sid in schemas:  # a source with no registered table has nothing to attach
-            prepared = await prepare_code(sid, source_type, mine[sid]["mapping"], ctx)
+            mapping = mine[sid]["mapping"]
+            if source_type in BUILTIN_TYPES and not (mapping.get("code") or {}).get("kind"):
+                # REQ-2267: config-declared built-in source not yet saved through the admin path;
+                # write its code the same way an admin save does, then persist to the model store.
+                await seed_config_declared_builtin(
+                    sid, source_type, mapping, mine[sid].get("path"), ctx, graphql_remote_config
+                )
+                model_db = getattr(state, "model_db", None)
+                if model_db is not None:
+                    from sqlalchemy import update as _sa_update
+
+                    from provisa.core.schema_org import sources as _sources_t
+
+                    async with model_db.acquire() as _conn:
+                        await _conn.execute_core(
+                            _sa_update(_sources_t)
+                            .where(_sources_t.c.id == sid)
+                            .values(mapping=mapping)
+                        )
+            prepared = await prepare_code(sid, source_type, mapping, ctx)
             pgwire_sidecar.retire_changed(prepared)
             named[sid] = DevSource(prepared, schemas[sid])
         connector.remember_dev(org_id, named)
