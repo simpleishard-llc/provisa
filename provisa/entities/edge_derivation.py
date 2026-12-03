@@ -67,7 +67,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import delete, select, update
 
-from provisa.core.models import RelationKind
+from provisa.core.models import EDGE_KINDS, RelationKind
 from provisa.core.schema_org import (
     entity_relationship_edge_log,
     entity_relationship_edges,
@@ -377,7 +377,7 @@ def derive(
     held = list(sources)
     found: list[tuple[Mapping[str, Any], str, str, EdgeType | None]] = []
     for rel in rels:
-        if rel["relation_kind"] != RelationKind.association.value:
+        if RelationKind(rel["relation_kind"]) not in EDGE_KINDS:
             continue
         rows, ends = _ends(rel, held)
         pairs = [(a, b) for a in rows for b in ends]
@@ -736,7 +736,7 @@ async def association_relationships(conn: "Connection") -> list[dict]:
         .join(source, relationships.c.source_table_id == source.c.id)
         .join(target, relationships.c.target_table_id == target.c.id)
         .where(
-            relationships.c.relation_kind == RelationKind.association.value,
+            relationships.c.relation_kind.in_([k.value for k in EDGE_KINDS]),
             relationships.c.retired.is_(False),
             relationships.c.via_table_id.is_(None),
             relationships.c.target_column.is_not(None),

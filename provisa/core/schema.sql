@@ -495,12 +495,15 @@ CREATE TABLE IF NOT EXISTS relationships (
     -- REQ-2141: the rows this edge joins are the same entity (both tables grounded in one class
     -- term, joined one-to-one on a key of each; repositories/identity.py holds the rule).
     same_entity      BOOLEAN NOT NULL DEFAULT FALSE,
-    -- REQ-2371: what the edge means. 'identity': the referencing column names the same thing the
-    -- referenced column names (billing.customer_id naming the customer crm.customers.id names);
-    -- 'association': it relates two different things (customers.sub to customers.id). Suggested
-    -- when the relationship is created (repositories/relationship_kind.py) until a steward confirms
-    -- or changes it; relation_kind_confirmed says a steward has.
-    relation_kind    TEXT NOT NULL CHECK (relation_kind IN ('identity', 'association')),
+    -- REQ-2371: what the edge means (amended 2026-12-03, four kinds for inference). 'identity':
+    -- the referencing column names the same thing the referenced column names (billing.customer_id
+    -- naming the customer crm.customers.id names); 'lookup': many-to-one onto the referenced key,
+    -- the referenced row a value of the referencing row (a status code to its label);
+    -- 'hierarchical': the one side's row is the parent of the many side's; 'related': two
+    -- different things. Suggested when the relationship is created
+    -- (repositories/relationship_kind.py) until a steward confirms or changes it;
+    -- relation_kind_confirmed says a steward has.
+    relation_kind    TEXT NOT NULL CHECK (relation_kind IN ('identity', 'lookup', 'hierarchical', 'related')),
     relation_kind_confirmed BOOLEAN NOT NULL DEFAULT FALSE,
     -- The Cypher type name a steward pinned on this edge; also what the 'fixed' junction
     -- nomination below reads, which is why it is declared here rather than added by the
@@ -597,8 +600,23 @@ DO $$ BEGIN
     -- and db.py then sets NOT NULL (the CREATE above declares it NOT NULL for a new plane). No DEFAULT:
     -- the kind is never invented here.
     ALTER TABLE relationships ADD COLUMN IF NOT EXISTS relation_kind TEXT
-        CHECK (relation_kind IN ('identity', 'association'));
+        CHECK (relation_kind IN ('identity', 'lookup', 'hierarchical', 'related'));
     ALTER TABLE relationships ADD COLUMN IF NOT EXISTS relation_kind_confirmed BOOLEAN NOT NULL DEFAULT FALSE;
+END $$;
+
+-- REQ-2371 (amended 2026-12-03, four kinds for inference): association split into hierarchical
+-- and related, and lookup joined them. A relationships table whose check predates them: a
+-- confirmed association is related (a steward said the two rows are different things), and a
+-- suggested one is emptied, so relationship_kind.suggest_unstated suggests it again by the four
+-- kinds' rule and db.py then restores NOT NULL.
+DO $$ BEGIN
+    ALTER TABLE relationships DROP CONSTRAINT IF EXISTS relationships_relation_kind_check;
+    ALTER TABLE relationships ALTER COLUMN relation_kind DROP NOT NULL;
+    UPDATE relationships SET relation_kind = 'related'
+        WHERE relation_kind = 'association' AND relation_kind_confirmed;
+    UPDATE relationships SET relation_kind = NULL WHERE relation_kind = 'association';
+    ALTER TABLE relationships ADD CONSTRAINT relationships_relation_kind_check
+        CHECK (relation_kind IN ('identity', 'lookup', 'hierarchical', 'related'));
 END $$;
 
 -- REQ-1586: the junction CHECKs the CREATE TABLE above declares, for a table that predates them.

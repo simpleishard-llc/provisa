@@ -72,10 +72,12 @@ PAGES: dict[str, PollyPage] = {
     ),
     "/relationships": PollyPage(
         "relationships, as a list or the same ERD. A relationship's edit form sets its Kind "
-        "(relationship-kind: identity or association); until a steward picks one the Select "
+        "(relationship-kind: identity, lookup, hierarchical or related); until a steward picks "
+        "one the Select "
         "shows the suggested kind, and the detail reads it as suggested. The read view and the "
         "edit form show the entity edges the stored kind yields (relationship-entity-edges): an "
-        "identity feeds entity resolution and yields none; an association whose ends resolve to "
+        "identity feeds entity resolution and yields none, a lookup feeds attributes and yields "
+        "none; a hierarchical or related relationship whose ends resolve to "
         "entities yields edges of its type (by rule, applied automatically by its score, or "
         "accepted), or waits in the entity relationship review, or was rejected there, linking "
         "to it (relationship-entity-edges-review); relationship-entity-edges-problem when it "

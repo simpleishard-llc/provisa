@@ -77,6 +77,7 @@
     "relationshipEdges": {
       "title": "Entity edges",
       "identity": "An identity relationship: it feeds entity resolution and yields no edges.",
+      "lookup": "A lookup relationship: it feeds the referencing entity's attributes and yields no edges.",
       "unresolved": "Its ends do not both resolve to entities, so it yields no edges.",
       "reviewLink": "entity relationship review",
       "own": "From {{from}} to {{to}}, under its own name:",

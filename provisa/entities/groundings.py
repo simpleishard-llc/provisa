@@ -18,9 +18,9 @@ a role, and those of every term that is a kind of it.
   role. Each row is located by its table's key, declared or inferred (REQ-2141,
   :func:`table_keys`); a table with no key is unresolvable (:func:`unresolvable_tables`, reported
   on Context Health). A row with no name or identifier of its own reaches a hub row only through
-  relationships: an identity relationship merges the rows it joins (:func:`row_locators`), and an
-  association makes the referencing row reference the hub row (:func:`foreign_keys`) and yields an
-  entity edge (:mod:`provisa.entities.edge_derivation`). Integer key columns are never groundings.
+  relationships: an identity relationship merges the rows it joins (:func:`row_locators`), and a
+  hierarchical or related relationship makes the referencing row reference the hub row
+  (:func:`foreign_keys`) and yields an entity edge (:mod:`provisa.entities.edge_derivation`). Integer key columns are never groundings.
   A grounding stored with the retired role before the amendment is read as unconfirmed, so it
   feeds no build (V1: no migration rewrites it), and confirming the role is refused by name.
 * The role is suggested from the column: a column classified as an identifier kind an identifier,
@@ -61,7 +61,7 @@ from provisa.core.schema_org import (
 from provisa.compiler.sql_types import is_integer_type
 from provisa.core.ir_arrays import ARRAY_SUFFIX, column_array_type
 from provisa.core.glossary import key_role, name_role
-from provisa.core.models import RelationKind
+from provisa.core.models import EDGE_KINDS, RelationKind
 from provisa.core.repositories.glossary import inferred_key, table_key
 from provisa.entities.model import (
     MATCHED_ROLES,
@@ -503,14 +503,14 @@ async def with_suggestions(conn: "Connection", rows: list[dict]) -> list[dict]:
 # -- relationships between groundings (REQ-2281, amended 2026-12-02) -----------------------------
 
 
-async def _column_relationships(conn: "Connection", kind: RelationKind) -> list[dict]:
-    """The relationships in service of ``kind`` that join one column to another directly (no
-    function target, no junction)."""
+async def _column_relationships(conn: "Connection", *kinds: RelationKind) -> list[dict]:
+    """The relationships in service of one of ``kinds`` that join one column to another directly
+    (no function target, no junction)."""
     from provisa.core.repositories.relationship_kind import relationships_of_kind
 
     return [
         r
-        for r in await relationships_of_kind(conn, kind)
+        for r in await relationships_of_kind(conn, *kinds)
         if r["target_table_id"] is not None
         and r["target_column"] is not None
         and r["via_table_id"] is None
@@ -560,16 +560,16 @@ async def row_locators(
 
 
 async def foreign_keys(conn: "Connection", rows: list[dict]) -> dict[tuple[int, str], dict]:
-    """The groundings of ``rows`` (one entity's groundings) whose column references, through an
-    association relationship, a table another of them grounds -- its key (declared or inferred)
-    or a grounded column: a foreign key, which references the entity's hub row through that
+    """The groundings of ``rows`` (one entity's groundings) whose column references, through a
+    hierarchical or related relationship, a table another of them grounds -- its key (declared or
+    inferred) or a grounded column: a foreign key, which references the entity's hub row through that
     relationship rather than being a source (REQ-2281 amended 2026-12-02). Each with the
     relationship and the column it references."""
     grounded = {(r["table_id"], r["column_name"]): r for r in rows}
     names = {r["table_id"]: r["table_name"] for r in rows}
     keys = await table_keys(conn, sorted(names))
     out: dict[tuple[int, str], dict] = {}
-    for rel in await _column_relationships(conn, RelationKind.association):
+    for rel in await _column_relationships(conn, *EDGE_KINDS):
         source = (rel["source_table_id"], rel["source_column"])
         target = (rel["target_table_id"], rel["target_column"])
         if source == target or source in out or source not in grounded:

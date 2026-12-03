@@ -474,6 +474,8 @@ def _register_relationship_joins(
             source_json_key=rel.get("source_json_key") or None,
             via=_build_junction_meta(si, rel, table_lookup, physical_map),
             registered=True,
+            # REQ-2371: a generated entity relationship carries no kind.
+            relation_kind=rel.get("relation_kind"),
         )
 
 

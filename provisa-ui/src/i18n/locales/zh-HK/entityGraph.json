@@ -77,6 +77,7 @@
     "relationshipEdges": {
       "title": "實體邊",
       "identity": "身分關係：它用於實體解析，不產生邊。",
+      "lookup": "查找關係：它為引用方實體的屬性提供資料，不產生邊。",
       "unresolved": "它的兩端並非都解析為實體，因此不產生邊。",
       "reviewLink": "實體關係審核",
       "own": "從 {{from}} 到 {{to}},使用其自身名稱:",

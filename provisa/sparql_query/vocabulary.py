@@ -116,6 +116,9 @@ class EdgePredicate:
     target: str
     #: What it joins: the same for a join declared from both ends (RelationshipMapping.join).
     join: str = field(compare=False)
+    #: REQ-2371: the declaring relationship's kind (RelationshipMapping.relation_kind), None when
+    #: no relationship with a kind declares it.
+    relation_kind: str | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -247,7 +250,9 @@ def build_vocabulary(
     for rel in all_rels:
         if rel.source_label not in classes_of or rel.target_label not in classes_of:
             continue
-        ep = EdgePredicate(rel.rel_type, rel.source_label, rel.target_label, rel.join)
+        ep = EdgePredicate(
+            rel.rel_type, rel.source_label, rel.target_label, rel.join, rel.relation_kind
+        )
         iri = edge_iri(base, rel.rel_type)
         if ep not in edges[iri]:
             edges[iri].append(ep)

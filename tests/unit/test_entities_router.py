@@ -470,7 +470,7 @@ async def test_a_foreign_key_is_listed_as_a_reference_and_kinds_are_offered(plan
                 target_table_id=ids["accounts"],
                 target_column="email",
                 cardinality="many-to-one",
-                relation_kind="association",
+                relation_kind="related",
                 relation_kind_confirmed=True,
             )
         )

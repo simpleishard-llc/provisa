@@ -241,6 +241,34 @@ def test_an_edge_out_of_the_class_is_exported_and_declared_an_object_property():
     assert (edge, URIRef(f"{RDFS}range"), URIRef(CUSTOMER)) in g
 
 
+@pytest.mark.parametrize(
+    ("kind", "axioms"),
+    [
+        ("identity", {(f"{RDFS}subPropertyOf", f"{OWL}sameAs")}),
+        ("lookup", {(RDF_TYPE, f"{OWL}FunctionalProperty")}),
+        ("hierarchical", {(RDF_TYPE, f"{OWL}TransitiveProperty")}),
+        ("related", set()),
+        (None, set()),
+    ],
+)
+def test_an_edge_declares_what_its_relationships_kind_lets_a_reasoner_infer(
+    monkeypatch, kind, axioms
+):
+    """REQ-2371 (amended 2026-12-03, four kinds for inference): identity is equivalence, lookup
+    functional, hierarchical transitive; related states nothing beyond the edge."""
+    monkeypatch.setitem(RELATIONSHIPS[0], "relation_kind", kind)
+    plan = plan_export(Model().vocab, {}, "class", ORDER)
+    (edge,) = {s for s, p, o in plan.declarations if o == f"{OWL}ObjectProperty"}
+    inferred = {
+        (p, o)
+        for s, p, o in plan.declarations
+        if s == edge
+        and o not in (f"{OWL}ObjectProperty", CUSTOMER, ORDER)
+        and p not in (f"{RDFS}domain", f"{RDFS}range")
+    }
+    assert inferred == axioms
+
+
 def test_a_scope_the_role_reads_nothing_of_is_refused():
     model = Model()
     with pytest.raises(ScopeRefused):

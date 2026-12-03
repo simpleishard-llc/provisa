@@ -388,6 +388,7 @@
       "invalid_calendar": "ungültiger Kalender: {{error}}",
       "invalid_cardinality": "Ungültige Kardinalität: '{{cardinality}}'",
       "invalid_relation_kind": "Ungültige Beziehungsart: '{{kind}}'",
+      "hierarchical_one_to_one": "Die Beziehung '{{relationship}}' ist eins-zu-eins und kann daher nicht hierarchisch sein: Keines ihrer Enden ist die Eins-Seite, die das Elternelement ist.",
       "invalid_off_peak_window": "ungültiges Nebenzeiten-Fenster: {{error}}",
       "load_protection_gate_required": "{{who}}: Lastschutz erfordert mindestens ein Aktualisierungs-Gate. Legen Sie ein Nebenzeitfenster, eine cache_ttl-Kadenz oder ein prüfendes change_signal (probe/ttl_probe) fest",
       "metric_deleted": "Metrik '{{metric}}' gelöscht",

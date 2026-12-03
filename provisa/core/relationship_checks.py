@@ -1,0 +1,327 @@
+# Copyright (c) 2026 SimpleIsHard LLC
+# Canary: 3c8e1f52-7a94-4d06-b2e1-95d0c7a4f318
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""REQ-2371 (amended 2026-12-03): the checks that list a relationship as suspicious.
+
+* RELATIONSHIPS SHARING A NAME AGREE ON KIND. Table relationships served under one Cypher name
+  must have one kind; a name whose relationships disagree is listed with each of them
+  (:func:`name_kind_disagreements`), read from the control plane alone.
+* A THIRD KIND, LOOKUP. A lookup is many-to-one onto the referenced table's key: a key value the
+  referenced table holds more than once, or a referencing value it does not hold, has no single
+  referenced row, and is listed (:data:`LOOKUP_KEY_REPEATS`, :data:`LOOKUP_KEY_MISSING`).
+* CARDINALITY GIVES THE HIERARCHY'S DIRECTION. Every hierarchy is acyclic: a cycle among the rows
+  of one table's hierarchy is listed (:data:`HIERARCHY_CYCLE`). A many-to-one hierarchy is also
+  single-parent: a parent key value its table holds more than once gives every child referencing
+  it two parents, and is listed (:data:`TWO_PARENTS`). A junction-backed (many-to-many) hierarchy
+  may give a child several parents.
+
+The data checks are planned here as statements over the published tables (:func:`plan`), run
+through the governed pipeline as the asking role (``provisa.api.admin.relationship_checks_router``),
+and read back here (:func:`findings`). A relationship whose ends are a composite key or a
+function is not checked against the data: no one value names a row of either end. A cycle can
+only close within one table's rows, so hierarchies between two tables are checked for two
+parents alone.
+"""
+
+# Requirements: REQ-2371
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
+
+from sqlalchemy import select
+
+from provisa.core.models import Cardinality, RelationKind, hierarchy_parent_end
+from provisa.core.schema_org import relationships
+
+if TYPE_CHECKING:
+    from provisa.core.database import Connection
+
+NAME_KINDS_DISAGREE = "name_kinds_disagree"
+LOOKUP_KEY_REPEATS = "lookup_key_repeats"
+LOOKUP_KEY_MISSING = "lookup_key_missing"
+HIERARCHY_CYCLE = "hierarchy_cycle"
+TWO_PARENTS = "two_parents"
+
+#: How many offending values a listing names; it counts them all.
+SAMPLE = 10
+
+
+@dataclass(frozen=True)
+class Suspicious:
+    """One listed finding: which check, the relationships it concerns, the Cypher name (the name
+    check's), how many offending values or cycles there are, and the first :data:`SAMPLE` of
+    them."""
+
+    check: str
+    relationships: tuple[str, ...]
+    name: str | None = None
+    count: int = 0
+    sample: tuple[Any, ...] = ()
+    kinds: tuple[str, ...] = ()
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "check": self.check,
+            "relationships": list(self.relationships),
+            "name": self.name,
+            "count": self.count,
+            "sample": [list(s) if isinstance(s, tuple) else s for s in self.sample],
+            "kinds": list(self.kinds),
+        }
+
+
+# -- one kind per Cypher name -------------------------------------------------------------------
+
+
+def name_kind_disagreements(rows: Iterable[Mapping[str, Any]]) -> list[Suspicious]:
+    """Each Cypher name whose relationships (``rows``: ``id``, ``cypher_type``,
+    ``relation_kind``) have more than one kind, with every relationship served under it."""
+    by_name: dict[str, list[Mapping[str, Any]]] = {}
+    for r in rows:
+        by_name.setdefault(r["cypher_type"], []).append(r)
+    out: list[Suspicious] = []
+    for name in sorted(by_name):
+        held = by_name[name]
+        kinds = sorted({r["relation_kind"] for r in held})
+        if len(kinds) > 1:
+            out.append(
+                Suspicious(
+                    NAME_KINDS_DISAGREE,
+                    tuple(sorted(r["id"] for r in held)),
+                    name=name,
+                    count=len(held),
+                    kinds=tuple(kinds),
+                )
+            )
+    return out
+
+
+async def served_names(conn: "Connection") -> list[dict]:
+    """Every relationship in service served under a Cypher name, with its name and kind."""
+    rows = await conn.execute_core(
+        select(relationships.c.id, relationships.c.cypher_type, relationships.c.relation_kind)
+        .where(
+            relationships.c.retired.is_(False),
+            relationships.c.disable_cypher.is_(False),
+            relationships.c.cypher_type.is_not(None),
+        )
+        .order_by(relationships.c.id)
+    )
+    return [dict(r._mapping) for r in rows.fetchall()]
+
+
+# -- the data checks --------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class End:
+    """A column of a registered table, as a check reads it."""
+
+    table_id: int
+    column: str
+
+
+@dataclass(frozen=True)
+class Check:
+    """One data check of relationship ``relationship``: ``check`` is what it finds, ``ends`` the
+    columns its statement reads (:func:`statement` writes it from their published names)."""
+
+    relationship: str
+    check: str
+    ends: tuple[End, ...] = field(default_factory=tuple)
+
+
+def _single(column: str | None) -> bool:
+    return bool(column) and "," not in (column or "")
+
+
+def plan(rel: Mapping[str, Any]) -> list[Check]:
+    """The data checks a relationship row's kind asks: none for identity and related, a lookup's
+    two, and a hierarchy's (see the module docstring)."""
+    kind = RelationKind(rel["relation_kind"])
+    rel_id = rel["id"]
+    junction = rel["via_table_id"] is not None
+    if rel["target_table_id"] is None or not (
+        _single(rel["source_column"]) and _single(rel["target_column"])
+    ):
+        return []
+    source = End(rel["source_table_id"], rel["source_column"])
+    target = End(rel["target_table_id"], rel["target_column"])
+    if kind is RelationKind.lookup and not junction:
+        one, many = (
+            (source, target)
+            if Cardinality(rel["cardinality"]) is Cardinality.one_to_many
+            else (target, source)
+        )
+        return [
+            Check(rel_id, LOOKUP_KEY_REPEATS, (one,)),
+            Check(rel_id, LOOKUP_KEY_MISSING, (many, one)),
+        ]
+    if kind is not RelationKind.hierarchical:
+        return []
+    if junction:
+        if source.table_id != target.table_id or not (
+            _single(rel["via_source_column"]) and _single(rel["via_target_column"])
+        ):
+            return []
+        via = rel["via_table_id"]
+        # The via source column is the child, the via target column the parent.
+        return [
+            Check(
+                rel_id,
+                HIERARCHY_CYCLE,
+                (End(via, rel["via_source_column"]), End(via, rel["via_target_column"])),
+            )
+        ]
+    parent, child = (
+        (target, source)
+        if hierarchy_parent_end(rel["cardinality"], junction=False) == "target"
+        else (source, target)
+    )
+    checks = [Check(rel_id, TWO_PARENTS, (parent,))]
+    if parent.table_id == child.table_id:
+        # One table: each row's own key (the parent end's column) is the child, the column
+        # referencing it (the child end's) its parent.
+        checks.append(Check(rel_id, HIERARCHY_CYCLE, (End(child.table_id, parent.column), child)))
+    return checks
+
+
+def _q(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
+
+def statement(check: Check, relations: Mapping[int, str], columns: Mapping[End, str]) -> str:
+    """``check``'s statement, ``relations`` each table's quoted published name and ``columns``
+    each end's published column name."""
+    if check.check in (LOOKUP_KEY_REPEATS, TWO_PARENTS):
+        (key,) = check.ends
+        col = _q(columns[key])
+        return (
+            f"SELECT {col} FROM {relations[key.table_id]} WHERE {col} IS NOT NULL "
+            f"GROUP BY {col} HAVING COUNT(*) > 1 ORDER BY {col}"
+        )
+    if check.check == LOOKUP_KEY_MISSING:
+        many, one = check.ends
+        ref, key = _q(columns[many]), _q(columns[one])
+        return (
+            f"SELECT DISTINCT m.{ref} FROM {relations[many.table_id]} AS m "
+            f"WHERE m.{ref} IS NOT NULL AND NOT EXISTS "
+            f"(SELECT 1 FROM {relations[one.table_id]} AS o WHERE o.{key} = m.{ref}) "
+            f"ORDER BY m.{ref}"
+        )
+    if check.check == HIERARCHY_CYCLE:
+        child, parent = check.ends
+        c, p = _q(columns[child]), _q(columns[parent])
+        return (
+            f"SELECT {c}, {p} FROM {relations[child.table_id]} "
+            f"WHERE {c} IS NOT NULL AND {p} IS NOT NULL"
+        )
+    raise ValueError(f"no statement for check {check.check!r}")
+
+
+def cycles(edges: Iterable[tuple[Any, Any]]) -> list[tuple[Any, ...]]:
+    """The cycles among ``edges`` (child, parent): each set of nodes every one of which reaches
+    every other up its parents (a strongly connected component of more than one node, or a node
+    its own parent), once, as its nodes in order."""
+    parents: dict[Any, list[Any]] = {}
+    nodes: dict[Any, None] = {}
+    looped: set[Any] = set()
+    for child, parent in edges:
+        parents.setdefault(child, []).append(parent)
+        nodes.setdefault(child)
+        nodes.setdefault(parent)
+        if child == parent:
+            looped.add(child)
+    # Tarjan's algorithm, iteratively: no recursion limit on a deep hierarchy.
+    index: dict[Any, int] = {}
+    low: dict[Any, int] = {}
+    stack: list[Any] = []
+    on_stack: set[Any] = set()
+    found: list[tuple[Any, ...]] = []
+    for root in nodes:
+        if root in index:
+            continue
+        work: list[tuple[Any, int]] = [(root, 0)]
+        while work:
+            node, i = work.pop()
+            if i == 0:
+                index[node] = low[node] = len(index)
+                stack.append(node)
+                on_stack.add(node)
+            ups = parents.get(node, [])
+            if i < len(ups):
+                work.append((node, i + 1))
+                up = ups[i]
+                if up not in index:
+                    work.append((up, 0))
+                elif up in on_stack:
+                    low[node] = min(low[node], index[up])
+                continue
+            if low[node] == index[node]:
+                component = []
+                while True:
+                    top = stack.pop()
+                    on_stack.discard(top)
+                    component.append(top)
+                    if top == node:
+                        break
+                if len(component) > 1 or node in looped:
+                    found.append(tuple(sorted(component, key=repr)))
+            if work:
+                low[work[-1][0]] = min(low[work[-1][0]], low[node])
+    return sorted(found, key=repr)
+
+
+def findings(check: Check, rows: list[tuple]) -> Suspicious | None:
+    """What ``check``'s statement's ``rows`` find, None when nothing is suspicious."""
+    if check.check == HIERARCHY_CYCLE:
+        found = cycles((r[0], r[1]) for r in rows)
+        if not found:
+            return None
+        return Suspicious(
+            check.check, (check.relationship,), count=len(found), sample=tuple(found[:SAMPLE])
+        )
+    if not rows:
+        return None
+    return Suspicious(
+        check.check,
+        (check.relationship,),
+        count=len(rows),
+        sample=tuple(r[0] for r in rows[:SAMPLE]),
+    )
+
+
+async def checked_relationships(conn: "Connection") -> list[dict]:
+    """Every relationship in service whose kind asks a data check: lookup and hierarchical."""
+    rows = await conn.execute_core(
+        select(
+            relationships.c.id,
+            relationships.c.relation_kind,
+            relationships.c.cardinality,
+            relationships.c.source_table_id,
+            relationships.c.source_column,
+            relationships.c.target_table_id,
+            relationships.c.target_column,
+            relationships.c.via_table_id,
+            relationships.c.via_source_column,
+            relationships.c.via_target_column,
+        )
+        .where(
+            relationships.c.retired.is_(False),
+            relationships.c.relation_kind.in_(
+                [RelationKind.lookup.value, RelationKind.hierarchical.value]
+            ),
+        )
+        .order_by(relationships.c.id)
+    )
+    return [dict(r._mapping) for r in rows.fetchall()]
