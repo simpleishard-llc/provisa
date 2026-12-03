@@ -1,3 +1,13 @@
+# Copyright (c) 2026 SimpleIsHard LLC
+# Canary: 84cc8f26-bc8a-4533-bb74-56e981e0f86d
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
 """Relationships created, changed and removed as system commands (REQ-1008, amended 2026-12-02).
 
 ``CALL provisa.create_relationship(name, source_table, source_column, target_table,

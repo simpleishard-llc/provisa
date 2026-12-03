@@ -1,3 +1,13 @@
+# Copyright (c) 2026 SimpleIsHard LLC
+# Canary: ee1c6050-0273-4637-944e-212113b2bfb6
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
 """REQ-1008 (amended 2026-12-02): relationships created, changed and removed through the system
 commands provisa.create_relationship, provisa.update_relationship and
 provisa.remove_relationship, called as CALL on SQL and Cypher and as a tool on MCP.
