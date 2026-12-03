@@ -1,0 +1,18 @@
+# Copyright (c) 2026 Kenneth Stott
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+#
+# What the realcustomers demo runs once, in order, after the server is up (REQ-2016;
+# scripts/run_demo_setup.py):
+#   client  a script of the demo's own, run against the server until it exits
+# The first step that fails stops the run, naming the step.
+#
+# The customer and document entities: each column grounded to its entity's term, its role
+# confirmed, the entity made and built (build_entities.py).
+steps:
+- client: build_entities.py
