@@ -121,7 +121,7 @@ BOOLEAN_FACTS = {
     "pgwire_replica": frozenset(
         {"cloudops", "files", "govdata", "jira", "salesforce", "servicenow", "sharepoint", "splunk"}
     ),
-    "row_fetch_by_keys_per_table": frozenset({"graphql_remote", "grpc_remote"}),
+    "row_fetch_by_keys_per_table": frozenset({"graphql_remote", "grpc_remote", "openapi"}),
     "pgwire_server_written": frozenset({"jira", "salesforce", "servicenow", "sharepoint"}),
     "pgwire_server_returns_rows": frozenset({"jira", "servicenow"}),
     "api_written": frozenset({"google_workspace", "microsoft_365"}),
@@ -298,6 +298,7 @@ VALUED_FACTS = {
         "mongodb": "provisa.events.source_loader:make_mongodb_keyed_loader",
         "mysql": "provisa.events.source_loader:make_direct_keyed_loader",
         "neo4j": "provisa.events.source_loader:make_neo4j_keyed_loader",
+        "openapi": "provisa.events.source_loader:make_openapi_keyed_loader",
         "oracle": "provisa.events.source_loader:make_direct_keyed_loader",
         "pinot": "provisa.events.source_loader:make_pinot_keyed_loader",
         "postgresql": "provisa.events.source_loader:make_direct_keyed_loader",
@@ -318,7 +319,6 @@ VALUED_FACTS = {
     },
     "row_materialize_refused": {
         "govdata": "a govdata source is read live on every request and is never replicated",
-        "openapi": "an API source is filtered by its own parameters, not replicated row by row",
     },
     "write_refused_forms": {
         "athena": frozenset({"delete_using", "on_conflict", "truncate", "update_from"}),

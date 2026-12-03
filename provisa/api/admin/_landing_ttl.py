@@ -205,6 +205,12 @@ async def row_materialize_save_refusal(
             from provisa.api.admin.grpc_remote_router import held_key_fetches
 
             fetches = held_key_fetches(state, source_id, table_name)
+        elif source_type == "openapi":  # REQ-2100: read off the source's spec at registration
+            from provisa.api_source.openapi_endpoint import (
+                held_key_fetches as openapi_key_fetches,
+            )
+
+            fetches = openapi_key_fetches(state, source_id, table_name)
         else:
             from provisa.api.admin._graphql_table_registration import stored_key_fetches
 

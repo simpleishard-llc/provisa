@@ -527,6 +527,65 @@ def make_openapi_loader(state: Any) -> AdapterLoader:
     return _load
 
 
+def make_openapi_keyed_loader(state: Any) -> AdapterKeyedLoader:  # REQ-1865, REQ-2100
+    """The ``load_keys`` counterpart to :func:`make_openapi_loader`: the rows of a list of keys
+    through the operation the table's rows are fetched by for its key (``openapi.by_keys``, kept
+    with the table at its registration and held with the source's spec) -- its own operation
+    taking the list, another GET of its row type, or a batch POST --, a batch at a time, a batch
+    at most what the operation bounds (its page size, the parameter's maxItems). Each answer is
+    matched to its keys by its rows' key values, never by position. A table is row-materialized
+    only where its spec has such an operation (refused on save otherwise), so a table without one
+    is a defect here, raised by name; an answer cut at its paging's max_pages fails the read, as a
+    whole-table read does. The registration is looked up in state at each read."""
+
+    async def _load(
+        source: Any, table: Any, pk_columns: list[str], keys: list[tuple[Any, ...]]
+    ) -> list[dict]:
+        from provisa.api_source.fill_cache import fetch
+        from provisa.api_source.openapi_endpoint import (
+            batch_endpoint,
+            held_key_fetches,
+            keys_given,
+        )
+        from provisa.api_source.replica_read import PageLimitReached
+        from provisa.openapi.by_keys import by_key
+
+        if not keys:
+            return []
+        endpoint = state.api_endpoints.get((source.id, table.table_name))
+        api_source = state.api_sources.get(source.id)
+        if endpoint is None or api_source is None:
+            raise UnsupportedSourceFetch(
+                f"openapi source {source.id!r} table {table.table_name!r}: no registered endpoint "
+                f"or api-source config to fetch from"
+            )
+        (key,) = pk_columns
+        key_fetch = held_key_fetches(state, source.id, table.table_name).get(key)
+        if key_fetch is None:
+            raise UnsupportedSourceFetch(
+                f"openapi source {source.id!r} table {table.table_name!r}: its spec has no "
+                f"operation returning its rows for a list of {key!r}"
+            )
+        values = list(dict.fromkeys(k[0] for k in keys))
+        size = key_fetch["batch"] or len(values)  # None: the operation bounds no batch
+        call = batch_endpoint(endpoint, key_fetch)
+        registered = [c.name for c in table.columns if not c.name.startswith("_nf_")]
+        rows: list[dict] = []
+        for start in range(0, len(values), size):
+            batch = values[start : start + size]
+            answered, cut = await fetch(call, api_source, keys_given(key_fetch, batch))
+            if cut is not None:
+                raise PageLimitReached(f"{source.id}.{table.table_name}", cut.max_pages, cut.rows)
+            found = by_key(answered, key_fetch["key"])
+            for value in batch:
+                rows.extend(
+                    {name: row.get(name) for name in registered} for row in found.get(value, [])
+                )
+        return rows
+
+    return _load
+
+
 def make_neo4j_keyed_loader(state: Any) -> AdapterKeyedLoader:
     """Build the neo4j keyed row-fetch (REQ-1865): wrap the table's registered ``query_template``
     with a ``WHERE <projected_pk_property> IN $keys`` filter (single-column PK only --

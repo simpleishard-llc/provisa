@@ -378,3 +378,162 @@ async def test_a_batch_post_sends_its_keys_in_the_body_and_matches_rows_by_key(h
         for key in (1, 2, 3):
             rows = fill_cache.read_rows(conn, table, {"userId": key})
             assert [(r["id"], r["name"]) for r in rows] == [(key, f"user {key}")]
+
+
+# -- row_materialize: a table's rows by a list of its key (REQ-1865) ---------------------------
+
+
+async def test_the_keyed_loader_fetches_a_batch_a_call_and_matches_rows_by_key(remote):
+    """row_materialize's ``load_keys`` for an OpenAPI table: the keys a batch a call through the
+    table's key fetch (the lookup's maxItems is 2), each answer matched to its key by its rows'
+    key, though the remote answers in reverse; only the registered columns are kept."""
+    from types import SimpleNamespace
+
+    from provisa.events.source_loader import make_openapi_keyed_loader
+
+    lookups, singles = remote
+    spec = _spec(**{"/users/lookup": _list("lookupUsers", _ids())})
+    state = SimpleNamespace(
+        api_sources={"api": _api_source()},
+        api_endpoints={("api", "getUser"): _users_endpoint()},
+        openapi_specs={
+            "api": {
+                "spec": spec,
+                TABLE_SPECS_KEY: {"getUser": {BY_KEYS: _fetches(spec, "getUser")}},
+            }
+        },
+    )
+    source = SimpleNamespace(id="api")
+    table = SimpleNamespace(
+        table_name="getUser",
+        columns=[SimpleNamespace(name="id"), SimpleNamespace(name="name")],
+    )
+    load = make_openapi_keyed_loader(state)
+    rows = await load(source, table, ["id"], [(1,), (2,), (3,), (9,), (1,)])
+    assert lookups == [[1, 2], [3, 9]]
+    assert singles == []
+    assert sorted(rows, key=lambda r: r["id"]) == [
+        {"id": i, "name": f"user {i}"} for i in (1, 2, 3)
+    ]
+
+
+async def test_the_keyed_loader_refuses_a_table_without_a_key_fetch_by_name():
+    from types import SimpleNamespace
+
+    from provisa.events.source_loader import UnsupportedSourceFetch, make_openapi_keyed_loader
+
+    state = SimpleNamespace(
+        api_sources={"api": _api_source()},
+        api_endpoints={("api", "getUser"): _users_endpoint()},
+        openapi_specs={"api": {"spec": _spec(), TABLE_SPECS_KEY: {"getUser": {BY_KEYS: {}}}}},
+    )
+    table = SimpleNamespace(table_name="getUser", columns=[SimpleNamespace(name="id")])
+    with pytest.raises(UnsupportedSourceFetch, match="no operation returning its rows"):
+        await make_openapi_keyed_loader(state)(SimpleNamespace(id="api"), table, ["id"], [(1,)])
+
+
+# -- a source registered again keeps its tables' key fetches -----------------------------------
+
+
+async def test_registering_the_source_again_recomputes_its_tables_key_fetches(
+    control_plane, monkeypatch
+):
+    """Re-registering an OpenAPI source replaces its spec: each table already registered of it
+    is read by the key fetches the NEW spec offers, kept on the source's row and held by this
+    process at once, not read lazily later."""
+    import json
+
+    from provisa.api import app
+    from provisa.api.admin import openapi_router, schema_common
+    from provisa.api_source.openapi_endpoint import (
+        held_key_fetches,
+        register_openapi_endpoint,
+        register_openapi_source,
+    )
+    from provisa.core.models import Column, Table
+    from provisa.core.repositories import table as table_repo
+    from provisa.core.schema_org import domains, sources
+
+    first = _spec(**{"/users/lookup": _list("lookupUsers", _ids())})
+    second = _spec(**{"/users/lookup": _list("lookupUsers", _ids(max_items=3))})
+    assert _fetches(first, "getUser") != _fetches(second, "getUser")
+    table = Table(
+        source_id="api",
+        domain_id="d",
+        schema_name="openapi",
+        table_name="getUser",
+        columns=[Column(name="id", data_type="integer", visible_to=["admin"])],
+    )
+    db = control_plane.org()
+    async with db.acquire() as conn:
+        await conn.execute_core(insert(domains).values(id="d"))
+        await conn.execute_core(
+            insert(sources).values(id="api", type="openapi", mapping={"exclude": ["x"]})
+        )
+        await register_openapi_source(conn, "api", BASE)
+        await table_repo.upsert(conn, table)
+        await register_openapi_endpoint(conn, table, spec=first, ttl=60)
+
+    async def _no_rebuild():
+        return True
+
+    monkeypatch.setattr(app.state, "model_db", db, raising=False)
+    monkeypatch.setattr(app.state, "openapi_specs", {}, raising=False)
+    monkeypatch.setattr(app, "_rebuild_schemas", _no_rebuild)
+    monkeypatch.setattr(schema_common, "_register_source_on_engine", lambda *a, **k: None)
+    await openapi_router._load_and_register(
+        "api", "", "", None, 300, base_url=BASE, spec_content=json.dumps(second)
+    )
+    async with db.acquire() as conn:
+        mapping = (
+            await conn.execute_core(select(sources.c.mapping).where(sources.c.id == "api"))
+        ).scalar_one()
+    assert mapping["exclude"] == ["x"]  # the rest of the source's mapping is kept
+    assert mapping[TABLE_SPECS_KEY] == {"getUser": {BY_KEYS: _fetches(second, "getUser")}}
+    assert held_key_fetches(app.state, "api", "getUser") == _fetches(second, "getUser")
+
+
+async def test_registering_the_source_again_refuses_a_spec_without_a_registered_tables_operation(
+    control_plane, monkeypatch
+):
+    import json
+
+    from provisa.api import app
+    from provisa.api.admin import openapi_router
+    from provisa.api.errors import ApiError
+    from provisa.api_source.openapi_endpoint import (
+        register_openapi_endpoint,
+        register_openapi_source,
+    )
+    from provisa.core.models import Column, Table
+    from provisa.core.repositories import table as table_repo
+    from provisa.core.schema_org import domains, sources
+
+    first = _spec(**{"/users/lookup": _list("lookupUsers", _ids())})
+    table = Table(
+        source_id="api",
+        domain_id="d",
+        schema_name="openapi",
+        table_name="lookupUsers",
+        columns=[Column(name="id", data_type="integer", visible_to=["admin"])],
+    )
+    db = control_plane.org()
+    async with db.acquire() as conn:
+        await conn.execute_core(insert(domains).values(id="d"))
+        await conn.execute_core(insert(sources).values(id="api", type="openapi", mapping={}))
+        await register_openapi_source(conn, "api", BASE)
+        await table_repo.upsert(conn, table)
+        await register_openapi_endpoint(conn, table, spec=first, ttl=60)
+    monkeypatch.setattr(app.state, "model_db", db, raising=False)
+    monkeypatch.setattr(app.state, "openapi_specs", {}, raising=False)
+    with pytest.raises(ApiError) as refused:
+        await openapi_router._load_and_register(
+            "api", "", "", None, 300, base_url=BASE, spec_content=json.dumps(_spec())
+        )
+    assert refused.value.code == "openapi.registered_table_no_operation"
+    assert "lookupUsers" in str(refused.value.detail)
+    async with db.acquire() as conn:
+        mapping = (
+            await conn.execute_core(select(sources.c.mapping).where(sources.c.id == "api"))
+        ).scalar_one()
+    assert "lookupUsers" in mapping[TABLE_SPECS_KEY]  # nothing was written

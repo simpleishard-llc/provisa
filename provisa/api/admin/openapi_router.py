@@ -136,7 +136,16 @@ async def _load_and_register(  # REQ-314, REQ-315, REQ-316, REQ-317, REQ-320, RE
         from provisa.core.repositories import source as source_repo
         from provisa.graphql_remote.brands import BRAND_HINT
 
+        from provisa.api_source.openapi_endpoint import TABLE_SPECS_KEY
+
         _existing = await source_repo.get(cast("Connection", _conn), source_id)
+        # REQ-2100: a source registered again keeps what each of its registered tables is read
+        # by, read off the new spec now, before anything is written.
+        _tables = (
+            {}
+            if _existing is None
+            else await _registered_key_fetches(cast("Connection", _conn), source_id, spec)
+        )
         _spec_source = Source(
             id=source_id,
             type=SourceType.openapi,
@@ -157,6 +166,7 @@ async def _load_and_register(  # REQ-314, REQ-315, REQ-316, REQ-317, REQ-320, RE
                     "type": SourceType.openapi,
                     "path": _spec_source.path,
                     "brand_setup": _kept.brand_setup if setup is None else setup,
+                    "mapping": {**_kept.mapping, TABLE_SPECS_KEY: _tables},
                 }
             )
         await source_repo.upsert(cast("Connection", _conn), _spec_source)
@@ -190,6 +200,8 @@ async def _load_and_register(  # REQ-314, REQ-315, REQ-316, REQ-317, REQ-320, RE
         "operation_overrides": operation_overrides or {},
         "relationships": relationships or [],
         "setup": _spec_source.brand_setup,
+        # REQ-2100: what each registered table is read by, as the source's row now keeps it.
+        TABLE_SPECS_KEY: _tables,
     }
 
     # REQ-1729: the upsert above wrote straight to the sources table — state.source_types and
@@ -215,6 +227,28 @@ async def _load_and_register(  # REQ-314, REQ-315, REQ-316, REQ-317, REQ-320, RE
     )
 
     return spec, len(queries), len(mutations)
+
+
+async def _registered_key_fetches(conn: Connection, source_id: str, spec: dict) -> dict:
+    """REQ-2100: ``openapi_endpoint.registered_key_fetches``, a registered table the new spec
+    cannot read refused by name: the spec is not registered."""
+    from provisa.api_source.openapi_endpoint import NoOperation, registered_key_fetches
+    from provisa.openapi.mapper import NoRowsField
+
+    try:
+        return await registered_key_fetches(conn, source_id, spec)
+    except NoOperation as missing:
+        raise ApiError(
+            422, "openapi.registered_table_no_operation", str(missing), source_id=source_id
+        ) from missing
+    except NoRowsField as missing:
+        raise ApiError(
+            422,
+            "openapi.registered_table_no_rows_field",
+            str(missing),
+            source_id=source_id,
+            rows_field=missing.rows_field,
+        ) from missing
 
 
 def _require_credential(auth_config: dict | None) -> None:
