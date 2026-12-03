@@ -6,6 +6,12 @@
     "open": "Ouvrir l'entité {{name}}",
     "intro": "Confirmez le rôle de chaque colonne dans laquelle le terme est ancré. Chaque ancrage doté d'un rôle devient une source ; au moins un nom ou un identifiant est requis.",
     "loading": "Chargement des ancrages du terme...",
-    "hidden": "Ancrages dans des domaines que vous ne pouvez pas lire : {{count}}"
+    "hidden": "Ancrages dans des domaines que vous ne pouvez pas lire : {{count}}",
+    "tabs": "Terme et entité",
+    "tabTerm": "Terme",
+    "tabEntity": "Entité",
+    "kind_resolved": "Entité résolue",
+    "kind_keyed": "Entité à clé",
+    "openMap": "Ouvrir la carte des entités"
   }
 }

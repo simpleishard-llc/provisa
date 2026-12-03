@@ -87,6 +87,7 @@ const SCAN = {
 const PARTY: EntitySummary = {
   name: "party",
   term_id: 7,
+  kind: "resolved",
   definition: "Someone we deal with",
   normalization: {},
   canonical: [],
