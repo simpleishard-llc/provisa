@@ -19,11 +19,22 @@ from provisa.compiler.sql_types import CompilationContext, JoinMeta, StatementSo
 from provisa.compiler.sql_selection import (
     _build_gql_selection,
     _build_rel_json_kv,
+    col,
+    json_object,
     rel_read,
     _collect_nested_columns,
     _extract_json_blob_kv,
     _lateral_join,
 )
+
+
+def _sql(node) -> str:
+    """A built node's SQL (REQ-913: the builders return SQLGlot expressions)."""
+    return node.sql(dialect="postgres")
+
+
+def _sqls(nodes) -> list[str]:
+    return [_sql(n) for n in nodes]
 
 
 def _field(query: str) -> FieldNode:
@@ -70,7 +81,9 @@ def test_lateral_join_basic_no_args():
     target = _table(2, "children")
     jm = _join(target, default_limit=5)
     fn = _field("{ children }")
-    sql = _lateral_join(fn, jm, "t1", '"t0"."id"', ParamCollector(), None, use_catalog=False)
+    sql = _sql(
+        _lateral_join(fn, jm, "t1", col("id", "t0"), ParamCollector(), None, use_catalog=False)
+    )
     assert "LEFT JOIN LATERAL" in sql
     assert '"public"."children"' in sql
     assert 'WHERE "widget_id" = "t0"."id"' in sql
@@ -83,7 +96,7 @@ def test_lateral_join_with_where_arg():
     jm = _join(target)
     fn = _field('{ children(where: {name: {eq: "x"}}) }')
     collector = ParamCollector()
-    sql = _lateral_join(fn, jm, "t1", '"t0"."id"', collector, None, use_catalog=False)
+    sql = _sql(_lateral_join(fn, jm, "t1", col("id", "t0"), collector, None, use_catalog=False))
     assert "AND (" in sql
     assert collector.params == ["x"]
 
@@ -92,7 +105,9 @@ def test_lateral_join_distinct_on_string():
     target = _table(2, "children")
     jm = _join(target)
     fn = _field('{ children(distinct_on: "region") }')
-    sql = _lateral_join(fn, jm, "t1", '"t0"."id"', ParamCollector(), None, use_catalog=False)
+    sql = _sql(
+        _lateral_join(fn, jm, "t1", col("id", "t0"), ParamCollector(), None, use_catalog=False)
+    )
     assert "SELECT DISTINCT ON" in sql
     assert '"region"' in sql
 
@@ -102,15 +117,17 @@ def test_lateral_join_distinct_on_list_with_exposed_mapping():
     jm = _join(target)
     fn = _field('{ children(distinct_on: ["region", "status"]) }')
     e2p = {(2, "status"): "state"}
-    sql = _lateral_join(
-        fn,
-        jm,
-        "t1",
-        '"t0"."id"',
-        ParamCollector(),
-        None,
-        use_catalog=False,
-        exposed_to_physical=e2p,
+    sql = _sql(
+        _lateral_join(
+            fn,
+            jm,
+            "t1",
+            col("id", "t0"),
+            ParamCollector(),
+            None,
+            use_catalog=False,
+            exposed_to_physical=e2p,
+        )
     )
     assert '"region", "state"' in sql
 
@@ -119,7 +136,9 @@ def test_lateral_join_order_by_dict_wrapped_to_list():
     target = _table(2, "children")
     jm = _join(target)
     fn = _field("{ children(order_by: {name: asc}) }")
-    sql = _lateral_join(fn, jm, "t1", '"t0"."id"', ParamCollector(), None, use_catalog=False)
+    sql = _sql(
+        _lateral_join(fn, jm, "t1", col("id", "t0"), ParamCollector(), None, use_catalog=False)
+    )
     assert "ORDER BY" in sql
 
 
@@ -127,7 +146,9 @@ def test_lateral_join_order_by_list():
     target = _table(2, "children")
     jm = _join(target)
     fn = _field("{ children(order_by: [{name: desc}]) }")
-    sql = _lateral_join(fn, jm, "t1", '"t0"."id"', ParamCollector(), None, use_catalog=False)
+    sql = _sql(
+        _lateral_join(fn, jm, "t1", col("id", "t0"), ParamCollector(), None, use_catalog=False)
+    )
     assert "ORDER BY" in sql
     assert "DESC" in sql
 
@@ -137,7 +158,7 @@ def test_lateral_join_limit_arg_overrides_default():
     jm = _join(target, default_limit=5)
     fn = _field("{ children(limit: 3) }")
     collector = ParamCollector()
-    _lateral_join(fn, jm, "t1", '"t0"."id"', collector, None, use_catalog=False)
+    _lateral_join(fn, jm, "t1", col("id", "t0"), collector, None, use_catalog=False)
     assert collector.params == [3]
 
 
@@ -146,7 +167,7 @@ def test_lateral_join_offset_arg():
     jm = _join(target)
     fn = _field("{ children(offset: 2) }")
     collector = ParamCollector()
-    sql = _lateral_join(fn, jm, "t1", '"t0"."id"', collector, None, use_catalog=False)
+    sql = _sql(_lateral_join(fn, jm, "t1", col("id", "t0"), collector, None, use_catalog=False))
     assert "OFFSET" in sql
     assert collector.params == [2]
 
@@ -155,7 +176,9 @@ def test_lateral_join_target_expr_replaces_alias():
     target = _table(2, "children")
     jm = _join(target, target_expr='CONCAT({alias}."a", {alias}."b")')
     fn = _field("{ children }")
-    sql = _lateral_join(fn, jm, "t1", '"t0"."id"', ParamCollector(), None, use_catalog=False)
+    sql = _sql(
+        _lateral_join(fn, jm, "t1", col("id", "t0"), ParamCollector(), None, use_catalog=False)
+    )
     assert 'CONCAT("t1"."a", "t1"."b")' in sql
 
 
@@ -163,7 +186,9 @@ def test_lateral_join_use_catalog_true():
     target = _table(2, "children")
     jm = _join(target)
     fn = _field("{ children }")
-    sql = _lateral_join(fn, jm, "t1", '"t0"."id"', ParamCollector(), None, use_catalog=True)
+    sql = _sql(
+        _lateral_join(fn, jm, "t1", col("id", "t0"), ParamCollector(), None, use_catalog=True)
+    )
     assert '"src"."public"."children"' in sql
 
 
@@ -172,17 +197,18 @@ def test_lateral_join_use_catalog_true():
 
 def test_extract_json_blob_kv_flat_fields():
     fn = _field("{ x { a b } }")
-    pairs = _extract_json_blob_kv(fn.selection_set.selections, "t0.blob")
-    assert pairs == [
-        "KEY 'a' VALUE t0.blob->>'a'",
-        "KEY 'b' VALUE t0.blob->>'b'",
-    ]
+    pairs = _extract_json_blob_kv(fn.selection_set.selections, col("blob", "t0"))
+    assert _sql(json_object(pairs)) == (
+        """JSON_OBJECT('a': "t0"."blob" ->> 'a', 'b': "t0"."blob" ->> 'b')"""
+    )
 
 
 def test_extract_json_blob_kv_nested_field():
     fn = _field("{ x { a { b } } }")
-    pairs = _extract_json_blob_kv(fn.selection_set.selections, "t0.blob")
-    assert pairs == ["KEY 'a' VALUE json_object(KEY 'b' VALUE t0.blob->'a'->>'b')"]
+    pairs = _extract_json_blob_kv(fn.selection_set.selections, col("blob", "t0"))
+    assert _sql(json_object(pairs)) == (
+        """JSON_OBJECT('a': JSON_OBJECT('b': ("t0"."blob" -> 'a') ->> 'b'))"""
+    )
 
 
 # --- _build_gql_selection -------------------------------------------------------
@@ -230,7 +256,7 @@ def test_rel_read_many_to_one_is_the_head_of_each_keys_rows():
     assert value == '"t1_read"."_value"'
     assert join.startswith('LEFT JOIN (SELECT "_key0", "_value" FROM (SELECT "t1"."widget_id"')
     assert 'ROW_NUMBER() OVER (PARTITION BY "t1"."widget_id") AS "_row"' in join
-    assert 'WHERE "_row" = 1) "t1_read" ON "t1_read"."_key0" = "t0"."id"' in join
+    assert 'WHERE "_row" = 1) AS "t1_read" ON "t1_read"."_key0" = "t0"."id"' in join
     assert counter == 2
 
 
@@ -238,14 +264,14 @@ def test_rel_read_one_to_many_no_limit_groups_each_keys_rows():
     value, join, _ = _read("one-to-many")
     # A list field with no rows is [], not null (#286).
     assert value == 'COALESCE("t1_read"."_value", CAST(\'[]\' AS JSON))'
-    assert 'json_agg(json_object(KEY \'name\' VALUE "t1"."name")) AS "_value"' in join
+    assert 'JSON_AGG(JSON_OBJECT(\'name\': "t1"."name")) AS "_value"' in join
     assert 'GROUP BY "t1"."widget_id"' in join
     assert "ROW_NUMBER" not in join
 
 
 def test_rel_read_one_to_many_with_limit_caps_each_keys_rows():
     _value, join, _ = _read("one-to-many", default_limit=3)
-    assert 'json_agg("_rows"."_value") AS "_value"' in join
+    assert 'JSON_AGG("_rows"."_value") AS "_value"' in join
     assert 'WHERE "_row" <= 3 GROUP BY "_key0"' in join
 
 
@@ -259,7 +285,7 @@ def test_rel_read_unhandled_cardinality_raises():
 def _kv(jm: JoinMeta, query: str = "{ x { children { name } } }"):
     ctx = CompilationContext(joins={("Widget", "children"): jm})
     fn = _field(query)
-    joins: list[str] = []
+    joins: list = []
     kv, counter = _build_rel_json_kv(
         fn.selection_set.selections,
         ctx,
@@ -273,21 +299,21 @@ def _kv(jm: JoinMeta, query: str = "{ x { children { name } } }"):
         joins,
         collector=ParamCollector(),
     )
-    return kv, joins, counter
+    return _sqls(kv), _sqls(joins), counter
 
 
 def test_build_rel_json_kv_source_constant():
     child = _table(2, "children", field_name="children")
     kv, joins, counter = _kv(_join(child, source_constant="pets", cardinality="many-to-one"))
     assert counter == 2
-    assert kv == ['KEY \'children\' VALUE "t1_read"."_value"']
-    assert joins[0].endswith('"t1_read"."_key0" = VARCHAR \'pets\'')
+    assert kv == ['\'children\': "t1_read"."_value"']
+    assert joins[0].endswith('"t1_read"."_key0" = CAST(\'pets\' AS VARCHAR)')
 
 
 def test_build_rel_json_kv_source_json_key():
     child = _table(2, "children", field_name="children")
     _kv_pairs, joins, _ = _kv(_join(child, source_json_key="cid", cardinality="many-to-one"))
-    assert 'CAST("t0"."id" AS JSON)->>\'cid\'' in joins[0]
+    assert 'CAST("t0"."id" AS JSON) ->> \'cid\'' in joins[0]
 
 
 def test_build_rel_json_kv_source_expr():
@@ -308,7 +334,7 @@ def test_build_rel_json_kv_target_expr_and_virtual_column():
     jm = _join(child, target_expr='CONCAT({alias}."a", {alias}."b")', cardinality="many-to-one")
     ctx = CompilationContext(joins={("Widget", "children"): jm})
     fn = _field("{ x { children { name } } }")
-    joins: list[str] = []
+    joins: list = []
     kv, _ = _build_rel_json_kv(
         fn.selection_set.selections,
         ctx,
@@ -322,7 +348,7 @@ def test_build_rel_json_kv_target_expr_and_virtual_column():
         joins,
         collector=ParamCollector(),
     )
-    assert "CONCAT(" in joins[0]
+    assert "CONCAT(" in _sql(joins[0])
 
 
 def test_build_rel_json_kv_gql_json_blob_column():
@@ -341,7 +367,7 @@ def test_build_rel_json_kv_gql_json_blob_column():
         [],
         collector=ParamCollector(),
     )
-    assert "json_object(KEY 'a' VALUE" in kv[0]
+    assert "'meta': JSON_OBJECT('a': " in _sql(kv[0])
 
 
 def test_build_rel_json_kv_plain_scalar_column():
@@ -360,7 +386,7 @@ def test_build_rel_json_kv_plain_scalar_column():
         [],
         collector=ParamCollector(),
     )
-    assert kv == ['KEY \'name\' VALUE "t0"."nm"']
+    assert _sqls(kv) == ['\'name\': "t0"."nm"']
 
 
 # --- _collect_nested_columns -----------------------------------------------------
@@ -397,7 +423,7 @@ def test_collect_nested_columns_plain_left_join():
     )
     assert counter == 2
     assert not has_lateral
-    assert any("LEFT JOIN" in jc for jc in join_clauses)
+    assert any("LEFT JOIN" in jc for jc in _sqls(join_clauses))
     assert columns[0].field_name == "name"
 
 
@@ -429,7 +455,7 @@ def test_collect_nested_columns_lateral_via_default_limit():
         flat=True,
     )
     assert has_lateral
-    assert any("LATERAL" in jc for jc in join_clauses)
+    assert any("LATERAL" in jc for jc in _sqls(join_clauses))
 
 
 def test_collect_nested_columns_json_value_path():
@@ -462,11 +488,11 @@ def test_collect_nested_columns_json_value_path():
     )
     assert not has_lateral
     # The field is its grouped read's value, the read joined by key (#362).
-    assert select_parts == [
+    assert _sqls(select_parts) == [
         'COALESCE("t1_read"."_value", CAST(\'[]\' AS JSON)) AS "root__children"'
     ]
-    assert len(join_clauses) == 1 and "json_agg(json_object(" in join_clauses[0]
-    assert not any("ARRAY_AGG" in sp for sp in select_parts)
+    assert len(join_clauses) == 1 and "JSON_AGG(JSON_OBJECT(" in _sql(join_clauses[0])
+    assert not any("ARRAY_AGG" in sp for sp in _sqls(select_parts))
     assert (columns[0].field_name, columns[0].nested_in, columns[0].is_agg) == (
         "children",
         "root",
@@ -504,7 +530,7 @@ def test_collect_nested_columns_source_constant_and_target_expr():
         None,
         flat=True,
     )
-    assert any("CONCAT(" in jc and "7 = " in jc for jc in join_clauses)
+    assert any("CONCAT(" in jc and "7 = " in jc for jc in _sqls(join_clauses))
 
 
 def test_collect_nested_columns_virtual_source_column():
@@ -534,7 +560,7 @@ def test_collect_nested_columns_virtual_source_column():
         None,
         flat=True,
     )
-    assert any("VARCHAR 'widgets'" in jc for jc in join_clauses)
+    assert any("CAST('widgets' AS VARCHAR)" in jc for jc in _sqls(join_clauses))
 
 
 def test_collect_nested_columns_scalar_with_alias():
@@ -559,7 +585,7 @@ def test_collect_nested_columns_scalar_with_alias():
         None,
     )
     # Named by its response path, the nesting path's and its own key.
-    assert select_parts == ['"t0"."nm" AS "root__display"']
+    assert _sqls(select_parts) == ['"t0"."nm" AS "root__display"']
     assert columns[0].field_name == "display"
 
 
@@ -584,7 +610,7 @@ def test_collect_nested_columns_scalar_no_alias():
         ParamCollector(),
         None,
     )
-    assert select_parts == ['"t0"."nm" AS "root__name"']
+    assert _sqls(select_parts) == ['"t0"."nm" AS "root__name"']
 
 
 def test_collect_nested_columns_virtual_column():
@@ -611,7 +637,7 @@ def test_collect_nested_columns_virtual_column():
         ParamCollector(),
         None,
     )
-    assert select_parts == ["VARCHAR 'widgets' AS \"root___name_\""]
+    assert _sqls(select_parts) == ["CAST('widgets' AS VARCHAR) AS \"root___name_\""]
 
 
 def test_collect_nested_columns_gql_json_blob_expansion():
@@ -635,9 +661,9 @@ def test_collect_nested_columns_gql_json_blob_expansion():
         ParamCollector(),
         None,
     )
-    assert select_parts == [
-        '"t0"."meta"->>\'a\' AS "meta__a"',
-        '"t0"."meta"->>\'b\' AS "meta__b"',
+    assert _sqls(select_parts) == [
+        '"t0"."meta" ->> \'a\' AS "meta__a"',
+        '"t0"."meta" ->> \'b\' AS "meta__b"',
     ]
     assert len(columns) == 2
 

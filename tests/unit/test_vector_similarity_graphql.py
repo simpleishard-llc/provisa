@@ -125,8 +125,8 @@ def test_a_text_search_ranks_the_rows_by_its_score():
     compiled = _compiled(
         '{ docs(similar: {column: vec, text: "red shoes"}, limit: 3) { id _similarity } }'
     )
-    assert 'cosine_similarity("vec", $1) AS "_similarity"' in compiled.sql
-    assert 'ORDER BY cosine_similarity("vec", $1) DESC' in compiled.sql
+    assert 'COSINE_SIMILARITY("vec", $1) AS "_similarity"' in compiled.sql
+    assert 'ORDER BY COSINE_SIMILARITY("vec", $1) DESC' in compiled.sql
     assert compiled.params[0] == "red shoes"
     assert compiled.api_args == {}
 
@@ -136,7 +136,7 @@ def test_a_vector_search_binds_the_vector_and_keeps_the_fields_own_order():
         "{ docs(similar: {column: vec, vector: [1, 0, 0]}, order_by: [{id: asc}]) { id } }"
     )
     assert compiled.params[0] == [1.0, 0.0, 0.0]
-    assert 'ORDER BY cosine_similarity("vec", $1) DESC, "id" ASC' in compiled.sql
+    assert 'ORDER BY COSINE_SIMILARITY("vec", $1) DESC, "id" ASC' in compiled.sql
 
 
 def test_a_search_needs_a_text_or_a_vector_exactly():

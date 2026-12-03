@@ -16,7 +16,8 @@ The SQL parses of one request are counted: every SQLGlot parse goes through
 plan is built cold (every per-process memo cleared) through the one pipeline to its route.
 
 Two requests: a governed multi-join statement as a client sends it over pgwire (a row rule and a
-mask on the joined table) and the statement the GraphQL compiler generates for a nested query.
+mask on the joined table), parsed once, and the statement the GraphQL compiler generates for a
+nested query, handed over as the tree it built and parsed never.
 """
 
 # Requirements: REQ-913
@@ -55,7 +56,7 @@ GOVERNED_JOIN = (
     "JOIN sales.customers c ON c.id = o.customer_id "
     "WHERE o.amount > 10 ORDER BY o.id LIMIT 50"
 )
-GRAPHQL = "{ orders(limit: 50) { id amount customers { name email } } }"
+GRAPHQL = "{ orders(limit: 50) { id amount customer { name email } } }"
 
 
 def _tables() -> list[dict]:
@@ -209,15 +210,19 @@ async def _plan_sql(state):
     return await _pipeline._govern_and_route(GOVERNED_JOIN, "analyst")
 
 
-def _graphql_sql(state) -> str:
-    compiled = compile_query(parse(GRAPHQL), state.contexts["analyst"])
-    return compiled[0].sql
+def _graphql_compiled(state):
+    return compile_query(parse(GRAPHQL), state.contexts["analyst"])[0]
 
 
-async def _plan_graphql(state, sql: str):
+async def _plan_graphql(state, compiled):
     _cold(state)
     return await _pipeline._govern_and_route_compiled(
-        sql, "analyst", state=state, cache_hint=NO_CACHE_HINT, sdl_joins=True
+        compiled.sql,
+        "analyst",
+        state=state,
+        cache_hint=NO_CACHE_HINT,
+        sdl_joins=True,
+        compiled=compiled,
     )
 
 
@@ -230,11 +235,14 @@ async def test_a_governed_join_parses_once(planning):
     assert sum(counts.values()) == 1, dict(counts)
 
 
-async def test_a_graphql_statement_parses_once(planning):
-    sql = _graphql_sql(planning)
-    await _plan_graphql(planning, sql)  # the modules a request imports, imported
+async def test_a_graphql_statement_is_never_parsed(planning):
+    # The compiler hands its statement over as the tree it built (CompiledQuery.statement_tree):
+    # the pipeline governs that tree and parses no SQL text of the request.
+    compiled = _graphql_compiled(planning)
+    assert compiled.statement_tree is not None
+    await _plan_graphql(planning, compiled)  # the modules a request imports, imported
     with _counting() as counts:
-        plan = await _plan_graphql(planning, sql)
+        plan = await _plan_graphql(planning, compiled)
     assert plan.sql
     print(f"\nGraphQL request: {sum(counts.values())} parses: {dict(counts)}")
-    assert sum(counts.values()) == 1, dict(counts)
+    assert sum(counts.values()) == 0, dict(counts)

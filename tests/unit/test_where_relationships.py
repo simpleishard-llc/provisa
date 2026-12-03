@@ -13,8 +13,6 @@ read as "a related row matches it" and compiled to the row's key IN the keys of 
 target rows matching it, governed as the rest of the statement is; and ``ilike`` matches with case
 ignored."""
 
-from pathlib import Path
-
 import pytest
 from graphql import parse, validate
 
@@ -72,11 +70,11 @@ def test_a_relationship_s_condition_is_its_key_in_the_target_s_keys(schema_and_c
     q = _compiled(
         schema_and_ctx, '{ customers(where: { orders: { region: { eq: "us" } } }) { id name } }'
     )
-    assert 'FROM "public"."customers" "t0"' in q.sql
+    assert 'FROM "public"."customers" AS "t0"' in q.sql
     # Uncorrelated, so PostgreSQL plans it once and hashes it (REQ-2174's reach filter); null keys
     # left out and a null source key FALSE, so it is true exactly where EXISTS is.
     assert (
-        'COALESCE("t0"."id" IN (SELECT "w1"."customer_id" FROM "public"."orders" "w1"'
+        'COALESCE("t0"."id" IN (SELECT "w1"."customer_id" FROM "public"."orders" AS "w1"'
         ' WHERE "w1"."customer_id" IS NOT NULL AND "w1"."region" = $1), FALSE)'
     ) in q.sql
     assert q.params == ["us"]
@@ -99,7 +97,7 @@ def test_conditions_combine_and_nest_each_under_its_own_alias(schema_and_ctx):
     )
     assert 'COALESCE("t0"."customer_id" IN (SELECT "w1"."id" FROM' in q.sql
     assert (
-        'COALESCE("w1"."id" IN (SELECT "w2"."customer_id" FROM "public"."orders" "w2"'
+        'COALESCE("w1"."id" IN (SELECT "w2"."customer_id" FROM "public"."orders" AS "w2"'
         ' WHERE "w2"."customer_id" IS NOT NULL AND "w2"."status" = $1), FALSE)'
     ) in q.sql
     assert '"t0"."region" = $2' in q.sql
@@ -159,10 +157,10 @@ def test_a_relationship_s_condition_in_a_nested_where_correlates_with_the_nested
         '{ customers { id orders(where: { customer: { name: { eq: "x" } } }) { id } } }',
     )
     # REQ-2174: applied inside the field's grouped read, to the rows it groups.
-    assert 'FROM "public"."orders" "t1" WHERE COALESCE(' in q.sql
+    assert 'FROM "public"."orders" AS "t1" WHERE COALESCE(' in q.sql
     assert 'GROUP BY "t1"."customer_id"' in q.sql
     assert (
-        'COALESCE("t1"."customer_id" IN (SELECT "w1"."id" FROM "public"."customers" "w1"'
+        'COALESCE("t1"."customer_id" IN (SELECT "w1"."id" FROM "public"."customers" AS "w1"'
         ' WHERE "w1"."id" IS NOT NULL AND "w1"."name" = $1), FALSE)'
     ) in q.sql
     assert q.params[0] == "x"
@@ -189,7 +187,7 @@ def test_a_nested_where_without_a_relationship_reads_its_rows_under_the_alias(sc
         schema_and_ctx, '{ customers { id orders(where: { status: { eq: "open" } }) { id } } }'
     )
     # REQ-2174: the grouped read keeps the rows it groups, read under the field's alias.
-    assert 'FROM "public"."orders" "t1" WHERE "t1"."status" = $1 GROUP BY' in q.sql
+    assert 'FROM "public"."orders" AS "t1" WHERE "t1"."status" = $1 GROUP BY' in q.sql
 
 
 def test_an_empty_or_holds_for_no_row_and_an_empty_and_for_every_row(schema_and_ctx):
@@ -219,5 +217,31 @@ def test_the_glossary_s_terms_and_edges_reach_each_other_both_ways():
 def test_a_relationship_target_is_always_read_under_the_joins_alias():
     """A star under a lateral is expanded by its table's alias: with none, a table the statement
     renames expanded under a physical name the FROM no longer held (Binder Error)."""
-    source = Path("provisa/compiler/sql_selection.py").read_text()
-    assert 'f"LEFT JOIN LATERAL (SELECT {distinct}* FROM {target} {_q(join_alias)} "' in source
+    import sqlglot.expressions as exp
+
+    from provisa.compiler.params import ParamCollector
+    from provisa.compiler.sql_selection import _lateral_join, col
+    from provisa.compiler.sql_types import JoinMeta, TableMeta
+
+    target = TableMeta(
+        table_id=2,
+        field_name="orders",
+        type_name="Orders",
+        source_id="pg",
+        catalog_name="pg",
+        schema_name="public",
+        table_name="orders",
+    )
+    join = JoinMeta(
+        source_column="id",
+        target_column="customer_id",
+        source_column_type="integer",
+        target_column_type="integer",
+        target=target,
+        cardinality="one-to-many",
+        default_limit=5,
+    )
+    field = parse("{ orders { id } }").definitions[0].selection_set.selections[0]
+    lateral = _lateral_join(field, join, "t1", col("id", "t0"), ParamCollector(), None, False)
+    [table] = lateral.find_all(exp.Table)
+    assert (table.name, table.alias) == ("orders", "t1")

@@ -123,17 +123,20 @@ class TestOrderByNullsDirections:
         doc = parse("{ orders(order_by: { amount: asc_nulls_last }) { id amount } }")
         assert not validate(schema, doc)
         result = compile_query(doc, ctx)[0]
-        sql_upper = result.sql.upper()
-        assert "NULLS LAST" in sql_upper
+        # PostgreSQL's own order for ASC, held by the statement's tree; its text needs no NULLS
+        # clause to say it (REQ-913: the SQL is the tree's rendering).
+        [ordered] = result.statement_tree.args["order"].expressions
+        assert (ordered.args["desc"], ordered.args["nulls_first"]) == (False, False)
 
     def test_desc_nulls_first(self):
         schema, ctx = _build()
         doc = parse("{ orders(order_by: { amount: desc_nulls_first }) { id amount } }")
         assert not validate(schema, doc)
         result = compile_query(doc, ctx)[0]
-        sql_upper = result.sql.upper()
-        assert "DESC" in sql_upper
-        assert "NULLS FIRST" in sql_upper
+        assert "DESC" in result.sql.upper()
+        # PostgreSQL's own order for DESC, held by the statement's tree (see asc_nulls_last).
+        [ordered] = result.statement_tree.args["order"].expressions
+        assert (ordered.args["desc"], ordered.args["nulls_first"]) == (True, True)
 
     def test_desc_nulls_last(self):
         schema, ctx = _build()

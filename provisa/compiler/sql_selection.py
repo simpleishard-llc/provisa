@@ -62,7 +62,6 @@ from provisa.compiler.sql_where import (
     _joins_row_level_to_one,
     JunctionHop,
     RelationshipConditions,
-    join_exprs,
     junction_hop,
     where_names_relationship,
 )
@@ -348,9 +347,14 @@ def join_sides(
     ctx: CompilationContext,
     source_table_id: int,
 ) -> tuple[exp.Expr, exp.Expr]:
-    """``sql_where.join_exprs``'s two sides of a relationship's join condition, as nodes."""
-    src, tgt = join_exprs(join_meta, source_alias, target_alias, ctx, source_table_id)
-    return sql_text(src), sql_text(tgt)
+    """The two sides of a relationship's join condition (``sql_where.join_exprs``), as nodes: its
+    source's value (a column of ``source_alias``, an administrator's expression, a constant or a
+    virtual column) and its target's."""
+    if join_meta.source_expr is not None:
+        source = aliased(join_meta.source_expr, source_alias)
+    else:
+        source = _source_side(join_meta, source_alias, source_table_id, ctx)
+    return source, _target_side(join_meta, target_alias, ctx)
 
 
 # --- Builders ------------------------------------------------------------------------------
@@ -448,7 +452,11 @@ def _lateral_join(
         offset=offset,
         distinct=distinct,
     )
-    return left_join(exp.Lateral(this=subquery(rows, join_alias)), exp.true())
+    # As the reader reads ``LATERAL (...) "alias"``: the alias is the lateral's, not its subquery's.
+    lateral = exp.Lateral(
+        this=exp.Subquery(this=rows), view=False, outer=False, alias=table_alias(join_alias)
+    )
+    return left_join(lateral, exp.true())
 
 
 def _extract_json_blob_kv(sels, blob_base: exp.Expr) -> list[exp.JSONKeyValue]:
@@ -827,17 +835,17 @@ def emit_json_columns(
 
 
 def _source_side(
-    join_meta: JoinMeta, parent_alias: str, parent_table: TableMeta, ctx: CompilationContext
+    join_meta: JoinMeta, parent_alias: str, parent_table_id: int, ctx: CompilationContext
 ) -> exp.Expr:
-    """A nested relationship's source side of its join condition (as ``join_exprs``, without
-    an administrator's source expression)."""
+    """A relationship's source side of its join condition, other than an administrator's
+    source expression (:func:`join_sides`)."""
     if join_meta.source_constant is not None:
         if isinstance(join_meta.source_constant, str):
             return str_value(join_meta.source_constant)
         return exp.Literal.number(join_meta.source_constant)
     if join_meta.source_column in _VIRTUAL_COLS:
         return str_value(
-            (ctx.virtual_columns.get(parent_table.table_id) or {}).get(join_meta.source_column, "")
+            (ctx.virtual_columns.get(parent_table_id) or {}).get(join_meta.source_column, "")
         )
     if join_meta.source_json_key:
         as_json = exp.Cast(
@@ -906,7 +914,7 @@ def _collect_nested_columns(
             alias_counter += 1
             sources.add_table(nested_join_meta.target)
 
-            src_expr = _source_side(nested_join_meta, parent_alias, parent_table, ctx)
+            src_expr = _source_side(nested_join_meta, parent_alias, parent_table.table_id, ctx)
             tgt_expr = _target_side(nested_join_meta, nested_alias, ctx)
             # REQ-1586: a junction-backed relationship reaches its rows through its junction.
             hop = hop_nodes(nested_join_meta, parent_alias, nested_alias, use_catalog, sources)
