@@ -43,7 +43,7 @@ class ODataResponseHeaders:
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(scope=message)
                 headers["OData-Version"] = "4.0"
-                if message["status"] == 401:
+                if message["status"] == 401 and not headers.get("WWW-Authenticate"):
                     for challenge in _CHALLENGES:
                         headers.append("WWW-Authenticate", challenge)
             await send(message)
