@@ -9,9 +9,10 @@
 // permission from the copyright holder.
 
 // REQ-2281 (amended 2026-12-01): a grounding's role choice -- the role, the key space it takes (an
-// identifier's kind, an attribute's name; a name takes none) and an attribute's survivorship rule --
-// as GroundingRolesFields edits it and the server takes it. Amended 2026-12-02: there is no
-// surrogate role, and an integer key column is never a grounding.
+// identifier's kind, an attribute's name; a name and an alias take none), an attribute's
+// survivorship rule and an alias text column's separator (amended 2026-12-03) -- as
+// GroundingRolesFields edits it and the server takes it. Amended 2026-12-02: there is no surrogate
+// role, and an integer key column is never a grounding.
 
 import {
   GROUNDING_ROLES,
@@ -30,14 +31,20 @@ export const groundingKey = (g: { table_id: number; column_name: string }) =>
 export function initialChoice(g: TermGrounding, suggest: boolean): GroundingRoleChoice | null {
   if (g.references !== null) return null;
   if (g.role !== null)
-    return { role: g.role, key_space: g.key_space, survivorship: g.survivorship };
+    return {
+      role: g.role,
+      key_space: g.key_space,
+      survivorship: g.survivorship,
+      separator: g.separator,
+    };
   return suggest && g.suggested !== null ? { survivorship: null, ...g.suggested } : null;
 }
 
 /** REQ-2281 (amended 2026-12-02): the roles grounding ``g`` is offered. An integer key column
  * (its table's key, declared or inferred) is offered none: it locates its table's rows. Another
  * integer column is an attribute, and an identifier only when the org declares a numeric code
- * kind; never a name. */
+ * kind; never a name, nor an alias (amended 2026-12-03: an alias column holds text or arrays of
+ * text). */
 export function rolesFor(g: TermGrounding, kinds: IdentifierKind[]): GroundingRole[] {
   if (!g.integer) return [...GROUNDING_ROLES];
   if (g.key) return [];
@@ -100,6 +107,8 @@ export function choiceFor(g: TermGrounding, role: GroundingRole): GroundingRoleC
   switch (role) {
     case "name":
       return { role, key_space: null, survivorship: null };
+    case "alias":
+      return { role, key_space: null, survivorship: null, separator: null };
     case "identifier":
       return {
         role,
@@ -111,13 +120,16 @@ export function choiceFor(g: TermGrounding, role: GroundingRole): GroundingRoleC
   }
 }
 
-/** A choice as the server takes it: a name has no key space. */
+/** A choice as the server takes it: a name and an alias have no key space, and only an alias
+ * states a separator -- a literal, kept as typed; an empty one states none. */
 export function cleanChoice(c: GroundingRoleChoice): GroundingRoleChoice {
   const key = c.key_space === null || c.key_space.trim() === "" ? null : c.key_space.trim();
+  const separator = c.separator === undefined || c.separator === "" ? null : c.separator;
   return {
     role: c.role,
-    key_space: c.role === "name" ? null : key,
+    key_space: c.role === "name" || c.role === "alias" ? null : key,
     survivorship: c.role === "attribute" ? (c.survivorship ?? null) : null,
+    separator: c.role === "alias" ? separator : null,
   };
 }
 
@@ -126,5 +138,10 @@ export function sameChoice(a: GroundingRoleChoice | null, b: GroundingRoleChoice
   if (a === null || b === null) return a === b;
   const x = cleanChoice(a);
   const y = cleanChoice(b);
-  return x.role === y.role && x.key_space === y.key_space && x.survivorship === y.survivorship;
+  return (
+    x.role === y.role &&
+    x.key_space === y.key_space &&
+    x.survivorship === y.survivorship &&
+    x.separator === y.separator
+  );
 }

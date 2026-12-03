@@ -38,6 +38,11 @@ _MIB = 1024 * 1024
 #: The staged extension directory, when an install names one (else DuckDB's per-user directory).
 EXT_DIR_ENV = "PROVISA_DUCKDB_EXT_DIR"
 
+#: A local wheels directory pip searches before the index (REQ-294). Set by install-host.sh when
+#: --assets-dir carries the release's own provisa-duckdb-ext wheels (packaging dry run): the wheel
+#: is not on PyPI yet, so pip finds it here. Unset in published installs; PyPI serves the wheel.
+EXT_WHEELS_ENV = "PROVISA_DUCKDB_EXT_WHEELS"
+
 
 #: A DuckDB connection's config, as duckdb.connect takes it.
 DuckDBConfig = dict[str, str | bool | int | float | list[str]]

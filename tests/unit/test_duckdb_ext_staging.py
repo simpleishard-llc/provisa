@@ -308,6 +308,8 @@ def test_an_empty_directory_fetches_each_pinned_requirement_on_its_own(tmp_path)
 
 
 def test_pip_download_uses_only_the_configured_index(monkeypatch, tmp_path):
+    # No PROVISA_DUCKDB_EXT_WHEELS: pip uses only the configured index (PyPI or Artifactory proxy).
+    monkeypatch.delenv("PROVISA_DUCKDB_EXT_WHEELS", raising=False)
     ran: list[list[str]] = []
     monkeypatch.setattr(
         stage_duckdb_extensions.subprocess,
@@ -323,6 +325,25 @@ def test_pip_download_uses_only_the_configured_index(monkeypatch, tmp_path):
     index_flags = ("--index-url", "--extra-index-url", "-i", "--find-links", "-f", "--no-index")
     assert not any(arg.split("=", 1)[0] in index_flags for arg in ran[0]), ran[0]
     assert not hasattr(stage_duckdb_extensions, "RELEASE_INDEX")
+
+
+def test_pip_download_passes_find_links_when_ext_wheels_dir_is_set(monkeypatch, tmp_path):
+    """When PROVISA_DUCKDB_EXT_WHEELS is set, pip_download adds --find-links so a dry-run install
+    whose provisa-duckdb-ext wheel is not on PyPI yet is resolved from the release's own assets
+    (REQ-294; packaging dry run 47114854928, release 516)."""
+    wheels_dir = tmp_path / "wheels"
+    wheels_dir.mkdir()
+    monkeypatch.setenv("PROVISA_DUCKDB_EXT_WHEELS", str(wheels_dir))
+    ran: list[list[str]] = []
+    monkeypatch.setattr(
+        stage_duckdb_extensions.subprocess,
+        "run",
+        lambda command, check: ran.append(command) or types.SimpleNamespace(returncode=0),
+    )
+    stage_duckdb_extensions.pip_download("provisa-duckdb-ext==0.4.0.1", tmp_path)
+    cmd = ran[0]
+    assert "--find-links" in cmd, cmd
+    assert cmd[cmd.index("--find-links") + 1] == str(wheels_dir), cmd
 
 
 def test_a_failed_pip_download_names_the_requirements_and_the_fix(monkeypatch, tmp_path):

@@ -3,11 +3,10 @@
     "role": {
       "name": "名称",
       "identifier": "标识符",
-      "attribute": "属性"
+      "attribute": "属性",
+      "alias": "别名"
     },
     "none": "不是来源",
-    "noSuggestion": "无角色",
-    "keyLocates": "其表的整数键：它用于定位表的行，从不作为锚定。",
     "columnOf": "锚定 {{term}} · {{type}} · 建议：{{suggested}}",
     "typeUnknown": "类型未知",
     "kindLabel": "标识符类型",
@@ -18,8 +17,16 @@
     "attributeLabel": "属性名称",
     "attributeHelp": "中心表行保存此值所用的名称。",
     "survivorshipLabel": "选择方式",
+    "separatorLabel": "分隔符",
+    "separatorPlaceholder": "无：每个值一个别名",
+    "separatorHelp": "每个值都是同一行中名称的别名列表，按此精确文本拆分；每一段都会去除首尾空白，空段会被丢弃。如果每个值就是一个别名，请留空。",
+    "aliasReadAs": "读取方式",
+    "aliasList": "列表：每个元素一个别名",
+    "aliasListHelp": "该列保存文本数组：每个元素都是同一行中名称的一个别名。",
     "references": "通过 {{relationship}} 引用 {{entity}}（{{table_name}}.{{column_name}}）",
     "referencesHelp": "外键：通过其关系引用实体的中心表行，不承担角色。",
-    "noGroundings": "该术语未锚定到您可读取的任何列。"
+    "noGroundings": "该术语未锚定到您可读取的任何列。",
+    "noSuggestion": "无角色",
+    "keyLocates": "其表的整数键：它用于定位表的行，从不作为锚定。"
   }
 }

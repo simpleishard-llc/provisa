@@ -57,8 +57,9 @@ DISCLOSURES: frozenset[str] = frozenset({"count", "hidden"})
 #: value from a source that declares none ranks after every dated one.
 SURVIVORSHIP: frozenset[str] = frozenset({"most_complete", "most_recent"})
 
-#: REQ-2281 (amended 2026-12-01): the role of each grounding of an entity's term.
-ROLES: tuple[str, ...] = ("name", "identifier", "attribute")
+#: REQ-2281 (amended 2026-12-01): the role of each grounding of an entity's term. Amended
+#: 2026-12-03 (ALIASES FROM A COLUMN): an alias column holds aliases of the name in the same row.
+ROLES: tuple[str, ...] = ("name", "identifier", "attribute", "alias")
 #: REQ-2281 (amended 2026-12-02, supersedes the surrogate grounding role): the retired role. A
 #: grounding stored with it before the amendment is read as unconfirmed and feeds nothing
 #: (:func:`provisa.entities.groundings.term_groundings`); confirming it is refused by name.
@@ -127,7 +128,8 @@ class Entity:
         """The rules a value of ``role`` (an identifier of kind ``key_space``) is normalized by.
         An attribute is not compared, so it takes none. An identifier kind without rules is
         refused by name."""
-        if role == "name":
+        if role in ("name", "alias"):
+            # REQ-2281 (amended 2026-12-03): column aliases are normalized with the name rules.
             return self.name_rules
         if role == "identifier":
             assert key_space is not None
