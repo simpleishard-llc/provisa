@@ -377,6 +377,38 @@ def test_the_release_api_url_is_the_releases_own():
     )
 
 
+def _list_release_assets(tmp_path: Path, token: str | None) -> subprocess.CompletedProcess[str]:
+    serve_directory(tmp_path / "api", "o/r", _TAG, tmp_path / "assets")
+    export = f"export GITHUB_TOKEN={shlex.quote(token)}\n" if token is not None else ""
+    return _bash(
+        f"export API_DIR={shlex.quote(str(tmp_path / 'api'))} "
+        f"FETCHED={shlex.quote(str(tmp_path / 'fetched'))} "
+        f"ARGS={shlex.quote(str(tmp_path / 'args'))}\n{export}"
+        + CURL_STUB.replace("curl()", "_stub_curl()", 1)
+        + '\ncurl() { printf "%s\\n" "$*" >> "$ARGS"; _stub_curl "$@"; }\n'
+        f"list_release_assets o/r {_TAG}"
+    )
+
+
+def test_the_release_listing_is_authenticated_by_the_token_when_set_and_never_invented(tmp_path):
+    # The packaging dry run's runner has 60 unauthenticated GitHub API requests an hour; the
+    # listing went out without GITHUB_TOKEN while every download request carried it.
+    (tmp_path / "assets").mkdir()
+    for name in _X86_ASSETS:
+        (tmp_path / "assets" / name).write_bytes(b"")
+    done = _list_release_assets(tmp_path, token=None)
+    assert done.returncode == 0, done.stderr
+    assert sorted(done.stdout.split()) == sorted(_X86_ASSETS)
+    assert "Authorization" not in (tmp_path / "args").read_text()
+    (tmp_path / "args").unlink()
+    done = _list_release_assets(tmp_path, token="t0ken")
+    assert done.returncode == 0, done.stderr
+    assert sorted(done.stdout.split()) == sorted(_X86_ASSETS)
+    [call] = (tmp_path / "args").read_text().splitlines()
+    assert "Authorization: Bearer t0ken" in call
+    assert call.endswith(f"https://api.github.com/repos/o/r/releases/tags/{_TAG}")
+
+
 def test_asset_names_match_the_release_workflow():
     action = (_ROOT / ".github/actions/release-metadata/action.yml").read_text()
     assert 'plugins_name=provisa-trino-plugins-${TAG}.tar.gz"' in action
