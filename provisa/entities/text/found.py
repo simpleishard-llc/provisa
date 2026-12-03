@@ -281,22 +281,22 @@ async def get_edge(conn: "Connection", edge_id: int) -> dict | None:
 
 
 async def decide_edge(
-    conn: "Connection", edge_id: int, *, origin: str, reason: str | None, by: str | None
+    conn: "Connection", edge_id: int, *, curation_state: str, reason: str | None, by: str | None
 ) -> None:
     """A steward promotes a found edge to curated, or excludes it (with a reason)."""
-    if origin not in (CURATED, EXCLUDED):
+    if curation_state not in (CURATED, EXCLUDED):
         raise EdgeRefused(
-            f"An edge is promoted to {CURATED} or {EXCLUDED}, not {origin!r}",
-            "entity_text.bad_origin",
-            origin=origin,
+            f"An edge is promoted to {CURATED} or {EXCLUDED}, not {curation_state!r}",
+            "entity_text.bad_curation_state",
+            curation_state=curation_state,
         )
-    if origin == EXCLUDED and not (reason or "").strip():
+    if curation_state == EXCLUDED and not (reason or "").strip():
         raise EdgeRefused("A reason is required", "entity_text.reason_required")
     result = await conn.execute_core(
         update(entity_text_edges)
         .where(entity_text_edges.c.id == edge_id)
         .values(
-            curation_state=origin,
+            curation_state=curation_state,
             reason=(reason or "").strip() or None,
             decided_by=by,
             decided_at=_now(),
