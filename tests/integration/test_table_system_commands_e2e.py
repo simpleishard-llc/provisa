@@ -49,8 +49,8 @@ _FIELDS = (
 )
 
 _COLUMNS = [
-    {"name": "id", "visibleTo": ["reader"], "description": "Bird id"},
-    {"name": "name", "visibleTo": ["reader"], "alias": "bird_name"},
+    {"name": "id", "visibleTo": ["reader", "org_admin"], "description": "Bird id"},
+    {"name": "name", "visibleTo": ["reader", "org_admin"], "alias": "bird_name"},
 ]
 
 

@@ -132,7 +132,7 @@ def _tables(boot, source_id: str, path) -> str:
                     "schemaName": schema,
                     "tableName": table,
                     "alias": f"{source_id}_{table}",
-                    "columns": [{"name": c, "visibleTo": ["reader"]} for c in columns],
+                    "columns": [{"name": c, "visibleTo": ["reader", "org_admin"]} for c in columns],
                 }
             },
         )["registerTable"]
