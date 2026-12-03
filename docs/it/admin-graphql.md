@@ -132,6 +132,10 @@ Argomenti: `sourceId`, `domainId`, `schemaName`, `tableName`, `cacheTtl`, `repli
 
 Artefatti che una ridenominazione di alias o rimozione di colonna in sospeso romperebbe. È consultivo: la UI admin lo mostra prima di salvare e l'amministratore decide. Deve essere chiamato *prima* di salvare, perché i dipendenti sono stati scritti contro il nome esposto che la colonna porta attualmente.
 
+#### `tableAccess(tableId: Int!, role: String!) → TableAccessType!`
+
+I modi in cui `role` raggiunge una tabella registrata, ciascuno pronto da copiare: `graphql` (una query per le sue prime righe), `sql` (l'istruzione che esegue un client SQL), `pgwire` (la stringa di connessione per quel client), `rest` (la lettura REST) e `mcp` (la chiamata allo strumento `run_sql`), e `draft`, vero quando la tabella è una bozza. Ogni nome viene dallo schema compilato del ruolo. `pgwire` è null quando il listener pgwire non è avviato, e `rest` è null quando la superficie REST non è montata. Entrambi sono null quando il deployment non indica un'origine pubblica (`mail.base_url`). Il chiamante deve detenere `role`, oppure detenere `access_config`. Un insieme di ruoli separati da virgola viene letto come il loro meta-ruolo, come lo legge `compileQuery`. Una tabella che lo schema del ruolo non serve viene rifiutata. Una bozza viene servita solo a un ruolo che detiene la registrazione di tabelle nel dominio della bozza (detenuta dal ruolo stesso, da un ruolo da cui eredita o da un membro di un meta-ruolo, come si detengono i diritti); org_admin la detiene in ogni dominio. Per qualsiasi altro ruolo una bozza viene rifiutata come ogni tabella che non gli è servita.
+
 ---
 
 ### Relazioni {: #relationships }
@@ -320,13 +324,18 @@ Hash SHA-256 dello stato corrente dello schema (domini, ID tabella, ID relazione
 
 ### Helper IA {: #ai-helpers }
 
-#### `generateTableDescription(tableId: String!) → String!`
+#### `generateTableDescription(tableId: String, sourceId: String, schemaName: String, tableName: String, columns: [String!]) → String!`
 
-Usa l'LLM configurato per generare una descrizione di una o due frasi per una tabella registrata. Salva prima la tabella; chiamare questo su una tabella non salvata restituisce un messaggio istruttivo.
+Usa l'LLM configurato per generare una descrizione di una o due frasi di una tabella. Indicate la tabella in uno di due modi:
 
-#### `generateColumnDescription(tableId: String!, columnName: String!) → String!`
+- `tableId` da solo, per una tabella registrata.
+- `sourceId`, `schemaName`, `tableName` e `columns` insieme, per una tabella non ancora registrata. Il modulo Register table e l'editor di tabella li inviano mentre una tabella viene creata.
 
-Usa l'LLM configurato per generare una descrizione di una frase per una singola colonna.
+Qualsiasi altra combinazione di argomenti viene rifiutata con un messaggio che nomina gli argomenti dati o mancanti. Il chiamante ha bisogno di `table_registration` e deve poter leggere la sorgente: una sorgente aperta a domini nominati viene letta da un chiamante che ne raggiunge uno. Un `tableId` che non corrisponde ad alcuna tabella registrata restituisce un messaggio istruttivo.
+
+#### `generateColumnDescription(columnName: String!, tableId: String, sourceId: String, schemaName: String, tableName: String, columns: [String!]) → String!`
+
+Usa l'LLM configurato per generare una descrizione di una frase per una singola colonna. La tabella viene indicata come per `generateTableDescription`, e valgono gli stessi diritti. Il prompt elenca le altre colonne della tabella da `columns`, o dalle colonne della tabella registrata quando viene dato `tableId`.
 
 ---
 
@@ -397,6 +406,10 @@ Esegue `ANALYZE` su tutte le tabelle registrate per un'origine. Migliora le deci
 #### `registerTable(input: TableInput!) → MutationResult`
 
 Registra una nuova tabella (o vista) in un dominio, con ogni impostazione che l'input porta, tra cui `gqlNamingConvention`, `roleTtl`, `replicate`, `writeGrants`, `cacheTtl`, `pagination`, `region`, `rowRules` e `draft`, in una transazione: se una qualsiasi viene rifiutata, non si registra nulla. Richiede la capability `table_registration` e l'appartenenza al dominio di destinazione; portare `writeGrants` richiede anche `masking_config` lì. Un chiamante senza `create_relationship` che invia una vista viene messo in coda come richiesta di creazione da far approvare a chi ha i diritti.
+
+#### `registerTables(inputs: [TableInput!]!) → [TableRegistrationOutcome!]!`
+
+Registra più tabelle in una sola azione. Ogni input viene registrato da `registerTable`, con gli stessi diritti e controlli che si avrebbero registrandolo da solo. Ogni esito nomina la sua tabella (`tableName`) e porta la risposta della registrazione di quella tabella (`result`). Una tabella che un controllo rifiuta riceve quel rifiuto come risultato, e `registerTables` registra comunque le altre.
 
 #### `updateTable(input: TableInput!) → MutationResult`
 
