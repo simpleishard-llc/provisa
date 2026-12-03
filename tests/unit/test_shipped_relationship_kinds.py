@@ -9,9 +9,9 @@
 # permission from the copyright holder.
 
 """Every relationship a shipped demo or sample configuration declares states its kind (REQ-2371,
-amended 2026-12-01): identity or association, decided by cardinality. A unique referencing column
-(one-to-one) is identity; a repeating one (one-to-many), a self-reference and a junction are
-association. A stated kind loads confirmed. The graphql-demo source's seeded relationships
+amended 2026-12-01; four kinds, amended 2026-12-03): decided by cardinality. A unique referencing
+column (one-to-one) is identity; a repeating one (one-to-many), a self-reference and a junction are
+related. A stated kind loads confirmed. The graphql-demo source's seeded relationships
 (app_startup._DEMO_GRAPHQL_RELATIONSHIPS) state theirs too."""
 
 # Requirements: REQ-2371
@@ -44,11 +44,11 @@ def _shape_kind(rel: dict) -> RelationKind | None:
     """The kind the rule decides from the relationship alone; None where it turns on whether a
     many-to-one's referencing column is a key of its table."""
     if rel["source_table_id"] == rel.get("target_table_id") or rel.get("via_table"):
-        return RelationKind.association
+        return RelationKind.related
     if rel["cardinality"] == "one-to-one":
         return RelationKind.identity
     if rel["cardinality"] == "one-to-many":
-        return RelationKind.association
+        return RelationKind.related
     return None
 
 
@@ -88,12 +88,12 @@ def test_a_stated_kind_loads_confirmed_and_none_stated_loads_unstated():
             "tables": [],
             "roles": [],
             "relationships": [
-                {**rel, "relation_kind": "association"},
+                {**rel, "relation_kind": "related"},
                 {**rel, "id": "billing-customer-2"},
             ],
         }
     )
     assert [(r.relation_kind, r.relation_kind_confirmed) for r in config.relationships] == [
-        (RelationKind.association, True),
+        (RelationKind.related, True),
         (None, False),
     ]

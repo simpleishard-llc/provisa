@@ -232,7 +232,7 @@ async def accept_proposal(
     through = await proposals_repo.junction_of(conn, run_id, proposal_id)
     assert through is not None  # the caller asked junction_of first
     info = types.SimpleNamespace(context={"request": request})
-    # REQ-2371: a junction-backed relationship is suggested association.
+    # REQ-2371: a junction-backed relationship is suggested related.
     result, made = await create(info, conn, through, name or None)
     if not result.success:
         raise JoinRefused(f"The relationship {made}: {result.message}")

@@ -77,6 +77,7 @@
     "relationshipEdges": {
       "title": "实体边",
       "identity": "身份关系：它用于实体解析，不产生边。",
+      "lookup": "查找关系：它为引用方实体的属性提供数据，不产生边。",
       "unresolved": "它的两端并非都解析为实体，因此不产生边。",
       "reviewLink": "实体关系审核",
       "own": "从 {{from}} 到 {{to}},使用其自身名称:",

@@ -18,9 +18,14 @@ documents on document, and billing.accounts.customer_id, which names a customer,
 This client checks each column grounds the entity's term, confirms each grounding's role, makes the
 entity and builds it:
 
-  customer  crm.customers.customer_id and billing.accounts.customer_id surrogates, one row through
-            the identity relationship IS_CUSTOMER; crm.customers.customer_name its name
-  document  support.documents.document_id a surrogate; support.documents.title its name
+  customer  crm.customers.customer_name its name; billing.accounts.customer_id an attribute, so an
+            account is a source row, one row with its CRM record through the identity
+            relationship IS_CUSTOMER
+  document  support.documents.title its name
+
+A row is located by its table's key, and an integer key column (crm.customers.customer_id,
+support.documents.document_id) is never a grounding (REQ-2281 amended 2026-12-02: there is no
+surrogate role).
 
 Environment: PROVISA_URL (the server, from run_demo_setup.py).
 """
@@ -35,16 +40,21 @@ import httpx
 URL = os.environ["PROVISA_URL"]
 ADMIN = {"X-Provisa-Role": "org_admin"}
 
-#: Each entity's groundings: (domain, table, column, role).
-ENTITIES: dict[str, list[tuple[str, str, str, str]]] = {
+#: Each entity's groundings: the column, its role, and an attribute's name and survivorship rule.
+ENTITIES: dict[str, list[dict[str, str]]] = {
     "customer": [
-        ("crm", "customers", "customer_id", "surrogate"),
-        ("crm", "customers", "customer_name", "name"),
-        ("billing", "accounts", "customer_id", "surrogate"),
+        {"domain": "crm", "table": "customers", "column": "customer_name", "role": "name"},
+        {
+            "domain": "billing",
+            "table": "accounts",
+            "column": "customer_id",
+            "role": "attribute",
+            "key_space": "customer_id",
+            "survivorship": "most_complete",
+        },
     ],
     "document": [
-        ("support", "documents", "document_id", "surrogate"),
-        ("support", "documents", "title", "name"),
+        {"domain": "support", "table": "documents", "column": "title", "role": "name"},
     ],
 }
 
@@ -84,10 +94,18 @@ def _grounds(client: httpx.Client, table_id: int, column: str, term_id: int) -> 
 def build(client: httpx.Client, entity: str, tables: dict[tuple[str, str], int]) -> None:
     term_id = _term_id(client, entity)
     sources = []
-    for domain, table, column, role in ENTITIES[entity]:
-        table_id = tables[(domain, table)]
-        _grounds(client, table_id, column, term_id)
-        sources.append({"table_id": table_id, "column_name": column, "role": role})
+    for g in ENTITIES[entity]:
+        table_id = tables[(g["domain"], g["table"])]
+        _grounds(client, table_id, g["column"], term_id)
+        sources.append(
+            {
+                "table_id": table_id,
+                "column_name": g["column"],
+                "role": g["role"],
+                "key_space": g.get("key_space"),
+                "survivorship": g.get("survivorship"),
+            }
+        )
     made = _ok(
         client.post("/admin/entities", json={"term_id": term_id, "sources": sources}),
         f"entity {entity}",

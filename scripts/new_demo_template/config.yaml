@@ -84,4 +84,4 @@ views:
   - {name: orders, data_type: bigint, description: Orders the customer placed, visible_to: [data_steward, __DOMAIN___analyst]}
   - {name: total, data_type: decimal, description: What they came to in USD, visible_to: [data_steward, __DOMAIN___analyst]}
 relationships:
-- {id: order-to-customer, relation_kind: association, alias: PLACED_BY, cardinality: many-to-one, source_table_id: orders, source_column: customer_id, target_table_id: customers, target_column: id}
+- {id: order-to-customer, relation_kind: related, alias: PLACED_BY, cardinality: many-to-one, source_table_id: orders, source_column: customer_id, target_table_id: customers, target_column: id}

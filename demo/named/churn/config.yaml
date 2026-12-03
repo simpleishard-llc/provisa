@@ -102,4 +102,4 @@ views:
   - {name: tickets, data_type: bigint, description: The support tickets they opened in the year, visible_to: [data_steward, churn_analyst]}
   - {name: churned, data_type: integer, description: '1 if they have cancelled, 0 if not', visible_to: [data_steward, churn_analyst]}
 relationships:
-- {id: usage-to-customer, relation_kind: association, alias: USED_BY, cardinality: many-to-one, source_table_id: usage, source_column: customer_id, target_table_id: customers, target_column: id}
+- {id: usage-to-customer, relation_kind: related, alias: USED_BY, cardinality: many-to-one, source_table_id: usage, source_column: customer_id, target_table_id: customers, target_column: id}
