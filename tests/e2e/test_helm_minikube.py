@@ -51,6 +51,7 @@ MINIKUBE_STATUS_S = 10
 MINIKUBE_START_S = 600
 KUBE_CONTEXT_S = 10
 DOCKER_BUILD_S = 600
+PREBUILT_ENV = "PROVISA_PREBUILT_APP_IMAGE"
 DOCKER_TAG_S = 10
 # A fresh profile holds no image yet, so the whole image is copied in: a deadline sized for a
 # multi-gigabyte copy on a loaded machine.
@@ -341,26 +342,38 @@ def helm_install(request):
 
     # Build provisa:latest and load into minikube so IfNotPresent can find it
     repo_root = Path(__file__).parents[2]
-    build = subprocess.run(
-        [
-            "docker",
-            "build",
-            "-f",
-            str(repo_root / "Dockerfile.dev"),
-            # Pyodide from the directory already downloaded into, not from its CDN mid-build.
-            *build_context_args(),
-            # This commit's provisa-duckdb-ext wheels, which the Pages index does not hold.
-            *duckdb_ext_wheels.build_context_args(),
-            "-t",
-            "provisa:latest",
-            str(repo_root),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=DOCKER_BUILD_S,
-    )
-    if build.returncode != 0:
-        pytest.fail(f"docker build failed:\n{build.stdout}\n{build.stderr}")
+    # The CI cluster job builds the image from its layer cache beforehand and sets this; an
+    # uncached build here overran DOCKER_BUILD_S. Set, the image must already exist.
+    if os.environ.get(PREBUILT_ENV) == "1":
+        inspect = subprocess.run(
+            ["docker", "image", "inspect", "provisa:latest"],
+            capture_output=True,
+            text=True,
+            timeout=DOCKER_TAG_S,
+        )
+        if inspect.returncode != 0:
+            pytest.fail(f"{PREBUILT_ENV} is set but provisa:latest is absent:\n{inspect.stderr}")
+    else:
+        build = subprocess.run(
+            [
+                "docker",
+                "build",
+                "-f",
+                str(repo_root / "Dockerfile.dev"),
+                # Pyodide from the directory already downloaded into, not from its CDN mid-build.
+                *build_context_args(),
+                # This commit's provisa-duckdb-ext wheels, which the Pages index does not hold.
+                *duckdb_ext_wheels.build_context_args(),
+                "-t",
+                "provisa:latest",
+                str(repo_root),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=DOCKER_BUILD_S,
+        )
+        if build.returncode != 0:
+            pytest.fail(f"docker build failed:\n{build.stdout}\n{build.stderr}")
 
     load = subprocess.run(
         _pin(["minikube", "image", "load", "provisa:latest"]),
