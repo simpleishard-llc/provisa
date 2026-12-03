@@ -733,7 +733,12 @@ def _map_operations(
             # REQ-1874, REQ-1924: rows whose schema has no properties (``{type: object}``, an
             # empty ``allOf``, a reference to a propertyless component) are no more typed than
             # rows with no schema at all.
-            rows_typed = bool((response_schema or {}).get("properties"))
+            # A map whose values are typed (``additionalProperties: {type: ...}``, petstore's
+            # getInventory) is typed: it reads as (status, count) rows (register._schema_to_columns).
+            rows_typed = bool(
+                (response_schema or {}).get("properties")
+                or isinstance((response_schema or {}).get("additionalProperties"), dict)
+            )
             reads = method == "get" and explicit_kind != "mutation"
             is_query = not (response_is_scalar or binary) and (
                 explicit_kind == "query" or (reads and rows_typed)

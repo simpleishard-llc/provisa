@@ -32,7 +32,7 @@
     "all": "todos"
   },
   "dropdown": {
-    "moreMatch_one": "Mais 1 opção corresponde. Digite para restringir a lista.",
+    "moreMatch_one": "Mais {{count}} opção corresponde. Digite para restringir a lista.",
     "moreMatch_other": "Mais {{count}} opções correspondem. Digite para restringir a lista."
   },
   "roleSelector": {

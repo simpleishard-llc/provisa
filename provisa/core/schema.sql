@@ -330,6 +330,8 @@ ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS pagination JSONB;
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS arguments JSONB;
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS landing_filter TEXT;
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS gql_naming_convention TEXT;
+-- REQ-194, REQ-627: Hasura custom root field -> its name.
+ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS root_fields JSONB NOT NULL DEFAULT '{}';
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS mv_hold_on_failing_checks BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS approval_hook BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS hot BOOLEAN;
@@ -593,6 +595,13 @@ DO $$ BEGIN
     -- (core.relationship_names), so the meta domain reads what the admin API and Cypher use.
     ALTER TABLE relationships ADD COLUMN IF NOT EXISTS cypher_type TEXT;
     ALTER TABLE relationships ADD COLUMN IF NOT EXISTS graphql_field TEXT;
+    -- REQ-2371: the kind reaches a relationships table that predates it as a nullable column; a row
+    -- laid out before it has none until relationship_kind.suggest_unstated gives it the suggested kind,
+    -- and db.py then sets NOT NULL (the CREATE above declares it NOT NULL for a new plane). No DEFAULT:
+    -- the kind is never invented here.
+    ALTER TABLE relationships ADD COLUMN IF NOT EXISTS relation_kind TEXT
+        CHECK (relation_kind IN ('identity', 'association'));
+    ALTER TABLE relationships ADD COLUMN IF NOT EXISTS relation_kind_confirmed BOOLEAN NOT NULL DEFAULT FALSE;
 EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 

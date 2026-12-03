@@ -871,20 +871,20 @@ class NativeEngineBackend(EngineBackend):
     # -- store write face --------------------------------------------------
 
     async def landed_table_exists(self, state: Any, *, schema: str, table: str) -> bool:
-        """Whether ``schema.table`` has been landed, asked where it lands: an engine whose write
-        face is its own runtime (``select_write_face`` ENGINE_NATIVE) answers from its own store's
-        catalog, and must -- a runtime that lands and cannot say what it landed raises; any other
-        face is the base store's catalog. Asked of the store alone (REQ-1912): no registered
-        source is attached for it, so any org the engine serves is answered (REQ-2281)."""
-        from sqlalchemy import make_url
+        """Whether ``schema.table`` has been landed, asked where it lands: an engine with a native
+        store whose runtime lands itself (``select_write_face`` ENGINE_NATIVE, keyed on
+        ``native_store`` alone) answers from its own store's catalog, and must -- a runtime that
+        lands and cannot say what it landed raises; any other engine asks the base store's catalog.
 
-        from provisa.federation.materialization import WriteFace, select_write_face
-
-        backend_type = make_url(self.engine.materialize_store()).get_backend_name()
-        if select_write_face(self.engine, backend_type) is WriteFace.ENGINE_NATIVE:
-            runtime = self._store_runtime()
-            if hasattr(runtime, "land_table"):
-                return await runtime.landed_table_exists(schema=schema, table=table)
+        The native case resolves no store DSN: its tables are the runtime's own, so an engine whose
+        runtime is its store and that declares no DSN (embedded chdb, ``_own_warehouse_materialize_
+        default`` with no engine URL) answers from the runtime instead of raising
+        ``MaterializeStoreUnconfigured`` for a store it never reads (r516 B3). Asked of the store
+        alone (REQ-1912): no registered source is attached for it, so any org the engine serves is
+        answered (REQ-2281)."""
+        runtime = self._store_runtime()
+        if self.engine.native_store is not None and hasattr(runtime, "land_table"):
+            return await runtime.landed_table_exists(schema=schema, table=table)
         return await super().landed_table_exists(state, schema=schema, table=table)
 
     async def analyze_landed_table(

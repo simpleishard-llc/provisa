@@ -467,7 +467,7 @@ def insert_write(triples: list[Triple], vocab: Vocabulary, lm: CypherLabelMap) -
         sets = [(var, prop, value) for prop, value in row.props.items()]
         merges.append(
             MergePart(
-                nodes=[CreatedNode(var, row.label, dict(row.key))],
+                nodes=[CreatedNode(var, row.node.label, dict(row.key))],
                 links=[],
                 on_create=sets,
                 on_match=list(sets),
@@ -507,11 +507,13 @@ def delete_writes(
     for row in rows.rows.values():
         for rel_type, end_iri in row.edges:
             end = rows.rows[end_iri]
-            reads = f"MATCH (a:{row.label} {held(row)})-[r:{rel_type}]->(b:{end.label} {held(end)})"
+            reads = f"MATCH (a:{row.node.label} {held(row)})-[r:{rel_type}]->(b:{end.node.label} {held(end)})"
             erased.append(WriteAST(kind="erase", label="", variable="", reads=reads, deleted=["r"]))
         if row.typed:
             deleted.append(
-                WriteAST(kind="delete", label=row.label, variable="n", match_props=dict(row.key))
+                WriteAST(
+                    kind="delete", label=row.node.label, variable="n", match_props=dict(row.key)
+                )
             )
             continue
         if row.key_stated:
@@ -523,7 +525,7 @@ def delete_writes(
             updated.append(
                 WriteAST(
                     kind="update",
-                    label=row.label,
+                    label=row.node.label,
                     variable="n",
                     match_props={**row.key, prop: value},
                     set_assignments=[(prop, None)],

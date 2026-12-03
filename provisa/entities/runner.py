@@ -172,11 +172,11 @@ class EngineStore(_Addressed):
         return self._ref(self._stage(entity_name))
 
     async def prepare(self) -> None:
+        # In the engine's dialect like every other statement here: ClickHouse names a schema a
+        # DATABASE, and refused the PostgreSQL text as a syntax error (r516 B3).
         schema = self._stage("_").schema
         target = _quote(schema) if self._catalog is None else _quote(self._catalog, schema)
-        await self._runtime.execute_engine(
-            f"CREATE SCHEMA IF NOT EXISTS {target}", authorization=self._auth
-        )
+        await self.run(f"CREATE SCHEMA IF NOT EXISTS {target}")
 
     async def run(self, pg_sql: str) -> None:
         await self._runtime.execute_engine(

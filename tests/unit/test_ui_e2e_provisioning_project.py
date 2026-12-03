@@ -178,7 +178,8 @@ def test_the_lane_runs_the_provisioning_project_alone_with_one_worker():
     of its own: "core" with the lane's workers, and "core-provisioning" with one. No other
     worker's page is on the host whose networks the provisioning specs change."""
     workflow = yaml.safe_load((REPO / ".github/workflows/ui-e2e-core.yml").read_text())
-    jobs = workflow["jobs"]
+    # pgwire-bundles is the run's priming job (it stages the bundles once); the two lanes follow it.
+    jobs = {job: body for job, body in workflow["jobs"].items() if job != "pgwire-bundles"}
     assert {job: body["uses"] for job, body in jobs.items()} == {
         "playwright": "./.github/workflows/lane.yml",
         "provisioning": "./.github/workflows/lane.yml",
@@ -186,7 +187,8 @@ def test_the_lane_runs_the_provisioning_project_alone_with_one_worker():
     core, provisioning = jobs["playwright"]["with"]["run"], jobs["provisioning"]["with"]["run"]
     assert RUNNER in core and "--project=core " in core and "--workers" not in core
     assert RUNNER in provisioning and "--project=core-provisioning --workers=1" in provisioning
-    assert "needs" not in jobs["provisioning"]  # side by side, not after
+    # Side by side, not after: both wait on the priming job alone.
+    assert jobs["provisioning"]["needs"] == jobs["playwright"]["needs"] == "pgwire-bundles"
     # Each keeps a report of its own.
     names = {body["with"]["artifact-name"] for body in jobs.values()}
     assert names == {
@@ -272,7 +274,11 @@ def test_each_core_job_starts_only_the_demo_sources_its_project_reads():
     assert "hasura-import.spec.ts" in resolver
     # Each job of the lane names exactly one project, so the resolver decides by it.
     workflow = yaml.safe_load((REPO / ".github/workflows/ui-e2e-core.yml").read_text())
-    runs = {job: body["with"]["run"] for job, body in workflow["jobs"].items()}
+    runs = {
+        job: body["with"]["run"]
+        for job, body in workflow["jobs"].items()
+        if job != "pgwire-bundles"  # the priming job runs no project
+    }
     assert re.findall(r"--project=([\w-]+)", runs["playwright"]) == ["core"]
     assert re.findall(r"--project=([\w-]+)", runs["provisioning"]) == ["core-provisioning"]
 

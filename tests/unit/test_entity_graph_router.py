@@ -267,6 +267,13 @@ async def test_the_one_type_connecting_two_entities_types_an_associations_edges_
     assert (hidden["relationships"], hidden["hidden_count"]) == ([], 1)
 
 
+async def test_the_stating_list_needs_the_entities_domain(plane):
+    """A caller without the Entities domain is refused the stating relationships."""
+    with pytest.raises(ApiError) as refused:
+        await router.list_stating(_request("gleif_reader"))  # type: ignore[arg-type]
+    assert (refused.value.status_code, refused.value.code) == (403, "auth.domain_denied")
+
+
 async def test_an_identity_relationship_yields_no_edges_and_a_changed_kind_rederives(plane):
     await _add_located()
     await _set_kind("level2_region", "identity")

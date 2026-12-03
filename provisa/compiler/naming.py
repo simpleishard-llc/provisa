@@ -182,6 +182,12 @@ def entity_relationship_type(entity_name: str) -> str:  # REQ-2281
     return "IS_" + re.sub(r"[^A-Za-z0-9]+", "_", entity_name).strip("_").upper()
 
 
+def entity_stage_name(entity_name: str, part: str) -> str:  # REQ-2361
+    """The name of one stage of an entity's build: the entity's name, ``__`` and the stage's part
+    (``party__obs``)."""
+    return f"{entity_name}__{part}"
+
+
 # Pure string -> string, and asked for every column of every table each role's schema and context
 # name (a schema rebuild and a role's compile): a repeated name is answered from the memo.
 @functools.lru_cache(maxsize=65536)

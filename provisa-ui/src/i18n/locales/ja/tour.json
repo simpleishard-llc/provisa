@@ -79,10 +79,11 @@
       },
       "step2": {
         "title": "ソースを登録する",
-        "description": "➕ 新規接続はこのボタンから始まります。PostgreSQL、Snowflake、MongoDB、REST API、CSV、そして残りの 82 種類のコネクターです。"
+        "description": "➕ 新規接続はこのボタンから始まります。PostgreSQL、Snowflake、MongoDB、REST API、CSV、そして残りの {{count}} 種類のコネクターです。"
       },
       "step3": {
-        "title": "83種類のソース、14カテゴリ",
+        "title_one": "{{count}}種類のソース、{{categories}}カテゴリ",
+        "title_other": "{{count}}種類のソース、{{categories}}カテゴリ",
         "description": "ひとつのピッカーに、カテゴリ別にすべての種類が並びます：<strong>サブスクリプション、RDBMS、クラウドデータウェアハウス、アナリティクス、データレイク、NoSQL、コードリゾルバー、グラフ、ファイル、API、ストリーミング、エンタープライズ、データ品質、その他</strong>。名前や別名で検索するか、カテゴリのチップで絞り込めます。各種類にはロゴと到達方法のアイコンが付きます。⚡ はその場でライブ読み取り、コピーのアイコンは Provisa が更新済みのレプリカを読む場合です。<p>ひとつ選び、接続を入力して保存します。</p>"
       },
       "stepBuildSource": {

@@ -22,6 +22,7 @@ const nav = vi.hoisted(() => ({ state: null as unknown, key: "x" }));
 
 vi.mock("react-router-dom", () => ({
   MemoryRouter: ({ children }: { children: React.ReactNode }) => <Fragment>{children}</Fragment>,
+  useSearchParams: () => [new URLSearchParams(), vi.fn()],
   useNavigate: () => vi.fn(),
   useLocation: () => ({ state: nav.state, pathname: "/sql", search: "", hash: "", key: nav.key }),
 }));

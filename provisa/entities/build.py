@@ -83,6 +83,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
+from provisa.compiler.naming import entity_stage_name
 from provisa.entities.model import Entity, EntityRefused
 from provisa.entities.normalize import effective_rules, normalize_sql
 from provisa.entities.weights import m_sql, pair_score_sql, score_sql, similarity_sql, weight_sql
@@ -493,7 +494,7 @@ class Resolution:
         self._pass = 1
 
     def _st(self, part: str) -> str:
-        return self.targets.stage_ref(f"{self.entity.name}__{part}")
+        return self.targets.stage_ref(entity_stage_name(self.entity.name, part))
 
     def stages(self) -> list[str]:
         return [

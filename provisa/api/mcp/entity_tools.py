@@ -46,6 +46,7 @@ from typing import TYPE_CHECKING, Any, cast
 import sqlglot
 from sqlglot import exp
 
+from provisa.api.engine_error_names import client_text
 from provisa.api.mcp.tools import require_role
 
 if TYPE_CHECKING:
@@ -765,7 +766,7 @@ async def request_entity_exclusion(
     return {
         "request_id": request_id,
         "status": "pending",
-        "message": (
+        "message": client_text(
             f"Queued as request #{request_id}: a holder of "
             f"{deciding_right(EXCLUSION_REQUEST)!r} in the Entities domain decides it on the "
             "Requests page."
@@ -844,7 +845,7 @@ async def request_entity_grounding(
     return {
         "request_id": request_id,
         "status": "pending",
-        "message": (
+        "message": client_text(
             f"Queued as request #{request_id}: a holder of "
             f"{deciding_right(groundings.REQUEST_TYPE)!r} in domain {domain!r} decides it on the "
             "Requests page."

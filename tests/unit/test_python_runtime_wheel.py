@@ -310,5 +310,78 @@ def test_the_release_builds_the_wheels_hands_windows_its_own_and_uploads_them_to
     taken = names.index("provisa-python-runtime-wheels")
     assert taken < build
     assert steps[taken]["with"]["path"] == "packaging/python-runtime/dist/"
-    publish = yaml.safe_load((workflows / "build-dmg.yml").read_text())["jobs"]["publish-pypi"]
-    assert "provisa-python-runtime-wheels" in str(publish["steps"])
+
+
+def test_a_tagged_publish_uploads_the_wheels_the_prebuilt_leg_built():
+    """The publish job downloads exactly the artifact the build job uploads, waits for the leg that
+    builds it, runs on the tagged publish (and only then), and holds the environment PyPI's pending
+    publisher is registered for (`pypi-python-runtime`)."""
+    workflows = REPO / ".github" / "workflows"
+    release = yaml.safe_load((workflows / "build-dmg.yml").read_text())["jobs"]
+    prebuilt = yaml.safe_load((workflows / "release-prebuilt.yml").read_text())["jobs"]
+    build = prebuilt["package-python-runtime"]
+    assert "if" not in build, "the wheels are built on every run, dry run or publish"
+    [upload] = [s for s in build["steps"] if s.get("uses") == "actions/upload-artifact@v4"]
+    built = upload["with"]["name"]
+    leg = next(
+        n for n, j in release.items() if j.get("uses") == "./.github/workflows/release-prebuilt.yml"
+    )
+
+    publish = release["publish-python-runtime-pypi"]
+    assert leg in publish["needs"]
+    assert publish["if"] == release["publish-pypi"]["if"]
+    assert "github.ref_type == 'tag'" in publish["if"] and "inputs.publish == true" in publish["if"]
+    assert publish["environment"] == "pypi-python-runtime"
+    assert publish["permissions"] == {"id-token": "write"}
+    [download] = [s for s in publish["steps"] if s.get("uses") == "actions/download-artifact@v4"]
+    assert download["with"]["pattern"] == built
+    [upload_pypi] = [s for s in publish["steps"] if "gh-action-pypi-publish" in str(s.get("uses"))]
+    assert upload_pypi["with"]["packages-dir"] == download["with"]["path"]
+    # The release's final job waits for this upload.
+    assert "publish-python-runtime-pypi" in release["publish"]["needs"]
+    # And no other PyPI job uploads it: one project, one environment.
+    for name in ("publish-pypi", "publish-provisa-pypi", "publish-spacy-model-pypi"):
+        assert built not in str(release[name]["steps"])
+
+
+def test_the_wheels_the_build_writes_are_the_version_the_runtime_asks_pip_for():
+    """build_wheels.py writes each wheel under the filename the resolver's requirement names: the
+    pin `3.12.14.20260924` is one module's, read by both."""
+    builder = _builder()
+    pins = builder.load_pins()
+    assert pins.WHEEL_VERSION == python_runtime_wheels.WHEEL_VERSION
+    for key, wheel in python_runtime_wheels.WHEELS.items():
+        asset = code_runtimes.RUNTIMES["python"].assets[key]
+        assert asset.wheel is wheel
+        assert wheel.filename.startswith(f"provisa_python_runtime-{pins.WHEEL_VERSION}-py3-none-")
+        assert wheel.requirement.startswith(f"provisa-python-runtime=={pins.WHEEL_VERSION} ")
+
+
+def test_ci_lanes_stage_this_commits_wheels_and_never_ask_pypi():
+    """A pin moves on main before a release publishes it, so a CI lane takes the wheels the
+    release's own builder makes from this commit's pins, through pip's find-links; the hash check
+    still decides. The integration suite's lanes (the code-source remote-host tests) turn it on."""
+    action = yaml.safe_load(
+        (REPO / ".github" / "actions" / "python-runtime-wheels" / "action.yml").read_text()
+    )
+    steps = action["runs"]["steps"]
+    text = str(steps)
+    assert "packaging/python-runtime/build_wheels.py build" in text
+    assert "PIP_FIND_LINKS=" in text
+    assert "pip install" not in text and "pip download" not in text and "pypi.org" not in text
+    [restore] = [s for s in steps if s.get("uses") == "actions/cache/restore@v4"]
+    key = restore["with"]["key"]
+    assert "provisa/runtime_deps/python_runtime_wheels.py" in key
+    assert "packaging/python-runtime/build_wheels.py" in key
+
+    workflows = REPO / ".github" / "workflows"
+    lane = yaml.safe_load((workflows / "lane.yml").read_text())
+    trigger = lane.get("on", lane.get(True))
+    assert trigger["workflow_call"]["inputs"]["python-runtime-wheels"]["type"] == "boolean"
+    [job] = lane["jobs"].values()
+    [stage] = [
+        s for s in job["steps"] if s.get("uses") == "./.github/actions/python-runtime-wheels"
+    ]
+    assert stage["if"] == "inputs.python-runtime-wheels"
+    suite = yaml.safe_load((workflows / "integration-suite-lanes.yml").read_text())["jobs"]["suite"]
+    assert suite["with"]["python-runtime-wheels"] is True

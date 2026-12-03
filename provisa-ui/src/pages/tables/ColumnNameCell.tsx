@@ -11,6 +11,7 @@
 import { Anchor, Table } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
+import { detailHref } from "../../components/list/useDetailParam";
 import type { RegisteredTable, TableColumn } from "../../types/admin";
 import { ColumnBadge } from "./ColumnBadge";
 import { ColumnGlossaryHover, type ColumnDefinitionLine } from "./ColumnGlossaryHover";
@@ -51,7 +52,7 @@ export function ColumnNameCell({
             <ColumnBadge key={entity} color="teal">
               <Anchor
                 component={Link}
-                to={`/context/entities?entity=${encodeURIComponent(entity)}`}
+                to={detailHref("entities", entity)}
                 inherit
                 data-testid={`column-entity-link-${c.columnName}-${entity}`}
               >

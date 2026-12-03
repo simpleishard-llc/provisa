@@ -407,6 +407,9 @@ jobs:
       # tests/integration/test_master_key_survives_recreate_compose.py builds the app image.
       pyodide-downloads: true
       duckdb-ext-wheels: true
+      # test_code_source_remote_host.py and test_code_source_attach_trino.py build a Python code
+      # source's image, whose CPython is the pinned provisa-python-runtime wheel.
+      python-runtime-wheels: true
       image-cache: true
       splunk-cim-cache: true
       env: |
