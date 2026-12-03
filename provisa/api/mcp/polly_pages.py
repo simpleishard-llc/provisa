@@ -158,7 +158,16 @@ PAGES: dict[str, PollyPage] = {
         "commands. A system command (provisa.<name>, marked System) has a definition no one "
         "edits; a holder of table_registration changes the roles it is granted to with its "
         "panel's pencil 'Edit the roles <name> is granted to' (the Visible To picker, then Save), "
-        "and Use default roles returns it to the roles it ships granted to",
+        "and Use default roles returns it to the roles it ships granted to. The model edits are "
+        "system commands too: provisa.register_source, provisa.update_source and "
+        "provisa.remove_source register, change and remove a source as the caller (who needs "
+        "source_registration), with the Sources page's checks; a credential is named in their "
+        "secrets argument as an organization secret, never given as a value; "
+        "provisa.register_table, provisa.update_table and provisa.remove_table register, change "
+        "and remove a table as the caller (who needs table_registration), with the Register "
+        "Table form's checks: columns is a JSON list of its columns (name, visibleTo, "
+        "description, alias) and settings a JSON object of the form's other fields by their "
+        "admin names (rootFields, rowMaterialize, cacheTtl, writeGrants, ...)",
         "query parameters: command=<name> (its panel), section=<section> (tab within the panel)",
         tags=True,
     ),
