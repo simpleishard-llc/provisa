@@ -1308,10 +1308,12 @@ def build_mcp_server(state: Any):
         grounding_role: str | None = None,
         key_space: str | None = None,
         survivorship: str | None = None,
+        separator: str | None = None,
         role: str | None = None,
     ) -> dict:
         """Ask the column's stewards to ground it to an entity and confirm its grounding_role
-        (name, identifier, surrogate, attribute)."""
+        (name, identifier, surrogate, attribute, alias; an alias text column may state the
+        separator its aliases are split on)."""
         resolved = _role(role)
         return await entity_tools.request_entity_grounding(
             state,
@@ -1324,6 +1326,7 @@ def build_mcp_server(state: Any):
             grounding_role=grounding_role,
             key_space=key_space,
             survivorship=survivorship,
+            separator=separator,
             requested_by=_proposer(resolved),
         )
 

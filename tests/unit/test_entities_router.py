@@ -30,6 +30,7 @@ from provisa.core.repositories import glossary as glossary_repo
 from provisa.core.schema_org import (
     domains,
     glossary_term_refs,
+    glossary_terms,
     registered_tables,
     sources,
     table_columns,
@@ -557,6 +558,7 @@ async def test_confirming_a_role_without_the_right_raises_a_request(plane, monke
                 "role": "name",
                 "key_space": None,
                 "survivorship": None,
+                "separator": None,
             },
             "u-outsider",
         )
@@ -713,6 +715,107 @@ async def test_context_health_lists_the_oversized_blocks_in_the_domains_the_call
     assert out == {"blocks": [block("crm")], "hidden_count": 1}
     with pytest.raises(ApiError):
         await entities_router.oversized_blocks(_request("entity_reader"))  # type: ignore[arg-type]
+
+
+async def _ground_party(conn, table_id: int, column: str, data_type: str, **attrs) -> None:
+    await conn.execute_core(
+        insert(table_columns).values(
+            table_id=table_id, domain_id="crm", column_name=column, data_type=data_type, **attrs
+        )
+    )
+    term_id = (
+        await conn.execute_core(select(glossary_terms.c.id).where(glossary_terms.c.name == "party"))
+    ).scalar_one()
+    await conn.execute_core(
+        insert(glossary_term_refs).values(term_id=term_id, table_id=table_id, column_name=column)
+    )
+
+
+async def test_an_alias_column_is_confirmed_with_its_separator_and_listed_with_it(plane):
+    # REQ-2281 (amended 2026-12-03): an alias column of the name's table, split on a separator.
+    term_id, ids = plane
+    async with appmod.state.model_db.acquire() as conn:
+        await _ground_party(conn, ids["customers"], "aka", "varchar")
+        await _ground_party(conn, ids["customers"], "akas", "varchar[]")
+        await _ground_party(
+            conn, ids["customers"], "akas_typed", "array", array_depth=1, element_type="text"
+        )
+        await _ground_party(conn, ids["customers"], "age", "integer")
+    out = await entities_router.confirm_grounding(
+        _request("crm_steward", {"role": "alias", "separator": ";"}),  # type: ignore[arg-type]
+        ids["customers"],
+        "aka",
+    )
+    assert out["column_name"] == "aka"
+    for column in ("akas", "akas_typed"):
+        await entities_router.confirm_grounding(
+            _request("crm_steward", {"role": "alias"}),  # type: ignore[arg-type]
+            ids["customers"],
+            column,
+        )
+    listed = await entities_router.term_groundings(_request("crm_steward"), term_id)  # type: ignore[arg-type]
+    by_column = {g["column_name"]: g for g in listed["groundings"]}
+    assert (by_column["aka"]["role"], by_column["aka"]["separator"]) == ("alias", ";")
+    assert by_column["aka"]["text_array"] is False
+    assert by_column["akas"]["text_array"] is True
+    assert by_column["akas_typed"]["text_array"] is True
+    for column, body, code in (
+        ("akas", {"role": "alias", "separator": ","}, "entity.separator_on_array"),
+        ("age", {"role": "alias"}, "entity.alias_not_text"),
+        ("aka", {"role": "name", "separator": ","}, "entity.separator_without_alias"),
+        ("aka", {"role": "alias", "separator": ""}, "entity.empty_separator"),
+        ("aka", {"role": "alias", "key_space": "lei"}, "entity.bad_key_space"),
+    ):
+        with pytest.raises(ApiError) as refused:
+            await entities_router.confirm_grounding(
+                _request("crm_steward", body),  # type: ignore[arg-type]
+                ids["customers"],
+                column,
+            )
+        assert refused.value.code == code, (column, body)
+
+
+async def test_context_health_lists_the_conflicting_column_aliases_the_caller_reaches(
+    plane, monkeypatch
+):
+    # REQ-2281 (amended 2026-12-03): an alias the column data maps to two names is listed for a
+    # steward; one mapped to one name is not; another domain's counted.
+    from provisa.api import _entity_tables
+
+    term_id, _ids = plane
+    await _create(term_id)
+    asked: list[object] = []
+
+    def alias(domain, canonical, conflict):
+        return {
+            "entity": "party",
+            "domain_id": domain,
+            "alias": "acme",
+            "canonical": canonical,
+            "table_name": "customers",
+            "column_name": "aka",
+            "raw_value": "ACME",
+            "conflict": conflict,
+        }
+
+    async def column_aliases(name, domains):
+        asked.append((name, domains))
+        return [
+            alias("crm", "acme industries", True),
+            alias("crm", "acme labs", True),
+            alias("crm", "ibm", False),
+            alias("billing", "acme labs", True),
+        ]
+
+    monkeypatch.setattr(_entity_tables, "column_aliases", column_aliases)
+    out = await entities_router.alias_conflicts(_request("entity_steward"))  # type: ignore[arg-type]
+    assert asked == [("party", ["billing", "crm"])]
+    assert out == {
+        "conflicts": [alias("crm", "acme industries", True), alias("crm", "acme labs", True)],
+        "hidden_count": 1,
+    }
+    with pytest.raises(ApiError):
+        await entities_router.alias_conflicts(_request("entity_reader"))  # type: ignore[arg-type]
 
 
 async def test_a_steward_sets_the_blocking_keys_and_limit_and_a_reader_sees_them(plane):

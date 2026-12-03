@@ -1133,25 +1133,32 @@ entity_groundings = Table(
     Column("role", Text, nullable=False),
     Column("key_space", Text),
     Column("survivorship", Text),
+    # REQ-2281 (amended 2026-12-03): an alias column's separator.
+    Column("separator", Text),
     Column("confirmed_by", Text),
     Column("confirmed_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     Column("tenant_id", Uuid),
     CheckConstraint(
-        "role IN ('name', 'identifier', 'surrogate', 'attribute')",
+        "role IN ('name', 'identifier', 'surrogate', 'attribute', 'alias')",
         name="entity_groundings_role_check",
     ),
     CheckConstraint(
         "survivorship IN ('most_complete', 'most_recent')",
         name="entity_groundings_survivorship_check",
     ),
-    # REQ-2281 (amended 2026-12-02): a name and a surrogate have no key space.
+    # REQ-2281 (amended 2026-12-02): a name and a surrogate have no key space; nor an alias
+    # (amended 2026-12-03).
     CheckConstraint(
-        "(role = 'name' OR role = 'surrogate') = (key_space IS NULL)",
+        "(role = 'name' OR role = 'surrogate' OR role = 'alias') = (key_space IS NULL)",
         name="entity_groundings_role_key_space",
     ),
     CheckConstraint(
         "(role = 'attribute') = (survivorship IS NOT NULL)",
         name="entity_groundings_attribute_rule",
+    ),
+    CheckConstraint(
+        "separator IS NULL OR (role = 'alias' AND separator <> '')",
+        name="entity_groundings_alias_separator",
     ),
 )
 

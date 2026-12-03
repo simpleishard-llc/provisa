@@ -240,6 +240,7 @@ STRING_TO_ARRAY = Feature(
                     + _DUCKDB_PIECES
                     + ", lambda _x: CASE WHEN _x = $n THEN NULL ELSE _x END)",
                     **trino.on_trino(
+                        # REQ-913: template of holes the rule binds to the call's arguments
                         "transform("
                         + _TRINO_PIECES
                         + ", _x -> CASE WHEN _x = $n THEN NULL ELSE _x END)"

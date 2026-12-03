@@ -90,6 +90,8 @@ def _grounding(row: dict, table_ref: str, rules: dict[tuple[str, str], list[str]
         column_rules=tuple(rules.get((row["table_name"], row["column_name"]), [])),
         dating_column=row["watermark_column"],
         survivorship=row["survivorship"],
+        separator=row["separator"],
+        array=row["text_array"],
     )
 
 

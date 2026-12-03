@@ -754,6 +754,7 @@ async def test_request_entity_grounding_raises_an_entity_grounding_request():
         "role": "identifier",
         "key_space": "lei",
         "survivorship": None,
+        "separator": None,
         "reason": "it holds LEIs",
     }
     last.assert_awaited_once()
@@ -783,7 +784,7 @@ async def test_request_entity_grounding_of_an_ungrounded_column_is_refused_by_na
 async def test_request_entity_grounding_refuses_a_role_that_does_not_fit():
     from provisa.api.errors import ApiError
 
-    with pytest.raises(ApiError, match="name and a surrogate have no key space"):
+    with pytest.raises(ApiError, match="a surrogate and an alias have no key space"):
         await _ground(_TERM_CODE, grounding_role="name", key_space="lei")
 
 

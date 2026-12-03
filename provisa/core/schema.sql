@@ -1418,23 +1418,43 @@ CREATE TABLE IF NOT EXISTS entity_groundings (
     table_id      INTEGER NOT NULL REFERENCES registered_tables(id) ON DELETE CASCADE,
     column_name   TEXT NOT NULL,
     term_id       INTEGER NOT NULL REFERENCES glossary_terms(id) ON DELETE CASCADE,
-    role          TEXT NOT NULL CHECK (role IN ('name', 'identifier', 'surrogate', 'attribute')),
+    role          TEXT NOT NULL CONSTRAINT entity_groundings_role_check
+        CHECK (role IN ('name', 'identifier', 'surrogate', 'attribute', 'alias')),
     key_space     TEXT,
     survivorship  TEXT CHECK (survivorship IN ('most_complete', 'most_recent')),
+    -- REQ-2281 (amended 2026-12-03): an alias column's separator, the literal its text is split
+    -- on (NULL: one alias per value, or per element of an array column).
+    separator     TEXT,
     confirmed_by  TEXT,
     confirmed_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     tenant_id     UUID,
     PRIMARY KEY (table_id, column_name),
     CONSTRAINT entity_groundings_role_key_space
-        CHECK ((role = 'name' OR role = 'surrogate') = (key_space IS NULL)),
+        CHECK ((role = 'name' OR role = 'surrogate' OR role = 'alias') = (key_space IS NULL)),
     CONSTRAINT entity_groundings_attribute_rule
-        CHECK ((role = 'attribute') = (survivorship IS NOT NULL))
+        CHECK ((role = 'attribute') = (survivorship IS NOT NULL)),
+    CONSTRAINT entity_groundings_alias_separator
+        CHECK (separator IS NULL OR (role = 'alias' AND separator <> ''))
 );
 
 -- REQ-2281 (amended 2026-12-02): a surrogate has no key space. A plane laid out before the
 -- amendment kept the check that every role but a name names one; it refuses a surrogate now. Its
 -- surrogates' stored key spaces stay and are never read (entities/groundings.py).
 ALTER TABLE entity_groundings DROP CONSTRAINT IF EXISTS entity_groundings_key_space;
+
+-- REQ-2281 (amended 2026-12-03, ALIASES FROM A COLUMN): a column grounded with the role alias holds
+-- aliases of the name in the same row, split on its grounding's separator where it states one. A
+-- plane laid out before the amendment has the narrower role and key space checks and no separator.
+ALTER TABLE entity_groundings ADD COLUMN IF NOT EXISTS separator TEXT;
+ALTER TABLE entity_groundings DROP CONSTRAINT IF EXISTS entity_groundings_role_check;
+ALTER TABLE entity_groundings ADD CONSTRAINT entity_groundings_role_check
+    CHECK (role IN ('name', 'identifier', 'surrogate', 'attribute', 'alias'));
+ALTER TABLE entity_groundings DROP CONSTRAINT IF EXISTS entity_groundings_role_key_space;
+ALTER TABLE entity_groundings ADD CONSTRAINT entity_groundings_role_key_space
+    CHECK ((role = 'name' OR role = 'surrogate' OR role = 'alias') = (key_space IS NULL));
+ALTER TABLE entity_groundings DROP CONSTRAINT IF EXISTS entity_groundings_alias_separator;
+ALTER TABLE entity_groundings ADD CONSTRAINT entity_groundings_alias_separator
+    CHECK (separator IS NULL OR (role = 'alias' AND separator <> ''));
 
 -- REQ-2281: an entity's aliases, normalized by its rules. An alias stands for a canonical value
 -- (matched as that value); a negative alias (canonical NULL) never matches the entity anywhere.
