@@ -325,7 +325,8 @@ async def search_as(  # REQ-2282
     or ``schema.table``), by meaning and by keyword; the ``k`` best hits and the columns not
     searched (:func:`provisa.vector.text_search.search`)."""
     from provisa.api.mcp.column_state import column_state
-    from provisa.api.mcp.tools import _role_governance, resolve_embedding_model
+    from provisa.api.catalog_commands import _role_governance
+    from provisa.api.mcp.tools import resolve_embedding_model
     from provisa.compiler.naming import domain_to_sql_name
     from provisa.compiler.sql_rewrite import semantic_ref, semantic_table_name
     from provisa.entities.text.scope import load_targets

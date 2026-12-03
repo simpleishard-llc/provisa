@@ -17,7 +17,7 @@ import pytest
 import yaml
 
 from provisa.api.mcp import chat as chat_mod
-from provisa.api import search_commands
+from provisa.api import catalog_commands, search_commands
 from provisa.api.mcp import tools as mcp_tools
 from provisa.core import secrets as secrets_mod
 from provisa.core.request_context import current_org
@@ -237,7 +237,7 @@ class TestChatLoop:
         async def fake_list_tables(state, role, schema):
             raise ValueError("Unknown schema 'ghost'")
 
-        monkeypatch.setattr(mcp_tools, "list_tables", fake_list_tables)
+        monkeypatch.setattr(catalog_commands, "list_tables", fake_list_tables)
 
         events = [
             ev
@@ -1201,7 +1201,7 @@ class TestTextBesideAToolCallIsNotShown:
         )
         resp2 = SimpleNamespace(content=[_block(type="text", text=_ANSWER)], stop_reason="end_turn")
         holder = _install_fake_anthropic(monkeypatch, [resp1, resp2])
-        monkeypatch.setattr(mcp_tools, "list_schemas", lambda *_a, **_k: _async_result([]))
+        monkeypatch.setattr(catalog_commands, "list_schemas", lambda *_a, **_k: _async_result([]))
         convo = [{"role": "user", "content": "What data sources are registered?"}]
         events = [ev async for ev in chat_mod.run_chat(_state(), "analyst", convo)]
         assert [e["text"] for e in events if e["type"] == "text"] == [_ANSWER]
@@ -1254,7 +1254,7 @@ class TestTextBesideAToolCallIsNotShown:
                 ),
             ],
         )
-        monkeypatch.setattr(mcp_tools, "list_schemas", lambda *_a, **_k: _async_result([]))
+        monkeypatch.setattr(catalog_commands, "list_schemas", lambda *_a, **_k: _async_result([]))
         convo = [{"role": "user", "content": "What data sources are registered?"}]
         events = [ev async for ev in chat_mod.run_chat(_state(), "analyst", convo)]
         assert [e["text"] for e in events if e["type"] == "text"] == [_ANSWER]
@@ -1397,7 +1397,7 @@ class TestTheLastRoundAnswers:
                 ),
             ],
         )
-        monkeypatch.setattr(mcp_tools, "list_schemas", lambda *_a, **_k: _async_result([]))
+        monkeypatch.setattr(catalog_commands, "list_schemas", lambda *_a, **_k: _async_result([]))
         convo = [{"role": "user", "content": "go"}]
         events = [
             ev async for ev in chat_mod.run_chat(_state(), "analyst", convo, max_iterations=2)
@@ -1411,7 +1411,7 @@ class TestTheLastRoundAnswers:
 
     async def test_rounds_spent_still_calling_tools_end_saying_so(self, monkeypatch):
         _install_fake_anthropic(monkeypatch, [_schemas_call("tu1"), _schemas_call("tu2")])
-        monkeypatch.setattr(mcp_tools, "list_schemas", lambda *_a, **_k: _async_result([]))
+        monkeypatch.setattr(catalog_commands, "list_schemas", lambda *_a, **_k: _async_result([]))
         convo = [{"role": "user", "content": "go"}]
         events = [
             ev async for ev in chat_mod.run_chat(_state(), "analyst", convo, max_iterations=2)
@@ -1427,7 +1427,7 @@ class TestTheLastRoundAnswers:
         monkeypatch.setitem(os.environ, "PROVISA_CONFIG", str(cfg))
         monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
         monkeypatch.setenv("GATEWAY_KEY", "sk-test")
-        monkeypatch.setattr(mcp_tools, "list_schemas", lambda *_a, **_k: _async_result([]))
+        monkeypatch.setattr(catalog_commands, "list_schemas", lambda *_a, **_k: _async_result([]))
         holder = _install_fake_aisuite(monkeypatch, replies)
         convo = [{"role": "user", "content": "go"}]
         async for _ in chat_mod.run_chat(_state(), "analyst", convo, max_iterations=2):
@@ -1581,7 +1581,7 @@ class TestABlankAnswerIsNeverShownAsIs:
         async def fake_search(state, role, query, k=5):
             return []
 
-        monkeypatch.setattr(mcp_tools, "list_tables", fake_list_tables)
+        monkeypatch.setattr(catalog_commands, "list_tables", fake_list_tables)
         monkeypatch.setattr(search_commands, "search_catalog", fake_search)
         events = [
             ev
@@ -1631,7 +1631,7 @@ class TestABlankAnswerIsNeverShownAsIs:
         async def fake_list_tables(state, role, schema):
             raise ValueError(f"Unknown schema {schema!r}")
 
-        monkeypatch.setattr(mcp_tools, "list_tables", fake_list_tables)
+        monkeypatch.setattr(catalog_commands, "list_tables", fake_list_tables)
         convo = [{"role": "user", "content": "q"}]
         events = [ev async for ev in chat_mod.run_chat(_state(), "analyst", convo)]
         [text] = [e["text"] for e in events if e["type"] == "text"]
@@ -1718,7 +1718,9 @@ class TestTheGatewayCachesTheConversation:
         )
         monkeypatch.setitem(os.environ, "PROVISA_CONFIG", str(cfg))
         monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
-        monkeypatch.setattr(mcp_tools, "list_schemas", lambda *_a, **_k: _async_result(["sales"]))
+        monkeypatch.setattr(
+            catalog_commands, "list_schemas", lambda *_a, **_k: _async_result(["sales"])
+        )
         call = SimpleNamespace(
             id="c1", function=SimpleNamespace(name="list_schemas", arguments="{}")
         )
@@ -1799,7 +1801,7 @@ class TestTheLastRoundIsToldToAnswer:
             ran.append("list_schemas")
             return []
 
-        monkeypatch.setattr(mcp_tools, "list_schemas", _list_schemas)
+        monkeypatch.setattr(catalog_commands, "list_schemas", _list_schemas)
         holder = _install_fake_aisuite(monkeypatch, replies)
         convo = [{"role": "user", "content": "go"}]
         events = [
@@ -1845,7 +1847,7 @@ class TestTheLastRoundIsToldToAnswer:
             ran.append("list_schemas")
             return []
 
-        monkeypatch.setattr(mcp_tools, "list_schemas", _list_schemas)
+        monkeypatch.setattr(catalog_commands, "list_schemas", _list_schemas)
         convo = [{"role": "user", "content": "go"}]
         events = [
             ev async for ev in chat_mod.run_chat(_state(), "analyst", convo, max_iterations=2)

@@ -21,7 +21,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from provisa.api.mcp import tools
+from provisa.api import catalog_commands
 
 pytestmark = pytest.mark.unit
 
@@ -71,7 +71,7 @@ def _state():
 
 
 def test_the_answer_is_the_role_and_what_it_is_for():
-    out = tools.describe_role(_state(), "analyst", {"analyst"})
+    out = catalog_commands.describe_role(_state(), "analyst", {"analyst"})
     assert out == {
         "role": {"id": "analyst", "description": "Queries the sales domain."},
         "can_switch_to": [{"id": "analyst", "description": "Queries the sales domain."}],
@@ -80,7 +80,7 @@ def test_the_answer_is_the_role_and_what_it_is_for():
 
 def test_a_meta_role_names_its_members_and_its_derived_roles():
     meta = "meta:analyst+region+region__eu"
-    out = tools.describe_role(_state(), meta, {"analyst", "region", "region__eu"})
+    out = catalog_commands.describe_role(_state(), meta, {"analyst", "region", "region__eu"})
     assert out["members"] == [
         {"id": "analyst", "description": "Queries the sales domain."},
         {"id": "region", "description": "The member's region."},
@@ -90,13 +90,15 @@ def test_a_meta_role_names_its_members_and_its_derived_roles():
 
 def test_no_rule_mask_grant_or_condition_is_in_the_answer():
     meta = "meta:analyst+region+region__eu"
-    text = json.dumps(tools.describe_role(_state(), meta, {"analyst", "region", "region__eu"}))
+    text = json.dumps(
+        catalog_commands.describe_role(_state(), meta, {"analyst", "region", "region__eu"})
+    )
     assert not [s for s in _SECRETS if s in text]
     assert "capabilities" not in text and "domain_access" not in text
 
 
 def test_a_role_not_held_is_not_offered():
-    out = tools.describe_role(_state(), "analyst", {"analyst"})
+    out = catalog_commands.describe_role(_state(), "analyst", {"analyst"})
     assert "steward" not in json.dumps(out)
 
 

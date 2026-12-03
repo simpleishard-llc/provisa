@@ -123,6 +123,7 @@ async def _tool(state, name: str, args: dict, domains: list[str] | None):
     from provisa.nl.scope import selected_scope
 
     scope = None if domains is None else selected_scope(state.roles["analyst"], domains)
+    state = grant_system_commands(state, "analyst")
     return await chat_mod._execute_tool(state, "analyst", name, args, scope=scope)
 
 

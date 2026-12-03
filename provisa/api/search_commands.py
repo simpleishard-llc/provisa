@@ -38,6 +38,7 @@ async def search_catalog(state: Any, role: str, nl_text: str, k: int = 5) -> lis
     describe_table — returning the full column list + FKs + a schema breadcrumb, plus
     which leaf matched. Deduplicated by table, best (closest) match wins.
     """
+    from provisa.api import catalog_commands
     from provisa.api.mcp import tools
 
     tools.require_role(role, state)
@@ -67,7 +68,7 @@ async def search_catalog(state: Any, role: str, nl_text: str, k: int = 5) -> lis
             continue
         seen.add(key)
         try:
-            branch = await tools.describe_table(state, role, h.schema, h.table)
+            branch = await catalog_commands.describe_table(state, role, h.schema, h.table)
         except (ValueError, PermissionError):
             continue  # table vanished or not visible to this role — skip, don't fail the search
         # The index covers every column; a hit on a column this role is not served would name

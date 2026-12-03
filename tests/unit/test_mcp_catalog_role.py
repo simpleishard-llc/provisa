@@ -24,6 +24,7 @@ import types
 
 import pytest
 
+from provisa.api import catalog_commands
 from provisa.api.mcp import tools
 from provisa.compiler.sql_types import TableMeta
 from tests.role_state import RoleState
@@ -114,7 +115,7 @@ def _no_masks(monkeypatch):
         }
         return gov
 
-    monkeypatch.setattr(tools, "_role_governance", _governance)
+    monkeypatch.setattr(catalog_commands, "_role_governance", _governance)
 
 
 @pytest.fixture
@@ -130,29 +131,34 @@ def state():
 
 
 async def test_a_role_is_listed_only_the_schemas_and_tables_it_is_served(state):
-    assert [s["schema"] for s in await tools.list_schemas(state, "seller")] == ["sales"]
-    assert [t["table"] for t in await tools.list_tables(state, "seller", "sales")] == ["orders"]
+    assert [s["schema"] for s in await catalog_commands.list_schemas(state, "seller")] == ["sales"]
+    assert [t["table"] for t in await catalog_commands.list_tables(state, "seller", "sales")] == [
+        "orders"
+    ]
     # The other role's schema is not a schema this role can name.
     with pytest.raises(ValueError, match="Unknown schema"):
-        await tools.list_tables(state, "seller", "hr")
-    assert [s["schema"] for s in await tools.list_schemas(state, "hr_reader")] == ["hr"]
+        await catalog_commands.list_tables(state, "seller", "hr")
+    assert [s["schema"] for s in await catalog_commands.list_schemas(state, "hr_reader")] == ["hr"]
     # A role served both sees both.
-    assert [s["schema"] for s in await tools.list_schemas(state, "org_admin")] == ["hr", "sales"]
+    assert [s["schema"] for s in await catalog_commands.list_schemas(state, "org_admin")] == [
+        "hr",
+        "sales",
+    ]
 
 
 async def test_a_table_is_described_with_only_the_columns_the_role_is_served(state):
-    described = await tools.describe_table(state, "seller", "sales", "orders")
+    described = await catalog_commands.describe_table(state, "seller", "sales", "orders")
     assert [c["name"] for c in described["columns"]] == ["id", "region"]  # not `margin`
     assert {c["state"] for c in described["columns"]} == {"plain"}
-    listed = await tools.list_tables(state, "seller", "sales")
+    listed = await catalog_commands.list_tables(state, "seller", "sales")
     assert listed[0]["column_count"] == 2
-    full = await tools.describe_table(state, "org_admin", "sales", "orders")
+    full = await catalog_commands.describe_table(state, "org_admin", "sales", "orders")
     assert [c["name"] for c in full["columns"]] == ["id", "region", "margin"]
 
 
 async def test_a_table_the_role_is_not_served_is_not_found(state):
     with pytest.raises(ValueError, match="Table not found"):
-        await tools.describe_table(state, "seller", "hr", "staff")
+        await catalog_commands.describe_table(state, "seller", "hr", "staff")
 
 
 async def test_the_search_index_is_built_over_the_whole_catalog(state):

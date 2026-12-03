@@ -106,11 +106,11 @@ def test_a_role_sees_only_the_commands_granted_to_it():
 
 
 def test_mcp_list_commands_tool():
-    from provisa.api.mcp import tools
+    from provisa.api import catalog_commands
 
     state = _state()
     state.contexts = {"admin": object()}  # require_role checks membership
-    out = tools.list_commands(state, "admin")
+    out = catalog_commands.list_commands(state, "admin")
     names = {c["name"] for c in out}
     assert names == {"active_users", "reset_cache"}
 

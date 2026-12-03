@@ -54,7 +54,7 @@ from provisa.api.mcp import (
     tag_edit,
     tool_commands,
 )
-from provisa.api import search_commands
+from provisa.api import catalog_commands, search_commands
 from provisa.api.mcp import tools as mcp_tools
 from provisa.vector.text_runtime import from_rows as text_from_rows
 from provisa.api.mcp import code_upload
@@ -2123,16 +2123,38 @@ async def _dispatch_tool(
     to the tools that act as the user through the admin API (REQ-2114). Every other tool ignores
     it. ``attachments`` are the files the person attached in this chat (REQ-2114), the only
     files read_attachment reads."""
+    # REQ-1008: the catalog reads call their system commands, as the caller.
     if name == "list_schemas":
-        return await mcp_tools.list_schemas(state, role)
+        return await tool_commands.call(state, role, "list_schemas", {})
     if name == "list_tables":
-        return await mcp_tools.list_tables(state, role, args["schema"])
+        return await tool_commands.call(state, role, "list_tables", {"schema": args["schema"]})
     if name == "describe_table":
-        return await mcp_tools.describe_table(state, role, args["schema"], args["table"])
+        return catalog_commands.describe_from_rows(
+            await tool_commands.call(
+                state,
+                role,
+                "describe_table",
+                {"schema": args["schema"], "table": args["table"]},
+            )
+        )
     if name == "graphql_field_names":
-        return await mcp_tools.graphql_field_names(state, role, args["schema"], args["table"])
+        return catalog_commands.graphql_from_rows(
+            await tool_commands.call(
+                state,
+                role,
+                "graphql_field_names",
+                {"schema": args["schema"], "table": args["table"]},
+            )
+        )
     if name == "cypher_field_names":
-        return await mcp_tools.cypher_field_names(state, role, args["schema"], args["table"])
+        return catalog_commands.cypher_from_rows(
+            await tool_commands.call(
+                state,
+                role,
+                "cypher_field_names",
+                {"schema": args["schema"], "table": args["table"]},
+            )
+        )
     # REQ-1008: the search tools call their system commands, as the caller.
     if name == "generate_explore_queries":
         return search_commands.explore_from_rows(

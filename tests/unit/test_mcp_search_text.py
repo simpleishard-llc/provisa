@@ -291,6 +291,7 @@ def runtime(monkeypatch):
     """search_as over three tagged columns: notes.body (plain, keyed), reviews.comment (no
     key), memos.text (read masked), and hidden.body (a table the caller does not read)."""
     from provisa.api.mcp import column_state as column_state_mod
+    from provisa.api import catalog_commands
     from provisa.api.mcp import tools
     from provisa.entities.text import scope
     from provisa.pgwire import _pipeline
@@ -315,7 +316,7 @@ def runtime(monkeypatch):
     monkeypatch.setattr(
         column_state_mod, "column_state", lambda gov, tid, col: states.get((tid, col), "plain")
     )
-    monkeypatch.setattr(tools, "_role_governance", lambda state, role: None)
+    monkeypatch.setattr(catalog_commands, "_role_governance", lambda state, role: None)
 
     async def model(state, *, purpose):
         return SimpleNamespace(id="m", provider="stub", dimensions=3)

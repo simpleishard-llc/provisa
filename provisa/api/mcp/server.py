@@ -37,7 +37,7 @@ import weakref
 from contextvars import ContextVar
 from typing import Any, Literal
 
-from provisa.api import data_change_commands, search_commands
+from provisa.api import catalog_commands, data_change_commands, search_commands
 from provisa.api.mcp import entity_tools, tool_commands, tools
 from provisa.api.mcp.column_state import DESCRIBE_TABLE
 from provisa.api.org_resolve import OrgResolutionError
@@ -334,6 +334,18 @@ def switchable_roles(state: Any) -> set[str]:  # REQ-2082
     return {*_may_name(), *principal_of(state, identity)[1]}
 
 
+def call_may_name(state: Any, acting: str) -> set[str]:  # REQ-2082
+    """The roles the call being served may name: :func:`switchable_roles` where the call carries a
+    principal or the operator pinned roles (the MCP transport); on a surface that lets a call name
+    no role (SQL, GraphQL, gRPC, REST), only the role it acts as."""
+    from provisa.core import settings_registry
+
+    # REQ-2082: no other surface carries a role switch, so describe_role there lists the acting role.
+    if _request_identity.get() is None and settings_registry.value("mcp.role") is None:
+        return {acting}
+    return switchable_roles(state)
+
+
 def principal_rights(state: Any) -> set[str]:  # REQ-2246
     """The rights the roles a tool call may name carry (:func:`switchable_roles`): what decides
     which built-in tools the session's principal is offered."""
@@ -622,20 +634,26 @@ def build_mcp_server(state: Any):
     @_tool
     async def describe_role(role: str | None = None) -> dict:  # REQ-2082
         """The role you act as and what it is for, and the roles you may switch to."""
-        return tools.describe_role(state, _role(role), switchable_roles(state))
+        return catalog_commands.role_from_rows(
+            await tool_commands.call(state, _role(role), "describe_role", {})
+        )
 
     @_tool
     async def list_schemas(role: str | None = None) -> list[dict]:
         """List catalog schemas with description and table count."""
-        return await tools.list_schemas(state, _role(role))
+        return await tool_commands.call(state, _role(role), "list_schemas", {})
 
     @_tool
     async def list_tables(schema: str, role: str | None = None) -> list[dict]:
         """List tables in a schema with description and column count."""
-        return await tools.list_tables(state, _role(role), schema)
+        return await tool_commands.call(state, _role(role), "list_tables", {"schema": schema})
 
     async def describe_table(schema: str, table: str, role: str | None = None) -> dict:
-        return await tools.describe_table(state, _role(role), schema, table)
+        return catalog_commands.describe_from_rows(
+            await tool_commands.call(
+                state, _role(role), "describe_table", {"schema": schema, "table": table}
+            )
+        )
 
     # The one description Polly's chat and the status page give it too.
     describe_table.__doc__ = DESCRIBE_TABLE
@@ -645,7 +663,9 @@ def build_mcp_server(state: Any):
     async def list_commands(role: str | None = None) -> list[dict]:
         """List registered commands your role may invoke: name, domain, kind, arguments."""
         # REQ-1156.
-        return tools.list_commands(state, _role(role))
+        return catalog_commands.commands_from_rows(
+            await tool_commands.call(state, _role(role), "list_commands", {})
+        )
 
     @_tool
     async def meta_resolve(
@@ -918,13 +938,21 @@ def build_mcp_server(state: Any):
     async def graphql_field_names(schema: str, table: str, role: str | None = None) -> dict:
         """The actual GraphQL field names (and gRPC, JSON:API, OpenAPI identifiers) of a table and
         its columns. Call before writing such a query: they don't follow from the SQL names."""
-        return await tools.graphql_field_names(state, _role(role), schema, table)
+        return catalog_commands.graphql_from_rows(
+            await tool_commands.call(
+                state, _role(role), "graphql_field_names", {"schema": schema, "table": table}
+            )
+        )
 
     @_tool
     async def cypher_field_names(schema: str, table: str, role: str | None = None) -> dict:
         """The actual Cypher node label, id property and property names of a table. Call before
         writing Cypher: they don't follow from the SQL names."""
-        return await tools.cypher_field_names(state, _role(role), schema, table)
+        return catalog_commands.cypher_from_rows(
+            await tool_commands.call(
+                state, _role(role), "cypher_field_names", {"schema": schema, "table": table}
+            )
+        )
 
     @_tool
     async def run_cypher(

@@ -37,6 +37,160 @@ functions:
       exclude: true
     sparql:
       exclude: true
+- name: provisa.list_schemas
+  description: 'The catalog schemas the caller reads: schema, description and table_count.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: list_schemas
+  returns: ''
+  binding:
+    callable: provisa.list_schemas
+  arguments: []
+  visible_to:
+  - viewer
+  language_bindings:
+    graphql:
+      name: provisa_list_schemas
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: provisa.list_tables
+  description: 'The tables of one schema the caller reads: table, description and column_count.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: list_tables
+  returns: ''
+  binding:
+    callable: provisa.list_tables
+  arguments:
+  - name: schema
+    type: text
+  visible_to:
+  - viewer
+  language_bindings:
+    graphql:
+      name: provisa_list_tables
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: provisa.describe_table
+  description: 'One catalog table as the caller reads it: schema, table, description, and columns (name, type, description, state: plain, masked, faked or hidden), foreign_keys, unique_constraints and time_travel, each as JSON.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: describe_table
+  returns: ''
+  binding:
+    callable: provisa.describe_table
+  arguments:
+  - name: schema
+    type: text
+  - name: table
+    type: text
+  visible_to:
+  - viewer
+  language_bindings:
+    graphql:
+      name: provisa_describe_table
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: provisa.list_commands
+  description: 'The commands the caller may invoke by SQL and by MCP: name, command, domain, kind, set_returning, void, description, and arguments as JSON.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: list_commands
+  returns: ''
+  binding:
+    callable: provisa.list_commands
+  arguments: []
+  visible_to:
+  - viewer
+  language_bindings:
+    graphql:
+      name: provisa_list_commands
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: provisa.describe_role
+  description: 'The role the caller acts as and what it is for, and the roles it may switch to: role, members (JSON null unless a meta-role) and can_switch_to, each as JSON. Never what any role is granted or denied.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: describe_role
+  returns: ''
+  binding:
+    callable: provisa.describe_role
+  arguments: []
+  visible_to:
+  - viewer
+  language_bindings:
+    graphql:
+      name: provisa_describe_role
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: provisa.graphql_field_names
+  description: 'The names a table and its columns have in GraphQL, gRPC, JSON:API and OpenAPI, as the caller reads them: table_field, grpc_query_method, grpc_aggregate_method, jsonapi_path, openapi_path, and columns (name, graphql_name) as JSON.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: graphql_field_names
+  returns: ''
+  binding:
+    callable: provisa.graphql_field_names
+  arguments:
+  - name: schema
+    type: text
+  - name: table
+    type: text
+  visible_to:
+  - viewer
+  language_bindings:
+    graphql:
+      name: provisa_graphql_field_names
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: provisa.cypher_field_names
+  description: 'The Cypher node label, id property, columns and relationships of a table as the caller reads it: label, node_pattern, id_property, and columns and relationships as JSON.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: cypher_field_names
+  returns: ''
+  binding:
+    callable: provisa.cypher_field_names
+  arguments:
+  - name: schema
+    type: text
+  - name: table
+    type: text
+  visible_to:
+  - viewer
+  language_bindings:
+    graphql:
+      name: provisa_cypher_field_names
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
 - name: provisa.describe
   description: 'Per-column statistics of the result of sql, read as the caller: count, missing,
     distinct, mean, sd, min and max over every row; quantiles and most frequent values over the
