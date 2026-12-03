@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING
 from provisa.entities import store
 from provisa.entities.build import Exclusion, Grounding
 from provisa.entities.graph import EdgeEnd, EdgeExclusion, EdgeSource, EdgeType
-from provisa.entities.model import Entity
+from provisa.entities.model import UNKEYED_ROLES, Entity
 from provisa.entities.text.found import approved_values
 
 if TYPE_CHECKING:
@@ -246,7 +246,9 @@ async def load_edge_plan(
                 {
                     s["column_name"]
                     for s in sources
-                    if s["entity"] == row_entity and s["table_id"] == d["table_id"]
+                    if s["entity"] == row_entity
+                    and s["table_id"] == d["table_id"]
+                    and s["role"] not in UNKEYED_ROLES
                 }
             )
         )

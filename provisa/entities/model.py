@@ -41,6 +41,7 @@ __all__ = [
     "ENTITIES_DOMAIN_ID",
     "MATCHED_ROLES",
     "ROLES",
+    "UNKEYED_ROLES",
     "SURVIVORSHIP",
     "Entity",
     "EntityRefused",
@@ -56,11 +57,15 @@ DISCLOSURES: frozenset[str] = frozenset({"count", "hidden"})
 #: value from a source that declares none ranks after every dated one.
 SURVIVORSHIP: frozenset[str] = frozenset({"most_complete", "most_recent"})
 
-#: REQ-2281 (amended 2026-12-01): the role of each grounding of an entity's term.
-ROLES: tuple[str, ...] = ("name", "identifier", "surrogate", "attribute")
+#: REQ-2281 (amended 2026-12-01): the role of each grounding of an entity's term. Amended
+#: 2026-12-03 (ALIASES FROM A COLUMN): an alias column holds aliases of the name in the same row.
+ROLES: tuple[str, ...] = ("name", "identifier", "surrogate", "attribute", "alias")
 #: The roles whose values are the entity's own: a term becomes an entity only with a grounding in
 #: one of them whose column is text (amended 2026-12-02).
 MATCHED_ROLES: frozenset[str] = frozenset({"name", "identifier"})
+#: REQ-2281 (amended 2026-12-03): the roles whose column keys no source row: an alias column holds
+#: aliases of the row's name, not part of what the row is.
+UNKEYED_ROLES: frozenset[str] = frozenset({"alias"})
 
 
 #: REQ-2374: the most rows a block may hold and still be compared, where an entity states no limit
@@ -123,7 +128,8 @@ class Entity:
         Surrogates and
         attributes are compared as their text alone: a surrogate is only ever equal to itself,
         and an attribute is not compared. An identifier kind without rules is refused by name."""
-        if role == "name":
+        if role in ("name", "alias"):
+            # REQ-2281 (amended 2026-12-03): column aliases are normalized with the name rules.
             return self.name_rules
         if role == "identifier":
             assert key_space is not None

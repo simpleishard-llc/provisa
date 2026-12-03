@@ -74,6 +74,17 @@ another hub row holding it), ``fuzzy`` (a scored candidate of another hub row by
 similarity band) or ``unmatched``; a candidate never merges. A link an active exclusion names, and
 every link of an excluded hub row, is never written, so no refresh recreates them.
 
+COLUMN ALIASES (amended 2026-12-03). A column grounded as an alias holds aliases of the name in
+the same row: one per value of a text column, one per element of an array column, or the text split
+on the grounding's separator, each piece trimmed and empty pieces dropped (``string_to_array``, whose
+form on each engine is the polyfill grid's). Each is normalized by the name rules and observed with
+the role ``alias``, never a node. Before the rows resolve, every alias is mapped to the names of the
+rows holding it: an alias mapped to one name is matched as that name, as a steward's alias is, and
+one mapped to two different names resolves to neither and is listed, with each name, in its
+domain's column alias table. A steward's alias overrides a column alias of the same alias, and a
+negative alias is never observed. The text scanner's vocabulary reads the column alias tables
+(:func:`vocabulary_aliases`).
+
 HUB AND VALUES. One hub table per entity, one row per resolved instance, refreshed in place: a key
 present is kept or added (first seen when added, last seen now), a key absent is retired and never
 deleted. Its display name is the name from the highest-ranked canonical source linked to it, else
@@ -93,7 +104,7 @@ from dataclasses import dataclass
 
 from provisa.compiler.naming import entity_stage_name
 from provisa.entities.blocking import effective_keys
-from provisa.entities.model import Entity, EntityRefused
+from provisa.entities.model import UNKEYED_ROLES, Entity, EntityRefused
 from provisa.entities.normalize import effective_rules, normalize_sql
 from provisa.entities.weights import m_sql, pair_score_sql, score_sql, similarity_sql, weight_sql
 
@@ -117,6 +128,11 @@ class Grounding:
     column_rules: tuple[str, ...] = ()
     dating_column: str | None = None
     survivorship: str | None = None
+    #: REQ-2281 (amended 2026-12-03): an alias column's separator, the literal its text is split
+    #: on; None: one alias per value (or per element of an array column).
+    separator: str | None = None
+    #: Whether the column holds arrays of text: an alias column read as a list.
+    array: bool = False
 
     @property
     def source_ref(self) -> str:
@@ -151,6 +167,7 @@ class BuildTargets:
     veto_ref: Callable[[str], str]
     weights_ref: Callable[[str], str]
     blocks_ref: Callable[[str], str]
+    aliases_ref: Callable[[str], str]
 
 
 OBS_COLUMNS: tuple[tuple[str, str], ...] = (
@@ -245,6 +262,20 @@ BLOCK_COLUMNS: tuple[tuple[str, str], ...] = (
     ("size_limit", "BIGINT"),
 )
 
+#: REQ-2281 (amended 2026-12-03): an alias a domain's alias column holds, with the name of a row
+#: holding it (``canonical``), the column and one spelling of it; ``conflict``: the column data maps
+#: the alias to two different names, so it resolves to neither.
+ALIAS_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("entity", "TEXT"),
+    ("alias", "TEXT"),
+    ("canonical", "TEXT"),
+    ("source_ref", "TEXT"),
+    ("source_table", "TEXT"),
+    ("source_column", "TEXT"),
+    ("raw_value", "TEXT"),
+    ("conflict", "BOOLEAN"),
+)
+
 #: The most label-propagation rounds a resolution runs: a component whose labels still move after
 #: this many is refused by the entity's name, never left half-resolved.
 MAX_ROUNDS = 200
@@ -337,17 +368,41 @@ def value_sql(entity: Entity, grounding: Grounding, raw: str) -> str:
 
 
 def _negative(entity: Entity, grounding: Grounding, raw: str) -> str:
-    """The predicate dropping a name or identifier a negative alias names (as a name folds it)."""
-    if not entity.negative_aliases or grounding.role not in ("name", "identifier"):
+    """The predicate dropping a name, identifier or column alias a negative alias names (as a name
+    folds it)."""
+    if not entity.negative_aliases or grounding.role not in ("name", "identifier", "alias"):
         return ""
     folded = normalize_sql(raw, effective_rules(entity.name_rules, grounding.column_rules))
     return f" AND ({folded} IS NULL OR {folded} NOT IN ({_in_list(entity.negative_aliases)}))"
 
 
+def _alias_pieces(grounding: Grounding) -> str:
+    """REQ-2281 (amended 2026-12-03): the rows of ``r`` as one row per alias ``grounding``'s
+    column holds (``row_key``, ``seen_at``, ``raw_value``): an array's elements, the text split on
+    the separator with each piece trimmed and empty pieces dropped, or the text itself."""
+    column = _ident(grounding.column_name)
+    if grounding.array:
+        return (
+            "SELECT row_key, seen_at, CAST(piece AS TEXT) AS raw_value FROM (SELECT row_key, "
+            f"seen_at, unnest({column}) AS piece FROM r WHERE {column} IS NOT NULL) p"
+        )
+    if grounding.separator is not None:
+        split = f"string_to_array(CAST({column} AS TEXT), {_lit(grounding.separator)})"
+        return (
+            "SELECT row_key, seen_at, raw_value FROM (SELECT row_key, seen_at, TRIM(piece) AS "
+            f"raw_value FROM (SELECT row_key, seen_at, unnest({split}) AS piece FROM r "
+            f"WHERE {column} IS NOT NULL) p) t WHERE raw_value <> ''"
+        )
+    return f"SELECT row_key, seen_at, CAST({column} AS TEXT) AS raw_value FROM r"
+
+
 def _table_observations(entity: Entity, groundings: list[Grounding]) -> str:
-    """Every observation of one table's grounded columns, in the observation table's columns."""
+    """Every observation of one table's grounded columns, in the observation table's columns. A
+    source row is keyed by the columns of every role but an alias: an alias column's values are
+    aliases of the row's name, not part of what the row is."""
     first = groundings[0]
     columns = sorted({g.column_name for g in groundings})
+    keyed = sorted({g.column_name for g in groundings if g.role not in UNKEYED_ROLES})
     listed = ", ".join(_ident(c) for c in columns)
     dated = (
         "CAST(NULL AS TIMESTAMP)"
@@ -356,23 +411,32 @@ def _table_observations(entity: Entity, groundings: list[Grounding]) -> str:
     )
     rows = (
         f"SELECT {listed}, {dated} AS seen_at, "
-        f"{row_key_sql(entity.name, first.table_name, columns)} AS row_key "
+        f"{row_key_sql(entity.name, first.table_name, keyed)} AS row_key "
         f"FROM {first.table_ref} GROUP BY {listed}"
     )
     parts: list[str] = []
     for g in sorted(groundings, key=lambda g: g.column_name):
-        raw = f"CAST({_ident(g.column_name)} AS TEXT)"
-        norm = (
-            "NULLIF(raw_value, '')" if g.role == "attribute" else value_sql(entity, g, "raw_value")
-        )
+        if g.role == "alias":
+            pieces = _alias_pieces(g)
+            norm = normalize_sql("raw_value", effective_rules(entity.name_rules, g.column_rules))
+        else:
+            pieces = (
+                f"SELECT row_key, seen_at, CAST({_ident(g.column_name)} AS TEXT) AS raw_value "
+                "FROM r"
+            )
+            norm = (
+                "NULLIF(raw_value, '')"
+                if g.role == "attribute"
+                else value_sql(entity, g, "raw_value")
+            )
         parts.append(
             f"SELECT {_lit(entity.name)} AS entity, row_key, {_lit(g.source_ref)} AS source_ref, "
             f"{_lit(g.table_name)} AS source_table, {_lit(g.column_name)} AS source_column, "
             f"{_lit(g.role)} AS role, "
             f"{'CAST(NULL AS TEXT)' if g.key_space is None else _lit(g.key_space)} AS key_space, "
             f"raw_value, norm_value, seen_at FROM (SELECT row_key, seen_at, raw_value, "
-            f"{norm} AS norm_value FROM (SELECT row_key, seen_at, {raw} AS raw_value "
-            f"FROM r) r0) r1 WHERE norm_value IS NOT NULL{_negative(entity, g, 'raw_value')}"
+            f"{norm} AS norm_value FROM ({pieces}) r0) r1 "
+            f"WHERE norm_value IS NOT NULL{_negative(entity, g, 'raw_value')}"
         )
     return f"SELECT * FROM (WITH r AS ({rows}) {' UNION ALL '.join(parts)}) t"
 
@@ -466,6 +530,20 @@ def attribute_rules(groundings: Iterable[Grounding], entity_name: str) -> dict[s
 FOUND_SOURCE = "text:found"
 
 
+def vocabulary_aliases(entity: Entity, column: Iterable[dict]) -> dict[str, str]:
+    """REQ-2281 (amended 2026-12-03): the aliases the text scanner's vocabulary holds for
+    ``entity`` (REQ-2282): its column aliases (``column``: the rows of its domains' column alias
+    tables) that map to one name, then its steward's aliases over them. A negative alias is never
+    one (the build observes none)."""
+    out = {
+        r["alias"]: r["canonical"]
+        for r in column
+        if not r["conflict"] and r["alias"] not in entity.negative_aliases
+    }
+    out.update(entity.aliases)
+    return out
+
+
 def found_observations(entity: Entity, found: Iterable[tuple[str, str]]) -> list[str]:
     """REQ-2282: each approved value the statistical model found (normalized by the entity's
     rules, and as displayed) as one name observation of its own row, beside the groundings' rows:
@@ -524,6 +602,8 @@ class Resolution:
         return [
             self._st(p)
             for p in (
+                "raw",
+                "als",
                 "obs",
                 "ids",
                 "freq",
@@ -562,9 +642,10 @@ class Resolution:
                 + ", CAST(NULL AS TEXT) AS domain_id WHERE 1 = 0"
             )
         out.append(
-            f"CREATE TABLE {self._st('obs')} AS SELECT o.*, "
+            f"CREATE TABLE {self._st('raw')} AS SELECT o.*, "
             f"{_canon_rank(self.entity, 'o.source_table')} AS canon_rank FROM ({obs}) o"
         )
+        out.extend(self._column_aliases())
         # REQ-2373: each row's identifier values, by domain and kind: what a veto compares.
         out.append(
             f"CREATE TABLE {self._st('ids')} AS SELECT DISTINCT row_key, domain_id, key_space, "
@@ -595,6 +676,36 @@ class Resolution:
             f"FROM {self._st('rn')} GROUP BY row_key"
         )
         return out
+
+    def _column_aliases(self) -> list[str]:
+        """REQ-2281 (amended 2026-12-03): each column alias mapped to the names of the rows holding
+        it (``als``: the alias, its least name and how many names it maps to), then the
+        observations every later statement reads (``obs``): the column aliases' rows dropped, and
+        a name that is an alias mapped to one name matched as that name. An alias mapped to two
+        different names resolves to neither. A steward's alias overrides a column alias of the
+        same alias: its names are folded already (:func:`value_sql`)."""
+        raw, als, obs = self._st("raw"), self._st("als"), self._st("obs")
+        steward = (
+            f" AND a.norm_value NOT IN ({_in_list(self.entity.aliases)})"
+            if self.entity.aliases
+            else ""
+        )
+        cols = ", ".join(
+            "CASE WHEN r.role = 'name' AND m.canonicals = 1 THEN m.canonical "
+            "ELSE r.norm_value END AS norm_value"
+            if name == "norm_value"
+            else f"r.{name}"
+            for name, _ in OBS_COLUMNS
+        )
+        return [
+            f"CREATE TABLE {als} AS SELECT a.norm_value AS alias, MIN(n.norm_value) AS canonical, "
+            f"COUNT(DISTINCT n.norm_value) AS canonicals FROM {raw} a JOIN {raw} n "
+            "ON n.row_key = a.row_key AND n.role = 'name' "
+            f"WHERE a.role = 'alias' AND n.norm_value <> a.norm_value{steward} "
+            "GROUP BY a.norm_value",
+            f"CREATE TABLE {obs} AS SELECT {cols}, r.domain_id, r.canon_rank FROM {raw} r "
+            f"LEFT JOIN {als} m ON m.alias = r.norm_value WHERE r.role <> 'alias'",
+        ]
 
     def _name_weights(self) -> list[str]:
         """REQ-2372: each normalized name's frequency among the entity's name rows, the entity's
@@ -805,6 +916,7 @@ class Resolution:
         out.extend(self._weights())
         out.extend(self._common())
         out.extend(self._blocking())
+        out.extend(self._alias_listing())
         if e.closed:
             out.extend(self._unmatched())
         if e.fuzzy_threshold is not None:
@@ -883,6 +995,33 @@ class Resolution:
             out.append(f"DELETE FROM {ref} WHERE entity = {_lit(e.name)}")
             out.append(
                 f"INSERT INTO {ref} ({_cols(VETO_COLUMNS)}) SELECT {_cols(VETO_COLUMNS)} "
+                f"FROM ({listed}) x WHERE domain_id = {_lit(d)}"
+            )
+        return out
+
+    def _alias_listing(self) -> list[str]:
+        """REQ-2281 (amended 2026-12-03): each domain's column aliases of ``entity`` -- each alias
+        with every name a row holding it has, its column and a spelling of it, and whether it
+        maps to two different names (listed for a steward, resolving to neither) -- replacing the
+        entity's last ones: what Context Health and the text scanner's vocabulary read."""
+        e = self.entity
+        raw, als = self._st("raw"), self._st("als")
+        listed = (
+            f"SELECT a.entity, a.norm_value AS alias, n.norm_value AS canonical, a.source_ref, "
+            "a.source_table, a.source_column, MIN(a.raw_value) AS raw_value, "
+            f"m.canonicals > 1 AS conflict, a.domain_id FROM {raw} a JOIN {raw} n "
+            "ON n.row_key = a.row_key AND n.role = 'name' "
+            f"JOIN {als} m ON m.alias = a.norm_value AND n.norm_value <> a.norm_value "
+            "WHERE a.role = 'alias' GROUP BY a.entity, a.norm_value, n.norm_value, a.source_ref, "
+            "a.source_table, a.source_column, m.canonicals, a.domain_id"
+        )
+        out: list[str] = []
+        for d in self.domains:
+            ref = self.targets.aliases_ref(d)
+            out.append(_create(ref, ALIAS_COLUMNS))
+            out.append(f"DELETE FROM {ref} WHERE entity = {_lit(e.name)}")
+            out.append(
+                f"INSERT INTO {ref} ({_cols(ALIAS_COLUMNS)}) SELECT {_cols(ALIAS_COLUMNS)} "
                 f"FROM ({listed}) x WHERE domain_id = {_lit(d)}"
             )
         return out

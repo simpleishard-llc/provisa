@@ -60,6 +60,7 @@ from provisa.entities.plans import DeclaredEdges, EdgePlan, EntityPlan, Grounded
 from provisa.entities.references import REFERENCE_LINKS, Link
 from provisa.entities.weights import NameWeight
 from provisa.entities.served import (
+    ALIASES_TABLE,
     BLOCKS_TABLE,
     EDGE_OBS_TABLE,
     OBS_TABLE,
@@ -96,6 +97,12 @@ def weights_table(domain_id: str) -> ServedTable:
 def blocks_table(domain_id: str) -> ServedTable:
     """REQ-2374: domain ``domain_id``'s blocks table: a store table, never served."""
     return ServedTable(0, domain_id, domain_id, BLOCKS_TABLE, (), None, "", None)
+
+
+def aliases_table(domain_id: str) -> ServedTable:
+    """REQ-2281 (amended 2026-12-03): domain ``domain_id``'s column alias table: a store table,
+    never served."""
+    return ServedTable(0, domain_id, domain_id, ALIASES_TABLE, (), None, "", None)
 
 
 def edge_obs_table(domain_id: str) -> ServedTable:
@@ -352,6 +359,7 @@ def targets_of(store: EntityStore, plan_terms: dict[str, int]) -> BuildTargets:
         veto_ref=lambda d: store.ref(veto_table(d)),
         weights_ref=lambda d: store.ref(weights_table(d)),
         blocks_ref=lambda d: store.ref(blocks_table(d)),
+        aliases_ref=lambda d: store.ref(aliases_table(d)),
     )
 
 
@@ -421,6 +429,7 @@ async def refresh_plan(
                 veto_table(domain_id),
                 weights_table(domain_id),
                 blocks_table(domain_id),
+                aliases_table(domain_id),
             ):
                 if await store.exists(gone):
                     await store.run(f"DELETE FROM {store.ref(gone)} WHERE entity = {_lit(name)}")
@@ -704,5 +713,39 @@ async def read_blocks(store: EntityStore, entity_name: str, domains: list[str]) 
                 "size_limit": int(limit),
             }
             for key, value, size, limit in rows
+        )
+    return out
+
+
+async def read_column_aliases(
+    store: EntityStore, entity_name: str, domains: list[str]
+) -> list[dict]:
+    """REQ-2281 (amended 2026-12-03): ``entity_name``'s column aliases in the column alias tables
+    of ``domains`` that stand in the store, each with the name it maps to, its column, a spelling
+    of it and whether it maps to two different names (resolving to neither). Read as the system;
+    the caller names only the domains its reader reaches."""
+    name = entity_name.replace("'", "''")
+    out: list[dict] = []
+    for domain_id in domains:
+        table = aliases_table(domain_id)
+        if not await store.exists(table):
+            continue
+        rows = await store.read(
+            "SELECT alias, canonical, source_table, source_column, raw_value, conflict "
+            f"FROM {store.ref(table)} WHERE entity = '{name}' "
+            "ORDER BY alias, canonical, source_table, source_column"
+        )
+        out.extend(
+            {
+                "entity": entity_name,
+                "domain_id": domain_id,
+                "alias": alias,
+                "canonical": canonical,
+                "table_name": table_name,
+                "column_name": column_name,
+                "raw_value": raw,
+                "conflict": bool(conflict),
+            }
+            for alias, canonical, table_name, column_name, raw, conflict in rows
         )
     return out

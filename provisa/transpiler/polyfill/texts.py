@@ -209,6 +209,15 @@ _DUCKDB_PIECES = (
     "ELSE string_split($s, $d) END"
 )
 
+#: Trino's split splits an empty text into one empty piece and refuses an empty delimiter:
+#: PostgreSQL splits an empty text into none, keeps the whole text for an empty delimiter and splits
+#: at a NULL one into characters (REQ-2281, a column's aliases split on its separator).
+_TRINO_PIECES = (
+    "CASE WHEN $s IS NULL THEN NULL WHEN $s = '' THEN CAST(ARRAY[] AS ARRAY(VARCHAR)) "
+    "WHEN $d IS NULL THEN regexp_extract_all($s, '(?s).') WHEN $d = '' THEN ARRAY[$s] "
+    "ELSE split($s, $d) END"
+)
+
 STRING_TO_ARRAY = Feature(
     "string_to_array",
     FAMILY,
@@ -217,7 +226,11 @@ STRING_TO_ARRAY = Feature(
         rules=(
             Rule(
                 "string_to_array($s::text, $d::text)",
-                {**_ch(Rewrite(_to_array)), _DUCKDB: _DUCKDB_PIECES},
+                {
+                    **_ch(Rewrite(_to_array)),
+                    _DUCKDB: _DUCKDB_PIECES,
+                    **trino.on_trino(_TRINO_PIECES),
+                },
             ),
             Rule(
                 "string_to_array($s::text, $d::text, $n::text)",
@@ -226,6 +239,11 @@ STRING_TO_ARRAY = Feature(
                     _DUCKDB: "list_transform("
                     + _DUCKDB_PIECES
                     + ", lambda _x: CASE WHEN _x = $n THEN NULL ELSE _x END)",
+                    **trino.on_trino(
+                        "transform("
+                        + _TRINO_PIECES
+                        + ", _x -> CASE WHEN _x = $n THEN NULL ELSE _x END)"
+                    ),
                 },
             ),
         ),

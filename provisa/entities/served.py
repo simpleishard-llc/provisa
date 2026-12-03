@@ -63,6 +63,10 @@ WEIGHTS_TABLE = "entity_name_weights"
 #: REQ-2374: the name of each domain's blocks table: the blocks of its rows past their entity's
 #: block size limit, never compared, in the store, never served; Context Health reads it.
 BLOCKS_TABLE = "entity_blocks"
+#: REQ-2281 (amended 2026-12-03): the name of each domain's column alias table: the aliases its
+#: alias columns hold, each with the names it maps to, in the store, never served; Context Health
+#: and the text scanner's vocabulary read it.
+ALIASES_TABLE = "entity_column_aliases"
 
 _HUB_ID_BASE = -CLASS_TABLE_ID_FLOOR
 # A values table's id is above every hub id a term id reaches, and below every link id.

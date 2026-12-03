@@ -75,7 +75,7 @@ from provisa.core.schema_org import (
 )
 from provisa.entities.build import Grounding, _ident, _lit, row_key_sql, value_sql
 from provisa.entities.graph import EdgeEnd, EdgeType, _links
-from provisa.entities.model import MATCHED_ROLES, Entity, EntityRefused
+from provisa.entities.model import MATCHED_ROLES, UNKEYED_ROLES, Entity, EntityRefused
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
@@ -615,7 +615,9 @@ async def engine_measurer(
                 {
                     s["column_name"]
                     for s in sources
-                    if s["entity"] == d.row_entity and s["table_id"] == rel["table_id"]
+                    if s["entity"] == d.row_entity
+                    and s["table_id"] == rel["table_id"]
+                    and s["role"] not in UNKEYED_ROLES
                 }
             )
         )

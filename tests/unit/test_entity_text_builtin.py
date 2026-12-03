@@ -60,6 +60,7 @@ TARGETS = BuildTargets(
     veto_ref=lambda domain: f'"vetoes_{domain}"',
     weights_ref=lambda domain: f'"weights_{domain}"',
     blocks_ref=lambda domain: f'"blocks_{domain}"',
+    aliases_ref=lambda domain: f'"aliases_{domain}"',
 )
 
 

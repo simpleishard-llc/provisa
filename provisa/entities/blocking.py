@@ -44,6 +44,9 @@ ROLE_DEFAULTS: dict[str, tuple[str, ...]] = {
     "identifier": (),
     "surrogate": (),
     "attribute": (),
+    # REQ-2281 (amended 2026-12-03): an alias is matched as the name it maps to, so it blocks
+    # nothing of its own.
+    "alias": (),
 }
 
 _NAME_KEYS: frozenset[str] = frozenset({"phonetic", "first_token", "last_token"})

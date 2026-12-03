@@ -35,6 +35,7 @@ from provisa.entities.build import (
     observation_select,
     observation_store_statements,
     transpiled,
+    vocabulary_aliases,
 )
 from provisa.entities.model import Entity, EntityRefused
 from provisa.entities.weights import DECLARED_M, NameWeight, explain
@@ -48,6 +49,7 @@ TARGETS = BuildTargets(
     veto_ref=lambda domain: f'"vetoes_{domain}"',
     weights_ref=lambda domain: f'"weights_{domain}"',
     blocks_ref=lambda domain: f'"blocks_{domain}"',
+    aliases_ref=lambda domain: f'"aliases_{domain}"',
 )
 PARTY = Entity(name="party")
 
@@ -512,6 +514,162 @@ def test_a_column_adds_formatting_rules(con):
     )
     _refresh(con, [stripped])
     assert {v[2] for v in _values(con, "identifier")} == {"bobxcom", "bobxxcom"}
+
+
+# -- REQ-2281 (amended 2026-12-03): aliases from a sibling column of the name ----------------------
+
+
+def _companies(con, aliases_type: str = "VARCHAR", rows=()):
+    """``companies`` (crm): a name and an alias column of ``aliases_type``; ``orders`` (sales):
+    names as another domain writes them."""
+    con.execute(f"CREATE TABLE companies (cname VARCHAR, aka {aliases_type})")
+    for row in rows:
+        con.execute("INSERT INTO companies VALUES (?, ?)", list(row))
+    con.execute("CREATE TABLE orders (buyer VARCHAR)")
+
+
+def _alias_groundings(**alias_kw):
+    return [
+        _g("crm", "companies", "cname", "name"),
+        _g("crm", "companies", "aka", "alias", **alias_kw),
+        _g("sales", "orders", "buyer", "name"),
+    ]
+
+
+def _buyers(con, *names):
+    for n in names:
+        con.execute("INSERT INTO orders VALUES (?)", [n])
+
+
+def _alias_hub(con, domain, table, value):
+    """The hub key the link of ``value`` in ``table`` (domain ``domain``) resolved to."""
+    keys = {k for t, _c, raw, k, _s, _m in _links(con, domain) if t == table and raw == value}
+    assert len(keys) == 1, keys
+    return keys.pop()
+
+
+def _column_aliases(con, domain="crm"):
+    return con.execute(
+        "SELECT alias, canonical, source_column, raw_value, conflict "
+        f"FROM \"aliases_{domain}\" WHERE entity = 'party' ORDER BY alias, canonical"
+    ).fetchall()
+
+
+def test_a_text_alias_column_value_is_an_alias_of_the_name_in_its_row(con):
+    _companies(con, rows=[("International Business Machines", "IBM")])
+    _buyers(con, "IBM")
+    _refresh(con, _alias_groundings())
+    assert _alias_hub(con, "sales", "orders", "IBM") == _alias_hub(
+        con, "crm", "companies", "International Business Machines"
+    )
+    assert len(_hub(con)) == 1
+    assert _column_aliases(con) == [("ibm", "international business machines", "aka", "IBM", False)]
+    # An alias column's value is no node and no link of its own.
+    assert [r for r in _links(con, "crm") if r[1] == "aka"] == []
+
+
+def test_an_array_alias_column_gives_one_alias_per_element(con):
+    _companies(
+        con, "VARCHAR[]", rows=[("International Business Machines", ["IBM", "Big Blue", None])]
+    )
+    _buyers(con, "Big Blue", "IBM")
+    _refresh(con, _alias_groundings(array=True))
+    ibm = _alias_hub(con, "crm", "companies", "International Business Machines")
+    assert _alias_hub(con, "sales", "orders", "Big Blue") == ibm
+    assert _alias_hub(con, "sales", "orders", "IBM") == ibm
+    assert [a for a, *_ in _column_aliases(con)] == ["big blue", "ibm"]
+
+
+def test_a_separator_splits_the_text_each_piece_trimmed_and_empty_pieces_dropped(con):
+    _companies(con, rows=[("International Business Machines", " IBM ;Big Blue;; ; ")])
+    _buyers(con, "Big Blue", "IBM")
+    _refresh(con, _alias_groundings(separator=";"))
+    ibm = _alias_hub(con, "crm", "companies", "International Business Machines")
+    assert _alias_hub(con, "sales", "orders", "Big Blue") == ibm
+    assert _alias_hub(con, "sales", "orders", "IBM") == ibm
+    assert [(a, raw) for a, _c, _col, raw, _x in _column_aliases(con)] == [
+        ("big blue", "Big Blue"),
+        ("ibm", "IBM"),
+    ]
+
+
+def test_a_separator_is_a_literal_never_a_pattern(con):
+    _companies(con, rows=[("Acme Rockets", "Acme.ACME Labs")])
+    _refresh(con, _alias_groundings(separator="."))
+    assert [a for a, *_ in _column_aliases(con)] == ["acme", "acme labs"]
+
+
+def test_a_stewards_alias_overrides_a_column_alias_of_the_same_alias(con):
+    _companies(con, rows=[("International Business Machines", "IBM"), ("IBM Corporation", None)])
+    _buyers(con, "IBM")
+    entity = Entity(name="party", aliases={"ibm": "ibm"})
+    _refresh(con, _alias_groundings(), entity=entity)
+    # The steward said IBM is the name IBM (the name rules strip the legal suffix of
+    # "IBM Corporation"): the column's alias of International Business Machines is not read.
+    assert _alias_hub(con, "sales", "orders", "IBM") == _alias_hub(
+        con, "crm", "companies", "IBM Corporation"
+    )
+    assert _alias_hub(con, "sales", "orders", "IBM") != _alias_hub(
+        con, "crm", "companies", "International Business Machines"
+    )
+    assert _column_aliases(con) == []
+
+
+def test_a_negative_alias_excludes_a_column_alias(con):
+    _companies(con, rows=[("International Business Machines", "IBM; Big Blue")])
+    _buyers(con, "Big Blue")
+    entity = Entity(name="party", negative_aliases=frozenset({"big blue"}))
+    _refresh(con, _alias_groundings(separator=";"), entity=entity)
+    assert [a for a, *_ in _column_aliases(con)] == ["ibm"]
+    assert _links(con, "sales") == []
+
+
+def test_an_alias_mapped_to_two_names_resolves_to_neither_and_is_listed(con):
+    _companies(con, rows=[("Acme Industries", "ACME"), ("Acme Labs", "ACME")])
+    _buyers(con, "Acme")
+    _refresh(con, _alias_groundings())
+    acme = _alias_hub(con, "sales", "orders", "Acme")
+    assert acme not in {
+        _alias_hub(con, "crm", "companies", "Acme Industries"),
+        _alias_hub(con, "crm", "companies", "Acme Labs"),
+    }
+    assert len(_hub(con)) == 3
+    assert _column_aliases(con) == [
+        ("acme", "acme industries", "aka", "ACME", True),
+        ("acme", "acme labs", "aka", "ACME", True),
+    ]
+
+
+def test_a_source_row_is_keyed_without_its_alias_column(con):
+    _companies(con, rows=[("Acme Industries", "ACME")])
+    _refresh(con, _alias_groundings())
+    [(key,)] = con.execute(
+        "SELECT DISTINCT row_key FROM \"obs_crm\" WHERE source_column = 'cname'"
+    ).fetchall()
+    con.execute("UPDATE companies SET aka = 'Acme Inc'")
+    _refresh(con, _alias_groundings())
+    assert con.execute(
+        "SELECT DISTINCT row_key FROM \"obs_crm\" WHERE source_column = 'cname'"
+    ).fetchall() == [(key,)]
+
+
+def test_the_vocabulary_holds_column_aliases_under_the_stewards(con):
+    rows = [
+        {"alias": "ibm", "canonical": "international business machines", "conflict": False},
+        {"alias": "acme", "canonical": "acme industries", "conflict": True},
+        {"alias": "acme", "canonical": "acme labs", "conflict": True},
+        {"alias": "blue", "canonical": "international business machines", "conflict": False},
+        {"alias": "big co", "canonical": "big company", "conflict": False},
+    ]
+    entity = Entity(
+        name="party",
+        aliases={"big co": "bigco holdings"},
+        negative_aliases=frozenset({"blue"}),
+    )
+    assert vocabulary_aliases(entity, rows) == {
+        "ibm": "international business machines",
+        "big co": "bigco holdings",
+    }
 
 
 # -- incremental refresh ---------------------------------------------------------------------------
