@@ -95,6 +95,8 @@ _CONNECTION: dict[str, tuple[tuple[str, ...], str]] = {
     "_refuse_edit_of_operator_row": ((), "a SELECT: the guard's own read"),
     "_count_rows": ((), "a SELECT"),
     "_column_records": ((), "a SELECT"),
+    "_cancellable": ((), "SET LOCAL search_path around a statement a guarded method runs: no row"),
+    "transaction": ((), "SET LOCAL search_path at the start of a transaction: no row"),
     "advisory_xact_lock": ((), "a lock, no row"),
     "advisory_lock": ((), "a lock, no row"),
     "_execute_script": ((), "a script with no bound values: the schema's own DDL"),
