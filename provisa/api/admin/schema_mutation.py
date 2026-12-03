@@ -5530,6 +5530,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                         model.table_name,
                         model.row_materialize,
                         [c.name for c in model.columns if c.is_primary_key],
+                        model,
                     )
                     if _row_refusal is not None:
                         raise TableSaveRefused(_row_refusal)

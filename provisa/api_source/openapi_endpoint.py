@@ -409,6 +409,17 @@ def held_key_fetches(state: Any, source_id: str, table_name: str) -> dict[str, d
     return ((entry.get(TABLE_SPECS_KEY) or {}).get(table_name) or {}).get(BY_KEYS) or {}
 
 
+def spec_key_fetches(state: Any, table: Table) -> dict[str, dict]:
+    """The key fetches ``table`` will be read by, computed off its source's held spec as its
+    registration computes them (:func:`register_openapi_endpoint`), so a table not yet registered
+    is judged by what its registration will keep. Raises what that registration raises
+    (:class:`NoOperation`, :class:`NoDeclaredColumns`) for a table it would refuse."""
+    spec = state.openapi_specs[table.source_id]["spec"]
+    match = openapi_operation(spec, table.source_id, table.table_name, table.pagination)
+    columns = endpoint_columns(match, (table.table_name, list(table.columns)))
+    return table_key_fetches(spec, match, columns)
+
+
 def hold_key_fetches(state: Any, source_id: str, table_name: str, by_keys: dict) -> None:
     """This process reads ``table_name`` by ``by_keys`` from now on."""
     entry = state.openapi_specs[source_id]

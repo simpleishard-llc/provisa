@@ -84,6 +84,7 @@ async def plane(monkeypatch, control_plane) -> Database:
 
     engine = types.SimpleNamespace(
         name="duckdb",
+        scan_connectors={},
         reconcile_landed_tables=_nothing,
         materialize_store_target=lambda _org: ("mat_store", "views"),
     )

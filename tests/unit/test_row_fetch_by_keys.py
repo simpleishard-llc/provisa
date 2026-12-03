@@ -253,29 +253,41 @@ def test_an_openapi_table_without_one_is_refused_by_name(mapping):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("by_keys", "accepted"),
-    [(_openapi_by_keys("id"), True), ({"tables": {"orders": {"by_keys": {}}}}, False)],
+    ("with_lookup", "accepted"),
+    [(True, True), (False, False)],
     ids=["with a key fetch", "without one"],
 )
-async def test_saving_an_openapi_table_is_judged_by_its_held_key_fetches(
-    monkeypatch, by_keys, accepted
+async def test_saving_a_new_openapi_table_is_judged_by_the_key_fetches_its_spec_gives_it(
+    monkeypatch, with_lookup, accepted
 ):
-    """On save, an OpenAPI table's row_materialize is judged by the key fetches this process
-    holds for it with its source's spec (openapi_endpoint.held_key_fetches)."""
+    """A table not yet registered has no held key fetches (REQ-1865, REQ-2100): its save is judged
+    by the ones its source's held spec gives it, as its registration will keep them."""
     from provisa.api import app
     from provisa.api.admin import _landing_ttl
+    from provisa.core.models import Column, Table
+    from tests.unit.test_openapi_classic_by_keys import _ids, _list, _spec
 
     async def _stored(_conn, _source_id):
         return "openapi"
 
+    spec = _spec(**{"/users/lookup": _list("lookupUsers", _ids())} if with_lookup else {})
+    table = Table(
+        source_id="svc",
+        domain_id="d",
+        schema_name="openapi",
+        table_name="getUser",
+        columns=[Column(name="id", data_type="integer", visible_to=["admin"], is_primary_key=True)],
+    )
     monkeypatch.setattr(_landing_ttl, "_stored_type", _stored)
-    monkeypatch.setattr(app.state, "openapi_specs", {"svc": {"spec": {}, **by_keys}}, raising=False)
-    refused = await _landing_ttl.row_materialize_save_refusal(None, "svc", "orders", True, ["id"])
+    monkeypatch.setattr(app.state, "openapi_specs", {"svc": {"spec": spec}}, raising=False)
+    refused = await _landing_ttl.row_materialize_save_refusal(
+        None, "svc", "getUser", True, ["id"], table
+    )
     if accepted:
         assert refused is None
     else:
         assert refused is not None and refused.success is False
         assert refused.code == "schema.row_materialize_no_key_fetch"
         assert refused.message.startswith(
-            "orders: row_materialize needs row fetch by primary keys, and its remote schema"
+            "getUser: row_materialize needs row fetch by primary keys, and its remote schema"
         )
