@@ -31,6 +31,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 from provisa.api._entity_tables import held
+from provisa.api.engine_error_names import client_value
 from provisa.entities.text.matcher import Detected, Mention, TextScanUnavailable
 from provisa.entities.text.mentions import TextRow
 from provisa.entities.text.ner import REMOTE, Proposal, TextScanSettings
@@ -474,7 +475,7 @@ async def status() -> dict:
                 "current": t.item_id in book.done and t.item_id not in book.pending,
                 "scanned_at": book.scanned_at.get(t.item_id),
                 "pending": book.pending.get(t.item_id),
-                "error": book.errors.get(t.item_id),
+                "error": client_value(book.errors.get(t.item_id)),
             }
             for t in targets
         ],
