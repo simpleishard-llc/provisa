@@ -32,6 +32,8 @@ from tests.unit.pgwire.result_rows import rows_of
 
 
 def _governed(stamp: str, generation=("boot", 3)):
+    import sqlglot
+
     from provisa.pgwire._pipeline import _Governed
 
     return _Governed(
@@ -46,6 +48,7 @@ def _governed(stamp: str, generation=("boot", 3)):
         table_ids=(),
         views_read=(),
         governed_semantic="SELECT 1",
+        tree=sqlglot.parse_one("SELECT 1", read="postgres"),
         schema_generation=generation,
         stamp=stamp,
         travel=Travel(),

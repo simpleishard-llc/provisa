@@ -723,7 +723,12 @@ def test_what_is_landed_is_the_governed_statement_bounded_at_the_role_limit():
     # a statement's LIMIT in the pipeline go through apply_row_cap, which can only lower one.
     source = inspect.getsource(_pipeline)
     assert "_apply_limit_ceiling(" not in source
+    import sqlglot
+
     from provisa.compiler.stage2 import apply_row_cap
 
-    assert apply_row_cap("SELECT id FROM t LIMIT 10", 500) == "SELECT id FROM t LIMIT 10"
-    assert apply_row_cap("SELECT id FROM t LIMIT 10", 4).endswith("LIMIT 4")
+    def capped(sql: str, cap: int) -> str:
+        return apply_row_cap(sqlglot.parse_one(sql, read="postgres"), cap).sql(dialect="postgres")
+
+    assert capped("SELECT id FROM t LIMIT 10", 500) == "SELECT id FROM t LIMIT 10"
+    assert capped("SELECT id FROM t LIMIT 10", 4).endswith("LIMIT 4")

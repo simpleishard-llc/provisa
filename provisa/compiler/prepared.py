@@ -290,11 +290,16 @@ async def _run_metric_expand(parsed_input: Any, state: object) -> tuple[Any, str
 
 def _parse(raw_sql: str) -> Any:
     """``raw_sql``'s tree, its clauses refused when out of the order PostgreSQL takes them in,
-    which sqlglot's parser would otherwise put back in order unseen (REQ-264)."""
+    which sqlglot's parser would otherwise put back in order unseen (REQ-264).
+
+    Read as written (``sql_validator.READ``: a function by the name it is written with), the one
+    reading validation judges; the pipeline reads it as PostgreSQL does after validation
+    (``sql_validator.as_postgres``), from this same parse (REQ-913)."""
     from provisa.compiler.clause_order import refuse_out_of_order
+    from provisa.compiler.sql_validator import READ
 
     refuse_out_of_order(raw_sql)
-    return sqlglot.parse_one(raw_sql, read="postgres")
+    return sqlglot.parse_one(raw_sql, read=READ)
 
 
 async def prepare_front_end(

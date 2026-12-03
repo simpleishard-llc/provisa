@@ -21,6 +21,13 @@ from provisa.compiler.stage2 import (
 from provisa.transpiler.router import Route, decide_route
 
 
+def _tree(sql: str):
+    """The statement as the pipeline hands it to source extraction: its tree (REQ-913)."""
+    import sqlglot
+
+    return sqlglot.parse_one(sql, read="postgres")
+
+
 def _meta(table_id, name, source_id):
     return TableMeta(
         table_id=table_id,
@@ -61,7 +68,7 @@ _JOIN_SQL = (
 
 
 def test_pre_optimization_two_sources_route_engine():
-    sources = extract_sources(_JOIN_SQL, _gov(), _ctx())
+    sources = extract_sources(_tree(_JOIN_SQL), _gov(), _ctx())
     assert sources == {"sales-pg", "lookup-pg"}
     decision = decide_route(
         sources=sources,
@@ -77,7 +84,7 @@ def test_pre_optimization_two_sources_route_engine():
 def test_source_removed_by_optimization_is_not_routed():
     """When the optimization stage inlines the lookup table, its source drops from routing → DIRECT."""
     sources = reduce_sources_for_routing(
-        _JOIN_SQL, _gov(), _ctx(), inlined_table_names={"countries"}
+        _tree(_JOIN_SQL), _gov(), _ctx(), inlined_table_names={"countries"}
     )
     assert sources == {"sales-pg"}  # lookup-pg gone: countries was inlined as a VALUES CTE
     decision = decide_route(
@@ -95,7 +102,7 @@ def test_source_removed_by_optimization_is_not_routed():
 def test_source_with_a_remaining_live_table_stays():
     """Inlining a table that is NOT referenced must not drop a live source."""
     sources = reduce_sources_for_routing(
-        _JOIN_SQL, _gov(), _ctx(), inlined_table_names={"unrelated"}
+        _tree(_JOIN_SQL), _gov(), _ctx(), inlined_table_names={"unrelated"}
     )
     assert sources == {"sales-pg", "lookup-pg"}
 
@@ -110,7 +117,7 @@ def test_source_added_by_rls_subquery_is_routed():
         'SELECT "o"."id" FROM "public"."orders" "o" '
         'WHERE "o"."country_id" IN (SELECT "c"."id" FROM "public"."countries" "c")'
     )
-    sources = extract_sources(governed, _gov(), _ctx())
+    sources = extract_sources(_tree(governed), _gov(), _ctx())
     assert sources == {"sales-pg", "lookup-pg"}  # RLS-added countries source is present
 
 
@@ -135,4 +142,7 @@ def test_an_inlined_table_known_by_its_physical_name_under_a_display_alias_drops
     ctx.joins = {}
     gov = GovernanceContext(table_map={"pet_store.inventory": 7, "inventory": 7})
     sql = 'SELECT "inventory"."count" FROM "pet_store"."inventory" AS "inventory"'
-    assert reduce_sources_for_routing(sql, gov, ctx, inlined_table_names={"get_inventory"}) == set()
+    assert (
+        reduce_sources_for_routing(_tree(sql), gov, ctx, inlined_table_names={"get_inventory"})
+        == set()
+    )

@@ -118,12 +118,16 @@ def _constructs(tree: exp.Expr, sql: str, json_path: bool) -> list[str]:
     return found
 
 
-def unsupported(sql: str, dialect: str, *, json_path: bool = False) -> str | None:
+def unsupported(
+    sql: str, dialect: str, *, json_path: bool = False, tree: exp.Expr | None = None
+) -> str | None:
     """The first construct ``sql`` (PostgreSQL-dialect text) holds that a source of ``dialect``
     does not run, or None. ``json_path``: the statement extracts JSON paths (the compiler says
-    so for a path column it lowered)."""
+    so for a path column it lowered). ``tree``: the statement itself where the caller carries it
+    (REQ-913), read and never changed in place of parsing ``sql``."""
     supported = CAPABILITIES.get(dialect, frozenset())
-    tree = sqlglot.parse_one(sql, read="postgres")
+    if tree is None:
+        tree = sqlglot.parse_one(sql, read="postgres")
     for construct in _constructs(tree, sql, json_path):
         if construct not in supported:
             return construct
