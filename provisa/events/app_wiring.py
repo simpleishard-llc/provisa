@@ -366,6 +366,7 @@ def build_keyed_adapter_loaders(state: Any, engine: Any = None) -> dict[str, Any
         make_kafka_keyed_loader,
         make_mongodb_keyed_loader,
         make_neo4j_keyed_loader,
+        make_openapi_keyed_loader,
         make_pinot_keyed_loader,
         make_redis_keyed_loader,
     )
@@ -383,6 +384,9 @@ def build_keyed_adapter_loaders(state: Any, engine: Any = None) -> dict[str, Any
     # REQ-2100: a remote gRPC table whose proto has a method returning its rows for a list of its
     # key (a BatchGet, or a List with a repeated filter on the key).
     keyed_loaders["grpc_remote"] = make_grpc_remote_keyed_loader(state)
+    # REQ-2100: an OpenAPI table whose spec has an operation returning its rows for a list of its
+    # key (its own operation taking the list, another GET of its row type, or a batch POST).
+    keyed_loaders["openapi"] = make_openapi_keyed_loader(state)
     # sparql has no parser/AST to safely resolve a projected property or splice a filter
     # against (confirmed absent, no rdflib dependency either) -- stays on the loud
     # UnsupportedSourceFetch path in SourceRowLoader.load_keys until one exists.
