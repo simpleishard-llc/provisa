@@ -12,10 +12,15 @@ for (PyPI by default; ``pip.conf`` or ``PIP_INDEX_URL`` for an enterprise Artifa
 No other index is added (maintainer 2026-12-01). Run once at install or first launch, through
 ``python -m provisa.runtime_deps.stage_assets``. A directory already filled is used
 without fetching anything; the runtime only LOADs, and refuses by name what is missing.
+
+When ``PROVISA_DUCKDB_EXT_WHEELS`` names a directory (set by ``install-host.sh`` when
+``--assets-dir`` carries the release's own wheels), ``pip download`` receives ``--find-links`` for
+that directory so a packaging dry run resolves the wheel locally without reaching PyPI (REQ-294).
 """
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import tempfile
@@ -39,8 +44,13 @@ RUN_DIRECTORY = Path.home() / ".provisa" / "native" / "duckdb-ext"
 
 def pip_download(requirement: str, dest: Path) -> None:
     """``pip download`` one requirement's wheel for this platform from the index pip is configured
-    for, and no other."""
+    for.  When ``PROVISA_DUCKDB_EXT_WHEELS`` is set, ``--find-links`` points pip at that local
+    directory first; this lets a packaging dry-run install resolve the wheel without reaching PyPI
+    (REQ-294).  In a published install the env var is absent and only the configured index is used."""
     command = [sys.executable, "-m", "pip", "download", "--no-deps", "--only-binary=:all:"]
+    wheels_dir = os.environ.get(engine_memory.EXT_WHEELS_ENV)
+    if wheels_dir:
+        command += ["--find-links", wheels_dir]
     try:
         subprocess.run([*command, "--dest", str(dest), requirement], check=True)
     except subprocess.CalledProcessError as failed:

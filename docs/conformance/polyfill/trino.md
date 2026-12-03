@@ -1039,9 +1039,9 @@ refused (its error is under the limitations)</code></pre><pre><code>overlay($t::
 refused (its error is under the limitations)</code></pre></td><td><ul><li>Refused: overlay($t::text, $r::text, $p::integer, $n::integer). <code>0A000</code> overlay() has no form on trino</li><li>Refused: overlay($t::text, $r::text, $p::integer). <code>0A000</code> overlay() has no form on trino</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>string_to_array</strong><br>Text split at each delimiter into an array; a piece equal to a third argument is NULL.<br><em>Made on: trino. Verified on: trino, last by run 46338523532 at 315dabb20f.</em></td><td><pre><code>string_to_array($s::text, $d::text)
 =&gt;
-refused (its error is under the limitations)</code></pre><pre><code>string_to_array($s::text, $d::text, $n::text)
+CASE WHEN $s IS NULL THEN NULL WHEN $s = &#x27;&#x27; THEN CAST(ARRAY[] AS ARRAY(VARCHAR)) WHEN $d IS NULL THEN regexp_extract_all($s, &#x27;(?s).&#x27;) WHEN $d = &#x27;&#x27; THEN ARRAY[$s] ELSE split($s, $d) END</code></pre><pre><code>string_to_array($s::text, $d::text, $n::text)
 =&gt;
-refused (its error is under the limitations)</code></pre></td><td><ul><li>Refused: string_to_array($s::text, $d::text). <code>0A000</code> string_to_array() has no form on trino</li><li>Refused: string_to_array($s::text, $d::text, $n::text). <code>0A000</code> string_to_array() has no form on trino</li></ul></td><td></td><td></td></tr>
+transform(CASE WHEN $s IS NULL THEN NULL WHEN $s = &#x27;&#x27; THEN CAST(ARRAY[] AS ARRAY(VARCHAR)) WHEN $d IS NULL THEN regexp_extract_all($s, &#x27;(?s).&#x27;) WHEN $d = &#x27;&#x27; THEN ARRAY[$s] ELSE split($s, $d) END, _x -&gt; CASE WHEN _x = $n THEN NULL ELSE _x END)</code></pre></td><td></td><td></td><td></td></tr>
 <tr><td><strong>varchar</strong><br>Text cast to character varying of a declared length (its typmod).<br><em>Made on: trino. Verified on: trino, last by run 46338523532 at 315dabb20f.</em></td><td><pre><code>varchar($s, $m, $e)
 =&gt;
 refused (its error is under the limitations)</code></pre><pre><code>varchar($s::name)

@@ -32,7 +32,8 @@ import { MemoryRouter } from "react-router-dom";
 // In-memory idb-keyval. A read takes the value stored when it is made and, while idbGate.wait is set,
 // answers only when it resolves: the kept results arrive late.
 const idbGate = vi.hoisted(() => ({ wait: null as Promise<void> | null }));
-const idbStore = new Map<string, unknown>();
+// Hoisted with the idb-keyval mock: apolloClient reads it at module load.
+const idbStore = vi.hoisted(() => new Map<string, unknown>());
 vi.mock("idb-keyval", () => ({
   get: vi.fn(async (k: string) => {
     const value = idbStore.get(k);

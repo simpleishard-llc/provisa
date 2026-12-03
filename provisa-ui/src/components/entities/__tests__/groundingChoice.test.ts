@@ -1,0 +1,74 @@
+// Copyright (c) 2026 SimpleIsHard LLC
+// Canary: 7b2e9d41-6a3c-4f18-b5d0-e1c84a2f9d63
+//
+// This source code is licensed under the Business Source License 1.1
+// found in the LICENSE file in the root directory of this source tree.
+//
+// NOTICE: Use of this software for training artificial intelligence or
+// machine learning models is strictly prohibited without explicit written
+// permission from the copyright holder.
+
+// REQ-2281 (amended 2026-12-03, ALIASES FROM A COLUMN): an alias choice takes no key space and
+// states a separator only for itself; the separator is a literal, sent as typed, and an empty one
+// states none. A change of separator is a change of the grounding.
+
+import { describe, it, expect } from "vitest";
+import type { TermGrounding } from "../../../api/entities";
+import { choiceFor, cleanChoice, rolesFor, sameChoice } from "../groundingChoice";
+
+const grounding = (over: Partial<TermGrounding>): TermGrounding => ({
+  term_id: 7,
+  term_name: "party",
+  domain_id: "crm",
+  table_id: 1,
+  table_name: "companies",
+  column_name: "aka",
+  data_type: "varchar",
+  integer: false,
+  key: false,
+  role: null,
+  key_space: null,
+  survivorship: null,
+  separator: null,
+  text_array: false,
+  suggested: { role: "name", key_space: null },
+  source: false,
+  not_a_source: "role_unconfirmed",
+  references: null,
+  ...over,
+});
+
+describe("groundingChoice for an alias column", () => {
+  it("offers a text column the alias role and an integer column none", () => {
+    expect(rolesFor(grounding({}), [])).toContain("alias");
+    expect(rolesFor(grounding({ data_type: "integer", integer: true }), [])).not.toContain(
+      "alias",
+    );
+  });
+
+  it("starts an alias with no key space and no separator", () => {
+    expect(choiceFor(grounding({}), "alias")).toEqual({
+      role: "alias",
+      key_space: null,
+      survivorship: null,
+      separator: null,
+    });
+  });
+
+  it("sends the separator as typed, none for an empty one, and only for an alias", () => {
+    expect(cleanChoice({ role: "alias", key_space: "x", separator: " | " })).toEqual({
+      role: "alias",
+      key_space: null,
+      survivorship: null,
+      separator: " | ",
+    });
+    expect(cleanChoice({ role: "alias", key_space: null, separator: "" }).separator).toBeNull();
+    expect(cleanChoice({ role: "name", key_space: null, separator: ";" }).separator).toBeNull();
+  });
+
+  it("counts a changed separator as a change", () => {
+    const held = { role: "alias" as const, key_space: null, separator: ";" };
+    expect(sameChoice(held, { ...held })).toBe(true);
+    expect(sameChoice(held, { ...held, separator: "," })).toBe(false);
+  });
+});

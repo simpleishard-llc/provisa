@@ -42,6 +42,18 @@
     "nameFrequencyLabel": "常見名稱閾值",
     "nameFrequencyHelp": "如此常見的名稱不會合併。如果實體中佔比超過此值（0.01 = 1%）的行具有相同名稱，這些行將保持分開，並作為可能的配對項目提供。留空則合併所有名稱完全相同的行，名稱越常見，評分越低。",
     "nameFrequencyNone": "無",
+    "blockingKeysLabel": "分塊鍵",
+    "blockingKeysHelp": "模糊配對只會將一行與和它共用分塊的行比較：即這些鍵之一的值相同。未選擇時：名稱的語音鍵和第一個詞。",
+    "blockingKeysDefault": "語音鍵和第一個詞",
+    "blockSizeLimitLabel": "分塊大小上限",
+    "blockSizeLimitHelp": "行數超過此值的分塊永遠不會被比較；它會列在 Context Health 上，以便收窄其鍵。",
+    "blockingKey": {
+      "phonetic": "語音鍵",
+      "first_token": "第一個詞",
+      "last_token": "最後一個詞",
+      "prefix": "前 {{n}} 個字元",
+      "identifierPrefix": "{{kind}} 的前 {{n}} 個字元"
+    },
     "edit": "編輯",
     "definitionLabel": "定義",
     "referencesTitle": "引用",
@@ -70,6 +82,7 @@
       "built": "已建立",
       "failed": "失敗"
     },
+    "lastBuilt": "上次建構 {{at}}",
     "tabs": "實體頁面的分區",
     "tab": {
       "entities": "實體",
@@ -116,18 +129,6 @@
     "hiddenEdges": "在您無法讀取的領域中：{{count}}",
     "saved": "已儲存。",
     "savedRequested_one": "已儲存。{{count}} 項角色更改已傳送給其領域的資料管理員。",
-    "savedRequested_other": "已儲存。{{count}} 項角色更改已傳送給各自領域的資料管理員。",
-    "blockingKeysLabel": "分塊鍵",
-    "blockingKeysHelp": "模糊配對只會將一行與和它共用分塊的行比較：即這些鍵之一的值相同。未選擇時：名稱的語音鍵和第一個詞。",
-    "blockingKeysDefault": "語音鍵和第一個詞",
-    "blockSizeLimitLabel": "分塊大小上限",
-    "blockSizeLimitHelp": "行數超過此值的分塊永遠不會被比較；它會列在 Context Health 上，以便收窄其鍵。",
-    "blockingKey": {
-      "phonetic": "語音鍵",
-      "first_token": "第一個詞",
-      "last_token": "最後一個詞",
-      "prefix": "前 {{n}} 個字元",
-      "identifierPrefix": "{{kind}} 的前 {{n}} 個字元"
-    }
+    "savedRequested_other": "已儲存。{{count}} 項角色更改已傳送給各自領域的資料管理員。"
   }
 }
