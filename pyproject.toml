@@ -144,7 +144,10 @@ dependencies = [
     # REQ-052/REQ-1882: the PostgreSQL DIRECT source driver — psycopg 3's extended protocol gives
     # per-connection server-side prepared statements (prepare_threshold) that psycopg2 lacks, and
     # psycopg_pool is its thread-safe shared pool.
-    "psycopg[binary]",
+    # Pinned to the tested minor: provisa/core/database.py (_scope_transactions, REQ-828) sets the
+    # private Connection._begin_statement and calls _get_tx_start_command(). Recheck both, and
+    # tests/unit/test_pgbouncer_search_path.py, before widening this pin.
+    "psycopg[binary]>=3.3,<3.4",
     "psycopg-pool",
     "sqlalchemy-redshift",  # REQ-1730: redshift+psycopg2 dialect — generic-RDB land driver
     "pyathena",  # REQ-1981: Amazon Athena source, through its own API (over boto3)

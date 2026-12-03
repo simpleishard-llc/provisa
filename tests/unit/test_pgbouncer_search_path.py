@@ -145,6 +145,14 @@ async def test_the_scoped_begin_does_not_outlive_the_checkout(control_plane):
 
     async with db.acquire() as conn:
         await conn.fetchval("SELECT 1")
+        driver = conn._sc.connection.driver_connection
+        assert driver._begin_statement.endswith(f'SET LOCAL search_path TO "{schema}"'.encode())
+
+    # Checked in: psycopg's cached BEGIN is its own again (empty, so rebuilt from the settings),
+    # which only _unscope_transactions puts back -- RESET search_path sends no BEGIN.
+    assert driver._begin_statement == b""
+    assert driver._get_tx_start_command() == b"BEGIN"
 
     with engine.connect() as raw:
+        assert raw.connection.driver_connection is driver
         assert raw.exec_driver_sql("SHOW search_path").scalar() == '"$user", public'

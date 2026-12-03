@@ -1042,8 +1042,7 @@ class Connection:
         session-level SET is used instead; acquire() resets it on checkin (RESET search_path) so
         it never leaks to another checkout."""
         if self._tx_depth == 0 and self._search_path and self.capabilities.dialect == "postgresql":
-            driver = self._sc.connection.driver_connection
-            assert driver is not None, "a checked-out connection holds its driver connection"
+            driver = _driver_connection(self._sc)
             if driver.autocommit:
                 # Autocommit mode (read_alone, REQ-2176): psycopg3 runs each driver call as
                 # its own implicit transaction, with no BEGIN to carry SET LOCAL.  Use
@@ -1811,6 +1810,19 @@ def _session_statement(sc: sa.Connection, sql: str) -> None:
     sc.commit()
 
 
+def _driver_connection(sc: sa.Connection) -> Any:
+    """The psycopg connection under ``sc``. A checked-out connection always holds one; SQLAlchemy
+    reports None only for a connection already closed or invalidated, which no caller here may
+    scope."""
+    driver = sc.connection.driver_connection
+    if driver is None:
+        raise RuntimeError(
+            "the checked-out connection holds no driver connection (closed or invalidated): "
+            "its transactions cannot be scoped to the org search_path"
+        )
+    return driver
+
+
 def _scope_transactions(sc: sa.Connection, search_path: str) -> None:
     """Make every transaction psycopg opens on ``sc`` from here on set ``search_path`` locally in
     its own BEGIN (REQ-828): ``BEGIN; SET LOCAL search_path TO ...`` sent as one simple-protocol
@@ -1824,8 +1836,7 @@ def _scope_transactions(sc: sa.Connection, search_path: str) -> None:
     before each transaction or standalone statement, not once per checkout.
     ``_unscope_transactions`` puts psycopg's own BEGIN back before the connection is checked in.
     tests/unit/test_pgbouncer_search_path.py pins this psycopg behaviour."""
-    driver = sc.connection.driver_connection
-    assert driver is not None, "a checked-out connection holds its driver connection"
+    driver = _driver_connection(sc)
     scoped = f'; SET LOCAL search_path TO "{search_path}"'.encode()
     if not driver._begin_statement.endswith(scoped):
         driver._begin_statement = b""  # psycopg rebuilds its own BEGIN from the settings
@@ -1835,9 +1846,7 @@ def _scope_transactions(sc: sa.Connection, search_path: str) -> None:
 def _unscope_transactions(sc: sa.Connection) -> None:
     """Undo :func:`_scope_transactions`: the next transaction on the connection opens with
     psycopg's own BEGIN, which it rebuilds from the connection's settings."""
-    driver = sc.connection.driver_connection
-    assert driver is not None, "a checked-out connection holds its driver connection"
-    driver._begin_statement = b""
+    _driver_connection(sc)._begin_statement = b""
 
 
 def _prepared_for_scope(sc: sa.Connection, search_path: str | None) -> None:
