@@ -3624,3 +3624,18 @@ def test_the_pgwire_bundles_action_downloads_only_on_a_priming_miss():
     [pins] = [s for s in steps if s.get("id") == "pins"]
     for pin in ("RELEASE_TAG", "CONNECTOR_RELEASE", "BUNDLE_CONNECTOR"):
         assert pin in pins["run"]
+
+
+def test_every_npm_package_installed_in_ci_carries_registry_fetch_retries():
+    """An npm registry idle timeout (EIDLETIMEOUT) on one `npm ci` must not fail a release run: each
+    package that is installed with `npm ci` commits an .npmrc with fetch retries and a fetch timeout."""
+    for pkg in ("provisa-ui", "provisa-ui/graph-render"):
+        rc = dict(
+            line.split("=", 1)
+            for line in (REPO / pkg / ".npmrc").read_text().splitlines()
+            if line.strip() and not line.startswith("#")
+        )
+        assert int(rc["fetch-retries"]) >= 3, pkg
+        assert int(rc["fetch-retry-mintimeout"]) > 0, pkg
+        assert int(rc["fetch-retry-maxtimeout"]) >= int(rc["fetch-retry-mintimeout"]), pkg
+        assert int(rc["fetch-timeout"]) >= 60000, pkg
