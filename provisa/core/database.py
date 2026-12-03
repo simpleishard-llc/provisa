@@ -979,6 +979,10 @@ class Connection:
         # REQ-1922: the store this connection's handle holds ("model" / "state"), or None.
         self._holds = database.holds if database is not None else None
         self._handle = database.name if database is not None else ""
+        # PgBouncer (REQ-828): session-level SET search_path is wiped by DISCARD ALL between
+        # acquire() and the first transaction.  Stored here so _cancellable() and transaction()
+        # can inject SET LOCAL at the start of every server transaction instead.
+        self._search_path = database.search_path if database is not None else None
 
     @property
     def holds(self) -> str | None:
@@ -1029,7 +1033,15 @@ class Connection:
         asyncpg contract this class keeps is per-statement autocommit, where a caught failure
         (a duplicate-key INSERT a caller treats as its success case) leaves the connection usable.
         Without the rollback PostgreSQL keeps the implicit transaction aborted and refuses every
-        later statement on this connection with "current transaction is aborted"."""
+        later statement on this connection with "current transaction is aborted".
+
+        SET LOCAL search_path is injected here for standalone statements (REQ-828): psycopg 3
+        opens an implicit transaction on the first statement, so SET LOCAL and the actual
+        statement share that transaction and DISCARD ALL between acquire() and here does not
+        wipe the scope.  Inside an explicit transaction() (_tx_depth > 0) this injection is
+        skipped because transaction() already set it at the transaction's start."""
+        if self._tx_depth == 0 and self._search_path and self.capabilities.dialect == "postgresql":
+            self._sc.exec_driver_sql(f'SET LOCAL search_path TO "{self._search_path}"')
         try:
             if request_deadline.current() is None:
                 yield
@@ -1645,10 +1657,17 @@ class Connection:
 
         Mirrors ``asyncpg.Connection.transaction``: the outermost block is a
         real transaction; nested blocks use savepoints.
+
+        SET LOCAL search_path is issued at the start of every outermost transaction
+        (REQ-828): with PgBouncer in transaction mode the server connection is bound
+        for the transaction's duration, so SET LOCAL is transaction-scoped and survives
+        DISCARD ALL issued between acquire() and here.
         """
         if self._tx_depth == 0:
             self._tx_depth += 1
             try:
+                if self._search_path and self.capabilities.dialect == "postgresql":
+                    self._sc.exec_driver_sql(f'SET LOCAL search_path TO "{self._search_path}"')
                 yield
                 self._sc.commit()
             except BaseException:
@@ -1912,8 +1931,12 @@ class Database:
                 # reset below runs whatever ends the block, a request timeout included.
                 if self.dialect == "postgresql":
                     _prepared_for_scope(sc, self.search_path)
-                if self.search_path and (sql := self.capabilities.enter_org_sql(self.search_path)):
-                    _session_statement(sc, sql)
+                # Session-level SET search_path is intentionally NOT issued here (REQ-828):
+                # PgBouncer transaction pooling resets the server connection (DISCARD ALL)
+                # after every transaction, so a session-level SET issued before the first
+                # transaction is wiped before that transaction begins.  search_path is now
+                # applied transaction-locally inside Connection.transaction() and
+                # Connection._cancellable() instead, where the server connection is held.
                 yield Connection(sc, self.capabilities, self)
             except BaseException:
                 # A statement that failed inside the block (a duplicate-key INSERT a caller
