@@ -62,7 +62,10 @@ def test_two_openers_on_their_own_loops_replace_the_template_once(monkeypatch):
     monkeypatch.setattr(
         demo_templates,
         "template_builds",
-        SimpleNamespace(state_of=lambda name: "queued" if name in replaced else "unknown"),
+        SimpleNamespace(
+            state_of=lambda name: "queued" if name in replaced else "unknown",
+            waits=lambda name: False,  # none waits at the back of the queue
+        ),
     )
     monkeypatch.setattr("provisa.api.admin.orgs_router._admin_pool", lambda: object())
     failures: list[BaseException] = []

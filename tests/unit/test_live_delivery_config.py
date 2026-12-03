@@ -173,6 +173,22 @@ async def _no_transaction():
     yield
 
 
+def _result_of(stmt, empty):
+    """``empty`` for a statement, except the read of the saved table's own row (its key is asked
+    for, so the row exists)."""
+    if (
+        "registered_tables.alias" in str(stmt)
+        and "retired" not in str(stmt)
+        and str(stmt).lstrip().upper().startswith("SELECT")
+    ):
+        found = MagicMock()
+        found.fetchone.return_value = SimpleNamespace(
+            alias=None, table_name="orders", unique_constraints=[]
+        )
+        return found
+    return empty
+
+
 def _table_values(conn) -> dict:
     """What the table upsert wrote to registered_tables: the save writes other rows too (the
     glossary terms its columns name)."""
@@ -215,7 +231,8 @@ class TestRepoUpsertSerializesLive:
         _empty = MagicMock()
         _empty.fetchall.return_value = []  # no pre-existing column types to preserve
         _empty.fetchone.return_value = None  # no row: no retired table holds the name
-        conn.execute_core = AsyncMock(return_value=_empty)
+        _empty.first.return_value = None  # no row: the table holds no Class term
+        conn.execute_core = AsyncMock(side_effect=lambda stmt, *_a, **_k: _result_of(stmt, _empty))
 
         await table_repo.upsert(conn, tbl)
 
@@ -243,7 +260,8 @@ class TestRepoUpsertSerializesLive:
         _empty = MagicMock()
         _empty.fetchall.return_value = []  # no pre-existing column types to preserve
         _empty.fetchone.return_value = None  # no row: no retired table holds the name
-        conn.execute_core = AsyncMock(return_value=_empty)
+        _empty.first.return_value = None  # no row: the table holds no Class term
+        conn.execute_core = AsyncMock(side_effect=lambda stmt, *_a, **_k: _result_of(stmt, _empty))
 
         await table_repo.upsert(conn, tbl)
 

@@ -38,7 +38,18 @@ def graph(pipe):  # noqa: F811
     """The pipeline stand-in with what the Cypher surfaces read beside it."""
     state = pipe.state
     state.cypher_label_maps = {}
-    state.schema_build_cache = {"tables": None, "relationships": None, "column_types": None}
+    state.schema_build_cache = {
+        "tables": None,
+        "relationships": None,
+        # table_id -> its registered columns: the pipeline derives a read's result shape from them
+        "column_types": {
+            1: [
+                SimpleNamespace(
+                    column_name="id", data_type="integer", subtype=None, native_type=None
+                )
+            ]
+        },
+    }
     ctx = state.contexts["analyst"]
     ctx.aggregate_columns[1] = [("id", "integer")]
     return pipe

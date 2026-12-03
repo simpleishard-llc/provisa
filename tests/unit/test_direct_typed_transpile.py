@@ -54,7 +54,8 @@ def _registered_state(source_type: str) -> Any:
         "column_types": {1: [ColumnMetadata(n, k, True) for n, k in _REGISTERED.items()]}
     }
     state.kafka_table_physical = {}
-    state.source_types = {"pg": source_type}
+    # db2 is a dialect, no source type: its source is a JDBC one, whose descriptor the read needs.
+    state.source_types = {"pg": "jdbc" if source_type == "db2" else source_type}
     state.source_dialects = {"pg": source_type}
     state.source_catalogs = {"pg": "pg"}
     state.source_pools = SimpleNamespace(
