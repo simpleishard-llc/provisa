@@ -102,7 +102,13 @@ function review(over: Partial<EdgeReview> = {}): EdgeReview {
   };
 }
 
-const SCAN = { state: "built" as const, refreshed_at: null, domains: [], error: null };
+const SCAN = {
+  state: "built" as const,
+  refreshed_at: null,
+  built_at: null,
+  domains: [],
+  error: null,
+};
 
 beforeEach(() => {
   vi.clearAllMocks();

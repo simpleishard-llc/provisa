@@ -19,7 +19,7 @@ marked generated.
 One per table and entity: a source row resolves to one hub row whichever of its grounded columns
 resolved it, so its table relates to the entity once, however many of its columns are grounded.
 The relationship joins through the table's most decisive grounded column -- an identifier before
-a name before a surrogate, then by column name -- and its junction discriminator is that column's
+a name, then by column name -- and its junction discriminator is that column's
 link ``source_ref`` (``<table>.<column>``), so the edge reads only the links drawn from that
 column. The link's other columns -- the score and how it matched among them -- are the edge's
 properties. None is generated for a table a registered relationship already joins to the hub on
@@ -140,8 +140,8 @@ def relationship_id(entity_name: str, table_name: str) -> str:
 
 
 #: The order a table's grounded columns are chosen in to join it to the hub: the most decisive
-#: role first. A surrogate only locates a row, so it joins only a table with nothing else grounded.
-JOIN_ROLE_ORDER: tuple[str, ...] = ("identifier", "name", "surrogate")
+#: role first (REQ-2281 amended 2026-12-02: there is no surrogate role).
+JOIN_ROLE_ORDER: tuple[str, ...] = ("identifier", "name")
 
 
 def _joins(registered: dict, a: int, a_col: str, b: int, b_col: str) -> bool:

@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING
 
 from provisa.entities import store
 from provisa.entities.build import Exclusion, Grounding
-from provisa.entities.graph import EdgeEnd, EdgeExclusion, EdgeSource, EdgeType
+from provisa.entities.graph import EdgeExclusion, EdgeSource, EdgeType
 from provisa.entities.model import Entity
 from provisa.entities.text.found import approved_values
 
@@ -90,6 +90,8 @@ def _grounding(row: dict, table_ref: str, rules: dict[tuple[str, str], list[str]
         column_rules=tuple(rules.get((row["table_name"], row["column_name"]), [])),
         dating_column=row["watermark_column"],
         survivorship=row["survivorship"],
+        key_columns=tuple(row["key_columns"]),
+        locators=tuple(row["locators"]),
     )
 
 
@@ -210,7 +212,12 @@ async def load_edge_plan(
     kind (REQ-2281, amended 2026-12-01, :mod:`provisa.entities.edge_derivation`), each of one
     type."""
     from provisa.entities import graph_store
-    from provisa.entities.edge_derivation import in_force, stating_relationships
+    from provisa.entities.edge_derivation import (
+        in_force,
+        referenced_end,
+        row_key_columns,
+        stating_relationships,
+    )
     from provisa.entities.graph import typings
     from provisa.entities.groundings import entity_sources
 
@@ -234,22 +241,8 @@ async def load_edge_plan(
             )
         )
         row_entity, end_entity = typed[0].from_column_entity, typed[0].to_column_entity
-        [end] = [
-            s
-            for s in sources
-            if s["entity"] == end_entity
-            and s["table_id"] == d["target_table_id"]
-            and s["column_name"] == d["target_column"]
-        ]
-        row_columns = tuple(
-            sorted(
-                {
-                    s["column_name"]
-                    for s in sources
-                    if s["entity"] == row_entity and s["table_id"] == d["table_id"]
-                }
-            )
-        )
+        end = referenced_end(sources, end_entity, d["target_table_id"], d["target_column"], rules)
+        assert end is not None  # a stating relationship's end resolves (edge_derivation._ends)
         declared.append(
             DeclaredEdges(
                 table_id=d["table_id"],
@@ -261,15 +254,9 @@ async def load_edge_plan(
                     table_name=d["table_name"],
                     table_ref=await table_ref(d),
                     fk_column=d["source_column"],
-                    end=EdgeEnd(
-                        table_name=end["table_name"],
-                        column_name=end["column_name"],
-                        role=end["role"],
-                        key_space=end["key_space"],
-                        column_rules=tuple(rules.get((end["table_name"], end["column_name"]), [])),
-                    ),
+                    end=end,
                     typings=typed,
-                    row_columns=row_columns,
+                    row_columns=row_key_columns(sources, row_entity, d["table_id"]),
                     kind_column=d["kind_column"],
                     valid_from_column=d["valid_from_column"],
                     valid_to_column=d["valid_to_column"],

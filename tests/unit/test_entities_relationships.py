@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from provisa.entities.build import LINK_COLUMNS, Grounding
 from provisa.entities.plans import GroundedColumn
-from provisa.entities.relationships import generated_relationships
+from provisa.entities.relationships import JOIN_ROLE_ORDER, generated_relationships
 
 CRM = GroundedColumn(
     7, "pg", "public", Grounding("crm", "customers", '"customers"', "email", "identifier", "email")
@@ -118,7 +118,7 @@ def test_a_table_with_several_grounded_columns_relates_to_the_hub_once():
     # resolved it, so the table relates to the entity once, through its identifier.
     rels = generated_relationships(
         "lei",
-        [_gleif("legal_name", "name"), _gleif("lei", "identifier"), _gleif("id", "surrogate")],
+        [_gleif("legal_name", "name"), _gleif("lei", "identifier")],
         hub_table_id=HUB,
         link_table_id=LINKS.__getitem__,
         registered=[],
@@ -128,15 +128,18 @@ def test_a_table_with_several_grounded_columns_relates_to_the_hub_once():
     ]
 
 
-def test_a_name_joins_before_a_surrogate():
+def test_an_identifier_joins_before_a_name_whatever_the_column_order():
+    # REQ-2281 (amended 2026-12-02): the join roles are identifier, then name; there is no
+    # surrogate role.
+    assert JOIN_ROLE_ORDER == ("identifier", "name")
     rels = generated_relationships(
         "lei",
-        [_gleif("id", "surrogate"), _gleif("legal_name", "name")],
+        [_gleif("legal_name", "name"), _gleif("code", "identifier")],
         hub_table_id=HUB,
         link_table_id=LINKS.__getitem__,
         registered=[],
     )
-    assert [r.source_column for r in rels] == ["legal_name"]
+    assert [r.source_column for r in rels] == ["code"]
 
 
 def test_a_registered_relationship_on_any_grounded_column_suppresses_the_tables_one():

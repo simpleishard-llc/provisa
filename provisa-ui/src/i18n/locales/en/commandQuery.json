@@ -2,6 +2,7 @@
   "commandQuery": {
     "title": "{{name}} in {{surface}}",
     "linkLabel": "Call {{name}} in {{surface}}",
+    "mcpAsk": "Call the {{tool}} tool with these arguments: {{args}}",
     "open": "Open",
     "givenAs": "How {{name}} is given",
     "sourceTable": "Table",

@@ -99,6 +99,16 @@ async def plane(monkeypatch, control_plane):
                     data_type="varchar",
                 )
             )
+            # Its key, which locates its rows (REQ-2281 amended 2026-12-02).
+            await conn.execute_core(
+                insert(table_columns).values(
+                    table_id=ids[table],
+                    domain_id=domain_id,
+                    column_name="id",
+                    data_type="integer",
+                    is_primary_key=True,
+                )
+            )
         term_id = await glossary_repo.create_abstract_term(
             conn, "party", definition="Someone we deal with", domains={"entities"}
         )
@@ -241,13 +251,16 @@ async def test_each_entity_carries_its_scan_status(plane, monkeypatch):
     term_id, _ids = plane
     await _create(term_id)
     book = ScanBook()
-    book.statuses["party"] = ScanStatus("built", "2026-11-30 10:00:00", ("crm",))
+    book.statuses["party"] = ScanStatus(
+        "built", "2026-11-30 10:00:00", ("crm",), None, "2026-11-30 10:00:00"
+    )
     monkeypatch.setattr(_entity_tables, "scan_book", lambda: book)
     listed = await entities_router.list_entities(_request("entity_reader"))  # type: ignore[arg-type]
     detail = await entities_router.get_entity(_request("entity_steward"), "party")  # type: ignore[arg-type]
     expected = {
         "state": "built",
         "refreshed_at": "2026-11-30 10:00:00",
+        "built_at": "2026-11-30 10:00:00",
         "domains": ["crm"],
         "error": None,
     }
@@ -266,10 +279,24 @@ async def test_a_steward_refreshes_an_entity(plane, monkeypatch):
         asked.append(names)
         return True
 
-    monkeypatch.setattr(_entity_tables, "refresh_entities", refresh)
+    from provisa.entities.runner import ScanBook, ScanStatus
+
+    book = ScanBook()
+    monkeypatch.setattr(_entity_tables, "scan_book", lambda: book)
+
+    async def refresh_and_record(names=None) -> bool:
+        asked.append(names)
+        book.statuses["party"] = ScanStatus(
+            "built", "2026-12-03 09:00:00", (), None, "2026-12-03 09:00:00"
+        )
+        return True
+
+    monkeypatch.setattr(_entity_tables, "refresh_entities", refresh_and_record)
     out = await entities_router.refresh_entity(_request("entity_steward"), "party")  # type: ignore[arg-type]
     assert asked == [{"party"}]
     assert out["schema_rebuilt"] is True
+    assert out["scan"]["state"] == "built"
+    assert out["scan"]["built_at"] == "2026-12-03 09:00:00"
     with pytest.raises(ApiError) as refused:
         await entities_router.refresh_entity(_request("entity_reader"), "party")  # type: ignore[arg-type]
     assert refused.value.status_code == 403
@@ -680,6 +707,65 @@ async def test_context_health_lists_the_vetoed_pairs_in_the_domains_the_caller_r
     assert out == {"vetoes": [_veto("crm")], "hidden_count": 1}
     with pytest.raises(ApiError):
         await entities_router.vetoed_pairs(_request("entity_reader"))  # type: ignore[arg-type]
+
+
+async def test_context_health_lists_the_tables_without_a_key_in_the_domains_the_caller_reaches(
+    plane,
+):
+    # REQ-2281 (amended 2026-12-02): a table feeding an entity with no key, declared or inferred,
+    # is unresolvable: listed where the caller reaches its domain, counted elsewhere, and no
+    # source of the entity.
+    from sqlalchemy import update
+
+    term_id, ids = plane
+    await _create(term_id)
+    async with appmod.state.model_db.acquire() as conn:
+        await conn.execute_core(
+            update(table_columns)
+            .where(
+                (table_columns.c.table_id == ids["accounts"])
+                & (table_columns.c.column_name == "id")
+            )
+            .values(is_primary_key=False)
+        )
+        await conn.execute_core(
+            insert(registered_tables).values(
+                source_id="pg", domain_id="crm", schema_name="public", table_name="leads"
+            )
+        )
+        leads = (
+            await conn.execute_core(
+                select(registered_tables.c.id).where(registered_tables.c.table_name == "leads")
+            )
+        ).scalar_one()
+        await conn.execute_core(
+            insert(table_columns).values(
+                table_id=leads, domain_id="crm", column_name="email", data_type="varchar"
+            )
+        )
+        await conn.execute_core(
+            insert(glossary_term_refs).values(term_id=term_id, table_id=leads, column_name="email")
+        )
+        await groundings.confirm_role(
+            conn, leads, "email", role="identifier", key_space="email_address", by="s"
+        )
+        fed = {s["table_name"] for s in await groundings.entity_sources(conn, "party")}
+    out = await entities_router.unresolvable_tables(_request("entity_steward"))  # type: ignore[arg-type]
+    assert out == {
+        "tables": [
+            {
+                "entity": "party",
+                "table_id": leads,
+                "table_name": "leads",
+                "domain_id": "crm",
+                "columns": ["email"],
+            }
+        ],
+        "hidden_count": 1,
+    }
+    assert fed == {"customers"}
+    with pytest.raises(ApiError):
+        await entities_router.unresolvable_tables(_request("entity_reader"))  # type: ignore[arg-type]
 
 
 async def test_context_health_lists_the_oversized_blocks_in_the_domains_the_caller_reaches(

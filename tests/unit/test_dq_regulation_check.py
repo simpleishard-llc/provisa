@@ -116,13 +116,10 @@ async def model(control_plane, monkeypatch):
             media_type="text/markdown",
             content_sha256="a" * 64,
             status=store.KEPT,
-            embedding_model="m",
             added_by="org_admin",
             domains=["*"],
             passages=[
-                store.StoredPassage(
-                    ordinal=0, section=SECTION, page=1, text="Emails are kept.", vector=[0.1, 0.9]
-                )
+                store.StoredPassage(ordinal=0, section=SECTION, page=1, text="Emails are kept.")
             ],
         )
     masks: dict[str, MaskingRule] = {}

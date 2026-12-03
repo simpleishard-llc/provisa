@@ -5,6 +5,8 @@
     "hideInheriting_one": "{{role}} から継承する {{count}} 個のロールを非表示",
     "hideInheriting_other": "{{role}} から継承する {{count}} 個のロールを非表示",
     "inheritsFrom": "{{role}} から継承するため許可",
-    "noRole": "ロールなし"
+    "noRole": "ロールなし",
+    "alsoAdmits_one": "Also admits {{count}} role through inheritance",
+    "alsoAdmits_other": "Also admits {{count}} roles through inheritance"
   }
 }

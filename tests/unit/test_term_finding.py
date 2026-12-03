@@ -1018,7 +1018,6 @@ async def test_a_library_document_is_picked_and_its_removal_is_marked_on_the_sca
             source_kind=store.FILE,
             domains=["*"],
             status=store.KEPT,
-            embedder=EMBEDDER,
             added_by="admin",
         )
     listed = await router.list_documents(_request())
@@ -1501,7 +1500,6 @@ async def test_each_batch_and_the_merging_step_is_recorded_as_the_scan_goes(api,
             source_kind=store.FILE,
             domains=["*"],
             status=store.KEPT,
-            embedder=EMBEDDER,
             added_by="admin",
         )
         passages = len(await store.passages(conn, document))
@@ -1859,7 +1857,6 @@ async def test_shutting_down_fails_a_running_scan_saying_so(api):
             source_kind=store.FILE,
             domains=["*"],
             status=store.KEPT,
-            embedder=EMBEDDER,
             added_by="admin",
         )
     work = asyncio.ensure_future(

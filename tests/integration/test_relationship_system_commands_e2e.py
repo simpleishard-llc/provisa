@@ -70,7 +70,12 @@ def server():
         pg_host=_PG_HOST,
         pg_port=_PG_PORT,
         extra_config={
-            "domains": [{"id": "zoo", "description": "boot harness"}],
+            # The harness's own config registers sales.orders in sales: a domains list given here
+            # replaces the harness's, so it names sales too.
+            "domains": [
+                {"id": "sales", "description": "boot harness"},
+                {"id": "zoo", "description": "boot harness"},
+            ],
             "roles": [
                 {
                     "id": "reader",

@@ -2061,6 +2061,70 @@
       "affirmationRecap": {
         "title": "你看到了甚麼",
         "description": "即時讀取四個系統，由登記為表的 Python 函數完成配對，每個差異都標明距截止的時間和代價，配對一致的交易由指令確認。接下來在 Explore 提出交易枱自己的問題。"
+      },
+      "realcustomersScenario": {
+        "title": "我們真正的客戶是誰？",
+        "description": "銷售在 <strong>CRM</strong> 管理客戶，財務在 <strong>billing</strong>，服務在 <strong>support</strong>。同一家公司經常出現兩三次，拼寫各有不同。本導覽一步步建立答案：接入數據、關聯表格、命名其含義、解析客戶。"
+      },
+      "realcustomersRecap": {
+        "title": "回顧",
+        "description": "接入並即時讀取三個數據源；帶類型的關係；表示表格含義的術語，排除了載入時間戳。下一步，記錄解析為客戶：實體 customer 和 document。"
+      },
+      "realcustomersIngest": {
+        "title": "三個數據源，即時讀取",
+        "description": "<strong>billing</strong> 和 <strong>support</strong> 與 CRM 並列，各自是獨立的 Postgres 數據庫，註冊為數據源並在原處讀取。不複製任何數據。"
+      },
+      "realcustomersRecords": {
+        "title": "客戶記錄",
+        "description": "<strong>customers</strong> 每條記錄一行，保持銷售輸入的原樣：Northwind Traders 與 Northwind Traders Inc.，Contoso Ltd 與 Contoso Limited。<strong>aka</strong> 列出公司的其他名稱，以 ';' 分隔。"
+      },
+      "realcustomersTechnical": {
+        "title": "技術欄位不納入",
+        "description": "每張表都有 <strong>loaded_at</strong>，即夜間載入寫入該行的時間。它被標記為 <em>technical</em>：沒有業務含義，因此不關聯任何術語，也不是客戶的屬性。"
+      },
+      "realcustomersIdentity": {
+        "title": "同一性：賬戶就是客戶",
+        "description": "<strong>IS_CUSTOMER</strong> 將每個賬單賬戶與其對應的 CRM 記錄按記錄鍵一對一關聯。其類型為同一性：兩行指同一客戶，因此解析為一個。"
+      },
+      "realcustomersLookup": {
+        "title": "代碼及其標籤",
+        "description": "<strong>HAS_STATUS</strong> 將發票與說明其狀態代碼含義的行關聯。被引用的行描述發票的一個值，而不是另一件事物。"
+      },
+      "realcustomersHierarchy": {
+        "title": "層級",
+        "description": "<strong>ROLLS_UP_TO</strong> 將賬戶與其上級賬戶關聯：Adventure Works Europe 和網上商店隸屬於 Adventure Works Cycles。「一」端的賬戶是父級。"
+      },
+      "realcustomersRelated": {
+        "title": "兩件不同的事物",
+        "description": "<strong>RAISED_BY</strong> 將工單與其所針對的 CRM 記錄關聯。工單和客戶是不同的事物：除這條邊外不作任何推斷。"
+      },
+      "realcustomersJunction": {
+        "title": "透過關聯表",
+        "description": "<strong>CONTAINS</strong> 透過 <strong>invoice_lines</strong> 將發票與其收費的產品關聯。每一行的數量和金額隨邊一併攜帶。"
+      },
+      "realcustomersTermCustomer": {
+        "title": "術語：customer",
+        "description": "<strong>customer</strong> 是 CRM 記錄和賬單賬戶共同的含義，已連同定義一併批准。術語說明數據的含義，無論哪個系統持有它。"
+      },
+      "realcustomersTermAddress": {
+        "title": "兩種地址",
+        "description": "<strong>billing address</strong> 和 <strong>shipping address</strong> 都是 <strong>address</strong> 的一種。相同概念之間的兩種含義是兩個更窄的術語，因此賬單地址和送貨地址永遠不會合併。"
+      },
+      "realcustomersTermDocument": {
+        "title": "發票、產品、文件",
+        "description": "<strong>invoice</strong>、<strong>product</strong> 和 <strong>document</strong> 命名其餘部分。文件是隨支援個案歸檔的備註、信函或紀錄；其文字按人們的寫法提到客戶。"
+      },
+      "realcustomersRecordsAnswer": {
+        "title": "向記錄提問",
+        "description": "每條 CRM 記錄一行，附其賬戶、未付發票和未結工單。Northwind、Contoso、Adventure Works、Wide World 和 Fourth Coffee 各出現不止一次：記錄還不是客戶。"
+      },
+      "realcustomersGraphql": {
+        "title": "每個賬戶的收費",
+        "description": "透過 GraphQL 查看相同數據：每個賬戶按產品和狀態的開票金額，經由發票明細關聯表。"
+      },
+      "realcustomersGraph": {
+        "title": "賬戶、記錄、工單、文件",
+        "description": "每個賬單賬戶、其對應的 CRM 記錄、針對該記錄的工單以及隨之歸檔的文件，以圖的形式展示。"
       }
     },
     "status": {
@@ -2202,6 +2266,10 @@
       "affirmation": {
         "title": "交易確認",
         "summary": "一家資產管理公司在其訂單系統、執行系統、經紀商及託管行之間核對今天的每宗交易。每個差異都顯示距截止時間還剩多久及結算失敗的代價，核對一致的交易會獲確認。"
+      },
+      "realcustomers": {
+        "title": "真正的客戶",
+        "summary": "CRM、賬單和支援系統各自保存客戶記錄；關係、術語和實體將它們解析為您真正擁有的客戶。"
       }
     }
   }

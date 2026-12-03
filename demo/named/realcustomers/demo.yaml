@@ -1,0 +1,26 @@
+# Copyright (c) 2026 Kenneth Stott
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+#
+# The realcustomers demo's card on provisa.dev's live demos page (REQ-2006), generated from this file
+# by scripts/gen-site-demos.mjs. published: true once card.png, a screenshot of the demo in
+# Provisa, is beside it. Not yet published: the customer and document entities its setup builds are
+# made through the admin API (setup.yaml's build_entities.py) and a bundle does not carry them.
+title: Real customers
+description: >-
+  CRM, billing and support each keep their own records of a customer, with duplicates and spelling
+  variants. Who are the real customers, and what do we know about each? Ingested, related, named
+  and resolved into entities, then queried by customer from SQL, GraphQL and Cypher.
+screenshot: card.png
+published: false
+# The oldest Provisa this demo's bundle runs on (REQ-2049): a puller running an older one is refused
+# by name. The first release carrying entities whose groundings have roles (REQ-2281, 2026-12-01).
+requires_provisa: 0.1.0a516
+# The demo's video: its tagline names what the demo shows Provisa being.
+video:
+  tagline: "Records In, Customers Out"

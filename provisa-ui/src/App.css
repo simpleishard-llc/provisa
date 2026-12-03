@@ -845,6 +845,14 @@ main {
   min-height: 0;
   overflow: auto;
 }
+/* Several lists stacked in one pane (Commands: DB functions, webhooks): the pane's list scrolls, and
+ * each table keeps its natural height instead of being squeezed to its header row. */
+.split-pane__list:has(> .table-scroll ~ .table-scroll) {
+  overflow-y: auto;
+}
+.split-pane__list:has(> .table-scroll ~ .table-scroll) > .table-scroll {
+  flex: 0 0 auto;
+}
 /* A list is as wide as its container. Each column asks for its content's width up to its cap
  * (td.list-capped below). When they do not all fit, the columns of wrapped text and of long,
  * already-cut single values give up width, down to their minimums; a short value, a control and a

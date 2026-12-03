@@ -79,6 +79,7 @@ import { EntitiesPage } from "../EntitiesPage";
 const SCAN = {
   state: "built" as const,
   refreshed_at: "2026-11-30 10:00:00",
+  built_at: "2026-11-30 10:00:00",
   domains: ["crm"],
   error: null,
 };
@@ -123,6 +124,7 @@ const grounding = (over: Partial<TermGrounding>): TermGrounding => ({
   column_name: "email",
   data_type: "varchar",
   integer: false,
+  key: false,
   role: "identifier",
   key_space: "email_address",
   survivorship: null,
@@ -579,7 +581,13 @@ describe("EntitiesPage", () => {
     const failed = {
       ...PARTY,
       name: "vessel",
-      scan: { state: "failed", refreshed_at: "2026-11-30 11:00:00", domains: [], error: "boom" },
+      scan: {
+        state: "failed",
+        refreshed_at: "2026-11-30 11:00:00",
+        built_at: "2026-11-30 10:00:00",
+        domains: [],
+        error: "boom",
+      },
     } satisfies EntitySummary;
     api.fetchEntities.mockResolvedValue({ can_create: false, entities: [PARTY, failed] });
     render(<EntitiesPage />);
@@ -587,6 +595,27 @@ describe("EntitiesPage", () => {
     expect(built.textContent).toContain("Built");
     expect(built.textContent).toContain("2026-11-30 10:00:00");
     expect((await screen.findByTestId("entity-scan-vessel")).textContent).toContain("Failed");
+  });
+
+  it("shows the scan status, last built time and error on the Overview tab", async () => {
+    api.fetchEntities.mockResolvedValue({ can_create: false, entities: [PARTY] });
+    api.fetchEntity.mockResolvedValue({
+      ...detail(false),
+      scan: {
+        state: "failed",
+        refreshed_at: "2026-11-30 11:00:00",
+        built_at: "2026-11-30 10:00:00",
+        domains: [],
+        error: "boom",
+      },
+    });
+    render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
+    const scan = await screen.findByTestId("entity-scan-detail-party");
+    expect(scan.textContent).toContain("Failed");
+    expect(scan.textContent).toContain("boom");
+    expect(within(scan).getByTestId("entity-scan-detail-party-built").textContent).toContain(
+      "2026-11-30 10:00:00",
+    );
   });
 
   it("lets a steward refresh an entity from its panel", async () => {
@@ -610,7 +639,13 @@ describe("EntitiesPage", () => {
         { ...source, domain_id: "trade", table_id: 5, table_name: "voyages", column_name: "imo" },
       ],
       hidden_sources: 0,
-      scan: { state: "failed", refreshed_at: "2026-11-29 08:15:00", domains: [], error: "boom" },
+      scan: {
+        state: "failed",
+        refreshed_at: "2026-11-29 08:15:00",
+        built_at: null,
+        domains: [],
+        error: "boom",
+      },
     } satisfies EntitySummary;
     api.fetchEntities.mockResolvedValue({ can_create: false, entities: [PARTY, vessel] });
     render(<EntitiesPage />);

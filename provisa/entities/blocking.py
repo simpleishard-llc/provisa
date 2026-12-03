@@ -42,7 +42,6 @@ from provisa.entities.model import EntityRefused
 ROLE_DEFAULTS: dict[str, tuple[str, ...]] = {
     "name": ("phonetic", "first_token"),
     "identifier": (),
-    "surrogate": (),
     "attribute": (),
 }
 

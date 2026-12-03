@@ -76,6 +76,9 @@ def server():
                 {"id": "sales", "description": "boot harness"},
                 {"id": "zoo", "description": "boot harness"},
                 {"id": "aviary", "description": "boot harness"},
+                # REQ-2248: a table removed in aviary is retired and keeps its name there, so the
+                # refused-name case holds a domain of its own.
+                {"id": "roost", "description": "boot harness"},
             ],
             "roles": [
                 {
@@ -265,15 +268,15 @@ def test_a_table_whose_name_its_domain_uses_is_refused_before_it_is_stored(serve
     [row] = _rows(
         _sql(
             server,
-            _call("register_table", "birds_one", schema, "birds", "aviary", json.dumps(_COLUMNS)),
+            _call("register_table", "birds_one", schema, "birds", "roost", json.dumps(_COLUMNS)),
         )
     )
     assert row["status"] == "registered"
 
     resp = _sql(
         server,
-        _call("register_table", "birds_two", schema, "birds", "aviary", json.dumps(_COLUMNS)),
+        _call("register_table", "birds_two", schema, "birds", "roost", json.dumps(_COLUMNS)),
     )
     assert resp.status_code != 200, resp.text
-    assert "is already used in domain 'aviary'" in resp.text, resp.text
+    assert "is already used in domain 'roost'" in resp.text, resp.text
     assert _table(server, "birds_two") is None

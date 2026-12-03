@@ -11,21 +11,22 @@
 """REQ-2281 (amended 2026-12-01), a party entity on one real server with auth enforced: its
 sources are its term's groundings, each with a role.
 
-* a CRM table ``customers(id, name, sub)``: ``id`` a surrogate (no relationship: rows of its own table), ``name`` a
-  name, ``sub`` a foreign key to ``customers.id`` that is grounded to nothing;
-* a GLEIF-shaped table ``gleif(lei, legal_name)``: ``lei`` an identifier of kind ``lei``,
-  ``legal_name`` a name and the entity's canonical source.
+* a CRM table ``customers(id, name, sub)``: ``id`` its primary key, which locates its rows and is
+  no grounding (amended 2026-12-02: there is no surrogate role), ``name`` a name, ``sub`` a
+  foreign key to ``customers.id`` that is grounded to nothing;
+* a GLEIF-shaped table ``gleif(lei, legal_name)`` keyed by ``lei``: ``lei`` an identifier of kind
+  ``lei``, ``legal_name`` a name and the entity's canonical source.
 
 When the hub and edges are built:
 
 * each CRM customer and its GLEIF record are one hub row, the CRM's linked by its name at a lower
   score than the GLEIF record's identifier;
 * the hub row's display name is the canonical source's, with that reason, and its reference
-  identifier the GLEIF LEI; no surrogate is a value of the hub;
+  identifier the GLEIF LEI; no key column is a value of the hub;
 * the registered relationship ``customers.sub`` -> ``customers.id``, an association (amended
   2026-12-01: edges follow from the relationship kind, REQ-2371) whose one type relates a party
   to itself, waits in the entity relationship review for its direction; accepted as
-  ``SUBSIDIARY_OF``, it resolves its end through the customer row its surrogate locates;
+  ``SUBSIDIARY_OF``, it resolves its end through the customer row its key locates;
 * Google ``SUBSIDIARY_OF`` Alphabet is walked starting from the GLEIF side: from Google's LEI,
   through its link to its hub row, along the CRM domain's edge to Alphabet's hub row, and through
   its link to Alphabet's LEI, at the product of the scores.
@@ -68,7 +69,14 @@ def _table(domain: str, table: str, columns: list[tuple[str, str]]) -> dict:
         "schema": "public",
         "table": table,
         "columns": [
-            {"name": name, "data_type": kind, "visible_to": _ROLES} for name, kind in columns
+            {
+                "name": name,
+                "data_type": kind,
+                "visible_to": _ROLES,
+                # Each table's key locates its rows (REQ-2281 amended 2026-12-02).
+                "is_primary_key": (table, name) in {("customers", "id"), ("gleif", "lei")},
+            }
+            for name, kind in columns
         ],
     }
 
@@ -121,14 +129,18 @@ def server():
     boot.create_database()
     own = sa.create_engine(boot.url, isolation_level="AUTOCOMMIT")
     with own.connect() as conn:
-        conn.execute(sa.text("CREATE TABLE public.customers (id integer, name text, sub integer)"))
+        conn.execute(
+            sa.text(
+                "CREATE TABLE public.customers (id integer PRIMARY KEY, name text, sub integer)"
+            )
+        )
         conn.execute(
             sa.text(
                 "INSERT INTO public.customers VALUES (1, 'Alphabet Inc.', NULL), "
                 "(2, 'Google LLC', 1)"
             )
         )
-        conn.execute(sa.text("CREATE TABLE public.gleif (lei text, legal_name text)"))
+        conn.execute(sa.text("CREATE TABLE public.gleif (lei text PRIMARY KEY, legal_name text)"))
         conn.execute(
             sa.text(
                 f"INSERT INTO public.gleif VALUES ('{_ALPHABET_LEI}', 'ALPHABET INC'), "
@@ -179,7 +191,7 @@ def _sql(boot, statement: str) -> list[dict]:
 
 @pytest.fixture(scope="module")
 def party(server):
-    """Entity party, made from its term with its four groundings' roles confirmed and GLEIF's
+    """Entity party, made from its term with its three groundings' roles confirmed and GLEIF's
     legal name canonical; type SUBSIDIARY_OF on the list; the customers' sub relationship
     declared to state it; hubs and edges built."""
     term = _steward(
@@ -191,9 +203,6 @@ def party(server):
     graphql = _steward(server, "POST", "/admin/graphql", {"query": "{ tables { id tableName } }"})
     tables = {t["tableName"]: t["id"] for t in graphql["data"]["tables"]}
     sources = [
-        # A surrogate has no key space (REQ-2281 amended 2026-12-02); with no relationship it
-        # identifies rows of customers only.
-        {"table_id": tables["customers"], "column_name": "id", "role": "surrogate"},
         {"table_id": tables["customers"], "column_name": "name", "role": "name"},
         {
             "table_id": tables["gleif"],
@@ -203,7 +212,11 @@ def party(server):
         },
         {"table_id": tables["gleif"], "column_name": "legal_name", "role": "name"},
     ]
+    # gleif.lei is a key column: refs/move is blocked (REQ-2141, KeyColumnDerived).
+    # Move only the non-key columns to the party term.
     for source in sources:
+        if source["table_id"] == tables["gleif"] and source["column_name"] == "lei":
+            continue
         moved = _steward(
             server,
             "POST",
@@ -215,8 +228,18 @@ def party(server):
             },
         )
         assert moved["ok"] is True and "requested" not in moved, moved
+    # gleif.lei sits on the gleif class term (auto-derived, REQ-2141).  Add a KIND_OF edge so
+    # kind_of_closure(party) reaches gleif's class term and includes gleif.lei as a grounding.
+    all_terms = _steward(server, "GET", "/admin/glossary/terms")
+    [gleif_class] = [t for t in all_terms if t["name"] == "gleif"]
+    _steward(
+        server,
+        "POST",
+        f"/admin/glossary/terms/{gleif_class['id']}/edges",
+        {"to_term_id": term["id"], "rel_type": "KIND_OF"},
+    )
     listed = _steward(server, "GET", f"/admin/entities/terms/{term['id']}/groundings")
-    assert listed["entity"] is None and len(listed["groundings"]) == 4, listed
+    assert listed["entity"] is None and len(listed["groundings"]) == 3, listed
     created = _steward(
         server, "POST", "/admin/entities", {"term_id": term["id"], "sources": sources}
     )
@@ -273,8 +296,6 @@ def test_each_customer_and_its_gleif_record_are_one_hub_row(party):
     assert [
         (r["source_ref"], r["raw_value"], r["hub_key"], r["score"], r["match"]) for r in links
     ] == [
-        ("customers.id", "1", alphabet, _NAME_SCORE, "name"),
-        ("customers.id", "2", google, _NAME_SCORE, "name"),
         ("customers.name", "Alphabet Inc.", alphabet, _NAME_SCORE, "name"),
         ("customers.name", "Google LLC", google, _NAME_SCORE, "name"),
     ]
@@ -304,11 +325,11 @@ def test_the_display_name_and_reference_identifier_are_the_canonical_sources(par
         for v in values
         if v["hub_key"] == alphabet
     ] == [("identifier", "lei", _ALPHABET_LEI, True), ("name", None, "alphabet", False)]
-    # A surrogate is never a value of the hub.
+    # A key column is never a value of the hub.
     assert {v["role"] for v in values} == {"identifier", "name"}
 
 
-def test_the_sub_foreign_key_resolves_through_the_row_its_surrogate_locates(party):
+def test_the_sub_foreign_key_resolves_through_the_row_its_key_locates(party):
     hub = _hub(party)
     edges = _sql(
         party,

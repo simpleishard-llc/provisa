@@ -11,19 +11,15 @@
 """The reference library in the org's control plane (REQ-2185).
 
 ``reference_documents``, ``reference_document_domains`` and ``reference_passages``
-(schema_org.py). A passage's embedding is a pgvector column of any dimension (provisa.core.pgvector)
-under one partial HNSW index per dimension in use, ``reference_passages_vector_<n>`` over
-``vector::vector(n)`` where ``vector_dims(vector) = n``: an org's model decides the dimension, and a
-re-embed with another model brings its own. Writing passages of a dimension creates its index; a
-re-embed or a removal that leaves none of a dimension drops it. The passages nearest a question are
-found by one query ordered by cosine distance over that index (:func:`nearest_passages`); there is
-no unindexed search. pgvector indexes a ``vector`` to 2000 dimensions; from 2001 to 4000 the index is
-over ``vector::halfvec(n)`` (half precision) while the column stays full precision, and above 4000
-the library refuses the embeddings by name.
+(schema_org.py): each document with its domains and its text as passages, in order, each with its
+section and page. A domain's sections table is made from the passages (``domain_tables``), and it
+is searched by the companion embeddings of its ``natural_language`` body like any prose column
+(REQ-2282, amended 2026-12-02): the library keeps no passage embeddings of its own.
 
-A passage's neighbours, for governed retrieval: the passages just before and after it in its
-document, read through the (document_id, ordinal) key (:func:`adjacent_passages`), and the passages
-nearest it by embedding, the same indexed search seeded with its own vector (:func:`near_passage`).
+The glossary terms' embeddings governed retrieval seeds its walk with (terms.py) are a pgvector
+column of any dimension under one partial HNSW index per dimension in use,
+``glossary_term_vectors_vector_<n>``; pgvector indexes a ``vector`` to 2000 dimensions, from 2001 to
+4000 the index is over ``vector::halfvec(n)``, and above 4000 the embeddings are refused by name.
 """
 
 # Requirements: REQ-2185
@@ -36,7 +32,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import Select, delete, func, insert, or_, select, text, update
+from sqlalchemy import delete, func, insert, or_, select, text, update
 
 from provisa.core import pgvector
 
@@ -74,7 +70,6 @@ class DocumentRow:
     media_type: str
     content_sha256: str
     status: str
-    embedding_model: str
     added_by: str | None
     added_at: datetime
     refreshed_at: datetime | None
@@ -91,25 +86,12 @@ class DocumentRow:
 
 @dataclass(frozen=True)
 class StoredPassage:
-    """A passage to be written: where it sits, its text and its embedding."""
+    """A passage to be written: where it sits and its text."""
 
     ordinal: int
     section: str | None
     page: int | None
     text: str
-    vector: Sequence[float]
-
-
-@dataclass(frozen=True)
-class PassageHit:
-    """A passage near a question, with its similarity (cosine, higher is nearer)."""
-
-    document_id: int
-    ordinal: int
-    section: str | None
-    page: int | None
-    text: str
-    score: float
 
 
 _DOCUMENT_COLUMNS = (
@@ -120,7 +102,6 @@ _DOCUMENT_COLUMNS = (
     documents_t.c.media_type,
     documents_t.c.content_sha256,
     documents_t.c.status,
-    documents_t.c.embedding_model,
     documents_t.c.added_by,
     documents_t.c.added_at,
     documents_t.c.refreshed_at,
@@ -218,7 +199,6 @@ async def insert_document(
     media_type: str,
     content_sha256: str,
     status: str,
-    embedding_model: str,
     added_by: str | None,
     domains: Collection[str],
     passages: Sequence[StoredPassage],
@@ -232,7 +212,6 @@ async def insert_document(
             media_type=media_type,
             content_sha256=content_sha256,
             status=status,
-            embedding_model=embedding_model,
             added_by=added_by,
         )
         .returning(documents_t.c.id)
@@ -268,7 +247,6 @@ async def insert_pending(
             media_type=media_type,
             content_sha256=content_sha256,
             status=status,
-            embedding_model="",
             added_by=added_by,
             index_status=INDEXING,
             index_launch=launch,
@@ -317,7 +295,6 @@ async def finish_indexing(
     title: str,
     media_type: str,
     content_sha256: str,
-    embedding_model: str,
     passages: Sequence[StoredPassage],
 ) -> bool:
     """The document made ready with ``passages``, its uploaded bytes dropped. False when it is no
@@ -329,7 +306,6 @@ async def finish_indexing(
             title=title,
             media_type=media_type,
             content_sha256=content_sha256,
-            embedding_model=embedding_model,
             index_status=READY,
             index_error=None,
             index_step=None,
@@ -434,7 +410,6 @@ async def _write_passages(
     conn: Connection, document_id: int, passages: Sequence[StoredPassage]
 ) -> None:
     if passages:
-        dimensions = dimensions_of([p.vector for p in passages])
         await conn.execute_core_many(
             insert(passages_t),
             [
@@ -444,12 +419,10 @@ async def _write_passages(
                     "section": p.section,
                     "page": p.page,
                     "text": p.text,
-                    "vector": list(p.vector),
                 }
                 for p in passages
             ],
         )
-        await index(conn, dimensions, None, PASSAGES)
 
 
 async def replace_content(
@@ -458,7 +431,6 @@ async def replace_content(
     *,
     media_type: str,
     content_sha256: str,
-    embedding_model: str,
     passages: Sequence[StoredPassage],
     source: str | None,
     refreshed: bool,
@@ -470,7 +442,6 @@ async def replace_content(
     values: dict[str, Any] = {
         "media_type": media_type,
         "content_sha256": content_sha256,
-        "embedding_model": embedding_model,
     }
     if refreshed:
         values["refreshed_at"] = now
@@ -483,36 +454,6 @@ async def replace_content(
     )
     await conn.execute_core(delete(passages_t).where(passages_t.c.document_id == document_id))
     await _write_passages(conn, document_id, passages)
-    await drop_unused_indexes(conn, None, PASSAGES)
-
-
-async def replace_vectors(
-    conn: Connection,
-    document_id: int,
-    *,
-    embedding_model: str,
-    vectors: Sequence[Sequence[float]],
-) -> None:
-    """The document's passages re-embedded: ``vectors`` are the new embeddings of its passages in
-    ordinal order, made by ``embedding_model``. Text, sections and everything else stay."""
-    held = [o for o, _, _, _ in await passages(conn, document_id)]
-    if len(vectors) != len(held):
-        raise ValueError(f"{len(vectors)} embeddings for {len(held)} passages")
-    dimensions = dimensions_of(vectors) if vectors else None
-    for ordinal, vector in zip(held, vectors, strict=True):
-        await conn.execute_core(
-            update(passages_t)
-            .where((passages_t.c.document_id == document_id) & (passages_t.c.ordinal == ordinal))
-            .values(vector=list(vector))
-        )
-    await conn.execute_core(
-        update(documents_t)
-        .where(documents_t.c.id == document_id)
-        .values(embedding_model=embedding_model)
-    )
-    if dimensions is not None:
-        await index(conn, dimensions, None, PASSAGES)
-    await drop_unused_indexes(conn, None, PASSAGES)
 
 
 async def remove(conn: Connection, document_id: int) -> bool:
@@ -520,17 +461,13 @@ async def remove(conn: Connection, document_id: int) -> bool:
     result = await conn.execute_core(
         delete(documents_t).where(documents_t.c.id == document_id).returning(documents_t.c.id)
     )
-    if result.fetchone() is None:
-        return False
-    await drop_unused_indexes(conn, None, PASSAGES)
-    return True
+    return result.fetchone() is not None
 
 
 # -- the vector index ---------------------------------------------------------------------------
 
-#: The tables whose ``vector`` column is held under one partial index per dimension: the passages,
-#: and the glossary terms' embeddings governed retrieval seeds its walk with (terms.py).
-PASSAGES = "reference_passages"
+#: The table whose ``vector`` column is held under one partial index per dimension: the glossary
+#: terms' embeddings governed retrieval seeds its walk with (terms.py).
 TERM_VECTORS = "glossary_term_vectors"
 _V = pgvector.SCHEMA
 
@@ -570,7 +507,7 @@ def _ops(dimensions: int) -> str:
 def _indexable(dimensions: int) -> None:
     if not 0 < dimensions <= _MAX_HALF_DIMENSIONS:
         raise ValueError(
-            f"the embeddings have {dimensions} dimensions; the library indexes embeddings of at "
+            f"the embeddings have {dimensions} dimensions; the glossary indexes embeddings of at "
             f"most {_MAX_HALF_DIMENSIONS}, so it cannot hold them"
         )
 
@@ -640,186 +577,13 @@ async def _lock_key(conn: Connection, schema: str | None, table: str) -> int:
 
 
 async def index_vectors(conn: Connection, schema: str | None = None) -> None:
-    """``schema``'s (None: the connection's) vector indexes made to fit the passages and term
-    embeddings it holds, for rows written other than through the library: a demo's carried
-    library (provisa.term_finding.carry) and a sandbox's copy of its template's (env_copy)."""
-    for table in (PASSAGES, TERM_VECTORS):
-        for dimensions in sorted(await _held_dimensions(conn, schema, table)):
-            _indexable(dimensions)
-            await index(conn, dimensions, schema, table)
-        await drop_unused_indexes(conn, schema, table)
-
-
-# -- governed retrieval's nearest passages ------------------------------------------------------
-
-
-def _nearest_sql(n: int, operand: str, where: str = "") -> str:
-    """The indexed cosine search over ``n``-dimension passages of ``:ids`` for the ``:k`` nearest
-    ``operand`` (an expression of the index's type), each also meeting ``where``."""
-    kind = vector_type(n)
-    return (
-        "SELECT document_id, ordinal, section, page, text, 1 - distance AS score FROM ("
-        "SELECT document_id, ordinal, section, page, text, "
-        f"(vector::{kind}) OPERATOR({_V}.<=>) {operand} "
-        "AS distance FROM reference_passages "
-        f"WHERE {_V}.vector_dims(vector) = {int(n)} AND document_id = ANY(:ids){where} "
-        "ORDER BY distance LIMIT :k"
-        ") nearest ORDER BY distance, document_id, ordinal"
-    )
-
-
-def nearest_sql(
-    query: Sequence[float], document_ids: Collection[int], k: int
-) -> tuple[str, dict[str, Any]]:
-    """The search for the ``k`` passages of ``document_ids`` nearest ``query``, and its
-    parameters. The dimension is written into the SQL, not bound: the planner matches the
-    partial index's predicate and expression only to a constant. From 2001 dimensions the index is
-    over ``halfvec``, so the column and the question are cast to it and the order, and the score,
-    come from the half-precision distance (the order is that of the half-precision index)."""
-    n = int(len(query))
-    sql = _nearest_sql(n, f"CAST(:query AS {vector_type(n)})")
-    return sql, {"query": pgvector.literal(query), "ids": sorted(document_ids), "k": k}
-
-
-def near_passage_sql(
-    document_id: int, ordinal: int, dimensions: int, document_ids: Collection[int], k: int
-) -> tuple[str, dict[str, Any]]:
-    """:func:`nearest_sql` seeded with a passage's own embedding (read by its key in the same
-    statement) rather than a question's, the passage itself left out."""
-    seed = "document_id = :seed_document AND ordinal = :seed_ordinal"
-    sql = _nearest_sql(
-        dimensions,
-        f"(SELECT vector::{vector_type(dimensions)} FROM reference_passages WHERE {seed})",
-        f" AND NOT ({seed})",
-    )
-    return sql, {
-        "seed_document": document_id,
-        "seed_ordinal": ordinal,
-        "ids": sorted(document_ids),
-        "k": k,
-    }
-
-
-async def _refuse_other_dimensions(
-    conn: Connection, document_ids: Collection[int], n: int, whose: str
-) -> None:
-    """A document of ``document_ids`` whose passages are not of ``n`` dimensions is refused by
-    name rather than left out of a search."""
-    # A document's passages are written together, by one model: its first passage's dimension
-    # is the document's, read through the (document_id, ordinal) key, one row per document.
-    other = (
-        await conn.execute_core(
-            text(
-                f"SELECT d.id, {_V}.vector_dims(p.vector) "
-                "FROM unnest(CAST(:ids AS integer[])) AS d(id) CROSS JOIN LATERAL ("
-                "SELECT vector FROM reference_passages WHERE document_id = d.id "
-                "ORDER BY ordinal LIMIT 1) AS p "
-                f"WHERE {_V}.vector_dims(p.vector) <> :n ORDER BY d.id LIMIT 1"
-            ).bindparams(ids=sorted(document_ids), n=n)
-        )
-    ).fetchone()
-    if other is not None:
-        raise ValueError(
-            f"library document {other[0]}'s passages have {other[1]} dimensions; {whose} have {n}"
-        )
-
-
-async def _search(conn: Connection, sql: str, params: dict[str, Any]) -> list[PassageHit]:
-    async with conn.transaction():
-        # Filtered by document, an HNSW scan would stop at its candidate list (hnsw.ef_search)
-        # and return fewer than k; iterative scanning goes on until k are found, in order.
-        await conn.execute_core(text("SET LOCAL hnsw.iterative_scan = strict_order"))
-        rows = (await conn.execute_core(text(sql).bindparams(**params))).fetchall()
-    return [PassageHit(*row) for row in rows]
-
-
-async def nearest_passages(
-    conn: Connection, query: Sequence[float], document_ids: Collection[int], k: int
-) -> list[PassageHit]:
-    """The ``k`` passages of ``document_ids`` nearest ``query`` by cosine distance, nearest first,
-    found through the index of the question's dimension. A document of another dimension is
-    refused by name rather than left out."""
-    if not document_ids:
-        return []
-    await _refuse_other_dimensions(conn, document_ids, len(query), "the question's")
-    return await _search(conn, *nearest_sql(query, document_ids, k))
-
-
-# -- a passage's neighbours ---------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class Passage:
-    """A passage where it sits in its document."""
-
-    document_id: int
-    ordinal: int
-    section: str | None
-    page: int | None
-    text: str
-
-
-def _within(document_id: int, document_ids: Collection[int]) -> None:
-    if document_id not in document_ids:
-        raise ValueError(
-            f"library document {document_id} is not among the documents being searched"
-        )
-
-
-async def adjacent_passages(
-    conn: Connection, document_id: int, ordinal: int, document_ids: Collection[int], n: int = 1
-) -> list[Passage]:
-    """The passages up to ``n`` before and after passage ``ordinal`` in its document, in order,
-    read through the (document_id, ordinal) key. The document must be one of ``document_ids``,
-    those being searched."""
-    if n <= 0:
-        raise ValueError("n must be a positive integer")
-    _within(document_id, document_ids)
-    result = await conn.execute_core(adjacent_query(document_id, ordinal, n))
-    return [Passage(*row) for row in result.fetchall()]
-
-
-def adjacent_query(document_id: int, ordinal: int, n: int) -> Select:
-    """:func:`adjacent_passages`' query."""
-    return (
-        select(
-            passages_t.c.document_id,
-            passages_t.c.ordinal,
-            passages_t.c.section,
-            passages_t.c.page,
-            passages_t.c.text,
-        )
-        .where(
-            (passages_t.c.document_id == document_id)
-            & passages_t.c.ordinal.between(ordinal - n, ordinal + n)
-            & (passages_t.c.ordinal != ordinal)
-        )
-        .order_by(passages_t.c.ordinal)
-    )
-
-
-async def near_passage(
-    conn: Connection, document_id: int, ordinal: int, document_ids: Collection[int], k: int
-) -> list[PassageHit]:
-    """The ``k`` passages of ``document_ids`` nearest passage ``ordinal`` of ``document_id`` by
-    cosine distance (the score is the similarity to that passage), nearest first, the passage
-    itself left out: :func:`nearest_passages` seeded with the passage's embedding. Its document
-    must be one of ``document_ids``; a document of another dimension is refused by name."""
-    _within(document_id, document_ids)
-    dimensions = (
-        await conn.execute_core(
-            text(
-                f"SELECT {_V}.vector_dims(vector) FROM reference_passages "
-                "WHERE document_id = :d AND ordinal = :o"
-            ).bindparams(d=document_id, o=ordinal)
-        )
-    ).scalar()
-    if dimensions is None:
-        raise ValueError(f"library document {document_id} has no passage {ordinal}")
-    await _refuse_other_dimensions(conn, document_ids, int(dimensions), "the passage's")
-    return await _search(
-        conn, *near_passage_sql(document_id, ordinal, int(dimensions), document_ids, k)
-    )
+    """``schema``'s (None: the connection's) vector indexes made to fit the term embeddings it
+    holds, for rows written other than through the library: a demo's carried library
+    (provisa.term_finding.carry) and a sandbox's copy of its template's (env_copy)."""
+    for dimensions in sorted(await _held_dimensions(conn, schema, TERM_VECTORS)):
+        _indexable(dimensions)
+        await index(conn, dimensions, schema, TERM_VECTORS)
+    await drop_unused_indexes(conn, schema, TERM_VECTORS)
 
 
 async def passages(
@@ -834,33 +598,34 @@ async def passages(
     return [tuple(r) for r in result.fetchall()]  # type: ignore[misc]
 
 
-# -- the passages a glossary term cites ---------------------------------------------------------
-
-
-async def scored_passages(
-    conn: Connection, query: Sequence[float], keys: Collection[tuple[int, int]]
-) -> list[PassageHit]:
-    """The passages of ``keys`` ((document id, ordinal) pairs), each with its similarity to
-    ``query``, nearest first: read through the (document_id, ordinal) key, not searched, so every
-    one of them is returned. Each must be of the question's dimension."""
-    if not keys:
-        return []
-    n = int(len(query))
-    kind = vector_type(n)
-    documents, ordinals = zip(*sorted(set(keys)), strict=True)
+async def passage_sections(
+    conn: Connection, document_ids: Collection[int]
+) -> dict[tuple[int, int], tuple[int, int]]:
+    """Each passage of ``document_ids`` ((document id, passage ordinal)) and the section holding
+    it ((document id, section ordinal)), numbered as ``meta.library_sections`` numbers them: a
+    document's passages under one heading and page are one section, the sections in the order of
+    their first passage."""
+    if not document_ids:
+        return {}
     rows = (
         await conn.execute_core(
-            text(
-                "SELECT p.document_id, p.ordinal, p.section, p.page, p.text, "
-                f"1 - ((p.vector::{kind}) OPERATOR({_V}.<=>) CAST(:query AS {kind})) AS score "
-                "FROM unnest(CAST(:documents AS integer[]), CAST(:ordinals AS integer[])) "
-                "AS k(document_id, ordinal) JOIN reference_passages p "
-                "ON p.document_id = k.document_id AND p.ordinal = k.ordinal "
-                f"WHERE {_V}.vector_dims(p.vector) = {n} "
-                "ORDER BY score DESC, p.document_id, p.ordinal"
-            ).bindparams(
-                query=pgvector.literal(query), documents=list(documents), ordinals=list(ordinals)
+            select(
+                passages_t.c.document_id,
+                passages_t.c.ordinal,
+                passages_t.c.section,
+                passages_t.c.page,
             )
+            .where(passages_t.c.document_id.in_(sorted(document_ids)))
+            .order_by(passages_t.c.document_id, passages_t.c.ordinal)
         )
     ).fetchall()
-    return [PassageHit(*row) for row in rows]
+    numbered: dict[tuple[int, str | None, int | None], int] = {}
+    counts: dict[int, int] = {}
+    out: dict[tuple[int, int], tuple[int, int]] = {}
+    for document_id, ordinal, section, page in rows:
+        place = (int(document_id), section, page)
+        if place not in numbered:
+            numbered[place] = counts.get(int(document_id), 0)
+            counts[int(document_id)] = numbered[place] + 1
+        out[(int(document_id), int(ordinal))] = (int(document_id), numbered[place])
+    return out

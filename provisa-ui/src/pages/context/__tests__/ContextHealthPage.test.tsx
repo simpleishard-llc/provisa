@@ -31,6 +31,7 @@ const api = vi.hoisted(() => ({
   fetchSyncing: vi.fn(),
   fetchReview: vi.fn(),
   fetchEntityVetoes: vi.fn(),
+  fetchUnresolvableTables: vi.fn(),
   fetchEntityBlocks: vi.fn(),
 }));
 vi.mock("../../../api/glossary", async (importOriginal) => ({
@@ -47,6 +48,7 @@ vi.mock("../../../api/contextViews", async (importOriginal) => ({
 vi.mock("../../../api/entities", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/entities")>()),
   fetchEntityVetoes: api.fetchEntityVetoes,
+  fetchUnresolvableTables: api.fetchUnresolvableTables,
   fetchEntityBlocks: api.fetchEntityBlocks,
 }));
 vi.mock("../../../api/referenceLibrary", async (importOriginal) => ({
@@ -194,6 +196,18 @@ beforeEach(() => {
       },
     ],
     hidden_count: 2,
+  });
+  api.fetchUnresolvableTables.mockResolvedValue({
+    tables: [
+      {
+        entity: "party",
+        domain_id: "crm",
+        table_id: 4,
+        table_name: "contacts",
+        columns: ["full_name"],
+      },
+    ],
+    hidden_count: 1,
   });
   api.fetchEntityBlocks.mockResolvedValue({
     blocks: [
@@ -548,5 +562,27 @@ describe("Context Health's oversized blocks (REQ-2374)", () => {
     await count("health-terms-agent-visible");
     expect(screen.queryByTestId("health-blocks")).not.toBeInTheDocument();
     expect(api.fetchEntityBlocks).not.toHaveBeenCalled();
+  });
+});
+
+describe("Context Health's entity tables without a key (REQ-2281)", () => {
+  it("lists each table whose rows cannot be located to an entity steward", async () => {
+    auth.capabilities = ["glossary_read", "table_registration"];
+    render(<ContextHealthPage />);
+    expect(await count("health-unresolvable-total")).toHaveTextContent("2");
+    expect(screen.getByTestId("health-unresolvable-table-0")).toHaveTextContent(
+      "party in crm: contacts (full_name) has no key",
+    );
+    expect(screen.getByTestId("health-unresolvable-hidden")).toHaveTextContent(
+      "1 more you cannot read",
+    );
+  });
+
+  it("is not drawn for a viewer who is no entity steward", async () => {
+    api.fetchUnresolvableTables.mockClear();
+    render(<ContextHealthPage />);
+    await count("health-terms-agent-visible");
+    expect(screen.queryByTestId("health-unresolvable")).not.toBeInTheDocument();
+    expect(api.fetchUnresolvableTables).not.toHaveBeenCalled();
   });
 });

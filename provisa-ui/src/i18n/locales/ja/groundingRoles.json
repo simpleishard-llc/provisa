@@ -3,10 +3,11 @@
     "role": {
       "name": "名前",
       "identifier": "識別子",
-      "surrogate": "代理キー",
       "attribute": "属性"
     },
     "none": "ソースではない",
+    "noSuggestion": "ロールなし",
+    "keyLocates": "テーブルの整数キー: テーブルの行を特定するもので、紐付けにはなりません。",
     "columnOf": "{{term}} に紐付け · {{type}} · 候補：{{suggested}}",
     "typeUnknown": "型不明",
     "kindLabel": "識別子の種類",

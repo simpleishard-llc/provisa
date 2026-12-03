@@ -15,6 +15,7 @@ import type { ReactNode } from "react";
 import {
   Braces,
   Cable,
+  Compass,
   FileJson,
   Globe,
   Share2,
@@ -22,9 +23,9 @@ import {
   Table as TableIcon,
   Waypoints,
 } from "lucide-react";
-import type { RelationshipSurface } from "./relationshipQueries";
+import type { QuerySurface } from "./relationshipQueries";
 
-export const GLYPH: Record<RelationshipSurface, ReactNode> = {
+export const GLYPH: Record<QuerySurface, ReactNode> = {
   cypher: <Share2 size={14} />,
   sql: <TableIcon size={14} />,
   sparql: <Waypoints size={14} />,
@@ -34,4 +35,6 @@ export const GLYPH: Record<RelationshipSurface, ReactNode> = {
   jsonapi: <FileJson size={14} />,
   // The OData explorer's own icon (pages/ODataPage.tsx).
   odata: <Sheet size={14} />,
+  // The MCP explorer's own icon (pages/McpExplorePage.tsx).
+  mcp: <Compass size={14} />,
 };
