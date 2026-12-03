@@ -473,13 +473,7 @@ class NativeEngineBackend(EngineBackend):
         # A table listed by both the config and the registry: one attempt. Keyed by the table's
         # identity — two sources may both hold ``schema.table``, and each is attached.
         tried: set[tuple[str, str, str, str]] = set()
-        # REQ-1921: store_config reads list_all which includes withdrawn sources in
-        # config.sources and their tables in config.tables (registered_tables has no
-        # withdrawn filter). reconcile_sources already popped a withdrawn source from
-        # source_catalogs; skip any source not in source_catalogs so _attach_tbl never
-        # reaches state.source_catalogs[src.id] for a source that was withdrawn.
-        _scats = getattr(state, "source_catalogs", None) or {}
-        sources = {s.id: s for s in config.sources if s.id in _scats}
+        sources = {s.id: s for s in config.sources}
 
         # Merge in dynamically created sources that exist in the DB but not in the YAML config.
         # state.runtime_sources is populated by _rebuild_schemas from the DB sources table; it
