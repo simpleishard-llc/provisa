@@ -994,6 +994,7 @@ _D_INTEGER_SUM = (
     "CASE WHEN $s THEN CAST($b AS HUGEINT) - CAST($o AS HUGEINT) "
     "ELSE CAST($b AS HUGEINT) + CAST($o AS HUGEINT) END"
 )
+# REQ-913: template in_range integer form on DuckDB, holes take the argument nodes
 _D_IN_RANGE_INTEGERS = (
     f"CASE WHEN {_IN_RANGE_NULL} THEN CAST(NULL AS BOOLEAN) "
     f"WHEN $o < 0 THEN {raising('22013', repr('invalid preceding or following size in window function'))} "
