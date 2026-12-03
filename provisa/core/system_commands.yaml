@@ -9,6 +9,7 @@
 # is listed on the Commands page marked system and granted to roles as any command is. Inside, every
 # read and change runs as the caller under its own rights. The MCP tool of the same purpose only
 # calls it (provisa/api/mcp/tool_commands.py), so its MCP binding is excluded: the tool is its MCP face.
+# A system command no MCP tool calls (the model edits) is its own MCP tool, provisa_<name>.
 #
 # Each sits in the meta domain every role reaches and is granted to viewer, the standard role every
 # data role inherits (REQ-2155), where its tool needs no right; one whose tool needs a right is
