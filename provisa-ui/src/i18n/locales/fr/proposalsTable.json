@@ -23,6 +23,7 @@
     "applyBoth": "Accepter {{accept}}, ne jamais suggérer {{notAgain}}",
     "applied": "{{accepted}} acceptées, {{notAgain}} à ne plus recommander.",
     "failed": "{{count}} n'a pas pu être appliquée :",
+    "failed_many": "{{count}} n'ont pas pu être appliquées :",
     "failed_other": "{{count}} n'ont pas pu être appliquées :",
     "none": "Cette exécution n'a plus aucune proposition à décider.",
     "reason": {
@@ -67,6 +68,7 @@
     "likelyCoincidence": "Probablement une coïncidence : les deux colonnes sont les identifiants de substitution de leurs propres tables et le modèle n’a pas proposé la paire, elle n’est donc pas cochée au départ.",
     "keyMatchOnly": "Noté sur sa seule correspondance de clés, il n’est donc pas coché au départ.",
     "hiddenByFilter_one": "{{count}} ligne est masquée par le filtre.",
+    "hiddenByFilter_many": "{{count}} de lignes sont masquées par le filtre.",
     "hiddenByFilter_other": "{{count}} lignes sont masquées par le filtre.",
     "editAria": "Modifier {{name}}",
     "needsColumns": "Sa source ne nomme aucune colonne : choisissez-les dans Modifier pour l'accepter."

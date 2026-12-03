@@ -10,6 +10,7 @@
     "noMatch": "Aucun fichier ne correspond à ce glob.",
     "unmatched": "Aucun fichier trouvé pour {{tables}}.",
     "matched_one": "{{count}} fichier correspond à {{glob}}",
+    "matched_many": "{{count}} de fichiers correspondent à {{glob}}",
     "matched_other": "{{count}} fichiers correspondent à {{glob}}",
     "sharedColumns": "Colonnes communes : {{columns}}",
     "noSharedColumns": "Ils n'ont aucune colonne en commun.",

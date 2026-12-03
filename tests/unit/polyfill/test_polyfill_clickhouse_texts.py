@@ -862,6 +862,10 @@ ANSWERED = [  # (statement, PostgreSQL's text of its one row)
     ("SELECT pg_catalog.regexp_substr('ab'::text, '\\w'::text) AS v", "a"),
     ("SELECT pg_catalog.regexp_substr('a1'::text, '[[:digit:]]'::text) AS v", "1"),
     ("SELECT pg_catalog.regexp_substr('foo'::text, 'o'::text, 1, 1, 'x') AS v", "o"),
+    # person_name (REQ-2281) is no PostgreSQL function: the answer is the requirement's.
+    ("SELECT person_name('Ann', 'Marie', 'Lee', 'Jr') AS v", "Ann Marie Lee Jr"),
+    ("SELECT person_name('  Ann ', NULL, ' Lee', '') AS v", "Ann Lee"),
+    ("SELECT person_name(NULL, '', '  ', NULL) AS v", ""),
 ]
 RAISED = [
     (

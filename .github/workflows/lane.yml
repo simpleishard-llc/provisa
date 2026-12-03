@@ -82,6 +82,13 @@ on:
           a job this one needs (.github/actions/duckdb-ext-wheels).
         type: boolean
         default: false
+      python-runtime-wheels:
+        description: >-
+          Put this commit's provisa-python-runtime wheels in PIP_FIND_LINKS (a lane with a test that
+          builds a Python code source's remote-host image, whose CPython pip downloads by its pinned
+          hash: .github/actions/python-runtime-wheels says why not from PyPI).
+        type: boolean
+        default: false
       zaychik-image:
         description: >-
           Load the zaychik image the core services start, so the lane never builds it; the caller
@@ -336,6 +343,10 @@ jobs:
         uses: ./.github/actions/duckdb-ext-wheels
         with:
           phase: restore
+
+      - name: provisa-python-runtime wheels
+        if: inputs.python-runtime-wheels
+        uses: ./.github/actions/python-runtime-wheels
 
       # Images this lane pulled last time, so a run is not dominated by pulls. Keyed on the compose
       # files: a changed image tag or digest pin is a new key. REQ-1989: the key names no branch, and only main

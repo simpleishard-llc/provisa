@@ -94,6 +94,13 @@ class TopicNotServed(Exception):
     """A partition of the topic has no leader: the broker answers, but does not serve it."""
 
 
+def connection_error() -> type[Exception]:
+    """The aiokafka KafkaConnectionError class (lazy import so non-owner modules avoid it)."""
+    from aiokafka.errors import KafkaConnectionError  # type: ignore[import-untyped]
+
+    return KafkaConnectionError
+
+
 async def end_offsets(bootstrap: str, topic: str, *, security: KafkaSecurity) -> dict[Any, int]:
     """The offset each of ``topic``'s partitions publishes its next message at. A partition with no
     leader is refused (:class:`TopicNotServed`): after a resume the demo stores' Kafka answered

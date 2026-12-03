@@ -9,6 +9,7 @@
     "columnsPlaceholder": "— sélectionner des colonnes —",
     "removeConstraint": "Supprimer la contrainte",
     "summary": "{{count}} contrainte",
+    "summary_many": "{{count}} de contraintes",
     "summary_other": "{{count}} contraintes"
   }
 }

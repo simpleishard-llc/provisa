@@ -37,7 +37,8 @@ import weakref
 from contextvars import ContextVar
 from typing import Any, Literal
 
-from provisa.api.mcp import entity_tools, tools
+from provisa.api import catalog_commands, data_change_commands, search_commands
+from provisa.api.mcp import entity_tools, tool_commands, tools
 from provisa.api.mcp.column_state import DESCRIBE_TABLE
 from provisa.api.org_resolve import OrgResolutionError
 from provisa.auth import bearer
@@ -49,6 +50,7 @@ from provisa.otel_compat import in_request_span as _in_request_span
 from provisa.otel_compat import request_span as _request_span
 from provisa.api.engine_error_names import client_text
 from provisa.security.rights import capabilities_for_claims
+from provisa.vector.text_runtime import from_rows
 
 log = logging.getLogger(__name__)
 
@@ -330,6 +332,18 @@ def switchable_roles(state: Any) -> set[str]:  # REQ-2082
     from provisa.auth.derived_roles import principal_of
 
     return {*_may_name(), *principal_of(state, identity)[1]}
+
+
+def call_may_name(state: Any, acting: str) -> set[str]:  # REQ-2082
+    """The roles the call being served may name: :func:`switchable_roles` where the call carries a
+    principal or the operator pinned roles (the MCP transport); on a surface that lets a call name
+    no role (SQL, GraphQL, gRPC, REST), only the role it acts as."""
+    from provisa.core import settings_registry
+
+    # REQ-2082: no other surface carries a role switch, so describe_role there lists the acting role.
+    if _request_identity.get() is None and settings_registry.value("mcp.role") is None:
+        return {acting}
+    return switchable_roles(state)
 
 
 def principal_rights(state: Any) -> set[str]:  # REQ-2246
@@ -620,20 +634,26 @@ def build_mcp_server(state: Any):
     @_tool
     async def describe_role(role: str | None = None) -> dict:  # REQ-2082
         """The role you act as and what it is for, and the roles you may switch to."""
-        return tools.describe_role(state, _role(role), switchable_roles(state))
+        return catalog_commands.role_from_rows(
+            await tool_commands.call(state, _role(role), "describe_role", {})
+        )
 
     @_tool
     async def list_schemas(role: str | None = None) -> list[dict]:
         """List catalog schemas with description and table count."""
-        return await tools.list_schemas(state, _role(role))
+        return await tool_commands.call(state, _role(role), "list_schemas", {})
 
     @_tool
     async def list_tables(schema: str, role: str | None = None) -> list[dict]:
         """List tables in a schema with description and column count."""
-        return await tools.list_tables(state, _role(role), schema)
+        return await tool_commands.call(state, _role(role), "list_tables", {"schema": schema})
 
     async def describe_table(schema: str, table: str, role: str | None = None) -> dict:
-        return await tools.describe_table(state, _role(role), schema, table)
+        return catalog_commands.describe_from_rows(
+            await tool_commands.call(
+                state, _role(role), "describe_table", {"schema": schema, "table": table}
+            )
+        )
 
     # The one description Polly's chat and the status page give it too.
     describe_table.__doc__ = DESCRIBE_TABLE
@@ -643,7 +663,9 @@ def build_mcp_server(state: Any):
     async def list_commands(role: str | None = None) -> list[dict]:
         """List registered commands your role may invoke: name, domain, kind, arguments."""
         # REQ-1156.
-        return tools.list_commands(state, _role(role))
+        return catalog_commands.commands_from_rows(
+            await tool_commands.call(state, _role(role), "list_commands", {})
+        )
 
     @_tool
     async def meta_resolve(
@@ -723,7 +745,9 @@ def build_mcp_server(state: Any):
     async def describe(sql: str, role: str | None = None) -> dict:
         """Per-column statistics of the result of sql: count, missing, distinct, mean, sd,
         quantiles, most frequent values. Returns statistics, not rows."""
-        return await tools.stats_describe(state, _role(role), sql)
+        # REQ-1008: the system command provisa.describe, called as the caller; one row.
+        (row,) = await tool_commands.call(state, _role(role), "describe", {"sql": sql})
+        return row
 
     @_tool
     async def correlate(
@@ -731,7 +755,14 @@ def build_mcp_server(state: Any):
     ) -> dict:
         """Correlation matrix (pearson or spearman) of numeric columns of the result of sql,
         with n. Returns the matrix, not rows."""
-        return await tools.stats_correlate(state, _role(role), sql, columns, method)
+        # REQ-1008: the system command provisa.correlate, called as the caller; one row.
+        (row,) = await tool_commands.call(
+            state,
+            _role(role),
+            "correlate",
+            {"sql": sql, "columns": ",".join(columns), "method": method},
+        )
+        return row
 
     @_tool
     async def regress(
@@ -743,13 +774,24 @@ def build_mcp_server(state: Any):
     ) -> dict:
         """Regress target on features over the result of sql: kind linear (R²) or logistic (AUC;
         two-valued target). Returns coefficients, standard errors, p-values, n."""
-        return await tools.stats_regress(state, _role(role), sql, target, features, kind)
+        # REQ-1008: the system command provisa.regress, called as the caller; one row.
+        (row,) = await tool_commands.call(
+            state,
+            _role(role),
+            "regress",
+            {"sql": sql, "target": target, "features": ",".join(features), "kind": kind},
+        )
+        return row
 
     @_tool
     async def compare(sql: str, value: str, group: str, role: str | None = None) -> dict:
         """Test whether value differs across the groups of column group in the result of sql:
         Welch's t-test (two groups) or one-way ANOVA (more), with effect size."""
-        return await tools.stats_compare(state, _role(role), sql, value, group)
+        # REQ-1008: the system command provisa.compare, called as the caller; one row.
+        (row,) = await tool_commands.call(
+            state, _role(role), "compare", {"sql": sql, "value": value, "group": group}
+        )
+        return row
 
     @_tool
     async def forecast(
@@ -762,16 +804,30 @@ def build_mcp_server(state: Any):
     ) -> dict:
         """Forecast value horizon steps past the last time in the result of sql by exponential
         smoothing (ETS), with 95% prediction intervals."""
-        return await tools.stats_forecast(
-            state, _role(role), sql, time, value, horizon, seasonal_periods
+        # REQ-1008: the system command provisa.forecast, called as the caller; one row.
+        (row,) = await tool_commands.call(
+            state,
+            _role(role),
+            "forecast",
+            {
+                "sql": sql,
+                "time": time,
+                "value": value,
+                "horizon": horizon,
+                "seasonal_periods": seasonal_periods,
+            },
         )
+        return row
 
     @_tool
     async def search_catalog(query: str, role: str | None = None, k: int = 5) -> list[dict]:
         """Semantic search of the catalog for the k tables best matching a natural-language
         query, each with its columns, foreign keys and schema. Use when you don't know which
         table holds the data; for business vocabulary use search_terms."""
-        return await tools.search_catalog(state, _role(role), query, k=k)
+        # REQ-1008: the system command provisa.search_catalog, called as the caller.
+        return search_commands.catalog_from_rows(
+            await tool_commands.call(state, _role(role), "search_catalog", {"query": query, "k": k})
+        )
 
     @_tool
     async def search_terms(query: str, role: str | None = None, limit: int = 25) -> list[dict]:
@@ -781,7 +837,11 @@ def build_mcp_server(state: Any):
         # REQ-1387: approved terms, and defined drafts on a path to data through an approved term,
         # are returned; grounded_pending when the path runs through terms not yet approved; an
         # undefined term appears only as an anonymous hop.
-        return await tools.search_terms(state, _role(role), query, limit=limit)
+        return search_commands.terms_from_rows(
+            await tool_commands.call(
+                state, _role(role), "search_terms", {"query": query, "limit": limit}
+            )
+        )
 
     @_tool
     async def search_reference_library(
@@ -795,7 +855,9 @@ def build_mcp_server(state: Any):
         # k more: the passages just after and before each in its document, and those nearest it.
         # ``reached`` says how a passage was found, ``ordinal`` is its number in its document; a
         # term-cited passage carries the path, ``term`` and ``term_definition``.
-        return await tools.search_reference_library(state, _role(role), question, k=k)
+        return await tool_commands.call(
+            state, _role(role), "search_reference_library", {"question": question, "k": k}
+        )
 
     @_tool
     async def search_text(
@@ -809,16 +871,28 @@ def build_mcp_server(state: Any):
         sections) answers a question, by meaning and keyword. Each hit: domain, table, row_key,
         column, snippet, score, entity mentions. Use for what records say; search_catalog finds
         tables, search_reference_library cites document passages."""
-        # REQ-2282: the built-in search_text table function, as the caller; not_searched lists
+        # REQ-2282: the system command provisa.search_text, as the caller; not_searched lists
         # the columns it could not search and why.
-        return await tools.search_text(state, _role(role), question, domains, tables, k=k)
+        return from_rows(
+            await tool_commands.call(
+                state,
+                _role(role),
+                "search_text",
+                {
+                    "question": question,
+                    "k": k,
+                    "domains": ",".join(domains or []),
+                    "tables": ",".join(tables or []),
+                },
+            )
+        )
 
     @_tool
     async def list_metrics(role: str | None = None) -> list[dict]:
         """List governed metrics: name, description, ai_context (its definition, for AI),
         datatype, from_fact. Evaluate one with query_metric instead of writing its SQL."""
-        # REQ-1319.
-        return tools.list_metrics(state, _role(role))
+        # REQ-1319; REQ-1008: the system command provisa.list_metrics, called as the caller.
+        return await tool_commands.call(state, _role(role), "list_metrics", {})
 
     @_tool
     async def query_metric(
@@ -831,8 +905,12 @@ def build_mcp_server(state: Any):
         grand-total row). Use instead of writing the aggregate in run_sql. filters: a SQL
         boolean condition."""
         # REQ-1319: reads the reserved ``metrics`` schema; the governed pipeline validates filters.
-        return await tools.query_metric(
-            state, _role(role), metric, dimensions or [], filters=filters
+        # REQ-1008: the system command provisa.query_metric, called as the caller.
+        return await tool_commands.call(
+            state,
+            _role(role),
+            "query_metric",
+            {"metric": metric, "dimensions": ",".join(dimensions or []), "filters": filters},
         )
 
     @_tool
@@ -860,13 +938,21 @@ def build_mcp_server(state: Any):
     async def graphql_field_names(schema: str, table: str, role: str | None = None) -> dict:
         """The actual GraphQL field names (and gRPC, JSON:API, OpenAPI identifiers) of a table and
         its columns. Call before writing such a query: they don't follow from the SQL names."""
-        return await tools.graphql_field_names(state, _role(role), schema, table)
+        return catalog_commands.graphql_from_rows(
+            await tool_commands.call(
+                state, _role(role), "graphql_field_names", {"schema": schema, "table": table}
+            )
+        )
 
     @_tool
     async def cypher_field_names(schema: str, table: str, role: str | None = None) -> dict:
         """The actual Cypher node label, id property and property names of a table. Call before
         writing Cypher: they don't follow from the SQL names."""
-        return await tools.cypher_field_names(state, _role(role), schema, table)
+        return catalog_commands.cypher_from_rows(
+            await tool_commands.call(
+                state, _role(role), "cypher_field_names", {"schema": schema, "table": table}
+            )
+        )
 
     @_tool
     async def run_cypher(
@@ -882,10 +968,14 @@ def build_mcp_server(state: Any):
         )
 
     @_tool
-    async def clear_graph_session() -> dict:
+    async def clear_graph_session(role: str | None = None) -> dict:
         """Drop the labels, nodes and relationships your Cypher statements created, on every
         client."""
-        return await tools.clear_graph_session(state, _call_principal(state))
+        # REQ-1008: the system command provisa.graph_clear, called as the caller; one row.
+        return data_change_commands.answer(
+            "clear_graph_session",
+            await tool_commands.call(state, _role(role), "clear_graph_session", {}),
+        )
 
     @_tool
     async def render_graph(
@@ -909,8 +999,16 @@ def build_mcp_server(state: Any):
         natural-language question. Use for aggregation, grouping, a business-term filter, or a
         question spanning several tables. domains: work only within these domain ids; omit for
         every domain the role reaches."""
-        # The pipeline the NL Explore page runs.
-        return await tools.generate_explore_queries(state, _role(role), question, domains)
+        # The pipeline the NL Explore page runs, as the system command
+        # provisa.generate_explore_queries.
+        return search_commands.explore_from_rows(
+            await tool_commands.call(
+                state,
+                _role(role),
+                "generate_explore_queries",
+                {"question": question, "domains": search_commands.domain_list(domains)},
+            )
+        )
 
     @_tool
     async def list_native_tables(

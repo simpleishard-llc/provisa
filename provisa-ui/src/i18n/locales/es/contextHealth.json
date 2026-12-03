@@ -20,18 +20,26 @@
     "documentsTitle": "Documentos",
     "documentsDue": "Documentos con revisiones pendientes",
     "documentsReviews_one": "{{count}} revisión",
+    "documentsReviews_many": "{{count}} de revisiones",
     "documentsReviews_other": "{{count}} revisiones",
     "syncTitle": "Sincronización del contexto",
     "syncNone": "Ningún sistema externo se sincroniza con Provisa.",
     "syncWaiting_one": "{{count}} diferencia pendiente",
+    "syncWaiting_many": "{{count}} de diferencias pendientes",
     "syncWaiting_other": "{{count}} diferencias pendientes",
     "syncNoRun": "Sin sincronizar desde que se inició este servidor",
     "syncRunOk_one": "Última sincronización: {{count}} elemento publicado",
+    "syncRunOk_many": "Última sincronización: {{count}} de elementos publicados",
     "syncRunOk_other": "Última sincronización: {{count}} elementos publicados",
     "syncRunFailed_one": "Última sincronización: {{count}} error",
+    "syncRunFailed_many": "Última sincronización: {{count}} de errores",
     "syncRunFailed_other": "Última sincronización: {{count}} errores",
     "vetoesTitle": "Conflictos de identificadores",
     "vetoesCount": "Pares de filas mantenidos separados",
-    "vetoesPair": "{{entity}} en {{domain}}: {{kind}} distintos"
+    "vetoesPair": "{{entity}} en {{domain}}: {{kind}} distintos",
+    "blocksTitle": "Bloques demasiado grandes",
+    "blocksCount": "Bloques nunca comparados",
+    "blocksBlock": "{{entity}} en {{domain}}: {{key}} = {{value}}",
+    "blocksSize": "{{size}} filas, límite {{limit}}"
   }
 }

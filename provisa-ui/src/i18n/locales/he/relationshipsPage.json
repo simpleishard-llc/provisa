@@ -12,6 +12,7 @@
     "suggestWithAi": "הצעה באמצעות AI",
     "clearRejections": "ניקוי דחיות",
     "clearedRejections": "נוקתה {{count}} דחייה.",
+    "clearedRejections_two": "נוקו {{count}} דחיות.",
     "clearedRejections_other": "נוקו {{count}} דחיות.",
     "domain": "דומיין",
     "source": "מקור",

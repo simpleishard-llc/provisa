@@ -86,6 +86,7 @@
     "tagPrefix": "tag:",
     "labelTag": "Tag:",
     "tagTableCount_one": "su {{count}} tabella",
+    "tagTableCount_many": "su {{count}} di tabelle",
     "tagTableCount_other": "su {{count}} tabelle",
     "alsoReaches": "Raggiunge anche i domini sottostanti: {{domains}}",
     "attributesPlaceholder": "ad es. region",

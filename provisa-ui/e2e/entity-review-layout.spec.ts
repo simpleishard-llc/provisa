@@ -11,7 +11,8 @@
 // REQ-2281 (amended 2026-12-01): the Entities page's Review tab (the entity relationship review in
 // relationship discovery's layout: the waiting relationships by score with their thresholds, the
 // bulk accept and reject bar once rows are selected, the automatic applications and the rejected
-// ones) and the Settings tab's thresholds lay out at 1280 and 1900 wide, with nothing pushing the
+// ones, each row's own name and a name conflict, REQ-2371) and the Settings tab's
+// thresholds lay out at 1280 and 1900 wide, with nothing pushing the
 // page wider than the window. The review is the route's answer, so every section shows whatever the
 // backend holds.
 
@@ -33,10 +34,13 @@ const item = (id: string, over: Record<string, unknown> = {}) => ({
   relation_kind_confirmed: false,
   row_entity: "lei",
   end_entity: "lei",
-  options: ["parent_of", "child_of"],
+  options: ["PARENT_OF", "CHILD_OF"],
+  own_type: `BELONGS_TO_${id.toUpperCase()}`,
+  own_inverse: `INVERSE_OF_BELONGS_TO_${id.toUpperCase()}`,
+  own_name: `BELONGS_TO_${id.toUpperCase()}`,
   state: "review",
   edge_type: null,
-  guess: "child_of",
+  guess: "CHILD_OF",
   confidence: 0.95,
   guess_error: null,
   signals: { confidence: 0.95, domain_fit: 1, shape_fit: 0.25, resolution: null, agreement: null },
@@ -49,11 +53,19 @@ const item = (id: string, over: Record<string, unknown> = {}) => ({
 const REVIEW = {
   items: [
     item("direct"),
-    item("ultimate", { score: 0.81, guess: "parent_of" }),
+    item("ultimate", { score: 0.81, guess: "PARENT_OF" }),
     item("failed", { score: null, signals: null, guess: null, guess_error: "no key" }),
-    item("region", { end_entity: "region", options: [], guess: "located_in", score: null }),
+    item("region", {
+      end_entity: "region",
+      options: [],
+      state: "conflict",
+      own_type: null,
+      own_inverse: null,
+      guess: null,
+      score: null,
+    }),
   ],
-  applied: [item("branch", { state: "auto", edge_type: "child_of", score: 0.93 })],
+  applied: [item("branch", { state: "auto", edge_type: "CHILD_OF", score: 0.93 })],
   rejected: [item("fund", { state: "rejected", reason: "a fund is not a parent" })],
   typed: [],
   hidden_count: 2,
@@ -94,6 +106,9 @@ for (const width of [1280, 1900]) {
     await expect(page.getByTestId("entity-review-bulk")).toBeVisible();
     await expect(page.getByTestId("entity-review-applied-branch")).toBeVisible();
     await expect(page.getByTestId("entity-review-rejected-fund")).toBeVisible();
+    // REQ-2371 (amended 2026-12-02): each row's own name, and an own name another type holds.
+    await expect(page.getByTestId("entity-review-own-direct")).toBeVisible();
+    await expect(page.getByTestId("entity-review-conflict-region")).toBeVisible();
     await testInfo.attach(`entity-review-${width}.png`, {
       body: await page.screenshot({ fullPage: true }),
       contentType: "image/png",

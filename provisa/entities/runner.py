@@ -60,6 +60,7 @@ from provisa.entities.plans import DeclaredEdges, EdgePlan, EntityPlan, Grounded
 from provisa.entities.references import REFERENCE_LINKS, Link
 from provisa.entities.weights import NameWeight
 from provisa.entities.served import (
+    BLOCKS_TABLE,
     EDGE_OBS_TABLE,
     OBS_TABLE,
     VETO_TABLE,
@@ -90,6 +91,11 @@ def veto_table(domain_id: str) -> ServedTable:
 def weights_table(domain_id: str) -> ServedTable:
     """REQ-2372: domain ``domain_id``'s name weights table: a store table, never served."""
     return ServedTable(0, domain_id, domain_id, WEIGHTS_TABLE, (), None, "", None)
+
+
+def blocks_table(domain_id: str) -> ServedTable:
+    """REQ-2374: domain ``domain_id``'s blocks table: a store table, never served."""
+    return ServedTable(0, domain_id, domain_id, BLOCKS_TABLE, (), None, "", None)
 
 
 def edge_obs_table(domain_id: str) -> ServedTable:
@@ -172,11 +178,11 @@ class EngineStore(_Addressed):
         return self._ref(self._stage(entity_name))
 
     async def prepare(self) -> None:
+        # In the engine's dialect like every other statement here: ClickHouse names a schema a
+        # DATABASE, and refused the PostgreSQL text as a syntax error (r516 B3).
         schema = self._stage("_").schema
         target = _quote(schema) if self._catalog is None else _quote(self._catalog, schema)
-        await self._runtime.execute_engine(
-            f"CREATE SCHEMA IF NOT EXISTS {target}", authorization=self._auth
-        )
+        await self.run(f"CREATE SCHEMA IF NOT EXISTS {target}")
 
     async def run(self, pg_sql: str) -> None:
         await self._runtime.execute_engine(
@@ -345,6 +351,7 @@ def targets_of(store: EntityStore, plan_terms: dict[str, int]) -> BuildTargets:
         values_ref=lambda n: store.ref(values_table(n, plan_terms[n])),
         veto_ref=lambda d: store.ref(veto_table(d)),
         weights_ref=lambda d: store.ref(weights_table(d)),
+        blocks_ref=lambda d: store.ref(blocks_table(d)),
     )
 
 
@@ -409,7 +416,12 @@ async def refresh_plan(
             if await store.exists(obs):
                 for sql in observation_store_statements(entity, store.ref(obs), None):
                     await store.run(sql)
-            for gone in (link_table(domain_id), veto_table(domain_id), weights_table(domain_id)):
+            for gone in (
+                link_table(domain_id),
+                veto_table(domain_id),
+                weights_table(domain_id),
+                blocks_table(domain_id),
+            ):
                 if await store.exists(gone):
                     await store.run(f"DELETE FROM {store.ref(gone)} WHERE entity = {_lit(name)}")
             book.tokens.pop((name, domain_id), None)
@@ -665,4 +677,32 @@ async def read_weights(
                 float(score),
                 bool(merges),
             )
+    return out
+
+
+async def read_blocks(store: EntityStore, entity_name: str, domains: list[str]) -> list[dict]:
+    """REQ-2374: ``entity_name``'s blocks past its block size limit in the blocks tables of
+    ``domains`` that stand in the store, each with its key, value, size and the limit. Read as the
+    system; the caller names only the domains its reader reaches."""
+    name = entity_name.replace("'", "''")
+    out: list[dict] = []
+    for domain_id in domains:
+        table = blocks_table(domain_id)
+        if not await store.exists(table):
+            continue
+        rows = await store.read(
+            f"SELECT block_key, block_value, size, size_limit FROM {store.ref(table)} "
+            f"WHERE entity = '{name}' ORDER BY block_key, block_value"
+        )
+        out.extend(
+            {
+                "entity": entity_name,
+                "domain_id": domain_id,
+                "block_key": key,
+                "block_value": value,
+                "size": int(size),
+                "size_limit": int(limit),
+            }
+            for key, value, size, limit in rows
+        )
     return out

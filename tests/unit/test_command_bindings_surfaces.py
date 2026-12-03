@@ -95,7 +95,7 @@ def test_a_listing_names_each_command_by_its_binding_and_leaves_out_an_excluded_
 
 
 def test_mcp_lists_only_what_its_binding_offers_by_the_sql_name_it_runs():
-    from provisa.api.mcp.tools import list_commands
+    from provisa.api.catalog_commands import list_commands
 
     state = _state()
     state.contexts = {"seller": object()}

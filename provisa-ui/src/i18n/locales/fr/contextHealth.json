@@ -20,18 +20,26 @@
     "documentsTitle": "Documents",
     "documentsDue": "Documents avec des revues à faire",
     "documentsReviews_one": "{{count}} revue",
+    "documentsReviews_many": "{{count}} de revues",
     "documentsReviews_other": "{{count}} revues",
     "syncTitle": "Synchronisation du contexte",
     "syncNone": "Aucun système externe ne se synchronise avec Provisa.",
     "syncWaiting_one": "{{count}} différence en attente",
+    "syncWaiting_many": "{{count}} de différences en attente",
     "syncWaiting_other": "{{count}} différences en attente",
     "syncNoRun": "Non synchronisé depuis le démarrage de ce serveur",
     "syncRunOk_one": "Dernière synchronisation : {{count}} élément publié",
+    "syncRunOk_many": "Dernière synchronisation : {{count}} d'éléments publiés",
     "syncRunOk_other": "Dernière synchronisation : {{count}} éléments publiés",
     "syncRunFailed_one": "Dernière synchronisation : {{count}} échec",
+    "syncRunFailed_many": "Dernière synchronisation : {{count}} d'échecs",
     "syncRunFailed_other": "Dernière synchronisation : {{count}} échecs",
     "vetoesTitle": "Conflits d'identifiants",
     "vetoesCount": "Paires de lignes tenues séparées",
-    "vetoesPair": "{{entity}} dans {{domain}} : {{kind}} différents"
+    "vetoesPair": "{{entity}} dans {{domain}} : {{kind}} différents",
+    "blocksTitle": "Blocs trop grands",
+    "blocksCount": "Blocs jamais comparés",
+    "blocksBlock": "{{entity}} dans {{domain}} : {{key}} = {{value}}",
+    "blocksSize": "{{size}} lignes, limite {{limit}}"
   }
 }

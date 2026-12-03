@@ -46,6 +46,7 @@ from typing import TYPE_CHECKING, Any, cast
 import sqlglot
 from sqlglot import exp
 
+from provisa.api.engine_error_names import client_text
 from provisa.api.mcp.tools import require_role
 
 if TYPE_CHECKING:
@@ -131,11 +132,11 @@ async def list_entities(state: Any, role: str, request: Any) -> dict:
     groundings feeding it that it may name (others counted) and its relationship types."""
     require_role(role, state)
     from provisa.api.admin import entities_router
-    from provisa.entities import graph_store
+    from provisa.entities import edge_derivation
 
     listed = await entities_router.list_entities(request)
     async with state.model_db.acquire() as conn:
-        types = await graph_store.list_types(cast("Connection", conn))
+        types = await edge_derivation.in_force(cast("Connection", conn))
     keep = (
         "name",
         "term_id",
@@ -162,11 +163,11 @@ async def describe_entity(state: Any, role: str, request: Any, entity: str) -> d
     roles and relationship types, as the Entities page shows them to the caller."""
     require_role(role, state)
     from provisa.api.admin import entities_router
-    from provisa.entities import graph_store
+    from provisa.entities import edge_derivation
 
     found = await entities_router.get_entity(request, entity)
     async with state.model_db.acquire() as conn:
-        types = await graph_store.list_types(cast("Connection", conn))
+        types = await edge_derivation.in_force(cast("Connection", conn))
     out = {k: v for k, v in found.items() if k not in ("scan", "can_edit", "created_at")}
     out["relationship_types"] = _relationship_types(types, entity)
     return out
@@ -643,7 +644,7 @@ async def entity_neighbors(
     from provisa.api.admin.capabilities import allowed_domains_request
     from provisa.api.admin.entities_router import _require_reader
     from provisa.api.errors import ApiError
-    from provisa.entities import graph_store, store
+    from provisa.entities import edge_derivation, store
     from provisa.entities.served import EDGE_TABLE
 
     _require_reader(request)
@@ -656,7 +657,7 @@ async def entity_neighbors(
         described = await store.get_entity(c, entity)
         if described is None:
             raise ApiError(404, "entity.not_found", f"No entity {entity!r}", name=entity)
-        types = await graph_store.list_types(c)
+        types = await edge_derivation.in_force(c)
     disclosed = described["disclosure"] == "count"
     by_name, directions = _walked_types(types, rel_type)
     type_names = sorted({name for name, _ in directions})
@@ -765,7 +766,7 @@ async def request_entity_exclusion(
     return {
         "request_id": request_id,
         "status": "pending",
-        "message": (
+        "message": client_text(
             f"Queued as request #{request_id}: a holder of "
             f"{deciding_right(EXCLUSION_REQUEST)!r} in the Entities domain decides it on the "
             "Requests page."
@@ -844,7 +845,7 @@ async def request_entity_grounding(
     return {
         "request_id": request_id,
         "status": "pending",
-        "message": (
+        "message": client_text(
             f"Queued as request #{request_id}: a holder of "
             f"{deciding_right(groundings.REQUEST_TYPE)!r} in domain {domain!r} decides it on the "
             "Requests page."

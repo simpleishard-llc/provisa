@@ -8,6 +8,7 @@
     "browse": "Bladeren…",
     "reachLive": "Live (ter plaatse gelezen)",
     "reachLiveDev": "Live in ontwikkelmodus; gebouwde bronnen worden gekopieerd",
+    "reachLiveDevIdentity": "Live in ontwikkelmodus; gebouwde bronnen hebben de identiteitsmap van de engine nodig",
     "reachReplica": "Replica (een ververste kopie)",
     "reachLiveOn": "Alleen live op {{engines}}",
     "reachNone": "Niet bereikbaar vanaf deze engine",

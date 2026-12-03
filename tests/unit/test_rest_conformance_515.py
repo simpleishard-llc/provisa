@@ -67,7 +67,7 @@ def test_every_401_carries_a_challenge():
         )
 
     asyncio.run(run())
-    assert (b"www-authenticate", b'Bearer realm="provisa"') in sent[0]["headers"]
+    assert (b"www-authenticate", b'Bearer realm="Provisa"') in sent[0]["headers"]
     assert sent[1]["headers"] == []
     assert sent[2]["headers"] == [(b"WWW-Authenticate", b'Basic realm="x"')]
 

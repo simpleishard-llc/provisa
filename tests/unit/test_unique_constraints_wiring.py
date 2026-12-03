@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from provisa.api.mcp.tools import _unique_constraints
+from provisa.api.catalog_commands import _unique_constraints
 from tests.role_state import RoleState
 
 

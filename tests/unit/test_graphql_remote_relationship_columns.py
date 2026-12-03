@@ -98,7 +98,13 @@ class _Conn:
             self.updates.append(str(stmt.compile(compile_kwargs={"literal_binds": True})))
         res = MagicMock()
         res.scalar.return_value = 0  # no conflicting PK on the target
-        res.fetchone.return_value = None
+        # Every table the relationship names is registered (find_by_table_name found it), so the
+        # key re-homing that follows the upsert (REQ-2141) reads its alias and name; no
+        # relationship is held under the id.
+        registered = not isinstance(stmt, Update) and str(stmt).split("FROM ")[-1].startswith(
+            "registered_tables"
+        )
+        res.fetchone.return_value = MagicMock(alias=None, table_name="t") if registered else None
         res.fetchall.return_value = []
         return res
 

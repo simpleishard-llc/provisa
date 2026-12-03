@@ -56,6 +56,7 @@
     "writesTable": "כותב לטבלה",
     "writesTableHint": "הטבלה הרשומה שפקודה זו משנה. לאחר כל קריאה, תוצאות שמורות במטמון ותצוגות ממומשות עליה מתרעננות.",
     "routinesOffered_one": "שגרה {{count}} בסכמה זו זמינה לבחירה",
+    "routinesOffered_two": "{{count}} שגרות בסכמה זו זמינות לבחירה",
     "routinesOffered_other": "{{count}} שגרות בסכמה זו זמינות לבחירה",
     "outputColumnsTitle": "עמודות מערך הנתונים של הפלט",
     "addOutputColumn": "+ הוספת עמודת פלט",

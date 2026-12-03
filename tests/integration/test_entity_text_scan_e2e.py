@@ -326,7 +326,7 @@ async def test_a_policy_section_mentioning_customer_email_links_to_the_column(sc
     ]
     edges = (await _send(srv, "GET", "/admin/entity-text/edges"))["edges"]
     found = [e for e in edges if e["source_domain"] == "policy" and e["target_key"] == key]
-    assert [(e["target_kind"], e["origin"], e["mentions"]) for e in found] == [
+    assert [(e["target_kind"], e["curation_state"], e["mentions"]) for e in found] == [
         ("column", "found", 1)
     ]
 

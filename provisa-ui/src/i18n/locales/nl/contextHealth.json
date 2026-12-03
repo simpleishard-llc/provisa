@@ -32,6 +32,10 @@
     "syncRunFailed_other": "Laatste synchronisatie: {{count}} fouten",
     "vetoesTitle": "Identificatieconflicten",
     "vetoesCount": "Gescheiden gehouden rijparen",
-    "vetoesPair": "{{entity}} in {{domain}}: verschillende {{kind}}"
+    "vetoesPair": "{{entity}} in {{domain}}: verschillende {{kind}}",
+    "blocksTitle": "Te grote blokken",
+    "blocksCount": "Nooit vergeleken blokken",
+    "blocksBlock": "{{entity}} in {{domain}}: {{key}} = {{value}}",
+    "blocksSize": "{{size}} rijen, limiet {{limit}}"
   }
 }

@@ -21,6 +21,7 @@ from __future__ import annotations
 import pytest
 
 from provisa.api.flight.catalog import CatalogColumn, CatalogTable
+from provisa.api import catalog_commands
 from provisa.api.mcp import column_state, tools
 from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
@@ -199,7 +200,7 @@ def described(monkeypatch):
         return list(catalog)
 
     monkeypatch.setattr(tools, "_build_catalog_tables_async", _catalog)
-    monkeypatch.setattr(tools, "_role_governance", lambda _state, _role: gov)
+    monkeypatch.setattr(catalog_commands, "_role_governance", lambda _state, _role: gov)
     state = RoleState(
         contexts={"analyst": ctx}, roles={"analyst": _role("analyst")}, model_db=object()
     )
@@ -208,7 +209,7 @@ def described(monkeypatch):
 
 async def test_describe_table_gives_each_listed_column_its_state(described):
     state, table = described
-    out = await tools.describe_table(state, "analyst", "shop", table)
+    out = await catalog_commands.describe_table(state, "analyst", "shop", table)
     assert {c["name"]: c["state"] for c in out["columns"]} == {
         "id": "plain",
         "region": "plain",
@@ -219,7 +220,7 @@ async def test_describe_table_gives_each_listed_column_its_state(described):
 
 async def test_a_column_the_role_is_not_served_stays_unlisted(described):
     state, table = described
-    out = await tools.describe_table(state, "analyst", "shop", table)
+    out = await catalog_commands.describe_table(state, "analyst", "shop", table)
     assert "salary" not in {c["name"] for c in out["columns"]}
 
 
@@ -233,7 +234,7 @@ def test_the_role_governance_is_the_one_the_query_pipeline_reads(monkeypatch):
     monkeypatch.setattr("provisa.pgwire.governed_plan.role_governance", _governance)
     surface = object()
     state = RoleState(surfaces={"analyst": surface})
-    assert tools._role_governance(state, "analyst") == "gov"
+    assert catalog_commands._role_governance(state, "analyst") == "gov"
     assert seen["args"] == (state, surface, "analyst")
 
 

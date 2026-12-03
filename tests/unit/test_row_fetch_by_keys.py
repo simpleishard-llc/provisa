@@ -111,7 +111,7 @@ def test_a_type_with_a_fetch_by_keys_is_accepted(source_type):
     _validate(source_type)  # does not raise
 
 
-_DISTINCT = {"openapi", "grpc_remote", "govdata"}
+_DISTINCT = {"govdata"}
 
 
 @pytest.mark.parametrize(
@@ -134,16 +134,17 @@ def test_a_type_refused_for_its_own_reason_says_that_reason(source_type):
 
 
 def test_the_maintainers_list_is_refused():
-    """REST/OpenAPI, gRPC-remote, SPARQL, code sources and Qdrant; a GraphQL-remote table with no
-    field returning its rows for a list of its key."""
-    for source_type in ("openapi", "grpc_remote", "sparql", "node", "python"):
+    """SPARQL, code sources and Qdrant; a GraphQL-remote, gRPC-remote or OpenAPI table with no
+    field, method or operation returning its rows for a list of its key (REQ-2100)."""
+    for source_type in ("sparql", "node", "python"):
         assert source_registry.row_materialize_refusal("t", source_type) is not None
-    assert source_registry.row_materialize_refusal(
-        "t", "graphql_remote", table_fetches_by_keys=False
-    ) == (
-        "t: row_materialize needs row fetch by primary keys, and its remote schema has no field "
-        "that returns its rows for a list of its primary key"
-    )
+    for source_type in ("graphql_remote", "grpc_remote", "openapi"):
+        assert source_registry.row_materialize_refusal(
+            "t", source_type, table_fetches_by_keys=False
+        ) == (
+            "t: row_materialize needs row fetch by primary keys, and its remote schema has no "
+            "field that returns its rows for a list of its primary key"
+        )
     assert source_registry.row_materialize_refusal("t", "qdrant") == (
         "t: row_materialize needs row fetch by primary keys, which qdrant sources don't support"
     )
@@ -154,7 +155,7 @@ async def test_saving_a_table_refuses_it_by_its_sources_stored_type(monkeypatch)
     from provisa.api.admin import _landing_ttl
 
     async def _stored(_conn, source_id):
-        return {"svc": "openapi", "graph": "sparql", "pg": "postgresql"}[source_id]
+        return {"graph": "sparql", "pg": "postgresql"}[source_id]
 
     monkeypatch.setattr(_landing_ttl, "_stored_type", _stored)
     refusal = _landing_ttl.row_materialize_save_refusal
@@ -166,8 +167,6 @@ async def test_saving_a_table_refuses_it_by_its_sources_stored_type(monkeypatch)
         "orders: row_materialize needs row fetch by primary keys, which sparql sources don't "
         "support"
     )
-    api = await refusal(None, "svc", "orders", True, ["id"])
-    assert api is not None and "filtered by its own parameters" in api.message
 
 
 # -- a remote GraphQL table: its own fetch by keys --------------------------------------------
@@ -195,5 +194,100 @@ def test_a_remote_graphql_table_without_one_is_refused_by_name(mapping):
 
 
 def test_a_per_table_type_must_be_told_the_tables_answer():
-    with pytest.raises(TypeError):
-        source_registry.row_materialize_refusal("t", "graphql_remote")
+    for source_type in ("graphql_remote", "grpc_remote", "openapi"):
+        with pytest.raises(TypeError):
+            source_registry.row_materialize_refusal("t", source_type)
+
+
+# -- a remote gRPC table: its own fetch by keys (REQ-2100) -------------------------------------
+
+
+def _grpc_by_keys(column: str) -> dict:
+    """A gRPC source's stored mapping in which ``orders`` fetches its rows by ``column``."""
+    fetch = {"method": "BatchGetOrders", "arg": "ids", "rows_field": "orders", "key": column}
+    return {"tables": {"orders": {"by_keys": {column: fetch}}}}
+
+
+def test_a_remote_grpc_table_with_a_method_for_its_key_is_accepted():
+    _validate("grpc_remote", _grpc_by_keys("id"))  # does not raise
+
+
+@pytest.mark.parametrize(
+    "mapping",
+    [{}, {"tables": {"orders": {"by_keys": {}}}}, _grpc_by_keys("status")],
+    ids=["no spec", "no fetch", "a fetch by another column"],
+)
+def test_a_remote_grpc_table_without_one_is_refused_by_name(mapping):
+    with pytest.raises(ValueError) as refused:
+        _validate("grpc_remote", mapping)
+    assert str(refused.value).startswith("orders: row_materialize needs row fetch by primary keys")
+
+
+# -- an OpenAPI table: its own fetch by keys (REQ-2100) ----------------------------------------
+
+
+def _openapi_by_keys(column: str) -> dict:
+    """An OpenAPI source's stored mapping in which ``orders`` fetches its rows by ``column``
+    (openapi_endpoint.table_key_fetches's layout)."""
+    fetch = {"operation_id": "lookupOrders", "parameter": "ids", "style": "repeated", "key": column}
+    return {"tables": {"orders": {"by_keys": {column: fetch}}}}
+
+
+def test_an_openapi_table_with_an_operation_for_its_key_is_accepted():
+    _validate("openapi", _openapi_by_keys("id"))  # does not raise
+
+
+@pytest.mark.parametrize(
+    "mapping",
+    [{}, {"tables": {"orders": {"by_keys": {}}}}, _openapi_by_keys("status")],
+    ids=["no spec", "no fetch", "a fetch by another column"],
+)
+def test_an_openapi_table_without_one_is_refused_by_name(mapping):
+    with pytest.raises(ValueError) as refused:
+        _validate("openapi", mapping)
+    assert str(refused.value) == (
+        "orders: row_materialize needs row fetch by primary keys, and its remote schema has no "
+        "field that returns its rows for a list of its primary key"
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("with_lookup", "accepted"),
+    [(True, True), (False, False)],
+    ids=["with a key fetch", "without one"],
+)
+async def test_saving_a_new_openapi_table_is_judged_by_the_key_fetches_its_spec_gives_it(
+    monkeypatch, with_lookup, accepted
+):
+    """A table not yet registered has no held key fetches (REQ-1865, REQ-2100): its save is judged
+    by the ones its source's held spec gives it, as its registration will keep them."""
+    from provisa.api import app
+    from provisa.api.admin import _landing_ttl
+    from provisa.core.models import Column, Table
+    from tests.unit.test_openapi_classic_by_keys import _ids, _list, _spec
+
+    async def _stored(_conn, _source_id):
+        return "openapi"
+
+    spec = _spec(**{"/users/lookup": _list("lookupUsers", _ids())} if with_lookup else {})
+    table = Table(
+        source_id="svc",
+        domain_id="d",
+        schema_name="openapi",
+        table_name="getUser",
+        columns=[Column(name="id", data_type="integer", visible_to=["admin"], is_primary_key=True)],
+    )
+    monkeypatch.setattr(_landing_ttl, "_stored_type", _stored)
+    monkeypatch.setattr(app.state, "openapi_specs", {"svc": {"spec": spec}}, raising=False)
+    refused = await _landing_ttl.row_materialize_save_refusal(
+        None, "svc", "getUser", True, ["id"], table
+    )
+    if accepted:
+        assert refused is None
+    else:
+        assert refused is not None and refused.success is False
+        assert refused.code == "schema.row_materialize_no_key_fetch"
+        assert refused.message.startswith(
+            "getUser: row_materialize needs row fetch by primary keys, and its remote schema"
+        )

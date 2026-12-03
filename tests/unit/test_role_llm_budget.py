@@ -245,7 +245,7 @@ def _turn(monkeypatch, model_db, rate_limit, responses):
     _install_fake_anthropic(monkeypatch, responses)
     state = _state()
     state.model_db = model_db
-    state.roles["analyst"] = {"id": "analyst", "rate_limit": rate_limit}
+    state.roles["analyst"] = {**state.roles["analyst"], "rate_limit": rate_limit}
 
     async def run():
         convo = [{"role": "user", "content": "how many orders?"}]
@@ -290,12 +290,12 @@ def _tool_round(fresh, out):
 
 @pytest.fixture(autouse=False)
 def _no_search(monkeypatch):
-    from provisa.api.mcp import tools as mcp_tools
+    from provisa.api import search_commands
 
     async def _search(_state, _role, _query, k=5):
         return []
 
-    monkeypatch.setattr(mcp_tools, "search_catalog", _search)
+    monkeypatch.setattr(search_commands, "search_catalog", _search)
 
 
 @pytest.mark.usefixtures("_a_configured_vendor_key")

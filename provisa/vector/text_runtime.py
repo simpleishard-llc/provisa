@@ -336,7 +336,7 @@ async def searchable(  # REQ-2282
     ``schema.table``; only the domains' library sections tables when ``sections_only``), and the
     columns it reads but cannot search, with why."""
     from provisa.api.mcp.column_state import column_state
-    from provisa.api.mcp.tools import _role_governance
+    from provisa.api.catalog_commands import _role_governance
     from provisa.compiler.naming import domain_to_sql_name
     from provisa.compiler.sql_rewrite import semantic_ref, semantic_table_name
     from provisa.entities.text.scope import load_targets
@@ -510,7 +510,7 @@ def from_rows(rows: list[dict]) -> dict:
 
 
 async def search_text_command(args: dict, state: Any, role_id: str) -> list[dict]:  # REQ-2282
-    """The built-in ``search_text(question, k, domains, tables)``: ``domains`` and ``tables``
+    """The built-in ``provisa.search_text(question, k, domains, tables)``: ``domains`` and ``tables``
     are comma-separated names, empty for every one; run as the calling role."""
     found = await search_as(
         state,

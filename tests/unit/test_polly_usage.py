@@ -26,6 +26,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
+from provisa.api import search_commands
 from provisa.api.mcp import chat as chat_mod
 from provisa.api.mcp import polly_usage
 from provisa.api.mcp.polly_usage import Price, PriceTableError, Usage
@@ -82,7 +83,6 @@ def _anthropic_usage(fresh, out, read, written):
 
 @pytest.mark.asyncio
 async def test_every_anthropic_call_caches_its_prefix_and_the_turn_reports_its_usage(monkeypatch):
-    from provisa.api.mcp import tools as mcp_tools
 
     monkeypatch.setenv("PROVISA_MCP_CHAT_MODEL", "claude-haiku-5-5")
     first = SimpleNamespace(
@@ -100,7 +100,7 @@ async def test_every_anthropic_call_caches_its_prefix_and_the_turn_reports_its_u
     async def _search(_state, _role, _query, k=5):
         return []
 
-    monkeypatch.setattr(mcp_tools, "search_catalog", _search)
+    monkeypatch.setattr(search_commands, "search_catalog", _search)
     convo = [{"role": "user", "content": "where is revenue?"}]
     events = [ev async for ev in chat_mod.run_chat(_state(), "analyst", convo)]
 

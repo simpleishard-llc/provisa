@@ -37,11 +37,12 @@ from provisa.api.admin.capabilities import (
     require_right_in_domains_request,
     right_domain_refusal,
 )
+from provisa.api.engine_error_names import client_value
 from provisa.api.errors import ApiError
 from provisa.compiler.context import ModelNotServable
 from provisa.compiler.sql_types import is_integer_type
 from provisa.entities import groundings, store
-from provisa.entities.model import ENTITIES_DOMAIN_ID, EntityRefused
+from provisa.entities.model import DEFAULT_BLOCK_SIZE_LIMIT, ENTITIES_DOMAIN_ID, EntityRefused
 from provisa.entities.normalize import UnknownRule
 from provisa.entities.weights import explain
 from provisa.security.rights import Capability
@@ -179,8 +180,35 @@ def _scan(name: str) -> dict:
         "state": status.state,
         "refreshed_at": status.refreshed_at,
         "domains": list(status.domains),
-        "error": status.error,
+        "error": client_value(status.error),
     }
+
+
+def _blocking_keys(value: Any) -> list[str] | None:
+    """REQ-2374: a request's blocking keys: a list of key names, or null for the roles'
+    defaults."""
+    if value is None:
+        return None
+    if not isinstance(value, list) or not all(isinstance(k, str) for k in value):
+        raise ApiError(
+            400,
+            "entity.bad_blocking_key",
+            f"Blocking keys are a list of key names, not {value!r}",
+            key=str(value),
+        )
+    return value
+
+
+def _block_size_limit(value: Any) -> int:
+    """REQ-2374: a request's block size limit: a whole number of rows (checked by the store)."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ApiError(
+            400,
+            "entity.bad_block_size_limit",
+            f"A block size limit is a whole number of rows, not {value!r}",
+            limit=str(value),
+        )
+    return value
 
 
 def _public(entity: dict) -> dict:
@@ -195,6 +223,9 @@ def _public(entity: dict) -> dict:
         "survivorship": entity["survivorship"],
         "fuzzy_threshold": entity["fuzzy_threshold"],
         "name_frequency_threshold": entity["name_frequency_threshold"],
+        # REQ-2374: null blocks by the roles' defaults.
+        "blocking_keys": entity["blocking_keys"],
+        "block_size_limit": entity["block_size_limit"],
         "owner": entity["created_by"],
         "created_at": entity["created_at"].isoformat() if entity["created_at"] else None,
         "scan": _scan(entity["name"]),
@@ -205,7 +236,7 @@ def _public(entity: dict) -> dict:
 async def grounded_columns(request: Request) -> dict:
     """The entities each grounded column the caller reaches feeds, by table id and column: what
     the tables page shows beside a column."""
-    require_active_org_id(request)
+    _require_reader(request)
     allowed = allowed_domains_request(request)
     pool = await _pool()
     async with pool.acquire() as conn:
@@ -239,6 +270,28 @@ async def vetoed_pairs(request: Request) -> dict:
         rows.extend(await _entity_tables.vetoes(name, sorted(fed)))
     shown = [r for r in rows if allowed is None or r["domain_id"] in allowed]
     return {"vetoes": shown, "hidden_count": len(rows) - len(shown)}
+
+
+@router.get("/blocks")
+async def oversized_blocks(request: Request) -> dict:
+    """REQ-2374 (Context Health): every entity's blocks past its block size limit -- never
+    compared, so no fuzzy candidate comes of them -- each with its key, value and size, in the
+    domains the caller reaches; the others are counted."""
+    from provisa.api import _entity_tables
+
+    _require_steward(request)
+    allowed = allowed_domains_request(request)
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        sources = await groundings.entity_sources(cast("Connection", conn))
+    domains: dict[str, set[str]] = {}
+    for s in sources:
+        domains.setdefault(s["entity"], set()).add(s["domain_id"])
+    rows: list[dict] = []
+    for name, fed in sorted(domains.items()):
+        rows.extend(await _entity_tables.blocks(name, sorted(fed)))
+    shown = [r for r in rows if allowed is None or r["domain_id"] in allowed]
+    return {"blocks": shown, "hidden_count": len(rows) - len(shown)}
 
 
 def _grounding_row(g: dict, entity: str | None, reference: dict | None) -> dict:
@@ -663,6 +716,13 @@ async def create_entity(request: Request) -> dict:
                     name_frequency_threshold=_threshold(
                         body.get("name_frequency_threshold"), "name_frequency"
                     ),
+                    blocking_keys=_blocking_keys(body.get("blocking_keys")),
+                    # REQ-2374: a body stating no limit takes the entity's design default.
+                    block_size_limit=(
+                        DEFAULT_BLOCK_SIZE_LIMIT
+                        if body.get("block_size_limit") is None
+                        else _block_size_limit(body["block_size_limit"])
+                    ),
                     by=by,
                 )
                 await _servable(c)
@@ -696,6 +756,13 @@ async def update_entity(request: Request, name: str) -> dict:
                     ),
                     no_name_frequency="name_frequency_threshold" in body
                     and body["name_frequency_threshold"] is None,
+                    blocking_keys=_blocking_keys(body.get("blocking_keys")),
+                    default_blocking="blocking_keys" in body and body["blocking_keys"] is None,
+                    block_size_limit=(
+                        None
+                        if body.get("block_size_limit") is None
+                        else _block_size_limit(body["block_size_limit"])
+                    ),
                     canonical=body.get("canonical"),
                     closed=body.get("closed"),
                 )

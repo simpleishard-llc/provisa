@@ -21,14 +21,19 @@ a code source is landed (it has no attach connector for code sources: a warehous
 engine sharing no directory with Provisa for the identity it presents,
 provisa/codesource/engine_identity.py); so is a built source's table on an engine that attaches
 dev-mode sidecars alone, presenting no TLS identity (ClickHouse, ``CodeHost.attaches_built``).
+A built-in code source (OpenAPI, remote GraphQL, OData) is always in dev mode: it is attached
+through its sidecar and landed by the same rules (``languages.ATTACHED_CODE_TYPES``).
 """
 
 # Requirements: REQ-2100, REQ-2267
 from __future__ import annotations
 
+import logging
 from typing import Any
 
-from provisa.codesource.source import CODE_SOURCE_TYPES
+from provisa.codesource.languages import ATTACHED_CODE_TYPES
+
+log = logging.getLogger(__name__)
 
 
 def mapping_of(state: Any, source_id: str) -> dict:
@@ -68,7 +73,7 @@ def attached(state: Any, table: dict) -> bool:
     from provisa.codesource.remote_sources import BUILT, mode_of
 
     source_type = (getattr(state, "source_types", None) or {}).get(table["source_id"], "")
-    if source_type not in CODE_SOURCE_TYPES or not engine_attaches(state, source_type):
+    if source_type not in ATTACHED_CODE_TYPES or not engine_attaches(state, source_type):
         return False
     mapping = mapping_of(state, table["source_id"])
     if mode_of(mapping) != BUILT:
@@ -97,9 +102,12 @@ def answered_live(state: Any, table: dict) -> bool:
     # floored as a whole), or it never expires and has landed (REQ-2031).
     if table.get("id") in routes.floored or key in routes.kept_for_good:
         return False
-    # Only the table's own declared landing TTL decides: the response cache is a request's opt-in
-    # (REQ-544), never a reason to land a table.
+    # The declared landing TTL decides, one rule for every code source (REQ-2267, REQ-1907): the
+    # table's own, else its source's (``role_ttl.declared_cache_ttl``). The response cache is a
+    # request's opt-in (REQ-544), never a reason to land a table.
     declared = table.get("cache_ttl")
+    if declared is None:
+        declared = state.source_cache[table["source_id"]]["cache_ttl"]
     return declared is None or int(declared) <= 0
 
 
@@ -126,6 +134,24 @@ def _schemas(tables: list, source_ids: Any) -> dict[str, str]:
         for sid in source_ids
         if (found := sorted({t["schema_name"] for t in tables if t["source_id"] == sid}))
     }
+
+
+async def seed_config_declared_builtin(
+    source_id: str,
+    source_type: str,
+    mapping: dict,
+    path: str | None,
+    ctx: Any,
+    graphql_remote_config: Any,
+) -> None:
+    """REQ-2267: a config-declared built-in source (openapi, graphql_remote, odata) that was
+    not saved through the admin path lacks ``code: {kind: builtin}``; write its code and record
+    it in ``mapping`` (in place) — the same path an admin save uses, so there is one path for
+    both admin saves and startup seeds.  ``ctx`` is a :class:`~provisa.codesource.source.Context`;
+    ``graphql_remote_config`` is the deployment's graphql_remote limits."""
+    from provisa.codesource import builtin
+
+    await builtin.write(source_id, source_type, mapping, path, ctx, graphql_remote_config)
 
 
 async def prepare(state: Any) -> None:
@@ -155,8 +181,12 @@ async def _prepare_dev(state: Any) -> None:
     prepared now, whose sidecar the attach starts, and the schemas its tables are registered
     under. A sidecar serving other code than the source's now is stopped first, and the engine's
     catalog of it dropped (pgwire_sidecar.retire_changed); the engine drops its catalog of a
-    forgotten source's too (:func:`_drop_on_engine`)."""
+    forgotten source's too (:func:`_drop_on_engine`).
+    A config-declared built-in source (openapi, graphql_remote, odata) that was not saved through
+    the admin path lacks ``code: {kind: builtin}``; it is written here before it is prepared,
+    the same path the admin save uses (:func:`seed_config_declared_builtin`)."""
     from provisa.codesource import pgwire_sidecar
+    from provisa.codesource.languages import BUILTIN_TYPES
     from provisa.codesource.remote_sources import BUILT, mode_of
     from provisa.codesource.source import context_for
     from provisa.codesource.source import prepare as prepare_code
@@ -167,7 +197,7 @@ async def _prepare_dev(state: Any) -> None:
     dev = {
         sid: row
         for sid, row in rows.items()
-        if row.get("type") in CODE_SOURCE_TYPES and mode_of(row.get("mapping") or {}) != BUILT
+        if row.get("type") in ATTACHED_CODE_TYPES and mode_of(row.get("mapping") or {}) != BUILT
     }
     attaching = _attaching(state, dev, built=False)
     if not attaching:
@@ -176,13 +206,46 @@ async def _prepare_dev(state: Any) -> None:
     org_id = require_current_org()
     ctx = await context_for(state)
     tables = getattr(state, "tables", None) or []
+    graphql_remote_config = getattr(getattr(state, "config", None), "graphql_remote", None)
     for connector in attaching:
         source_type = getattr(connector, "source_type")
         mine = {sid: row for sid, row in dev.items() if row["type"] == source_type}
         schemas = _schemas(tables, mine)
         named: dict[str, DevSource] = {}
         for sid in schemas:  # a source with no registered table has nothing to attach
-            prepared = await prepare_code(sid, source_type, mine[sid]["mapping"], ctx)
+            mapping = mine[sid]["mapping"]
+            if source_type in BUILTIN_TYPES and not (mapping.get("code") or {}).get("kind"):
+                # REQ-2267: config-declared built-in source not yet saved through the admin path;
+                # write its code the same way an admin save does, then persist to the model store.
+                from provisa.codesource.bundle import BundleRefused
+
+                try:
+                    await seed_config_declared_builtin(
+                        sid, source_type, mapping, mine[sid].get("path"), ctx, graphql_remote_config
+                    )
+                except BundleRefused as exc:
+                    # REQ-2267: an unreachable built-in source at startup must not stop the server.
+                    # The source is logged unavailable by name; the next schema build retries it.
+                    log.warning(
+                        "source %r: its built-in code could not be written: %s; "
+                        "it is unavailable until the next schema build",
+                        sid,
+                        exc,
+                    )
+                    continue
+                model_db = getattr(state, "model_db", None)
+                if model_db is not None:
+                    from sqlalchemy import update as _sa_update
+
+                    from provisa.core.schema_org import sources as _sources_t
+
+                    async with model_db.acquire() as _conn:
+                        await _conn.execute_core(
+                            _sa_update(_sources_t)
+                            .where(_sources_t.c.id == sid)
+                            .values(mapping=mapping)
+                        )
+            prepared = await prepare_code(sid, source_type, mapping, ctx)
             pgwire_sidecar.retire_changed(prepared)
             named[sid] = DevSource(prepared, schemas[sid])
         connector.remember_dev(org_id, named)
@@ -216,7 +279,7 @@ async def _prepare_built(state: Any) -> None:
     built = {
         sid: row
         for sid, row in rows.items()
-        if row.get("type") in CODE_SOURCE_TYPES and mode_of(row.get("mapping") or {}) == BUILT
+        if row.get("type") in ATTACHED_CODE_TYPES and mode_of(row.get("mapping") or {}) == BUILT
     }
     # An engine that never attaches a built host (ClickHouse) lands its built sources; one that
     # cannot be given the identity now (a Postgres engine sharing no directory) refuses each by

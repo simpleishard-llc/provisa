@@ -8,6 +8,7 @@
     "browse": "Parcourir…",
     "reachLive": "Direct (lu sur place)",
     "reachLiveDev": "Direct en mode développement ; les sources compilées sont copiées",
+    "reachLiveDevIdentity": "Direct en mode développement ; les sources compilées nécessitent le répertoire d'identité du moteur",
     "reachReplica": "Réplique (copie rafraîchie)",
     "reachLiveOn": "Direct uniquement sur {{engines}}",
     "reachNone": "Inaccessible depuis ce moteur",

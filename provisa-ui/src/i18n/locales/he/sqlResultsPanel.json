@@ -14,6 +14,7 @@
     "copied": "הועתק",
     "copy": "העתקה",
     "rowCount_one": "שורה {{count}}",
+    "rowCount_two": "{{count}} שורות",
     "rowCount_other": "{{count}} שורות",
     "filteredFrom": " (מסונן מתוך {{count}})",
     "firstPage": "עמוד ראשון",

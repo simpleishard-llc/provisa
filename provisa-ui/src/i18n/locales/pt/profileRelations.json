@@ -11,6 +11,7 @@
     "legendRatio": "a categoria explica o número",
     "legendDependence": "depende de (a seta aponta para a coluna dependente)",
     "tipLinks_one": "Relações: {{count}}",
+    "tipLinks_many": "Relações: {{count}}",
     "tipLinks_other": "Relações: {{count}}",
     "columns": "Colunas",
     "noLinks": "Nenhuma relação com esta intensidade.",

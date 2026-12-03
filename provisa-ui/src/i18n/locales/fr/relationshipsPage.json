@@ -12,6 +12,7 @@
     "suggestWithAi": "Suggérer avec l'IA",
     "clearRejections": "Effacer les rejets",
     "clearedRejections": "{{count}} rejet effacé.",
+    "clearedRejections_many": "{{count}} de rejets effacés.",
     "clearedRejections_other": "{{count}} rejets effacés.",
     "domain": "Domaine",
     "source": "Source",

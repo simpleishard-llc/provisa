@@ -137,7 +137,7 @@ def test_org_admin_is_served_what_it_writes_through_data_steward(column):
 def test_a_role_with_no_grant_is_still_refused(statement):
     """The grants are org_admin's: the demo's analyst, even holding the write right, holds
     none."""
-    with pytest.raises(WriteNotAdmitted, match="role 'analyst' holds no"):
+    with pytest.raises(WriteNotAdmitted, match="role 'analyst' is not permitted to"):
         apply_governance(statement, _governance("analyst", ["write"]))
 
 

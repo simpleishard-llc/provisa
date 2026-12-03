@@ -499,7 +499,7 @@ def test_an_open_alpha_below_the_newest_tag_still_skips_the_night(lines, capsys)
     _skipped_for_open(nightly, work, capsys, origin, "release/v0.1.0-alpha.6")
 
 
-def test_a_tagged_alpha_not_yet_merged_back_is_still_open(lines, capsys):
+def test_a_tagged_published_alpha_with_its_branch_kept_does_not_block(lines, capsys):
     origin, work = lines
     nightly = _module("release_nightly")
     _git(work, "checkout", "-q", "-b", "release/v0.1.0-alpha.6", "main")
@@ -507,7 +507,8 @@ def test_a_tagged_alpha_not_yet_merged_back_is_still_open(lines, capsys):
     _git(work, "tag", "-a", "v0.1.0-alpha.6", "-m", "x")
     _git(work, "push", "-q", "origin", "release/v0.1.0-alpha.6", "refs/tags/v0.1.0-alpha.6")
     _land_on_main(work, "c.txt")
-    _skipped_for_open(nightly, work, capsys, origin, "release/v0.1.0-alpha.6")
+    assert nightly.main(["--repo", str(work)]) == 0
+    assert _output(capsys.readouterr().out) == {"version": "v0.1.0-alpha.7"}
 
 
 def test_an_alpha_tagged_and_merged_back_lets_the_night_proceed(lines, capsys):
@@ -789,3 +790,92 @@ def test_no_workflow_keeps_a_door_only_the_verifier_used():
     ):
         assert name not in callers
         assert "workflow_call" not in _on(_load(name)), name
+
+
+@pytest.fixture(autouse=True)
+def fake_gh(tmp_path, monkeypatch) -> Path:
+    """A ``gh`` on PATH answering ``release view <tag> --json isDraft,assets`` from <dir>/<tag>.json:
+    a published release with every installer asset unless the file says ``missing``, a draft, or
+    lists other assets."""
+    bin_dir = tmp_path / "ghbin"
+    state = tmp_path / "ghstate"
+    bin_dir.mkdir()
+    state.mkdir()
+    script = bin_dir / "gh"
+    script.write_text(
+        "#!/usr/bin/env python3\n"
+        "import json, os, sys\n"
+        "tag = sys.argv[3]\n"
+        "path = os.path.join(os.environ['FAKE_GH_DIR'], tag + '.json')\n"
+        "state = open(path).read() if os.path.exists(path) else ''\n"
+        "if state == 'missing':\n"
+        "    sys.stderr.write('release not found\\n')\n"
+        "    sys.exit(1)\n"
+        "names = json.loads(state)['assets'] if state else [\n"
+        "    f'Provisa-{tag}-macOS.dmg', f'Provisa-{tag}-linux-x86_64.AppImage',\n"
+        "    f'Provisa-{tag}-windows-x64.exe', f'provisa-jdbc-{tag}.jar']\n"
+        "draft = bool(state) and json.loads(state).get('draft', False)\n"
+        "print(json.dumps({'isDraft': draft, 'assets': [{'name': n} for n in names]}))\n"
+    )
+    script.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("FAKE_GH_DIR", str(state))
+    return state
+
+
+def _tag_alpha(work: Path, n: int, branch: bool = True) -> None:
+    version = f"v0.1.0-alpha.{n}"
+    _git(work, "tag", "-a", version, "-m", version, "main")
+    _git(work, "push", "-q", "origin", f"refs/tags/{version}")
+    if branch:
+        _git(work, "push", "-q", "origin", f"main:refs/heads/release/{version}")
+
+
+def test_published_alphas_keep_their_branches_and_do_not_block_the_cut(lines, capsys):
+    origin, work = lines
+    nightly = _module("release_nightly")
+    for n in range(6, 9):
+        _tag_alpha(work, n)
+    _land_on_main(work, "c.txt")
+    assert nightly.main(["--repo", str(work)]) == 0
+    assert _output(capsys.readouterr().out) == {"version": "v0.1.0-alpha.9"}
+    assert _remote(origin, "refs/heads/release/v0.1.0-alpha.9") == _remote(
+        origin, "refs/heads/main"
+    )
+
+
+def test_kept_tagged_branches_with_main_unmoved_skip_the_night(lines, capsys):
+    origin, work = lines
+    nightly = _module("release_nightly")
+    for n in range(6, 9):
+        _tag_alpha(work, n)
+    _skipped(nightly, work, capsys, origin)
+
+
+def test_an_untagged_old_branch_blocks_the_cut_and_is_named(lines, capsys):
+    origin, work = lines
+    nightly = _module("release_nightly")
+    _tag_alpha(work, 6)
+    _git(work, "push", "-q", "origin", "main:refs/heads/release/v0.1.0-alpha.7")
+    _land_on_main(work, "c.txt")
+    _skipped_for_open(nightly, work, capsys, origin, "release/v0.1.0-alpha.7: no tag")
+
+
+@pytest.mark.parametrize(
+    "state, reason",
+    [
+        ("missing", "its GitHub release is missing"),
+        ('{"draft": true, "assets": []}', "its GitHub release is still a draft"),
+        ('{"draft": false, "assets": []}', "its GitHub release lacks assets"),
+    ],
+)
+def test_a_tagged_release_that_is_not_fully_published_blocks_the_cut(
+    lines, capsys, fake_gh, state, reason
+):
+    origin, work = lines
+    nightly = _module("release_nightly")
+    _tag_alpha(work, 6)
+    _tag_alpha(work, 7)
+    (fake_gh / "v0.1.0-alpha.6.json").write_text(state)
+    _land_on_main(work, "c.txt")
+    _skipped_for_open(nightly, work, capsys, origin, f"v0.1.0-alpha.6: {reason}")

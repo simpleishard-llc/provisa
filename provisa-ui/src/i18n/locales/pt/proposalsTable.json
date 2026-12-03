@@ -23,6 +23,7 @@
     "applyBoth": "Aceitar {{accept}}, nunca sugerir {{notAgain}}",
     "applied": "{{accepted}} aceitas, {{notAgain}} que não serão recomendadas de novo.",
     "failed": "{{count}} não pôde ser aplicada:",
+    "failed_many": "{{count}} não puderam ser aplicadas:",
     "failed_other": "{{count}} não puderam ser aplicadas:",
     "none": "Esta execução não tem mais nenhuma proposta a decidir.",
     "reason": {
@@ -67,6 +68,7 @@
     "likelyCoincidence": "Provavelmente uma coincidência: ambas as colunas são os IDs substitutos das próprias tabelas e o modelo não propôs o par, por isso não começa marcada.",
     "keyMatchOnly": "Pontuada apenas pela correspondência de chaves, por isso não começa marcada.",
     "hiddenByFilter_one": "{{count}} linha está oculta pelo filtro.",
+    "hiddenByFilter_many": "{{count}} de linhas estão ocultas pelo filtro.",
     "hiddenByFilter_other": "{{count}} linhas estão ocultas pelo filtro.",
     "editAria": "Editar {{name}}",
     "needsColumns": "A sua origem não indica colunas: escolha-as em Editar para aceitá-la."

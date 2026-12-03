@@ -15,7 +15,9 @@
       "written_table_not_registered": "'{{table}}' is not a registered table of source '{{source_id}}'",
       "function_exists": "Function '{{name}}' already exists",
       "webhook_exists": "Webhook '{{name}}' already exists",
-      "mask_constant_not_text": "A constant mask on a non-text column reads as NULL; only NULL can be saved: {{column}} ({{type}})"
+      "mask_constant_not_text": "A constant mask on a non-text column reads as NULL; only NULL can be saved: {{column}} ({{type}})",
+      "system_command_read_only": "'{{name}}' is a system command: its definition cannot be edited",
+      "system_command_not_found": "'{{name}}' is not a system command"
     },
     "ai_models": {
       "vector_model_fields_required": "each vector_models entry requires id, provider, and dimensions",

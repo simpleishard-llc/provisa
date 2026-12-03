@@ -25,7 +25,7 @@ key) is a governed table of the Entities domain; each source domain's link table
 domain's rows to hub keys with a score.
 """
 
-# Requirements: REQ-2281
+# Requirements: REQ-2281, REQ-2374
 
 from __future__ import annotations
 
@@ -36,6 +36,7 @@ from provisa.core.domain_policy import ENTITIES_DOMAIN_ID
 from provisa.entities.normalize import IDENTIFIER_KIND_RULES, NAME_RULES
 
 __all__ = [
+    "DEFAULT_BLOCK_SIZE_LIMIT",
     "DISCLOSURES",
     "ENTITIES_DOMAIN_ID",
     "MATCHED_ROLES",
@@ -62,6 +63,11 @@ ROLES: tuple[str, ...] = ("name", "identifier", "surrogate", "attribute")
 MATCHED_ROLES: frozenset[str] = frozenset({"name", "identifier"})
 
 
+#: REQ-2374: the most rows a block may hold and still be compared, where an entity states no limit
+#: of its own; a block past its entity's limit is reported, never compared whole.
+DEFAULT_BLOCK_SIZE_LIMIT = 1000
+
+
 class EntityRefused(ValueError):
     """An entity change refused, with the API code and parameters that name why."""
 
@@ -77,7 +83,8 @@ class Entity:
     kind, its aliases (normalized name -> normalized name it matches as), its negative aliases,
     its disclosure, its survivorship rule, its fuzzy-matching threshold, its name frequency
     threshold, its canonical sources
-    (``<table>.<column>`` in precedence) and whether it is closed."""
+    (``<table>.<column>`` in precedence), whether it is closed, and its blocking keys and block
+    size limit."""
 
     name: str
     #: REQ-2281 (amended 2026-12-01): the name role's rules; the requirement states them
@@ -98,6 +105,11 @@ class Entity:
     name_frequency_threshold: float | None = None
     canonical: tuple[str, ...] = ()
     closed: bool = False
+    #: REQ-2374: the keys fuzzy matching blocks by (:mod:`provisa.entities.blocking`); None: the
+    #: defaults of the roles of the entity's groundings.
+    blocking_keys: tuple[str, ...] | None = None
+    #: REQ-2374: the most rows a block may hold and still be compared.
+    block_size_limit: int = DEFAULT_BLOCK_SIZE_LIMIT
 
     def identifier_kind_rules(self, kind: str) -> tuple[str, ...] | None:
         """The rules identifiers of ``kind`` are normalized by: the entity's, else the ones the

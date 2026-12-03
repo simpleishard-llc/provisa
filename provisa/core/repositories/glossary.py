@@ -28,6 +28,7 @@ both (``core.glossary.agent_view``).
 
 from provisa.core import model_change, model_uri
 from provisa.core.model_row_rules import as_delete
+from provisa.core.ontology_exclusion import excluded_columns
 from collections.abc import Collection
 from typing import TYPE_CHECKING, Any
 
@@ -665,6 +666,8 @@ async def _concept_of(conn: "Connection", table_id: int) -> str:
             )
         )
     ).fetchone()
+    if row is None:
+        raise ValueError(f"table {table_id} is not registered")
     return table_concept(row.alias or row.table_name)
 
 
@@ -804,6 +807,11 @@ async def sync_table_refs(
     table's business name -- it qualifies TOO-GENERIC phrases (employees.first_name ->
     "employee first name") so unrelated tables' name/date/id columns never over-merge.
     """
+    # REQ-1387 (THE TECHNICAL TAG EXCLUDES): a column tagged technical holds no ref. Left out of
+    # the current set, an excluded column's existing ref departs and its term settles as for any
+    # departed column; an untagged column is new again and derives its term.
+    excluded = await excluded_columns(conn, table_id)
+    columns = [c for c in columns if c[0] not in excluded]
     existing = {
         r.column_name: r.term_id
         for r in (
@@ -870,6 +878,40 @@ async def sync_table_refs(
         orphaned.discard(term_id)
     if orphaned:
         await _settle_terms(conn, orphaned, domains_before=domains_before)
+
+
+async def resync_table_refs(conn: "Connection", table_id: int) -> None:
+    """Reconcile the table's refs from its stored columns, as its registration does -- for a
+    change to the table's ontology exclusion (REQ-1387), which moves no column."""
+    row = (
+        await conn.execute_core(
+            select(
+                registered_tables.c.alias,
+                registered_tables.c.table_name,
+                registered_tables.c.domain_id,
+            ).where(registered_tables.c.id == table_id)
+        )
+    ).fetchone()
+    if row is None:
+        raise ValueError(f"table {table_id} is not registered")
+    stored = (
+        await conn.execute_core(
+            select(table_columns.c.column_name, table_columns.c.alias)
+            .where(
+                (table_columns.c.table_id == table_id)
+                & table_columns.c.native_filter_type.is_(None)
+                & ~table_columns.c.column_name.startswith("_nf_")
+            )
+            .order_by(table_columns.c.id)
+        )
+    ).fetchall()
+    await sync_table_refs(
+        conn,
+        table_id,
+        [(c.column_name, c.alias or c.column_name) for c in stored],
+        domain=row.domain_id,
+        table_context=row.alias or row.table_name,
+    )
 
 
 @dataclass(frozen=True)

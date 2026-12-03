@@ -17,6 +17,8 @@ silent.
 
 from __future__ import annotations
 
+from provisa.api import search_commands
+
 from unittest.mock import AsyncMock
 import types
 from contextlib import asynccontextmanager
@@ -180,7 +182,6 @@ async def test_export_excluded_toggle_round_trips_and_notifies(control_plane, mo
 async def test_retiring_moves_the_columns_to_the_successor_and_hides_the_term_from_mcp_search(
     control_plane, monkeypatch
 ):
-    from provisa.api.mcp import tools
 
     async with _surface(control_plane, monkeypatch) as (db, notified):
         state = RoleState(
@@ -213,11 +214,11 @@ async def test_retiring_moves_the_columns_to_the_successor_and_hides_the_term_fr
         detail = await glossary_router.get_term(_request(), customer)
         assert detail["status"] == "retired" and detail["refs"] == []
         assert detail["status_reason"] == "Renamed."
-        assert await tools.search_terms(state, "analyst", "customer") == []
+        assert await search_commands.search_terms(state, "analyst", "customer") == []
         await glossary_router.approve_term(_request(), client)  # a steward's choice (REQ-1387)
-        assert [h["name"] for h in await tools.search_terms(state, "analyst", "client")] == [
-            "client"
-        ]
+        assert [
+            h["name"] for h in await search_commands.search_terms(state, "analyst", "client")
+        ] == ["client"]
         restored = await glossary_router.restore_term(_request(), customer)
         assert restored["status"] == "draft"  # an empty Concept: its columns stayed on client
         assert notified[-3:] == [
@@ -370,7 +371,6 @@ async def test_generate_definition_drafts_without_persisting(control_plane, monk
 
 
 async def test_mcp_search_terms_requires_role_and_returns_refs(control_plane, monkeypatch):
-    from provisa.api.mcp import tools
 
     async with _surface(control_plane, monkeypatch) as (db, _notified):
         state = RoleState(
@@ -383,19 +383,19 @@ async def test_mcp_search_terms_requires_role_and_returns_refs(control_plane, mo
         )
         customer = await _term_id("customer")
         # Draft terms are proposals; the search surface offers what a steward approved.
-        assert await tools.search_terms(state, "analyst", "customer") == []
+        assert await search_commands.search_terms(state, "analyst", "customer") == []
         await glossary_router.update_term(
             _with_json(_request(), {"definition": "The buyer."}), customer
         )
-        assert await tools.search_terms(state, "analyst", "customer") == []
+        assert await search_commands.search_terms(state, "analyst", "customer") == []
         await glossary_router.approve_term(_request(), customer)
-        hits = await tools.search_terms(state, "analyst", "customer")
+        hits = await search_commands.search_terms(state, "analyst", "customer")
         assert [t["name"] for t in hits] == ["customer"]
         assert hits[0]["refs"][0]["column_name"] == "cust_id"
         with pytest.raises(PermissionError):
-            await tools.search_terms(state, "nobody", "customer")
+            await search_commands.search_terms(state, "nobody", "customer")
         with pytest.raises(ValueError):
-            await tools.search_terms(state, "analyst", "   ")
+            await search_commands.search_terms(state, "analyst", "   ")
 
 
 async def test_relationship_assistant_steers_to_grounding_types(control_plane, monkeypatch):

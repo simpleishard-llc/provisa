@@ -18,6 +18,8 @@ with the suspicious activity report a customer's deposits just under $10,000 cal
 
 from __future__ import annotations
 
+from provisa.api import search_commands
+
 import json
 import math
 import re
@@ -668,7 +670,9 @@ async def test_the_assistant_s_tool_walks_the_glossary(api, monkeypatch):
     async with api.acquire() as conn:
         await _library(conn)
     question = "Who is a client?"
-    found = await tools.search_reference_library(cast(Any, state), "analyst", question, k=2)
+    found = await search_commands.search_reference_library(
+        cast(Any, state), "analyst", question, k=2
+    )
     via = [f for f in found if f["reached"].startswith("via ")]
     assert via and via[0]["term"] == "account"
     assert via[0]["term_definition"] == "Where a client's money is held."

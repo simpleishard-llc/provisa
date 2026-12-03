@@ -40,7 +40,7 @@
     "fuzzyThresholdHelp": "Les valeurs au moins aussi proches de la valeur d'une autre entité y sont aussi liées comme candidats notés ; elles ne fusionnent jamais. Vide : correspondance exacte uniquement.",
     "fuzzyThresholdNone": "Aucun",
     "nameFrequencyLabel": "Seuil de nom courant",
-    "nameFrequencyHelp": "Un nom porté par plus de cette part des lignes de nom de l'entité (0,01 vaut 1 %) est trop courant pour fusionner : les lignes qui le partagent sont liées entre elles comme candidats notés. Vide : tout nom identique fusionne, avec une note d'autant plus basse qu'il est courant.",
+    "nameFrequencyHelp": "Les noms aussi courants ne sont pas fusionnés. Si plus de cette part des lignes de l'entité porte le même nom (0,01 = 1 %), les lignes portant ce nom restent séparées et sont proposées comme correspondances possibles. Laissez vide pour fusionner toute correspondance exacte de nom, avec une note d'autant plus basse que le nom est courant.",
     "nameFrequencyNone": "Aucun",
     "edit": "Modifier",
     "definitionLabel": "Définition",
@@ -77,6 +77,13 @@
       "review": "Revue",
       "settings": "Paramètres"
     },
+    "panelTabs": "Sections de l'entité",
+    "panelTab": {
+      "overview": "Aperçu",
+      "sources": "Sources",
+      "matching": "Correspondance",
+      "references": "Références"
+    },
     "emptyOntology": "Créez-en une depuis le panneau d'un terme sur la page Ontologie.",
     "closedLabel": "Fermée",
     "closedYes": "Oui : seules les sources canoniques créent des lignes du hub",
@@ -101,6 +108,7 @@
     "rulesStated": "{{rules}} (les règles de l'exigence)",
     "noRules": "Aucune",
     "linkCount_one": "{{count}} lien",
+    "linkCount_many": "{{count}} de liens",
     "linkCount_other": "{{count}} liens",
     "hiddenReferences": "Références dans des domaines que vous ne pouvez pas lire : {{count}}",
     "edgesTitle": "Arêtes",
@@ -109,6 +117,19 @@
     "hiddenEdges": "Dans des domaines que vous ne pouvez pas lire : {{count}}",
     "saved": "Enregistré.",
     "savedRequested_one": "Enregistré. {{count}} changement de rôle a été envoyé aux intendants de son domaine.",
-    "savedRequested_other": "Enregistré. {{count}} changements de rôle ont été envoyés aux intendants de leurs domaines."
+    "savedRequested_many": "Enregistré. {{count}} de changements de rôle ont été envoyés aux intendants de leurs domaines.",
+    "savedRequested_other": "Enregistré. {{count}} changements de rôle ont été envoyés aux intendants de leurs domaines.",
+    "blockingKeysLabel": "Clés de blocage",
+    "blockingKeysHelp": "La correspondance approximative ne compare une ligne qu'aux lignes qui partagent un bloc avec elle : la même valeur de l'une de ces clés. Aucune choisie : la clé phonétique et le premier mot d'un nom.",
+    "blockingKeysDefault": "Clé phonétique et premier mot",
+    "blockSizeLimitLabel": "Taille maximale de bloc",
+    "blockSizeLimitHelp": "Un bloc contenant plus de lignes que cette limite n'est jamais comparé ; il est listé dans Context Health pour que sa clé puisse être resserrée.",
+    "blockingKey": {
+      "phonetic": "Clé phonétique",
+      "first_token": "Premier mot",
+      "last_token": "Dernier mot",
+      "prefix": "{{n}} premiers caractères",
+      "identifierPrefix": "{{n}} premiers caractères de {{kind}}"
+    }
   }
 }

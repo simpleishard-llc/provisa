@@ -40,7 +40,7 @@
     "fuzzyThresholdHelp": "Valores pelo menos tão semelhantes ao valor de outra entidade também são vinculados a ela como candidatos pontuados; nunca são mesclados. Em branco: apenas correspondência exata.",
     "fuzzyThresholdNone": "Nenhum",
     "nameFrequencyLabel": "Limite de nome comum",
-    "nameFrequencyHelp": "Um nome presente em mais do que esta fração das linhas de nome da entidade (0,01 é 1%) é comum demais para ser mesclado: as linhas que o compartilham são vinculadas entre si como candidatos pontuados. Em branco: todo nome igual é mesclado, com pontuação menor quanto mais comum for.",
+    "nameFrequencyHelp": "Nomes tão comuns não são mesclados. Se mais do que esta fração das linhas da entidade tiver o mesmo nome (0,01 = 1%), as linhas com esse nome ficam separadas e são oferecidas como possíveis correspondências. Deixe em branco para mesclar toda correspondência exata de nome, com pontuação menor quanto mais comum for o nome.",
     "nameFrequencyNone": "Nenhum",
     "edit": "Editar",
     "definitionLabel": "Definição",
@@ -77,6 +77,13 @@
       "review": "Revisão",
       "settings": "Configurações"
     },
+    "panelTabs": "Seções da entidade",
+    "panelTab": {
+      "overview": "Visão geral",
+      "sources": "Fontes",
+      "matching": "Correspondência",
+      "references": "Referências"
+    },
     "emptyOntology": "Crie uma a partir do painel de um termo na página Ontologia.",
     "closedLabel": "Fechada",
     "closedYes": "Sim: só as fontes canônicas criam linhas do hub",
@@ -101,6 +108,7 @@
     "rulesStated": "{{rules}} (as regras do requisito)",
     "noRules": "Nenhuma",
     "linkCount_one": "{{count}} vínculo",
+    "linkCount_many": "{{count}} de vínculos",
     "linkCount_other": "{{count}} vínculos",
     "hiddenReferences": "Referências em domínios que você não pode ler: {{count}}",
     "edgesTitle": "Arestas",
@@ -109,6 +117,19 @@
     "hiddenEdges": "Em domínios que você não pode ler: {{count}}",
     "saved": "Salvo.",
     "savedRequested_one": "Salvo. {{count}} alteração de papel foi enviada aos stewards do seu domínio.",
-    "savedRequested_other": "Salvo. {{count}} alterações de papel foram enviadas aos stewards dos seus domínios."
+    "savedRequested_many": "Salvo. {{count}} de alterações de papel foram enviadas aos stewards dos seus domínios.",
+    "savedRequested_other": "Salvo. {{count}} alterações de papel foram enviadas aos stewards dos seus domínios.",
+    "blockingKeysLabel": "Chaves de bloqueio",
+    "blockingKeysHelp": "A correspondência aproximada compara uma linha apenas com as linhas que compartilham um bloco com ela: o mesmo valor de uma destas chaves. Nenhuma escolhida: a chave fonética e a primeira palavra de um nome.",
+    "blockingKeysDefault": "Chave fonética e primeira palavra",
+    "blockSizeLimitLabel": "Limite de tamanho do bloco",
+    "blockSizeLimitHelp": "Um bloco com mais linhas do que este limite nunca é comparado; ele é listado em Context Health para que sua chave possa ser restringida.",
+    "blockingKey": {
+      "phonetic": "Chave fonética",
+      "first_token": "Primeira palavra",
+      "last_token": "Última palavra",
+      "prefix": "Primeiros {{n}} caracteres",
+      "identifierPrefix": "Primeiros {{n}} caracteres de {{kind}}"
+    }
   }
 }

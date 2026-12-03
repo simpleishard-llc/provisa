@@ -15,6 +15,7 @@ import { Fragment } from "react";
 let handed: { key: string; state: unknown } = { key: "k0", state: null };
 vi.mock("react-router-dom", () => ({
   MemoryRouter: ({ children }: { children: React.ReactNode }) => <Fragment>{children}</Fragment>,
+  useSearchParams: () => [new URLSearchParams(), vi.fn()],
   useNavigate: () => vi.fn(),
   useLocation: () => ({
     state: handed.state,

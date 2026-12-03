@@ -22,6 +22,7 @@ from __future__ import annotations
 import types
 
 import pytest
+from sqlalchemy.pool import NullPool
 
 from provisa.core import deployment_settings, settings_registry
 from provisa.core.settings_registry import SettingInvalid
@@ -53,6 +54,9 @@ class _Unreachable:
     """A control plane that cannot be read."""
 
     class engine:  # noqa: N801 - mirrors Database.engine
+        # bounded_connection gates the checkout on the engine's pool; a NullPool has nothing to exhaust.
+        pool = NullPool(lambda: None)
+
         @staticmethod
         def connect():
             raise ConnectionError("control plane unreachable")

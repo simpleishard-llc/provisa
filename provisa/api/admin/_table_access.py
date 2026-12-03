@@ -38,7 +38,7 @@ async def table_access(
 ) -> TableAccessType:
     """How ``role`` reaches table ``table_id``. Refused when the role's schema does not serve it:
     a withdrawn table is in no role's schema, and no query language reaches it (REQ-1921)."""
-    from provisa.api.mcp.tools import graphql_field_names
+    from provisa.api.catalog_commands import graphql_field_names
     from provisa.compiler.naming import domain_to_sql_name
     from provisa.compiler.sql_rewrite import semantic_table_name
 

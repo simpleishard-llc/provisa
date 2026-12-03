@@ -112,8 +112,8 @@ async def entity_rows(
     groundings and edge declarations generate, as ``conn`` reads the model. Publishes nothing:
     the schema build's step (:func:`register_entity_tables`) and its dry run
     (``apply_dry_run.check_model_build``) read the same rows."""
-    from provisa.entities import graph_store, served, store
-    from provisa.entities.edge_derivation import stating_relationships
+    from provisa.entities import served, store
+    from provisa.entities.edge_derivation import in_force, stating_relationships
     from provisa.entities.groundings import entity_sources
     from provisa.entities.text.builtin import served_rows
 
@@ -140,7 +140,7 @@ async def entity_rows(
     declarations = await stating_relationships(conn)
     edge_rows, edge_rels = served.edge_build_rows(
         entities,
-        await graph_store.list_types(conn),
+        await in_force(conn),
         declarations,
         naming_rules=naming_rules,
         role_ids=role_ids,
@@ -220,18 +220,25 @@ async def _signal(
 
 
 async def _built_ids(state: Any, conn: "Connection") -> set[int]:
-    """The ids of the hubs, values, link and edge tables standing in the store now."""
+    """The ids of the hubs, values, link and edge tables standing in the store now, of the
+    entities in service: each listed entity and each built-in text entity holding an approved name
+    (``plans.builtin_plans``, the ones a refresh builds). With none of them, no link domain and no
+    edge declaration there is nothing to look for, and the store is not asked (r516 B3)."""
     from provisa.entities import served, store
     from provisa.entities.edge_derivation import stating_relationships
     from provisa.entities.groundings import entity_sources
-    from provisa.entities.text.builtin import served_rows
+    from provisa.entities.plans import builtin_plans
 
+    builtins = [{"name": p.entity.name, "term_id": p.term_id} for p in await builtin_plans(conn)]
     hubs, links = await _candidates(
-        conn, [*await store.list_entities(conn), *served_rows()], await entity_sources(conn)
+        conn, [*await store.list_entities(conn), *builtins], await entity_sources(conn)
     )
     edges = served.served_edge_candidates(await stating_relationships(conn))
+    candidates = [*hubs, *links, *edges]
+    if not candidates:
+        return set()
     writer = entity_store(state, "built tables")
-    return {t.id for t in [*hubs, *links, *edges] if await writer.exists(t)}
+    return {t.id for t in candidates if await writer.exists(t)}
 
 
 async def refresh_entities(names: "set[str] | None" = None, *, edges: bool | None = None) -> bool:
@@ -310,7 +317,7 @@ async def refresh_entities(names: "set[str] | None" = None, *, edges: bool | Non
         built = await _built_ids(state, conn)
     if built == {t.id for t in served.served(*_bound())}:
         return False
-    await _rebuild_schemas(cause="entity refresh built a table")
+    await _rebuild_schemas()
     return True
 
 
@@ -395,6 +402,15 @@ async def vetoes(name: str, domains: list[str]) -> list[dict]:
     from provisa.entities.runner import read_vetoes
 
     return await read_vetoes(entity_store(state, f"vetoes of {name}"), name, domains)
+
+
+async def blocks(name: str, domains: list[str]) -> list[dict]:
+    """REQ-2374: entity ``name``'s blocks past its block size limit in the blocks tables of
+    ``domains``, read as the system."""
+    from provisa.api.app import state
+    from provisa.entities.runner import read_blocks
+
+    return await read_blocks(entity_store(state, f"blocks of {name}"), name, domains)
 
 
 async def governed_links(name: str, domains: list[str], role_id: str) -> "list[Link]":

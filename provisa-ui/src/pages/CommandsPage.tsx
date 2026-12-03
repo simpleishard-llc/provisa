@@ -24,6 +24,7 @@ import {
   Group,
   Stack,
   Table,
+  Text,
   TextInput,
   Title,
 } from "@mantine/core";
@@ -39,6 +40,8 @@ import {
   saveWebhook,
   deleteFunction,
   deleteWebhook,
+  setSystemGrant,
+  removeSystemGrant,
 } from "../api/actions";
 import type { TrackedFunction, TrackedWebhook } from "../api/actions";
 import {
@@ -98,6 +101,7 @@ import {
 } from "../components/list/ListTable";
 import { useListSortGroup, type ListColumn } from "../components/list/useListSortGroup";
 import { FormField, FormFooter, FormIdentifiers, FormLayout } from "../components/form/FormLayout";
+import { MultiSelect } from "../components/MultiSelect";
 import { PageActions } from "../components/PageActions";
 import { PageCommand } from "../components/PageCommand";
 
@@ -150,6 +154,9 @@ export function CommandsPage() {
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState<FormState>({ ...EMPTY_FORM });
   const [editingName, setEditingName] = useState<string | null>(null);
+  // REQ-1008 (amended 2026-12-02): the system command whose grant is being edited, and the roles
+  // held in its picker. Only the grant is edited: the definition stays Provisa's.
+  const [grantEdit, setGrantEdit] = useState<{ name: string; roles: string[] } | null>(null);
   const [saving, setSaving] = useState(false);
   // REQ-2241: `?command=` is the open command's panel -- a lineage edge links to the command it
   // names: a function by its name, a webhook as `webhook:<name>` (a function and a webhook may
@@ -491,6 +498,40 @@ export function CommandsPage() {
     }
   };
 
+  // REQ-1008 (amended 2026-12-02): a system command's grant is saved on its own; the server
+  // rebuilds the served schemas before it answers, as for any command's save.
+  const handleGrantSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (grantEdit === null) return;
+    setSaving(true);
+    setError("");
+    setMsg("");
+    try {
+      await setSystemGrant(grantEdit.name, grantEdit.roles);
+      servedSchemasChanged();
+      setMsg(t("commandsPage.savedMessage", { type: "function", name: grantEdit.name }));
+      setGrantEdit(null);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleGrantReset = async (name: string) => {
+    setError("");
+    setMsg("");
+    try {
+      await removeSystemGrant(name);
+      servedSchemasChanged();
+      setMsg(t("commandsPage.grantResetMessage", { name }));
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   const handleCancel = () => {
     setShowForm(false);
     setForm({ ...EMPTY_FORM });
@@ -664,6 +705,32 @@ export function CommandsPage() {
             )}
             <FormFooter panel submit form="commands-form" saving={saving} onCancel={handleCancel} />
           </Stack>
+        ) : fn.system && grantEdit?.name === fn.name ? (
+          <Stack component="form" id="commands-grant-form" gap="sm" onSubmit={handleGrantSave}>
+            <FormLayout>
+              <FormField size="medium">
+                <MultiSelect
+                  label={t("commandFormFields.visibleTo")}
+                  options={formFieldsProps.roleOptions}
+                  value={grantEdit.roles}
+                  onChange={(roles) => setGrantEdit({ name: fn.name, roles })}
+                />
+              </FormField>
+            </FormLayout>
+            <Text size="sm" c="dimmed" data-testid="command-grant-default">
+              {t("commandsPage.grantDefault", {
+                roles: (fn.defaultVisibleTo ?? []).join(", ") || t("restrictedToCell.noRole"),
+              })}
+            </Text>
+            <FormFooter
+              panel
+              submit
+              form="commands-grant-form"
+              saving={saving}
+              onCancel={() => setGrantEdit(null)}
+              saveProps={{ "data-testid": "command-grant-save" }}
+            />
+          </Stack>
         ) : (
           <>
             <Stack gap="sm">
@@ -688,9 +755,47 @@ export function CommandsPage() {
                   />
                 </>
               )}
+              {fn.system && (
+                <Text size="sm" c="dimmed" data-testid="command-system-note">
+                  {t("commandsPage.systemNote")}
+                </Text>
+              )}
+              {fn.system && fn.grantOverridden && (
+                <Text size="sm" c="dimmed" data-testid="command-grant-default">
+                  {t("commandsPage.grantDefault", {
+                    roles: (fn.defaultVisibleTo ?? []).join(", ") || t("restrictedToCell.noRole"),
+                  })}
+                </Text>
+              )}
               <PanelActions>
                 <Group gap="sm" wrap="nowrap">
-                  {mayAuthor && (
+                  {/* REQ-1008 (amended 2026-12-02): a system command's grant is edited here, as any
+                    command's is; its definition is Provisa's, never edited. */}
+                  {mayAuthor && fn.system && (
+                    <ActionIcon
+                      aria-label={t("commandsPage.editGrantAria", { name: fn.name })}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setGrantEdit({ name: fn.name, roles: [...fn.visibleTo] });
+                      }}
+                    >
+                      <Pencil size={14} />
+                    </ActionIcon>
+                  )}
+                  {mayAuthor && fn.system && fn.grantOverridden && (
+                    <Button
+                      variant="subtle"
+                      size="xs"
+                      data-testid={`command-grant-reset-${fn.name}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleGrantReset(fn.name);
+                      }}
+                    >
+                      {t("commandsPage.useDefaultGrant")}
+                    </Button>
+                  )}
+                  {mayAuthor && !fn.system && (
                     <ActionIcon
                       aria-label={t("commandsPage.editAria", { name: fn.name })}
                       onClick={(e) => {
@@ -701,7 +806,7 @@ export function CommandsPage() {
                       <Pencil size={14} />
                     </ActionIcon>
                   )}
-                  {mayAuthor && (
+                  {mayAuthor && !fn.system && (
                     <PanelDuplicate
                       name={fn.name}
                       onDuplicate={() => handleDuplicate("function", fn.name)}
@@ -709,7 +814,7 @@ export function CommandsPage() {
                     />
                   )}
                   {/* REQ-2198: resolves once the list is read again without it. */}
-                  {mayAuthor && (
+                  {mayAuthor && !fn.system && (
                     <PanelDelete
                       itemKey={`fn:${fn.name}`}
                       title={t("commandsPage.deleteFunctionTitle", { name: fn.name })}
@@ -907,6 +1012,16 @@ export function CommandsPage() {
                           <Table.Td>
                             <Group gap="xs" wrap="wrap">
                               {fn.name}
+                              {fn.system && (
+                                <Badge
+                                  size="sm"
+                                  variant="light"
+                                  color="gray"
+                                  data-testid={`commands-fn-system-${fn.name}`}
+                                >
+                                  {t("commandsPage.system")}
+                                </Badge>
+                              )}
                               <TagControl objectType="command" commandName={fn.name} />
                             </Group>
                           </Table.Td>

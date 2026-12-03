@@ -40,7 +40,7 @@
     "fuzzyThresholdHelp": "Los valores al menos así de similares al valor de otra entidad también se vinculan a ella como candidatos puntuados; nunca se fusionan. En blanco: solo coincidencia exacta.",
     "fuzzyThresholdNone": "Ninguno",
     "nameFrequencyLabel": "Umbral de nombre común",
-    "nameFrequencyHelp": "Un nombre presente en más de esta proporción de las filas de nombre de la entidad (0,01 es el 1 %) es demasiado común para fusionarse: las filas que lo comparten se vinculan entre sí como candidatos puntuados. En blanco: todo nombre igual se fusiona, con menor puntuación cuanto más común es.",
+    "nameFrequencyHelp": "Los nombres así de comunes no se fusionan. Si más de esta proporción de las filas de la entidad tiene el mismo nombre (0,01 = 1 %), las filas con ese nombre se mantienen separadas y se ofrecen como posibles coincidencias. Déjalo en blanco para fusionar toda coincidencia exacta de nombre, con una puntuación más baja cuanto más común sea el nombre.",
     "nameFrequencyNone": "Ninguno",
     "edit": "Editar",
     "definitionLabel": "Definición",
@@ -77,6 +77,13 @@
       "review": "Revisión",
       "settings": "Configuración"
     },
+    "panelTabs": "Secciones de la entidad",
+    "panelTab": {
+      "overview": "Resumen",
+      "sources": "Fuentes",
+      "matching": "Coincidencia",
+      "references": "Referencias"
+    },
     "emptyOntology": "Cree una desde el panel de un término en la página de Ontología.",
     "closedLabel": "Cerrada",
     "closedYes": "Sí: solo las fuentes canónicas crean filas del hub",
@@ -101,6 +108,7 @@
     "rulesStated": "{{rules}} (las reglas del requisito)",
     "noRules": "Ninguna",
     "linkCount_one": "{{count}} vínculo",
+    "linkCount_many": "{{count}} de vínculos",
     "linkCount_other": "{{count}} vínculos",
     "hiddenReferences": "Referencias en dominios que no puede leer: {{count}}",
     "edgesTitle": "Aristas",
@@ -109,6 +117,19 @@
     "hiddenEdges": "En dominios que no puede leer: {{count}}",
     "saved": "Guardado.",
     "savedRequested_one": "Guardado. Se envió {{count}} cambio de rol a los stewards de su dominio.",
-    "savedRequested_other": "Guardado. Se enviaron {{count}} cambios de rol a los stewards de sus dominios."
+    "savedRequested_many": "Guardado. Se enviaron {{count}} de cambios de rol a los stewards de sus dominios.",
+    "savedRequested_other": "Guardado. Se enviaron {{count}} cambios de rol a los stewards de sus dominios.",
+    "blockingKeysLabel": "Claves de bloqueo",
+    "blockingKeysHelp": "La coincidencia aproximada compara una fila solo con las filas que comparten un bloque con ella: el mismo valor de una de estas claves. Ninguna elegida: la clave fonética y la primera palabra de un nombre.",
+    "blockingKeysDefault": "Clave fonética y primera palabra",
+    "blockSizeLimitLabel": "Límite de tamaño de bloque",
+    "blockSizeLimitHelp": "Un bloque con más filas que este límite nunca se compara; se lista en Context Health para que se pueda acotar su clave.",
+    "blockingKey": {
+      "phonetic": "Clave fonética",
+      "first_token": "Primera palabra",
+      "last_token": "Última palabra",
+      "prefix": "Primeros {{n}} caracteres",
+      "identifierPrefix": "Primeros {{n}} caracteres de {{kind}}"
+    }
   }
 }

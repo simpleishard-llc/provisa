@@ -86,6 +86,7 @@
     "tagPrefix": "etiqueta:",
     "labelTag": "Etiqueta:",
     "tagTableCount_one": "en {{count}} tabla",
+    "tagTableCount_many": "en {{count}} de tablas",
     "tagTableCount_other": "en {{count}} tablas",
     "alsoReaches": "También llega a los dominios que tienen debajo: {{domains}}",
     "attributesPlaceholder": "p. ej., region",

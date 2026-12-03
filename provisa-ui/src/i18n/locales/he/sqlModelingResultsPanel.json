@@ -2,6 +2,7 @@
   "sqlModelingResultsPanel": {
     "downloadCsv": "הורדת CSV",
     "rowCount_one": "שורה {{count}}",
+    "rowCount_two": "{{count}} שורות",
     "rowCount_other": "{{count}} שורות",
     "filteredFrom": "(סונן מתוך {{count}})",
     "firstPage": "עמוד ראשון",

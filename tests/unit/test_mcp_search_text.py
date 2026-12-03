@@ -13,7 +13,7 @@
 The companion vectors are read as the system; every row is read back as the caller, so a row the
 caller's row rules hide drops out. A column read masked is not ranked by meaning; a table with no
 key is listed as not searched. A hit carries the entity mentions its domain's link table records
-for its text, read as the caller. The function answers in SQL (``SELECT * FROM search_text(...)``)
+for its text, read as the caller. The function answers in SQL (``SELECT * FROM provisa.search_text(...)``)
 and through the MCP tool, which calls it.
 
 Each caller's governed reads run on an in-memory DuckDB holding only the rows that caller may
@@ -291,6 +291,7 @@ def runtime(monkeypatch):
     """search_as over three tagged columns: notes.body (plain, keyed), reviews.comment (no
     key), memos.text (read masked), and hidden.body (a table the caller does not read)."""
     from provisa.api.mcp import column_state as column_state_mod
+    from provisa.api import catalog_commands
     from provisa.api.mcp import tools
     from provisa.entities.text import scope
     from provisa.pgwire import _pipeline
@@ -315,7 +316,7 @@ def runtime(monkeypatch):
     monkeypatch.setattr(
         column_state_mod, "column_state", lambda gov, tid, col: states.get((tid, col), "plain")
     )
-    monkeypatch.setattr(tools, "_role_governance", lambda state, role: None)
+    monkeypatch.setattr(catalog_commands, "_role_governance", lambda state, role: None)
 
     async def model(state, *, purpose):
         return SimpleNamespace(id="m", provider="stub", dimensions=3)
@@ -414,10 +415,10 @@ def command_state(monkeypatch):
         }
 
     monkeypatch.setattr(text_runtime, "search_as", search_as)
-    fn = next(f for f in declared() if f["name"] == "search_text")
+    fn = next(f for f in declared() if f["name"] == "provisa.search_text")
     fn["visible_to"] = ["analyst"]
     state = SimpleNamespace(
-        tracked_functions={"search_text": fn},
+        tracked_functions={"provisa.search_text": fn},
         tracked_webhooks={},
         roles={
             "analyst": {
@@ -441,7 +442,7 @@ class TestTableFunction:
 
         state, calls = command_state
         result = await maybe_invoke_registered_function(
-            "SELECT * FROM search_text('late deliveries', 3, 'sales', 'notes,sales.memos')",
+            "SELECT * FROM provisa.search_text('late deliveries', 3, 'sales', 'notes,sales.memos')",
             "analyst",
             state,
         )
@@ -474,7 +475,9 @@ class TestTableFunction:
         from provisa.pgwire.function_call import maybe_invoke_registered_function
 
         state, calls = command_state
-        await maybe_invoke_registered_function("SELECT * FROM search_text('q')", "analyst", state)
+        await maybe_invoke_registered_function(
+            "SELECT * FROM provisa.search_text('q')", "analyst", state
+        )
         assert calls[0]["k"] == 10 and calls[0]["domains"] is None and calls[0]["tables"] is None
 
     async def test_a_role_that_does_not_reach_it_reads_no_such_function(self, command_state):
@@ -483,18 +486,36 @@ class TestTableFunction:
         state, calls = command_state
         assert (
             await maybe_invoke_registered_function(
-                "SELECT * FROM search_text('q')", "outsider", state
+                "SELECT * FROM provisa.search_text('q')", "outsider", state
             )
             is None
         )
         assert calls == []
 
-    async def test_the_mcp_tool_calls_the_function(self, command_state, monkeypatch):
-        from provisa.api.mcp import tools
+    async def test_the_bare_name_is_no_function(self, command_state):
+        from provisa.pgwire.function_call import maybe_invoke_registered_function
 
         state, calls = command_state
-        monkeypatch.setattr(tools, "require_role", lambda role, state: role)
-        found = await tools.search_text(state, "analyst", "late", ["sales"], None, k=2)
+        assert (
+            await maybe_invoke_registered_function(
+                "SELECT * FROM search_text('q')", "analyst", state
+            )
+            is None
+        )
+        assert calls == []
+
+    async def test_the_mcp_tool_calls_the_function(self, command_state):
+        from provisa.api.mcp.chat import _dispatch_tool
+
+        state, calls = command_state
+        # REQ-1008: Polly's tool, as the MCP server's, only calls provisa.search_text.
+        found = await _dispatch_tool(
+            state,
+            "analyst",
+            "search_text",
+            {"question": "late", "domains": ["sales"], "k": 2},
+            scope=None,
+        )
         assert calls[0]["k"] == 2 and calls[0]["domains"] == frozenset({"sales"})
         assert found["hits"][0]["mentions"][0]["key"] == "t-3"
         assert found["hits"][0]["ranked_by"] == "meaning+keyword"

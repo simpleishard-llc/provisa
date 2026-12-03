@@ -327,7 +327,9 @@ _reads_negative_inner_product(Postgres.Parser)
 _reads_keyword_labels(Postgres.Parser)
 _reads_interval_literals(Postgres.Parser)
 _reads_collation_names(Postgres.Parser)
-Postgres.Parser.FUNC_TOKENS = Postgres.Parser.FUNC_TOKENS | {TokenType.OVERLAPS}
+# describe(...) is a call, as PostgreSQL reads it: sqlglot takes the keyword for its DESCRIBE
+# statement in every position, so provisa.describe(sql) (REQ-1008, REQ-2090) read as a table.
+Postgres.Parser.FUNC_TOKENS = Postgres.Parser.FUNC_TOKENS | {TokenType.OVERLAPS, TokenType.DESCRIBE}
 Postgres.Parser.FUNCTIONS["OVERLAPS"] = _overlaps
 Postgres.Parser.FUNCTIONS["TO_DATE"] = _formatted(exp.StrToDate)
 Postgres.Parser.FUNCTIONS["TO_TIMESTAMP"] = _to_timestamp

@@ -154,7 +154,14 @@ PAGES: dict[str, PollyPage] = {
         "inputs: product, contract, search, toReviewOnly, creating, editing",
         tags=True,
     ),
-    "/commands": PollyPage("commands", tags=True),
+    "/commands": PollyPage(
+        "commands. A system command (provisa.<name>, marked System) has a definition no one "
+        "edits; a holder of table_registration changes the roles it is granted to with its "
+        "panel's pencil 'Edit the roles <name> is granted to' (the Visible To picker, then Save), "
+        "and Use default roles returns it to the roles it ships granted to",
+        "query parameters: command=<name> (its panel), section=<section> (tab within the panel)",
+        tags=True,
+    ),
     "/actions": PollyPage("redirects to /commands"),
     "/lineage": PollyPage("lineage"),
     "/admin": PollyPage("redirects to the first admin page the role may open"),
@@ -211,8 +218,11 @@ PAGES: dict[str, PollyPage] = {
     "/admin/spark-cluster": PollyPage("the org's default Spark cluster"),
     "/context/health": PollyPage(
         "context health: the steward summary, whose bulk approval is the page's one action, and a "
-        "card per health signal (terms, documents, classification, drift, tags lost, and sync for a "
-        "holder of the Context Sync right)"
+        "card per health signal (terms, documents, classification, drift, tags lost, sync for a "
+        "holder of the Context Sync right, and for an entity steward identifier conflicts "
+        "health-vetoes and oversized blocks health-blocks: each entity's blocks past its block "
+        "size limit, never compared by fuzzy matching, with key, value and size "
+        "health-blocks-block-<n>)"
     ),
     "/context/sync": PollyPage(
         "context sync: the outside systems kept in step with Provisa (data catalogs, ontologies, "
@@ -243,7 +253,8 @@ PAGES: dict[str, PollyPage] = {
         "entity-row-<name> per entity with its definition, owner, feeding domains and tables and "
         "its last scan entity-scan-<name>; a row opens its panel entity-detail-<name>. The panel "
         "shows entity-read-<name> (its term entity-term-<name>, linking to the term, disclosure, "
-        "survivorship, fuzzy threshold, common-name threshold, closed, owner); entity-groundings, "
+        "survivorship, fuzzy threshold, common-name threshold, blocking keys, block size limit, "
+        "closed, owner); entity-groundings, "
         "each grounding entity-grounding-<table id>.<column> with its role (name, identifier, "
         "surrogate, "
         "attribute) or not a source, and entity-hidden-groundings counting those in domains the "
@@ -261,7 +272,10 @@ PAGES: dict[str, PollyPage] = {
         "kind's rules, entity-disclosure, entity-survivorship, entity-fuzzy-threshold (blank: "
         "exact matching only), entity-name-frequency-threshold (a share of the name rows above "
         "which an equal name is a scored candidate, never a merge; blank: every equal name "
-        "merges), the canonical sources in order of precedence as picked, "
+        "merges), entity-block-size-limit (a block of more rows is never compared and is listed "
+        "on /context/health), the blocking keys (phonetic key, first or last word, a name's or "
+        "an identifier kind's first characters; none picked: a name's phonetic key and first "
+        "word), the canonical sources in order of precedence as picked, "
         "entity-closed, and each grounding's role entity-edit-role-<table id>.<column> (in "
         "entity-edit-grounding-<table id>.<column>, with an identifier's kind "
         "entity-edit-kind-<table id>.<column>, an attribute's entity-edit-attribute-name-<table "
@@ -270,31 +284,42 @@ PAGES: dict[str, PollyPage] = {
         "entity-edit-no-groundings when there are none); entity-edit-submit saves, a role change in "
         "a domain where the steward may not create relationships going to that domain's stewards "
         "as a request. The Relationship types tab (entity-graph, entity-graph-types): the closed "
-        "list entity-graph-types-table, one row entity-graph-type-<name> with its from and to "
-        "entities, inverse, hierarchical and transitive; a steward of the Entities domain has "
+        "list entity-graph-types-table, optional (every association between grounded entities is "
+        "already an edge under its own name, the type Cypher serves the relationship under, with "
+        "the inverse INVERSE_OF_<NAME>; a listed type unifies several associations under one "
+        "meaning, gives an own name an inverse of its own when named as it, or marks a type "
+        "hierarchical or transitive), one row entity-graph-type-<name> with its from and to "
+        "entities, inverse, hierarchical and transitive; a type's name and inverse name are "
+        "Cypher relationship types, upper snake case verb phrases read from the from entity to "
+        "the to entity (PARENT_OF, inverse CHILD_OF), one type whose edges Cypher matches by "
+        "either name, each name unique across every type's names and inverses (the form refuses "
+        "another case, an inverse equal to the name, or a name taken); a steward of the Entities "
+        "domain has "
         "entity-graph-type-add, opening entity-graph-type-form (entity-graph-type-name, "
         "entity-graph-type-inverse, entity-graph-type-from, entity-graph-type-to, "
         "entity-graph-type-hierarchical, entity-graph-type-transitive, "
         "entity-graph-type-submit), and entity-graph-type-remove-<name>; a cycle in a "
         "hierarchical type's edges shows entity-graph-scan-error. Edges are never declared here: "
         "they follow from relationship kinds. The Review tab (entity-review), in relationship "
-        "discovery's layout: entity-review-pending lists the association relationships waiting "
-        "for an edge type (several types, none, or a type relating an entity to itself connect "
-        "their entities) in entity-review-table, one row entity-review-item-<id> by score, with "
+        "discovery's layout: entity-review-pending lists the proposed unifications (association "
+        "relationships a listed type could unify, their edges following under their own names "
+        "meanwhile) and the name conflicts (an own name a type relating other entities holds: no "
+        "edges) in entity-review-table, one row entity-review-item-<id> by score, with "
         "entity-review-thresholds (the auto threshold and the floor; a guess below the floor is "
         "not listed). A row shows entity-review-score-<id> (its signals as the title: model "
         "confidence, entity fit, shape fit, rows resolved, agreement), or entity-review-error-<id> "
-        "(the model gave no guess), entity-review-unscored-<id>, or entity-review-no-type-<id> "
-        "(no type connects the entities: the model's entity-review-guess-<id> and "
-        "entity-review-add-type-<id> to the Relationship types tab); entity-review-relationship-<id> "
-        "links to the relationship and entity-review-type-<id> picks its type, the guess "
-        "preselected. A steward of the Entities domain selects rows and, in entity-review-bulk, "
+        "(the model gave no guess), entity-review-unscored-<id>, or entity-review-conflict-<id>; "
+        "its own name entity-review-own-<id>; entity-review-relationship-<id> links to the "
+        "relationship, and entity-review-type-<id> picks the listed type to unify it as, the guess "
+        "preselected; a conflict row has entity-review-add-type-<id> to the Relationship types "
+        "tab. A steward of the Entities domain selects rows and, in entity-review-bulk, "
         "accepts them in one step (entity-review-accept) or rejects them with a reason "
-        "(entity-review-reason, entity-review-reject); nothing waiting is entity-review-empty. "
-        "entity-review-applied lists the types applied automatically (entity-review-applied-<id> "
+        "(entity-review-reason, entity-review-reject: declined, keeping their own names); nothing "
+        "waiting is entity-review-empty. "
+        "entity-review-applied lists the unifications applied automatically (entity-review-applied-<id> "
         "in entity-review-applied-table, entity-review-applied-empty), each undone by "
         "entity-review-undo-<id>, returning it to the review never to be applied automatically "
-        "again; entity-review-rejected lists the rejected ones (entity-review-rejected-<id> in "
+        "again; entity-review-rejected lists the declined ones (entity-review-rejected-<id> in "
         "entity-review-rejected-table, entity-review-rejected-empty), each reopened by "
         "entity-review-reopen-<id>; entity-review-hidden counts those in domains the reader "
         "cannot read. The Settings tab (entities-settings): the text "

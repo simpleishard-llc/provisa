@@ -92,6 +92,14 @@ def _find_exclusion_sources() -> list[tuple[Path, str]]:
 # ---------------------------------------------------------------------------
 
 
+# graph-model.ts injectExclusion chooses the exclusion's target by PK availability --
+# usePk ? `${varName}.${pkCol}` : `id(${varName})` -- and placeExclusion writes
+# `NOT ${target} IN [...]` on the MATCH clause binding the variable (REQ-397).
+_PK_TARGET_RE = re.compile(r"usePk\s*\?\s*`\$\{[^}]*\}\s*\.\s*\$\{[^}]*\}`")
+_ID_TARGET_RE = re.compile(r":\s*`id\s*\(\s*\$\{[^}]*\}\s*\)`")
+_MEMBERSHIP_RE = re.compile(r"NOT\s+\$\{target\}\s+IN\s*\[", re.IGNORECASE)
+
+
 @given("a query with a node exclusion clause and an available primary key")
 def query_with_exclusion_and_pk(shared_data):
     # The exclusion-clause generator must exist in the UI source tree.
@@ -122,14 +130,11 @@ def generate_exclusion_clause(shared_data):
     combined = "\n".join(text for _path, text in shared_data["exclusion_sources"])
     shared_data["combined_source"] = combined
 
-    # Find the PK-preferred clause template, e.g.  `${alias}.${pkCol} IN [...]`
-    # (a property-qualified membership predicate, not an id() membership predicate).
-    pk_clause_re = re.compile(r"\$\{[^}]*\}\s*\.\s*\$\{[^}]*\}\s*IN\s*\[", re.IGNORECASE)
-    # Find the id()-based fallback template, e.g.  `id(${alias}) IN [...]`
-    id_clause_re = re.compile(r"id\s*\(\s*\$?\{?[^)]*\}?\s*\)\s*IN\s*\[", re.IGNORECASE)
-
-    shared_data["pk_clause_present"] = bool(pk_clause_re.search(combined))
-    shared_data["id_clause_present"] = bool(id_clause_re.search(combined))
+    # The PK-preferred target is property-qualified (`${varName}.${pkCol}`); the id() target is
+    # its fallback; both are written as a `NOT <target> IN [...]` membership predicate.
+    in_list = bool(_MEMBERSHIP_RE.search(combined))
+    shared_data["pk_clause_present"] = in_list and bool(_PK_TARGET_RE.search(combined))
+    shared_data["id_clause_present"] = in_list and bool(_ID_TARGET_RE.search(combined))
 
     # Determine whether the PK branch is chosen first / preferred over id().
     # The PK-qualified template must appear, and the id() form must only be a
@@ -163,7 +168,7 @@ def assert_pk_based_exclusion(shared_data):
     # The PK clause must be distinct from the id() clause — it must not wrap the
     # value in id(...). Verify the PK template is property-qualified, not id-based.
     combined = shared_data["combined_source"]
-    assert re.search(r"\.\s*\$\{[^}]*\}\s*IN\s*\[", combined, re.IGNORECASE), (
+    assert _PK_TARGET_RE.search(combined), (
         "the PK exclusion clause must qualify the column on the node alias "
         "(`<alias>.<pk_col> IN [...]`), not use the internal node id"
     )
@@ -171,8 +176,8 @@ def assert_pk_based_exclusion(shared_data):
     # Additional structural verification: confirm the PK branch appears before (or
     # guards against) the id() fallback branch in the source, demonstrating that
     # PK-based exclusion is the preferred path when a primary key is available.
-    pk_match = re.search(r"\.\s*\$\{[^}]*\}\s*IN\s*\[", combined, re.IGNORECASE)
-    id_match = re.search(r"id\s*\(\s*\$?\{?[^)]*\}?\s*\)\s*IN\s*\[", combined, re.IGNORECASE)
+    pk_match = _PK_TARGET_RE.search(combined)
+    id_match = _ID_TARGET_RE.search(combined)
     assert pk_match is not None and id_match is not None, (
         "both the PK clause and the id() fallback clause must be present in the "
         "exclusion generation source (REQ-397)"

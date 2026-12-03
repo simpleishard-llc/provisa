@@ -1529,7 +1529,8 @@ async def save_relationship(
         if _refusal is not None:
             return _refusal
         # REQ-2281 (amended 2026-12-01): entity edges follow from the relationship kind, so a
-        # changed kind re-derives them once the save is built.
+        # changed kind re-derives them once the save is built; REQ-2371 (amended 2026-12-02): an
+        # association's edges carry its own name, so a changed alias re-derives them too.
         kind_before = await _relationship_kind(_conn, input.id)
         try:
             async with _conn.transaction():
@@ -1618,9 +1619,18 @@ async def save_relationship(
                     ],
                     update_columns=["status", "confidence", "reasoning"],
                 )
+        from provisa.core.models import RelationKind
+
         kind_after = await _relationship_kind(_conn, input.id)
-        # Without a relationship type on the list no relationship yields an entity edge.
-        rederive = kind_after != kind_before and await _entity_edge_types_listed(_conn)
+        rederive = (
+            kind_after != kind_before
+            or (
+                kind_after is not None
+                and kind_before is not None
+                and kind_after[0] == RelationKind.association.value
+                and kind_after[1] != kind_before[1]
+            )
+        ) and await _entities_grounded(_conn)
     await _build_saved_relationship()
     if rederive:
         from provisa.api import _entity_tables
@@ -1634,21 +1644,24 @@ async def save_relationship(
     )
 
 
-async def _entity_edge_types_listed(conn: "Connection") -> bool:
-    """Whether the org lists an entity relationship type (REQ-2281)."""
-    from provisa.entities import graph_store
+async def _entities_grounded(conn: "Connection") -> bool:
+    """Whether a term of the org is grounded to a column as an entity: without one no relationship
+    yields an entity edge (REQ-2371)."""
+    from provisa.entities.groundings import entity_sources
 
-    return bool(await graph_store.list_types(conn))
+    return bool(await entity_sources(conn))
 
 
-async def _relationship_kind(conn: "Connection", rel_id: str) -> str | None:
-    """The stored kind of relationship ``rel_id``, None when it is not stored."""
+async def _relationship_kind(conn: "Connection", rel_id: str) -> tuple[str, str | None] | None:
+    """The stored kind and alias of relationship ``rel_id``, None when it is not stored."""
     row = (
         await conn.execute_core(
-            select(relationships.c.relation_kind).where(relationships.c.id == rel_id)
+            select(relationships.c.relation_kind, relationships.c.alias).where(
+                relationships.c.id == rel_id
+            )
         )
     ).fetchone()
-    return None if row is None else row.relation_kind
+    return None if row is None else (row.relation_kind, row.alias)
 
 
 def _rule_refusal(code: str, message: str, params: "dict | None" = None) -> Any:
@@ -5517,6 +5530,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                         model.table_name,
                         model.row_materialize,
                         [c.name for c in model.columns if c.is_primary_key],
+                        model,
                     )
                     if _row_refusal is not None:
                         raise TableSaveRefused(_row_refusal)
@@ -7724,68 +7738,10 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         view sealed at that business day's close, by the calendar it names (REQ-2120)."""
         require_capability(info, "table_registration")
         from provisa.api.app import state
+        from provisa.api.data_change_commands import refresh_view
 
-        mv = state.mv_registry.get(mv_id)
-        if mv is None:
-            return MutationResult(
-                success=False,
-                message=f"MV {mv_id!r} not found",
-                code="schema.mv_not_found",
-                params={"mv": mv_id},
-            )
-        from provisa.mv.refresh import (
-            SealedBuildNotDone,
-            SealedBuildRefused,
-            refresh_failure,
-            refresh_mv,
-        )
-
-        try:
-            assert state.federation_engine is not None
-            # REQ-879: coordinate the refresh across the fleet via the shared control-plane catalog.
-            await refresh_mv(
-                state.federation_engine,
-                mv,
-                state.mv_registry,
-                store=state.model_db,
-                ledger=state.tenant_db,
-                full=full,
-                window=window,
-            )
-            # refresh_mv records a failed refresh on the view and returns (it runs on the
-            # scheduler too, where there is nobody to raise to). The mutation answers the
-            # caller who asked: a failed refresh is reported as one, with the view's own error
-            # — the text the view list shows as its last error.
-            failure = refresh_failure(mv)
-            if failure is not None:
-                return MutationResult(success=False, message=failure)
-            return MutationResult(
-                success=True,
-                message=f"MV {mv_id!r} refreshed",
-                code="schema.mv_refreshed",
-                params={"mv": mv_id},
-            )
-        except SealedBuildRefused as refused:  # REQ-2120
-            return MutationResult(
-                success=False,
-                message=str(refused),
-                code="schema.mv_window_needs_calendar",
-                params={"mv": mv_id},
-            )
-        except SealedBuildNotDone as unsealed:  # REQ-2120
-            return MutationResult(
-                success=False,
-                message=str(unsealed),
-                code=(
-                    "schema.mv_window_held"
-                    if unsealed.reason == "held"
-                    else "schema.mv_window_unchanged"
-                ),
-                params={"mv": mv_id, "day": unsealed.day.isoformat()},
-            )
-        except Exception as e:
-            logging.getLogger(__name__).exception("refresh_mv %r failed", mv_id)
-            return MutationResult(success=False, message=str(e))
+        # REQ-1008: the one refresh, which provisa.refresh_mv runs too.
+        return MutationResult(**await refresh_view(state, mv_id, full=full, window=window))
 
     @strawberry.mutation
     async def toggle_mv(self, info: StrawberryInfo, mv_id: str, enabled: bool) -> MutationResult:

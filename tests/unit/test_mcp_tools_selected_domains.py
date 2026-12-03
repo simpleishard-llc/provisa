@@ -24,6 +24,8 @@ and one data product in each.
 
 from __future__ import annotations
 
+from provisa.api import search_commands
+
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -278,10 +280,10 @@ async def test_a_selection_searches_only_its_vocabulary(control_plane):
         state = _state(control_plane)
         with patch.object(glossary_repo, "search_terms", new=AsyncMock(return_value=[])) as found:
             with within(SALES):
-                await tools.search_terms(state, "analyst", "lead")
+                await search_commands.search_terms(state, "analyst", "lead")
             assert found.await_args is not None
             assert found.await_args.kwargs["domains"] == SALES
-            await tools.search_terms(state, "analyst", "lead")
+            await search_commands.search_terms(state, "analyst", "lead")
             assert found.await_args.kwargs["domains"] is None
 
 
@@ -296,10 +298,10 @@ async def test_a_selection_draws_only_on_its_reference_documents(control_plane):
         ) as found,
     ):
         with within(SALES):
-            await tools.search_reference_library(state, "analyst", "what is a lead")
+            await search_commands.search_reference_library(state, "analyst", "what is a lead")
         assert found.await_args is not None
         assert found.await_args.args[3] == SALES
-        await tools.search_reference_library(state, "analyst", "what is a lead")
+        await search_commands.search_reference_library(state, "analyst", "what is a lead")
         assert found.await_args.args[3] is None
 
 

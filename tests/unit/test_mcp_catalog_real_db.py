@@ -85,18 +85,18 @@ def _state(db):
 
 
 async def test_list_schemas_against_real_db_no_event_loop_error(control_plane):
-    from provisa.api.mcp import tools
+    from provisa.api import catalog_commands
 
     db = await _seeded_db(control_plane)
-    result = await tools.list_schemas(_state(db), "analyst")
+    result = await catalog_commands.list_schemas(_state(db), "analyst")
     assert result == [{"schema": "sales", "description": "", "table_count": 1}]
 
 
 async def test_list_tables_against_real_db_no_event_loop_error(control_plane):
-    from provisa.api.mcp import tools
+    from provisa.api import catalog_commands
 
     db = await _seeded_db(control_plane)
-    result = await tools.list_tables(_state(db), "analyst", "sales")
+    result = await catalog_commands.list_tables(_state(db), "analyst", "sales")
     assert [r["table"] for r in result] == ["orders"]
 
 

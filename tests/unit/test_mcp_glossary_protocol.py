@@ -26,6 +26,7 @@ from provisa.core.repositories import glossary as glossary_repo
 from provisa.core.repositories import table as table_repo
 from provisa.core.schema_org import domains, sources
 from tests.role_state import RoleState
+from tests.system_commands import grant_system_commands
 from tests.unit.mcp_local_principal import act_for
 
 pytestmark = pytest.mark.asyncio
@@ -52,13 +53,23 @@ async def _server(control_plane):
                 view_sql="SELECT 1",
             ),
         )
-    state = RoleState(
-        contexts={"analyst": object()},
-        model_db=db,
-        tenant_db=db,
-        # REQ-1591: the search narrows to the domains the ROLE reaches; "*" is unlimited.
-        roles={"analyst": {"domain_access": ["*"]}},
-        idp_entitlements={},
+    state = grant_system_commands(
+        RoleState(
+            contexts={"analyst": object()},
+            model_db=db,
+            tenant_db=db,
+            # REQ-1591: the search narrows to the domains the ROLE reaches; "*" is unlimited.
+            roles={"analyst": {"domain_access": ["*"]}},
+            idp_entitlements={},
+            # A command call is audited (REQ-1008): the model generation its record names, the
+            # org's record database it lands in, and no meter or Hot-count store.
+            model_stamp=1,
+            record_db=db,
+            admin_db=None,
+            hot_counts=None,
+            tables=[],
+        ),
+        "analyst",
     )
     yield build_mcp_server(state), db
 
@@ -95,5 +106,6 @@ async def test_unknown_role_fails_through_the_protocol(control_plane, monkeypatc
     monkeypatch.setenv("PROVISA_MCP_ROLE", "nobody")  # pinned, yet no role the model knows
     act_for(monkeypatch)
     async with _server(control_plane) as (server, _db):
-        with pytest.raises(Exception, match="No schema for role"):
+        # REQ-1008: provisa.search_terms admits no role the model does not hold.
+        with pytest.raises(Exception, match="no acting role"):
             await server.call_tool("search_terms", {"query": "customer", "role": "nobody"})

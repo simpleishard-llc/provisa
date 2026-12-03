@@ -2,6 +2,8 @@
   "sqlModelingResultsPanel": {
     "downloadCsv": "Скачать CSV",
     "rowCount_one": "{{count}} строка",
+    "rowCount_few": "{{count}} строки",
+    "rowCount_many": "{{count}} строк",
     "rowCount_other": "{{count}} строк",
     "filteredFrom": "(отфильтровано из {{count}})",
     "firstPage": "Первая страница",

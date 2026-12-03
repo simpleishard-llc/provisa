@@ -90,7 +90,7 @@ def _state(*, mode="built", engine_connector=True, floored=False, ttl=0, tables=
         runtime_sources={"scores-src": {"mapping": {**_BUILT, "mode": mode}}},
         federation_engine=SimpleNamespace(engine=SimpleNamespace(scan_connectors=connectors)),
         replica_routes=ReplicaRoutes(floored={4: ("scores-src", "replicate")} if floored else {}),
-        source_cache={},
+        source_cache={"scores-src": {"cache_enabled": True, "cache_ttl": None}},
         response_cache_default_ttl=ttl,
         tables=tables if tables is not None else [_TABLE],
     )
