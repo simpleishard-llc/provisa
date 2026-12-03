@@ -19,6 +19,12 @@ vi.mock("../../../api/fakes", () => ({
   checkColumnFake: vi.fn(),
   proposeFakes: vi.fn(),
 }));
+// The refresh-policy banner's debounced preview (REQ-1143) has its own tests
+// (useLivePolicyPreview.test.ts); here it answers nothing, so the banner keeps the persisted summary.
+vi.mock("../../../hooks/useAdminQueries", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../hooks/useAdminQueries")>()),
+  useRefreshPolicyPreview: () => async () => null,
+}));
 const useVectorModels = vi.fn();
 vi.mock("../useVectorModels", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../useVectorModels")>()),

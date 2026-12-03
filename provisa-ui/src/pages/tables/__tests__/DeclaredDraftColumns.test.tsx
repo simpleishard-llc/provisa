@@ -26,6 +26,13 @@ vi.mock("../../../api/admin", async (importOriginal) => ({
   fetchIrTypes: vi.fn().mockResolvedValue(["text", "bigint"]),
 }));
 
+// The refresh-policy banner's debounced preview (REQ-1143) has its own tests
+// (useLivePolicyPreview.test.ts); here it answers nothing, so the banner keeps the persisted summary.
+vi.mock("../../../hooks/useAdminQueries", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../hooks/useAdminQueries")>()),
+  useRefreshPolicyPreview: () => async () => null,
+}));
+
 const { TableEditForm } = await import("../TableEditForm");
 const { draftFromRegistration } = await import("../draftTable");
 const { registrationInput } = await import("../useCreateTable");
