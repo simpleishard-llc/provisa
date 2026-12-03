@@ -195,6 +195,7 @@
   "tests/integration/test_engine_result_sink.py": 1.0,
   "tests/integration/test_engine_runtime_binding.py": 0.1,
   "tests/integration/test_engine_session_zone.py": 555.7,
+  "tests/integration/test_entities_config_e2e.py": 150.0,
   "tests/integration/test_entities_e2e.py": 150.0,
   "tests/integration/test_entity_text_scan_e2e.py": 150.0,
   "tests/integration/test_entity_graph_e2e.py": 150.0,
