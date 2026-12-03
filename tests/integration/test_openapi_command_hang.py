@@ -8,24 +8,18 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""Regression: GET /data/rest/meta/commands/provisa.list_schemas hangs forever.
+"""Regression: GET /data/rest/meta/commands/provisa.list_schemas must answer, never hang.
 
-Swagger UI's Execute on that route spun with no response.  The first
-investigation reproduced the route in-process (no hang there); the full
-per-request thread machinery exposed the problem.
+Swagger UI's Execute on that route spun with no response (maintainer, 2026-12-03). The route
+calls list_schemas_command -> catalog_commands.list_schemas -> tools._catalog ->
+_build_catalog_tables_async, which reads the catalog tables through state.model_db.acquire().
 
-The route calls list_schemas_command → catalog_commands.list_schemas →
-tools._catalog → _build_catalog_tables_async, which opens state.model_db.acquire()
-and calls conn.fetch() four times.  Each fetch() goes through _cancellable(),
-which (after b6db7770bf) calls exec_driver_sql('SET LOCAL search_path...')
-BEFORE the cancel_on_deadline context.  When that call blocks — or when the
-resulting transaction-state interaction causes the acquire() finally block to
-block — the front loop's future is never resolved.
-
-This test hits the route through a REAL uvicorn server with the full
-middleware stack (RequestThreadMiddleware, per-request connection loops) and
-asserts a response arrives within a short client timeout.  It fails (hangs
-until timeout) before the fix and passes after."""
+This hits the route through a REAL uvicorn server with the full middleware stack (the request
+threads, per-request connection loops), one request at a time and as a concurrent burst, with the
+query strings Swagger UI sends. Every request has a client timeout well under the server's request
+deadline: a healthy route answers in well under a second. A request that does not answer fails
+the test with every thread's stack of every worker: main.py registers faulthandler on SIGUSR1,
+so the stack lands in the server log, which the failure message carries."""
 
 # Requirements: REQ-828, REQ-1929
 
@@ -33,6 +27,9 @@ from __future__ import annotations
 
 import json
 import os
+import signal
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 import pytest
@@ -43,19 +40,37 @@ pytestmark = [pytest.mark.integration]
 
 _PG_HOST = os.environ.get("PG_HOST", "localhost")
 _PG_PORT = int(os.environ.get("PG_PORT", "5432"))
+_PATH = "/data/rest/meta/commands/provisa.list_schemas"
 
-# A client timeout well below the 30-second pool wait and the 60-second request
-# timeout: a healthy route answers in well under a second; a hanging one does not
-# answer at all.
+# Below the 30-second pool wait and the 60-second request deadline: a healthy route answers in
+# well under a second; a hanging one does not answer at all.
 _CLIENT_TIMEOUT = 15.0
+# Time for faulthandler to write every thread's stack after SIGUSR1.
+_DUMP_WAIT_S = 3.0
+
+# What Swagger UI sends for the operation: nothing, its empty arrays, and the samples it fills
+# the JSON parameters with from their schemas (the first enum value of each column).
+_SWAGGER_PARAMS = [
+    {},
+    {"filter": json.dumps([]), "orderBy": json.dumps([])},
+    {"filter": json.dumps([{"field": "schema", "comparator": "eq", "value": {}}])},
+    {"orderBy": json.dumps([{"field": "schema", "direction": "asc"}])},
+    {
+        "filter": json.dumps([{"field": "schema", "comparator": "eq", "value": "string"}]),
+        "orderBy": json.dumps([{"field": "schema", "direction": "asc"}]),
+        "limit": "1",
+        "offset": "0",
+    },
+]
 
 
 @pytest.fixture(scope="module")
 def server():
     boot = WorkerBoot(
-        1,
+        2,
         pg_host=_PG_HOST,
         pg_port=_PG_PORT,
+        env={"PYTHONFAULTHANDLER": "1"},
     )
     boot.create_database()
     try:
@@ -66,44 +81,52 @@ def server():
         boot.cleanup()
 
 
-def _get(boot: WorkerBoot, path: str, *, role: str = "org_admin") -> httpx.Response:
-    return httpx.get(
-        f"http://127.0.0.1:{boot.ports['http']}{path}",
-        headers={"X-Provisa-Role": role},
-        timeout=_CLIENT_TIMEOUT,
-    )
+def _stacks(boot: WorkerBoot) -> str:
+    """Every thread's stack of every worker, from the server log (faulthandler on SIGUSR1)."""
+    for pid in boot.worker_pids():
+        try:
+            os.kill(pid, signal.SIGUSR1)
+        except ProcessLookupError:
+            continue
+    time.sleep(_DUMP_WAIT_S)
+    return boot.log_text()[-60000:]
+
+
+def _get(boot: WorkerBoot, params: dict, role: str = "org_admin") -> httpx.Response:
+    try:
+        return httpx.get(
+            f"http://127.0.0.1:{boot.ports['http']}{_PATH}",
+            params=params,
+            headers={"X-Provisa-Role": role},
+            timeout=_CLIENT_TIMEOUT,
+        )
+    except httpx.TimeoutException:
+        pytest.fail(
+            f"GET {_PATH} {params} as {role} gave no answer in {_CLIENT_TIMEOUT}s. "
+            f"Server threads:\n{_stacks(boot)}"
+        )
 
 
 def test_list_schemas_returns_without_hanging(server):
-    """GET /data/rest/meta/commands/provisa.list_schemas must respond, not hang.
-
-    Without the fix, the request thread's acquire() finally block calls
-    _session_statement(sc, 'RESET search_path') while the connection is still
-    considered in_transaction() by SQLAlchemy (exec_driver_sql in _cancellable
-    opened an autobegin that _commit_if_autocommit committed at the DBAPI level
-    but SA did not track as committed), so _alone(sc) returns False, and
-    sc.execute(text('RESET search_path')) + sc.commit() runs — but the execute
-    triggers SA autobegin AGAIN, leaving the connection in an unexpected state
-    that causes the NEXT checkout on the same pooled connection to deadlock
-    waiting for a lock SA's pool already holds."""
-    resp = _get(server, "/data/rest/meta/commands/provisa.list_schemas")
+    resp = _get(server, {})
     assert resp.status_code == 200, resp.text
-    data = resp.json()
-    assert "data" in data
+    rows = resp.json()["data"]
+    # The boot config's one domain is among the schemas the admin reads.
+    assert "sales" in {r["schema"] for r in rows}, rows
 
 
-def test_list_schemas_with_swagger_filter_param_does_not_hang(server):
-    """The Swagger UI serialises filter and orderBy as JSON strings in the query.
-
-    Sending those params (even though provisa.list_schemas declares no filterable
-    columns) must not hang; the server should return 200 or a named error, never
-    silence."""
-    # Swagger UI sends empty arrays when the user clicks Execute with no values filled in.
-    resp = httpx.get(
-        f"http://127.0.0.1:{server.ports['http']}/data/rest/meta/commands/provisa.list_schemas",
-        params={"filter": json.dumps([]), "orderBy": json.dumps([])},
-        headers={"X-Provisa-Role": "org_admin"},
-        timeout=_CLIENT_TIMEOUT,
-    )
-    # Either a valid response or a named error (400) — never a hang.
+@pytest.mark.parametrize("params", _SWAGGER_PARAMS, ids=lambda p: ",".join(p) or "none")
+def test_list_schemas_with_swagger_params_answers(server, params):
+    """Each query string Swagger UI sends is answered: rows, or a named refusal."""
+    resp = _get(server, params)
     assert resp.status_code in (200, 400), resp.text
+
+
+def test_concurrent_burst_answers(server):
+    """The UI's page load and Execute arrive together: a burst over both workers all answers."""
+    calls = [p for p in _SWAGGER_PARAMS for _ in range(4)]
+    with ThreadPoolExecutor(max_workers=len(calls)) as pool:
+        answers = list(pool.map(lambda p: _get(server, p), calls))
+    assert all(r.status_code in (200, 400) for r in answers), [
+        (r.status_code, r.text[:200]) for r in answers if r.status_code not in (200, 400)
+    ]

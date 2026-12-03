@@ -45,14 +45,14 @@ _TIMEOUT = 5.0
 
 
 def _db_with_search_path(control_plane) -> Database:
-    """A Database backed by the control-plane engine with the org search_path set.
+    """The org's model handle (holds="model", as production's model_db) on the control plane.
 
     Uses the plain (no -csearch_path URL option) engine so the ONLY source of
     scope is Database.search_path, applied by _cancellable() per statement —
     exactly as the production model_db works."""
     schema = org_schema(_ORG)
     engine = control_plane.engine()
-    return Database(engine, name="hang-regression-test", search_path=schema, holds="state")
+    return Database(engine, name="hang-regression-test", search_path=schema, holds="model")
 
 
 async def test_acquire_plus_four_fetches_on_request_thread_does_not_hang(control_plane):
@@ -61,11 +61,7 @@ async def test_acquire_plus_four_fetches_on_request_thread_does_not_hang(control
     This is the exact pattern _build_catalog_tables_async uses: one acquire()
     context, four fetch() calls inside it, each going through _cancellable()
     which issues SET LOCAL search_path before the actual statement.
-
-    Without the fix (or with a broken _cancellable / _session_statement
-    interaction), the connection is left in an inconsistent state after the
-    first few fetches and the RESET search_path in the acquire() finally block
-    either blocks or the subsequent pool checkout deadlocks."""
+    """
     db = _db_with_search_path(control_plane)
     pool = RequestThreadPool(max_threads=2)
 
