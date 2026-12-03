@@ -488,10 +488,32 @@ jobs:
       - name: Tag the zaychik image the chart deploys
         run: docker tag zaychik:latest provisa-zaychik:latest
 
-      # tests/e2e/test_helm_minikube.py builds provisa:latest, starts a minikube profile of its own
+      # provisa:latest is built here, from the layer cache of earlier runs, not by the test: an
+      # uncached build overran the test's 600 s build deadline (release 516 run 46950732630, 17
+      # tests failed with TimeoutExpired). The test is told it is prebuilt and fails if it is absent.
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build the provisa image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.dev
+          load: true
+          provenance: false
+          tags: provisa:latest
+          build-contexts: |
+            pyodide-downloads=${{ env.PROVISA_NOTEBOOK_DOWNLOADS }}
+            duckdb-ext-wheels=${{ env.PROVISA_DUCKDB_EXT_WHEELS }}
+          cache-from: type=gha,scope=cluster-provisa-image
+          cache-to: type=gha,scope=cluster-provisa-image,mode=max
+
+      # tests/e2e/test_helm_minikube.py loads provisa:latest, starts a minikube profile of its own
       # under a kubeconfig of its own, installs the chart with auth.provider=local, and deletes the
       # profile however it ends.
       - name: Run lane
+        env:
+          PROVISA_PREBUILT_APP_IMAGE: "1"
         run: |
           uv run python scripts/ci/run_lane.py cluster --junitxml results/cluster/junit.xml
 
