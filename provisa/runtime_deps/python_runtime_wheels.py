@@ -13,9 +13,9 @@
 Maintainer 2026-12-01: runtime assets come from the registries enterprise mirrors allow. CPython's
 relocatable builds have no registry home of their own, so each pinned ``install_only`` archive is
 carried, byte for byte, inside one platform wheel of ``provisa-python-runtime`` (built by
-packaging/python-runtime/build_wheels.py and uploaded by the release's publish-pypi job). The
-wheel's version is the CPython version with the build's release date as a fourth part: PyPI refuses
-a local version (``+20260924``).
+packaging/python-runtime/build_wheels.py and uploaded by the release's publish-python-runtime-pypi
+job). The wheel's version is the CPython version with the build's release date as a fourth part:
+PyPI refuses a local version (``+20260924``).
 
 Two sums are pinned per platform: the wheel's, which ``pip download --require-hashes`` checks, and
 the archive's (python-build-standalone's published SHA256SUMS), checked again on the archive taken

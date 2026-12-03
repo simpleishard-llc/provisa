@@ -21,6 +21,7 @@ its setup from the action and never repeats the commands.
 | `duckdb-ext-wheels` | this commit's provisa-duckdb-ext wheels for the runner's Linux platform, in the directory `PROVISA_DUCKDB_EXT_WHEELS` names (an image build's `duckdb-ext-wheels` context); mirrored and built once per change to their sources, a miss elsewhere answered by the run's artifact | `phase` (`prime`, `restore`); output `dir` |
 | `pgwire-bundles` | every pgwire connector bundle staged in `~/.cache/provisa/runtime_deps`, each launcher checked; staged from Maven once per pin by the priming job (after `setup-python`), a miss elsewhere answered by the run's artifact, so parallel jobs never fetch (`test_parallel_jobs_restore_the_pgwire_bundles_one_job_staged`) | `phase` (`prime`, `restore`); output `cache-hit` |
 | `pyodide-downloads` | every file `provisa_notebook.build` downloads (Pyodide and its packages), from the cache or one download, in the directory `PROVISA_NOTEBOOK_DOWNLOADS` names | `python`; outputs `dir`, `cache-hit` |
+| `python-runtime-wheels` | this commit's provisa-python-runtime wheels, built by the release's own builder from the pins (or restored from the cache keyed by them), in a directory added to `PIP_FIND_LINKS`: a lane never asks PyPI for a version a release has not published yet | `python`; output `dir` |
 | `mssql-odbc` | ODBC Driver 18, registered | none |
 | `docs-site-deps` | MkDocs and its plugins | none |
 | `free-runner-disk` | the runner image's unused toolchains (.NET, Android, GHC, CodeQL) removed from `/`, and `df -h /` printed | none |
