@@ -1,0 +1,630 @@
+[
+ {
+  "columns": [
+   "account_name",
+   "product_name",
+   "status",
+   "amount"
+  ],
+  "engine": "duckdb",
+  "ordered": false,
+  "origin": "demo:realcustomers/1-billed-by-product.graphql",
+  "root_field": "b__viewBilledByProduct",
+  "rows": [
+   [
+    "AW Cycles Online Store",
+    "Onboarding workshop",
+    "Paid",
+    "2.5E+3"
+   ],
+   [
+    "AW Cycles Online Store",
+    "Premium support (annual)",
+    "Paid",
+    "1.92E+4"
+   ],
+   [
+    "Adventure Works Cycles",
+    "API calls, 1M (monthly)",
+    "Paid",
+    "1.6E+2"
+   ],
+   [
+    "Adventure Works Cycles",
+    "Analytics seat (annual)",
+    "Open",
+    "1.2E+3"
+   ],
+   [
+    "Adventure Works Cycles",
+    "Data connector (annual)",
+    "Paid",
+    "3.6E+3"
+   ],
+   [
+    "Adventure Works Cycles",
+    "Onboarding workshop",
+    "Paid",
+    "5E+3"
+   ],
+   [
+    "Adventure Works Europe GmbH",
+    "Analytics seat (annual)",
+    "Void",
+    "3.6E+3"
+   ],
+   [
+    "Adventure Works Europe GmbH",
+    "Data connector (annual)",
+    "Paid",
+    "1.8E+3"
+   ],
+   [
+    "CONTOSO LIMITED",
+    "API calls, 1M (monthly)",
+    "Paid",
+    "1.2E+2"
+   ],
+   [
+    "CONTOSO LIMITED",
+    "Analytics seat (annual)",
+    "Paid",
+    "4.8E+3"
+   ],
+   [
+    "CONTOSO LIMITED",
+    "Data connector (annual)",
+    "Overdue",
+    "1.8E+3"
+   ],
+   [
+    "CONTOSO LIMITED",
+    "Onboarding workshop",
+    "Overdue",
+    "1E+4"
+   ],
+   [
+    "CONTOSO LIMITED",
+    "Premium support (annual)",
+    "Overdue",
+    "1.44E+4"
+   ],
+   [
+    "Contoso Ltd.",
+    "API calls, 1M (monthly)",
+    "Paid",
+    "8E+1"
+   ],
+   [
+    "Contoso Ltd.",
+    "Analytics seat (annual)",
+    "Open",
+    "3.6E+3"
+   ],
+   [
+    "Contoso Ltd.",
+    "Data connector (annual)",
+    "Paid",
+    "1.8E+3"
+   ],
+   [
+    "Contoso Ltd.",
+    "Onboarding workshop",
+    "Paid",
+    "1E+4"
+   ],
+   [
+    "Contoso Pharmaceuticals",
+    "Onboarding workshop",
+    "Paid",
+    "7.5E+3"
+   ],
+   [
+    "Contoso Pharmaceuticals",
+    "Premium support (annual)",
+    "Paid",
+    "9.6E+3"
+   ],
+   [
+    "Fabrikam Inc",
+    "API calls, 1M (monthly)",
+    "Void",
+    "1.2E+2"
+   ],
+   [
+    "Fabrikam Inc",
+    "Analytics seat (annual)",
+    "Paid",
+    "3.6E+3"
+   ],
+   [
+    "Fabrikam Inc",
+    "Onboarding workshop",
+    "Paid",
+    "1E+4"
+   ],
+   [
+    "Fabrikam Inc",
+    "Premium support (annual)",
+    "Paid",
+    "1.92E+4"
+   ],
+   [
+    "Fourth Coffee Co.",
+    "Onboarding workshop",
+    "Paid",
+    "5E+3"
+   ],
+   [
+    "Fourth Coffee Co.",
+    "Premium support (annual)",
+    "Paid",
+    "9.6E+3"
+   ],
+   [
+    "Fourth Coffee Co.",
+    "Storage, 1 TB (monthly)",
+    "Open",
+    "1.9E+2"
+   ],
+   [
+    "Fourth Coffee",
+    "Analytics seat (annual)",
+    "Paid",
+    "2.4E+3"
+   ],
+   [
+    "Fourth Coffee",
+    "Data connector (annual)",
+    "Open",
+    "3.6E+3"
+   ],
+   [
+    "Fourth Coffee",
+    "Onboarding workshop",
+    "Open",
+    "5E+3"
+   ],
+   [
+    "Fourth Coffee",
+    "Premium support (annual)",
+    "Paid",
+    "1.92E+4"
+   ],
+   [
+    "Litware, Inc.",
+    "Premium support (annual)",
+    "Paid",
+    "1.92E+4"
+   ],
+   [
+    "Litware, Inc.",
+    "Storage, 1 TB (monthly)",
+    "Open",
+    "3.8E+2"
+   ],
+   [
+    "NORTHWIND TRADERS",
+    "Analytics seat (annual)",
+    "Paid",
+    "2.4E+3"
+   ],
+   [
+    "NORTHWIND TRADERS",
+    "Onboarding workshop",
+    "Paid",
+    "2.5E+3"
+   ],
+   [
+    "NORTHWIND TRADERS",
+    "Premium support (annual)",
+    "Paid",
+    "1.92E+4"
+   ],
+   [
+    "Northwind Traders, Inc.",
+    "Onboarding workshop",
+    "Paid",
+    "5E+3"
+   ],
+   [
+    "Northwind Traders, Inc.",
+    "Storage, 1 TB (monthly)",
+    "Open",
+    "1.9E+2"
+   ],
+   [
+    "Proseware Inc",
+    "Analytics seat (annual)",
+    "Overdue",
+    "1.2E+3"
+   ],
+   [
+    "Proseware Inc",
+    "Data connector (annual)",
+    "Overdue",
+    "1.8E+3"
+   ],
+   [
+    "Proseware Inc",
+    "Onboarding workshop",
+    "Paid",
+    "5E+3"
+   ],
+   [
+    "Proseware Inc",
+    "Premium support (annual)",
+    "Paid",
+    "4.8E+3"
+   ],
+   [
+    "Tailspin Toys",
+    "Analytics seat (annual)",
+    "Paid",
+    "8.4E+3"
+   ],
+   [
+    "Tailspin Toys",
+    "Premium support (annual)",
+    "Paid",
+    "9.6E+3"
+   ],
+   [
+    "WWI Accounts Payable",
+    "Onboarding workshop",
+    "Paid",
+    "7.5E+3"
+   ],
+   [
+    "WWI Accounts Payable",
+    "Onboarding workshop",
+    "Void",
+    "1E+4"
+   ],
+   [
+    "WWI Accounts Payable",
+    "Storage, 1 TB (monthly)",
+    "Paid",
+    "3.8E+2"
+   ],
+   [
+    "Wide World Importers",
+    "API calls, 1M (monthly)",
+    "Paid",
+    "8E+1"
+   ],
+   [
+    "Wide World Importers",
+    "Analytics seat (annual)",
+    "Open",
+    "3.6E+3"
+   ],
+   [
+    "Wide World Importers",
+    "Onboarding workshop",
+    "Paid",
+    "1E+4"
+   ],
+   [
+    "Wide World Importers",
+    "Premium support (annual)",
+    "Paid",
+    "1.44E+4"
+   ]
+  ]
+ },
+ {
+  "columns": [
+   "account_name",
+   "product_name",
+   "status",
+   "amount"
+  ],
+  "engine": "postgres",
+  "ordered": false,
+  "origin": "demo:realcustomers/1-billed-by-product.graphql",
+  "root_field": "b__viewBilledByProduct",
+  "rows": [
+   [
+    "AW Cycles Online Store",
+    "Analytics seat (annual)",
+    "Paid",
+    "2.4E+3"
+   ],
+   [
+    "AW Cycles Online Store",
+    "Onboarding workshop",
+    "Open",
+    "5E+3"
+   ],
+   [
+    "AW Cycles Online Store",
+    "Premium support (annual)",
+    "Paid",
+    "1.92E+4"
+   ],
+   [
+    "Adventure Works Cycles",
+    "Analytics seat (annual)",
+    "Open",
+    "1.2E+3"
+   ],
+   [
+    "Adventure Works Cycles",
+    "Data connector (annual)",
+    "Paid",
+    "3.6E+3"
+   ],
+   [
+    "Adventure Works Cycles",
+    "Onboarding workshop",
+    "Open",
+    "1E+4"
+   ],
+   [
+    "Adventure Works Europe GmbH",
+    "API calls, 1M (monthly)",
+    "Paid",
+    "8E+1"
+   ],
+   [
+    "Adventure Works Europe GmbH",
+    "Analytics seat (annual)",
+    "Void",
+    "3.6E+3"
+   ],
+   [
+    "Adventure Works Europe GmbH",
+    "Data connector (annual)",
+    "Void",
+    "3.6E+3"
+   ],
+   [
+    "Adventure Works Europe GmbH",
+    "Onboarding workshop",
+    "Paid",
+    "1E+4"
+   ],
+   [
+    "Adventure Works Europe GmbH",
+    "Premium support (annual)",
+    "Paid",
+    "1.44E+4"
+   ],
+   [
+    "Adventure Works Europe GmbH",
+    "Storage, 1 TB (monthly)",
+    "Paid",
+    "285"
+   ],
+   [
+    "CONTOSO LIMITED",
+    "API calls, 1M (monthly)",
+    "Paid",
+    "1.2E+2"
+   ],
+   [
+    "CONTOSO LIMITED",
+    "Analytics seat (annual)",
+    "Paid",
+    "4.8E+3"
+   ],
+   [
+    "CONTOSO LIMITED",
+    "Data connector (annual)",
+    "Overdue",
+    "1.8E+3"
+   ],
+   [
+    "CONTOSO LIMITED",
+    "Premium support (annual)",
+    "Paid",
+    "9.6E+3"
+   ],
+   [
+    "Contoso Ltd.",
+    "Data connector (annual)",
+    "Paid",
+    "1.8E+3"
+   ],
+   [
+    "Contoso Ltd.",
+    "Onboarding workshop",
+    "Open",
+    "5E+3"
+   ],
+   [
+    "Contoso Pharmaceuticals",
+    "API calls, 1M (monthly)",
+    "Paid",
+    "1.2E+2"
+   ],
+   [
+    "Contoso Pharmaceuticals",
+    "Onboarding workshop",
+    "Overdue",
+    "1E+4"
+   ],
+   [
+    "Contoso Pharmaceuticals",
+    "Premium support (annual)",
+    "Overdue",
+    "1.44E+4"
+   ],
+   [
+    "Contoso Pharmaceuticals",
+    "Storage, 1 TB (monthly)",
+    "Paid",
+    "3.8E+2"
+   ],
+   [
+    "Fabrikam Inc",
+    "Analytics seat (annual)",
+    "Paid",
+    "3.6E+3"
+   ],
+   [
+    "Fabrikam Inc",
+    "Onboarding workshop",
+    "Paid",
+    "1E+4"
+   ],
+   [
+    "Fabrikam Inc",
+    "Premium support (annual)",
+    "Paid",
+    "1.92E+4"
+   ],
+   [
+    "Fourth Coffee Co.",
+    "API calls, 1M (monthly)",
+    "Open",
+    "4E+1"
+   ],
+   [
+    "Fourth Coffee Co.",
+    "Data connector (annual)",
+    "Paid",
+    "4.5E+3"
+   ],
+   [
+    "Fourth Coffee Co.",
+    "Storage, 1 TB (monthly)",
+    "Open",
+    "1.9E+2"
+   ],
+   [
+    "Fourth Coffee",
+    "Onboarding workshop",
+    "Paid",
+    "2.5E+3"
+   ],
+   [
+    "Fourth Coffee",
+    "Premium support (annual)",
+    "Open",
+    "4.8E+3"
+   ],
+   [
+    "Litware, Inc.",
+    "Onboarding workshop",
+    "Paid",
+    "1E+4"
+   ],
+   [
+    "Litware, Inc.",
+    "Storage, 1 TB (monthly)",
+    "Open",
+    "3.8E+2"
+   ],
+   [
+    "NORTHWIND TRADERS",
+    "Analytics seat (annual)",
+    "Paid",
+    "2.4E+3"
+   ],
+   [
+    "NORTHWIND TRADERS",
+    "Onboarding workshop",
+    "Open",
+    "5E+3"
+   ],
+   [
+    "NORTHWIND TRADERS",
+    "Onboarding workshop",
+    "Paid",
+    "2.5E+3"
+   ],
+   [
+    "NORTHWIND TRADERS",
+    "Premium support (annual)",
+    "Open",
+    "4.8E+3"
+   ],
+   [
+    "Northwind Traders, Inc.",
+    "Onboarding workshop",
+    "Paid",
+    "5E+3"
+   ],
+   [
+    "Proseware Inc",
+    "Data connector (annual)",
+    "Overdue",
+    "1.8E+3"
+   ],
+   [
+    "Proseware Inc",
+    "Storage, 1 TB (monthly)",
+    "Paid",
+    "95"
+   ],
+   [
+    "Tailspin Toys",
+    "Premium support (annual)",
+    "Paid",
+    "9.6E+3"
+   ],
+   [
+    "WWI Accounts Payable",
+    "API calls, 1M (monthly)",
+    "Paid",
+    "1.2E+2"
+   ],
+   [
+    "WWI Accounts Payable",
+    "Data connector (annual)",
+    "Void",
+    "1.8E+3"
+   ],
+   [
+    "WWI Accounts Payable",
+    "Onboarding workshop",
+    "Void",
+    "1E+4"
+   ],
+   [
+    "WWI Accounts Payable",
+    "Premium support (annual)",
+    "Void",
+    "1.44E+4"
+   ],
+   [
+    "WWI Accounts Payable",
+    "Storage, 1 TB (monthly)",
+    "Paid",
+    "3.8E+2"
+   ],
+   [
+    "Wide World Importers",
+    "API calls, 1M (monthly)",
+    "Paid",
+    "8E+1"
+   ],
+   [
+    "Wide World Importers",
+    "Data connector (annual)",
+    "Open",
+    "3.6E+3"
+   ],
+   [
+    "Wide World Importers",
+    "Data connector (annual)",
+    "Paid",
+    "1.8E+3"
+   ],
+   [
+    "Wide World Importers",
+    "Premium support (annual)",
+    "Paid",
+    "1.44E+4"
+   ],
+   [
+    "Wide World Importers",
+    "Storage, 1 TB (monthly)",
+    "Paid",
+    "285"
+   ]
+  ]
+ }
+]
