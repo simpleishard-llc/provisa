@@ -26,6 +26,11 @@ from __future__ import annotations
 from typing import Any
 
 
+#: The claim lane a ``row_refresh`` event is fanned to beside its table's node (an event-queue
+#: key, not SQL).
+_CLAIM_LANE = "::row_refresh"
+
+
 def row_refresh_claim_node(node: str) -> str:
     """The ``event_status.dependent_table`` claim key a ``row_refresh`` event fans out to --
     DELIBERATELY NOT the bare physical node string.
@@ -47,7 +52,7 @@ def row_refresh_claim_node(node: str) -> str:
     node gives row_refresh its own claim lane that can never collide with the table's ordinary
     processor, while ``post_event``'s own ``source_table=node`` (the event's provenance, not its
     claim key) still names the real table for audit/debugging."""
-    return f"{node}::row_refresh"
+    return node + _CLAIM_LANE
 
 
 def _event_keys(events: list, pk_columns: list[str]) -> list[tuple[Any, ...]]:

@@ -856,6 +856,8 @@ REVIEWED: frozenset[tuple[str, str, str]] = frozenset(
         ("custom_connectors.py", "details", "_clause(self._engine_template, 'clickhouse', fields)"),
         # materialize_broker.py: table name from duckdb_tables() introspection and renamed dict
         ("materialize_broker.py", "_into", "copy"),  # already SQL-quoted: '"{copy}"'
+        # bigquery_runtime.py: a SQLGlot table node written for BigQuery (the writer step of DROP EXTERNAL TABLE)
+        ("bigquery_runtime.py", "detach_source", "name"),
     }
 )
 
@@ -955,11 +957,6 @@ PENDING: frozenset[tuple[str, str, str]] = frozenset(
         ("bigquery_connectors.py", "external_table_ddl", "uri"),
         ("bigquery_connectors.py", "external_table_ddl", "with_conn"),
         # bigquery_runtime.py
-        ("bigquery_runtime.py", "detach_source", "dataset"),
-        ("bigquery_runtime.py", "detach_source", "project"),
-        ("bigquery_runtime.py", "detach_source", "table"),
-        ("bigquery_runtime.py", "landed_table_exists", "self._location.lower()"),
-        ("bigquery_runtime.py", "landed_table_exists", "self._project"),
         # bigquery_store.py
         ("bigquery_store.py", "constraint_statements", "cols"),
         ("bigquery_store.py", "constraint_statements", "edge.name"),
@@ -1029,7 +1026,6 @@ PENDING: frozenset[tuple[str, str, str]] = frozenset(
         ("connector_mssql.py", "fetch_database_comment", "port"),
         ("connector_mssql.py", "fetch_database_comment", "username"),
         # connector_sqlite.py
-        ("connector_sqlite.py", "fetch_all_rows", "table"),
         # databricks_runtime.py
         ("databricks_runtime.py", "attach_source", "catalog"),
         ("databricks_runtime.py", "attach_source", "d['format']"),
@@ -1377,7 +1373,6 @@ PENDING: frozenset[tuple[str, str, str]] = frozenset(
         ("snowflake_connectors.py", "stage_and_external_table_ddl", "url"),
         # snowflake_runtime.py
         ("snowflake_runtime.py", "detach_source", "qualified(self._phys_parts(source))"),
-        ("snowflake_runtime.py", "resolve_snowflake_iceberg_metadata_location", "table"),
         # snowflake_store.py
         ("snowflake_store.py", "col_tag", "_literal(value)"),
         ("snowflake_store.py", "col_tag", "column"),
@@ -1454,50 +1449,6 @@ PENDING: frozenset[tuple[str, str, str]] = frozenset(
         # sqlalchemy_runtime.py
         ("sqlalchemy_runtime.py", "_ensure_schema", "ident"),
         # store_connection.py
-        ("store_connection.py", "_bulk_insert_rows", "collist"),
-        ("store_connection.py", "_bulk_insert_rows", "qualified"),
-        ("store_connection.py", "_bulk_insert_rows", "view_name"),
-        ("store_connection.py", "_unchanged_keys", "c"),
-        ("store_connection.py", "_unchanged_keys", "joined"),
-        ("store_connection.py", "_unchanged_keys", "keys"),
-        ("store_connection.py", "_unchanged_keys", "qualified"),
-        ("store_connection.py", "_unchanged_keys", "same"),
-        ("store_connection.py", "_unchanged_keys", "staged"),
-        ("store_connection.py", "apply_cdc_duckdb_native", "keys_view"),
-        ("store_connection.py", "apply_cdc_duckdb_native", "pk_list"),
-        ("store_connection.py", "apply_cdc_duckdb_native", "qualified"),
-        ("store_connection.py", "delete_where_duckdb_native", "qualified"),
-        ("store_connection.py", "delete_where_duckdb_native", "where"),
-        (
-            "store_connection.py",
-            "ensure_row_cache_table_duckdb_native",
-            "_qualified(catalog, schema, table)",
-        ),
-        (
-            "store_connection.py",
-            "filter_fetched_at_duckdb_native",
-            "_qualified(catalog, schema, record)",
-        ),
-        ("store_connection.py", "land_duckdb_native", "qualified"),
-        ("store_connection.py", "persist_duckdb_native", "pk_list"),
-        ("store_connection.py", "persist_duckdb_native", "placeholders"),
-        ("store_connection.py", "persist_duckdb_native", "qualified"),
-        ("store_connection.py", "read_row_cache_duckdb_native", "keys_view"),
-        ("store_connection.py", "read_row_cache_duckdb_native", "pk_list"),
-        ("store_connection.py", "read_row_cache_duckdb_native", "qualified"),
-        ("store_connection.py", "reconcile_duckdb_native", "_qualified(catalog, schema, table)"),
-        ("store_connection.py", "replace_filtered_rows_duckdb_native", "collist"),
-        ("store_connection.py", "replace_filtered_rows_duckdb_native", "pk_list"),
-        ("store_connection.py", "replace_filtered_rows_duckdb_native", "qualified"),
-        ("store_connection.py", "replace_filtered_rows_duckdb_native", "record"),
-        ("store_connection.py", "replace_filtered_rows_duckdb_native", "view"),
-        ("store_connection.py", "replace_filtered_rows_duckdb_native", "where_sql"),
-        ("store_connection.py", "tombstone_row_cache_duckdb_native", "qualified"),
-        ("store_connection.py", "tombstone_row_cache_duckdb_native", "where"),
-        ("store_connection.py", "upsert_arrow_duckdb_native", "collist"),
-        ("store_connection.py", "upsert_arrow_duckdb_native", "pk_list"),
-        ("store_connection.py", "upsert_arrow_duckdb_native", "qualified"),
-        ("store_connection.py", "upsert_arrow_duckdb_native", "view"),
         # store_scope.py
         ("store_scope.py", "drop_env_store", "export"),
         ("store_scope.py", "drop_env_store", "name"),
@@ -1511,8 +1462,6 @@ PENDING: frozenset[tuple[str, str, str]] = frozenset(
         ("store_scope.py", "drop_temp_table", "quoted"),
         ("store_scope.py", "drop_temp_table", "schema"),
         # store_writer.py
-        ("store_writer.py", "reconcile_table", "quoted_schema"),
-        ("store_writer.py", "reconcile_table", "quoted_table"),
         # trino_connectors.py
         ("trino_connectors.py", "_lake_post_create", "catalog_name"),
         ("trino_connectors.py", "_lake_post_create", "location"),
