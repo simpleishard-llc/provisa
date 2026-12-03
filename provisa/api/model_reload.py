@@ -161,6 +161,9 @@ async def _reconcile_sources(rows: dict[str, dict]) -> None:
         _drop_source_on_engine(state, sid)
         for name in _SOURCE_MAPS:
             getattr(rt, name).pop(sid, None)
+        # REQ-1921: a withdrawn/deleted source leaves the runtime registry so _walk_registry
+        # cannot build a source object for it and then crash at source_catalogs[sid].
+        rt.runtime_sources.pop(sid, None)
         state.graphql_remote_sources.pop(sid, None)
         forget_source_enums(rt, sid)
     if removed:

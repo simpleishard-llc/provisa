@@ -182,6 +182,18 @@ def test_a_source_another_worker_deleted_loses_its_pool_and_entries(worker):
     assert set(worker.runtime.source_rows) == {"a"}
 
 
+def test_a_withdrawn_source_leaves_runtime_sources(worker):
+    """REQ-1921: a withdrawn source leaves the rows a build reads and its entry must be removed
+    from ``runtime_sources`` so ``_walk_registry`` cannot build a source object that then crashes
+    at ``state.source_catalogs[src.id]`` (the catalog was already popped by reconcile_sources)."""
+    _reconcile([_row("a"), _row("b")])
+    worker.runtime.source_catalogs.update(a="acme_a", b="acme_b")
+    worker.runtime.source_types.update(a="postgresql", b="postgresql")
+    worker.runtime.runtime_sources["b"] = _row("b")
+    _reconcile([_row("a")])  # b withdrawn: removed from rows
+    assert "b" not in worker.runtime.runtime_sources
+
+
 def test_a_source_dropped_takes_its_tables_out_with_its_type(worker):
     """A source leaves the rows a build reads (withdrawn, deleted, REQ-1921) and its type leaves
     ``source_types`` here: its tables leave the published ``tables`` in the same step, so no
