@@ -105,7 +105,7 @@ def _start(net: str, node: int, roles: str) -> str:
 @pytest.fixture(scope="module")
 def cluster():
     """Broker 1 (also the controller) and broker 2 on a network of their own, unpublished; topic
-    "has_leader" held by broker 1 and topic "orphan" by broker 2 alone."""
+    "has_leader" and the probe's own topic held by broker 1 and topic "orphan" by broker 2 alone."""
     net = f"provisa-itest-kprobe-{uuid.uuid4().hex[:8]}"
     _docker("network", "create", net)
     try:
@@ -121,7 +121,10 @@ def cluster():
                 )
             ),
         )
-        for topic, broker in (("has_leader", "1"), ("orphan", "2")):
+        # The probe's own topic is held by broker 1 too: left to auto-creation its first produce
+        # places it by the brokers' turn, on broker 2 as often as not, and stopping broker 2 then
+        # leaves it leaderless beside "orphan".
+        for topic, broker in (("has_leader", "1"), ("orphan", "2"), (ds.PROBE_TOPIC, "1")):
             _kafka_topics(one, "--create", "--topic", topic, "--replica-assignment", broker)
         yield one, two
     finally:
