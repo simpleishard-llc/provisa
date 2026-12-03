@@ -82,10 +82,12 @@ Todos los paquetes de Python de una versión van a PyPI con la publicación de c
 | ------- | -------- | --- | ----------- |
 | `provisa-client`, `provisa-notebook`, `provisa-sdk`, `provisa-duckdb-ext` | `build-dmg.yml` | `publish-pypi` | cualquiera |
 | `provisa-pyspark` | `build-dmg.yml` | `publish-pypi` | `pypi` |
+| `provisa-python-runtime` | `build-dmg.yml` | `publish-python-runtime-pypi` | `pypi-python-runtime` |
+| `provisa-spacy-en-core-web-sm` | `build-dmg.yml` | `publish-spacy-model-pypi` | `pypi-spacy-model` |
 | `provisa` | `build-dmg.yml` | `publish-provisa-pypi`, después de `publish-pypi` (fija `provisa-notebook`) | cualquiera |
 | `provisa-pg-ext` | `build-pg-extensions.yml` | `publish-pypi` | cualquiera |
 
-Los dos jobs de `build-dmg.yml` se ejecutan en el entorno de GitHub `pypi`: PyPI permite un publicador pendiente por repositorio, workflow y entorno, y un token de ese entorno satisface los publicadores pendientes registrados con el entorno `pypi` o con cualquier entorno. Un proyecto que aún no está en PyPI recibe un publicador pendiente con el mismo workflow. Las subidas se ejecutan solo en una versión (una ejecución iniciada en su etiqueta con `publish` marcado), después de que cada tramo haya compilado, y la versión deja de ser borrador solo cuando tienen éxito. PyPI rechaza un token de publicador de confianza emitido a un workflow reutilizable, así que cada subida es un job del workflow de nivel superior, nunca de un tramo `release-*.yml`.
+Los jobs `publish-pypi` y `publish-provisa-pypi` se ejecutan en el entorno de GitHub `pypi`, `publish-python-runtime-pypi` en `pypi-python-runtime` y `publish-spacy-model-pypi` en `pypi-spacy-model`: PyPI permite un publicador pendiente por repositorio, workflow y entorno, y un token de ese entorno satisface los publicadores pendientes registrados con el entorno `pypi` o con cualquier entorno. Un proyecto que aún no está en PyPI recibe un publicador pendiente con el mismo workflow. Las subidas se ejecutan solo en una versión (una ejecución iniciada en su etiqueta con `publish` marcado), después de que cada tramo haya compilado, y la versión deja de ser borrador solo cuando tienen éxito. PyPI rechaza un token de publicador de confianza emitido a un workflow reutilizable, así que cada subida es un job del workflow de nivel superior, nunca de un tramo `release-*.yml`.
 
 ## Firma y cadena de suministro {: #signing-and-supply-chain }
 

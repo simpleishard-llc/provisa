@@ -124,7 +124,7 @@ Data Vault נכנס באותו אופן, שכבה אחת קודם. Hubs הם מ�
 
 ### מקורות נתונים {: #data-sources }
 
-- **76 מחברים, יותר מ-200 סוגי מקורות** — המספר הגדול סופר בנפרד את שירותי PostgreSQL המתארחים (RDS, Aurora, Cloud SQL, AlloyDB, Azure, Supabase, Neon) ואת פורמטי הקבצים של File Crawler. PostgreSQL, MySQL, MongoDB, Cassandra, Elasticsearch, Neo4j, מאגרי טריפלטים של SPARQL, Kafka, Google Sheets, Kaggle, Salesforce, ServiceNow, Stripe והשאר יושבים מאחורי API אחד. מקורות גרף ו-RDF עומדים בשורה אחת עם מקורות רלציוניים.
+- **85 מחברים, יותר מ-200 סוגי מקורות** — המספר הגדול סופר בנפרד את שירותי PostgreSQL המתארחים (RDS, Aurora, Cloud SQL, AlloyDB, Azure, Supabase, Neon) ואת פורמטי הקבצים של File Crawler. PostgreSQL, MySQL, MongoDB, Cassandra, Elasticsearch, Neo4j, מאגרי טריפלטים של SPARQL, Kafka, Google Sheets, Kaggle, Salesforce, ServiceNow, Stripe והשאר יושבים מאחורי API אחד. מקורות גרף ו-RDF עומדים בשורה אחת עם מקורות רלציוניים.
 - **ניתוב חכם** — שאילתה על מקור יחיד מדלגת על הפדרציה (פחות מ-100 ms). שאילתה על כמה מקורות עוברת דרך שכבת הפדרציה, על האשכול שלכם או על העובדים המוטמעים.
 - **מקורות API** — רשמו נקודות קצה של REST, GraphQL, gRPC, WebSocket או RSS כטבלאות שניתן לשאול, כולל כלי עזר ל-SPARQL. צירופים מאוחדים בין מקורות API למקורות רלציוניים לא דורשים הגדרה נוספת.
 - **חקירת סכמה מרחוק (Remote schema introspection)** — הצביעו על כל נקודת קצה של GraphQL, OpenAPI או gRPC; פעולות מתועדות נחשפות אוטומטית כטבלאות, צמתי גרף וקצוות בנות-שאילתה עם ממשל מלא מוחל מעל

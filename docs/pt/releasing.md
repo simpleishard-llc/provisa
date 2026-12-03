@@ -82,10 +82,12 @@ Todo pacote Python de uma versão vai para o PyPI com o trusted publishing: o to
 | ------- | -------- | --- | ----------- |
 | `provisa-client`, `provisa-notebook`, `provisa-sdk`, `provisa-duckdb-ext` | `build-dmg.yml` | `publish-pypi` | qualquer |
 | `provisa-pyspark` | `build-dmg.yml` | `publish-pypi` | `pypi` |
+| `provisa-python-runtime` | `build-dmg.yml` | `publish-python-runtime-pypi` | `pypi-python-runtime` |
+| `provisa-spacy-en-core-web-sm` | `build-dmg.yml` | `publish-spacy-model-pypi` | `pypi-spacy-model` |
 | `provisa` | `build-dmg.yml` | `publish-provisa-pypi`, depois de `publish-pypi` (ele fixa `provisa-notebook`) | qualquer |
 | `provisa-pg-ext` | `build-pg-extensions.yml` | `publish-pypi` | qualquer |
 
-Os dois jobs de `build-dmg.yml` rodam no ambiente do GitHub `pypi`: o PyPI permite um publisher pendente por repositório, workflow e ambiente, e um token desse ambiente satisfaz os publishers pendentes registrados com o ambiente `pypi` ou com qualquer ambiente. Um projeto que ainda não está no PyPI recebe um publisher pendente com o mesmo workflow. Os uploads rodam apenas em uma versão (uma execução iniciada na sua tag com `publish` marcado), depois que cada etapa for construída, e a versão deixa de ser rascunho somente depois que eles tiverem sucesso. O PyPI recusa um token de trusted publisher emitido para um workflow reutilizável, então todo upload é um job do workflow de nível superior, nunca de uma etapa `release-*.yml`.
+Os jobs `publish-pypi` e `publish-provisa-pypi` rodam no ambiente do GitHub `pypi`, `publish-python-runtime-pypi` em `pypi-python-runtime` e `publish-spacy-model-pypi` em `pypi-spacy-model`: o PyPI permite um publisher pendente por repositório, workflow e ambiente, e um token desse ambiente satisfaz os publishers pendentes registrados com o ambiente `pypi` ou com qualquer ambiente. Um projeto que ainda não está no PyPI recebe um publisher pendente com o mesmo workflow. Os uploads rodam apenas em uma versão (uma execução iniciada na sua tag com `publish` marcado), depois que cada etapa for construída, e a versão deixa de ser rascunho somente depois que eles tiverem sucesso. O PyPI recusa um token de trusted publisher emitido para um workflow reutilizável, então todo upload é um job do workflow de nível superior, nunca de uma etapa `release-*.yml`.
 
 ## Assinatura e Cadeia de Suprimentos {: #signing-and-supply-chain }
 

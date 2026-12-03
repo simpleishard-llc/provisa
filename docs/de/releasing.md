@@ -82,10 +82,12 @@ Jedes Python-Paket eines Releases geht per Trusted Publishing nach PyPI: Das Git
 | ------- | -------- | --- | ----------- |
 | `provisa-client`, `provisa-notebook`, `provisa-sdk`, `provisa-duckdb-ext` | `build-dmg.yml` | `publish-pypi` | beliebig |
 | `provisa-pyspark` | `build-dmg.yml` | `publish-pypi` | `pypi` |
+| `provisa-python-runtime` | `build-dmg.yml` | `publish-python-runtime-pypi` | `pypi-python-runtime` |
+| `provisa-spacy-en-core-web-sm` | `build-dmg.yml` | `publish-spacy-model-pypi` | `pypi-spacy-model` |
 | `provisa` | `build-dmg.yml` | `publish-provisa-pypi`, nach `publish-pypi` (es pinnt `provisa-notebook`) | beliebig |
 | `provisa-pg-ext` | `build-pg-extensions.yml` | `publish-pypi` | beliebig |
 
-Beide Jobs von `build-dmg.yml` laufen in der GitHub-Umgebung `pypi`: PyPI erlaubt pro Repository, Workflow und Umgebung einen ausstehenden Publisher, und ein Token aus dieser Umgebung erfüllt die ausstehenden Publisher, die mit der Umgebung `pypi` oder mit beliebiger Umgebung registriert sind. Ein Projekt, das noch nicht auf PyPI ist, bekommt einen ausstehenden Publisher mit demselben Workflow. Die Uploads laufen nur bei einem Release (ein auf seinem Tag gestarteter Lauf mit gesetztem `publish`), nachdem jeder Zweig gebaut wurde, und das Release verliert den Entwurfsstatus erst, wenn sie erfolgreich waren. PyPI weist ein Trusted-Publisher-Token ab, das an einen wiederverwendbaren Workflow ausgestellt wurde; deshalb ist jeder Upload ein Job des Top-Level-Workflows, nie eines `release-*.yml`-Zweigs.
+Die Jobs `publish-pypi` und `publish-provisa-pypi` laufen in der GitHub-Umgebung `pypi`, `publish-python-runtime-pypi` in `pypi-python-runtime` und `publish-spacy-model-pypi` in `pypi-spacy-model`: PyPI erlaubt pro Repository, Workflow und Umgebung einen ausstehenden Publisher, und ein Token aus dieser Umgebung erfüllt die ausstehenden Publisher, die mit der Umgebung `pypi` oder mit beliebiger Umgebung registriert sind. Ein Projekt, das noch nicht auf PyPI ist, bekommt einen ausstehenden Publisher mit demselben Workflow. Die Uploads laufen nur bei einem Release (ein auf seinem Tag gestarteter Lauf mit gesetztem `publish`), nachdem jeder Zweig gebaut wurde, und das Release verliert den Entwurfsstatus erst, wenn sie erfolgreich waren. PyPI weist ein Trusted-Publisher-Token ab, das an einen wiederverwendbaren Workflow ausgestellt wurde; deshalb ist jeder Upload ein Job des Top-Level-Workflows, nie eines `release-*.yml`-Zweigs.
 
 ## Signierung und Lieferkette {: #signing-and-supply-chain }
 

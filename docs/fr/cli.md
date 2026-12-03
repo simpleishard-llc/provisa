@@ -66,6 +66,12 @@ sous-commande `env` (`list`, `show`, `create`, `delete`, `diff`, `merge`, `deplo
 
 ---
 
+## start-ui-install.sh --faulthandler
+
+`./start-ui-install.sh --faulthandler` exécute le backend avec `PYTHONFAULTHANDLER=1` et enregistre `SIGUSR1` dans le processus du backend et dans ses enfants de rechargement. Tant que le backend est bloqué, `kill -USR1 <pid>` écrit la pile de chaque thread dans le journal du backend (`backend.log` dans le répertoire des journaux) et le processus continue de tourner. Au démarrage, le script affiche le pid du backend et la commande. Un enfant de rechargement affiche son propre pid dans le journal quand il démarre. Sans l'option, rien ne change. Elle se combine avec les autres options, par exemple `--demo --faulthandler`.
+
+---
+
 ## provisa run
 
 Démarre le système Provisa embarqué dans un seul processus : le serveur d'API et le serveur des fichiers statiques et du proxy de l'interface. Ni Docker, ni Node, ni services externes n'interviennent.

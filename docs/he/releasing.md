@@ -82,10 +82,12 @@ git tag v1.2.3 && git push origin v1.2.3
 | ------- | -------- | --- | ----------- |
 | `provisa-client`, `provisa-notebook`, `provisa-sdk`, `provisa-duckdb-ext` | `build-dmg.yml` | `publish-pypi` | כל סביבה |
 | `provisa-pyspark` | `build-dmg.yml` | `publish-pypi` | `pypi` |
+| `provisa-python-runtime` | `build-dmg.yml` | `publish-python-runtime-pypi` | `pypi-python-runtime` |
+| `provisa-spacy-en-core-web-sm` | `build-dmg.yml` | `publish-spacy-model-pypi` | `pypi-spacy-model` |
 | `provisa` | `build-dmg.yml` | `publish-provisa-pypi`, אחרי `publish-pypi` (הוא מצמיד את `provisa-notebook`) | כל סביבה |
 | `provisa-pg-ext` | `build-pg-extensions.yml` | `publish-pypi` | כל סביבה |
 
-שני ה-jobs של `build-dmg.yml` רצים בסביבת GitHub בשם `pypi`: PyPI מתירה publisher ממתין אחד לכל מאגר, workflow וסביבה, וטוקן מהסביבה הזו מספק את ה-publishers הממתינים שנרשמו עם הסביבה `pypi` או עם כל סביבה. פרויקט שעוד אינו ב-PyPI מקבל publisher ממתין עם אותו workflow. ההעלאות רצות רק בגרסה (הרצה שהתחילה על התגית שלה כש-`publish` מסומן), אחרי שכל שלב נבנה, והגרסה יוצאת ממצב טיוטה רק אחרי שהן הצליחו. PyPI דוחה טוקן trusted publisher שהונפק ל-workflow לשימוש חוזר, ולכן כל העלאה היא job של ה-workflow ברמה העליונה, לעולם לא של שלב `release-*.yml`.
+העבודות `publish-pypi` ו-`publish-provisa-pypi` רצות בסביבת GitHub בשם `pypi`, `publish-python-runtime-pypi` ב-`pypi-python-runtime` ו-`publish-spacy-model-pypi` ב-`pypi-spacy-model`: PyPI מתירה publisher ממתין אחד לכל מאגר, workflow וסביבה, וטוקן מהסביבה הזו מספק את ה-publishers הממתינים שנרשמו עם הסביבה `pypi` או עם כל סביבה. פרויקט שעוד אינו ב-PyPI מקבל publisher ממתין עם אותו workflow. ההעלאות רצות רק בגרסה (הרצה שהתחילה על התגית שלה כש-`publish` מסומן), אחרי שכל שלב נבנה, והגרסה יוצאת ממצב טיוטה רק אחרי שהן הצליחו. PyPI דוחה טוקן trusted publisher שהונפק ל-workflow לשימוש חוזר, ולכן כל העלאה היא job של ה-workflow ברמה העליונה, לעולם לא של שלב `release-*.yml`.
 
 ## חתימה ושרשרת אספקה {: #signing-and-supply-chain }
 

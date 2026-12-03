@@ -82,10 +82,12 @@ Ogni pacchetto Python di una release va su PyPI con il trusted publishing: il to
 | ------- | -------- | --- | ----------- |
 | `provisa-client`, `provisa-notebook`, `provisa-sdk`, `provisa-duckdb-ext` | `build-dmg.yml` | `publish-pypi` | qualsiasi |
 | `provisa-pyspark` | `build-dmg.yml` | `publish-pypi` | `pypi` |
+| `provisa-python-runtime` | `build-dmg.yml` | `publish-python-runtime-pypi` | `pypi-python-runtime` |
+| `provisa-spacy-en-core-web-sm` | `build-dmg.yml` | `publish-spacy-model-pypi` | `pypi-spacy-model` |
 | `provisa` | `build-dmg.yml` | `publish-provisa-pypi`, dopo `publish-pypi` (fissa `provisa-notebook`) | qualsiasi |
 | `provisa-pg-ext` | `build-pg-extensions.yml` | `publish-pypi` | qualsiasi |
 
-Entrambi i job di `build-dmg.yml` girano nell'ambiente GitHub `pypi`: PyPI consente un publisher in sospeso per repository, workflow e ambiente, e un token di quell'ambiente soddisfa i publisher in sospeso registrati con l'ambiente `pypi` o con qualsiasi ambiente. Un progetto non ancora su PyPI riceve un publisher in sospeso con lo stesso workflow. I caricamenti avvengono solo per una release (un'esecuzione avviata sul suo tag con `publish` selezionato), dopo che ogni ramo è stato costruito, e la release esce dallo stato di bozza solo dopo il loro successo. PyPI rifiuta un token di trusted publisher emesso per un workflow riutilizzabile, quindi ogni caricamento è un job del workflow di primo livello, mai di un ramo `release-*.yml`.
+I job `publish-pypi` e `publish-provisa-pypi` girano nell'ambiente GitHub `pypi`, `publish-python-runtime-pypi` in `pypi-python-runtime` e `publish-spacy-model-pypi` in `pypi-spacy-model`: PyPI consente un publisher in sospeso per repository, workflow e ambiente, e un token di quell'ambiente soddisfa i publisher in sospeso registrati con l'ambiente `pypi` o con qualsiasi ambiente. Un progetto non ancora su PyPI riceve un publisher in sospeso con lo stesso workflow. I caricamenti avvengono solo per una release (un'esecuzione avviata sul suo tag con `publish` selezionato), dopo che ogni ramo è stato costruito, e la release esce dallo stato di bozza solo dopo il loro successo. PyPI rifiuta un token di trusted publisher emesso per un workflow riutilizzabile, quindi ogni caricamento è un job del workflow di primo livello, mai di un ramo `release-*.yml`.
 
 ## Firma e supply chain {: #signing-and-supply-chain }
 

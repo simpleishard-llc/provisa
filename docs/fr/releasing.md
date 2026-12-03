@@ -82,10 +82,12 @@ Chaque paquet Python d'une version part sur PyPI avec la publication de confianc
 | ------- | -------- | --- | ----------- |
 | `provisa-client`, `provisa-notebook`, `provisa-sdk`, `provisa-duckdb-ext` | `build-dmg.yml` | `publish-pypi` | tout |
 | `provisa-pyspark` | `build-dmg.yml` | `publish-pypi` | `pypi` |
+| `provisa-python-runtime` | `build-dmg.yml` | `publish-python-runtime-pypi` | `pypi-python-runtime` |
+| `provisa-spacy-en-core-web-sm` | `build-dmg.yml` | `publish-spacy-model-pypi` | `pypi-spacy-model` |
 | `provisa` | `build-dmg.yml` | `publish-provisa-pypi`, après `publish-pypi` (il épingle `provisa-notebook`) | tout |
 | `provisa-pg-ext` | `build-pg-extensions.yml` | `publish-pypi` | tout |
 
-Les deux jobs de `build-dmg.yml` s'exécutent dans l'environnement GitHub `pypi` : PyPI autorise un éditeur en attente par dépôt, workflow et environnement, et un jeton de cet environnement satisfait les éditeurs en attente enregistrés avec l'environnement `pypi` ou avec n'importe quel environnement. Un projet pas encore sur PyPI reçoit un éditeur en attente avec le même workflow. Les téléversements ne s'exécutent que pour une version (une exécution lancée sur son étiquette avec `publish` coché), une fois chaque branche construite, et la version n'est publiée du brouillon qu'après leur succès. PyPI refuse un jeton d'éditeur de confiance émis pour un workflow réutilisable ; chaque téléversement est donc un job du workflow de niveau supérieur, jamais d'une branche `release-*.yml`.
+Les jobs `publish-pypi` et `publish-provisa-pypi` s'exécutent dans l'environnement GitHub `pypi`, `publish-python-runtime-pypi` dans `pypi-python-runtime` et `publish-spacy-model-pypi` dans `pypi-spacy-model` : PyPI autorise un éditeur en attente par dépôt, workflow et environnement, et un jeton de cet environnement satisfait les éditeurs en attente enregistrés avec l'environnement `pypi` ou avec n'importe quel environnement. Un projet pas encore sur PyPI reçoit un éditeur en attente avec le même workflow. Les téléversements ne s'exécutent que pour une version (une exécution lancée sur son étiquette avec `publish` coché), une fois chaque branche construite, et la version n'est publiée du brouillon qu'après leur succès. PyPI refuse un jeton d'éditeur de confiance émis pour un workflow réutilisable ; chaque téléversement est donc un job du workflow de niveau supérieur, jamais d'une branche `release-*.yml`.
 
 ## Signature et chaîne d'approvisionnement {: #signing-and-supply-chain }
 

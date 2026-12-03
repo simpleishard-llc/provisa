@@ -124,7 +124,7 @@ Questi sono i protocolli di connessione. SQL, GraphQL e Cypher viaggiano su di e
 
 ### Origini dati {: #data-sources }
 
-- **83 connettori, oltre 200 sorgenti dati.** I connettori generici (code resolver, GraphQL, OpenAPI e JDBC) arrivano ben oltre quelli nominati, così come i servizi PostgreSQL ospitati e i formati di file del File Crawler. PostgreSQL, MySQL, MongoDB, Cassandra, Elasticsearch, Neo4j, triplestore SPARQL, Kafka, Google Sheets, Kaggle, Salesforce, ServiceNow, Stripe e gli altri stanno dietro un'unica API. Le sorgenti a grafo e RDF stanno alla pari con quelle relazionali.
+- **85 connettori, oltre 200 sorgenti dati.** I connettori generici (code resolver, GraphQL, OpenAPI e JDBC) arrivano ben oltre quelli nominati, così come i servizi PostgreSQL ospitati e i formati di file del File Crawler. PostgreSQL, MySQL, MongoDB, Cassandra, Elasticsearch, Neo4j, triplestore SPARQL, Kafka, Google Sheets, Kaggle, Salesforce, ServiceNow, Stripe e gli altri stanno dietro un'unica API. Le sorgenti a grafo e RDF stanno alla pari con quelle relazionali.
 - **Routing intelligente.** Una query su una sola sorgente passa diretta al driver (meno di 100 ms). Una query su più sorgenti passa per il motore, sul vostro cluster o sui worker embedded.
 - **Sorgenti API.** Registrate endpoint REST, GraphQL, gRPC, WebSocket o RSS come tabelle interrogabili, con helper SPARQL inclusi. I join tra sorgenti API e sorgenti relazionali non richiedono configurazioni aggiuntive.
 - **Introspezione degli schemi remoti.** Puntate a qualsiasi endpoint GraphQL, OpenAPI o gRPC, e le sue operazioni documentate vengono esposte come tabelle interrogabili, nodi e archi del grafo, con governance completa applicata sopra.

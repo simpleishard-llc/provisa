@@ -67,6 +67,12 @@ Subcomandos que aceitam essas flags: `api`, `query`, `explain`, `metadata export
 
 ---
 
+## start-ui-install.sh --faulthandler
+
+`./start-ui-install.sh --faulthandler` executa o backend com `PYTHONFAULTHANDLER=1` e registra `SIGUSR1` no processo do backend e em seus filhos de recarga. Enquanto o backend está travado, `kill -USR1 <pid>` grava a pilha de cada thread no log do backend (`backend.log` no diretório de logs) e o processo continua em execução. Na inicialização, o script imprime o pid do backend e o comando. Um filho de recarga imprime seu próprio pid no log quando inicia. Sem a flag nada muda. Ela se combina com as outras flags, por exemplo `--demo --faulthandler`.
+
+---
+
 ## provisa run
 
 Inicia o sistema Provisa embarcado num único processo: o servidor da API e o servidor dos arquivos estáticos e do proxy da UI. Docker, Node e serviços externos não participam.

@@ -66,6 +66,12 @@ export PROVISA_API_TOKEN=<token>
 
 ---
 
+## start-ui-install.sh --faulthandler
+
+`./start-ui-install.sh --faulthandler` מריץ את ה-backend עם `PYTHONFAULTHANDLER=1` ורושם את `SIGUSR1` בתהליך ה-backend ובתהליכי הבן של הטעינה מחדש. בזמן שה-backend תקוע, `kill -USR1 <pid>` כותב את מחסנית כל התהליכונים ליומן ה-backend (`backend.log` בתיקיית היומנים) והתהליך ממשיך לרוץ. בהפעלה הסקריפט מדפיס את ה-pid של ה-backend ואת הפקודה. תהליך בן של טעינה מחדש מדפיס את ה-pid שלו ליומן כשהוא מתחיל. בלי הדגל דבר אינו משתנה. הדגל משתלב עם שאר הדגלים, למשל `--demo --faulthandler`.
+
+---
+
 ## provisa run
 
 מפעיל את מערכת Provisa המוטמעת בתהליך יחיד: שרת ה-API והשרת של הקבצים הסטטיים וה-proxy של הממשק. Docker, Node ושירותים חיצוניים אינם מעורבים.
