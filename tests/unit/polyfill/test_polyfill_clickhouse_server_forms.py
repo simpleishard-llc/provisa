@@ -127,30 +127,34 @@ def test_a_null_call_has_no_column_of_type_nothing(sql):
         ), written.sql("clickhouse")
 
 
+def _typed(written: str, pg_sql: str) -> str:
+    tree = sqlglot.parse_one(written, read="clickhouse")
+    given = sqlglot.parse_one(pg_sql, read="postgres")
+    return typed_null_columns(tree, given, pg_sql).sql(dialect="clickhouse")
+
+
 def test_a_null_column_postgresql_types_by_no_call_is_a_null_of_string():
     assert (
-        typed_null_columns("SELECT 1 AS a, NULL AS b", "SELECT 1 AS a, NULL AS b")
+        _typed("SELECT 1 AS a, NULL AS b", "SELECT 1 AS a, NULL AS b")
         == "SELECT 1 AS a, CAST(NULL AS Nullable(String)) AS b"
     )
 
 
 def test_a_null_column_postgresql_types_is_a_null_the_call_s_type_describes():
     assert (
-        typed_null_columns(
-            "SELECT 1 AS a, NULL AS b", "SELECT 1 AS a, cardinality(NULL::int[]) AS b"
-        )
+        _typed("SELECT 1 AS a, NULL AS b", "SELECT 1 AS a, cardinality(NULL::int[]) AS b")
         == "SELECT 1 AS a, CAST(NULL AS Nullable(FixedString(1))) AS b"
     )
 
 
 def test_a_set_operation_s_null_takes_its_type_from_the_other_branch():
     written = "SELECT NULL AS v UNION ALL SELECT 1"
-    assert typed_null_columns(written, written) == written
+    assert _typed(written, written) == written
 
 
 def test_a_statement_of_no_null_column_is_unchanged():
     written = "SELECT x FROM t WHERE y IS NULL"
-    assert typed_null_columns(written, written) == written
+    assert _typed(written, written) == written
 
 
 @pytest.mark.parametrize(("sql", "want"), ANSWERED)

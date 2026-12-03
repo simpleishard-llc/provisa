@@ -432,18 +432,14 @@ def _refuse_six_argument_regexp_replace(tree: exp.Expr, dialect: str) -> None:
             raise FunctionRefused("regexp_replace", dialect)
 
 
-def lowered(sql: str, dialect: str) -> str:
-    """``sql`` with what its shape decides of these functions settled. A statement that calls
+def lowered(said: str, tree: exp.Expr, dialect: str) -> exp.Expr:
+    """``tree`` (``said`` its text) with what its shape decides of these functions settled. A statement that calls
     nextval beside lastval is refused by name, for nextval is: an engine drops a column nothing
     reads, so its own refusal might never run, and lastval's error would be the wrong one."""
     from provisa.transpiler.function_macros import FunctionRefused
 
-    if _ANSWERED_BY_ITS_SHAPE.search(sql) is None:
-        return sql
-    try:
-        tree = sqlglot.parse_one(sql, read="postgres")
-    except ParseError:
-        return sql  # not PostgreSQL's grammar: nothing here reads it
+    if _ANSWERED_BY_ITS_SHAPE.search(said) is None:  # REQ-913: walk-test, decides only the walk
+        return tree
     called = {_call_of(n) for n in tree.find_all(exp.Anonymous)}
     if "lastval" in called and called & _ADVANCES_A_SEQUENCE:
         raise FunctionRefused("lastval", dialect)
@@ -452,8 +448,7 @@ def lowered(sql: str, dialect: str) -> str:
     _refuse_six_argument_regexp_replace(tree, dialect)
     if dialect == _C:
         _refuse_a_pattern_that_varies(tree, dialect)
-    settled = _settled_for_the_source(tree, dialect)
-    if _TABLES not in called:
-        return tree.sql(dialect="postgres") if settled else sql
-    _publications(tree, dialect)
-    return tree.sql(dialect="postgres")
+    _settled_for_the_source(tree, dialect)
+    if _TABLES in called:
+        _publications(tree, dialect)
+    return tree

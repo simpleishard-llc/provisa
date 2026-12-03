@@ -123,13 +123,9 @@ def marked_read(node: exp.Expr | None) -> tuple[exp.Expr, str] | None:
     return column, subtype.name
 
 
-def resolve_reads(sql: str, dialect: str) -> str:
-    """``sql`` (already in ``dialect``) with every read marker replaced by the subtype's read form
-    there: the value as PostgreSQL's canonical text (REQ-2171). A statement with no marker is
-    returned as given, unparsed."""
-    if READ_MARKER not in sql.lower():
-        return sql
-    tree = sqlglot.parse_one(sql, read=dialect)
+def resolve_reads(tree: exp.Expr, dialect: str) -> exp.Expr:
+    """``tree`` (to be written in ``dialect``) with every read marker replaced by the subtype's
+    read form there, in place: the value as PostgreSQL's canonical text (REQ-2171)."""
     for node in list(tree.find_all(exp.Anonymous)):
         found = marked_read(node)
         if found is None:
@@ -142,7 +138,7 @@ def resolve_reads(sql: str, dialect: str) -> str:
             node.replace(
                 sqlglot.parse_one(form.format(col=column.sql(dialect=dialect)), read=dialect)
             )
-    return tree.sql(dialect=dialect)
+    return tree
 
 
 def strip_reads(tree: exp.Expr, held_as_text: Callable[[exp.Expr], bool]) -> None:

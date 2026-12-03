@@ -46,9 +46,7 @@ import zoneinfo
 from collections.abc import Callable
 from dataclasses import dataclass
 
-import sqlglot
 import sqlglot.expressions as exp
-from sqlglot.errors import SqlglotError
 
 from provisa.core.pg_error import PostgresError
 from provisa.core.session_time_zone import current_zone
@@ -57,13 +55,7 @@ from provisa.transpiler.polyfill.grid import DIALECTS, NATIVE, Feature, Limitati
 from provisa.transpiler.polyfill.matching import graft
 from provisa.transpiler.polyfill.notation import Refusal, Refused, Rewrite, replacement
 from provisa.transpiler.polyfill.numbers import ch_fail
-from provisa.transpiler.pg_literals import (
-    TextEdit,
-    literal_span,
-    pg_string,
-    spliced,
-    values_cast,
-)
+from provisa.transpiler.pg_literals import values_cast
 from provisa.transpiler import pg_forms, to_char
 from provisa.transpiler.pg_syntax import TO_CHAR_TEMPLATE
 from provisa.transpiler.engine_refusals import PLAIN_PARTS
@@ -112,21 +104,20 @@ _INPUT_FUNCTIONS = {
 STAMP_BOUND = "1900-01-01 00:00:00 .. 2299-12-31 23:59:59.999999"
 
 
-def wall_inputs(sql: str) -> str:
-    """``sql`` with each string literal cast to a timestamp without its offset, as PostgreSQL's
-    input drops it (ClickHouse's cast reads it): its text edited (pg_literals.spliced). Read
-    before an instant's literal is written as its UTC wall time (transpile._instants_as_utc)."""
-    edits: list[TextEdit] = []
-    for cast in sqlglot.parse_one(sql, read="postgres").find_all(exp.Cast):
+def wall_inputs(tree: exp.Expr) -> exp.Expr:
+    """``tree`` with each string literal cast to a timestamp without its offset, as PostgreSQL's
+    input drops it (ClickHouse's cast reads it), in place. Read before an instant's literal is
+    written as its UTC wall time (transpile._instants_as_utc)."""
+    for cast in tree.find_all(exp.Cast):
         literal = cast.this
         if cast.to.this != exp.DataType.Type.TIMESTAMP or not (
-            isinstance(literal, exp.Literal) and literal.is_string and "start" in literal.meta
+            isinstance(literal, exp.Literal) and literal.is_string
         ):
             continue
         wall = _offset_dropped(literal.this)
         if wall is not None:
-            edits.append((*literal_span(literal), pg_string(wall)))
-    return spliced(sql, edits) if edits else sql
+            literal.replace(exp.Literal.string(wall))
+    return tree
 
 
 #: The meta key of a literal a row of this module reads: one it raises for with its own name, or
@@ -277,8 +268,8 @@ def _refuse_call(call: exp.Anonymous) -> None:
             raise PostgresError("22008", "cannot subtract infinite dates")
 
 
-def refuse_past_range(pg_sql: str) -> None:
-    """PostgreSQL's error for a literal of ``pg_sql`` past its type's range, raised on ClickHouse
+def refuse_past_range(said: str, tree: exp.Expr) -> None:
+    """PostgreSQL's error for a literal of ``tree`` (``said`` its text) past its type's range, raised on ClickHouse
     before any form reads it, as PostgreSQL reads a literal when it parses the statement (REQ-2236,
     as on DuckDB: polyfill.duckdb_literals): a date past 5874897-12-31, a timestamp or a
     timestamptz from 294277-01-01 (22008). Then, of a call of literals, the error PostgreSQL's
@@ -288,12 +279,8 @@ def refuse_past_range(pg_sql: str) -> None:
     # Imported here: duckdb_literals reads trino_literals, which reads this family's module.
     from provisa.transpiler.polyfill.duckdb_literals import far_stamp, stamp_cast
 
-    if _PAST_MENTIONED.search(pg_sql) is None:
+    if _PAST_MENTIONED.search(said) is None:  # REQ-913: walk-test, decides only the walk
         return
-    try:
-        tree = sqlglot.parse_one(pg_sql, read="postgres")
-    except SqlglotError:
-        return  # a text sqlglot cannot read: the transpile that follows reports it
     for node in tree.find_all(exp.Cast):
         text = _date_text(node)
         day = None if text is None else _ad_date(text)

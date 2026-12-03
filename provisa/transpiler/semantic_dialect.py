@@ -423,9 +423,14 @@ def _clickhouse_cast(self: Generator, expression: exp.Cast) -> str:
     """A NULL cast to an array type as a bare NULL: ClickHouse has no NULL of an array (an Array is
     never Nullable), and its multiIf takes a NULL beside an array (run 43410717058: a server
     function's form of a NULL argument, pg_blocking_pids(NULL), failed on the cast)."""
-    if isinstance(expression.this, exp.Null) and expression.to.is_type(exp.DataType.Type.ARRAY):
+    if _clickhouse_bare_null(expression):
         return "NULL"
     return self.cast_sql(expression)
+
+
+def _clickhouse_bare_null(expression: exp.Cast) -> bool:
+    """Whether ClickHouse is given ``expression`` as a bare NULL (:func:`_clickhouse_cast`)."""
+    return isinstance(expression.this, exp.Null) and expression.to.is_type(exp.DataType.Type.ARRAY)
 
 
 ClickHouse.Generator.TRANSFORMS[exp.Cast] = _clickhouse_cast
@@ -460,31 +465,60 @@ def _decided(condition: exp.Expr) -> bool | None:
     return None
 
 
-def _clickhouse_case(self: Generator, expression: exp.Case) -> str:
-    """A CASE whose first conditions the statement's NULLs decide, as the branch they choose:
-    ClickHouse folds each branch's constants, a throw among them, whichever is chosen (run
-    43410717058: pg_ls_dir(NULL) raised its refusal of a path)."""
+def _clickhouse_folded(expression: exp.Case) -> tuple[bool, exp.Expr | None]:
+    """How ClickHouse is given ``expression`` (:func:`_clickhouse_case`): (True, the CASE to write)
+    where a row decides it, else (False, the branch the statement's NULLs choose, None for NULL)."""
     if expression.this is not None:
-        return self.case_sql(expression)
+        return True, expression
     ifs = list(expression.args.get("ifs") or [])
     for at, branch in enumerate(ifs):
         decided = _decided(branch.this)
         if decided is None:
             if at == 0:
-                return self.case_sql(expression)
+                return True, expression
             if _drops_an_aggregate(expression, ifs[at:]):
-                return self.case_sql(expression)
+                return True, expression
             rest = expression.copy()
             rest.set("ifs", [b.copy() for b in ifs[at:]])
-            return self.case_sql(rest)
+            return True, rest
         if decided:
             if _drops_an_aggregate(expression, [branch.args["true"]]):
-                return self.case_sql(expression)
-            return self.sql(branch.args["true"])
+                return True, expression
+            return False, branch.args["true"]
     default = expression.args.get("default")
     if _drops_an_aggregate(expression, [default] if default is not None else []):
-        return self.case_sql(expression)
-    return self.sql(default) if default is not None else "NULL"
+        return True, expression
+    return False, default
+
+
+def clickhouse_written(node: exp.Expr) -> exp.Expr:
+    """What ClickHouse's generator writes ``node`` as, where it is a CASE the statement's NULLs
+    decide (:func:`_clickhouse_case`): the chosen branch, or a NULL; a NULL where it is a NULL of
+    an array (:func:`_clickhouse_cast`); ``node`` otherwise."""
+    while isinstance(node, (exp.Case, exp.Cast, exp.Paren)):
+        if isinstance(node, exp.Paren):
+            node = node.this
+            continue
+        if isinstance(node, exp.Cast):
+            return exp.null() if type(node) is exp.Cast and _clickhouse_bare_null(node) else node
+        as_case, written = _clickhouse_folded(node)
+        if as_case:
+            return node
+        if written is None:
+            return exp.null()
+        node = written
+    return node
+
+
+def _clickhouse_case(self: Generator, expression: exp.Case) -> str:
+    """A CASE whose first conditions the statement's NULLs decide, as the branch they choose:
+    ClickHouse folds each branch's constants, a throw among them, whichever is chosen (run
+    43410717058: pg_ls_dir(NULL) raised its refusal of a path)."""
+    as_case, written = _clickhouse_folded(expression)
+    if as_case:
+        assert isinstance(written, exp.Case)
+        return self.case_sql(written)
+    return self.sql(written) if written is not None else "NULL"
 
 
 def _drops_an_aggregate(case: exp.Case, kept: list[exp.Expr]) -> bool:

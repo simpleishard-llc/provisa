@@ -260,5 +260,6 @@ def test_a_search_runs_on_a_source_only_where_its_sql_computes_it(dialect, to_en
 
 def test_lowering_leaves_a_statement_without_a_search_alone():
     sql = "SELECT id FROM docs"
-    assert similarity.lower(sql, "duckdb") == sql
+    tree = sqlglot.parse_one(sql, read="postgres")
+    assert similarity.lower(tree.copy(), "duckdb") == tree
     assert sqlglot.parse_one(transpile(sql, "duckdb", generated=False))

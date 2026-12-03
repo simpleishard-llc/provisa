@@ -283,22 +283,14 @@ def _semantic(query: str) -> str:
 
 def _physical(query: str, target: str) -> str:
     from provisa.transpiler.transpile import (
-        direct_physical,
-        rewrite_json_object_to_build_object,
         transpile,
     )
 
     semantic = _semantic(query)
     if target == "postgres":
-        # The pg engine's form (PgBackend.transpile_physical) and a read sent DIRECT to a
-        # PostgreSQL source (direct_physical) are one.
-        engine = rewrite_json_object_to_build_object(
-            transpile(semantic, "postgres", generated=True)
-        )
-        assert (
-            direct_physical(transpile(semantic, "postgres", generated=True), "postgres") == engine
-        )
-        return engine
+        # The pg engine's form (PgBackend.transpile_physical), as a read sent DIRECT to a
+        # PostgreSQL source is written too (transpile's json_build_object).
+        return transpile(semantic, "postgres", generated=True, json_build_object=True)
     return transpile(semantic, target, generated=True)
 
 

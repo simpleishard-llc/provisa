@@ -296,14 +296,10 @@ def _read_natively(nested: NestedColumn, dialect: str) -> bool:
     return typed is not None and read_natively(typed, dialect)
 
 
-def resolve_native_json(sql: str, dialect: str) -> str:
-    """``sql`` (already in ``dialect``) with every marker replaced by that backend's to-JSON
-    expression -- except a result column that is a typed array the backend holds natively
-    (``ir_arrays.read_natively``), which is read as the bare column. A statement with no marker
-    is returned as given, unparsed."""
-    if MARKER not in sql.lower():
-        return sql
-    tree = sqlglot.parse_one(sql, read=dialect)
+def resolve_native_json(tree: exp.Expr, dialect: str) -> exp.Expr:
+    """``tree`` (to be written in ``dialect``) with every marker replaced by that backend's to-JSON
+    expression, in place -- except a result column that is a typed array the backend holds
+    natively (``ir_arrays.read_natively``), which is read as the bare column."""
     for node in list(tree.find_all(exp.Anonymous)):
         marked = marked_column(node)
         if marked is None:
@@ -314,7 +310,7 @@ def resolve_native_json(sql: str, dialect: str) -> str:
             continue
         rendered = to_json_sql(column.sql(dialect=dialect), nested, dialect, column.name)
         node.replace(sqlglot.parse_one(rendered, read=dialect))
-    return tree.sql(dialect=dialect)
+    return tree
 
 
 def strip_native_json(tree: exp.Expr, served_as_json: Callable[[exp.Expr], bool]) -> None:
