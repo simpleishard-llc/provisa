@@ -28,9 +28,12 @@ through its sidecar and landed by the same rules (``languages.ATTACHED_CODE_TYPE
 # Requirements: REQ-2100, REQ-2267
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from provisa.codesource.languages import ATTACHED_CODE_TYPES
+
+log = logging.getLogger(__name__)
 
 
 def mapping_of(state: Any, source_id: str) -> dict:
@@ -214,9 +217,22 @@ async def _prepare_dev(state: Any) -> None:
             if source_type in BUILTIN_TYPES and not (mapping.get("code") or {}).get("kind"):
                 # REQ-2267: config-declared built-in source not yet saved through the admin path;
                 # write its code the same way an admin save does, then persist to the model store.
-                await seed_config_declared_builtin(
-                    sid, source_type, mapping, mine[sid].get("path"), ctx, graphql_remote_config
-                )
+                from provisa.codesource.bundle import BundleRefused
+
+                try:
+                    await seed_config_declared_builtin(
+                        sid, source_type, mapping, mine[sid].get("path"), ctx, graphql_remote_config
+                    )
+                except BundleRefused as exc:
+                    # REQ-2267: an unreachable built-in source at startup must not stop the server.
+                    # The source is logged unavailable by name; the next schema build retries it.
+                    log.warning(
+                        "source %r: its built-in code could not be written: %s; "
+                        "it is unavailable until the next schema build",
+                        sid,
+                        exc,
+                    )
+                    continue
                 model_db = getattr(state, "model_db", None)
                 if model_db is not None:
                     from sqlalchemy import update as _sa_update
