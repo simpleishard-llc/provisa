@@ -12,6 +12,7 @@
     "suggestWithAi": "Sugerir con IA",
     "clearRejections": "Borrar rechazos",
     "clearedRejections": "Se borró {{count}} rechazo.",
+    "clearedRejections_many": "Se borraron {{count}} de rechazos.",
     "clearedRejections_other": "Se borraron {{count}} rechazos.",
     "domain": "Dominio",
     "source": "Origen",

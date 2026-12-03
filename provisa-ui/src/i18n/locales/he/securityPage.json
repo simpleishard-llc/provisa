@@ -86,6 +86,7 @@
     "tagPrefix": "תגית:",
     "labelTag": "תגית:",
     "tagTableCount_one": "על טבלה {{count}}",
+    "tagTableCount_two": "על {{count}} טבלאות",
     "tagTableCount_other": "על {{count}} טבלאות",
     "alsoReaches": "מגיע גם לדומיינים שמתחתיהם: {{domains}}",
     "attributesPlaceholder": "למשל region",

@@ -3,6 +3,7 @@
     "endpoint": "נקודת קצה",
     "copyEndpoint": "העתקת כתובת נקודת הקצה",
     "prefixes_one": "קידומת {{count}}",
+    "prefixes_two": "{{count}} קידומות",
     "prefixes_other": "{{count}} קידומות",
     "prefixName": "קידומת",
     "namespace": "מרחב שמות",

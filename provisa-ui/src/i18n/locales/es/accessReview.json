@@ -12,6 +12,7 @@
     "noRows": "No hay filas en esta revisión para los dominios de los que es propietario.",
     "start": "Iniciar una revisión",
     "started_one": "Revisión iniciada: {{count}} asignación por revisar",
+    "started_many": "Revisión iniciada: {{count}} de asignaciones por revisar",
     "started_other": "Revisión iniciada: {{count}} asignaciones por revisar",
     "export": "Exportar CSV",
     "colDomain": "Dominio",

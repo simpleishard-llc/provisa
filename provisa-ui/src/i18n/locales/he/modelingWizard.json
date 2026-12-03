@@ -219,6 +219,7 @@
     },
     "result": {
       "created_one": "נוצרה טבלה {{count}}",
+      "created_two": "נוצרו {{count}} טבלאות",
       "created_other": "נוצרו {{count}} טבלאות",
       "stopped": "נעצר ב-{{name}}",
       "draftNote": "התיאורים שלהן הם טיוטות ראשונות: עדכנו אותם בדף טבלאות.",

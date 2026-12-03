@@ -2,8 +2,12 @@
   "neo4jExportModal": {
     "title": "Экспорт в Neo4j",
     "nodeCount_one": "{{count}} узел",
+    "nodeCount_few": "{{count}} узла",
+    "nodeCount_many": "{{count}} узлов",
     "nodeCount_other": "{{count}} узлов",
     "edgeCount_one": "{{count}} связь",
+    "edgeCount_few": "{{count}} связи",
+    "edgeCount_many": "{{count}} связей",
     "edgeCount_other": "{{count}} связей",
     "downloadScript": "Скачать скрипт Cypher (.cypher)",
     "divider": "— или экспортировать напрямую на сервер —",
@@ -15,8 +19,12 @@
     "exportToServer": "Экспортировать на сервер",
     "exporting": "Экспорт…",
     "statementsImported_one": "Импортирована {{count}} инструкция.",
+    "statementsImported_few": "Импортировано инструкций: {{count}}.",
+    "statementsImported_many": "Импортировано инструкций: {{count}}.",
     "statementsImported_other": "Импортировано инструкций: {{count}}.",
     "errorsSuffix_one": " ({{count}} ошибка: {{first}})",
+    "errorsSuffix_few": " (ошибок: {{count}}; {{first}})",
+    "errorsSuffix_many": " (ошибок: {{count}}; {{first}})",
     "errorsSuffix_other": " (ошибок: {{count}}; {{first}})"
   }
 }

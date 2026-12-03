@@ -56,6 +56,7 @@
     "writesTable": "Écrit dans la table",
     "writesTableHint": "La table enregistrée que cette commande modifie. Après chaque appel, les résultats en cache et les vues matérialisées qui l'utilisent sont actualisés.",
     "routinesOffered_one": "{{count}} routine de ce schéma est proposée",
+    "routinesOffered_many": "{{count}} de routines de ce schéma sont proposées",
     "routinesOffered_other": "{{count}} routines de ce schéma sont proposées",
     "outputColumnsTitle": "Colonnes du jeu de données de sortie",
     "addOutputColumn": "+ Ajouter une colonne de sortie",

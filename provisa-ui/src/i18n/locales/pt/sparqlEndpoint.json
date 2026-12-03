@@ -3,6 +3,7 @@
     "endpoint": "Ponto de extremidade",
     "copyEndpoint": "Copiar o URL do ponto de extremidade",
     "prefixes_one": "{{count}} prefixo",
+    "prefixes_many": "{{count}} de prefixos",
     "prefixes_other": "{{count}} prefixos",
     "prefixName": "Prefixo",
     "namespace": "Espaço de nomes",

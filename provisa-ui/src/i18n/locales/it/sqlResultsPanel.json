@@ -14,6 +14,7 @@
     "copied": "Copiato",
     "copy": "Copia",
     "rowCount_one": "{{count}} riga",
+    "rowCount_many": "{{count}} di righe",
     "rowCount_other": "{{count}} righe",
     "filteredFrom": " (filtrate da {{count}})",
     "firstPage": "Prima pagina",

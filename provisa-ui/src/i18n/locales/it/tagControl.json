@@ -14,6 +14,7 @@
     "piiViaTerm": "Stesso significato di {{term}}",
     "piiSetHere": "Impostato qui: {{reason}}",
     "piiAlsoTerm_one": "Segnare anche l’altra {{count}} colonna che significa '{{term}}'?",
+    "piiAlsoTerm_many": "Segnare anche le altre {{count}} di colonne che significano '{{term}}'?",
     "piiAlsoTerm_other": "Segnare anche le altre {{count}} colonne che significano '{{term}}'?",
     "piiAlsoTermNone": "Segnare '{{term}}', così ogni colonna che lo significa è coperta, anche le future?",
     "piiYes": "Sì",

@@ -11,6 +11,7 @@
     "legendRatio": "הקטגוריה מסבירה את המספר",
     "legendDependence": "תלויה ב- (החץ מצביע על העמודה התלויה)",
     "tipLinks_one": "קשרים: {{count}}",
+    "tipLinks_two": "קשרים: {{count}}",
     "tipLinks_other": "קשרים: {{count}}",
     "columns": "עמודות",
     "noLinks": "אין קשרים בעוצמה זו.",

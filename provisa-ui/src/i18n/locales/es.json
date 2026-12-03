@@ -33,6 +33,7 @@
   },
   "dropdown": {
     "moreMatch_one": "1 opción más coincide. Escriba para acotar la lista.",
+    "moreMatch_many": "{{count}} de opciones más coinciden. Escriba para acotar la lista.",
     "moreMatch_other": "{{count}} opciones más coinciden. Escriba para acotar la lista."
   },
   "roleSelector": {

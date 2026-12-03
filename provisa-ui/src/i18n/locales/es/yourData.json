@@ -12,6 +12,7 @@
     "copy": "Copiar {{what}}",
     "close": "Cerrar",
     "relationshipsCreated_one": "{{count}} relación creada.",
+    "relationshipsCreated_many": "{{count}} de relaciones creadas.",
     "relationshipsCreated_other": "{{count}} relaciones creadas."
   }
 }

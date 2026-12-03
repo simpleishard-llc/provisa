@@ -15,6 +15,7 @@
     "deleteTitle": "¿Eliminar el diseño {{name}}?",
     "deleteConsequence": "El diseño se elimina para todos. Las tablas y relaciones que muestra no cambian.",
     "newSinceSaved_one": "{{count}} tabla nueva desde que se guardó el diseño",
+    "newSinceSaved_many": "{{count}} de tablas nuevas desde que se guardó el diseño",
     "newSinceSaved_other": "{{count}} tablas nuevas desde que se guardó el diseño",
     "place": "Colocar",
     "placeHint": "Añadir la tabla al diseño",

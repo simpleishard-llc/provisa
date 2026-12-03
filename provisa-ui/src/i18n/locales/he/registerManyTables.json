@@ -12,6 +12,7 @@
     "registerOne": "רישום",
     "registerOneLabel": "רישום {{table}} בנפרד",
     "register_one": "רישום {{count}} טבלה",
+    "register_two": "רישום {{count}} טבלאות",
     "register_other": "רישום {{count}} טבלאות",
     "refused": "הטבלה {{table}} לא נרשמה: {{message}}",
     "skip": "דילוג על רישום טבלאות",
