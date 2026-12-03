@@ -132,17 +132,21 @@ async def test_found_edges_are_replaced_per_scan_keeping_curated_and_excluded(co
     async with control_plane.org().acquire() as conn:
         await found.store_edges(conn, _TARGET, [edge("1"), edge("2"), edge("3")])
         held = {e["target_key"]: e for e in await found.list_edges(conn)}
-        await found.decide_edge(conn, held["1"]["id"], origin=found.CURATED, reason=None, by="s")
         await found.decide_edge(
-            conn, held["2"]["id"], origin=found.EXCLUDED, reason="noise", by="s"
+            conn, held["1"]["id"], curation_state=found.CURATED, reason=None, by="s"
+        )
+        await found.decide_edge(
+            conn, held["2"]["id"], curation_state=found.EXCLUDED, reason="noise", by="s"
         )
         with pytest.raises(found.EdgeRefused):
-            await found.decide_edge(conn, held["3"]["id"], origin=found.EXCLUDED, reason="", by="s")
+            await found.decide_edge(
+                conn, held["3"]["id"], curation_state=found.EXCLUDED, reason="", by="s"
+            )
         # The next scan finds 1 again with a new score, and neither 2 nor 3.
         await found.store_edges(conn, _TARGET, [edge("1", 0.75), edge("2", 0.9)])
         listed = {e["target_key"]: e for e in await found.list_edges(conn, include_excluded=True)}
-        assert (listed["1"]["origin"], listed["1"]["score"]) == ("curated", 0.75)
-        assert (listed["2"]["origin"], listed["2"]["score"]) == ("excluded", 0.5)
+        assert (listed["1"]["curation_state"], listed["1"]["score"]) == ("curated", 0.75)
+        assert (listed["2"]["curation_state"], listed["2"]["score"]) == ("excluded", 0.5)
         assert "3" not in listed
         assert [e["target_key"] for e in await found.list_edges(conn)] == ["1"]
 

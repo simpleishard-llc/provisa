@@ -1,4 +1,5 @@
 # Copyright (c) 2026 SimpleIsHard LLC
+# Canary: 031f9838-2fdb-47fc-aef1-88ad2bcbeb5a
 #
 # Generated from FlightSql.proto (Apache Arrow, Apache-2.0) by scripts/gen_flightsql_proto.py.
 
