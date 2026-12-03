@@ -23,6 +23,7 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
+import sqlglot
 
 from provisa.core.pg_error import PostgresError
 from provisa.pgwire.catalog import answer, classify
@@ -395,7 +396,14 @@ async def test_metabase_select_1_reaches_the_engine_named_question_column():
         tables=[],
     )
     exec_sql, _decision, _optimized, sources, _labels = await _optimize_and_route(
-        "SELECT 1", "SELECT 1", gov_ctx, ctx, state, table_ids=(), views_read=()
+        "SELECT 1",
+        "SELECT 1",
+        gov_ctx,
+        ctx,
+        state,
+        governed_tree=sqlglot.parse_one("SELECT 1", read="postgres"),
+        table_ids=(),
+        views_read=(),
     )
     assert not sources
     assert exec_sql == 'SELECT 1 AS "?column?"'

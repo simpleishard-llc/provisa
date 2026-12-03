@@ -80,7 +80,10 @@ def pg_type_name(data_type: exp.DataType, *, sized: bool = False) -> str:
             return "array"
         return f"{pg_type_name(data_type.expressions[0], sized=sized)}[]"
     if this == _T.USERDEFINED:
-        kind = data_type.args["kind"]
+        kind = data_type.args.get("kind")
+        if kind is None:
+            # sqlglot's coercion of a user-defined type with another keeps the type, not its name
+            raise TypeError(f"a user-defined type without its name: {data_type!r}")
         if isinstance(kind, str):  # a type built by its name (DataType.build(..., udt=True))
             name = kind.lower()
         else:

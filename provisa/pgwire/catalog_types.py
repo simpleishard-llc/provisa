@@ -264,11 +264,41 @@ def _integer_width(side: exp.Expr) -> int | None:
     return None
 
 
+def _domain_base(data_type: exp.DataType | None) -> exp.DataType | None:  # REQ-2204
+    """The base type of the domain ``data_type`` names (information_schema.cardinal_number is
+    integer); None for a type that is no domain."""
+    if data_type is None or data_type.this != exp.DataType.Type.USERDEFINED:
+        return None
+    name = pg_type_name(data_type)
+    base = _base_type(name)
+    if base == name:
+        return None
+    return exp.DataType.build(base, dialect="postgres", udt=True)
+
+
+def _on_domain_bases(annotate):  # REQ-2204
+    """An arithmetic operator's annotation with each domain operand read as its base type, as
+    PostgreSQL resolves an operator on a domain (``cardinal_number - 1`` is integer): sqlglot's
+    own coercion of a user-defined type keeps the type but drops its name."""
+
+    def annotator(annotator_, expression: exp.Binary) -> exp.Binary:
+        for side in (expression.left, expression.right):
+            base = _domain_base(side.type)
+            if base is not None:
+                annotator_._set_type(side, base)
+        return annotate(annotator_, expression)
+
+    return annotator
+
+
 @functools.cache
 def _expression_metadata() -> dict:
     from sqlglot.dialects.postgres import Postgres
 
-    return {**Postgres.EXPRESSION_METADATA, exp.Div: {"annotator": _integer_division}}
+    metadata = {**Postgres.EXPRESSION_METADATA, exp.Div: {"annotator": _integer_division}}
+    for op in (exp.Add, exp.Sub, exp.Mul, exp.Div, exp.Mod):
+        metadata[op] = {"annotator": _on_domain_bases(metadata[op]["annotator"])}
+    return metadata
 
 
 @functools.cache

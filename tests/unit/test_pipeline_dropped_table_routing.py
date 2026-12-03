@@ -30,6 +30,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
+import sqlglot
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from provisa.federation.replica_address import ReplicaRoutes
@@ -130,6 +131,7 @@ async def test_a_lone_read_lacking_a_required_parameter_is_refused_naming_it():
             gov_ctx,
             ctx,
             state,
+            governed_tree=sqlglot.parse_one("SELECT * FROM pets", read="postgres"),
             table_ids=(TABLE_ID,),
             views_read=(),
             nf_args={},
@@ -276,6 +278,9 @@ async def test_openapi_path_param_table_routes_through_engine_cache_not_tenant_d
                 gov_ctx,
                 ctx,
                 state,
+                governed_tree=sqlglot.parse_one(
+                    "SELECT * FROM get_pet_by_id WHERE \"_nf_petId\" = '1'", read="postgres"
+                ),
                 table_ids=(TABLE_ID,),
                 views_read=(),
                 nf_args={"petId": "1"},
@@ -316,6 +321,7 @@ async def _route_pets(state, *, is_mutation=False):
         gov_ctx,
         ctx,
         state,
+        governed_tree=sqlglot.parse_one("SELECT id FROM pets", read="postgres"),
         table_ids=(),
         views_read=(),
         nf_args={},
@@ -357,7 +363,15 @@ async def test_a_statement_that_reads_no_source_is_the_engines(statement):
         "analyst", RLSContext.empty(), {}, ctx, tables=[], role=unscoped_role("analyst")
     )
     _, decision, _optimized, sources, _ = await _optimize_and_route(
-        sql, sql, gov_ctx, ctx, _pg_state(pooled=True), table_ids=(), views_read=(), nf_args={}
+        sql,
+        sql,
+        gov_ctx,
+        ctx,
+        _pg_state(pooled=True),
+        governed_tree=sqlglot.parse_one(sql, read="postgres"),
+        table_ids=(),
+        views_read=(),
+        nf_args={},
     )
     assert sources == set()
     assert decision.route == Route.ENGINE
