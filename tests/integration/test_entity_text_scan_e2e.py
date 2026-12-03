@@ -50,7 +50,14 @@ _FIRST_BUILD_SECONDS = 180
 
 def _config(sqlite_path: str) -> dict:
     def col(name: str, data_type: str, readers: list[str]) -> dict:
-        return {"name": name, "data_type": data_type, "visible_to": readers}
+        # Each table's id is its key, which locates an entity source's rows (REQ-2281 amended
+        # 2026-12-02).
+        return {
+            "name": name,
+            "data_type": data_type,
+            "visible_to": readers,
+            "is_primary_key": name == "id",
+        }
 
     everyone = [_ADMIN, "linker"]
     return {

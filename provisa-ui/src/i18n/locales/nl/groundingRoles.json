@@ -3,10 +3,11 @@
     "role": {
       "name": "Naam",
       "identifier": "Identificatie",
-      "surrogate": "Surrogaat",
       "attribute": "Attribuut"
     },
     "none": "Geen bron",
+    "noSuggestion": "geen rol",
+    "keyLocates": "Een gehele-getalsleutel van zijn tabel: hij lokaliseert de rijen van de tabel en is nooit een verankering.",
     "columnOf": "Verankert {{term}} · {{type}} · voorgesteld: {{suggested}}",
     "typeUnknown": "type onbekend",
     "kindLabel": "Soort identificatie",

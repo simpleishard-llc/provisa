@@ -435,7 +435,10 @@ export function EntityPanel({
                     ) : (
                       <Text span fz="xs" c="dimmed">
                         {t("entitiesPage.notASource", {
-                          suggested: t(`groundingRoles.role.${g.suggested.role}`),
+                          suggested:
+                            g.suggested === null
+                              ? t("groundingRoles.noSuggestion")
+                              : t(`groundingRoles.role.${g.suggested.role}`),
                         })}
                       </Text>
                     )}

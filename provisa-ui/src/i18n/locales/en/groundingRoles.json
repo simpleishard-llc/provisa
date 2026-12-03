@@ -3,10 +3,11 @@
     "role": {
       "name": "Name",
       "identifier": "Identifier",
-      "surrogate": "Surrogate",
       "attribute": "Attribute"
     },
     "none": "Not a source",
+    "noSuggestion": "no role",
+    "keyLocates": "An integer key of its table: it locates the table's rows and is never a grounding.",
     "columnOf": "Grounds {{term}} · {{type}} · suggested: {{suggested}}",
     "typeUnknown": "type unknown",
     "kindLabel": "Identifier kind",

@@ -443,8 +443,10 @@ async def inferred_key(conn: "Connection", table_id: int) -> tuple[str, int] | N
     return column, rank
 
 
-async def _keys(conn: "Connection", table_id: int) -> set[str]:
-    """The table's own key columns: its declared primary key, else its inferred key."""
+async def table_key(conn: "Connection", table_id: int) -> set[str]:
+    """The table's own key columns: its declared primary key, else its inferred key (REQ-2141);
+    empty for a table with neither. REQ-2281 (amended 2026-12-02): what locates an entity
+    source's rows."""
     declared = await _primary_keys(conn, table_id)
     if declared:
         return declared
@@ -520,7 +522,7 @@ async def _undeclared_references(
         ):
             if here != table_id or there == table_id or col not in wanted or col in out:
                 continue
-            if other_col is None or other_col not in await _keys(conn, there):
+            if other_col is None or other_col not in await table_key(conn, there):
                 continue
             class_id = assume[there] if there in assume else await _class_term_of(conn, there)
             if class_id is not None:
@@ -838,7 +840,7 @@ async def sync_table_refs(
     # REQ-2141 (TABLE PROPOSALS, KEYS ON THE CLASS): the table's Class term -- its grounding, or a
     # draft derived now from its concept -- and the key columns whose refs belong on a Class.
     if await _class_term_of(conn, table_id) is None and table_context is not None:
-        if await _keys(conn, table_id):
+        if await table_key(conn, table_id):
             await _derive_class(conn, table_id, table_concept(table_context), domain)
     targets = await _class_targets(conn, table_id)
     graph = await _load_graph(conn) if existing else None
@@ -2915,7 +2917,7 @@ async def unground_table(conn: "Connection", term_id: int, table_id: int) -> boo
     ungrounded = (result.rowcount or 0) > 0
     if ungrounded:
         # REQ-2141: the table goes back to its draft class, as a sync would derive it.
-        if await _keys(conn, table_id):
+        if await table_key(conn, table_id):
             await _derive_class(
                 conn,
                 table_id,

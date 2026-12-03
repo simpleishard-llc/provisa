@@ -52,6 +52,28 @@ TARGETS = BuildTargets(
 PARTY = Entity(name="party")
 
 
+#: Each test table's key, declared or inferred: what locates its rows (REQ-2281 amended
+#: 2026-12-02).
+KEYS: dict[str, tuple[str, ...]] = {
+    "accounts": ("id",),
+    "clients": ("cname",),
+    "contacts": ("id",),
+    "crm": ("cname",),
+    "customers": ("id",),
+    "filings": ("filer", "lei"),
+    "gleif": ("lei",),
+    "orders": ("order_id",),
+    "people": ("email",),
+    "registry": ("lei",),
+    "staff": ("email",),
+    "t": ("c",),
+    "u": ("c",),
+    "vendors": ("vname",),
+    "wikidata": ("qid",),
+    "xwalk": ("crm_id",),
+}
+
+
 def _g(domain, table, column, role, key_space=None, **kw) -> Grounding:
     return Grounding(
         domain_id=domain,
@@ -60,6 +82,7 @@ def _g(domain, table, column, role, key_space=None, **kw) -> Grounding:
         column_name=column,
         role=role,
         key_space=key_space,
+        key_columns=kw.pop("key_columns", KEYS[table]),
         **kw,
     )
 
@@ -167,8 +190,9 @@ def test_identifiers_match_exactly_across_sources_with_scores_of_one(con):
     # No name grounding links to the hub row, so it has no display name, and says so.
     assert (display, reason) == (None, "no_name")
     assert _links(con, "crm") == [("customers", "email", "Bob@X.com", key, 1.0, "exact")]
-    # accounts' two rows carry one value: one source row.
-    assert _links(con, "billing") == [("accounts", "email", "bob@x.com", key, 1.0, "exact")]
+    # accounts' two rows carry one value, yet are two source rows: each is located by its key
+    # (REQ-2281 amended 2026-12-02), and both resolve to the one hub row.
+    assert _links(con, "billing") == [("accounts", "email", "bob@x.com", key, 1.0, "exact")] * 2
     assert _values(con, "identifier") == [(key, "email_address", "bob@x.com", False, "linked")]
 
 
@@ -239,46 +263,43 @@ def test_a_name_reaching_an_identified_row_scores_below_the_identifier(con):
     assert _values(con, "identifier") == [(key, "lei", "54930012", False, "linked")]
 
 
-# -- surrogates and their spaces -------------------------------------------------------------------
+# -- rows located by their table's key; identity relationships join them ----------------------
 
 
-def test_a_surrogate_locates_its_row_and_is_never_a_value(con):
+def test_rows_are_located_by_their_tables_key_and_a_key_is_never_a_value(con):
+    # REQ-2281 (amended 2026-12-02): there is no surrogate role. Two customers holding the same
+    # name are two rows, each located by its key, and equal names resolve them to one hub row by
+    # a name match; the integer key is never an entity value, a link or a hub row's value.
     con.execute("UPDATE customers SET name = 'Acme Corp'")
-    con.execute("CREATE TABLE orders (order_id INTEGER, customer_id INTEGER)")
-    con.execute("INSERT INTO orders VALUES (100, 1), (101, 1), (102, 7)")
-    customers = [
-        _g("crm", "customers", "id", "surrogate", "customers.id"),
-        _g("crm", "customers", "name", "name"),
-    ]
-    # REQ-2281 (amended 2026-12-02): orders.customer_id shares customers.id's space because an
-    # identity relationship joins the two columns (groundings.surrogate_spaces); an association
-    # would make it a foreign key, no source at all.
-    orders = _g("sales", "orders", "customer_id", "surrogate", "customers.id")
-    _refresh(con, [*customers, orders])
+    con.execute("INSERT INTO customers VALUES (2, NULL, 'Acme Corp', NULL)")
+    _refresh(con, [_g("crm", "customers", "name", "name")])
     [(key, display, *_)] = _hub(con)
     assert display == "Acme Corp"
-    # Order rows locate customer 1 in the shared space: the same hub row, exactly. Customer 7 is
-    # located in no row with a name or identifier, so it is no hub row.
-    assert _links(con, "sales") == [("orders", "customer_id", "1", key, 1.0, "exact")]
-    stored = con.execute('SELECT DISTINCT role FROM "values_party"').fetchall()
-    assert ("surrogate",) not in stored
+    links = _links(con, "crm")
+    assert [(t, c, raw, k) for t, c, raw, k, *_ in links] == [
+        ("customers", "name", "Acme Corp", key)
+    ] * 2
+    assert {r[1] for r in links} == {"name"}
+    stored = con.execute('SELECT DISTINCT role, source_ref FROM "values_party"').fetchall()
+    assert stored == [("name", None)]
 
 
-def test_a_crosswalk_ties_two_key_spaces_rows_into_one_hub_row(con):
+def test_an_identity_relationship_merges_the_rows_it_joins(con):
+    # REQ-2281 (amended 2026-12-02): a crosswalk row has no name of the customer's; the identity
+    # relationship xwalk.crm_id = customers.id joins it to the customer row (a row locator, in the
+    # space groundings.row_locators gives both columns), so the customer, the crosswalk and the
+    # GLEIF record sharing its LEI are one hub row.
     con.execute("UPDATE customers SET name = 'Acme Corp'")
     con.execute("CREATE TABLE gleif (lei VARCHAR, legal_name VARCHAR)")
     con.execute("INSERT INTO gleif VALUES ('LEI-ACME', 'Acme Holdings')")
     con.execute("CREATE TABLE xwalk (crm_id INTEGER, lei VARCHAR)")
     con.execute("INSERT INTO xwalk VALUES (1, 'lei-acme')")
+    space = (("id", "customers.id"),)
     groundings = [
-        _g("crm", "customers", "id", "surrogate", "customers.id"),
-        _g("crm", "customers", "name", "name"),
+        _g("crm", "customers", "name", "name", locators=space),
         _g("ref", "gleif", "lei", "identifier", "lei"),
         _g("ref", "gleif", "legal_name", "name"),
-        # An identity relationship from xwalk.crm_id to customers.id puts the crosswalk's
-        # surrogate in the customers' space (REQ-2281 amended 2026-12-02), beside an LEI.
-        _g("mdm", "xwalk", "crm_id", "surrogate", "customers.id"),
-        _g("mdm", "xwalk", "lei", "identifier", "lei"),
+        _g("mdm", "xwalk", "lei", "identifier", "lei", locators=(("crm_id", "customers.id"),)),
     ]
     _refresh(con, groundings)
     hub = _hub(con)
@@ -286,25 +307,60 @@ def test_a_crosswalk_ties_two_key_spaces_rows_into_one_hub_row(con):
     key = hub[0][0]
     assert {r[3] for r in _links(con, "crm")} == {key}
     assert {r[3] for r in _links(con, "ref")} == {key}
-    # The customer's surrogate is shared with the crosswalk: an exact link, not a name match.
-    assert {(r[1], r[5]) for r in _links(con, "crm")} == {("id", "exact"), ("name", "exact")}
+    # The customer's row is joined exactly through the locator, not by a name match; the locator
+    # itself is never written as a link.
+    assert {(r[1], r[5]) for r in _links(con, "crm")} == {("name", "exact")}
+    assert {r[1] for r in _links(con, "mdm")} == {"lei"}
 
 
-def test_without_the_crosswalk_the_two_key_spaces_stay_apart(con):
-    # A surrogate with no relationship identifies rows of its own table only.
+def test_without_an_identity_relationship_the_rows_stay_apart(con):
+    # A table no identity relationship joins to another source's has no row locator.
     con.execute("UPDATE customers SET name = 'Acme Corp'")
     con.execute("CREATE TABLE gleif (lei VARCHAR, legal_name VARCHAR)")
     con.execute("INSERT INTO gleif VALUES ('LEI-ACME', 'Acme Holdings')")
     _refresh(
         con,
         [
-            _g("crm", "customers", "id", "surrogate", "customers.id"),
             _g("crm", "customers", "name", "name"),
             _g("ref", "gleif", "lei", "identifier", "lei"),
             _g("ref", "gleif", "legal_name", "name"),
         ],
     )
     assert len(_hub(con)) == 2
+
+
+def test_a_row_reached_only_through_a_locator_is_no_hub_row(con):
+    # A crosswalk row whose locator joins no named customer row has no name or identifier of its
+    # own, so it is no hub row and links nothing.
+    con.execute("UPDATE customers SET name = 'Acme Corp'")
+    con.execute("CREATE TABLE xwalk (crm_id INTEGER, tier VARCHAR)")
+    con.execute("INSERT INTO xwalk VALUES (7, 'gold')")
+    _refresh(
+        con,
+        [
+            _g("crm", "customers", "name", "name", locators=(("id", "customers.id"),)),
+            _g(
+                "mdm",
+                "xwalk",
+                "tier",
+                "attribute",
+                "tier",
+                survivorship="most_complete",
+                locators=(("crm_id", "customers.id"),),
+            ),
+        ],
+    )
+    assert len(_hub(con)) == 1
+    assert _links(con, "mdm") == []
+
+
+def test_a_table_with_no_key_is_refused_by_name(con):
+    # REQ-2281 (amended 2026-12-02): a table with no key is unresolvable; a build never keys its
+    # rows by their values.
+    with pytest.raises(EntityRefused) as refused:
+        observation_select(PARTY, [_g("crm", "customers", "name", "name", key_columns=())], "crm")
+    assert refused.value.code == "entity.table_without_key"
+    assert refused.value.params == {"entity": "party", "table": "customers"}
 
 
 # -- canonical sources, attributes and closed entities --------------------------------------------
@@ -820,7 +876,8 @@ def common(con):
     return [
         _g("crm", "clients", "cname", "name"),
         _g("ap", "vendors", "vname", "name"),
-        _g("crm", "contacts", "id", "surrogate", "contacts.id"),
+        # contacts' rows are located by their key (REQ-2281 amended 2026-12-02), so its six
+        # John Smiths are six rows.
         _g("crm", "contacts", "pname", "name"),
     ]
 
@@ -1178,7 +1235,8 @@ def test_the_role_defaults_are_the_names_keys_and_none_for_identifiers():
         "phonetic",
         "first_token",
     ]
-    assert effective_keys(None, ["identifier", "surrogate"]) == []
+    # REQ-2281 (amended 2026-12-02): the roles are name, identifier and attribute.
+    assert effective_keys(None, ["identifier", "attribute"]) == []
     assert [k.spec for k in effective_keys(("prefix:2",), ["name"])] == ["prefix:2"]
 
 

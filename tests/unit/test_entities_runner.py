@@ -32,13 +32,29 @@ CRM = GroundedColumn(
     7,
     "pg",
     "public",
-    Grounding("crm", "customers", '"src"."customers"', "email", "identifier", "email_address"),
+    Grounding(
+        "crm",
+        "customers",
+        '"src"."customers"',
+        "email",
+        "identifier",
+        "email_address",
+        key_columns=("id",),
+    ),
 )
 BILLING = GroundedColumn(
     9,
     "pg",
     "public",
-    Grounding("billing", "accounts", '"src"."accounts"', "email", "identifier", "email_address"),
+    Grounding(
+        "billing",
+        "accounts",
+        '"src"."accounts"',
+        "email",
+        "identifier",
+        "email_address",
+        key_columns=("id",),
+    ),
 )
 
 

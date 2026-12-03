@@ -149,10 +149,12 @@ def test_person_name_parts_and_nicknames_do_not_fold():
 
 
 def test_a_columns_name_suggests_its_grounding_role():
-    # REQ-2281 amended 2026-12-01: a code is an identifier, an id or key a surrogate, a name,
-    # label or title a name, a nickname an attribute.
+    # REQ-2281 amended 2026-12-01: a code is an identifier, a name, label or title a name, a
+    # nickname an attribute. Amended 2026-12-02: an id, index or reference names no role, since
+    # there is no surrogate role.
     assert name_role("breed_code") == "identifier"
-    assert name_role("breed_id") == "surrogate"
+    assert name_role("breed_id") is None
+    assert name_role("breed_reference") is None
     for column in (
         "breed_name",
         "label",

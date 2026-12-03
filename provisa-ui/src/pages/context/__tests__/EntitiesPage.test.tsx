@@ -123,6 +123,7 @@ const grounding = (over: Partial<TermGrounding>): TermGrounding => ({
   column_name: "email",
   data_type: "varchar",
   integer: false,
+  key: false,
   role: "identifier",
   key_space: "email_address",
   survivorship: null,
