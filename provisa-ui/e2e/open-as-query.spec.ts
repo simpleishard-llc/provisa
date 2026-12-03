@@ -220,7 +220,19 @@ test.describe("Open as query", () => {
       viewed.data as { _terms: { id: number; edgesOut?: { relType: string }[] | null }[] }
     )._terms;
 
+    // The menu writes the view's Cypher as SPARQL by the server: that request carries the Cypher.
+    const written = page.waitForRequest(
+      (r: Request) =>
+        new URL(r.url()).pathname === "/data/sparql/of-cypher" && r.method() === "POST",
+      { timeout: 60_000 },
+    );
     await page.getByTestId("ontology-open-as-query").click();
+    const { cypher } = (await written).postDataJSON() as { cypher: string };
+    // The SPARQL projects the variables the view's Cypher RETURNs (REQ-2136: a, r, b, and the
+    // grounding rg, g when the Ontology layer is on).
+    const returned = /\bRETURN\s+(?:DISTINCT\s+)?([^;]*?)\s*$/i.exec(cypher)?.[1];
+    expect(returned, `the view's Cypher has a RETURN: ${cypher}`).toBeTruthy();
+    const cypherVars = (returned as string).split(",").map((v) => v.trim());
     const sparql = page.getByTestId("ontology-open-as-sparql");
     await expect(sparql, "the view's Cypher is written as SPARQL").toBeEnabled({
       timeout: 60_000,
@@ -239,7 +251,7 @@ test.describe("Open as query", () => {
       head: { vars: string[] };
       results: { bindings: Record<string, { value: string }>[] };
     };
-    expect(body.head.vars).toEqual(["a", "r", "b"]);
+    expect(body.head.vars).toEqual(cypherVars);
     // The same graph: a subject per term the view read, and every edge type it drew between them.
     // A term's subject IRI ends with its key.
     const subjects = new Set(body.results.bindings.map((b) => b.a.value.split("/").pop()));
