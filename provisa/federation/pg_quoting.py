@@ -30,6 +30,8 @@ from provisa.compiler.sql_literals import sql_literal
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    import sqlglot.expressions as exp
+
 
 def pg_lit(value: str | int) -> str:
     """``value`` as a PostgreSQL string literal. A NUL character has no literal and is refused
@@ -73,18 +75,23 @@ def _pg_options(options: "Sequence[tuple[str, str | int]]") -> str:
 
 
 def fdw_server_ddl(
-    server: str, wrapper: str, options: "Sequence[tuple[str, str | int]]" = ()
+    server: str,
+    wrapper: str,
+    options: "Sequence[tuple[str, str | int]]" = (),
+    *,
+    server_type: str | None = None,
 ) -> str:
-    """``CREATE SERVER IF NOT EXISTS "server" FOREIGN DATA WRAPPER wrapper OPTIONS (...)``.
-    ``wrapper`` is an extension's wrapper name, written by the code."""
+    """``CREATE SERVER IF NOT EXISTS "server" [TYPE 'type'] FOREIGN DATA WRAPPER wrapper
+    OPTIONS (...)``. ``wrapper`` is an extension's wrapper name, written by the code."""
+    typed = "" if server_type is None else " TYPE " + pg_lit(server_type)
     # REQ-913: writer, SQLGlot reads CREATE SERVER only as a command; names and values quoted here.
     return (
-        f"CREATE SERVER IF NOT EXISTS {pg_ident(server)} FOREIGN DATA WRAPPER {wrapper}"
+        f"CREATE SERVER IF NOT EXISTS {pg_ident(server)}{typed} FOREIGN DATA WRAPPER {wrapper}"
         + _pg_options(options)
     )
 
 
-def fdw_user_mapping_ddl(server: str, options: "Sequence[tuple[str, str | int]]") -> str:
+def fdw_user_mapping_ddl(server: str, options: "Sequence[tuple[str, str | int]]" = ()) -> str:
     """``CREATE USER MAPPING IF NOT EXISTS FOR CURRENT_USER SERVER "server" OPTIONS (...)``."""
     # REQ-913: writer, SQLGlot reads CREATE USER MAPPING only as a command; values are pg_lit.
     return (
@@ -93,10 +100,34 @@ def fdw_user_mapping_ddl(server: str, options: "Sequence[tuple[str, str | int]]"
     )
 
 
-def import_foreign_schema_ddl(remote: str, server: str, into: str) -> str:
-    """``IMPORT FOREIGN SCHEMA "remote" FROM SERVER "server" INTO "into"``."""
+def import_foreign_schema_ddl(
+    remote: str, server: str, into: str, limit_to: "Sequence[str]" = ()
+) -> str:
+    """``IMPORT FOREIGN SCHEMA "remote" [LIMIT TO ("t", ...)] FROM SERVER "server" INTO
+    "into"``."""
+    # REQ-913: writer, the LIMIT TO clause of IMPORT FOREIGN SCHEMA; each name is pg_ident.
+    only = " LIMIT TO (" + ", ".join(pg_ident(t) for t in limit_to) + ")" if limit_to else ""
     # REQ-913: writer, SQLGlot cannot parse IMPORT FOREIGN SCHEMA; each name is pg_ident.
     return (
-        f"IMPORT FOREIGN SCHEMA {pg_ident(remote)} FROM SERVER {pg_ident(server)} "
+        f"IMPORT FOREIGN SCHEMA {pg_ident(remote)}{only} FROM SERVER {pg_ident(server)} "
         f"INTO {pg_ident(into)}"
     )
+
+
+def drop_foreign_table_ddl(*parts: str) -> str:
+    """``DROP FOREIGN TABLE IF EXISTS "schema"."table"``."""
+    # REQ-913: writer, SQLGlot reads DROP FOREIGN TABLE only as a command; the name is pg_ident.
+    return "DROP FOREIGN TABLE IF EXISTS " + pg_ident(*parts)
+
+
+def pg_table(*parts: str) -> "exp.Table":
+    """The table named by quoted ``parts`` (schema, table; or catalog, schema, table). A NUL
+    character is refused."""
+    import sqlglot.expressions as exp
+
+    pg_ident(*parts)
+    nodes = [exp.to_identifier(p, quoted=True) for p in parts]
+    name = nodes.pop()
+    db = nodes.pop() if nodes else None
+    catalog = nodes.pop() if nodes else None
+    return exp.Table(this=name, db=db, catalog=catalog)

@@ -799,18 +799,8 @@ REVIEWED: frozenset[tuple[str, str, str]] = frozenset(
         ("pg_motherduck.py", "_server", "clause"),  # option names from a fixed list, values bound
         ("pg_motherduck.py", "_server", "f' OPTIONS ({clause})' if clause else ''"),  # the same
         # pg_runtime.py
-        ("pg_runtime.py", "_apply_events", "key_where"),  # pg_ident() = %s, values bound
-        ("pg_runtime.py", "_apply_events", "where"),  # pg_ident() = %s, values bound
-        ("pg_runtime.py", "_held", "key_where"),  # the same
         ("pg_runtime.py", "_create_live_view", "remote"),  # a relation of pg_ident() / pg_lit()
         ("pg_runtime.py", "_create_table_ddl", "', '.join(col_defs)"),  # pg_ident() + to_physical
-        ("pg_runtime.py", "_insert_rows", "cols_sql"),  # pg_ident()
-        ("pg_runtime.py", "_insert_rows", "placeholders"),  # "%s, %s, ..."
-        ("pg_runtime.py", "_upsert_rows", "cols_sql"),  # pg_ident()
-        ("pg_runtime.py", "_upsert_rows", "conflict_cols"),  # pg_ident()
-        ("pg_runtime.py", "_upsert_rows", "do_update"),  # set_sql, or DO NOTHING
-        ("pg_runtime.py", "_upsert_rows", "placeholders"),  # "%s, %s, ..."
-        ("pg_runtime.py", "_upsert_rows", "set_sql"),  # pg_ident() = EXCLUDED.pg_ident()
         ("pg_runtime.py", "_scan_relation", "cols"),  # r[pg_lit()]::<column type> AS pg_ident()
         ("pg_runtime.py", "_scan_relation", "scan"),  # the connector's scan: reader(pg_lit())
         ("pg_runtime.py", "attach_source", "cols"),  # pg_ident() <column type>
@@ -852,6 +842,10 @@ REVIEWED: frozenset[tuple[str, str, str]] = frozenset(
         ("pg_quoting.py", "fdw_server_ddl", "wrapper"),
         # options of pg_lit()
         ("pg_quoting.py", "fdw_user_mapping_ddl", "_pg_options(options)"),
+        # the server TYPE: empty, or TYPE and pg_lit()
+        ("pg_quoting.py", "fdw_server_ddl", "typed"),
+        # LIMIT TO and names of pg_ident(), or empty
+        ("pg_quoting.py", "import_foreign_schema_ddl", "only"),
     }
 )
 
