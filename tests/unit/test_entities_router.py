@@ -227,6 +227,13 @@ async def test_the_tables_page_reads_which_entity_a_column_feeds(plane):
     assert shown == {str(ids["customers"]): {"email": ["party"]}}
 
 
+async def test_the_tables_page_read_needs_the_entities_domain(plane):
+    """A caller without the Entities domain is refused the column-to-entity read."""
+    with pytest.raises(ApiError) as refused:
+        await entities_router.grounded_columns(_request("outsider"))  # type: ignore[arg-type]
+    assert (refused.value.status_code, refused.value.code) == (403, "auth.domain_denied")
+
+
 async def test_each_entity_carries_its_scan_status(plane, monkeypatch):
     from provisa.api import _entity_tables
     from provisa.entities.runner import ScanBook, ScanStatus
