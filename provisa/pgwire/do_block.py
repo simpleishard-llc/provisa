@@ -47,6 +47,7 @@ class Raised:
 
 
 def is_do_block(sql: str) -> bool:
+    # REQ-913: client-utility -- DO is read only as a command; the client's block, read once
     return re.match(r"^\s*DO\b", sql, re.IGNORECASE) is not None
 
 
@@ -102,6 +103,7 @@ def _message(fmt: str, args: list[str]) -> str:
 def raised(sql: str) -> list[Raised]:
     """What the DO block ``sql`` raises, in order. Refused when its body is anything but RAISE
     statements."""
+    # REQ-913: client-utility -- DO is read only as a command; the client's block, read once
     do = _DO_RE.match(sql)
     block = _BLOCK_RE.match(do["body"]) if do else None
     if block is None:
@@ -111,6 +113,7 @@ def raised(sql: str) -> list[Raised]:
         )
     out: list[Raised] = []
     for statement in _statements(block["stmts"]):
+        # REQ-913: client-utility -- DO is read only as a command; the client's block, read once
         m = _RAISE_RE.match(statement)
         if m is None:
             raise NotAvailableHere(

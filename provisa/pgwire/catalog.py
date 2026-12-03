@@ -40,7 +40,7 @@ from provisa.pgwire.catalog_data import (
     typeinfo,
 )
 from provisa.pgwire.catalog_pg17 import PROC_NAMES, TYPES
-from provisa.pgwire.constant_arguments import evaluable, is_constant_sql
+from provisa.pgwire.constant_arguments import evaluable_node, is_constant
 from provisa.pgwire.session_zone import SessionZone
 from provisa.pgwire.catalog_server_answers import ANSWERED as _SERVER_ANSWERED
 from provisa.pgwire.catalog_server_answers import REWRITTEN
@@ -549,27 +549,46 @@ def _constant_evaluator():
         return _EVALUATOR
 
 
-def _handle_pg_sleep(match: re.Match[str]):  # REQ-2167
+def _handle_pg_sleep(sql: str, name: str):  # REQ-2167
     """pg_sleep(seconds), pg_sleep_for(interval) or pg_sleep_until(timestamp with time zone):
     sleeps that long and answers void (empty text); strict, so a NULL argument answers NULL
     without sleeping. A sleep longer than the request has left ends with
     the request's timeout."""
     import sqlglot
+    import sqlglot.expressions as exp
+    from sqlglot.errors import SqlglotError
 
     from provisa.executor.result import QueryResult
 
-    arg = match["arg"]
-    if not is_constant_sql(arg):
-        raise NotImplementedError(
-            f"{match['name']}: an argument that is not a constant expression is not supported"
-        )
-    arg = evaluable(arg)
+    refused = NotImplementedError(
+        f"{name}: an argument that is not a constant expression is not supported"
+    )
+    try:
+        # REQ-913: client-statement -- the sleep is answered here and never enters the pipeline
+        tree = sqlglot.parse_one(sql, read="postgres")
+    except SqlglotError as exc:
+        raise refused from exc
+    if not isinstance(tree, exp.Select) or len(tree.selects) != 1:
+        raise refused
+    column = tree.selects[0].alias or name
+    call = tree.selects[0].unalias()
+    if isinstance(call, exp.Dot):
+        call = call.expression
+    args = call.expressions if isinstance(call, exp.Anonymous) else []
+    if len(args) != 1 or not is_constant(args[0]):
+        raise refused
+    arg = exp.Paren(this=evaluable_node(args[0]))
     seconds = {
-        "pg_sleep": f"CAST(({arg}) AS DOUBLE PRECISION)",
-        "pg_sleep_for": f"EXTRACT(EPOCH FROM ({arg}))",
-        "pg_sleep_until": f"EXTRACT(EPOCH FROM ({arg})) - EXTRACT(EPOCH FROM NOW())",
-    }[match["name"]]
-    seconds_sql = sqlglot.transpile(f"SELECT {seconds}", read="postgres", write="duckdb")[0]
+        "pg_sleep": lambda: exp.cast(
+            arg, exp.DataType.build("DOUBLE PRECISION", dialect="postgres")
+        ),
+        "pg_sleep_for": lambda: exp.Extract(this=exp.var("EPOCH"), expression=arg),
+        "pg_sleep_until": lambda: exp.Sub(
+            this=exp.Extract(this=exp.var("EPOCH"), expression=arg),
+            expression=exp.Extract(this=exp.var("EPOCH"), expression=exp.CurrentTimestamp()),
+        ),
+    }[name]()
+    seconds_sql = exp.Select(expressions=[seconds]).sql(dialect="duckdb")
     con = _constant_evaluator().cursor()
     try:
         ((seconds,),) = con.execute(seconds_sql).fetchall()
@@ -587,7 +606,7 @@ def _handle_pg_sleep(match: re.Match[str]):  # REQ-2167
         request_deadline.check()
     return QueryResult(
         rows=[(None if seconds is None else "",)],
-        column_names=[match["alias"] or match["name"]],
+        column_names=[column],
         column_types=["void"],
     )
 
@@ -914,7 +933,7 @@ def answer(sql: str, role_id: str, state, session: CatalogSession | None = None,
 
     sleep = _PG_SLEEP_RE.match(stripped)
     if sleep:
-        return _handle_pg_sleep(sleep)
+        return _handle_pg_sleep(stripped, sleep["name"])
 
     if _SCALAR_FN_RE.match(stripped):
         result = _handle_scalar(stripped, role_id, state)
