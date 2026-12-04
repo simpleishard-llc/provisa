@@ -107,8 +107,6 @@
 ["provisa/executor/drivers/mysql.py", "MySQLDriver.execute_reporting_generated", "str-replace", 1, "ast-pipeline-builders"],
 ["provisa/executor/drivers/mysql.py", "MySQLDriver.open_stream", "str-replace", 1, "ast-pipeline-builders"],
 ["provisa/executor/drivers/oracle_arrow.py", "_cast_select", "fstring", 2, "ast-pipeline-builders"],
-["provisa/executor/drivers/postgresql.py", "_PgDirectStream._open_cursor", "fstring", 1, "ast-pipeline-builders"],
-["provisa/executor/drivers/postgresql.py", "_PgDirectStream.fetch", "fstring", 1, "ast-pipeline-builders"],
 ["provisa/executor/drivers/postgresql.py", "_exec_args", "str-replace", 1, "ast-pipeline-builders"],
 ["provisa/executor/drivers/postgresql.py", "_row_bound", "regex-read", 1, "ast-pipeline-builders"],
 ["provisa/executor/drivers/sqlalchemy_driver.py", "_to_named_params", "str-replace", 1, "ast-pipeline-builders"],
