@@ -2154,10 +2154,6 @@
       "realcustomersLeiAnswer": {
         "title": "Rapprochés par LEI ou par nom",
         "description": "Chaque enregistrement du CRM avec le client auquel il a été résolu. HSBC Bank USA, N.A. et Nike portent un LEI : chacun rejoint exactement la fiche GLEIF, score 1, bien que les noms de HSBC diffèrent. State Street Corporation n'en porte pas : elle rejoint la fiche GLEIF par son nom. Tailspin Toys ne figure dans aucun extrait GLEIF et reste un enregistrement du seul CRM."
-      },
-      "realcustomersParents": {
-        "title": "Les groupes GLEIF des clients",
-        "description": "Chaque lien de société mère selon GLEIF dont l'une des extrémités est un client du CRM, lu dans les arêtes <strong>CHILD_OF</strong> du graphe d'entités : la société mère et les filiales de HSBC Bank USA, et les filiales de State Street et de Nike. Les commerciaux voient tout le groupe sans que personne ne l'ait saisi."
       }
     },
     "status": {

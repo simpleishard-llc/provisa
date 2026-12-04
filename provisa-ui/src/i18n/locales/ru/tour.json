@@ -2155,10 +2155,6 @@
       "realcustomersLeiAnswer": {
         "title": "Соединены по LEI или по названию",
         "description": "Каждая запись CRM с клиентом, к которому она разрешилась. У HSBC Bank USA, N.A. и Nike есть LEI, поэтому каждая точно соединяется с записью GLEIF, оценка 1, хотя названия HSBC различаются. У State Street Corporation LEI нет: она соединяется с записью GLEIF по названию. Tailspin Toys нет ни в одной выборке GLEIF, и она остаётся только записью CRM."
-      },
-      "realcustomersParents": {
-        "title": "Группы клиентов по GLEIF",
-        "description": "Каждая связь с материнской компанией в GLEIF, на одном из концов которой клиент из CRM, прочитанная из рёбер <strong>CHILD_OF</strong> графа сущностей: материнская и дочерние компании HSBC Bank USA, а также дочерние компании State Street и Nike. Отдел продаж видит всю группу, хотя никто её не вводил."
       }
     },
     "status": {

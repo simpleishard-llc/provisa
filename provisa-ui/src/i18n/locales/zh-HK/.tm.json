@@ -12017,7 +12017,5 @@
   "zh-HK/tour.json::tour.steps.realcustomersGlobalId.title": "The LEI, a global identifier",
   "zh-HK/tour.json::tour.steps.realcustomersGlobalId.description": "The CRM's <strong>lei</strong> and GLEIF's are one identifier: a record carrying an LEI joins GLEIF's record of the company exactly, before any name is compared. GLEIF's legal name is the authoritative name, and GLEIF's parents give the customers a hierarchy, <strong>CHILD_OF</strong>.",
   "zh-HK/tour.json::tour.steps.realcustomersLeiAnswer.title": "Joined by LEI or by name",
-  "zh-HK/tour.json::tour.steps.realcustomersLeiAnswer.description": "Each CRM record with the customer it resolved to. HSBC Bank USA, N.A. and Nike carry an LEI, so each joins GLEIF's record exactly, score 1, though HSBC's names differ. State Street Corporation carries none: it joins GLEIF's record by its name. Tailspin Toys is in no GLEIF extract and stays the CRM's alone.",
-  "zh-HK/tour.json::tour.steps.realcustomersParents.title": "The customers' GLEIF families",
-  "zh-HK/tour.json::tour.steps.realcustomersParents.description": "Each GLEIF parent link with a customer the CRM holds at either end, read from the entity graph's <strong>CHILD_OF</strong> edges: HSBC Bank USA's parent and subsidiaries, and the subsidiaries of State Street and Nike. A sales team sees the whole group without anyone typing it."
+  "zh-HK/tour.json::tour.steps.realcustomersLeiAnswer.description": "Each CRM record with the customer it resolved to. HSBC Bank USA, N.A. and Nike carry an LEI, so each joins GLEIF's record exactly, score 1, though HSBC's names differ. State Street Corporation carries none: it joins GLEIF's record by its name. Tailspin Toys is in no GLEIF extract and stays the CRM's alone."
 }

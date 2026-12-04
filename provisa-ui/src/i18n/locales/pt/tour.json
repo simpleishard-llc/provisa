@@ -2154,10 +2154,6 @@
       "realcustomersLeiAnswer": {
         "title": "Unidos por LEI ou por nome",
         "description": "Cada registro do CRM com o cliente ao qual foi resolvido. HSBC Bank USA, N.A. e Nike têm um LEI, então cada um se une exatamente ao registro da GLEIF, pontuação 1, embora os nomes do HSBC sejam diferentes. State Street Corporation não tem: une-se ao registro da GLEIF pelo nome. Tailspin Toys não está em nenhum extrato da GLEIF e continua sendo apenas um registro do CRM."
-      },
-      "realcustomersParents": {
-        "title": "Os grupos GLEIF dos clientes",
-        "description": "Cada vínculo de controladora na GLEIF com um cliente do CRM em uma das pontas, lido das arestas <strong>CHILD_OF</strong> do grafo de entidades: a controladora e as subsidiárias do HSBC Bank USA, e as subsidiárias da State Street e da Nike. A equipe de vendas vê o grupo inteiro sem que ninguém o tenha digitado."
       }
     },
     "status": {

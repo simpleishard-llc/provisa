@@ -2153,10 +2153,6 @@
       "realcustomersLeiAnswer": {
         "title": "LEI か名前で結びつく",
         "description": "各 CRM レコードと、それが解決された顧客です。HSBC Bank USA, N.A. と Nike は LEI を持つので、HSBC の名前が違っても、それぞれ GLEIF レコードと完全一致(スコア 1)で結びつきます。State Street Corporation は LEI を持たず、名前で GLEIF レコードと結びつきます。Tailspin Toys はどの GLEIF 抜粋にもなく、CRM だけのレコードのままです。"
-      },
-      "realcustomersParents": {
-        "title": "顧客の GLEIF グループ",
-        "description": "どちらかの端に CRM の顧客がある GLEIF の親会社リンクを、エンティティグラフの <strong>CHILD_OF</strong> エッジから読み取ります。HSBC Bank USA の親会社と子会社、そして State Street と Nike の子会社です。誰も入力しなくても、営業はグループ全体を把握できます。"
       }
     },
     "status": {

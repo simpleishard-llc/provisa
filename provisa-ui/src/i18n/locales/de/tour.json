@@ -2153,10 +2153,6 @@
       "realcustomersLeiAnswer": {
         "title": "Verbunden per LEI oder per Name",
         "description": "Jeder CRM-Datensatz mit dem Kunden, zu dem er aufgelöst wurde. HSBC Bank USA, N.A. und Nike tragen einen LEI und verbinden sich daher exakt mit dem GLEIF-Eintrag, Score 1, obwohl die Namen bei HSBC abweichen. State Street Corporation trägt keinen: Sie verbindet sich über ihren Namen mit dem GLEIF-Eintrag. Tailspin Toys steht in keinem GLEIF-Auszug und bleibt allein ein Datensatz des CRM."
-      },
-      "realcustomersParents": {
-        "title": "Die GLEIF-Konzerne der Kunden",
-        "description": "Jede Mutter-Verbindung laut GLEIF, an deren einem Ende ein Kunde aus dem CRM steht, gelesen aus den <strong>CHILD_OF</strong>-Kanten des Entitätsgraphen: die Mutter und die Tochtergesellschaften von HSBC Bank USA sowie die Tochtergesellschaften von State Street und Nike. Der Vertrieb sieht den ganzen Konzern, ohne dass jemand ihn eingeben musste."
       }
     },
     "status": {

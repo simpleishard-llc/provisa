@@ -18,7 +18,7 @@
 # each with its kind, GLEIF's parents among them; the terms the tables mean; the customer entity
 # resolved from them, the LEI its global identifier; the question asked of the records, in SQL,
 # GraphQL and Cypher, where the same company is two or three rows, and asked again by entity, where
-# it is one, joined to GLEIF by LEI or by name, with its GLEIF parent; a recap; and "Where next?",
+# it is one, joined to GLEIF by LEI or by name; a recap; and "Where next?",
 # the landing page below.
 landing:
   route: /sql
@@ -123,18 +123,6 @@ steps:
     LEFT JOIN "crm"."crm_entity_links" AS i ON i.raw_value = c.lei AND i.source_ref = 'customers.lei'
     LEFT JOIN "reference"."reference_entity_links" AS g ON g.hub_key = h.hub_key AND g.source_ref = 'gleif_entities.lei'
     ORDER BY customer, c.customer_name
-# The GLEIF family of the customers the CRM holds, read from the entity graph's CHILD_OF edges: each
-# edge with a CRM customer at either end, the child and its direct parent.
-- key: realcustomersParents
-  sql: >-
-    SELECT c.display_name AS child, p.display_name AS parent
-    FROM "reference"."reference_entity_edges" AS e
-    JOIN "entities"."customer" AS c ON c.hub_key = e.from_key
-    JOIN "entities"."customer" AS p ON p.hub_key = e.to_key
-    WHERE e."type" = 'CHILD_OF'
-    AND (e.from_key IN (SELECT hub_key FROM "crm"."crm_entity_links")
-    OR e.to_key IN (SELECT hub_key FROM "crm"."crm_entity_links"))
-    ORDER BY parent, child
 # The same in GraphQL: what each account is billed, by product, through the junction.
 - key: realcustomersGraphql
   route: /query

@@ -2153,10 +2153,6 @@
       "realcustomersLeiAnswer": {
         "title": "按 LEI 或按名称关联",
         "description": "每条 CRM 记录及其解析到的客户。HSBC Bank USA, N.A. 和 Nike 带有 LEI，因此即使 HSBC 的名称不同，各自也与 GLEIF 记录精确关联，得分 1。State Street Corporation 没有 LEI：它按名称与 GLEIF 记录关联。Tailspin Toys 不在任何 GLEIF 摘录中，仍只是 CRM 的记录。"
-      },
-      "realcustomersParents": {
-        "title": "客户的 GLEIF 集团",
-        "description": "每条一端为 CRM 客户的 GLEIF 母公司关联，从实体图的 <strong>CHILD_OF</strong> 边读取：HSBC Bank USA 的母公司和子公司，以及 State Street 和 Nike 的子公司。无需任何人录入，销售团队就能看到整个集团。"
       }
     },
     "status": {
