@@ -49,7 +49,8 @@
     "purposeBody": "指标是度量的业务定义：对一张事实表的聚合。在此处定义一次，它就会出现在 SQL、GraphQL、探索画布、基于指标构建的视图以及交换导出中。",
     "purposeAdd": "定义一次，消费方就不会因为各自重写算法而产生偏差。由指标构建的视图会在指标变更时重新生成，因此各处的数字始终一致。",
     "purposeAria": "关于指标",
-    "detailPanel": "指标详情"
+    "detailPanel": "指标详情",
+    "queryLink": "在 {{surface}} 中查询 {{name}}"
   },
   "sqlJoinCanvas": {
     "removeMetric": "移除指标 {{metricName}}",

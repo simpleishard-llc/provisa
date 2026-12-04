@@ -49,7 +49,8 @@
     "purposeBody": "Eine Metrik ist die fachliche Definition einer Kennzahl: ein Aggregat über eine Fakttabelle. Sie definieren sie hier einmal, und sie erscheint in SQL, GraphQL, im Explore-Canvas, in Sichten auf Basis von Metriken und im Austauschexport.",
     "purposeAdd": "Einmal definiert, können Konsumenten nicht durch eigene Nachbildung der Rechenlogik abweichen. Ein aus einer Metrik gebauter View wird bei jeder Änderung der Metrik neu erzeugt, sodass die Zahl überall gleich bleibt.",
     "purposeAria": "Über Metriken",
-    "detailPanel": "Details der Metrik"
+    "detailPanel": "Details der Metrik",
+    "queryLink": "{{name}} in {{surface}} abfragen"
   },
   "sqlJoinCanvas": {
     "removeMetric": "Metrik {{metricName}} entfernen",

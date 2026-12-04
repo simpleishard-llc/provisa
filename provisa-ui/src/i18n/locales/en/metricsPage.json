@@ -49,7 +49,8 @@
     "purposeBody": "A metric is the business definition of a measure: an aggregate over one fact table. You define it once here, and it appears in SQL, GraphQL, the explore canvas, views built from metrics, and interchange export.",
     "purposeAdd": "Define it once so consumers cannot drift by re-implementing the arithmetic. A view built from a metric regenerates whenever the metric changes, so the number stays the same everywhere.",
     "purposeAria": "About metrics",
-    "detailPanel": "Metric details"
+    "detailPanel": "Metric details",
+    "queryLink": "Query {{name}} in {{surface}}"
   },
   "sqlJoinCanvas": {
     "removeMetric": "Remove metric {{metricName}}",
