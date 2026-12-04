@@ -193,7 +193,7 @@ def semantic_statement(  # REQ-2135, REQ-2222
     sql_ast = apply_graph_rewrites(sql_ast, graph_vars, read.graph)
     # REQ-2176: the graph session's relations in place, as a Cypher read's (seam.expand).
     sql_ast = read.expand(sql_ast)
-    semantic_sql = make_semantic_sql(sql_ast.sql(dialect="postgres"), surface.context)
+    semantic_sql = make_semantic_sql(sql_ast, surface.context).sql(dialect="postgres")
     assert not ordered_params, "a SPARQL statement binds no parameters"
     refusal = access_violations(semantic_sql, surface, role_id, state)
     if refusal is not None:

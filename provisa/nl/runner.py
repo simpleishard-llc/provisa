@@ -776,7 +776,7 @@ def non_strict_sql(sql: str, ctx: Any) -> str:
     # _execute_sql re-runs make_semantic_sql, so semantic input round-trips correctly.
     # REQ-913: client-statement -- the model's SQL, read once where it enters the pipeline.
     physical = lowered_to_physical(sqlglot.parse_one(sql, read="postgres"), ctx)
-    return f"{GUARD_OPT_OUT}\n{make_semantic_sql(physical.sql(dialect='postgres'), ctx)}"
+    return f"{GUARD_OPT_OUT}\n{make_semantic_sql(physical, ctx).sql(dialect='postgres')}"
 
 
 def _nl_cypher_compiler(

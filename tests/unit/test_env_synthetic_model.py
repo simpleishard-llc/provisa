@@ -300,7 +300,10 @@ def test_a_generated_camel_case_parameter_column_is_read_by_the_name_the_store_h
     con.execute('INSERT INTO syn."default".get_pet_by_id SELECT i, i % 5 + 1 FROM range(20) t(i)')
 
     def read(sql: str) -> list[tuple]:
-        governed = apply_governance(make_semantic_sql(sql, ctx), gov)
+        governed = apply_governance(
+            make_semantic_sql(sqlglot.parse_one(sql, read="postgres"), ctx).sql(dialect="postgres"),
+            gov,
+        )
         lowered = lower_to_catalog_physical(governed, ctx)
         return con.execute(
             sqlglot.transpile(lowered, read="postgres", write="duckdb")[0]

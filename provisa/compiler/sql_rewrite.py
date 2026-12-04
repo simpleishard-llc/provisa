@@ -344,16 +344,12 @@ def rename_tables(  # REQ-913
             _set_relation(col, "table", new)
 
 
-def _renamed(sql: str, renames: TableRenames) -> str:
-    """``sql`` with :func:`rename_tables` applied by ``renames``. Parsed here because
-    :func:`make_semantic_sql`'s callers still hand the statement over as text, with the
-    provisa-params directive or a Cypher statement's comments as line comments ahead of it
-    (REQ-913, ast-one-expression). No caller names a physically named table to keep yet."""
-    if not renames:
-        return sql
-    tree = sqlglot.parse_one(sql, read="postgres")
-    rename_tables(tree, _address_by(renames), keep=frozenset())
-    return tree.sql(dialect="postgres")
+def _renamed(tree: exp.Expr, renames: TableRenames) -> exp.Expr:
+    """``tree`` with :func:`rename_tables` applied by ``renames``, in place; the statement
+    returned is ``tree``. No caller names a physically named table to keep yet (REQ-913)."""
+    if renames:
+        rename_tables(tree, _address_by(renames), keep=frozenset())
+    return tree
 
 
 def _key(meta: TableMeta, use_catalog: bool) -> TableKey:
@@ -404,10 +400,9 @@ def context_derived(ctx: CompilationContext, kind: Any, build: Any) -> Any:
     return value
 
 
-def make_semantic_sql(sql: str, ctx: CompilationContext) -> str:  # REQ-641
-    """Replace physical table refs with semantic (domain.field_name) refs."""
-    from provisa.compiler.params import embed_params_comment, extract_params_comment
-
+def _physical_to_semantic(ctx: CompilationContext) -> TableRenames:
+    """Each registered table's physical name, with and without its catalog, to its semantic
+    (domain.field_name) name: :func:`make_semantic_sql`'s renames."""
     renames: TableRenames = {}
     seen: set[tuple[str, str]] = set()
     for meta in ctx.tables.values():
@@ -417,12 +412,15 @@ def make_semantic_sql(sql: str, ctx: CompilationContext) -> str:  # REQ-641
         seen.add(key)
         renames[_key(meta, use_catalog=False)] = _semantic_key(meta)
         renames[_key(meta, use_catalog=True)] = _semantic_key(meta)
-    # The provisa-params directive is a line comment by its grammar (compiler/params.py); SQLGlot
-    # writes every comment it keeps as a block comment, which the directive's reader does not take.
-    # So it is read off before the parse and written back on the renamed statement.
-    body, params = extract_params_comment(sql)
-    renamed = _renamed(body, renames)
-    return embed_params_comment(renamed, params) if params else renamed
+    return renames
+
+
+def make_semantic_sql(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # REQ-641, REQ-913
+    """``tree`` with its physical table refs replaced by semantic (domain.field_name) refs, in
+    place; the statement returned is ``tree``, so the caller hands over a tree it owns (a copy of
+    one it keeps). What the tree carries besides its SQL -- a Cypher statement's comments as node
+    comments, the provisa-params directive as metadata (compiler/params.py) -- is left on it."""
+    return _renamed(tree, context_derived(ctx, "physical_to_semantic", _physical_to_semantic))
 
 
 def _from_entries(node: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]

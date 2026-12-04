@@ -123,6 +123,9 @@ async def _apply_pipeline_transforms(  # REQ-040, REQ-041, REQ-134, REQ-198, REQ
         compiled.sql, role_id, state, current_session_vars.get(), sdl_joins=True
     )
     compiled.sql = governed.governed_sql
+    # REQ-913: the governed statement's tree beside its text, so what reads it next (the semantic
+    # statement shown) starts from the tree, not a parse of the text.
+    compiled.built = (governed.governed_sql, governed.governed_tree)
 
     # The view the pipeline's optimize stage would read in place of the governed statement
     # (pgwire._pipeline._view_answering): shown as the view's catalog among the sources.
@@ -300,7 +303,7 @@ async def compile_query(  # REQ-001, REQ-002, REQ-007, REQ-009, REQ-038, REQ-039
 ) -> list[dict[str, Any]]:
     """Compile a GraphQL query → SQL. Returns list of compile result dicts."""
     from provisa.api.app import state
-    from provisa.compiler.params import embed_params_comment
+    from provisa.compiler.params import render_with_params, with_params
     from provisa.compiler.parser import (
         GraphQLValidationError,
         coerce_variable_defaults,
@@ -361,8 +364,15 @@ async def compile_query(  # REQ-001, REQ-002, REQ-007, REQ-009, REQ-038, REQ-039
             compiled, pre_mv_sources, mv_applied, directives, decision, sampling
         )
 
-        raw_semantic_sql = make_semantic_sql(
-            embed_params_comment(compiled.sql, compiled.params), ctx
+        statement = compiled.statement_tree
+        if statement is None:
+            # Kafka window filters (kafka/window.py) are still written into the statement's text,
+            # so a statement they changed has no tree: read once here (REQ-913 follow-up).
+            statement = sqlglot.parse_one(compiled.sql, read="postgres")
+        # REQ-603: the statement shown carries its values as the provisa-params directive, written
+        # from the tree's metadata where the statement leaves as text.
+        raw_semantic_sql = render_with_params(
+            make_semantic_sql(with_params(statement.copy(), compiled.params), ctx)
         )
         semantic_sql_str = sql_comment_prefix + raw_semantic_sql
 

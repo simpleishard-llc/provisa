@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 import duckdb
+import sqlglot
 
 _REPO = Path(__file__).resolve().parents[2]
 CONFIG = _REPO / "demo" / "named" / "files" / "config.yaml"
@@ -52,7 +53,11 @@ def answer_rows(sql: str, params: list, model: tuple, rows: list[dict]) -> list[
 
     ctx, _lm, view_sql = model
     physical = lower_to_catalog_physical(
-        expand_view_refs(make_semantic_sql(sql, ctx), view_sql), ctx
+        expand_view_refs(
+            make_semantic_sql(sqlglot.parse_one(sql, read="postgres"), ctx).sql(dialect="postgres"),
+            view_sql,
+        ),
+        ctx,
     )
     con = duckdb.connect()
     con.execute("ATTACH ':memory:' AS \"drop\"")

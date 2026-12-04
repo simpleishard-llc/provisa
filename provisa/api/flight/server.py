@@ -2087,15 +2087,16 @@ class ProvisaFlightServer(
 
             sql_ast = apply_graph_rewrites(sql_ast, graph_vars, label_map)
 
+            from provisa.compiler.sql_rewrite import make_semantic_sql
+
+            semantic_tree = make_semantic_sql(sql_ast, ctx)
             try:
-                sql_str = sql_ast.sql(dialect="postgres")
+                semantic_sql = semantic_tree.sql(dialect="postgres")
             except Exception as exc:
                 raise _flight_error(f"Cypher SQL render failed: {exc}", exc) from exc
 
-            from provisa.compiler.sql_rewrite import make_semantic_sql
-
             translation = CypherTranslation(
-                semantic_sql=make_semantic_sql(sql_str, ctx),
+                semantic_sql=semantic_sql,
                 ordered_params=tuple(ordered_params),
                 param_names=tuple(param_names),
                 graph_vars=graph_vars,
