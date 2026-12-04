@@ -4111,7 +4111,7 @@ requires-dist = [
     { name = "provisa", extras = ["vector"], marker = "extra == 'embedded'" },
     { name = "provisa-notebook", editable = "provisa-notebook" },
     { name = "provisa-pg-ext", marker = "extra == 'dev'", specifier = "==0.2.0" },
-    { name = "psycopg", extras = ["binary"] },
+    { name = "psycopg", extras = ["binary"], specifier = ">=3.3,<3.4" },
     { name = "psycopg-pool" },
     { name = "psycopg2-binary" },
     { name = "pyarrow" },
