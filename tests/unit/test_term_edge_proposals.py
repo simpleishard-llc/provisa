@@ -25,7 +25,12 @@ from sqlalchemy import insert, update
 from provisa.api.admin import glossary_router
 from provisa.api.errors import ApiError
 from provisa.core.repositories import glossary as glossary_repo
-from provisa.core.schema_org import glossary_term_edges, registered_tables, relationships
+from provisa.core.schema_org import (
+    glossary_term_edges,
+    glossary_terms,
+    registered_tables,
+    relationships,
+)
 from provisa.core.term_edge_proposals import (
     CONFIRMED,
     PROPOSED,
@@ -199,6 +204,11 @@ async def test_a_rejected_proposal_stays_rejected_across_reads_and_is_restored(
             # customers -> accounts, related: party RELATED_TO ledger, once both are approved and
             # each grounds its table as a class.
             for term in ("party", "ledger"):
+                await conn.execute_core(
+                    update(glossary_terms)
+                    .where(glossary_terms.c.id == ids[term])
+                    .values(definition=f"The {term}.")
+                )
                 await glossary_repo.approve_term(conn, ids[term], by="s")
             for table, term in (("customers", "party"), ("accounts", "ledger")):
                 await conn.execute_core(
