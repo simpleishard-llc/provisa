@@ -305,8 +305,6 @@ def address_replicas(pg_sql: str, routes: ReplicaRoutes) -> str:
         return pg_sql
     import sqlglot
 
-    # REQ-913: client-statement -- a statement a caller outside the engine seam holds as text,
-    # read once where it enters; the renaming is the tree step addressed_replicas.
     tree = sqlglot.parse_one(pg_sql, read="postgres")
     return tree.sql(dialect="postgres") if addressed_replicas(tree, routes) else pg_sql
 

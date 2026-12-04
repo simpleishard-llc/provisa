@@ -875,14 +875,9 @@ def _rewrite_json_arrayagg_for_trino(tree: exp.Expr) -> exp.Expr:
 
 
 def transpile_to_duckdb(pg_sql: str, *, generated: bool) -> str:  # REQ-066, REQ-068
-    """Transpile PostgreSQL-dialect SQL to DuckDB SQL. ``generated``: see :func:`transpile`."""
-    from provisa.observability.stage_trace import trace_stage
-
-    duckdb_sql = _written(
-        duckdb_lowered(pg_sql, generated=generated), "duckdb", identifies("duckdb")
-    )
-    trace_stage("transpile.duckdb", duckdb_sql)
-    return duckdb_sql
+    """Transpile PostgreSQL-dialect SQL to DuckDB SQL. ``generated``: see :func:`transpile`.
+    The one render traces the stage (``transpile.duckdb``), a kept statement's too."""
+    return _written(duckdb_lowered(pg_sql, generated=generated), "duckdb", identifies("duckdb"))
 
 
 def duckdb_lowered(pg_sql: str | exp.Expr, *, generated: bool) -> exp.Expr:  # REQ-913

@@ -180,6 +180,12 @@ class DuckDBBackend(NativeEngineBackend):
 
         return duckdb_lowered(pg, generated=generated)
 
+    def render_physical(self, tree: exp.Expr) -> str:
+        """The DuckDB tree :meth:`lower_physical` lowers, written in DuckDB's SQL: the one render."""
+        from provisa.transpiler.transpile import written
+
+        return written(tree, "duckdb")
+
     def exact_reads(self, state: Any, physical: exp.Expr) -> exp.Expr:
         """REQ-2167: a PostgreSQL numeric registered from an unsized one is read exactly, cast at
         its source -- DuckDB's PostgreSQL reader would take it as a double (``exact_numeric``)."""
