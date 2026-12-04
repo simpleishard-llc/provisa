@@ -261,12 +261,15 @@ class _Backend(EngineBackend):
 
     computes_fakes = True  # REQ-1494: the seam also checks the engine computes a statement's fakes
 
-    def transpile_physical(self, pg_sql: str, *, generated: bool = False) -> str:
-        return f"<engine dialect> {pg_sql}"
+    def lower_physical(self, pg: Any, *, generated: bool = False) -> Any:
+        return self.statement(pg) if isinstance(pg, str) else pg
 
-    def exact_reads(self, state: Any, physical_sql: str) -> str:
+    def render_physical(self, tree: Any) -> str:
+        return f"<engine dialect> {tree.sql(dialect='postgres')}"
+
+    def exact_reads(self, state: Any, physical: Any) -> Any:
         del state
-        return physical_sql  # an engine whose reads keep a source's values as they are
+        return physical  # an engine whose reads keep a source's values as they are
 
 
 def _runtime(routes: ReplicaRoutes | None, engine_name: str = "trino"):

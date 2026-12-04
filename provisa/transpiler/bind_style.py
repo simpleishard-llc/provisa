@@ -366,12 +366,14 @@ def _leaf_writer(base: type[Generator], cls: type[exp.Expr]) -> Callable[..., st
 
 def _statement_text(self: Any, node: exp.Expr, copy: bool) -> str:  # noqa: ANN401
     """``node`` written as a whole statement by a generator of the same binding: on Trino its
-    routine definitions ahead of it, unless it holds a wrapped statement that writes them."""
+    routine definitions ahead of it, unless it holds a wrapped statement that writes them or is
+    headed by the writer node that does (``pg_forms_geometric.RoutinesHead``)."""
     from provisa.transpiler import pg_forms_geometric
 
     binding: _Binding = self.binding
     text = _generator(binding, self.identify, node).generate(node, copy=copy)
-    if binding.dialect == "trino" and node.find(Statement) is None:
+    headed = isinstance(node, pg_forms_geometric.RoutinesHead)
+    if binding.dialect == "trino" and not headed and node.find(Statement) is None:
         # REQ-913: writer -- a Trino routine definition, which SQLGlot cannot parse or write, is
         # written once at emission ahead of the statement (pg_forms_geometric.routines_head).
         text = pg_forms_geometric.routines_head(node) + text
