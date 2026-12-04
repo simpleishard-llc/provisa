@@ -228,14 +228,14 @@ class TestRegister:
         )
         assert sources.made == [("create", _ADA, expected)] * 3
 
-    async def test_a_secret_is_written_as_the_reference_where_the_type_places_it(self, sources):
+    async def test_a_secret_reference_is_stored_as_typed_where_the_type_places_it(self, sources):
         await _sql(
             _call(
                 "register_source",
                 "pg",
                 "postgresql",
                 json.dumps({"host": "db", "port": 5432, "database": "d", "username": "u"}),
-                json.dumps({"password": "PG_PASSWORD"}),
+                json.dumps({"password": "${secret:PG_PASSWORD}"}),
             ),
             "loader",
             sources.state,
@@ -248,7 +248,7 @@ class TestRegister:
                 json.dumps(
                     {"path": "s3://b/x.parquet", "federationHintsJson": {"access_key_id": "AK"}}
                 ),
-                json.dumps({"secret_access_key": "S3_SECRET"}),
+                json.dumps({"secret_access_key": "${env:S3_SECRET}"}),
             ),
             "loader",
             sources.state,
@@ -257,7 +257,7 @@ class TestRegister:
         assert pg.password == "${secret:PG_PASSWORD}" and pg.port == 5432
         assert json.loads(lake.federation_hints_json) == {
             "access_key_id": "AK",
-            "secret_access_key": "${secret:S3_SECRET}",
+            "secret_access_key": "${env:S3_SECRET}",
         }
 
     @pytest.mark.parametrize(
@@ -289,11 +289,15 @@ class TestRegister:
         ("secrets", "code"),
         [
             ({"host": "DB"}, "commands.source_not_a_secret_field"),
-            ({"password": "hunter 2!"}, "commands.source_secret_not_a_name"),
-            ({"password": 7}, "commands.source_secret_not_a_name"),
+            ({"password": "PG_PASSWORD"}, "commands.source_secret_not_a_reference"),
+            ({"password": "hunter 2!"}, "commands.source_secret_not_a_reference"),
+            ({"password": "${secret:PG} ${secret:PG2}"}, "commands.source_secret_not_a_reference"),
+            ({"password": "x${secret:PG}"}, "commands.source_secret_not_a_reference"),
+            ({"password": "${user:PG}"}, "commands.source_secret_not_a_reference"),
+            ({"password": 7}, "commands.source_secret_not_a_reference"),
         ],
     )
-    async def test_secrets_names_secret_fields_and_secret_names_only(self, sources, secrets, code):
+    async def test_secrets_names_secret_fields_and_references_only(self, sources, secrets, code):
         with pytest.raises(ApiError) as refused:
             await _cypher(
                 _call("register_source", "pg", "postgresql", None, json.dumps(secrets)),
@@ -301,6 +305,7 @@ class TestRegister:
                 sources.state,
             )
         assert refused.value.code == code
+        assert "hunter" not in refused.value.detail
         assert sources.made == []
 
     @pytest.mark.parametrize(
@@ -377,7 +382,9 @@ class TestUpdateAndRemove:
     async def test_update_names_a_new_secret_by_reference(self, sources):
         sources.stored["pg"] = _sqlite_row("pg", type="postgresql", federation_hints={})
         await _cypher(
-            _call("update_source", "pg", None, '{"password": "NEW_PW"}'), "loader", sources.state
+            _call("update_source", "pg", None, '{"password": "${secret:NEW_PW}"}'),
+            "loader",
+            sources.state,
         )
         [(_, _, given)] = sources.made
         assert given.password == "${secret:NEW_PW}"

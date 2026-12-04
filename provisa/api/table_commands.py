@@ -48,6 +48,7 @@ import json
 from types import SimpleNamespace
 from typing import Any, cast
 
+from provisa.api.engine_error_names import client_text
 from provisa.api.errors import ApiError
 
 #: The input fields a call names as arguments, never in settings.
@@ -174,7 +175,7 @@ def _answered(result: Any, args: dict, status: str) -> list[dict]:
             "schema_name": schema_name,
             "table_name": table_name,
             "status": status,
-            "message": result.message,
+            "message": client_text(result.message),
             "code": result.code,
         }
     ]
