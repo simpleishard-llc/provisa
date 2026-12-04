@@ -267,10 +267,7 @@ const DANGLING: GlossaryTermSummary = {
 };
 
 // What every detail fixture below holds alike.
-const DETAIL_COMMON: Pick<
-  GlossaryTermDetail,
-  "command_refs" | "tags" | "pending_on" | "curatable" | "iri" | "entity" | "can_make_entity"
-> = {
+const DETAIL_COMMON = {
   command_refs: [],
   tags: [],
   pending_on: [],
@@ -278,7 +275,8 @@ const DETAIL_COMMON: Pick<
   iri: null,
   entity: null,
   can_make_entity: false,
-};
+  edges_rejected: [],
+} satisfies Partial<GlossaryTermDetail>;
 
 const REVENUE_DETAIL: GlossaryTermDetail = {
   ...DETAIL_COMMON,

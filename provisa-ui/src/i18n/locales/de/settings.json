@@ -51,6 +51,10 @@
       "auto_track_fk": {
         "label": "Fremdschlüssel automatisch verfolgen",
         "help": "Ob beim Registrieren einer Tabelle auch deren Fremdschlüssel als Beziehungen registriert werden."
+      },
+      "check_interval": {
+        "label": "Intervall der Beziehungsprüfungen",
+        "help": "Wie oft die Beziehungsprüfungen jeder Organisation planmäßig laufen: Namen, deren Beziehungen sich in der Art widersprechen, wiederholte oder fehlende Lookup-Schlüssel, Zyklen in einer Hierarchie und ein Kind mit zwei Eltern. Context Health zeigt die Zahlen des letzten planmäßigen Laufs; das Lesen von Context Health führt die Prüfungen außerdem sofort aus, als der Lesende."
       }
     },
     "grpc": {

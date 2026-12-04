@@ -273,6 +273,9 @@
     "edgeAliasLabel": "Naam van de entiteitsrand",
     "edgeAliasFormat": "Gebruik hoofdletters met underscores, zoals WORKS_FOR.",
     "edgeProposed": "Voorgesteld",
-    "confirmEdge": "Bevestigen"
+    "confirmEdge": "Bevestigen",
+    "rejectEdge": "Afwijzen",
+    "rejectedEdges": "Afgewezen",
+    "restoreEdge": "Herstellen"
   }
 }

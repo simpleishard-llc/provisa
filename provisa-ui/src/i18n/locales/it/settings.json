@@ -51,6 +51,10 @@
       "auto_track_fk": {
         "label": "Tracciamento automatico delle chiavi esterne",
         "help": "Indica se la registrazione di una tabella registra anche le sue chiavi esterne come relazioni."
+      },
+      "check_interval": {
+        "label": "Intervallo dei controlli delle relazioni",
+        "help": "Con quale frequenza vengono eseguiti in modo pianificato i controlli delle relazioni di ogni organizzazione: nomi le cui relazioni non concordano sul tipo, chiavi di lookup ripetute o mancanti, cicli in una gerarchia e un figlio con due genitori. Context Health mostra i conteggi dell'ultima esecuzione pianificata; leggere Context Health esegue anche subito i controlli, come chi legge."
       }
     },
     "grpc": {

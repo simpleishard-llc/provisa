@@ -1318,12 +1318,13 @@ ALTER TABLE glossary_term_edges ADD COLUMN IF NOT EXISTS alias TEXT;
 
 -- REQ-2281 rule 2 (amended 2026-12-03, THE KIND DECIDES THE TERM EDGE): a term edge is proposed by
 -- a table relationship's kind (core.term_edge_proposals) until a steward confirms it; every edge a
--- person states is confirmed, so an edge that predates the column is confirmed.
+-- person states is confirmed, so an edge that predates the column is confirmed. A steward may
+-- reject a proposal instead: the rejected row stays so the kind never proposes it again.
 ALTER TABLE glossary_term_edges ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'confirmed';
 DO $$ BEGIN
     ALTER TABLE glossary_term_edges DROP CONSTRAINT IF EXISTS glossary_term_edges_status_check;
     ALTER TABLE glossary_term_edges ADD CONSTRAINT glossary_term_edges_status_check
-        CHECK (status IN ('proposed', 'confirmed'));
+        CHECK (status IN ('proposed', 'confirmed', 'rejected'));
 END $$;
 
 -- REQ-1591: a term's DECLARED domains. A rooted term's domains are derived from its refs'
@@ -1920,6 +1921,17 @@ CREATE TABLE IF NOT EXISTS contract_type_checks (
     outcome    TEXT NOT NULL CONSTRAINT contract_type_checks_outcome_check
                CHECK (outcome IN ('pass', 'fail')),
     failing    JSONB NOT NULL
+);
+
+-- REQ-2371 (amended 2026-12-03, kind checks run on demand and on a schedule): the latest scheduled
+-- run of the relationship kind checks: when it ran, how many findings each check listed
+-- (``counts``: check -> findings), and how many checks it did not run for want of a read right.
+-- Counts only, never a value.
+CREATE TABLE IF NOT EXISTS relationship_check_runs (
+    id      INTEGER PRIMARY KEY CHECK (id = 1),
+    ran_at  TIMESTAMPTZ NOT NULL,
+    counts  JSONB NOT NULL,
+    unread  INTEGER NOT NULL
 );
 
 -- Relationship Discovery Candidates (Phase R)

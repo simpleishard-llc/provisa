@@ -18,9 +18,12 @@ time travel), and the declarations of the role's own vocabulary:
   its class term's), with each column's value -- the columns as OPTIONALs, one row each, so a
   wide table is one query and no union;
 - one query per edge predicate leaving the class: its instances' edges;
+- one query per lookup label of the class (REQ-2371, amended 2026-12-03: the referenced label is a
+  datatype property of the referencing class): each instance's label, read through its lookup
+  relationship's edge;
 - the ontology schema (REQ-2163), read from ontology._axioms: one query per RDFS/OWL/SKOS
   predicate it states;
-- each table class in scope declared an owl:Class, each column predicate an
+- each table class in scope declared an owl:Class, each column predicate and lookup label an
   owl:DatatypeProperty and each edge an owl:ObjectProperty, with their domains and ranges.
 
 Scope is the whole graph, a domain, or one class. The triples are written as a Turtle file, as
@@ -29,7 +32,7 @@ N-Triples streamed one query's triples at a time, or loaded into a running store
 each request the store refused.
 """
 
-# Requirements: REQ-2165
+# Requirements: REQ-2165, REQ-2371
 
 from __future__ import annotations
 
@@ -124,6 +127,18 @@ def _edge_queries(vocab: Vocabulary, label: str, typed_by: str) -> list[str]:
     ]
 
 
+def _lookup_label_queries(vocab: Vocabulary, label: str, typed_by: str) -> list[str]:
+    """Each lookup label of ``label``'s instances, read from the lookup row its edge reaches."""
+    queries = []
+    for ll in vocab.lookup_labels_of.get(label, []):
+        edge = f"?s <{ll.edge}> ?t" if ll.referencing_is_source else f"?t <{ll.edge}> ?s"
+        queries.append(
+            f"CONSTRUCT {{ ?s <{ll.iri}> ?l }} "
+            f"WHERE {{ ?s <{RDF_TYPE}> <{typed_by}> . {edge} . ?t <{ll.referenced}> ?l }}"
+        )
+    return queries
+
+
 def _axiom_queries() -> list[str]:
     queries = [f"CONSTRUCT {{ ?s <{p}> ?o }} WHERE {{ ?s <{p}> ?o }}" for p in _AXIOM_PREDICATES]
     queries += [
@@ -149,6 +164,10 @@ def _declarations(vocab: Vocabulary, labels: list[str]) -> list[tuple[str, str, 
             out.add((iri, f"{RDFS}domain", own))
             out.add((iri, f"{RDFS}range", vocab.classes_of[ep.target][0]))
             out.update((iri, p, o) for p, o in _KIND_AXIOMS.get(ep.relation_kind, ()))
+        for ll in vocab.lookup_labels_of.get(label, []):
+            out.add((ll.iri, RDF_TYPE, f"{OWL}DatatypeProperty"))
+            out.add((ll.iri, f"{RDFS}domain", own))
+            out.add((ll.iri, f"{RDFS}range", ll.datatype))
     return sorted(out)
 
 
@@ -165,6 +184,7 @@ def plan_export(
         typed_by = vocab.classes_of[label][0]
         queries.append(_instances_query(vocab, label, typed_by))
         queries += _edge_queries(vocab, label, typed_by)
+        queries += _lookup_label_queries(vocab, label, typed_by)
     queries += _axiom_queries()
     return ExportPlan(queries, _declarations(vocab, labels))
 

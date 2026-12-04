@@ -51,6 +51,10 @@
       "auto_track_fk": {
         "label": "Refererende sleutels automatisch volgen",
         "help": "Of bij het registreren van een tabel ook de refererende sleutels ervan als relaties worden geregistreerd."
+      },
+      "check_interval": {
+        "label": "Interval van relatiecontroles",
+        "help": "Hoe vaak de relatiecontroles van elke organisatie volgens schema worden uitgevoerd: namen waarvan de relaties het oneens zijn over het soort, herhaalde of ontbrekende opzoeksleutels, cycli in een hiërarchie en een kind met twee ouders. Context Health toont de aantallen van de laatste geplande uitvoering; het lezen van Context Health voert de controles ook direct uit, als de lezer."
       }
     },
     "grpc": {

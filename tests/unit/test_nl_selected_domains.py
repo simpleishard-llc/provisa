@@ -176,7 +176,7 @@ def test_schema_within_drops_every_type_of_an_unselected_domain():
 # --- /data/nl-to-sql ----------------------------------------------------------------------------
 
 
-async def _nl_to_sql(state, domains, strict: bool):
+async def _nl_to_sql(state, domains, strict: bool, cypher_refusal: Exception | None = None):
     from provisa.api.data import endpoint_dev
 
     captured: dict = {}
@@ -196,10 +196,29 @@ async def _nl_to_sql(state, domains, strict: bool):
         patch("provisa.core.org_secrets.read_org_api_keys", AsyncMock(return_value={})),
         patch("provisa.pgwire.governed_plan.role_governance", return_value=None),
         patch.object(endpoint_dev, "_run_sql_generation_loop", _loop),
-        patch("provisa.nl.runner.best_effort_cypher_for_sql", return_value=None),
+        patch(
+            "provisa.nl.runner.best_effort_cypher_for_sql",
+            return_value=None,
+            side_effect=cypher_refusal,
+        ),
     ):
-        await endpoint_dev.nl_to_sql_endpoint(raw, body, x_provisa_role=None)
+        captured["response"] = await endpoint_dev.nl_to_sql_endpoint(raw, body, x_provisa_role=None)
     return captured
+
+
+async def test_nl_to_sql_reports_a_join_with_no_cypher_form_by_name():
+    """REQ-464: a join no one relationship type resolves has no Cypher form; the answer keeps its
+    SQL and says why the Cypher is missing, naming the pair."""
+    from provisa.cypher.sql_to_cypher_helpers import UnresolvedRelationship
+
+    state, _schema, _ctx = _state()
+    refusal = UnresolvedRelationship("Playgroups", "Enclosures")
+    response = (await _nl_to_sql(state, None, strict=False, cypher_refusal=refusal))["response"]
+
+    assert response["sql"] == "SELECT 1"
+    assert response["cypher"] is None
+    assert response["cypher_error"] == str(refusal)
+    assert "Playgroups" in response["cypher_error"] and "Enclosures" in response["cypher_error"]
 
 
 async def test_nl_to_sql_sends_no_table_of_an_unselected_domain():

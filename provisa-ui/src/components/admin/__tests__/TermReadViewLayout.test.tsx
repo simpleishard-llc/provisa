@@ -51,6 +51,7 @@ const term: GlossaryTermDetail = {
   retire_on: null,
   refs: [],
   edges_in: [],
+  edges_rejected: [],
   edges_out: [],
   experts: [],
   tags: [],

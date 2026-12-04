@@ -287,6 +287,9 @@
     "edgeAliasLabel": "Nombre de la arista de entidad",
     "edgeAliasFormat": "Use mayúsculas con guiones bajos, como WORKS_FOR.",
     "edgeProposed": "Propuesta",
-    "confirmEdge": "Confirmar"
+    "confirmEdge": "Confirmar",
+    "rejectEdge": "Rechazar",
+    "rejectedEdges": "Rechazadas",
+    "restoreEdge": "Restaurar"
   }
 }

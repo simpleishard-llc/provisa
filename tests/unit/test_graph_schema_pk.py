@@ -17,6 +17,7 @@ from graphql import GraphQLField, GraphQLObjectType, GraphQLSchema, GraphQLStrin
 
 import provisa.api.app as appmod
 import provisa.api.rest.cypher_router as cr
+from provisa.gql.label_map import CypherLabelMap
 
 pytestmark = [pytest.mark.asyncio(loop_scope="session")]
 
@@ -55,7 +56,7 @@ def _served_role(monkeypatch) -> None:
 
 
 async def test_graph_schema_includes_singular_pk(monkeypatch):
-    label_map = types.SimpleNamespace(
+    label_map = CypherLabelMap(
         nodes={
             "Orders": _node("Orders", ["customer_id"]),
             "Events": _node("Events", []),  # no designated PK → pk is null
@@ -84,7 +85,7 @@ async def test_graph_schema_includes_singular_pk(monkeypatch):
 async def test_graph_schema_names_each_labels_table(monkeypatch):
     """Each node label carries the id of the registered table it reads, so the Cypher canvas
     links a node to that table's page."""
-    label_map = types.SimpleNamespace(
+    label_map = CypherLabelMap(
         nodes={"Orders": _node("Orders", ["customer_id"], table_id=42)}, relationships={}
     )
     monkeypatch.setattr(cr, "_resolve_role_id", lambda *_: "admin")

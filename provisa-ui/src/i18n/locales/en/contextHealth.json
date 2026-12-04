@@ -47,6 +47,8 @@
     "relationshipsMore": "and {{count}} more",
     "relationshipsUnread_one": "{{count}} check over data you cannot read was not run",
     "relationshipsUnread_other": "{{count}} checks over data you cannot read were not run",
+    "relationshipsScheduled": "Findings at the scheduled run of {{when}}",
+    "relationshipsScheduledNone": "The scheduled checks have not run yet",
     "unresolvableTitle": "Entity tables without a key",
     "unresolvableCount": "Tables whose rows cannot be located",
     "unresolvableTable": "{{entity}} in {{domain}}: {{table}} ({{columns}}) has no key",

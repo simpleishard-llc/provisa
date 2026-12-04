@@ -51,6 +51,10 @@
       "auto_track_fk": {
         "label": "Rastrear chaves estrangeiras automaticamente",
         "help": "Define se registrar uma tabela também registra suas chaves estrangeiras como relacionamentos."
+      },
+      "check_interval": {
+        "label": "Intervalo das verificações de relacionamentos",
+        "help": "Com que frequência as verificações de relacionamentos de cada organização são executadas de forma agendada: nomes cujos relacionamentos divergem quanto ao tipo, chaves de pesquisa repetidas ou ausentes, ciclos numa hierarquia e um filho com dois pais. O Context Health mostra as contagens da última execução agendada; ler o Context Health também executa as verificações de imediato, como quem lê."
       }
     },
     "grpc": {

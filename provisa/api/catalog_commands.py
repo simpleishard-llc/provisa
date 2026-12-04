@@ -24,15 +24,38 @@ column, as SQL clients read it.
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, Callable
 
 from provisa.api.mcp import tools
+
+
+def wildcard_schemas(state: Any, role: str) -> Callable[[str], bool]:
+    """Whether a listing or a search may reach a schema, by its semantic name (REQ-2376): a
+    listing is a wildcard, so it reaches only the domains selected in the domain filter and the
+    system domains (``wildcard_admits`` of the schema's raw domain id). A named table is an
+    explicit reference, governed by the role alone, so :func:`describe_table` asks nothing."""
+    from provisa.compiler.naming import domain_to_sql_name
+    from provisa.security.selected_domains import wildcard_admits
+
+    raw = {
+        domain_to_sql_name(meta.domain_id): meta.domain_id
+        for meta in state.contexts[role].tables.values()
+    }
+    return lambda schema: wildcard_admits(raw[schema])
+
+
+async def _listed(state: Any, role: str) -> list[Any]:
+    """The role's catalog as a listing reaches it: only the schemas :func:`wildcard_schemas`
+    admits."""
+    tables = await tools._catalog(state, role)
+    in_selection = wildcard_schemas(state, role)
+    return [t for t in tables if in_selection(t.domain_id)]
 
 
 async def list_schemas(state: Any, role: str) -> list[dict]:
     """schema id + description + table count."""
     tools.require_role(role, state)
-    tables = await tools._catalog(state, role)
+    tables = await _listed(state, role)
     descs = tools._domain_descriptions(state)
     counts: dict[str, int] = {}
     for t in tables:
@@ -47,6 +70,7 @@ async def list_tables(state: Any, role: str, schema: str) -> list[dict]:
     """table name + description + column count for one schema."""
     tools.require_role(role, state)
     tables = await tools._catalog(state, role)
+    in_selection = wildcard_schemas(state, role)
     out = [
         {
             "table": t.table_name,
@@ -54,7 +78,7 @@ async def list_tables(state: Any, role: str, schema: str) -> list[dict]:
             "column_count": len(t.columns),
         }
         for t in tables
-        if t.domain_id == schema
+        if t.domain_id == schema and in_selection(schema)
     ]
     if not out and schema not in {t.domain_id for t in tables}:
         raise ValueError(f"Unknown schema {schema!r}")
@@ -307,8 +331,15 @@ def list_commands(state: Any, role: str) -> list[dict]:
 
     tools.require_role(role, state)
     # REQ-2168: listed where its MCP command binding offers it, by the SQL name run_sql calls it by.
+    from provisa.security.selected_domains import wildcard_admits
+
     offered = {c["command"] for c in list_visible_commands(state, role, "mcp")}
-    return [c for c in list_visible_commands(state, role, "sql") if c["command"] in offered]
+    # REQ-2376: a listing reaches only the commands of the domain filter's selection.
+    return [
+        c
+        for c in list_visible_commands(state, role, "sql")
+        if c["command"] in offered and wildcard_admits(c["domain"])
+    ]
 
 
 def _described_role(state: Any, role_id: str) -> dict:  # REQ-2082

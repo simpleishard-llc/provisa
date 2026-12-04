@@ -74,7 +74,7 @@ async def test_graph_counts_says_a_label_any_refusal_refuses_and_counts_the_othe
     monkeypatch.setattr(cypher_router, "_resolve_role_id", lambda request, st: "analyst")
     monkeypatch.setattr(cypher_router, "_build_label_map", lambda ctx, role, st: None)
     monkeypatch.setattr(
-        cypher_router, "_countable_labels", lambda lm, d, r: (["Breed", "Floored"], [])
+        cypher_router, "_countable_labels", lambda lm, r: (["Breed", "Floored"], [])
     )
     monkeypatch.setattr(
         cypher_router,

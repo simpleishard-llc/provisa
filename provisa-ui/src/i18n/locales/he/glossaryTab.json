@@ -287,6 +287,9 @@
     "edgeAliasLabel": "שם קשת הישות",
     "edgeAliasFormat": "השתמשו באותיות גדולות עם קווים תחתונים, כמו WORKS_FOR.",
     "edgeProposed": "מוצע",
-    "confirmEdge": "אישור"
+    "confirmEdge": "אישור",
+    "rejectEdge": "דחה",
+    "rejectedEdges": "נדחו",
+    "restoreEdge": "שחזר"
   }
 }
