@@ -283,22 +283,6 @@ async def refresh_entities(names: "set[str] | None" = None, *, edges: bool | Non
         async with held(_LOCKS, (*_bound(), "")):
             await map_broader(plans, entity_store(state, "broader entities"))
     if with_edges:
-        # REQ-2281 (amended 2026-12-01): each association waiting in the entity relationship
-        # review with no guess against its options is guessed and scored, and applied at or
-        # above the org's auto threshold, before the edges are built. Scored after the hubs, so
-        # its resolution and cycle are measured on the link tables this refresh built.
-        from provisa.entities.edge_derivation import (
-            engine_measurer,
-            model_guesser,
-            score_pending,
-        )
-
-        guesser = await model_guesser(state.model_db)
-        async with state.model_db.acquire() as conn:
-            measurer = await engine_measurer(
-                conn, entity_store(state, "entity edge scores"), table_ref
-            )
-            await score_pending(conn, guesser, measure=measurer)
         async with state.model_db.acquire() as conn:
             edge_plan = await load_edge_plan(conn, table_ref)
         # REQ-2281 (amended 2026-11-30): an edge's ends are hub rows the links resolve, so the

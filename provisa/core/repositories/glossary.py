@@ -44,6 +44,8 @@ from provisa.core.glossary import (
     GROUNDED,
     NOT_GROUNDED,
     TERM_EDGE_TYPES,
+    ALIASED_EDGE_TYPES,
+    edge_alias_refusal,
     AgentView,
     agent_view,
     approvals_that_ground,
@@ -1454,6 +1456,7 @@ async def get_term(conn: "Connection", term_id: int) -> dict | None:
             select(
                 glossary_term_edges.c.to_term_id.label("term_id"),
                 glossary_term_edges.c.rel_type,
+                glossary_term_edges.c.alias,  # REQ-2281 rule 3
                 other.c.name,
             )
             .join(other, glossary_term_edges.c.to_term_id == other.c.id)
@@ -1465,6 +1468,7 @@ async def get_term(conn: "Connection", term_id: int) -> dict | None:
             select(
                 glossary_term_edges.c.from_term_id.label("term_id"),
                 glossary_term_edges.c.rel_type,
+                glossary_term_edges.c.alias,  # REQ-2281 rule 3
                 other.c.name,
             )
             .join(other, glossary_term_edges.c.from_term_id == other.c.id)
@@ -2313,9 +2317,19 @@ async def term_edges(conn: "Connection") -> list[tuple[int, int, str]]:  # REQ-2
     return [(r.from_term_id, r.to_term_id, r.rel_type) for r in rows.fetchall()]
 
 
-async def add_edge(conn: "Connection", from_term_id: int, to_term_id: int, rel_type: str) -> None:
+async def add_edge(
+    conn: "Connection",
+    from_term_id: int,
+    to_term_id: int,
+    rel_type: str,
+    alias: str | None = None,
+) -> None:
+    """Add (or restate) the edge; ``alias`` is its optional entity edge name (REQ-2281 rule 3)."""
     if rel_type not in TERM_EDGE_TYPES:
         raise ValueError(f"rel_type must be one of {TERM_EDGE_TYPES}")
+    refused = edge_alias_refusal(rel_type, alias)
+    if refused is not None:
+        raise ValueError(refused)
     if from_term_id == to_term_id:
         raise ValueError("a term cannot relate to itself")
     for tid in (from_term_id, to_term_id):
@@ -2326,11 +2340,58 @@ async def add_edge(conn: "Connection", from_term_id: int, to_term_id: int, rel_t
             raise ValueError(f"term {tid} does not exist")
     await conn.upsert(
         glossary_term_edges,
-        {"from_term_id": from_term_id, "to_term_id": to_term_id, "rel_type": rel_type},
+        {
+            "from_term_id": from_term_id,
+            "to_term_id": to_term_id,
+            "rel_type": rel_type,
+            "alias": alias,
+        },
         index_elements=["from_term_id", "to_term_id", "rel_type"],
-        update_columns=["rel_type"],
+        update_columns=["alias"],
     )
     await _touch(conn, from_term_id, to_term_id)
+
+
+def _edge_where(from_term_id: int, to_term_id: int, rel_type: str) -> Any:
+    return (
+        (glossary_term_edges.c.from_term_id == from_term_id)
+        & (glossary_term_edges.c.to_term_id == to_term_id)
+        & (glossary_term_edges.c.rel_type == rel_type)
+    )
+
+
+async def edge_alias(
+    conn: "Connection", from_term_id: int, to_term_id: int, rel_type: str
+) -> str | None:
+    """The edge's alias (REQ-2281 rule 3); None when it has none."""
+    row = (
+        await conn.execute_core(
+            select(glossary_term_edges.c.alias).where(
+                _edge_where(from_term_id, to_term_id, rel_type)
+            )
+        )
+    ).fetchone()
+    return None if row is None else row.alias
+
+
+async def set_edge_alias(
+    conn: "Connection", from_term_id: int, to_term_id: int, rel_type: str, alias: str | None
+) -> bool:
+    """REQ-2281 rule 3 (amended 2026-12-03): name (or with None unname) the edge's entity edges.
+    Refused (ValueError) for a type that produces no entity edges or a name that is not upper
+    snake case. False when there is no such edge."""
+    refused = edge_alias_refusal(rel_type, alias)
+    if refused is not None:
+        raise ValueError(refused)
+    result = await conn.execute_core(
+        update(glossary_term_edges)
+        .where(_edge_where(from_term_id, to_term_id, rel_type))
+        .values(alias=alias)
+    )
+    if (result.rowcount or 0) == 0:
+        return False
+    await _touch(conn, from_term_id, to_term_id)
+    return True
 
 
 async def retype_edge(
@@ -2346,9 +2407,12 @@ async def retype_edge(
     """
     if new_rel_type not in TERM_EDGE_TYPES:
         raise ValueError(f"rel_type must be one of {TERM_EDGE_TYPES}")
+    alias = await edge_alias(conn, from_term_id, to_term_id, rel_type)
     if not await remove_edge(conn, from_term_id, to_term_id, rel_type):
         return False
-    await add_edge(conn, from_term_id, to_term_id, new_rel_type)
+    # REQ-2281 rule 3: the alias stays while the new type still produces entity edges.
+    kept = alias if new_rel_type in ALIASED_EDGE_TYPES else None
+    await add_edge(conn, from_term_id, to_term_id, new_rel_type, kept)
     return True
 
 

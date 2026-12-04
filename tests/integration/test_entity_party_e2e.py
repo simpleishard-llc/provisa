@@ -24,9 +24,9 @@ When the hub and edges are built:
 * the hub row's display name is the canonical source's, with that reason, and its reference
   identifier the GLEIF LEI; no key column is a value of the hub;
 * the registered relationship ``customers.sub`` -> ``customers.id``, an association (amended
-  2026-12-01: edges follow from the relationship kind, REQ-2371) whose one type relates a party
-  to itself, waits in the entity relationship review for its direction; accepted as
-  ``SUBSIDIARY_OF``, it resolves its end through the customer row its key locates;
+  2026-12-01: edges follow from the relationship kind, REQ-2371) whose alias makes its own type
+  ``SUBSIDIARY_OF`` (REQ-2281 rule 11, amended 2026-12-03: the relationship types list and its
+  review are retired), resolves its end through the customer row its key locates;
 * Google ``SUBSIDIARY_OF`` Alphabet is walked starting from the GLEIF side: from Google's LEI,
   through its link to its hub row, along the CRM domain's edge to Alphabet's hub row, and through
   its link to Alphabet's LEI, at the product of the scores.
@@ -112,6 +112,7 @@ def _model() -> dict:
                 "source_column": "sub",
                 "target_column": "id",
                 "cardinality": "many-to-one",
+                "alias": "subsidiary_of",
             }
         ],
     }
@@ -192,8 +193,8 @@ def _sql(boot, statement: str) -> list[dict]:
 @pytest.fixture(scope="module")
 def party(server):
     """Entity party, made from its term with its three groundings' roles confirmed and GLEIF's
-    legal name canonical; type SUBSIDIARY_OF on the list; the customers' sub relationship
-    declared to state it; hubs and edges built."""
+    legal name canonical; the customers' sub relationship, whose own type is SUBSIDIARY_OF;
+    hubs and edges built."""
     term = _steward(
         server,
         "POST",
@@ -251,27 +252,7 @@ def party(server):
         {"canonical": [{"table_id": tables["gleif"], "column_name": "legal_name"}]},
     )
     assert _steward(server, "POST", "/admin/entities/party/refresh")["scan"]["state"] == "built"
-    assert _steward(
-        server,
-        "POST",
-        "/admin/entity-graph/types",
-        {
-            "name": "SUBSIDIARY_OF",
-            "from_entity": "party",
-            "to_entity": "party",
-            "inverse_name": "PARENT_COMPANY_OF",
-        },
-    ) == {"name": "SUBSIDIARY_OF"}
-    review = _steward(server, "GET", "/admin/entity-graph/review")
-    [waiting] = [i for i in review["items"] if i["relationship_id"] == "customers-sub"]
-    assert waiting["options"] == ["SUBSIDIARY_OF", "PARENT_COMPANY_OF"], waiting
-    accepted = _steward(
-        server,
-        "POST",
-        "/admin/entity-graph/review/accept",
-        {"choices": {"customers-sub": "SUBSIDIARY_OF"}},
-    )
-    assert accepted["scan"]["state"] == "built", accepted
+    assert _steward(server, "POST", "/admin/entity-graph/refresh")["scan"]["state"] == "built"
     return server
 
 

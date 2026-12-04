@@ -269,6 +269,8 @@
     "stewardshipFilter": "Begriffe filtern",
     "stewardshipColTerm": "Begriff",
     "stewardshipColStatus": "Status",
-    "stewardshipColApprove": "Freigeben, um Daten zu erreichen"
+    "stewardshipColApprove": "Freigeben, um Daten zu erreichen",
+    "edgeAliasLabel": "Name der Entitätskante",
+    "edgeAliasFormat": "Verwenden Sie Großbuchstaben mit Unterstrichen, etwa WORKS_FOR."
   }
 }

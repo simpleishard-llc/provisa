@@ -269,6 +269,8 @@
     "stewardshipFilter": "Termen filteren",
     "stewardshipColTerm": "Term",
     "stewardshipColStatus": "Status",
-    "stewardshipColApprove": "Goedkeuren om data te bereiken"
+    "stewardshipColApprove": "Goedkeuren om data te bereiken",
+    "edgeAliasLabel": "Naam van de entiteitsrand",
+    "edgeAliasFormat": "Gebruik hoofdletters met underscores, zoals WORKS_FOR."
   }
 }

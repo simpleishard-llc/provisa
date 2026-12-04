@@ -278,9 +278,7 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
     # REQ-2281: a column's confirmed role in its term's entity, written in its table's file beside
     # the term it grounds, as its glossary ref is.
     entity_groundings = await _rows(conn, org.entity_groundings, schema)
-    # REQ-2281: a relationship's accepted/auto edge-type decision, carried inline on the
-    # relationship entry; and a column's formatting rules, carried on the column entry.
-    entity_rel_edges = await _rows(conn, org.entity_relationship_edges, schema)
+    # REQ-2281: a column's formatting rules, carried on the column entry.
     entity_col_rules = await _rows(conn, org.entity_column_rules, schema)
 
     rel_names = {r["id"]: (r["alias"] or r["id"]) for r in relationships}
@@ -288,7 +286,6 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
     tagged = _assignments_for(assignments, rel_names, rel_owner, {r["id"]: r for r in rls})
     term_paths = {t["id"]: kind_path(KIND_DIRS["glossary_terms"], t["name"]) for t in terms}
     # REQ-2281: lookups for the carried entity tables.
-    rel_edges_by_rel_id = {r["relationship_id"]: r for r in entity_rel_edges}
     col_rules_by_key = {(r["table_name"], r["column_name"]): r["rules"] for r in entity_col_rules}
 
     tree: dict[str, dict[str, Any]] = {}
@@ -334,15 +331,6 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
             # target is one: the serial that named it means nothing in another environment.
             if rel["via_table_id"] is not None:
                 rel["via"] = paths[rel["via_table_id"]]
-            # REQ-2281: the accepted/auto entity edge-type decision for this relationship, if any,
-            # carried inline so it round-trips with the relationship it annotates.
-            if rel["id"] in rel_edges_by_rel_id:
-                er = rel_edges_by_rel_id[rel["id"]]
-                rel["entity_edge_decision"] = {
-                    k: v
-                    for k, v in er.items()
-                    if k not in {"relationship_id", "tenant_id"} and v is not None
-                }
         own_links = [
             {"target": paths[m["target_table_id"]]} for m in links_by_table.get(table_id, [])
         ]
@@ -452,7 +440,12 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
                 "to",
                 "from_term_id",
                 [
-                    {"rel_type": e["rel_type"], "to": term_paths[e["to_term_id"]]}
+                    {
+                        "rel_type": e["rel_type"],
+                        "to": term_paths[e["to_term_id"]],
+                        # REQ-2281 rule 3: its optional entity edge name, written only when set.
+                        **({"alias": e["alias"]} if e["alias"] is not None else {}),
+                    }
                     for e in edges
                     if e["from_term_id"] == row["id"]
                 ],

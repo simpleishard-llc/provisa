@@ -115,7 +115,7 @@ const IN_PLACE_EDIT: Readonly<Record<string, string>> = {
   "components/ChatPanel.tsx":
     "Polly's composer and the answer boxes of a question it asks, in the conversation itself",
   "components/admin/GlossaryRelationships.tsx":
-    "a term's relationship picked in the row that adds it, in the term's detail",
+    "a term's relationship picked in the row that adds it, and a relationship's alias typed in its row, in the term's detail",
   "components/admin/GlossaryTab.tsx":
     "a term's name, definition and export tick each saved in place in its detail; the list's filter ticks",
   "components/TagControl.tsx":

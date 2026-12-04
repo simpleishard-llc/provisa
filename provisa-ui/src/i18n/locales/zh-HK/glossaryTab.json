@@ -269,6 +269,8 @@
     "stewardshipFilter": "篩選術語",
     "stewardshipColTerm": "術語",
     "stewardshipColStatus": "狀態",
-    "stewardshipColApprove": "批准後可到達資料"
+    "stewardshipColApprove": "批准後可到達資料",
+    "edgeAliasLabel": "實體邊名稱",
+    "edgeAliasFormat": "請使用大寫字母加底線，例如 WORKS_FOR。"
   }
 }

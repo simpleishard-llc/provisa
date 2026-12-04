@@ -11,20 +11,18 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Code, Text } from "@mantine/core";
-import { fetchRelationshipEdges, type EdgeReviewItem } from "../../api/entityGraph";
-import { EntityPageLink } from "../EntityLink";
+import { fetchRelationshipEdges, type RelationshipEdges } from "../../api/entityGraph";
 
 type Read = Awaited<ReturnType<typeof fetchRelationshipEdges>>;
 
 /**
  * REQ-2281 (amended 2026-12-01): what a relationship yields as entity edges, on its form. Edges
- * follow from its kind (REQ-2371): an identity feeds entity resolution and yields none; an
- * a lookup feeds the referencing entity's attributes and yields none; a hierarchical or related
- * relationship (an association, before amended 2026-12-03) whose ends resolve to entities is an
- * edge under its own name and inverse (amended
- * 2026-12-02), or under the listed type it was unified as (by its score, or by a steward); a
- * proposed or declined unification links to the review, as does an own name another type holds. Read
- * again whenever the relationship (or its kind) is, so a changed kind shows what it re-derived.
+ * follow from its kind (REQ-2371): an identity feeds entity resolution and yields none; a lookup
+ * feeds the referencing entity's attributes and yields none; a hierarchical or related
+ * relationship whose ends resolve to entities is an edge under its own name and inverse (amended
+ * 2026-12-02), or yields none while its own name also names edges between other entities. Rule 11
+ * (amended 2026-12-03): the unification review it once linked to is retired. Read again whenever
+ * the relationship (or its kind) is, so a changed kind shows what it re-derived.
  */
 export function RelationshipEntityEdges({ id, kind }: { id: string; kind?: string }) {
   const { t } = useTranslation();
@@ -55,45 +53,18 @@ export function RelationshipEntityEdges({ id, kind }: { id: string; kind?: strin
 function describe(
   t: ReturnType<typeof useTranslation>["t"],
   kind: Read["relation_kind"],
-  edges: EdgeReviewItem | null,
+  edges: RelationshipEdges | null,
 ) {
   if (kind === "identity") return t("entityGraph.relationshipEdges.identity");
   if (kind === "lookup") return t("entityGraph.relationshipEdges.lookup");
   if (edges === null) return t("entityGraph.relationshipEdges.unresolved");
-  const review = (
-    <EntityPageLink href="/context/entities?tab=review" testId="relationship-entity-edges-review">
-      {t("entityGraph.relationshipEdges.reviewLink")}
-    </EntityPageLink>
-  );
   if (edges.state === "conflict")
-    return (
-      <>
-        {t("entityGraph.relationshipEdges.conflict", { name: edges.own_name })} {review}
-      </>
-    );
+    return t("entityGraph.relationshipEdges.conflict", { name: edges.own_name });
   const ends = { from: edges.row_entity, to: edges.end_entity };
-  if (edges.state === "auto" || edges.state === "accepted")
-    return (
-      <>
-        {t(`entityGraph.relationshipEdges.${edges.state}`, ends)} <Code>{edges.edge_type}</Code>
-      </>
-    );
   return (
     <>
       {t("entityGraph.relationshipEdges.own", ends)} <Code>{edges.edge_type}</Code> (
       {t("entityGraph.relationshipEdges.inverse")} <Code>{edges.own_inverse}</Code>)
-      {edges.state === "review" && (
-        <>
-          {" "}
-          {t("entityGraph.relationshipEdges.proposed")} {review}
-        </>
-      )}
-      {edges.state === "rejected" && (
-        <>
-          {" "}
-          {t("entityGraph.relationshipEdges.rejected", { reason: edges.reason ?? "" })} {review}
-        </>
-      )}
     </>
   );
 }

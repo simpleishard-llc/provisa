@@ -706,7 +706,6 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
             for rel in nested["relationships"]:
                 target = rel.pop("target", None)
                 via = rel.pop("via", None)
-                edge_decision = rel.pop("entity_edge_decision", None)  # REQ-2281
                 rows["relationships"].append(
                     {
                         **rel,
@@ -719,10 +718,6 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
                         ),
                     }
                 )
-                if edge_decision is not None:  # REQ-2281: entity edge-type decision for this rel
-                    rows["entity_relationship_edges"].append(
-                        {**edge_decision, "relationship_id": rel["id"]}
-                    )
             table_rules = policies(
                 nested["row_policies"], path, _rule_owner(path, None, None, None), table_id=tid
             )
@@ -797,6 +792,7 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
                         "from_term_id": gid,
                         "to_term_id": resolve_term(edge["to"], path),
                         "rel_type": edge["rel_type"],
+                        "alias": edge.get("alias"),  # REQ-2281 rule 3: absent when unset
                     }
                 )
             for expert in nested["experts"]:

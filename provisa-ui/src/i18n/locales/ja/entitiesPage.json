@@ -87,8 +87,6 @@
     "tab": {
       "entities": "エンティティ",
       "map": "マップ",
-      "types": "リレーションシップの種類",
-      "review": "レビュー",
       "settings": "設定"
     },
     "panelTabs": "エンティティのセクション",

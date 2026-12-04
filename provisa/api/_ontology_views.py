@@ -215,7 +215,9 @@ ONTOLOGY_TABLE_VIEWS: dict[str, str] = {
                f.name AS from_term, t.name AS to_term,
                e.tenant_id,
                (SELECT MAX(x.term_domains) FROM _domains_ontology x WHERE x.term_id = e.from_term_id) AS from_term_domains,
-               (SELECT MAX(x.term_domains) FROM _domains_ontology x WHERE x.term_id = e.to_term_id) AS to_term_domains
+               (SELECT MAX(x.term_domains) FROM _domains_ontology x WHERE x.term_id = e.to_term_id) AS to_term_domains,
+               -- REQ-2281 rule 3: last, so CREATE OR REPLACE VIEW only appends a column.
+               e.alias
         FROM glossary_term_edges e
         JOIN glossary_terms f ON f.id = e.from_term_id
         JOIN glossary_terms t ON t.id = e.to_term_id

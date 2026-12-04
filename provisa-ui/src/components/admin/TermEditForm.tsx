@@ -35,6 +35,7 @@ import { DataMultiSelect as MultiSelect, Select } from "../Select";
 import { ModalLayout } from "../modal/ModalLayout";
 import { Trash2 } from "lucide-react";
 import {
+  ALIASED_EDGE_TYPES,
   generateGlossaryDefinition,
   listTermTables,
   TagLossRefused,
@@ -342,10 +343,23 @@ export function TermEditForm({
     setDraft((d) => {
       if (d === null) return d;
       const swap = (other: number) => (e: GlossaryEdge) =>
-        e.term_id === other && e.rel_type === rel ? { ...e, rel_type: next } : e;
+        e.term_id === other && e.rel_type === rel
+          ? // REQ-2281 rule 3: the alias stays only while the new type takes one.
+            { ...e, rel_type: next, alias: ALIASED_EDGE_TYPES.includes(next) ? e.alias : null }
+          : e;
       return from === term.id
         ? { ...d, edgesOut: d.edgesOut.map(swap(to)) }
         : { ...d, edgesIn: d.edgesIn.map(swap(from)) };
+    });
+  // REQ-2281 rule 3: a PART_OF or RELATED_TO edge's alias, drafted like its type.
+  const aliasEdge = async (from: number, to: number, rel: GlossaryRelType, alias: string | null) =>
+    setDraft((d) => {
+      if (d === null) return d;
+      const named = (other: number) => (e: GlossaryEdge) =>
+        e.term_id === other && e.rel_type === rel ? { ...e, alias } : e;
+      return from === term.id
+        ? { ...d, edgesOut: d.edgesOut.map(named(to)) }
+        : { ...d, edgesIn: d.edgesIn.map(named(from)) };
     });
 
   return (
@@ -619,6 +633,7 @@ export function TermEditForm({
         retypeGlossaryEdge={retypeEdge}
         removeGlossaryEdge={removeEdge}
         addGlossaryEdge={addEdge}
+        setGlossaryEdgeAlias={aliasEdge}
         newTerm={{ domainOptions, domainsEnabled, onCreated: onTermCreated }}
       />
       {said("relationships")}

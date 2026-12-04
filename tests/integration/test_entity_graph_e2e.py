@@ -15,10 +15,9 @@ over a GLEIF-shaped reference domain registered as ordinary tables.
   entity's term as an identifier (kind ``lei``) and a name (amended 2026-12-01);
 * level 2: a table of relationship records (child, parent, kind) whose ``child`` is grounded as an
   identifier too, and whose registered relationship ``parent`` -> level 1's ``lei`` is an
-  association (amended 2026-12-01: edges follow from the relationship kind, REQ-2371). The one
-  type on the list relates a LEI to itself, so its direction waits in the entity relationship
-  review, where a steward accepts ``CHILD_OF`` (``PARENT_OF`` from parent to child): every row
-  states it.
+  association (amended 2026-12-01: edges follow from the relationship kind, REQ-2371). Its
+  alias ``child_of`` is its own type, ``CHILD_OF`` from child to parent, which every row states
+  (REQ-2281 rule 11, amended 2026-12-03: the relationship types list and its review are retired).
 
 When the edges are built:
 
@@ -54,7 +53,7 @@ _PASSWORD = "correct horse"
 _READS = ["query_development", "full_results"]
 _ROLES = ["org_admin", "gleif_analyst", "hub_reader"]
 _ANCESTORS = (
-    "MATCH (a:Lei)-[:PARENT_OF*]->(c:Lei) WHERE c.display_name = 'Alpha Ltd' "
+    "MATCH (c:Lei)-[:CHILD_OF*]->(a:Lei) WHERE c.display_name = 'Alpha Ltd' "
     "RETURN a.display_name AS ancestor ORDER BY ancestor"
 )
 
@@ -115,6 +114,7 @@ def _model() -> dict:
                 "source_column": "parent",
                 "target_column": "lei",
                 "cardinality": "many-to-one",
+                "alias": "child_of",
             }
         ],
         "roles": [
@@ -270,9 +270,8 @@ def _ground(
 
 @pytest.fixture(scope="module")
 def graph(server):
-    """Entity lei, fed by level 1's LEI and name and level 2's child; type PARENT_OF on the list;
-    level 2's parent relationship, an association, waiting in the review for its direction and
-    accepted as CHILD_OF; hubs and edges built."""
+    """Entity lei, fed by level 1's LEI and name and level 2's child; level 2's parent
+    relationship, an association whose own type is CHILD_OF; hubs and edges built."""
     term = _steward(
         server,
         "POST",
@@ -307,29 +306,7 @@ def graph(server):
     )
     assert _steward(server, "POST", "/admin/entities", {"term_id": term["id"]}) == {"name": "lei"}
     assert _steward(server, "POST", "/admin/entities/lei/refresh")["scan"]["state"] == "built"
-    assert _steward(
-        server,
-        "POST",
-        "/admin/entity-graph/types",
-        {
-            "name": "PARENT_OF",
-            "from_entity": "lei",
-            "to_entity": "lei",
-            "inverse_name": "CHILD_OF",
-            "hierarchical": True,
-            "transitive": True,
-        },
-    ) == {"name": "PARENT_OF"}
-    review = _steward(server, "GET", "/admin/entity-graph/review")
-    [waiting] = [i for i in review["items"] if i["relationship_id"] == "level2-parent"]
-    assert waiting["options"] == ["PARENT_OF", "CHILD_OF"], waiting
-    accepted = _steward(
-        server,
-        "POST",
-        "/admin/entity-graph/review/accept",
-        {"choices": {"level2-parent": "CHILD_OF"}},
-    )
-    assert accepted["scan"]["state"] == "built", accepted
+    assert _steward(server, "POST", "/admin/entity-graph/refresh")["scan"]["state"] == "built"
     return server
 
 
@@ -354,9 +331,9 @@ def test_the_domains_edge_table_holds_one_edge_per_row(graph):
     )
     assert sorted((r["from_key"], r["type"], r["to_key"]) for r in rows) == sorted(
         [
-            (k["B2"], "PARENT_OF", k["A1"]),
-            (k["C3"], "PARENT_OF", k["B2"]),
-            (k["A1"], "PARENT_OF", k["Z9"]),
+            (k["A1"], "CHILD_OF", k["B2"]),
+            (k["B2"], "CHILD_OF", k["C3"]),
+            (k["Z9"], "CHILD_OF", k["A1"]),
         ]
     )
     assert {(r["score"], r["origin"], r["source_table"]) for r in rows} == {
@@ -389,10 +366,10 @@ def _vocabulary(boot, user: str, role: str) -> dict:
 
 def _sparql(boot, user: str, role: str) -> tuple[int, str]:
     vocabulary = _vocabulary(boot, "ana", "gleif_analyst")
-    [edge] = [e["iri"] for e in vocabulary["edges"] if e["type"] == "PARENT_OF"]
+    [edge] = [e["iri"] for e in vocabulary["edges"] if e["type"] == "CHILD_OF"]
     [value] = [p["iri"] for p in vocabulary["predicates"] if p["iri"].endswith("/lei#display_name")]
     query = (
-        f'SELECT ?ancestor WHERE {{ ?c <{value}> "Alpha Ltd" . ?a <{edge}>+ ?c . '
+        f'SELECT ?ancestor WHERE {{ ?c <{value}> "Alpha Ltd" . ?c <{edge}>+ ?a . '
         f"?a <{value}> ?ancestor }} ORDER BY ?ancestor"
     )
     return _raw(
@@ -427,11 +404,11 @@ def test_a_reader_without_the_domains_edge_table_sees_no_edges(graph):
     )
     assert status != 200
     assert [
-        e for e in _vocabulary(graph, "hugo", "hub_reader")["edges"] if e["type"] == ("PARENT_OF")
+        e for e in _vocabulary(graph, "hugo", "hub_reader")["edges"] if e["type"] == ("CHILD_OF")
     ] == []
     status, body = _cypher(graph, "hugo", "hub_reader", _ANCESTORS)
     assert status != 200, body
-    assert "PARENT_OF" in json.dumps(body), body
+    assert "CHILD_OF" in json.dumps(body), body
 
 
 def test_an_excluded_edge_leaves_the_walk_at_the_next_refresh(graph):
@@ -441,9 +418,9 @@ def test_an_excluded_edge_leaves_the_walk_at_the_next_refresh(graph):
         "POST",
         "/admin/entity-graph/exclusions",
         {
-            "edge_type": "PARENT_OF",
-            "from_key": k["C3"],
-            "to_key": k["B2"],
+            "edge_type": "CHILD_OF",
+            "from_key": k["B2"],
+            "to_key": k["C3"],
             "domain_id": "gleif",
             "reason": "consolidation ended",
         },

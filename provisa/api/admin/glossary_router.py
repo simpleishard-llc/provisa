@@ -1336,10 +1336,39 @@ async def add_edge(request: Request, term_id: int) -> dict:
                 term_id,
                 int(body["to_term_id"]),
                 str(body["rel_type"]),
+                body.get("alias"),  # REQ-2281 rule 3: its optional entity edge name
             )
         except ValueError as exc:
             raise ApiError(400, "glossary.invalid", str(exc)) from exc
     await _notify(org_id, "ontology edge added")
+    return {"ok": True}
+
+
+@router.put("/terms/{term_id}/edges/alias")
+async def set_edge_alias(request: Request, term_id: int) -> dict:
+    """REQ-2281 rule 3 (amended 2026-12-03): name a PART_OF or RELATED_TO edge's entity edges
+    (``alias``, upper snake case), or with null serve them under the type's name again."""
+    _require_glossary_rw(request)
+    org_id = require_active_org_id(request)
+    body = await request.json()
+    alias = body.get("alias")
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        _conn = cast("Connection", conn)
+        await _require_term_curatable(_conn, term_id, request)
+        try:
+            changed = await glossary_repo.set_edge_alias(
+                _conn,
+                term_id,
+                int(body["to_term_id"]),
+                str(body["rel_type"]),
+                None if alias is None else str(alias),
+            )
+        except ValueError as exc:
+            raise ApiError(400, "glossary.invalid", str(exc)) from exc
+    if not changed:
+        raise ApiError(404, "glossary.edge_not_found", "edge not found")
+    await _notify(org_id, "ontology edge alias set")
     return {"ok": True}
 
 

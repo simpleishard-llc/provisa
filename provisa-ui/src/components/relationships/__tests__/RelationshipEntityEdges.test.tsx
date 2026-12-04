@@ -9,12 +9,13 @@
 // permission from the copyright holder.
 
 // REQ-2281 (amended 2026-12-01): a relationship's form shows the entity edges its kind yields: an
-// identity feeds resolution and yields none; an association yields edges of its type, or waits in
-// the entity relationship review (linked); a changed kind reads them again.
+// identity feeds resolution and yields none; an association yields edges under its own type, or
+// none while its own name also names edges between other entities; a changed kind reads them
+// again. Rule 11 (amended 2026-12-03): the unification review is retired, so nothing links to it.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "../../../test-utils/render";
-import type { EdgeReviewItem } from "../../../api/entityGraph";
+import type { RelationshipEdges } from "../../../api/entityGraph";
 
 const auth = vi.hoisted(() => ({ capabilities: ["glossary_read"] as string[] }));
 vi.mock("../../../context/AuthContext", () => ({ useAuth: () => auth }));
@@ -27,7 +28,7 @@ vi.mock("../../../api/entityGraph", async (importOriginal) => ({
 
 import { RelationshipEntityEdges } from "../RelationshipEntityEdges";
 
-const edges = (over: Partial<EdgeReviewItem>): EdgeReviewItem => ({
+const edges = (over: Partial<RelationshipEdges>): RelationshipEdges => ({
   relationship_id: "employer",
   alias: null,
   domain_id: "hr",
@@ -41,19 +42,11 @@ const edges = (over: Partial<EdgeReviewItem>): EdgeReviewItem => ({
   relation_kind_confirmed: true,
   row_entity: "person",
   end_entity: "company",
-  options: [],
   own_type: "WORKS_FOR",
   own_inverse: "INVERSE_OF_WORKS_FOR",
   own_name: "WORKS_FOR",
   state: "own",
   edge_type: "WORKS_FOR",
-  guess: null,
-  confidence: null,
-  guess_error: null,
-  signals: null,
-  score: null,
-  auto_undone: false,
-  reason: null,
   ...over,
 });
 
@@ -76,19 +69,7 @@ describe("RelationshipEntityEdges", () => {
     expect(screen.queryByTestId("relationship-entity-edges-review")).toBeNull();
   });
 
-  it("names the listed type an association was unified as", async () => {
-    api.fetchRelationshipEdges.mockResolvedValue({
-      relation_kind: "related",
-      relation_kind_confirmed: true,
-      edges: edges({ state: "accepted", edge_type: "EMPLOYED_BY", options: ["EMPLOYED_BY"] }),
-    });
-    render(<RelationshipEntityEdges id="employer" kind="related" />);
-    const line = await screen.findByTestId("relationship-entity-edges");
-    expect(line.textContent).toContain("unified by a steward as");
-    expect(line.textContent).toContain("EMPLOYED_BY");
-  });
-
-  it("says an own name another type holds yields no edges, linked to the review", async () => {
+  it("says an own name naming edges between other entities yields no edges", async () => {
     api.fetchRelationshipEdges.mockResolvedValue({
       relation_kind: "related",
       relation_kind_confirmed: true,
@@ -96,22 +77,10 @@ describe("RelationshipEntityEdges", () => {
     });
     render(<RelationshipEntityEdges id="employer" kind="related" />);
     const line = await screen.findByTestId("relationship-entity-edges");
-    expect(line.textContent).toContain("Its own name WORKS_FOR is taken");
-    expect(screen.getByTestId("relationship-entity-edges-review")).toBeInTheDocument();
-  });
-
-  it("links an association with a proposed unification to the review", async () => {
-    api.fetchRelationshipEdges.mockResolvedValue({
-      relation_kind: "related",
-      relation_kind_confirmed: false,
-      edges: edges({ state: "review", options: ["EMPLOYED_BY"] }),
-    });
-    auth.capabilities = ["glossary_read"];
-    render(<RelationshipEntityEdges id="employer" kind="related" />);
-    expect(await screen.findByTestId("relationship-entity-edges-review")).toHaveAttribute(
-      "href",
-      "/context/entities?tab=review",
+    expect(line.textContent).toContain(
+      "Its own name WORKS_FOR also names edges between other entities",
     );
+    expect(screen.queryByTestId("relationship-entity-edges-review")).toBeNull();
   });
 
   // REQ-2371 (amended 2026-12-03, a third kind, lookup): a lookup feeds attributes, never edges.

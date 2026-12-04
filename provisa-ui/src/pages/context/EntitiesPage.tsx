@@ -33,13 +33,12 @@ import { detailListOf, searchNarrowing, shownBy } from "../../components/list/le
 import { useUrlFilter, useUrlTab } from "../../components/list/useUrlFilter";
 import { EntityEditForm } from "./EntityEditForm";
 import { EntityPanel, ScanStatus } from "./EntityPanel";
-import { EntityTypesTab } from "./EntityTypesTab";
-import { EdgeThresholdsForm, EntityEdgeReview } from "./EntityEdgeReview";
 import { EntityMap } from "../../components/graph3d/OntologyGraph";
 
 /** REQ-2281 (amended 2026-12-01): the Entities page's tabs; amended 2026-12-03, the map beside the
- * list: the ontology graph flipped (EntityMap). */
-const ENTITY_TABS = ["entities", "map", "types", "review", "settings"] as const;
+ * list: the ontology graph flipped (EntityMap). Rule 11 (amended 2026-12-03): the Relationship
+ * types and Review tabs are retired. */
+const ENTITY_TABS = ["entities", "map", "settings"] as const;
 type EntityTab = (typeof ENTITY_TABS)[number];
 
 /** The domains feeding an entity, each once, in name order. */
@@ -70,11 +69,10 @@ function rowTexts(t: TFunction, e: EntitySummary): (string | null)[] {
 }
 
 /**
- * REQ-2281: Context > Entities. Amended 2026-12-01, four tabs: Entities (the list, and a
+ * REQ-2281: Context > Entities. Amended 2026-12-03, three tabs: Entities (the list, and a
  * deep-linked panel, ?entity=<name>, with the entity's term, groundings and roles, canonical
- * setting, normalization, aliases, exclusions, references and its edges, read only), Relationship
- * types (the closed list of edge types), Review (the entity relationship review: proposed edge types with their scores and the
- * thresholds), and Settings (text scanning and the review's thresholds). An entity is made
+ * setting, normalization, aliases, exclusions, references and its edges, read only), Map (the
+ * entity map, leading to the instance graph) and Settings (text scanning). An entity is made
  * from its term's panel on the Ontology page, never here: the empty list points there. The tab is
  * in the URL (?tab=).
  */
@@ -109,15 +107,12 @@ export function EntitiesPage() {
       </Tabs>
       {tab === "entities" && <EntitiesTab search={search} setSearch={setSearch} />}
       {tab === "map" && <EntityMapTab />}
-      {tab === "types" && <EntityTypesTab />}
-      {tab === "review" && <EntityEdgeReview />}
       {tab === "settings" && (
         // The setting takes its natural height and the page scrolls (.page-aux), as an open
         // form does: inside the sticky-head page it was clipped past the window's bottom.
         <Stack gap="md" mt="md" className="page-aux" data-testid="entities-settings">
           <TextScanLine />
           <TextScanSettingsForm />
-          <EdgeThresholdsForm />
         </Stack>
       )}
     </div>

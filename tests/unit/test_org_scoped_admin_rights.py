@@ -168,8 +168,6 @@ def test_overridable_keys_exclude_every_deployment_wide_concern():
         "access_review",
         # REQ-2365: the default read roles a new column's list starts with.
         "columns",
-        # REQ-2281 (amended 2026-11-30): the org's entity edge derivation rules.
-        "entity_edges",
         # REQ-2281 (amended 2026-11-30): the org's text scan configuration.
         "text_scan",
     }

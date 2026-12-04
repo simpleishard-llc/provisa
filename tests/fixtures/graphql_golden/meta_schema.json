@@ -4541,6 +4541,13 @@
        }
       },
       {
+       "name": "entityKind",
+       "type": {
+        "kind": "SCALAR",
+        "name": "String"
+       }
+      },
+      {
        "name": "exportExcluded",
        "type": {
         "kind": "SCALAR",
@@ -4971,6 +4978,13 @@
     },
     {
      "fields": [
+      {
+       "name": "alias",
+       "type": {
+        "kind": "SCALAR",
+        "name": "String"
+       }
+      },
       {
        "name": "fromTerm",
        "type": {

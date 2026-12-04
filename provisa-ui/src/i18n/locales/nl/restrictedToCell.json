@@ -6,7 +6,7 @@
     "hideInheriting_other": "De {{count}} rollen verbergen die van {{role}} erven",
     "inheritsFrom": "Toegelaten omdat hij van {{role}} erft",
     "noRole": "Geen rol",
-    "alsoAdmits_one": "Also admits {{count}} role through inheritance",
-    "alsoAdmits_other": "Also admits {{count}} roles through inheritance"
+    "alsoAdmits_one": "Laat via overerving ook {{count}} rol toe",
+    "alsoAdmits_other": "Laat via overerving ook {{count}} rollen toe"
   }
 }

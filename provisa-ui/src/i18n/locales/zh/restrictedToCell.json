@@ -6,7 +6,7 @@
     "hideInheriting_other": "隐藏继承自 {{role}} 的 {{count}} 个角色",
     "inheritsFrom": "因继承自 {{role}} 而被准入",
     "noRole": "无角色",
-    "alsoAdmits_one": "Also admits {{count}} role through inheritance",
-    "alsoAdmits_other": "Also admits {{count}} roles through inheritance"
+    "alsoAdmits_one": "还通过继承允许 {{count}} 个角色",
+    "alsoAdmits_other": "还通过继承允许 {{count}} 个角色"
   }
 }

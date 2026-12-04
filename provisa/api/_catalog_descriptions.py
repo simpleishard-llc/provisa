@@ -908,6 +908,7 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "from_term_id": "Term the edge starts at",
         "to_term_id": "Term the edge ends at",
         "rel_type": "How the two relate (KIND_OF, RELATED_TO, PART_OF, SYNONYM_OF, …)",
+        "alias": "A PART_OF or RELATED_TO edge's optional name for its entity edges (upper snake case)",
         "from_term": "Name of the starting term",
         "to_term": "Name of the ending term",
         "tenant_id": _TENANT,

@@ -53,6 +53,25 @@ TERM_EDGE_TYPES = (
     "ANTONYM_OF",
 )
 
+#: REQ-2281 rule 3 (amended 2026-12-03): the term edge types that produce entity edges, and so the
+#: only ones that take an optional alias, the name their entity edges are served under.
+ALIASED_EDGE_TYPES = ("PART_OF", "RELATED_TO")
+#: REQ-2281 rule 3: a term edge's alias is a Cypher-convention relationship type, an upper snake
+#: case verb phrase read from its from term to its to term (WORKS_FOR).
+EDGE_ALIAS = re.compile(r"^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$")
+
+
+def edge_alias_refusal(rel_type: str, alias: str | None) -> str | None:
+    """Why ``alias`` may not name a term edge of ``rel_type`` (None when it may, or is None)."""
+    if alias is None:
+        return None
+    if rel_type not in ALIASED_EDGE_TYPES:
+        return f"only a {' or '.join(ALIASED_EDGE_TYPES)} edge takes an alias, not {rel_type}"
+    if not EDGE_ALIAS.match(alias):
+        return f"an edge alias is upper snake case (WORKS_FOR), not {alias!r}"
+    return None
+
+
 # Fixed, curated expansion table for pervasive enterprise abbreviations. Deliberately
 # conservative: an ambiguous short form (st, min, no) stays as written rather than
 # guessing. 'key' and 'id' both expand to 'identifier' so key/id spellings of the same
