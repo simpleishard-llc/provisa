@@ -289,16 +289,23 @@ def test_a_lowered_reference_in_a_non_default_org_is_the_view(mark: bool) -> Non
 def test_optimization_answers_a_bitemporal_view_lowered_in_a_non_default_org() -> None:
     """unnarrowed_view_bodies finds a bitemporal view a non-default org's lowered statement reads,
     and replaces it with the read over its append log (the sandbox reproduce demo's report)."""
+    from sqlglot import exp
+
+    from provisa.mv.bitemporal import declared_spec, view_read
     from provisa.mv.view_read import lowered_view_catalog, unnarrowed_view_bodies
 
-    log_read = "SELECT * FROM mat_store.main.mv_v1"
-    state = _org_state(bitemporal_view_reads={"views.v1": ("mat_store.main.mv_v1", None)})
-    views = {"views.v1": log_read}
+    spec = declared_spec(
+        ["desk"], "valid_from", "recorded_at", ["desk", "valid_from", "recorded_at"]
+    )
+    log = exp.table_("mv_v1", db="main", catalog="mat_store")
+    log_read = view_read(log, spec)
+    state = _org_state(bitemporal_view_reads={"views.v1": (log, spec)})
+    views = {"views.v1": log_read.sql(dialect="postgres")}
     sql = f'SELECT e.desk FROM "{_ORG_DERIVED}"."views"."v1" AS e ORDER BY e.desk'
     bodies = unnarrowed_view_bodies(sql, views, state)
     assert bodies == {"views.v1": log_read}
     out = expand_view_refs(sql, bodies, view_catalog=lowered_view_catalog(state))
-    assert out == f"SELECT e.desk FROM ({log_read}) AS e ORDER BY e.desk"
+    assert out == f"SELECT e.desk FROM ({log_read.sql(dialect='postgres')}) AS e ORDER BY e.desk"
     other = 'SELECT * FROM "pg"."views"."v1"'
     assert unnarrowed_view_bodies(other, views, state) == {}
 
@@ -314,7 +321,10 @@ def test_read_views_at_reads_a_non_default_orgs_bitemporal_view_at_its_time() ->
     spec = declared_spec(
         ["desk"], "valid_from", "recorded_at", ["desk", "valid_from", "recorded_at"]
     )
-    state = _org_state(bitemporal_view_reads={"views.v1": ("mat_store.main.mv_v1", spec)})
+    from sqlglot import exp
+
+    log = exp.table_("mv_v1", db="main", catalog="mat_store")
+    state = _org_state(bitemporal_view_reads={"views.v1": (log, spec)})
     sql = f'SELECT e.desk FROM "{_ORG_DERIVED}"."views"."v1" AS e'
     out = read_views_at(sql, state, Travel(default=None, by_alias={"e": _AT}))
     assert "mv_v1" in out

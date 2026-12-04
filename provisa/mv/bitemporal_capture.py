@@ -249,8 +249,7 @@ def read_logs(sql: str, state: Any, ctx: Any, travel: Any) -> str:
     import sqlglot  # noqa: PLC0415
     from sqlglot import exp  # noqa: PLC0415
 
-    from provisa.mv.bitemporal import AsOf, view_read_sql  # noqa: PLC0415
-    from provisa.mv.models import stored_table_ref  # noqa: PLC0415
+    from provisa.mv.bitemporal import AsOf, view_read  # noqa: PLC0415
 
     physical = {
         (
@@ -280,16 +279,8 @@ def read_logs(sql: str, state: Any, ctx: Any, travel: Any) -> str:
         mv = state.mv_registry.get(log_id(tid))
         if mv is None or mv.bitemporal is None:
             raise RuntimeError(f"table {tid} keeps its versions but has no version log registered")
-        log_ref = stored_table_ref(
-            mv.target_catalog,
-            mv.target_schema,
-            mv.target_table,
-            catalog_qualified=mv.target_catalog_qualified,
-        )
-        cols = ", ".join(_q(c) for c in columns[tid])
-        read = sqlglot.parse_one(
-            f"SELECT {cols} FROM ({view_read_sql(log_ref, mv.bitemporal, point)}) AS _provisa_log",
-            read="postgres",
+        read = exp.select(*(exp.column(c, quoted=True) for c in columns[tid])).from_(
+            view_read(mv.stored_table(), mv.bitemporal, point).subquery("_provisa_log")
         )
         node.replace(exp.Subquery(this=read, alias=exp.TableAlias(this=exp.to_identifier(alias))))
     return tree.sql(dialect="postgres")

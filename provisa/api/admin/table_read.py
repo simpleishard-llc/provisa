@@ -249,10 +249,9 @@ def _view_body(state: Any, table: dict) -> str | None:
         from provisa.federation.replica_state import ReplicaBuilding
 
         raise ReplicaBuilding(table["table_name"], 0.0)
-    from provisa.mv.bitemporal import view_read_sql
+    from provisa.mv.bitemporal import view_read
 
-    stored = mv.stored_ref()
-    return view_read_sql(stored, mv.bitemporal)
+    return view_read(mv.stored_table(), mv.bitemporal).sql(dialect="postgres")
 
 
 def _statement(table: dict, limit: int | None, request: Any) -> tuple[str, list]:

@@ -33,6 +33,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+import sqlglot.expressions as exp
+
 if TYPE_CHECKING:
     from provisa.compiler.stage2 import GovernanceContext
     from provisa.mv.time_travel import Travel
@@ -76,36 +78,49 @@ def versioned_table_rows(tables: list[dict]) -> dict[int, VersionedTable]:
     return out
 
 
-def _q(ident: str) -> str:
-    return '"' + ident.replace('"', '""') + '"'
-
-
-def version_read_sql(ref: str, table: VersionedTable, columns: list[str], as_of: str | None) -> str:
-    """The read of ``ref`` (the table's semantic reference) answering ``columns``, under the
-    request's time travel ``as_of`` (``AsOf.key``; None: current). The business key and the two
-    times are read inside to pick the versions, whether or not ``columns`` answers them, as a row
-    rule reads a column its reader does not see."""
+def version_read(
+    table_node: exp.Table, table: VersionedTable, columns: list[str], as_of: str | None
+) -> exp.Select:
+    """The read of ``table_node`` (the table's semantic reference) answering ``columns``, under
+    the request's time travel ``as_of`` (``AsOf.key``; None: current), as a tree (REQ-913). The
+    business key and the two times are read inside to pick the versions, whether or not
+    ``columns`` answers them, as a row rule reads a column its reader does not see."""
     from provisa.mv.bitemporal import AsOf
 
     point = AsOf.from_key(as_of) if as_of else None
-    valid, recorded = _q(table.valid_time), _q(table.recorded_time)
-    where: list[str] = []
-    if point is not None and point.recorded_sql is not None:
-        where.append(f"{recorded} <= {point.recorded_sql}")
+
+    def col(name: str) -> exp.Column:
+        return exp.column(name, quoted=True)
+
+    valid, recorded = table.valid_time, table.recorded_time
+    where: list[exp.Expr] = []
+    if point is not None and point.recorded_node is not None:
+        where.append(exp.LTE(this=col(recorded), expression=point.recorded_node))
     if point is not None and point.is_range:
-        where.append(f"{valid} >= {point.start_sql} AND {valid} < {point.end_sql}")
-    elif point is not None and point.start_sql is not None:
-        where.append(f"{valid} <= {point.start_sql}")
-    cols = ", ".join(_q(c) for c in columns)
-    where_sql = f" WHERE {' AND '.join(where)}" if where else ""
+        assert point.start_node is not None and point.end_node is not None  # a range has both
+        where.append(exp.GTE(this=col(valid), expression=point.start_node))
+        where.append(exp.LT(this=col(valid), expression=point.end_node))
+    elif point is not None and point.start_node is not None:
+        where.append(exp.LTE(this=col(valid), expression=point.start_node))
+    answered = [col(c) for c in columns]
     if point is not None and point.is_range:
-        return f"SELECT {cols} FROM {ref}{where_sql}"  # every version in the range
-    key = ", ".join(_q(c) for c in table.business_key)
-    ranked = (
-        f"SELECT {cols}, ROW_NUMBER() OVER (PARTITION BY {key} ORDER BY {recorded} DESC) "
-        f"AS {_q(_VERSION)} FROM {ref}{where_sql}"
+        # every version in the range
+        return exp.select(*answered).from_(table_node.copy()).where(exp.and_(*where))
+    rank = exp.Window(
+        this=exp.RowNumber(),
+        partition_by=[col(c) for c in table.business_key],
+        order=exp.Order(expressions=[exp.Ordered(this=col(recorded), desc=True)]),
     )
-    return f"SELECT {cols} FROM ({ranked}) AS {_q('_provisa_ranked')} WHERE {_q(_VERSION)} = 1"
+    ranked = exp.select(
+        *answered, exp.alias_(rank, exp.to_identifier(_VERSION, quoted=True))
+    ).from_(table_node.copy())
+    if where:
+        ranked = ranked.where(exp.and_(*where))
+    return (
+        exp.select(*(col(c) for c in columns))
+        .from_(ranked.subquery(exp.to_identifier("_provisa_ranked", quoted=True)))
+        .where(exp.EQ(this=col(_VERSION), expression=exp.Literal.number(1)))
+    )
 
 
 def read_versions(
@@ -121,7 +136,6 @@ def read_versions(
     if not tables:
         return sql
     import sqlglot  # noqa: PLC0415
-    from sqlglot import exp  # noqa: PLC0415
 
     from provisa.compiler.naming import table_id_of  # noqa: PLC0415
 
@@ -138,10 +152,7 @@ def read_versions(
         alias = node.alias or node.name
         bare = node.copy()
         bare.set("alias", None)
-        read = sqlglot.parse_one(
-            version_read_sql(bare.sql(dialect="postgres"), table, columns, travel.at(alias)),
-            read="postgres",
-        )
+        read = version_read(bare, table, columns, travel.at(alias))
         node.replace(exp.Subquery(this=read, alias=exp.TableAlias(this=exp.to_identifier(alias))))
     return tree.sql(dialect="postgres")
 

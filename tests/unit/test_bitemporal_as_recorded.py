@@ -22,6 +22,10 @@ from __future__ import annotations
 import duckdb
 import pytest
 
+from datetime import datetime
+
+from sqlglot import exp
+
 from provisa.mv.bitemporal import (
     MODE_DELTA,
     MODE_SNAPSHOT,
@@ -30,7 +34,7 @@ from provisa.mv.bitemporal import (
     parse_as_of,
     parse_as_recorded,
     request_as_of,
-    view_read_sql,
+    view_read,
 )
 
 pytestmark = pytest.mark.unit
@@ -68,7 +72,7 @@ def _rates(con, spec, as_of=None, as_recorded=None) -> list[int]:
     return [
         r[0]
         for r in con.execute(
-            f"SELECT exposure FROM ({view_read_sql('log', spec, travel)}) t "
+            f"SELECT exposure FROM ({view_read(exp.to_table('log'), spec, travel).sql('duckdb')}) t "
             "WHERE desk = 'rates' ORDER BY recorded_at"
         ).fetchall()
     ]
@@ -112,7 +116,7 @@ def test_a_range_as_recorded_answers_the_versions_recorded_by_then(mode):
 
 
 def test_as_recorded_is_a_point_and_nothing_else():
-    assert parse_as_recorded("2026-10-02T00:00:00") == "TIMESTAMP '2026-10-02 00:00:00.000000'"
+    assert parse_as_recorded("2026-10-02T00:00:00") == datetime(2026, 10, 2)
     with pytest.raises(ValueError, match="a point"):
         parse_as_recorded("2026-10-01/2026-10-05")
     for bad in ["", "yesterday", "2026-13-01"]:
@@ -123,11 +127,11 @@ def test_as_recorded_is_a_point_and_nothing_else():
 def test_both_values_travel_as_one_canonical_key():
     key = request_as_of("2026-09-30T12:00:00", "2026-10-02T00:00:00")
     travel = AsOf.from_key(key)
-    assert travel.start_sql == parse_as_of("2026-09-30T12:00:00").start_sql
-    assert travel.recorded_sql == "TIMESTAMP '2026-10-02 00:00:00.000000'"
+    assert travel.start == parse_as_of("2026-09-30T12:00:00").start
+    assert travel.recorded == datetime(2026, 10, 2)
     assert AsOf.from_key(travel.key()) == travel
     alone = AsOf.from_key(request_as_of(None, "2026-10-02T00:00:00"))
-    assert alone.start_sql is None and alone.recorded_sql is not None
+    assert alone.start is None and alone.recorded is not None
     # Neither given: no time travel at all, as before.
     assert request_as_of(None, None) is None
     # The as-of alone travels exactly as it did.

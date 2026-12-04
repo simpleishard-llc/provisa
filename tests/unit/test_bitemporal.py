@@ -10,7 +10,10 @@ from __future__ import annotations
 
 import pytest
 
+from datetime import datetime
+
 from provisa.mv.bitemporal import (
+    timestamp_node,
     MODE_DELTA,
     MODE_SNAPSHOT,
     BitemporalSpec,
@@ -154,11 +157,13 @@ def test_current_state_is_reconstruct_now():
 
 def test_as_of_valid_requires_declared_columns():
     with pytest.raises(ValueError, match="valid_from/valid_to"):
-        as_of_valid_predicate(_snap(), "TIMESTAMP '2026-01-01 00:00:00'")
+        as_of_valid_predicate(_snap(), timestamp_node(datetime(2026, 1, 1)))
 
 
 def test_as_of_valid_builds_interval_predicate():
     spec = BitemporalSpec(key=("id",), valid_from="vf", valid_to="vt")
-    pred = as_of_valid_predicate(spec, "TIMESTAMP '2026-01-01 00:00:00'", alias="t")
+    pred = as_of_valid_predicate(spec, timestamp_node(datetime(2026, 1, 1)), alias="t").sql(
+        dialect="postgres"
+    )
     assert '"t"."vf" <=' in pred
     assert '"t"."vt" IS NULL OR "t"."vt" >' in pred
