@@ -20,7 +20,17 @@ from types import SimpleNamespace
 
 import pytest
 
-from provisa.pgwire._pipeline import propagate_literal_predicates
+import sqlglot
+
+from provisa.pgwire import _pipeline
+
+
+async def propagate_literal_predicates(sql: str, state) -> str:
+    """The statement read, carried on its tree (REQ-913), written back when it changed."""
+    tree = sqlglot.parse_one(sql, read="postgres")
+    changed = await _pipeline.propagate_literal_predicates(tree, state)
+    return tree.sql(dialect="postgres") if changed else sql
+
 
 _SQL = (
     'SELECT "t0"."order_id", (SELECT max("t2"."status") FROM "perf_bench"."order_docs" AS "t2" '

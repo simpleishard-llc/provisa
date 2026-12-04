@@ -116,7 +116,9 @@ def _con(trino_shape: bool) -> duckdb.DuckDBPyConnection:
 def _rows(query: str, trino_shape: bool) -> list[tuple]:
     _, governed, params = _governed(query)
     if trino_shape:
-        governed = read_document_paths(governed, "postgres", _PATHS)
+        tree = sqlglot.parse_one(governed, read="postgres")
+        if read_document_paths(tree, _PATHS):
+            governed = tree.sql(dialect="postgres")
     sql = sqlglot.transpile(governed, read="postgres", write="duckdb")[0]
     return sorted(_con(trino_shape).execute(sql, params).fetchall())
 
@@ -191,7 +193,9 @@ def test_a_sql_filter_on_a_path_column_reads_its_value(trino_shape):
         "SELECT order_id, customer_tier FROM db.order_docs WHERE customer_tier = 'gold'"
     )
     if trino_shape:
-        governed = read_document_paths(governed, "postgres", _PATHS)
+        tree = sqlglot.parse_one(governed, read="postgres")
+        if read_document_paths(tree, _PATHS):
+            governed = tree.sql(dialect="postgres")
     sql = sqlglot.transpile(governed, read="postgres", write="duckdb")[0]
     rows = sorted(_con(trino_shape).execute(sql).fetchall())
     assert rows == [(oid, tier) for oid, _, tier, _ in _DOCS if tier == "gold"]

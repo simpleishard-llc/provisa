@@ -1122,26 +1122,14 @@ def strip_catalog_tree(tree: exp.Expr) -> exp.Expr:  # REQ-863, REQ-913
     return tree
 
 
-def unalias_write_target(sql: str) -> str:  # REQ-910
-    """A write's target without the alias the pipeline names it by, where that alias is just the
-    table's own name: ``INSERT INTO "c"."s"."t" AS "t" (...)`` -> ``INSERT INTO "c"."s"."t" (...)``.
+def write_target_unaliased(tree: exp.Expr) -> exp.Expr:  # REQ-910, REQ-913
+    """``tree`` with its write target's self-alias dropped, in place: ``INSERT INTO "c"."s"."t" AS
+    "t" (...)`` -> ``INSERT INTO "c"."s"."t" (...)``.
 
     PostgreSQL takes a target alias, so the DIRECT route keeps it. An engine's write grammar
     (Trino's INSERT) has none, and a statement routed to the engine is refused as a syntax error
     with it. Dropping an alias equal to the table name leaves every reference valid, since a
     column qualified by the table name still names the target. A read is returned unchanged."""
-    import sqlglot
-
-    tree = sqlglot.parse_one(sql, read="postgres")
-    target = tree.this.this if isinstance(tree.this, exp.Schema) else tree.this
-    written = isinstance(tree, (exp.Insert, exp.Update, exp.Delete))
-    if not written or not isinstance(target, exp.Table) or target.alias != target.name:
-        return sql
-    return write_target_unaliased(tree).sql(dialect="postgres")
-
-
-def write_target_unaliased(tree: exp.Expr) -> exp.Expr:  # REQ-910, REQ-913
-    """``tree`` with its write target's self-alias dropped, in place (:func:`unalias_write_target`)."""
     if not isinstance(tree, (exp.Insert, exp.Update, exp.Delete)):
         return tree
     target = tree.this.this if isinstance(tree.this, exp.Schema) else tree.this
@@ -1163,7 +1151,7 @@ def write_target_unaliased(tree: exp.Expr) -> exp.Expr:  # REQ-910, REQ-913
     return tree
 
 
-def fold_catalog_into_schema(sql: str) -> str:  # REQ-1730
+def catalog_folded_into_schema(tree: exp.Expr) -> exp.Expr:  # REQ-1730, REQ-913
     """Merge the catalog segment into the schema name: "cat"."schema"."table" -> "cat_schema".
     "table" — for an engine whose SQL dialect cannot express a catalog-qualified reference at all
     (verified live: real PostgreSQL has no cross-database queries, so ``pg`` declares
@@ -1175,22 +1163,30 @@ def fold_catalog_into_schema(sql: str) -> str:  # REQ-1730
     callers (the DIRECT route's single live-attached source, where the catalog is genuinely
     redundant, not disambiguating); this is for the ENGINE route on a catalog-INCAPABLE engine,
     where the information must be preserved, just relocated to the one addressable dimension left.
-    A table ref with no catalog (already source-less, e.g. a VALUES-CTE relation) is untouched."""
-    import sqlglot
-    import sqlglot.expressions as exp
+    A table ref with no catalog (already source-less, e.g. a VALUES-CTE relation) is untouched.
+    Changes the statement ``tree`` in place; the statement returned is ``tree``."""
+    from provisa.compiler.naming import live_view_schema
 
-    tree = sqlglot.parse_one(sql, read="postgres")
     for tbl in tree.find_all(exp.Table):
         catalog = tbl.args.get("catalog")
         if catalog is None:
             continue
         schema = tbl.args.get("db")
-        from provisa.compiler.naming import live_view_schema
-
         merged = live_view_schema(catalog.name, schema.name) if schema is not None else catalog.name
         tbl.set("catalog", None)
         tbl.set("db", exp.to_identifier(merged, quoted=True))
-    return tree.sql(dialect="postgres")
+    return tree
+
+
+def fold_catalog_into_schema(sql: str) -> str:  # REQ-1730
+    """:func:`catalog_folded_into_schema` for a caller that still builds its statement as text: the
+    engine terminal's own statements (``FederationRuntime.engine_physical``, whose callers write
+    them from registered names) and a source's row load (``events.source_loader``). Parsed here
+    until those callers build their statements as expressions (REQ-913, ast-pipeline-builders)."""
+    import sqlglot
+
+    tree = sqlglot.parse_one(sql, read="postgres")
+    return catalog_folded_into_schema(tree).sql(dialect="postgres")
 
 
 # Source types with no real schema namespace: the DIRECT connection is already scoped to one
@@ -1366,14 +1362,13 @@ def _read_aliases(select: exp.Select) -> dict[str, _Read]:
     return aliases
 
 
-def propagate_literal_join_predicates(  # REQ-1880
-    sql: str,
-    dialect: str,
+def propagate_literal_join_predicates(  # REQ-1880, REQ-913
+    tree: exp.Expr,
     eligible_targets: set[tuple[str, str]],
     column_types: dict[tuple[str, str, str], str] | None = None,
     *,
     allow_params: bool = False,
-) -> str:
+) -> bool:
     """Propagate a literal WHERE predicate across an INNER equi-join onto the far table's own join
     column, so a connector whose pushdown is limited to literal predicates (no join-pushdown --
     e.g. ``PgWrappersMongoDbConnector``, ``predicate_pushdown=True, join_pushdown=False``,
@@ -1398,11 +1393,12 @@ def propagate_literal_join_predicates(  # REQ-1880
 
     A relationship field's grouped read (``sql_selection.grouped_read``), LEFT JOINed by key, takes
     the outer literal conjunct on its key too, see ``_propagate_into_reads``.
+
+    Changes the statement ``tree`` in place; whether it changed.
     """
     if not eligible_targets:
-        return sql
+        return False
     column_types = column_types or {}
-    tree = sqlglot.parse_one(sql, read=dialect)
     changed = False
     for select in tree.find_all(exp.Select):
         where = select.args.get("where")
@@ -1475,7 +1471,7 @@ def propagate_literal_join_predicates(  # REQ-1880
         changed = True
     if _propagate_into_reads(tree, eligible_targets, column_types, allow_params):
         changed = True
-    return tree.sql(dialect=dialect) if changed else sql
+    return changed
 
 
 def _propagate_into_correlated_subqueries(
@@ -1740,11 +1736,10 @@ def is_clickhouse_lowcardinality_string(data_type: str | None) -> bool:
     return normalized in ("lowcardinality(string)", "lowcardinality(nullable(string))")
 
 
-def wrap_lowcardinality_columns(  # REQ-1881
-    sql: str,
-    dialect: str,
+def wrap_lowcardinality_columns(  # REQ-1881, REQ-913
+    tree: exp.Expr,
     affected_columns: dict[tuple[str, str], set[str]],
-) -> str:
+) -> bool:
     """Wrap every read-context reference to a ClickHouse ``LowCardinality(String)``-family column
     in ``from_utf8(...)`` (REQ-1881), so a query reading such a column through Trino's ClickHouse
     catalog gets decoded text back instead of raw dictionary-encoded bytes -- see
@@ -1763,10 +1758,11 @@ def wrap_lowcardinality_columns(  # REQ-1881
 
     Idempotent: a reference already wrapped in ``from_utf8(...)`` -- by this pass on a prior run,
     or already written that way in the caller's own SQL -- is left alone, never double-wrapped.
+
+    Changes the statement ``tree`` in place; whether it changed.
     """
     if not affected_columns:
-        return sql
-    tree = sqlglot.parse_one(sql, read=dialect)
+        return False
     changed = False
     alias_cache: dict[int, dict[str, tuple[str, str]]] = {}
     for col in list(tree.find_all(exp.Column)):
@@ -1796,7 +1792,7 @@ def wrap_lowcardinality_columns(  # REQ-1881
             continue  # already wrapped -- idempotency
         col.replace(exp.Anonymous(this="from_utf8", expressions=[col.copy()]))
         changed = True
-    return tree.sql(dialect=dialect) if changed else sql
+    return changed
 
 
 # --- Document paths on Trino's MongoDB catalog (REQ-039) ---
@@ -1828,8 +1824,8 @@ def _document_path(qualifier: str, path: str) -> exp.Expr:
     return value
 
 
-def read_document_paths(sql: str, dialect: str, paths: DocumentPaths) -> str:  # REQ-039
-    """``sql`` with each read of a column registered at a path in its MongoDB document read as
+def read_document_paths(tree: exp.Expr, paths: DocumentPaths) -> bool:  # REQ-039, REQ-913
+    """The statement ``tree``, in place, with each read of a column registered at a path in its MongoDB document read as
     that path, off a table Trino reads live through its MongoDB catalog.
 
     Every other engine's relation of a MongoDB table exposes such a column under its own name
@@ -1839,10 +1835,10 @@ def read_document_paths(sql: str, dialect: str, paths: DocumentPaths) -> str:  #
     ``"d"."customer_profile"."tier"`` there. ``paths`` holds, per such table, each path column;
     the caller computes it from each referenced table's registered source (a MongoDB source read
     live on Trino) and columns. A column read off a derived table is left as it is: only a read off
-    the table itself is the document's. In a select list the value keeps the column's name."""
+    the table itself is the document's. In a select list the value keeps the column's name.
+    Whether it changed."""
     if not paths:
-        return sql
-    tree = sqlglot.parse_one(sql, read=dialect)
+        return False
     changed = False
     scopes: dict[int, dict[str, tuple[str, str, str]]] = {}
     for col in list(tree.find_all(exp.Column)):
@@ -1868,7 +1864,7 @@ def read_document_paths(sql: str, dialect: str, paths: DocumentPaths) -> str:  #
             value = exp.alias_(value, col.name, quoted=True)
         col.replace(value)
         changed = True
-    return tree.sql(dialect=dialect) if changed else sql
+    return changed
 
 
 # --- Epoch-stored temporal columns (REQ-1908) ---
@@ -2210,7 +2206,7 @@ def _push_nf_into_select(select: "exp.Select") -> None:  # REQ-2267
                 inner_where.set("this", exp.And(this=inner_where.this, expression=pushed))
 
 
-def push_nf_into_subqueries(sql: str) -> str:  # REQ-2267
+def push_nf_into_subqueries(tree: exp.Expr) -> exp.Expr:  # REQ-2267, REQ-913
     """Copy outer ``alias._nf_col = value`` conditions into the governed inner subquery for each
     alias, so ClickHouse's PostgreSQL DATABASE engine forwards them to the sidecar on its COPY.
 
@@ -2230,19 +2226,13 @@ def push_nf_into_subqueries(sql: str) -> str:  # REQ-2267
     * INSERT INTO FUNCTION wrapper (delivery) — the SELECT is the ``expression`` of an INSERT;
       the INSERT node has no WHERE of its own.
 
-    The statement is read and written as PostgreSQL: both callers hand it on to stages that read
-    PostgreSQL (``unalias_write_target``, ``transpile_physical``)."""
-    import sqlglot
-    import sqlglot.expressions as exp
-
-    tree = sqlglot.parse_one(sql, read="postgres")
-
+    Changes the statement ``tree`` in place; the statement returned is ``tree``."""
     # INSERT INTO FUNCTION (delivery wrapper): push into the inner SELECT.
     if isinstance(tree, exp.Insert):
         inner = tree.args.get("expression")
         if isinstance(inner, exp.Select):
             _push_nf_into_select(inner)
-        return tree.sql(dialect="postgres")
+        return tree
 
     # CTE-wrapped: outer SELECT has no WHERE but each CTE body may.
     with_ = tree.args.get("with_")
@@ -2250,12 +2240,12 @@ def push_nf_into_subqueries(sql: str) -> str:  # REQ-2267
         for cte in with_.expressions:
             if isinstance(cte.this, exp.Select):
                 _push_nf_into_select(cte.this)
-        return tree.sql(dialect="postgres")
+        return tree
 
     # Flat SELECT.
     if isinstance(tree, exp.Select):
         _push_nf_into_select(tree)
-    return tree.sql(dialect="postgres")
+    return tree
 
 
 # --- Main compilation ---
