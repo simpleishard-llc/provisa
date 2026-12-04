@@ -580,7 +580,9 @@
       "table_name_reserved": "Der Tabellenname '{{table}}' ist reserviert: Die Commands einer Domäne werden unter 'commands' bereitgestellt. Registrieren Sie die Tabelle unter einem anderen Namen oder Alias.",
       "domain_stewards_saved": "Stewards der Domäne '{{domain}}' gespeichert",
       "table_has_dependents": "Die Tabelle '{{name}}' wird noch von anderen Objekten gelesen oder referenziert: Ziehen Sie diese zuerst zurück oder ändern Sie sie",
-      "file_types_differ": "Das Muster {{glob}} trifft Dateien mehrerer Typen ({{types}}); die Dateien einer Tabelle müssen alle denselben Typ haben."
+      "file_types_differ": "Das Muster {{glob}} trifft Dateien mehrerer Typen ({{types}}); die Dateien einer Tabelle müssen alle denselben Typ haben.",
+      "table_not_in_graphql": "{{table}} ist im kompilierten GraphQL-Schema keiner Rolle verfügbar",
+      "table_not_in_cypher": "{{table}} ist im kompilierten Cypher-Graphschema nicht verfügbar"
     },
     "secrets": {
       "env_reference_object_locked": "Dieses Objekt gehört dem Betreiber: Es liest die eigene Umgebung des Servers und kann hier nicht geändert werden. Legen Sie stattdessen ein eigenes an.",
@@ -1019,6 +1021,11 @@
       "invalid": "Die Spaltenregel ist ungültig: {{reason}}",
       "not_found": "Keine Spaltenregel {{rule}}",
       "tag_not_found": "Tag {{tag}} nicht gefunden"
+    },
+    "commands": {
+      "argument_required": "{{argument}} ist erforderlich",
+      "positive_integer_required": "{{argument}} muss eine positive ganze Zahl sein",
+      "nl_rate_limited": "NL-Abfragelimit überschritten: in {{seconds}} s erneut versuchen"
     }
   }
 }

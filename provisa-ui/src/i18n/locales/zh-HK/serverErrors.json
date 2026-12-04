@@ -580,7 +580,9 @@
       "table_name_reserved": "表名 '{{table}}' 為保留名稱：域的指令在 'commands' 下提供。請使用其他名稱或別名註冊該表。",
       "domain_stewards_saved": "已儲存網域 '{{domain}}' 的數據管家",
       "table_has_dependents": "表 '{{name}}' 仍被其他物件讀取或引用：請先停用或修改這些物件",
-      "file_types_differ": "模式 {{glob}} 符合多於一種類型的檔案（{{types}}）；同一個表的檔案必須全部屬於同一種類型。"
+      "file_types_differ": "模式 {{glob}} 符合多於一種類型的檔案（{{types}}）；同一個表的檔案必須全部屬於同一種類型。",
+      "table_not_in_graphql": "{{table}} 未在任何角色的已編譯 GraphQL 結構描述中公開",
+      "table_not_in_cypher": "{{table}} 未在已編譯的 Cypher 圖結構描述中公開"
     },
     "secrets": {
       "env_reference_object_locked": "此物件屬於營運方：它讀取伺服器自身的環境，無法在此更改。請改為新增您自己的物件。",
@@ -1019,6 +1021,11 @@
       "invalid": "欄位規則無效：{{reason}}",
       "not_found": "沒有欄位規則 {{rule}}",
       "tag_not_found": "找不到標籤 {{tag}}"
+    },
+    "commands": {
+      "argument_required": "必須提供 {{argument}}",
+      "positive_integer_required": "{{argument}} 必須是正整數",
+      "nl_rate_limited": "已超出 NL 查詢速率限制：請在 {{seconds}} 秒後重試"
     }
   }
 }

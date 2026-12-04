@@ -472,6 +472,53 @@ _SEARCHES = [
 ]
 
 
+# tool, SQL call, MCP arguments, and the status and code the caller's error is refused with
+_REFUSED_SEARCHES = [
+    (
+        "search_catalog",
+        "SELECT * FROM provisa.search_catalog('   ', 3)",
+        {"query": "   ", "k": 3},
+        400,
+        "commands.argument_required",
+    ),
+    (
+        "search_catalog",
+        "SELECT * FROM provisa.search_catalog('orders', 0)",
+        {"query": "orders", "k": 0},
+        400,
+        "commands.positive_integer_required",
+    ),
+    (
+        "search_terms",
+        "SELECT * FROM provisa.search_terms('', 10)",
+        {"query": "", "limit": 10},
+        400,
+        "commands.argument_required",
+    ),
+    (
+        "search_terms",
+        "SELECT * FROM provisa.search_terms('revenue', 0)",
+        {"query": "revenue", "limit": 0},
+        400,
+        "commands.positive_integer_required",
+    ),
+    (
+        "search_reference_library",
+        "SELECT * FROM provisa.search_reference_library('  ', 2)",
+        {"question": "  ", "k": 2},
+        400,
+        "commands.argument_required",
+    ),
+    (
+        "search_reference_library",
+        "SELECT * FROM provisa.search_reference_library('revenue?', 0)",
+        {"question": "revenue?", "k": 0},
+        400,
+        "commands.positive_integer_required",
+    ),
+]
+
+
 class TestSearchCommands:
     @pytest.mark.parametrize(("tool", "sql", "arguments", "seen"), _SEARCHES)
     async def test_sql_and_mcp_answer_the_same_rows_as_the_caller(
@@ -538,6 +585,36 @@ class TestSearchCommands:
             )
             == _EXPLORE
         )
+
+    @pytest.mark.parametrize(("tool", "sql", "arguments", "status", "code"), _REFUSED_SEARCHES)
+    async def test_a_caller_error_is_named_on_both(self, state, tool, sql, arguments, status, code):
+        """A blank search or a count below one is the caller's error, answered by name (4xx),
+        never a ValueError the surfaces answer as HTTP 500."""
+        from provisa.api.errors import ApiError
+
+        with pytest.raises(ApiError) as in_sql:
+            await _sql(sql, "analyst", state)
+        with pytest.raises(ApiError) as in_mcp:
+            await tool_commands.call(state, "analyst", tool, arguments)
+        for refused in (in_sql.value, in_mcp.value):
+            assert (refused.status_code, refused.code) == (status, code)
+
+    async def test_the_nl_rate_limit_is_a_named_429_on_both(self, state):
+        from unittest.mock import AsyncMock
+
+        from provisa.api.errors import ApiError
+
+        state.config = SimpleNamespace(nl=SimpleNamespace(rate_limit=5))
+        state.rate_limiter = SimpleNamespace(allow=AsyncMock(return_value=(False, 12.0)))
+        with pytest.raises(ApiError) as in_sql:
+            await _sql("SELECT * FROM provisa.generate_explore_queries('q')", "analyst", state)
+        with pytest.raises(ApiError) as in_mcp:
+            await tool_commands.call(
+                state, "analyst", "generate_explore_queries", {"question": "q"}
+            )
+        for refused in (in_sql.value, in_mcp.value):
+            assert (refused.status_code, refused.code) == (429, "commands.nl_rate_limited")
+            assert refused.headers == {"Retry-After": "12"}
 
     async def test_sql_reads_a_listed_value_as_json_text(self, state, searched):
         import json
@@ -1232,6 +1309,35 @@ _CATALOG_READS = [
 ]
 
 
+# tool, SQL call, MCP arguments, the code a name the caller does not read is refused with
+_UNKNOWN_NAMES = [
+    (
+        "list_tables",
+        "SELECT * FROM provisa.list_tables('ghost')",
+        {"schema": "ghost"},
+        "schema.domain_not_found",
+    ),
+    (
+        "describe_table",
+        "SELECT * FROM provisa.describe_table('sales', 'ghost')",
+        {"schema": "sales", "table": "ghost"},
+        "schema.table_not_found",
+    ),
+    (
+        "graphql_field_names",
+        "SELECT * FROM provisa.graphql_field_names('sales', 'ghost')",
+        {"schema": "sales", "table": "ghost"},
+        "schema.table_not_found",
+    ),
+    (
+        "cypher_field_names",
+        "SELECT * FROM provisa.cypher_field_names('sales', 'ghost')",
+        {"schema": "sales", "table": "ghost"},
+        "schema.table_not_found",
+    ),
+]
+
+
 class TestCatalogReads:
     @pytest.mark.parametrize(("tool", "sql", "arguments", "seen", "read"), _CATALOG_READS)
     async def test_sql_and_mcp_answer_the_same_rows_as_the_caller(
@@ -1260,6 +1366,26 @@ class TestCatalogReads:
         with pytest.raises(ApiError, match="Unknown command"):
             await tool_commands.call(state, role, tool, arguments)
         assert catalog == []
+
+    @pytest.mark.parametrize(("tool", "sql", "arguments", "code"), _UNKNOWN_NAMES)
+    async def test_an_unknown_name_is_the_caller_s_named_404_on_both(
+        self, state, monkeypatch, tool, sql, arguments, code
+    ):
+        """A schema or table the caller does not read is its error, answered by name (4xx),
+        never a ValueError the surfaces answer as HTTP 500."""
+        from provisa.api.errors import ApiError
+        from provisa.api.mcp import tools
+
+        async def nothing_served(_state, _role):
+            return []
+
+        monkeypatch.setattr(tools, "_catalog", nothing_served)
+        with pytest.raises(ApiError) as in_sql:
+            await _sql(sql, "analyst", state)
+        with pytest.raises(ApiError) as in_mcp:
+            await tool_commands.call(state, "analyst", tool, arguments)
+        for refused in (in_sql.value, in_mcp.value):
+            assert (refused.status_code, refused.code) == (404, code)
 
     def test_a_role_that_is_no_meta_role_has_no_members(self):
         from provisa.api import catalog_commands
