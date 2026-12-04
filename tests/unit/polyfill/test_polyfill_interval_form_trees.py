@@ -57,7 +57,7 @@ def test_a_literal_is_its_fields_as_number_literals():
     """An interval literal's fields are literal nodes in the form's holes, a negative one a minus
     of its literal, as ClickHouse's parser reads it."""
     held = intervals._literal(14, -3, 5_000_000)
-    numbers = [node for node in held.find_all(exp.Literal) if not node.is_string]
+    numbers = [node for node in held.find_all(exp.Literal, bfs=False) if not node.is_string]
     assert [n.this for n in numbers] == ["14", "3", "5000000"]
     assert isinstance(numbers[1].parent, exp.Neg)
     assert held.sql(dialect="clickhouse") == (
