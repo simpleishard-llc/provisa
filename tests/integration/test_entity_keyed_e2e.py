@@ -21,7 +21,8 @@ name, made a keyed entity as the Make-entity dialog makes it.
 * the hub is served: SQL reads it, and Cypher matches its rows under the entity's label,
   ``Inquiry``;
 * the inquiries table is related to the hub through its key, so Cypher walks from each inquiry row
-  to its own hub row under ``IS_INQUIRY``, as a resolved entity's sources reach their hub;
+  to its own hub row under ``IS_INQUIRY``, as a resolved entity's sources reach their hub, and
+  the hub's values table reaches it under ``VALUE_OF``, so no values row walks ``IS_INQUIRY``;
 * a confirmed RELATED_TO term edge from ``inquiry`` to a resolved entity's term (``animal``, the
   pets by name), stated by the relationship ``inquiries.pet_id -> pets.id``, yields one entity edge
   per inquiry, from its hub row to its pet's, which Cypher walks under the term edge's alias.
@@ -272,11 +273,10 @@ def _hub_of_key(boot) -> dict[str, str]:
 def test_cypher_walks_from_each_inquiry_to_its_own_hub_row(inquiry):
     # REQ-2281 (amended 2026-12-03): the authoritative table is related to the hub through its
     # key, as a resolved entity's sources are through their names and identifiers. The walk names
-    # the inquiries table's label: the hub's values table also reaches the hub, on hub_key.
+    # no source label: the hub's values table reaches the hub under VALUE_OF, never IS_INQUIRY.
     rows = _cypher(
         inquiry,
-        "MATCH (q:Inquiries)-[:IS_INQUIRY]->(i:Inquiry) "
-        "RETURN q.id AS id, i.hub_key AS hub_key ORDER BY id",
+        "MATCH (q)-[:IS_INQUIRY]->(i:Inquiry) RETURN q.id AS id, i.hub_key AS hub_key ORDER BY id",
     )
     hub = _hub_of_key(inquiry)
     assert [(str(r["id"]), r["hub_key"]) for r in rows] == [
@@ -284,6 +284,18 @@ def test_cypher_walks_from_each_inquiry_to_its_own_hub_row(inquiry):
         ("2", hub["2"]),
         ("3", hub["3"]),
     ]
+
+
+def test_the_values_table_reaches_the_hub_under_value_of(inquiry):
+    # REQ-2281: each values row walks to its own hub row under VALUE_OF, a type no source table
+    # reaches the hub under.
+    rows = _cypher(
+        inquiry,
+        "MATCH (v)-[:VALUE_OF]->(i:Inquiry) RETURN v.hub_key AS v_key, i.hub_key AS hub_key",
+    )
+    assert rows
+    assert all(r["v_key"] == r["hub_key"] for r in rows), rows
+    assert {r["hub_key"] for r in rows} <= set(_hub_of_key(inquiry).values())
 
 
 @pytest.fixture(scope="module")

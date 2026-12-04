@@ -401,12 +401,18 @@ def values_relationship_id(entity_name: str) -> str:
     return f"entity-values:{entity_name}"
 
 
+# The Cypher type of a values table's relationship to its hub, pinned so it never takes the type an
+# entity's source tables reach the hub under (IS_<ENTITY>): ``(x)-[:IS_PARTY]->(:Party)`` walks
+# only source rows, never values rows (REQ-2281).
+VALUES_RELATIONSHIP_TYPE = "VALUE_OF"
+
+
 def values_relationship_row(
     entity_name: str, values: ServedTable, hub: ServedTable, naming_rules: list[dict]
 ) -> dict[str, Any]:
     """The relationship from an entity's values table to its hub on ``hub_key``: each values row
     belongs to one hub row. Generated as a link table's is, so a reader of both tables joins them
-    as an approved relationship (REQ-2281)."""
+    as an approved relationship, served under :data:`VALUES_RELATIONSHIP_TYPE` (REQ-2281)."""
     from provisa.entities.relationships import GeneratedRelationship
 
     return GeneratedRelationship(
@@ -415,7 +421,7 @@ def values_relationship_row(
         source_column="hub_key",
         target_table_id=hub.id,
         target_column="hub_key",
-        alias=None,
+        alias=VALUES_RELATIONSHIP_TYPE,
         via_label_source=None,
     ).as_row(target_table_name=hub.table_name, via_table_name=None, naming_rules=naming_rules)
 

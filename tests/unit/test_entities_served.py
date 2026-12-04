@@ -159,8 +159,21 @@ def test_the_values_table_relates_to_its_hub_on_hub_key():
     assert rel["via_table_id"] is None and rel["via_table_name"] is None
     assert rel["target_table_name"] == "party"
     assert rel["cypher_type"] and rel["graphql_field"]
-    assert rel["computed_cypher_alias"] == rel["cypher_type"]
+    # The type is pinned (VALUE_OF), so no computed alias is stored, as for a steward's pin.
+    assert rel["computed_cypher_alias"] is None
     assert rel["generated"] is True
+
+
+def test_the_values_table_reaches_its_hub_under_value_of_not_the_sources_type():
+    # REQ-2281: a values table's relationship is pinned VALUE_OF, so MATCH (x)-[:IS_PARTY]->(:Party)
+    # walks only the source tables' rows, never the values table's.
+    _, rels = build_rows(
+        ENTITIES, DECLARED, registered=[], naming_rules=[], role_ids=[], built=_all_built
+    )
+    by_source = {r["source_table_id"]: r for r in rels}
+    values = by_source[values_table("party", 3).id]
+    assert (values["alias"], values["cypher_type"]) == ("VALUE_OF", "VALUE_OF")
+    assert {by_source[t]["cypher_type"] for t in (7, 9)} == {"IS_PARTY"}
 
 
 def test_a_values_table_not_built_yet_relates_nothing():
