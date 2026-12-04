@@ -66,7 +66,7 @@ import {
 import type { GraphHover } from "./graphScene";
 import { GraphStage, type StageState } from "./GraphStage";
 import { LaneStage } from "./LaneStage";
-import { laneDiagram } from "./laneDiagram";
+import { entitiesOnly, laneDiagram } from "./laneDiagram";
 import { DimensionToggle } from "./DimensionToggle";
 import { LayoutToggle } from "./LayoutToggle";
 import { kindKey, shownKinds } from "./nodeLook";
@@ -125,6 +125,7 @@ export function GraphExplorer({
   exportName,
   query,
   within = null,
+  entityMap = false,
   testId = "graph3d",
 }: {
   data: GraphData;
@@ -185,6 +186,9 @@ export function GraphExplorer({
    * holds only what is in them; its own domain filter chooses among them, narrowing further and
    * never past them. */
   within?: ReadonlySet<string> | null;
+  /** REQ-2281 (amended 2026-12-03): the Entities map, the lane diagram flipped (laneDiagram's
+   * ``entities``), 2D only: the entities alone, or what a focus's hops reach. */
+  entityMap?: boolean;
   testId?: string;
 }) {
   const { t } = useTranslation();
@@ -248,7 +252,8 @@ export function GraphExplorer({
   // as it was: a change made during a tour holds for the tour alone.
   const touring = useContext(TourRunningContext);
   const [tourFlat, setTourFlat] = useState(true);
-  const flat = touring ? tourFlat : (saved.flat as boolean);
+  // The entity map is a lane diagram, drawn in 2D only.
+  const flat = entityMap || (touring ? tourFlat : (saved.flat as boolean));
   // A layer the graph always draws is on whatever was remembered (an old "ontology off" too).
   // REQ-2174 (2D SHOWS ONLY 2D CONTROLS): in 2D the lane diagram is the only layout and the
   // Layers control is not shown, so the preset's own layers are drawn.
@@ -544,10 +549,12 @@ export function GraphExplorer({
   // and no layout is run, and the canvas says so (the stage below).
   const cap = GRAPH_NODE_CAPS[flat ? "ontology2d" : "ontology3d"];
   const foldedOver = folded.nodes.length > cap;
-  const lanes = useMemo(
-    () => (flat && !foldedOver ? laneDiagram(shown, data, expanded) : null),
-    [flat, foldedOver, shown, data, expanded],
-  );
+  const noFocus = filters.focus.length === 0;
+  const lanes = useMemo(() => {
+    if (!flat || foldedOver) return null;
+    if (!entityMap) return laneDiagram(shown, data, expanded);
+    return laneDiagram(noFocus ? entitiesOnly(shown) : shown, data, expanded, true);
+  }, [flat, foldedOver, shown, data, expanded, entityMap, noFocus]);
   const drawn = lanes?.graph ?? folded;
   const over = foldedOver || drawn.nodes.length > cap;
   const at = useMemo(
@@ -768,7 +775,7 @@ export function GraphExplorer({
           aria-label={t("graph3d.preset")}
           data-testid={`${testId}-preset`}
         />
-        <DimensionToggle flat={flat} onChange={setFlat} testId={testId} />
+        {!entityMap && <DimensionToggle flat={flat} onChange={setFlat} testId={testId} />}
         {depthControl}
         {restControl}
         {relatedControl}

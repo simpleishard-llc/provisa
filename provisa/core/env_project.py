@@ -68,9 +68,6 @@ KIND_DIRS: dict[str, str] = {
     "data_products": "data-products",  # REQ-1526
     "erd_layouts": "erd-layouts",  # REQ-2189
     "column_rules": "column-rules",  # REQ-2278
-    # REQ-2281 (amended 2026-12-03): an entity's file. Not ``entities``: that is the Entities
-    # domain's id, whose directory holds its domain file and its hubs' tables.
-    "entities": "entity-models",
 }
 
 #: REQ-2278: what a column rule is keyed on, as the second segment of its path names it.
@@ -281,8 +278,8 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
     # REQ-2281: a column's confirmed role in its term's entity, written in its table's file beside
     # the term it grounds, as its glossary ref is.
     entity_groundings = await _rows(conn, org.entity_groundings, schema)
-    # REQ-2281: an entity's declared relationship types, carried with it as children of the
-    # from_entity's file; and a relationship's accepted/auto edge-type decision, carried inline on
+    # REQ-2281: an entity's declared relationship types, carried in the from_entity's block in its
+    # term's file; and a relationship's accepted/auto edge-type decision, carried inline on
     # the relationship entry; and a column's formatting rules, carried on the column entry.
     entity_edge_types_rows = await _rows(conn, org.entity_edge_types, schema)
     entity_rel_edges = await _rows(conn, org.entity_relationship_edges, schema)
@@ -432,6 +429,32 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
     # but an abstract term's are DECLARED and exist nowhere else -- projecting them is what keeps
     # a copied environment's terms scoped to the domains their author named.
     term_domains = await _rows(conn, org.glossary_term_domains, schema)
+    # REQ-2281 (amended 2026-12-03, AN ENTITY IS A PROPERTY OF ITS TERM): a term's entity block is
+    # written in the term's file, naming its canonical sources' tables by their paths, with its
+    # aliases and edge types nested in it. At most one -- a list only because every child is.
+    aliases_by_entity = _by(await _rows(conn, org.entity_aliases, schema), "entity")
+    entity_of_term: dict[int, list[dict[str, Any]]] = {}
+    for row in await _rows(conn, org.entities, schema):
+        block = dict(row)
+        block["canonical"] = [
+            {"table": paths[int(c["table_id"])], "column_name": c["column_name"]}
+            for c in row["canonical"] or []
+        ]
+        block["aliases"] = [
+            {k: v for k, v in entity("entity_aliases", a).items() if k != "entity"}
+            for a in sorted(aliases_by_entity.get(row["name"], []), key=lambda a: a["alias"])
+        ]
+        if not block["aliases"]:
+            del block["aliases"]
+        # REQ-2281: the relationship types this entity is the FROM end of, nested in its block;
+        # ``from_entity`` is implicit from the block, so it is dropped.
+        block["edge_types"] = [
+            {k: v for k, v in entity("entity_edge_types", et).items() if k != "from_entity"}
+            for et in sorted(edge_types_by_entity.get(row["name"], []), key=lambda et: et["name"])
+        ]
+        if not block["edge_types"]:
+            del block["edge_types"]
+        entity_of_term[row["term_id"]] = [block]
     for row in terms:
         tree[term_paths[row["id"]]] = entity(
             "glossary_terms",
@@ -464,6 +487,7 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
                 [t for t in tagged if t["owner_term_id"] == row["id"]],
                 table="tag_assignments",
             ),
+            entity=Child("name", "term_id", entity_of_term.get(row["id"], []), table="entities"),
         )
 
     tag_values = await _rows(conn, org.tag_param_values, schema)
@@ -662,32 +686,6 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
 
     for row in await _rows(conn, org.column_rules, schema):  # REQ-2278
         tree[column_rule_path(row)] = entity("column_rules", row)
-
-    # REQ-2281 (amended 2026-12-03): each entity's file, naming its term by the term's path and its
-    # canonical sources' tables by theirs, with its aliases and edge types.
-    aliases_by_entity = _by(await _rows(conn, org.entity_aliases, schema), "entity")
-    for row in await _rows(conn, org.entities, schema):
-        own = {k: v for k, v in row.items() if k != "term_id"}
-        own["term"] = term_paths[row["term_id"]]
-        own["canonical"] = [
-            {"table": paths[int(c["table_id"])], "column_name": c["column_name"]}
-            for c in row["canonical"] or []
-        ]
-        tree[kind_path(KIND_DIRS["entities"], row["name"])] = entity(
-            "entities",
-            own,
-            aliases=Child(
-                "alias", "entity", aliases_by_entity.get(row["name"], []), table="entity_aliases"
-            ),
-            # REQ-2281: the relationship types this entity is the FROM end of, carried in the
-            # entity's file; ``from_entity`` is implicit from the file, so it is dropped.
-            edge_types=Child(
-                "name",
-                "from_entity",
-                edge_types_by_entity.get(row["name"], []),
-                table="entity_edge_types",
-            ),
-        )
 
     rules = await _rows(conn, org.naming_rules, schema)
     if rules:

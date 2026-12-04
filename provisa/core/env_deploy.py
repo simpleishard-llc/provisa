@@ -593,7 +593,10 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
     known_sources = {_name_of(p)[0] for p in tree if table_of(p) == "sources"}
     known_domains = {_domain_id_of(p) for p in tree if table_of(p) == "domains"}
     known_commands = {_name_of(p)[0] for p in tree if table_of(p) == COMMANDS_DIR}
-    known_entities = {_name_of(p)[0] for p in tree if table_of(p) == "entities"}  # REQ-2281
+    # REQ-2281 (amended 2026-12-03): an entity is its term's entity block, named as its term is.
+    known_entities = {
+        _name_of(p)[0] for p in tree if table_of(p) == "glossary_terms" and tree[p].get("entity")
+    }
 
     def resolve_table(path: str, inside: str, what: str) -> int:
         if path not in table_id:
@@ -771,9 +774,35 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
             )
 
         elif table == "glossary_terms":
-            own, nested = _split(body, "edges", "experts", "domains", "tags")
+            own, nested = _split(body, "edges", "experts", "domains", "tags", "entity")
             gid = term_id[path]
             rows["glossary_terms"].append({**own, "id": gid})
+            for block in nested["entity"]:  # REQ-2281 (amended 2026-12-03): the term's entity
+                block_own, block_nested = _split(block, "aliases", "edge_types")
+                # The entity's name is its term's, which a rename of the term may not change.
+                name = block_own.pop("name")
+                if name != _name_of(path)[0]:
+                    problems.append(
+                        f"{path!r} holds the entity {name!r}, which is not its term's name"
+                    )
+                block_own["canonical"] = [
+                    {
+                        "table_id": resolve_table(c["table"], path, "canonical source"),
+                        "column_name": c["column_name"],
+                    }
+                    for c in block_own.get("canonical") or []
+                ]
+                rows["entities"].append({**block_own, "name": name, "term_id": gid})
+                for alias in block_nested["aliases"]:
+                    rows["entity_aliases"].append({**alias, "entity": name})
+                for et in block_nested["edge_types"]:  # REQ-2281: entity relationship types
+                    to_entity = et.get("to_entity")
+                    if to_entity not in known_entities:
+                        problems.append(
+                            f"{path!r} declares edge type {et.get('name')!r} whose to_entity "
+                            f"{to_entity!r} is not in this tree"
+                        )
+                    rows["entity_edge_types"].append({**et, "from_entity": name})
             for edge in nested["edges"]:
                 rows["glossary_term_edges"].append(
                     {
@@ -886,29 +915,6 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
                         "term_id": resolve_term(ref["term"], path),
                     }
                 )
-
-        elif table == "entities":  # REQ-2281 (amended 2026-12-03)
-            own, nested = _split(body, "aliases", "edge_types")
-            name = _name_of(path)[0]
-            term = own.pop("term")
-            own["canonical"] = [
-                {
-                    "table_id": resolve_table(c["table"], path, "canonical source"),
-                    "column_name": c["column_name"],
-                }
-                for c in own.get("canonical") or []
-            ]
-            rows["entities"].append({**own, "name": name, "term_id": resolve_term(term, path)})
-            for alias in nested["aliases"]:
-                rows["entity_aliases"].append({**alias, "entity": name})
-            for et in nested["edge_types"]:  # REQ-2281: entity relationship type definitions
-                to_entity = et.get("to_entity")
-                if to_entity not in known_entities:
-                    problems.append(
-                        f"{path!r} declares edge type {et.get('name')!r} whose to_entity "
-                        f"{to_entity!r} is not in this tree"
-                    )
-                rows["entity_edge_types"].append({**et, "from_entity": name})
 
         elif table == "column_rules":  # REQ-2278
             rows["column_rules"].append(_column_rule(path, body, roles, problems))

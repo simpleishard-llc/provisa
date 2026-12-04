@@ -22,6 +22,7 @@
 // relationships declared between the tables, and the product layers (commands, quality, product
 // links, lineage) -- so nothing the product graph showed is lost.
 
+import type { EntityKind } from "../../api/entities";
 import { termRole, type TermGrounding } from "../../api/glossary";
 import {
   operation,
@@ -245,6 +246,8 @@ const TERM_FIELDS = [
   "status",
   "grounding",
   "identity_gap",
+  // REQ-2281 (amended 2026-12-03): the kind of the term's entity block; null for no entity.
+  "entity_kind",
 ];
 
 /** How many steps across the term links ``s``'s hops take from the terms at its root: a search's
@@ -630,6 +633,9 @@ export interface TermRow {
   // REQ-2130/2141: grounded in tables that same-entity relationships do not all join; absent
   // when the role cannot read it.
   identityGap?: boolean;
+  // REQ-2281 (amended 2026-12-03): the kind of the term's entity block; null when it is no entity,
+  // absent when the role cannot read it.
+  entityKind?: EntityKind | null;
   // One-to-many: null when the term has none (see rowsOf).
   domains?: { domainId: string }[] | null;
   // Its experts (its stewards); null when it has none.
@@ -789,6 +795,8 @@ function termNodes(b: Builder, terms: TermRow[]) {
       ...(t.identityGap
         ? { unlinkedTables: (t.tables ?? []).map((g) => catalogTableName(g)) }
         : {}),
+      // REQ-2281 (amended 2026-12-03): a term with an entity block is badged with its kind.
+      ...(t.entityKind ? { entity: t.entityKind } : {}),
       // An enterprise-wide term is in every domain: no domain filter leaves it out.
       ...(domains.includes(ENTERPRISE_DOMAIN) ? {} : { domains }),
       // REQ-2174: its experts are its stewards (its status is its standing, above).

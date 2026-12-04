@@ -71,7 +71,9 @@ function directedEdges(g: GraphData): { cls: EdgeClass; from: string; to: string
   for (const e of g.edges) {
     const { cls, aFirst } = edgeInfo(e);
     if (cls === "lateral" || e.a === e.b) continue;
-    out.push(aFirst ? { cls, from: e.a, to: e.b, id: e.id } : { cls, from: e.b, to: e.a, id: e.id });
+    out.push(
+      aFirst ? { cls, from: e.a, to: e.b, id: e.id } : { cls, from: e.b, to: e.a, id: e.id },
+    );
   }
   return out.sort((x, y) => x.id.localeCompare(y.id));
 }
@@ -154,7 +156,8 @@ function properLevels(levels: string[][], edges: [string, string][]): Proper {
   edges.forEach(([f, t], k) => {
     const lf = level.get(f);
     const lt = level.get(t);
-    if (lf === undefined || lt === undefined) throw new Error(`edge ${f}>${t} names a node on no level`);
+    if (lf === undefined || lt === undefined)
+      throw new Error(`edge ${f}>${t} names a node on no level`);
     if (lt <= lf) throw new Error(`edge ${f}>${t} does not run to a lower level`);
     let prev = f;
     for (let l = lf + 1; l < lt; l++) {
@@ -488,7 +491,9 @@ export function layeredLayout(g: GraphData): Map<string, [number, number, number
     for (let l = 1; l < levels.length; l++)
       settle(levels[l], (id) => {
         const p = parents.get(id);
-        return p ? p.reduce((s, n) => s + (x.get(n) as number), 0) / p.length : (x.get(id) as number);
+        return p
+          ? p.reduce((s, n) => s + (x.get(n) as number), 0) / p.length
+          : (x.get(id) as number);
       });
     for (let l = levels.length - 2; l >= 0; l--)
       settle(levels[l], (id) => {

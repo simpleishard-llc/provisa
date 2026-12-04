@@ -41,7 +41,7 @@ async def _run(
     data_products=None,
     sources=None,
     member_ids=None,
-    entities=None,
+    glossary_terms=None,
 ):
     from provisa.api.admin import config_export
 
@@ -141,19 +141,19 @@ async def _run(
         stack.enter_context(
             patch("provisa.core.repositories.tag.list_assignments", AsyncMock(return_value=[]))
         )
+        # REQ-2281 (amended 2026-12-03): the terms a configuration declares, each with its entity
+        # block when it is an entity — none, unless a test gives some.
         stack.enter_context(
-            patch("provisa.core.store_config._glossary_terms", AsyncMock(return_value=[]))
+            patch(
+                "provisa.core.store_config._glossary_terms",
+                AsyncMock(return_value=glossary_terms or []),
+            )
         )
         stack.enter_context(
             patch("provisa.core.store_config._naming_rules", AsyncMock(return_value=[]))
         )
         stack.enter_context(
             patch("provisa.core.store_config._class_terms", AsyncMock(return_value={}))
-        )
-        # REQ-2281 (amended 2026-12-03): the entities a configuration declares — none, unless a
-        # test gives some.
-        stack.enter_context(
-            patch("provisa.core.store_config._entities", AsyncMock(return_value=entities or []))
         )
         stack.enter_context(
             patch("provisa.core.repositories.kafka_source.list_specs", AsyncMock(return_value=[]))
@@ -219,14 +219,19 @@ async def test_settings_come_from_the_file_and_sources_from_the_store():
 
 async def test_a_declared_entity_is_exported():
     """REQ-2281 (amended 2026-12-03): an entity in service is written as a configuration declares
-    it, by term, in the export's entities section."""
-    entity = {
-        "term": "party",
-        "groundings": [{"table": "customers", "column": "id", "role": "key"}],
-        "closed": True,
+    it -- the entity block of its term, in the export's glossary terms. No separate entities
+    section exists."""
+    term = {
+        "name": "party",
+        "domains": ["sales"],
+        "entity": {
+            "groundings": [{"table": "customers", "column": "id", "role": "key"}],
+            "closed": True,
+        },
     }
-    cfg = await _run(base={"tables": []}, tables=[], entities=[entity])
-    assert cfg["entities"] == [entity]
+    cfg = await _run(base={"tables": []}, tables=[], glossary_terms=[term])
+    assert cfg["glossary_terms"] == [term]
+    assert "entities" not in cfg
 
 
 async def test_data_products_projected_from_live_state():  # REQ-1634

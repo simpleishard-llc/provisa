@@ -22,10 +22,11 @@ import type { CameraCommand } from "../../pages/tables/profile3d/Stage3D";
 import type { GraphHover } from "./graphScene";
 import { hoverBody } from "./hoverBody";
 import { MoreFacts } from "./nodeFacts";
-import { LANES, connectedTo, laneMermaid, type Lane, type LaneDiagram } from "./laneDiagram";
+import { connectedTo, laneMermaid, type Lane, type LaneDiagram } from "./laneDiagram";
 import { ProvisaGraph } from "../provisa-graph/ProvisaGraph";
 import type { LanesOptions } from "../provisa-graph/lanes";
 import { laneGraph } from "./laneGraph";
+import type { EntityKind } from "../../api/entities";
 
 export function LaneStage({
   diagram,
@@ -59,14 +60,18 @@ export function LaneStage({
   const { t } = useTranslation();
   const laneTitle = useCallback((l: Lane) => t(`graph3d.lane_${l}`), [t]);
   const moreLabel = useCallback((count: number) => t("graph3d.moreColumns", { count }), [t]);
-  const graph = useMemo(() => laneGraph(diagram, moreLabel), [diagram, moreLabel]);
+  const entityLabel = useCallback((kind: EntityKind) => t(`termEntity.kind_${kind}`), [t]);
+  const graph = useMemo(
+    () => laneGraph(diagram, moreLabel, entityLabel),
+    [diagram, moreLabel, entityLabel],
+  );
   const lanes = useMemo<LanesOptions>(
     () => ({
-      lanes: LANES.map((l) => ({ id: l, title: laneTitle(l) })),
-      beside: "term",
+      lanes: diagram.lanes.map((l) => ({ id: l, title: laneTitle(l) })),
+      beside: diagram.beside,
       tight: bare,
     }),
-    [laneTitle, bare],
+    [diagram.lanes, diagram.beside, laneTitle, bare],
   );
   const neighbourhood = useCallback((id: string) => connectedTo(diagram, id), [diagram]);
   // A "+N columns" node's line is no edge of the graph: it has no card.
