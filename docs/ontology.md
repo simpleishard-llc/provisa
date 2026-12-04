@@ -87,9 +87,9 @@ A table relationship between two grounded tables proposes a glossary edge betwee
 
 | Kind | Proposed edge |
 | --- | --- |
-| Hierarchical |  — the one-side term is the whole |
-| Related |  |
-| Lookup |  |
+| Hierarchical | `PART_OF` — the one-side term is the whole |
+| Related | `RELATED_TO` |
+| Lookup | `VALID_VALUE_OF` |
 | Identity | None — it resolves to one subject |
 
 However many table relationships state the same pairing, the two terms share one edge of a type. A steward confirms or rejects the proposal on the term edge list; confirming records who decided and when. A steward never picks a term edge type for an individual table relationship — the kind does it.
