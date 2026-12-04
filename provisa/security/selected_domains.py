@@ -21,7 +21,7 @@ table of a domain outside it.
 AI-assisted call sees, since nothing binds a scope for it.
 """
 
-# Requirements: REQ-2253
+# Requirements: REQ-2253, REQ-2376
 
 from __future__ import annotations
 
@@ -112,3 +112,41 @@ def refuse_whole_org(what: str) -> None:
         raise PermissionError(
             f"{what} spans every domain, beyond the domains selected in the domain filter"
         )
+
+
+# REQ-2376: the domains a request's WILDCARDS reach -- a Cypher node or relationship with no label
+# or type, a variable-length walk of no type, a SPARQL pattern with an unbound predicate or class,
+# a search, a catalog listing. Separate from the AI-assisted scope above, which refuses explicit
+# references too: here an explicit reference is governed by the role alone, and only what the
+# statement does not name is narrowed. Unbound is no selection (None): a request that sends none
+# (an API client, another front door) keeps the role's own surface, as the design requires.
+_WILDCARDS: ContextVar[frozenset[str] | None] = ContextVar("provisa_wildcard_domains", default=None)
+
+
+@contextmanager
+def wildcards_within(selection: frozenset[str] | None) -> Generator[None]:
+    """Bind the navbar filter's ``selection`` (raw domain ids, None for none) as the domains the
+    request's wildcards reach, for the block."""
+    token = _WILDCARDS.set(selection)
+    try:
+        yield
+    finally:
+        _WILDCARDS.reset(token)
+
+
+def wildcard_selection() -> frozenset[str] | None:
+    """The bound wildcard selection, or None when none narrows this request."""
+    return _WILDCARDS.get()
+
+
+def wildcard_admits(domain_id: str | None) -> bool:
+    """Whether a wildcard may reach an object of ``domain_id``: no selection is bound, the domain
+    is selected, or it is a system domain (REQ-2376: system domains are always included). An
+    object of no domain is the no-domain domain, whose id in a selection is ""."""
+    selection = _WILDCARDS.get()
+    if selection is None:
+        return True
+    from provisa.security.rights import SYSTEM_DOMAINS
+
+    domain = domain_id or ""
+    return domain in selection or domain in SYSTEM_DOMAINS

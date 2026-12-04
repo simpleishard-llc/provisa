@@ -26,7 +26,7 @@ Mixed into _Translator beside PathFunctionsMixin, which routes a path function w
 unlabelled end here.
 """
 
-# Requirements: REQ-348, REQ-751, REQ-753, REQ-767
+# Requirements: REQ-348, REQ-751, REQ-753, REQ-767, REQ-2376
 
 from __future__ import annotations
 
@@ -419,6 +419,10 @@ class SessionWalkMixin:  # REQ-348
                 continue
             own = nm.catalog_name == walk.catalog_name
             if not own and label not in ends and labels is not None and nm.type_name not in labels:
+                continue
+            # REQ-2376: a model node no label names is a wildcard, within the filter's selection.
+            named = labels is not None and nm.type_name in labels
+            if not own and not named and not self._lm.wildcard_reaches(label):
                 continue
             table = exp.Table(
                 this=exp.Identifier(this=nm.sql_table_name, quoted=True),

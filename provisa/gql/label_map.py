@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from provisa.compiler.sql_gen import CompilationContext
     from provisa.compiler.sql_types import JunctionMeta
 
-# Requirements: REQ-351, REQ-392, REQ-394, REQ-467, REQ-471, REQ-574
+# Requirements: REQ-351, REQ-392, REQ-394, REQ-467, REQ-471, REQ-574, REQ-2376
 
 # REQ-1320: star-schema modeling role → the additional node label Neo4j clients see.
 _ROLE_LABELS = {"fact": "Fact", "dimension": "Dimension"}
@@ -464,16 +464,19 @@ class CypherLabelMap:  # REQ-351, REQ-392, REQ-574
         are no label or type of the graph."""
         procedure = name.lower()
         values: set[str]
+        # REQ-2376: a schema listing is a wildcard -- it lists what the domain filter's
+        # selection reaches.
+        listed = [nm for t, nm in self.nodes.items() if self.wildcard_reaches(t)]
         if procedure == "db.labels":
             column = "label"
-            values = {nm.table_label for nm in self.nodes.values()}
-            values |= {nm.domain_label for nm in self.nodes.values() if nm.domain_label}
+            values = {nm.table_label for nm in listed}
+            values |= {nm.domain_label for nm in listed if nm.domain_label}
         elif procedure == "db.relationshiptypes":
             column = "relationshipType"
-            values = {r.rel_type for r in self.relationships.values()}
+            values = {r.rel_type for r in self.relationships.values() if self.wildcard_rel(r)}
         elif procedure == "db.propertykeys":
             column = "propertyKey"
-            values = {key for nm in self.nodes.values() for key in nm.properties}
+            values = {key for nm in listed for key in nm.properties}
         else:
             return None
         return column, sorted(v for v in values if not v.startswith("__"))
@@ -547,6 +550,12 @@ class CypherLabelMap:  # REQ-351, REQ-392, REQ-574
                 # as intermediate hops without contradictory join conditions.
                 if rel_types is None and rel.constant_source:
                     continue
+                # REQ-2376: a walk of no type is a wildcard -- each hop lands only where the
+                # domain filter's selection reaches, or on the end the caller names.
+                if rel_types is None and not self.wildcard_rel(
+                    rel, frozenset((start_label, end_label))
+                ):
+                    continue
                 # Forward edge
                 if rel.source_label == cur_label:
                     key = _used_key(rel, "fwd")
@@ -607,6 +616,32 @@ class CypherLabelMap:  # REQ-351, REQ-392, REQ-574
         end, a domain label among them) -- and then its parameters are required as for any read."""
         nm = self.nodes.get(type_name)
         return nm is None or not nm.parameterized or type_name == named
+
+    def wildcard_reaches(self, type_name: str) -> bool:
+        """Whether a wildcard -- a node no label names, a hop no type names -- may land on
+        ``type_name`` (REQ-2376): its domain is in the domain filter's selection bound for the
+        request, or a system domain, or no selection is bound. A graph session's own nodes are
+        the principal's, of no model domain, and always reached."""
+        from provisa.security.selected_domains import wildcard_admits
+
+        nm = self.nodes.get(type_name)
+        return nm is None or is_session_node(nm) or wildcard_admits(nm.domain_id)
+
+    def free_end_reads(self, type_name: str, named: str | None = None) -> bool:
+        """``end_reads`` for a pattern's end, which also keeps a free end (``named`` is not
+        ``type_name``) within the domains a wildcard reaches (REQ-2376). An end its label names
+        is governed by the role alone."""
+        return self.end_reads(type_name, named) and (
+            type_name == named or self.wildcard_reaches(type_name)
+        )
+
+    def wildcard_rel(self, rel: RelationshipMapping, named: frozenset[str] = frozenset()) -> bool:
+        """Whether a hop no type names may be ``rel`` (REQ-2376): each end is one a wildcard
+        reaches, or a table the pattern names (``named``)."""
+        return all(
+            end in named or self.wildcard_reaches(end)
+            for end in (rel.source_label, rel.target_label)
+        )
 
     def touches_parameterized(self, rel: RelationshipMapping) -> bool:
         """Whether either end of ``rel`` is a parameterized table, which no path includes, named

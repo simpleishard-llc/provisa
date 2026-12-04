@@ -21,7 +21,7 @@ A repetition's path mode decides what it keeps: WALK keeps a row per walk, REACH
 property paths) each pair of ends once. TRAIL, ACYCLIC and SIMPLE are refused by name.
 """
 
-# Requirements: REQ-2135, REQ-348
+# Requirements: REQ-2135, REQ-348, REQ-2376
 
 from __future__ import annotations
 
@@ -472,10 +472,13 @@ class PathExprMixin:  # REQ-2135
         if isinstance(path, EdgeStep):
             rels = [r for r in self._lm.relationships.values() if r.rel_type == path.rel_type]
         else:
+            # REQ-2376: every type but some is a wildcard, within the domain filter's selection.
             rels = [
                 r
                 for r in self._lm.relationships.values()
-                if r.rel_type not in path.rel_types and not r.constant_source
+                if r.rel_type not in path.rel_types
+                and not r.constant_source
+                and self._lm.wildcard_rel(r)
             ]
         # REQ-2135: a path never goes through a parameterized table.
         return [r for r in rels if not self._lm.touches_parameterized(r)]

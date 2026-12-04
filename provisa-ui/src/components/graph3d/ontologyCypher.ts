@@ -10,7 +10,8 @@
 
 // REQ-2174 (amended 2026-11-26, A CONNECTED ONTOLOGY GRAPH IS ONE QUERY): All hops, which no fixed
 // GraphQL nesting can express, opens as one Cypher variable-length query over the same model, from
-// the terms the view's root read.
+// the terms the view's root read. REQ-2376: every label and type it writes is named, and every
+// walk is bounded, so the filter's selection never changes what it answers.
 
 import { dataGraphql, metaReader, rootQuery } from "../../api/metaGraph";
 
@@ -31,10 +32,6 @@ export interface Hop {
 export interface TermsGraph {
   label: string;
   links: string[];
-  /** The relationship types, none of them a term link, that also join two terms (a relationship a
-   * modeller registered from the terms to themselves, say): none today in the seed, read from the
-   * server's graph, so an untyped term-to-term hop is written only as far as it answers the same. */
-  otherLinks: string[];
   columns: Hop | null;
   columnTable: Hop | null;
   tables: Hop | null;
@@ -162,14 +159,9 @@ export async function termsCypherGraph(role: string): Promise<TermsGraph> {
   const columns = labelOf(idOf(META.columns));
   const tablesLabel = labelOf(idOf(META.tables));
   const columnTable = hopOf(rels, tablesLabel, columns, null, "a column's table");
-  const termLinks = new Set(links);
-  const otherLinks = rels
-    .filter((r) => r.source === label && r.target === label && !termLinks.has(r.type))
-    .map((r) => r.type);
   return {
     label,
-    links: [...termLinks].sort(),
-    otherLinks: [...new Set(otherLinks)].sort(),
+    links: [...new Set(links)].sort(),
     columns: hopOf(rels, label, columns, TERM_REFS, "a term's columns"),
     // Served from the table to its columns: the hop reaches the table, against its direction.
     columnTable:
@@ -324,7 +316,7 @@ export function allHopsCypher(
     const conds = kept.filter((c): c is string => c !== null);
     const root = one ? `(${from}:${label} {id: ${ids[0]}})` : `(${from}:${label})`;
     return (
-      `MATCH ${root}-[:${types}*0..${depth}]-(${end}${end === "a" ? `:${label}` : ""})` +
+      `MATCH ${root}-[:${types}*0..${depth}]-(${end}:${label})` +
       (conds.length === 0 ? "" : ` WHERE ${conds.join(" AND ")}`)
     );
   };
@@ -359,24 +351,12 @@ export function drawnCypher(
 }
 
 /** The single hop ``a`` to a term ``b`` over the links the view keeps, binding ``r``, where ``cond``
- * holds of ``b``. A walk of several hops stays typed (an untyped one runs through every relationship
- * of every label between its ends). One hop between two terms is served by the term links and
- * ``graph.otherLinks`` alone, so it is written as the shorter of: the kept types, ``[r:A|B]``; or no
- * type, ``[r]``, with ``NOT type(r) IN [<the types left out>]`` when any is -- the link types the
- * view filters out and ``otherLinks`` -- so that, when the view keeps every link type and no other
- * type joins two terms, the hop names no type at all. The kept types win a tie. */
+ * holds of ``b``. Every type is named (REQ-2376: a query the product writes has no wildcard -- a hop
+ * of no type reaches only the domains the navbar filter selects, whatever the view drew). */
 function linkHop(graph: TermsGraph, edgeTypes: readonly string[], cond: string): string {
   const types = keptLinks(graph, edgeTypes);
   if (types === null) throw new Error("a hop over no link type the view keeps");
-  const kept = new Set(types.split("|"));
-  const left = [...graph.links.filter((t) => !kept.has(t)), ...graph.otherLinks].sort();
-  const label = graph.label;
-  const typed = `OPTIONAL MATCH (a)-[r:${types}]->(b:${label}) WHERE ${cond}`;
-  if (left.length === 0) return `OPTIONAL MATCH (a)-[r]->(b:${label}) WHERE ${cond}`;
-  const untyped =
-    `OPTIONAL MATCH (a)-[r]->(b:${label}) ` +
-    `WHERE NOT type(r) IN [${left.map(quoted).join(", ")}] AND ${cond}`;
-  return untyped.length < typed.length ? untyped : typed;
+  return `OPTIONAL MATCH (a)-[r:${types}]->(b:${graph.label}) WHERE ${cond}`;
 }
 
 /** The term link types the view keeps, as a Cypher type alternation; null when it keeps none. */
