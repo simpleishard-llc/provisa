@@ -94,16 +94,15 @@ def form_of(side: exp.Expr) -> str:
 
 
 @functools.lru_cache(maxsize=8192)
-def registered_form(template: str) -> str:
-    """A registered relationship's side, written with ``{alias}`` for its table, as
-    :func:`form_of` writes a statement's.
+def registered_form(side: exp.Expr) -> str:
+    """A registered relationship's side, a tree whose columns name their table by the alias hole
+    (``sql_types.hole_column``), as :func:`form_of` writes a statement's.
 
-    Kept by its text: the form is that text's alone, so a relationship saved with another side is
-    another text and its own form, and none can be served stale. Every statement's guard asks
-    for every registered relationship's (``sql_validator.computed_joins``), each a parse."""
-    import sqlglot
-
-    return form_of(sqlglot.parse_one(template.replace("{alias}", _ANY), read="postgres"))
+    Kept by the side's tree (equal trees hash alike): the form is that tree's alone, so a
+    relationship saved with another side is another tree and its own form, and none can be served
+    stale. Every statement's guard asks for every registered relationship's
+    (``sql_validator.computed_joins``)."""
+    return form_of(side)
 
 
 @dataclass(frozen=True)

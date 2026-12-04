@@ -806,6 +806,7 @@ def computed_joins(
     from sqlglot import exp as _exp
 
     from provisa.compiler.join_guard import registered_form
+    from provisa.compiler.sql_types import hole_column, json_key_side
 
     type_to_meta = {meta.type_name: meta for meta in ctx.tables.values()}
     computed: set[tuple[int, int, str, str]] = set()
@@ -814,7 +815,9 @@ def computed_joins(
         src = type_to_meta.get(type_name)
         if not src:
             continue
-        target_side = registered_form(jm.target_expr or f'{{alias}}."{jm.target_column}"')
+        target_side = registered_form(
+            jm.target_expr if jm.target_expr is not None else hole_column(jm.target_column)
+        )
         if jm.source_constant is not None:
             literal = (
                 _exp.Literal.string(jm.source_constant)
@@ -828,11 +831,9 @@ def computed_joins(
         if jm.source_expr is not None:
             source_side = registered_form(jm.source_expr)
         elif jm.source_json_key is not None:
-            source_side = registered_form(
-                f"JSON_EXTRACT_SCALAR({{alias}}.\"{jm.source_column}\", '$.{jm.source_json_key}')"
-            )
+            source_side = registered_form(json_key_side(jm.source_column, jm.source_json_key))
         elif jm.target_expr is not None:
-            source_side = registered_form(f'{{alias}}."{jm.source_column}"')
+            source_side = registered_form(hole_column(jm.source_column))
         else:
             continue  # a plain column pair: approved_joins
         computed.add((src.table_id, jm.target.table_id, source_side, target_side))

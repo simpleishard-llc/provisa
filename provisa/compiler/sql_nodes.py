@@ -22,16 +22,14 @@ statement.
 
 from __future__ import annotations
 
-import functools
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.compiler.params import ParamCollector
 from provisa.compiler.sql_rewrite import _common_cast_type, _types_compatible
-from provisa.compiler.sql_types import CompilationContext, JoinMeta, TableMeta
+from provisa.compiler.sql_types import CompilationContext, JoinMeta, TableMeta, fill_alias
 
 #: The virtual columns (``sql_where._VIRTUAL_COLS``), answered at compile time.
 _VIRTUAL_COLS = frozenset({"_name_", "_domain_"})
@@ -167,29 +165,10 @@ def join_column(alias: str | None, column: str, my_type: str, other_type: str) -
     return node
 
 
-@functools.lru_cache(maxsize=1024)
-def _alias_template(template: str) -> exp.Expr:
-    from provisa.compiler.sql_validator import READ
-
-    # REQ-913: admin-rule an administrator's relationship expression with its {alias} hole, read
-    # once per expression (memoized) and the alias set as a node per use (``aliased``).
-    return sqlglot.parse_one(template.replace("{alias}", _ALIAS_HOLE), read=READ)
-
-
-#: The hole an administrator's relationship expression has for its table's alias.
-_ALIAS_HOLE = "__provisa_alias__"
-
-
-def aliased(template: str, alias: str) -> exp.Expr:
-    """An administrator's relationship expression (a join's ``source_expr``/``target_expr``) with
-    its ``{alias}`` hole filled by ``alias``, as a node. The node walk sets the table of each
-    column the hole qualifies (``Expression.transform`` was considered: it rebuilds every node of
-    the expression for a change to a few columns' table)."""
-    node = _alias_template(template).copy()
-    for column in node.find_all(exp.Column):
-        if column.table == _ALIAS_HOLE:
-            column.set("table", ident(alias))
-    return node
+def aliased(side: exp.Expr, alias: str) -> exp.Expr:
+    """A join's computed side (``source_expr``/``target_expr``, a tree with an alias hole) read
+    under ``alias``, the alias double-quoted (:func:`sql_types.fill_alias`)."""
+    return fill_alias(side, alias)
 
 
 @dataclass(frozen=True)
