@@ -31,6 +31,7 @@ const QUERY_METRIC: ServedCommand = {
     cypher: "provisa.query_metric",
     rest: "provisa.query_metric",
     mcp: null,
+    grpc: "provisa_query_metric",
   },
 };
 

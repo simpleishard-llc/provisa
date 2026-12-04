@@ -14,7 +14,7 @@
 // builder the server's own surfaces share). Cypher, GraphQL, REST, gRPC and JSON:API call the
 // system command provisa.query_metric(metric, dimensions, filters) (REQ-1008:
 // core/system_commands.yaml), each as that surface calls a command (commandQueries.ts); gRPC names
-// it by its GraphQL binding (grpc/server.py CallCommand). The Explore MCP chat has no metric tool,
+// it by its served gRPC name, its GraphQL binding (grpc/server.py CallCommand). The Explore MCP chat has no metric tool,
 // so MCP asks it to run the SQL read with run_sql (api/mcp/chat.py). SPARQL is not offered: the
 // command is excluded from it and its vocabulary holds no metric. OData is not offered: it serves
 // no aggregate ($apply is refused, api/odata/query.py).
@@ -39,8 +39,6 @@ import { explorerHandoff } from "../../lib/explorerHandoff";
 
 /** The system command a metric is evaluated by (core/system_commands.yaml). */
 export const QUERY_METRIC = "provisa.query_metric";
-/** Its GraphQL binding: the name gRPC calls it by (grpc/server.py command_named "graphql"). */
-export const QUERY_METRIC_GRAPHQL = "provisa_query_metric";
 /** The Explore MCP chat's tool that runs a SQL read (api/mcp/chat.py _TOOLS). */
 export const RUN_SQL_TOOL = "run_sql";
 /** The reserved schema a metric is read from in SQL (compiler/metric_expand.py METRICS_SCHEMA). */
@@ -134,19 +132,12 @@ export function metricQueryLink(
     return { to: "/explore", state: { mcpQuestion: ask } };
   }
   if (served === null) throw new Error(`${QUERY_METRIC} is not served on ${surface}`);
-  const values = commandValues(metric, read);
-  if (surface === "grpc") {
-    const args = Object.fromEntries(
-      Object.entries(values).map(([n, v]) => [n, v.kind === "scalar" ? v.value : v.text]),
-    );
-    return {
-      to: "/grpc",
-      state: {
-        grpcCommand: QUERY_METRIC_GRAPHQL,
-        grpcBody: { name: QUERY_METRIC_GRAPHQL, args },
-        autoRun: true,
-      },
-    };
-  }
-  return commandQueryLink(surface, QUERY_METRIC_CALL, served, reader, values, mcpAsk);
+  return commandQueryLink(
+    surface,
+    QUERY_METRIC_CALL,
+    served,
+    reader,
+    commandValues(metric, read),
+    mcpAsk,
+  );
 }
