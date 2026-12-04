@@ -271,27 +271,14 @@ def _hub_of_key(boot) -> dict[str, str]:
 
 def test_cypher_walks_from_each_inquiry_to_its_own_hub_row(inquiry):
     # REQ-2281 (amended 2026-12-03): the authoritative table is related to the hub through its
-    # key, as a resolved entity's sources are through their names and identifiers.
+    # key, as a resolved entity's sources are through their names and identifiers. The walk names
+    # the inquiries table's label: the hub's values table also reaches the hub, on hub_key.
     rows = _cypher(
         inquiry,
-        "MATCH (q)-[:IS_INQUIRY]->(i:Inquiry) RETURN q.id AS id, i.hub_key AS hub_key ORDER BY id",
+        "MATCH (q:Inquiries)-[:IS_INQUIRY]->(i:Inquiry) "
+        "RETURN q.id AS id, i.hub_key AS hub_key ORDER BY id",
     )
     hub = _hub_of_key(inquiry)
-    walked = _cypher(
-        inquiry,
-        "MATCH (q)-[r:IS_INQUIRY]->(i:Inquiry) RETURN labels(q) AS labels, q AS q, r AS r, "
-        "i.hub_key AS hub_key",
-    )
-    print("WALKED", json.dumps(walked, default=str))
-    print(
-        "PAIRS",
-        json.dumps(
-            _cypher(
-                inquiry,
-                "MATCH (q)-[r:IS_INQUIRY]->(i) RETURN DISTINCT labels(q) AS q, labels(i) AS i",
-            )
-        ),
-    )
     assert [(str(r["id"]), r["hub_key"]) for r in rows] == [
         ("1", hub["1"]),
         ("2", hub["2"]),
