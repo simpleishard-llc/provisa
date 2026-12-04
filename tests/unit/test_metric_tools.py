@@ -45,19 +45,17 @@ def _metric(name: str, visible_to: list[str], **kw) -> SimpleNamespace:
 
 
 def _make_state():
-    """Fake AppState: two role contexts + config metrics with mixed visibility."""
-    config = SimpleNamespace(
-        metrics=[
-            _metric(
-                "net_revenue",
-                ["analyst", "hr"],  # REQ-2153: a grant names its roles
-                datatype="decimal",
-                description="Net revenue",
-                ai_context="Revenue after refunds.",
-            ),
-            _metric("headcount", ["hr"], from_fact="employees"),
-        ]
-    )
+    """Fake AppState: two role contexts + the metric registry with mixed visibility."""
+    registry = [
+        _metric(
+            "net_revenue",
+            ["analyst", "hr"],  # REQ-2153: a grant names its roles
+            datatype="decimal",
+            description="Net revenue",
+            ai_context="Revenue after refunds.",
+        ),
+        _metric("headcount", ["hr"], from_fact="employees"),
+    ]
     from provisa.core.builtin_commands import declared
 
     # REQ-1008: the system commands, granted to the two roles as the build widens viewer's grant.
@@ -68,7 +66,10 @@ def _make_state():
             commands[fn["name"]] = fn
     return RoleState(
         contexts={"analyst": SimpleNamespace(tables={}), "hr": SimpleNamespace(tables={})},
-        config=config,
+        # The registry the build publishes (state.metrics): fact-derived metrics included, which
+        # the loaded config never holds.
+        metrics={m.name: m for m in registry},
+        config=SimpleNamespace(metrics=[]),
         tracked_functions=commands,
         tracked_webhooks={},
         roles={
@@ -149,15 +150,36 @@ def _call(metric: str, dimensions: str = "", filters: str | None = None) -> dict
     return {"metric": metric, "dimensions": dimensions, "filters": filters}
 
 
-async def test_query_metric_unknown_metric_raises(state):
-    with pytest.raises(ValueError, match="ghost"):
+async def test_query_metric_unknown_metric_is_a_named_404(state):
+    from provisa.api.errors import ApiError
+
+    with pytest.raises(ApiError, match="ghost") as refused:
         await metric_commands.query_metric(_call("ghost"), state, "analyst")
+    assert (refused.value.status_code, refused.value.code) == (404, "schema.metric_not_found")
 
 
-async def test_query_metric_invisible_metric_raises(state):
-    # headcount is visible only to hr — for analyst it is an unknown metric.
-    with pytest.raises(ValueError, match="headcount"):
+async def test_query_metric_invisible_metric_is_a_named_404(state):
+    from provisa.api.errors import ApiError
+
+    # headcount is visible only to hr — for analyst it is not found.
+    with pytest.raises(ApiError, match="headcount") as refused:
         await metric_commands.query_metric(_call("headcount"), state, "analyst")
+    assert refused.value.status_code == 404
+
+
+async def test_query_metric_reads_a_fact_derived_metric_from_the_registry(state, monkeypatch):
+    """A fact's metric (REQ-1320) is in the registry, never in the loaded config: it is found."""
+    from provisa.api import metric_commands as mc
+
+    executed: list[str] = []
+
+    async def _execute(sql, role, _state):
+        executed.append(sql)
+        return QueryResult(rows=[(7,)], column_names=["value"])
+
+    monkeypatch.setattr("provisa.pgwire._pipeline.execute_sql_batch", _execute)
+    assert await mc.query_metric(_call("headcount"), state, "hr") == [{"value": 7}]
+    assert executed == ["SELECT value FROM metrics.headcount"]
 
 
 async def test_query_metric_routes_through_governed_pipeline(state, monkeypatch):

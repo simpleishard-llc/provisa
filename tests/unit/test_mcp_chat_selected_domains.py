@@ -287,7 +287,7 @@ async def test_a_selection_lists_only_metrics_within_it(monkeypatch):
         expression="SUM(customers.id)",
         visible_to=["analyst"],
     )
-    state.config.metrics = [metric]
+    state.metrics = {metric.name: metric}  # the registry the build publishes
     monkeypatch.setattr(
         "provisa.compiler.metric_expand.metric_reference_tables", lambda _n, _e: ["customers"]
     )

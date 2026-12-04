@@ -46,7 +46,7 @@ const reader: MetaReader = {
       types: [
         {
           name: "Query",
-          fields: [{ name: "provisaQueryMetric", type: { kind: "SCALAR", name: "JSON" } }],
+          fields: [{ name: "m__provisaQueryMetric", type: { kind: "SCALAR", name: "JSON" } }],
         },
       ],
     },
@@ -67,6 +67,21 @@ describe("a metric's query on each surface", () => {
 
   it("reads the metric's value alone in SQL, never a wildcard (REQ-2376)", () => {
     expect(metricSql(METRIC)).toBe(`SELECT value FROM metrics.${METRIC}`);
+  });
+
+  it("is not offered on GraphQL though provisa.query_metric is served there (REQ-2377)", () => {
+    // A metric's GraphQL query is its SQL converted to GraphQL, not the command call, and no
+    // SQL-to-GraphQL conversion exists yet (REQ-2377): GraphQL is left out until it does.
+    expect(reader.schema.rootType(EXAMPLES.served.graphql_field ?? "")).not.toBeNull();
+    expect(metricSurfaces(EXAMPLES.served, reader)).toEqual([
+      "cypher",
+      "sql",
+      "rest",
+      "grpc",
+      "jsonapi",
+      "mcp",
+    ]);
+    expect(EXAMPLES.links).not.toHaveProperty("graphql");
   });
 
   it("is offered on SQL and MCP alone while the role is not served provisa.query_metric", () => {
