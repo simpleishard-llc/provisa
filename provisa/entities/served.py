@@ -40,7 +40,7 @@ from provisa.compiler.naming import library_table_alias
 from provisa.compiler.ontology_classes import CLASS_TABLE_ID_FLOOR
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.entities.build import HUB_COLUMNS, LINK_COLUMNS, VALUE_COLUMNS
-from provisa.entities.model import ENTITIES_DOMAIN_ID
+from provisa.entities.model import ENTITIES_DOMAIN_ID, KEY_ROLE
 
 #: The schema every hub is registered under; a link table is registered under its domain's id.
 ENTITY_SCHEMA = ENTITIES_DOMAIN_ID
@@ -368,16 +368,21 @@ def served_candidates(
 
 #: REQ-2281 (amended 2026-12-01): the roles whose groundings relate their table to the hub. An
 #: attribute is carried, not matched, so its values relate nothing; there is no surrogate role
-#: (amended 2026-12-02).
-RELATED_ROLES = frozenset({"name", "identifier"})
+#: (amended 2026-12-02). A keyed entity's authoritative key relates its table to the hub (amended
+#: 2026-12-03, cddda6318b): each authoritative row is one hub row, linked from its key.
+RELATED_ROLES = frozenset({"name", "identifier", KEY_ROLE})
 
 
 def _joinable(source: dict) -> bool:
-    """Whether a grounding's column joins its link table's text ``raw_value`` as it is: a text
-    column. A grounding of another type still feeds the link table, and its table is related to
-    the hub through its text groundings."""
+    """Whether a grounding's column joins its link table's text ``raw_value``: a text column, or
+    a keyed entity's authoritative key of any type (REQ-2281 amended 2026-12-03, cddda6318b),
+    whose link row holds the key as text (``build._table_observations``), so the authoritative
+    table is always related to its hub. A name or identifier grounding of another type still
+    feeds the link table, and its table is related to the hub through its text groundings."""
     from provisa.security.masking import is_text_type
 
+    if source["role"] == KEY_ROLE:
+        return True
     return source.get("data_type") is not None and is_text_type(source["data_type"])
 
 
@@ -426,8 +431,8 @@ def build_rows(
 ) -> tuple[list[dict], list[dict]]:
     """The table rows and relationship rows a schema build adds: each built hub and values table,
     each built link table, one relationship from each built values table to its hub on
-    ``hub_key``, and one relationship from each table with a name or identifier
-    grounding to its built hub through its domain's built link table. ``sources`` are the
+    ``hub_key``, and one relationship from each table with a name, identifier or authoritative
+    key grounding (:data:`RELATED_ROLES`) to its built hub through its domain's built link table. ``sources`` are the
     ``groundings.entity_sources`` rows; ``registered`` the build's registered relationships, which
     suppress a generated one on the same columns."""
     from provisa.entities.relationships import generated_relationships

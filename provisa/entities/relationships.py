@@ -18,8 +18,8 @@ marked generated.
 
 One per table and entity: a source row resolves to one hub row whichever of its grounded columns
 resolved it, so its table relates to the entity once, however many of its columns are grounded.
-The relationship joins through the table's most decisive grounded column -- an identifier before
-a name, then by column name -- and its junction discriminator is that column's
+The relationship joins through the table's most decisive grounded column -- a keyed entity's
+authoritative key, then an identifier before a name, then by column name -- and its junction discriminator is that column's
 link ``source_ref`` (``<table>.<column>``), so the edge reads only the links drawn from that
 column. The link's other columns -- the score and how it matched among them -- are the edge's
 properties. None is generated for a table a registered relationship already joins to the hub on
@@ -35,6 +35,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from provisa.compiler.naming import entity_relationship_type
+from provisa.entities.model import KEY_ROLE
 
 
 class Tagged(Protocol):
@@ -140,8 +141,9 @@ def relationship_id(entity_name: str, table_name: str) -> str:
 
 
 #: The order a table's grounded columns are chosen in to join it to the hub: the most decisive
-#: role first (REQ-2281 amended 2026-12-02: there is no surrogate role).
-JOIN_ROLE_ORDER: tuple[str, ...] = ("identifier", "name")
+#: role first (REQ-2281 amended 2026-12-02: there is no surrogate role). A keyed entity's
+#: authoritative key comes first (amended 2026-12-03, cddda6318b): it is the hub row's identity.
+JOIN_ROLE_ORDER: tuple[str, ...] = (KEY_ROLE, "identifier", "name")
 
 
 def _joins(registered: dict, a: int, a_col: str, b: int, b_col: str) -> bool:

@@ -19,7 +19,12 @@ name, made a keyed entity as the Make-entity dialog makes it.
 * a refresh builds one hub row per inquiry, each linked from its key with score 1, two inquiries of
   the same type and message staying apart;
 * the hub is served: SQL reads it, and Cypher matches its rows under the entity's label,
-  ``Inquiry``.
+  ``Inquiry``;
+* the inquiries table is related to the hub through its key, so Cypher walks from each inquiry row
+  to its own hub row under ``IS_INQUIRY``, as a resolved entity's sources reach their hub;
+* a confirmed RELATED_TO term edge from ``inquiry`` to a resolved entity's term (``animal``, the
+  pets by name), stated by the relationship ``inquiries.pet_id -> pets.id``, yields one entity edge
+  per inquiry, from its hub row to its pet's, which Cypher walks under the term edge's alias.
 
 Lands on the TEST instance only: one real server over a database the harness creates."""
 
@@ -46,6 +51,18 @@ _PASSWORD = "correct horse"
 _DOMAIN = "petstore"
 
 
+def _columns(columns: tuple[tuple[str, str], ...]) -> list[dict]:
+    return [
+        {
+            "name": name,
+            "data_type": kind,
+            "visible_to": ["org_admin"],
+            "is_primary_key": name == "id",
+        }
+        for name, kind in columns
+    ]
+
+
 def _model() -> dict:
     hashed = bcrypt.hashpw(_PASSWORD.encode(), bcrypt.gensalt()).decode()
     return {
@@ -66,20 +83,34 @@ def _model() -> dict:
                 "domain_id": _DOMAIN,
                 "schema": "public",
                 "table": "inquiries",
-                "columns": [
-                    {
-                        "name": name,
-                        "data_type": kind,
-                        "visible_to": ["org_admin"],
-                        "is_primary_key": name == "id",
-                    }
-                    for name, kind in (
+                "columns": _columns(
+                    (
                         ("id", "bigint"),
                         ("pet_id", "bigint"),
                         ("inquiry_type", "varchar"),
                         ("message", "varchar"),
                     )
-                ],
+                ),
+            },
+            {
+                "source_id": "sales-pg",
+                "domain_id": _DOMAIN,
+                "schema": "public",
+                "table": "pets",
+                "columns": _columns((("id", "bigint"), ("name", "varchar"))),
+            },
+        ],
+        "relationships": [
+            {
+                "id": "inquiry-pet",
+                "source_table_id": "inquiries",
+                "target_table_id": "pets",
+                "source_column": "pet_id",
+                "target_column": "id",
+                "cardinality": "many-to-one",
+                "alias": "about_pet",
+                "relation_kind": "related",
+                "relation_kind_confirmed": True,
             }
         ],
     }
@@ -103,6 +134,8 @@ def server():
                 "inquiry_type text, message text)"
             )
         )
+        conn.execute(sa.text("CREATE TABLE public.pets (id bigint PRIMARY KEY, name text)"))
+        conn.execute(sa.text("INSERT INTO public.pets VALUES (10, 'Biscuit'), (11, 'Mochi')"))
         conn.execute(
             sa.text(
                 "INSERT INTO public.inquiries VALUES "
@@ -221,3 +254,111 @@ def test_cypher_matches_the_inquiries_under_the_entity_label(inquiry):
     )
     hub = _sql(inquiry, "SELECT hub_key FROM entities.inquiry ORDER BY hub_key")
     assert [r["hub_key"] for r in body["rows"]] == [r["hub_key"] for r in hub]
+
+
+def _cypher(boot, query: str) -> list[dict]:
+    return _steward(boot, "POST", "/data/cypher", {"query": query})["rows"]
+
+
+def _hub_of_key(boot) -> dict[str, str]:
+    """Each inquiry's hub row, by its key, as its links hold it."""
+    links = _sql(
+        boot,
+        f"SELECT raw_value, hub_key FROM {_DOMAIN}.{_DOMAIN}_entity_links WHERE entity = 'inquiry'",
+    )
+    return {r["raw_value"]: r["hub_key"] for r in links}
+
+
+def test_cypher_walks_from_each_inquiry_to_its_own_hub_row(inquiry):
+    # REQ-2281 (amended 2026-12-03): the authoritative table is related to the hub through its
+    # key, as a resolved entity's sources are through their names and identifiers. The walk names
+    # the inquiries table's label: the hub's values table also reaches the hub, on hub_key.
+    rows = _cypher(
+        inquiry,
+        "MATCH (q:Inquiries)-[:IS_INQUIRY]->(i:Inquiry) "
+        "RETURN q.id AS id, i.hub_key AS hub_key ORDER BY id",
+    )
+    hub = _hub_of_key(inquiry)
+    assert [(str(r["id"]), r["hub_key"]) for r in rows] == [
+        ("1", hub["1"]),
+        ("2", hub["2"]),
+        ("3", hub["3"]),
+    ]
+
+
+@pytest.fixture(scope="module")
+def connected(inquiry):
+    """A resolved entity, animal, fed by the pets' names; the steward's confirmed RELATED_TO term
+    edge from inquiry to animal, aliased ABOUT, over the related relationship inquiries.pet_id ->
+    pets.id; hubs and edges built."""
+    animal = _steward(
+        inquiry,
+        "POST",
+        "/admin/glossary/terms",
+        {"name": "animal", "definition": "A pet, by its name", "domains": ["entities"]},
+    )
+    terms = {t["name"]: t["id"] for t in _steward(inquiry, "GET", "/admin/glossary/terms")}
+    listed = _steward(inquiry, "POST", "/admin/graphql", {"query": "{ tables { id tableName } }"})
+    assert "errors" not in listed, listed
+    [pets] = [t["id"] for t in listed["data"]["tables"] if t["tableName"] == "pets"]
+    moved = _steward(
+        inquiry,
+        "POST",
+        "/admin/glossary/refs/move",
+        {"table_id": pets, "column_name": "name", "to_term_id": animal["id"]},
+    )
+    assert moved["ok"] is True and "requested" not in moved, moved
+    created = _steward(
+        inquiry,
+        "POST",
+        "/admin/entities",
+        {
+            "term_id": animal["id"],
+            "sources": [{"table_id": pets, "column_name": "name", "role": "name"}],
+        },
+    )
+    assert created == {"name": "animal"}
+    _steward(
+        inquiry,
+        "POST",
+        f"/admin/glossary/terms/{terms['inquiry']}/edges",
+        {"to_term_id": animal["id"], "rel_type": "RELATED_TO", "alias": "ABOUT"},
+    )
+    assert _steward(inquiry, "POST", "/admin/entities/animal/refresh")["scan"]["state"] == "built"
+    assert _steward(inquiry, "POST", "/admin/entity-graph/refresh")["scan"]["state"] == "built"
+    return inquiry
+
+
+def test_a_confirmed_term_edge_from_the_keyed_entity_yields_its_entity_edges(connected):
+    # REQ-2281 rules 2 and 3: the keyed entity's authoritative rows state edges under the
+    # confirmed term edge exactly as a resolved entity's rows do: each inquiry's hub row to the
+    # hub row of the pet its pet_id locates.
+    inquiries = _hub_of_key(connected)
+    animals = {
+        r["display_name"]: r["hub_key"]
+        for r in _sql(connected, "SELECT hub_key, display_name FROM entities.animal")
+    }
+    edges = _sql(
+        connected,
+        f"SELECT from_key, type, to_key, origin, source_table FROM {_DOMAIN}.{_DOMAIN}_entity_edges",
+    )
+    assert sorted((r["from_key"], r["type"], r["to_key"]) for r in edges) == sorted(
+        [
+            (inquiries["1"], "ABOUT", animals["Biscuit"]),
+            (inquiries["2"], "ABOUT", animals["Mochi"]),
+            (inquiries["3"], "ABOUT", animals["Biscuit"]),
+        ]
+    )
+    assert {(r["origin"], r["source_table"]) for r in edges} == {("declared", "inquiries")}
+    rows = _cypher(
+        connected,
+        "MATCH (i:Inquiry)-[:ABOUT]->(a:Animal) RETURN i.hub_key AS inquiry, "
+        "a.display_name AS animal ORDER BY animal, inquiry",
+    )
+    assert sorted((r["inquiry"], r["animal"]) for r in rows) == sorted(
+        [
+            (inquiries["1"], "Biscuit"),
+            (inquiries["2"], "Mochi"),
+            (inquiries["3"], "Biscuit"),
+        ]
+    )
