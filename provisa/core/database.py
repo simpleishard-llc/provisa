@@ -1071,6 +1071,12 @@ class Connection:
             if foreign:
                 raise StoreSideViolation(self._handle, self._holds, foreign)
         with self._cancellable():
+            if (
+                isinstance(params, list)
+                and self._search_path
+                and self.capabilities.dialect == "postgresql"
+            ):
+                _begin_before_pipeline(self._sc)
             result = _buffered(self._sc.execute(stmt, params))
         if self._model_db is not None:
             from provisa.core.model_change import core_target, raw_target
@@ -1831,9 +1837,11 @@ def _scope_transactions(sc: sa.Connection, search_path: str) -> None:
     PgBouncer in transaction mode, whose DISCARD ALL lands only between transactions.
 
     psycopg 3 sends the text it caches as ``_begin_statement`` to open a transaction (simple
-    protocol, outside pipeline mode, which this module never enters) and clears that cache when the
-    connection's isolation level, read-only or deferrable setting changes; so this is applied
-    before each transaction or standalone statement, not once per checkout.
+    protocol outside pipeline mode; executemany's pipeline sends it on the extended protocol, which
+    refuses two commands, so :func:`_begin_before_pipeline` opens that transaction first) and
+    clears that cache when the connection's isolation level, read-only or deferrable setting
+    changes; so this is applied before each transaction or standalone statement, not once per
+    checkout.
     ``_unscope_transactions`` puts psycopg's own BEGIN back before the connection is checked in.
     tests/unit/test_pgbouncer_search_path.py pins this psycopg behaviour."""
     driver = _driver_connection(sc)
@@ -1841,6 +1849,25 @@ def _scope_transactions(sc: sa.Connection, search_path: str) -> None:
     if not driver._begin_statement.endswith(scoped):
         driver._begin_statement = b""  # psycopg rebuilds its own BEGIN from the settings
         driver._begin_statement = driver._get_tx_start_command() + scoped
+
+
+def _begin_before_pipeline(sc: sa.Connection) -> None:
+    """Open the transaction an executemany on ``sc`` is about to run in, with the scoped BEGIN of
+    :func:`_scope_transactions`, before psycopg enters pipeline mode for it (REQ-828).
+
+    psycopg 3 runs executemany in a pipeline, where its BEGIN goes out on the extended protocol;
+    PostgreSQL refuses ``BEGIN; SET LOCAL search_path ...`` there ("cannot insert multiple
+    commands into a prepared statement"). Sent here it goes on the simple protocol, as for every
+    other statement; inside the pipeline psycopg then finds the transaction open and sends no
+    BEGIN. The same one round trip: psycopg syncs the pipeline after its own BEGIN. Nothing is
+    sent in autocommit (no BEGIN at all) or with a transaction already open."""
+    from psycopg import pq
+
+    driver = _driver_connection(sc)
+    if driver.autocommit or driver.pgconn.transaction_status != pq.TransactionStatus.IDLE:
+        return
+    with driver.lock:
+        driver.wait(driver._start_query())
 
 
 def _unscope_transactions(sc: sa.Connection) -> None:
