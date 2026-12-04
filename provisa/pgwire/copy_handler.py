@@ -30,6 +30,8 @@ import re
 import struct
 from typing import TYPE_CHECKING, Any, Protocol
 
+import sqlglot.expressions as exp
+
 from provisa.compiler.definitions import NotAvailableHere
 from provisa.core.session_time_zone import bind_zone, reset_zone
 from provisa.pgwire.session_zone import refuse_other_zone
@@ -115,6 +117,7 @@ state = None  # module-level reference; replaced by tests via patch()
 
 
 def is_copy_sql(sql: str) -> bool:  # REQ-585
+    # REQ-913: client-utility -- COPY is read only as a command; the client's statement, read once
     return bool(_COPY_RE.match(sql))
 
 
@@ -317,10 +320,17 @@ async def _insert_rows(
 
     await ensure_write_pool(_state, source_id)
 
-    col_list = ", ".join(f'"{c}"' for c in col_names)
     # Positional placeholders in the form every direct driver takes ($1 … $n).
-    placeholders = ", ".join(f"${i}" for i in range(1, len(col_names) + 1))
-    sql = f'INSERT INTO "{schema}"."{table}" ({col_list}) VALUES ({placeholders})'  # noqa: S608  # schema/table/col_names are governed identifiers from TableMeta; values use placeholders
+    placeholders = exp.Tuple(
+        expressions=[
+            exp.Parameter(this=exp.Literal.number(i)) for i in range(1, len(col_names) + 1)
+        ]
+    )
+    sql = exp.insert(
+        exp.Values(expressions=[placeholders]),
+        exp.table_(table, db=schema, quoted=True),
+        columns=[exp.to_identifier(c, quoted=True) for c in col_names],
+    ).sql(dialect="postgres")
 
     inserted = 0
     for row in rows:
@@ -341,6 +351,7 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
         """Dispatch COPY statement. Returns row count."""
         role_id = ctx.session.role_id  # type: ignore[attr-defined]
 
+        # REQ-913: client-utility -- COPY is read only as a command; the client's statement, read once
         m_query = _PARSE_QUERY_TO_RE.match(sql)
         if m_query:
             fmt = (m_query.group("fmt") or "text").lower()
@@ -348,14 +359,16 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
             refuse_other_zone(query, ctx.session.zone.current)  # type: ignore[attr-defined]  # REQ-2171
             return self._handle_copy_to_query(ctx, query, fmt, role_id)
 
+        # REQ-913: client-utility -- COPY is read only as a command; the client's statement, read once
         m_to = _PARSE_TO_RE.match(sql)
         if m_to:
             schema = m_to.group("schema")
             table = m_to.group("table")
             fmt = (m_to.group("fmt") or "text").lower()
-            query = f"SELECT * FROM {schema + '.' if schema else ''}{table}"  # noqa: S608  # schema/table matched against [A-Za-z_][A-Za-z0-9_]* regex identifier grammar
+            query = exp.select("*").from_(exp.table_(table, db=schema)).sql(dialect="postgres")
             return self._handle_copy_to_query(ctx, query, fmt, role_id)
 
+        # REQ-913: client-utility -- COPY is read only as a command; the client's statement, read once
         m_from = _PARSE_FROM_RE.match(sql)
         if m_from:
             schema = m_from.group("schema")

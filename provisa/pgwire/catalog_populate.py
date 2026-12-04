@@ -33,6 +33,7 @@ from provisa.pgwire.catalog_pg17 import RELATIONS, TYPES
 from provisa.transpiler.metadata_oids import INFORMATION_SCHEMA_OID, PG_CATALOG_OID, PUBLIC_OID
 from provisa.pgwire.catalog_pg17_tables import (
     create_relation,
+    insert_rows,
     populate_client_relations,
     populate_unqueried_relations,
 )
@@ -386,7 +387,7 @@ def _populate_is_columns(db, idx: CatalogIndex) -> None:
             )
         )
     if col_rows:
-        db.executemany(f"INSERT INTO _is_columns VALUES ({','.join(['?'] * 44)})", col_rows)
+        db.executemany(insert_rows("_is_columns", 44), col_rows)
 
 
 def _populate_pg_namespace(db, idx: CatalogIndex) -> None:
@@ -532,7 +533,7 @@ def _populate_pg_class(db, idx: CatalogIndex, row_counts: dict[int, float] | Non
             )
         )
     if pg_class_rows:
-        db.executemany(f"INSERT INTO _pg_class VALUES ({','.join(['?'] * 33)})", pg_class_rows)
+        db.executemany(insert_rows("_pg_class", 33), pg_class_rows)
 
 
 def _populate_pg_description(
@@ -668,17 +669,20 @@ def _attribute_row(
 
 
 _PG_ATTRIBUTE_WIDTH = len(RELATIONS[("pg_catalog", "pg_attribute")])
-_ATTRIBUTE_BATCH = 1000
+_ATTRIBUTE_BATCH = 1024
 
 
 def _insert_attributes(db, rows: list[tuple]) -> None:
     """One statement per batch: a row at a time, the system relations' columns alone were most of
     the time a catalog build took (REQ-2167: DBeaver waits on the build when it connects)."""
-    row = f"({','.join(['?'] * _PG_ATTRIBUTE_WIDTH)})"
-    for at in range(0, len(rows), _ATTRIBUTE_BATCH):
-        batch = rows[at : at + _ATTRIBUTE_BATCH]
+    at = 0
+    while at < len(rows):
+        # A batch of a power-of-two size: few statement shapes, each built once (insert_rows).
+        size = min(_ATTRIBUTE_BATCH, 1 << ((len(rows) - at).bit_length() - 1))
+        batch = rows[at : at + size]
+        at += size
         db.execute(
-            f"INSERT INTO _pg_attribute VALUES {','.join([row] * len(batch))}",
+            insert_rows("_pg_attribute", _PG_ATTRIBUTE_WIDTH, len(batch)),
             [value for values in batch for value in values],
         )
 
@@ -754,7 +758,7 @@ def _element_type(oid: int) -> int:
 def _populate_pg_type(db) -> None:
     create_relation(db, "pg_catalog", "pg_type")
     db.executemany(
-        f"INSERT INTO _pg_type VALUES ({','.join(['?'] * len(RELATIONS[('pg_catalog', 'pg_type')]))})",
+        insert_rows("_pg_type", len(RELATIONS[("pg_catalog", "pg_type")])),
         [
             (
                 oid,
@@ -867,7 +871,7 @@ def _populate_pg_settings(db) -> None:
         enumvals VARCHAR[], boot_val VARCHAR, reset_val VARCHAR,
         sourcefile VARCHAR, sourceline INTEGER, pending_restart BOOLEAN)""")
     db.executemany(
-        f"INSERT INTO _pg_settings VALUES ({','.join(['?'] * 17)})",
+        insert_rows("_pg_settings", 17),
         _PG_SETTINGS_ROWS,
     )
 
