@@ -727,8 +727,12 @@ export interface OntologyDrift {
   counts: { lost: number; gained: number; new: number } | null;
 }
 
-export async function fetchOntologyDrift(): Promise<OntologyDrift> {
-  const res = await fetch(`${API_BASE}/admin/glossary/drift`);
+// REQ-2259 (amended 2026-12-04): Context Health narrows the drift by the navbar's selection
+// (useViewDomains); null asks for no narrowing, as the Ontology quality report reads it.
+export async function fetchOntologyDrift(
+  domains: ReadonlySet<string> | null = null,
+): Promise<OntologyDrift> {
+  const res = await fetch(`${API_BASE}/admin/glossary/drift${selectedDomainsQuery(domains)}`);
   if (!res.ok) throw await mutationError(res, "fetchOntologyDrift");
   return res.json();
 }

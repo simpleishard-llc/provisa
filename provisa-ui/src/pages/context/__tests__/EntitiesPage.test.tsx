@@ -15,7 +15,7 @@
 // the Overview, Sources, Matching and References tabs, the tab named in the address (?section=).
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, within } from "../../../test-utils/render";
+import { act, render, screen, waitFor, within } from "../../../test-utils/render";
 import userEvent from "@testing-library/user-event";
 import type { EntityDetail, EntitySummary, TermGrounding } from "../../../api/entities";
 import type { StatingRelationship } from "../../../api/entityGraph";
@@ -23,6 +23,11 @@ import { expectFilterFindsEveryCell } from "../../../test-utils/listFilter";
 
 const auth = vi.hoisted(() => ({ capabilities: ["glossary_read"], role: { id: "analyst" } }));
 vi.mock("../../../context/AuthContext", () => ({ useAuth: () => auth }));
+// REQ-2281 (amended 2026-12-04): the navbar Domains filter; unnarrowed unless a case sets it.
+vi.mock("../../../context/DomainFilterContext", async () => ({
+  useDomainFilter: (await import("../../../test-utils/navDomains")).useNavDomainFilter,
+}));
+import { navDomains } from "../../../test-utils/navDomains";
 
 const api = vi.hoisted(() => ({
   fetchEntities: vi.fn(),
@@ -103,6 +108,7 @@ const PARTY: EntitySummary = {
   block_size_limit: 1000,
   owner: "steward@acme",
   created_at: "2026-11-30T10:00:00Z",
+  domains: ["crm"],
   sources: [
     {
       domain_id: "crm",
@@ -209,6 +215,7 @@ const STAFF: StatingRelationship = {
 beforeEach(() => {
   vi.clearAllMocks();
   auth.capabilities = ["glossary_read"];
+  navDomains.reset();
   api.fetchEntityReferences.mockResolvedValue({
     references: {
       crm: { customers: { email: [{ raw_value: "bob@x.com", hub_key: "k1", score: 1 }] } },
@@ -219,6 +226,21 @@ beforeEach(() => {
 });
 
 describe("EntitiesPage", () => {
+  it("lists the entities of the navbar's domains, and every entity once it is cleared", async () => {
+    // An entity is in its class term's domains; a whole-org term's entity is in every domain.
+    const ORDER: EntitySummary = { ...PARTY, name: "order", term_id: 8, domains: ["sales"] };
+    const PLACE: EntitySummary = { ...PARTY, name: "place", term_id: 9, domains: ["*"] };
+    api.fetchEntities.mockResolvedValue({ can_create: true, entities: [PARTY, ORDER, PLACE] });
+    navDomains.set(["crm", "sales"], ["sales"]);
+    render(<EntitiesPage />);
+    expect(await screen.findByTestId("entity-row-order")).toBeInTheDocument();
+    expect(screen.getByTestId("entity-row-place")).toBeInTheDocument();
+    expect(screen.queryByTestId("entity-row-party")).not.toBeInTheDocument();
+    act(() => navDomains.set(["crm", "sales"], []));
+    await waitFor(() => expect(screen.getByTestId("entity-row-party")).toBeInTheDocument());
+    expect(screen.getByTestId("entity-row-order")).toBeInTheDocument();
+  });
+
   it("lists each entity with its description, owner and feeding domains, and has no + Entity", async () => {
     api.fetchEntities.mockResolvedValue({ can_create: true, entities: [PARTY] });
     render(<EntitiesPage />);

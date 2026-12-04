@@ -200,6 +200,12 @@ export function NavBar() {
     // REQ-1591: the glossary list is narrowed by the same selection, and its create modal makes a
     // term's domains from it.
     location.pathname === "/context/ontology" ||
+    // REQ-2259, REQ-2281 (amended 2026-12-04): Context Health, the Glossary, Entities and Documents
+    // have no domain filter of their own; they take this one.
+    location.pathname === "/context/health" ||
+    location.pathname === "/context/glossary" ||
+    location.pathname === "/context/entities" ||
+    location.pathname === "/context/documents" ||
     // REQ-1659 (amended 2026-11-28): the Data Products list, over its own domains (below).
     location.pathname === "/data-products";
 
