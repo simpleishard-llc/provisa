@@ -155,7 +155,7 @@ const all = (conds: Where[]): Where | undefined =>
   conds.length === 0 ? undefined : conds.length === 1 ? conds[0] : { _and: conds };
 
 /** A row whose domain is one of ``domains``; every row when there are none. */
-const inDomains = (domains: string[], column = "domain_id"): Where | undefined =>
+export const inDomains = (domains: string[], column = "domain_id"): Where | undefined =>
   domains.length === 0 ? undefined : { [column]: { in: domains } };
 
 /** The relationships declared from a table drawn: the Product map's, under Related tables (REQ-2174,
@@ -190,7 +190,7 @@ function productOf(s: QueryScope): NonNullable<Selection["rels"]> {
 }
 
 /** The terms ``s`` keeps by their own columns: their standing and their domains. */
-function termKept(s: QueryScope): Where | undefined {
+export function termKept(s: Pick<QueryScope, "domains" | "hiddenStatuses">): Where | undefined {
   const domainWhere: Where | undefined =
     s.domains.length === 0
       ? undefined
