@@ -135,6 +135,11 @@ def test_every_nodes_identity_is_a_property_it_carries(graph):
 @pytest.mark.asyncio(loop_scope="session")
 async def test_graph_schema_answers_for_a_parameterized_table(graph, monkeypatch):
     monkeypatch.setattr(cr, "_resolve_role_id", lambda *_: "admin")
+    # The role the request resolves to, and the commands registered (none), as this test's own:
+    # /data/graph-schema lists the commands the role may use (REQ-1159).
+    monkeypatch.setattr(appmod.state, "roles", {"admin": ROLE})
+    monkeypatch.setattr(appmod.state, "tracked_functions", {}, raising=False)
+    monkeypatch.setattr(appmod.state, "tracked_webhooks", {}, raising=False)
     monkeypatch.setattr(cr, "_build_label_map", lambda *_: graph)
     monkeypatch.setattr(appmod.state, "contexts", {"admin": object()})
     monkeypatch.setattr(appmod.state, "schemas", {"admin": _SCHEMA})
