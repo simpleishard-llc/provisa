@@ -88,6 +88,16 @@ domain's column alias table. A steward's alias overrides a column alias of the s
 negative alias is never observed. The text scanner's vocabulary reads the column alias tables
 (:func:`vocabulary_aliases`).
 
+KEYED (REQ-2281 amended 2026-12-03, amendment cddda6318b). A keyed entity's authoritative key is
+observed with the role ``key`` in its table's space, the node ``a|<table>|<key>``, which sorts
+before every other node. Its table is the entity's one canonical source, so only its rows mint hub
+rows, as a closed entity's canonical rows do, and each of them is pinned to its key from the first
+pass, so two authoritative rows never share a hub row, whatever names or identifiers they share:
+one hub row per authoritative row, keyed by the entity and its key hashed, with no matching step.
+Every other row links to the authoritative row it shares a node with (an identity relationship's
+row locator, or a name or identifier), or is listed as unmatched. No other source observes the key
+role, so a key is compared with no other source's value.
+
 HUB AND VALUES. One hub table per entity, one row per resolved instance, refreshed in place: a key
 present is kept or added (first seen when added, last seen now), a key absent is retired and never
 deleted. Its display name is the name from the highest-ranked canonical source linked to it, else
@@ -107,7 +117,7 @@ from dataclasses import dataclass
 
 from provisa.compiler.naming import entity_stage_name
 from provisa.entities.blocking import effective_keys
-from provisa.entities.model import Entity, EntityRefused
+from provisa.entities.model import KEY_ROLE, Entity, EntityRefused
 from provisa.entities.normalize import effective_rules, normalize_sql
 from provisa.entities.weights import m_sql, pair_score_sql, score_sql, similarity_sql, weight_sql
 
@@ -221,7 +231,8 @@ HUB_COLUMNS: tuple[tuple[str, str], ...] = (
 )
 VALUE_COLUMNS: tuple[tuple[str, str], ...] = (
     ("hub_key", "TEXT"),
-    # name, identifier, attribute, or broader (a broader entity's hub row, key_space its name).
+    # name, identifier, attribute, key (a keyed entity's authoritative key, key_space its table),
+    # or broader (a broader entity's hub row, key_space its name).
     ("role", "TEXT"),
     ("key_space", "TEXT"),
     ("value", "TEXT"),
@@ -332,17 +343,20 @@ def _transpile(sql: str, dialect: str) -> str:
 
 
 def node_sql(role: str, key_space: str | None, value_sql: str) -> str:
-    """The node a value of ``role`` in ``key_space`` is, as SQL: ``i|<kind>|<v>``, ``n||<v>`` or
-    ``r|<space>|<v>`` (a row locator). Identifiers sort before names and names before row
-    locators, so a component's least node is a name or identifier whenever it has one."""
-    prefix = {"identifier": "i", "name": "n", LOCATOR: "r"}[role]
+    """The node a value of ``role`` in ``key_space`` is, as SQL: ``a|<table>|<v>`` (an
+    authoritative key, REQ-2281 amended 2026-12-03), ``i|<kind>|<v>``, ``n||<v>`` or
+    ``r|<space>|<v>`` (a row locator). Authoritative keys sort before identifiers, identifiers
+    before names and names before row locators, so a component's least node is its authoritative
+    key, else a name or identifier whenever it has one."""
+    prefix = {KEY_ROLE: "a", "identifier": "i", "name": "n", LOCATOR: "r"}[role]
     space = key_space or ""
     return f"{_lit(prefix + '|' + space + '|')} || {value_sql}"
 
 
 def _node_case(alias: str = "") -> str:
     return (
-        f"CASE {alias}role WHEN 'identifier' THEN 'i|' || {alias}key_space || '|' || "
+        f"CASE {alias}role WHEN '{KEY_ROLE}' THEN 'a|' || {alias}key_space || '|' || "
+        f"{alias}norm_value WHEN 'identifier' THEN 'i|' || {alias}key_space || '|' || "
         f"{alias}norm_value WHEN 'name' THEN 'n||' || {alias}norm_value "
         f"WHEN '{LOCATOR}' THEN 'r|' || {alias}key_space || '|' || {alias}norm_value END"
     )
@@ -416,7 +430,8 @@ def _observed_norm(entity: Entity, grounding: Grounding) -> str:
         return normalize_sql(
             "raw_value", effective_rules(entity.name_rules, grounding.column_rules)
         )
-    if grounding.role == "attribute":
+    if grounding.role in ("attribute", KEY_ROLE):
+        # An authoritative key is its text alone (REQ-2281 amended 2026-12-03).
         return "NULLIF(raw_value, '')"
     return value_sql(entity, grounding, "raw_value")
 
@@ -475,7 +490,8 @@ def _table_observations(entity: Entity, groundings: list[Grounding]) -> str:
         observed(
             g.column_name,
             g.role,
-            g.key_space,
+            # An authoritative key's space is its table: no other source's key is in it.
+            first.table_name if g.role == KEY_ROLE else g.key_space,
             _observed_norm(entity, g),
             _negative(entity, g, "raw_value"),
         )
@@ -701,7 +717,7 @@ class Resolution:
             "AND domain_id IS NOT NULL"
         )
         out.extend(self._name_weights())
-        minting = " AND o.canon_rank IS NOT NULL" if self.entity.closed else ""
+        minting = " AND o.canon_rank IS NOT NULL" if self.entity.mints_from_canonical else ""
         # REQ-2372: a name too common to merge is a node of its own row alone.
         node = (
             "CASE WHEN o.role = 'name' AND NOT w.merges THEN 'n|' || o.row_key || '|' || "
@@ -712,18 +728,35 @@ class Resolution:
             f"FROM {self._st('obs')} o LEFT JOIN {self._st('nw')} w ON o.role = 'name' "
             f"AND w.norm_value = o.norm_value WHERE o.role <> 'attribute'{minting}"
         )
-        # No row is pinned in the first pass.
-        out.append(
-            f"CREATE TABLE {self._st('pin')} AS SELECT CAST(NULL AS TEXT) AS row_key, "
-            "CAST(NULL AS TEXT) AS label WHERE 1 = 0"
-        )
-        # A label is "1" and a node, or (second pass) "0" and a pinned row's values: a pin sorts
-        # before every node. A hub key hashes the label without that first character.
-        out.append(
-            f"CREATE TABLE {self._st('lab')} AS SELECT row_key, '1' || MIN(node) AS label "
-            f"FROM {self._st('rn')} GROUP BY row_key"
-        )
+        out.append(f"CREATE TABLE {self._st('pin')} AS {self._key_pins()}")
+        # A label is "1" and a node, or "0" and a pinned row's values: a pin sorts before every
+        # node. A hub key hashes the label without that first character.
+        if self.entity.keyed:
+            out.append(
+                f"CREATE TABLE {self._st('lab')} AS SELECT r.row_key, "
+                f"COALESCE(p.label, '1' || MIN(r.node)) AS label FROM {self._st('rn')} r "
+                f"LEFT JOIN {self._st('pin')} p ON p.row_key = r.row_key "
+                "GROUP BY r.row_key, p.label"
+            )
+        else:
+            out.append(
+                f"CREATE TABLE {self._st('lab')} AS SELECT row_key, '1' || MIN(node) AS label "
+                f"FROM {self._st('rn')} GROUP BY row_key"
+            )
         return out
+
+    def _key_pins(self) -> str:
+        """The rows pinned from the first pass: none for a resolved entity; for a keyed one
+        (REQ-2281 amended 2026-12-03) each authoritative row, pinned to its key, so no two of them
+        ever share a hub row whatever else they share -- one entity record per authoritative row,
+        with no matching step. Every other row takes the label of the authoritative row it
+        reaches."""
+        if not self.entity.keyed:
+            return "SELECT CAST(NULL AS TEXT) AS row_key, CAST(NULL AS TEXT) AS label WHERE 1 = 0"
+        return (
+            f"SELECT row_key, '0' || MIN(node) AS label FROM {self._st('rn')} "
+            "WHERE node LIKE 'a|%' GROUP BY row_key"
+        )
 
     def _column_aliases(self) -> list[str]:
         """REQ-2281 (amended 2026-12-03): each column alias mapped to the names of the rows holding
@@ -845,6 +878,11 @@ class Resolution:
             f"FROM ({conflicting}) c JOIN {ids} i ON i.row_key = c.row_key "
             "AND i.key_space = c.key_space GROUP BY c.row_key"
         )
+        # A keyed entity's authoritative rows are each pinned to their key already, and only they
+        # mint hub rows, so a veto pins nothing more.
+        pins = (
+            [] if self.entity.keyed else [f"DROP TABLE {pin}", f"CREATE TABLE {pin} AS {signature}"]
+        )
         return [
             f"CREATE TABLE {pair} AS SELECT a.row_key AS a_key, b.row_key AS b_key, a.key_space, "
             "SUBSTRING(la.label, 2) AS joined_by, "
@@ -853,8 +891,7 @@ class Resolution:
             "AND b.key_space = a.key_space AND a.row_key < b.row_key "
             f"JOIN {lab} la ON la.row_key = a.row_key "
             f"JOIN {lab} lb ON lb.row_key = b.row_key AND lb.label = la.label",
-            f"DROP TABLE {pin}",
-            f"CREATE TABLE {pin} AS {signature}",
+            *pins,
             f"DROP TABLE {lab}",
             f"CREATE TABLE {lab} AS SELECT r.row_key, COALESCE(p.label, '1' || MIN(r.node)) "
             f"AS label FROM {rn} r LEFT JOIN {pin} p ON p.row_key = r.row_key "
@@ -889,7 +926,7 @@ class Resolution:
         nw = self._st("nw")
         # REQ-2372: a row reached through a name scores the best name it shares.
         strength = (
-            f"SELECT rn.row_key, MAX(CASE WHEN rn.node LIKE 'i|%' THEN 1 "
+            f"SELECT rn.row_key, MAX(CASE WHEN rn.node LIKE 'i|%' OR rn.node LIKE 'a|%' THEN 1 "
             f"WHEN rn.node LIKE 'r|%' AND c.n > 1 THEN 1 ELSE 0 END) AS strong, "
             "MAX(CASE WHEN rn.node LIKE 'n||%' AND c.n > 1 THEN w.score END) AS name_score "
             f"FROM {rn} rn JOIN (SELECT node, COUNT(*) AS n FROM {rn} GROUP BY node) c "
@@ -905,7 +942,7 @@ class Resolution:
             f"FROM {lab} l JOIN ({strength}) s ON s.row_key = l.row_key "
             f"JOIN ({sizes}) z ON z.label = l.label WHERE l.label NOT LIKE '1r|%'"
         )
-        if not e.closed:
+        if not e.mints_from_canonical:
             return minted
         # A closed entity's other rows link to the canonical hub row they share a node with,
         # an identifier or row locator before a name, never to one holding a row they conflict
@@ -965,7 +1002,7 @@ class Resolution:
         out.extend(self._common())
         out.extend(self._blocking())
         out.extend(self._alias_listing())
-        if e.closed:
+        if e.mints_from_canonical:
             out.extend(self._unmatched())
         if e.fuzzy_threshold is not None:
             out.extend(self._fuzzy())
@@ -978,7 +1015,7 @@ class Resolution:
         canonical hub row it shares a node with."""
         pairs = f"SELECT a_key, b_key, key_space, joined_by, score FROM {self._st('pair')} "
         pairs += "WHERE score = 0"
-        if not self.entity.closed:
+        if not self.entity.mints_from_canonical:
             return pairs
         obs, rn, lab, ids = self._st("obs"), self._st("rn"), self._st("lab"), self._st("ids")
         shared = (
@@ -1139,6 +1176,13 @@ class Resolution:
             f"CAST(NULL AS TEXT) AS reason FROM {link} WHERE role = 'name'"
         )
         parts = [identifiers, names]
+        if e.keyed:
+            # REQ-2281 (amended 2026-12-03): a keyed hub row's authoritative key, its identity.
+            parts.append(
+                f"SELECT DISTINCT hub_key, {_lit(KEY_ROLE)} AS role, key_space, norm_value AS "
+                "value, source_ref, TRUE AS reference, 'authoritative' AS reason "
+                f"FROM {link} WHERE role = {_lit(KEY_ROLE)}"
+            )
         for attribute, rule in sorted(self._attributes.items()):
             parts.append(
                 "SELECT hub_key, 'attribute' AS role, key_space, raw_value AS value, source_ref, "
@@ -1236,7 +1280,7 @@ class Resolution:
             f"SELECT block_key, block_value, COUNT(*) AS size FROM {blk} "
             f"GROUP BY block_key, block_value HAVING COUNT(*) > {limit}"
         )
-        compared = e.fuzzy_threshold is not None or e.closed
+        compared = e.fuzzy_threshold is not None or e.mints_from_canonical
         out: list[str] = []
         for d in self.domains:
             ref = self.targets.blocks_ref(d)

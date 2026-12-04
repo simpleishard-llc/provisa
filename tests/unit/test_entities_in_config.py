@@ -250,7 +250,8 @@ async def test_an_unset_setting_is_written_back_as_unset(control_plane, monkeypa
 @pytest.mark.parametrize(
     ("change", "named"),
     [
-        ({"kind": "keyed"}, "entity 'party': kind 'keyed' is not built yet"),
+        # REQ-2281 (amended 2026-12-03): a keyed entity is its one authoritative key's.
+        ({"kind": "keyed"}, "entity 'party': Term 'party' has no authoritative key grounding"),
         (
             {"groundings": [{"table": "nowhere", "column": "x", "role": "name"}]},
             "entity 'party': names table 'nowhere'",
@@ -277,6 +278,101 @@ async def test_a_declaration_the_store_refuses_is_refused_by_name(
     async with _store(control_plane, monkeypatch) as conn:
         with pytest.raises(ValueError, match=named.replace("(", r"\(")):
             await _apply(conn, _raw({**ENTITY, **change}))
+
+
+#: REQ-2281 (amended 2026-12-03, AN ENTITY MAY BE KEYED BY ITS AUTHORITATIVE SOURCE): an inquiry has
+#: no name; its table's key is the entity's identity.
+KEYED: dict[str, Any] = {
+    "kind": "keyed",
+    "groundings": [{"table": "inquiries", "column": "id", "role": "key"}],
+    "canonical": [{"table": "inquiries", "column": "id"}],
+}
+#: The inquiries table's Class term, which holds its key (REQ-2141): a key follows its table's
+#: class and is never moved to another term.
+INQUIRY: dict[str, Any] = {
+    "name": "inquiry",
+    "definition": "A prospective adopter's question",
+    "domains": ["sales"],
+}
+
+
+def _keyed_raw(block: dict[str, Any]) -> dict[str, Any]:
+    raw = _raw()
+    raw["glossary_terms"] = [{**INQUIRY, "entity": block}]
+    raw["tables"].append(_table("sales", "inquiries", ["subject"]))
+    return raw
+
+
+async def test_a_keyed_entity_is_declared_by_its_authoritative_key_alone(
+    control_plane, monkeypatch
+):
+    from provisa.core.store_config import store_model, with_store_model
+
+    async with _store(control_plane, monkeypatch) as conn:
+        raw = _keyed_raw(KEYED)
+        await _apply(conn, raw)
+        entity = await store.get_entity(conn, "inquiry")
+        assert entity is not None
+        assert entity["kind"] == "keyed"
+        assert await _grounded(conn) == {("inquiries", "id", "key", None, None)}
+        inquiries = int(
+            (
+                await conn.execute_core(
+                    select(registered_tables.c.id).where(
+                        registered_tables.c.table_name == "inquiries"
+                    )
+                )
+            ).scalar_one()
+        )
+        # The authoritative source is the keyed entity's one canonical source.
+        assert entity["canonical"] == [{"table_id": inquiries, "column_name": "id"}]
+        model = await store_model(conn)
+        assert _blocks(model) == [{**KEYED, "block_size_limit": 1000}]
+        await _apply(conn, with_store_model(raw, model))
+        assert await _grounded(conn) == {("inquiries", "id", "key", None, None)}
+
+
+async def test_a_keyed_entity_declaring_no_canonical_source_takes_its_authoritative_key(
+    control_plane, monkeypatch
+):
+    async with _store(control_plane, monkeypatch) as conn:
+        await _apply(conn, _keyed_raw({"kind": "keyed", "groundings": KEYED["groundings"]}))
+        entity = await store.get_entity(conn, "inquiry")
+        assert entity is not None
+        assert [c["column_name"] for c in entity["canonical"]] == ["id"]
+
+
+@pytest.mark.parametrize(
+    ("block", "named"),
+    [
+        # An authoritative key has no key space.
+        (
+            {
+                "kind": "keyed",
+                "groundings": [
+                    {"table": "inquiries", "column": "id", "role": "key", "key_space": "inquiry"}
+                ],
+            },
+            "entity 'inquiry': A name, an alias and an authoritative key have no key space",
+        ),
+        # A resolved entity takes no authoritative key.
+        (
+            {"groundings": KEYED["groundings"]},
+            "entity 'inquiry': Term 'inquiry' has no text grounding",
+        ),
+        # A keyed entity's one canonical source is its authoritative key.
+        (
+            {**KEYED, "canonical": [{"table": "inquiries", "column": "subject"}]},
+            "entity 'inquiry': Entity 'inquiry' is keyed",
+        ),
+    ],
+)
+async def test_a_keyed_declaration_the_store_refuses_is_refused_by_name(
+    control_plane, monkeypatch, block, named
+):
+    async with _store(control_plane, monkeypatch) as conn:
+        with pytest.raises(ValueError, match=named):
+            await _apply(conn, _keyed_raw(block))
 
 
 async def test_an_entity_declared_twice_is_refused_by_name(control_plane, monkeypatch):

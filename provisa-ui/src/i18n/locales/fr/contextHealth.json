@@ -54,6 +54,9 @@
     "relationshipsUnread_many": "{{count}} contrôles portant sur des données que vous ne pouvez pas lire n'ont pas été exécutés",
     "unresolvableTitle": "Tables d'entités sans clé",
     "unresolvableCount": "Tables dont les lignes ne peuvent pas être localisées",
-    "unresolvableTable": "{{entity}} dans {{domain}} : {{table}} ({{columns}}) n'a pas de clé"
+    "unresolvableTable": "{{entity}} dans {{domain}} : {{table}} ({{columns}}) n'a pas de clé",
+    "entitiesTitle": "Entités",
+    "entitiesResolved": "Résolues entre sources",
+    "entitiesKeyed": "À clé d'une source de référence"
   }
 }

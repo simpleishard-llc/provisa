@@ -49,6 +49,9 @@
     "relationshipsUnread_other": "{{count}} checks over data you cannot read were not run",
     "unresolvableTitle": "Entity tables without a key",
     "unresolvableCount": "Tables whose rows cannot be located",
-    "unresolvableTable": "{{entity}} in {{domain}}: {{table}} ({{columns}}) has no key"
+    "unresolvableTable": "{{entity}} in {{domain}}: {{table}} ({{columns}}) has no key",
+    "entitiesTitle": "Entities",
+    "entitiesResolved": "Resolved across sources",
+    "entitiesKeyed": "Keyed by an authoritative source"
   }
 }

@@ -1455,7 +1455,7 @@ CREATE TABLE IF NOT EXISTS entity_groundings (
     column_name   TEXT NOT NULL,
     term_id       INTEGER NOT NULL REFERENCES glossary_terms(id) ON DELETE CASCADE,
     role          TEXT NOT NULL CONSTRAINT entity_groundings_role_check
-        CHECK (role IN ('name', 'identifier', 'surrogate', 'attribute', 'alias')),
+        CHECK (role IN ('name', 'identifier', 'surrogate', 'attribute', 'alias', 'key')),
     key_space     TEXT,
     survivorship  TEXT CHECK (survivorship IN ('most_complete', 'most_recent')),
     -- REQ-2281 (amended 2026-12-03): an alias column's separator, the literal its text is split
@@ -1466,7 +1466,7 @@ CREATE TABLE IF NOT EXISTS entity_groundings (
     tenant_id     UUID,
     PRIMARY KEY (table_id, column_name),
     CONSTRAINT entity_groundings_role_key_space
-        CHECK ((role = 'name' OR role = 'surrogate' OR role = 'alias') = (key_space IS NULL)),
+        CHECK ((role = 'name' OR role = 'surrogate' OR role = 'alias' OR role = 'key') = (key_space IS NULL)),
     CONSTRAINT entity_groundings_attribute_rule
         CHECK ((role = 'attribute') = (survivorship IS NOT NULL)),
     CONSTRAINT entity_groundings_alias_separator
@@ -1481,13 +1481,15 @@ ALTER TABLE entity_groundings DROP CONSTRAINT IF EXISTS entity_groundings_key_sp
 -- REQ-2281 (amended 2026-12-03, ALIASES FROM A COLUMN): a column grounded with the role alias holds
 -- aliases of the name in the same row, split on its grounding's separator where it states one. A
 -- plane laid out before the amendment has the narrower role and key space checks and no separator.
+-- Amended 2026-12-03 (keyed entities): the role key, a keyed entity's authoritative key, has no
+-- key space.
 ALTER TABLE entity_groundings ADD COLUMN IF NOT EXISTS separator TEXT;
 ALTER TABLE entity_groundings DROP CONSTRAINT IF EXISTS entity_groundings_role_check;
 ALTER TABLE entity_groundings ADD CONSTRAINT entity_groundings_role_check
-    CHECK (role IN ('name', 'identifier', 'surrogate', 'attribute', 'alias'));
+    CHECK (role IN ('name', 'identifier', 'surrogate', 'attribute', 'alias', 'key'));
 ALTER TABLE entity_groundings DROP CONSTRAINT IF EXISTS entity_groundings_role_key_space;
 ALTER TABLE entity_groundings ADD CONSTRAINT entity_groundings_role_key_space
-    CHECK ((role = 'name' OR role = 'surrogate' OR role = 'alias') = (key_space IS NULL));
+    CHECK ((role = 'name' OR role = 'surrogate' OR role = 'alias' OR role = 'key') = (key_space IS NULL));
 ALTER TABLE entity_groundings DROP CONSTRAINT IF EXISTS entity_groundings_alias_separator;
 ALTER TABLE entity_groundings ADD CONSTRAINT entity_groundings_alias_separator
     CHECK (separator IS NULL OR (role = 'alias' AND separator <> ''));

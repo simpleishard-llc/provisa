@@ -4,7 +4,8 @@
       "name": "Name",
       "identifier": "Kennung",
       "attribute": "Attribut",
-      "alias": "Alias"
+      "alias": "Alias",
+      "key": "Maßgeblicher Schlüssel"
     },
     "none": "Keine Quelle",
     "columnOf": "Verankert {{term}} · {{type}} · vorgeschlagen: {{suggested}}",
@@ -27,6 +28,6 @@
     "referencesHelp": "Ein Fremdschlüssel: Er verweist über seine Beziehung auf die Hub-Zeile der Entität und erhält keine Rolle.",
     "noGroundings": "Der Begriff ist in keiner Spalte verankert, die Sie lesen können.",
     "noSuggestion": "keine Rolle",
-    "keyLocates": "Ein ganzzahliger Schlüssel seiner Tabelle: Er lokalisiert die Zeilen der Tabelle und ist nie eine Verankerung."
+    "keyLocates": "Ein Schlüssel seiner Tabelle: Er lokalisiert die Zeilen der Tabelle. Als maßgeblicher Schlüssel macht er die Entität verschlüsselt, ein Entitätsdatensatz pro Zeile."
   }
 }

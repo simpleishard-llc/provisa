@@ -31,8 +31,10 @@ import {
   type TagLoss,
 } from "../../api/contextViews";
 import {
+  fetchEntities,
   fetchEntityBlocks,
   fetchEntityVetoes,
+  type EntityKind,
   fetchUnresolvableTables,
   type VetoedPair,
   type VetoedRow,
@@ -634,6 +636,46 @@ export function SuspiciousRelationshipsCard() {
                 {t("contextHealth.relationshipsUnread", { count: unread })}
               </Text>
             )}
+          </Stack>
+        )}
+      </Body>
+    </HealthCard>
+  );
+}
+
+/** REQ-2281 (amended 2026-12-03): the entities by kind. A keyed entity is recognized by its
+ * authoritative source's key, with no matching step, so it is counted as keyed, never as unresolved
+ * or suspicious. */
+const ENTITY_KINDS: { kind: EntityKind; label: string }[] = [
+  { kind: "resolved", label: "contextHealth.entitiesResolved" },
+  { kind: "keyed", label: "contextHealth.entitiesKeyed" },
+];
+
+async function entityKindCounts(): Promise<Record<EntityKind, number>> {
+  const { entities } = await fetchEntities();
+  return {
+    resolved: entities.filter((e) => e.kind === "resolved").length,
+    keyed: entities.filter((e) => e.kind === "keyed").length,
+  };
+}
+
+export function EntitiesCard() {
+  const { t } = useTranslation();
+  const read = useRead(entityKindCounts);
+  return (
+    <HealthCard title={t("contextHealth.entitiesTitle")} testId="health-entities">
+      <Body read={read} testId="health-entities">
+        {(counts) => (
+          <Stack gap={4}>
+            {ENTITY_KINDS.map(({ kind, label }) => (
+              <CountRow
+                key={kind}
+                label={t(label)}
+                count={counts[kind]}
+                href="/context/entities"
+                testId={`health-entities-${kind}`}
+              />
+            ))}
           </Stack>
         )}
       </Body>

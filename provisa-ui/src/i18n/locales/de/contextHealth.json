@@ -49,6 +49,9 @@
     "relationshipsUnread_other": "{{count}} Prüfungen über Daten, die Sie nicht lesen können, wurden nicht ausgeführt",
     "unresolvableTitle": "Entitätstabellen ohne Schlüssel",
     "unresolvableCount": "Tabellen, deren Zeilen nicht lokalisiert werden können",
-    "unresolvableTable": "{{entity}} in {{domain}}: {{table}} ({{columns}}) hat keinen Schlüssel"
+    "unresolvableTable": "{{entity}} in {{domain}}: {{table}} ({{columns}}) hat keinen Schlüssel",
+    "entitiesTitle": "Entitäten",
+    "entitiesResolved": "Über Quellen hinweg aufgelöst",
+    "entitiesKeyed": "Durch eine maßgebliche Quelle verschlüsselt"
   }
 }

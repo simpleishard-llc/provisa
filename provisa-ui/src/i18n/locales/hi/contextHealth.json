@@ -49,6 +49,9 @@
     "relationshipsUnread_other": "उस डेटा पर {{count}} जाँचें नहीं चलाई गईं जिसे आप पढ़ नहीं सकते",
     "unresolvableTitle": "बिना कुंजी वाली इकाई तालिकाएँ",
     "unresolvableCount": "तालिकाएँ जिनकी पंक्तियों का पता नहीं लगाया जा सकता",
-    "unresolvableTable": "{{domain}} में {{entity}}: {{table}} ({{columns}}) की कोई कुंजी नहीं है"
+    "unresolvableTable": "{{domain}} में {{entity}}: {{table}} ({{columns}}) की कोई कुंजी नहीं है",
+    "entitiesTitle": "इकाइयाँ",
+    "entitiesResolved": "स्रोतों में हल की गईं",
+    "entitiesKeyed": "एक प्रामाणिक स्रोत द्वारा कुंजीबद्ध"
   }
 }

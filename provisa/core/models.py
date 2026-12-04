@@ -1056,7 +1056,7 @@ class EntityBlockConfig(
     model_config = ConfigDict(extra="forbid")
 
     # REQ-2281 (amended 2026-12-03): resolved (matched from its groundings) or keyed (amendment
-    # cddda6318b, its own job: the store refuses it until its build path lands).
+    # cddda6318b: recognized by its authoritative source's key, a grounding with role "key").
     kind: Literal["resolved", "keyed"] = "resolved"
     groundings: list[EntityGroundingConfig] = Field(default_factory=list)
     canonical: list[EntityColumnConfig] = Field(default_factory=list)
