@@ -129,6 +129,13 @@ class JunctionMeta:
     table: TableMeta
     source_columns: tuple[str, ...]
     target_columns: tuple[str, ...]
+    #: Each source pair's two data types, positionally with ``source_columns``: (the junction
+    #: column's, the relationship's source key column's). A pair whose types are not implicitly
+    #: coercible is joined with a CAST, as a foreign-key join is (sql_rewrite.join_equality).
+    source_types: tuple[tuple[str, str], ...]
+    #: Each target pair's two data types, positionally with ``target_columns``: (the junction
+    #: column's, the relationship's target key column's).
+    target_types: tuple[tuple[str, str], ...]
     type_column: str | None = None
     type_value: str | None = None
     attributes: tuple[tuple[str, str], ...] = ()

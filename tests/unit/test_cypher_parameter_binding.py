@@ -171,6 +171,8 @@ def _write_map() -> CypherLabelMap:
             type_name="adoptions",
             source_columns=("owner_id",),
             target_columns=("pet_id",),
+            source_types=(("integer", "integer"),),
+            target_types=(("integer", "integer"),),
             attributes={"since": "since"},
         ),
     )

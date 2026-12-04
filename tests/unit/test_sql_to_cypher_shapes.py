@@ -215,6 +215,8 @@ def _edge(rel_type: str, stored: str) -> RelationshipMapping:
             type_name="GlossaryTermEdge",
             source_columns=("from_term_id",),
             target_columns=("to_term_id",),
+            source_types=(("integer", "integer"),),
+            target_types=(("integer", "integer"),),
             type_column="rel_type",
             type_value=stored,
             attributes={"id": "id", "note": "note"},

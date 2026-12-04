@@ -369,21 +369,11 @@ def served_candidates(
 #: REQ-2281 (amended 2026-12-01): the roles whose groundings relate their table to the hub. An
 #: attribute is carried, not matched, so its values relate nothing; there is no surrogate role
 #: (amended 2026-12-02). A keyed entity's authoritative key relates its table to the hub (amended
-#: 2026-12-03, cddda6318b): each authoritative row is one hub row, linked from its key.
+#: 2026-12-03, cddda6318b): each authoritative row is one hub row, linked from its key. A grounding
+#: of any data type relates its table: its link rows hold its value as text (CAST AS TEXT,
+#: ``build._table_observations``), and the junction join casts the column to text where its type
+#: is not (sql_rewrite.join_equality, REQ-1586).
 RELATED_ROLES = frozenset({"name", "identifier", KEY_ROLE})
-
-
-def _joinable(source: dict) -> bool:
-    """Whether a grounding's column joins its link table's text ``raw_value``: a text column, or
-    a keyed entity's authoritative key of any type (REQ-2281 amended 2026-12-03, cddda6318b),
-    whose link row holds the key as text (``build._table_observations``), so the authoritative
-    table is always related to its hub. A name or identifier grounding of another type still
-    feeds the link table, and its table is related to the hub through its text groundings."""
-    from provisa.security.masking import is_text_type
-
-    if source["role"] == KEY_ROLE:
-        return True
-    return source.get("data_type") is not None and is_text_type(source["data_type"])
 
 
 @dataclass(frozen=True)
@@ -458,7 +448,6 @@ def build_rows(
             for c in columns
             if c["entity"] == entity["name"]
             and c["role"] in RELATED_ROLES
-            and _joinable(c)
             and c["domain_id"] in served_links
         }
         for rel in generated_relationships(

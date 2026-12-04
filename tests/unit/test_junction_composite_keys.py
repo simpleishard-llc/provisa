@@ -53,7 +53,13 @@ def _model(via: JunctionMeta | None = None, **join) -> tuple[CompilationContext,
     left, right, link = _meta(1, "left_t"), _meta(2, "right_t"), _meta(3, "link")
     ctx = CompilationContext()
     ctx.tables = {"left_t": left, "right_t": right, "link": link}
-    via = via or JunctionMeta(table=link, source_columns=("sa", "sb"), target_columns=("p", "q"))
+    via = via or JunctionMeta(
+        table=link,
+        source_columns=("sa", "sb"),
+        target_columns=("p", "q"),
+        source_types=(("integer", "integer"), ("integer", "integer")),
+        target_types=(("integer", "integer"), ("integer", "integer")),
+    )
     ctx.joins = {
         ("Left_t", "rights"): JoinMeta(
             source_column=join.get("source_column", "a,b"),
@@ -131,7 +137,13 @@ def test_a_partial_key_is_refused_by_name():
 
 def test_keys_of_unequal_length_are_refused():
     ctx, _ = _model(
-        via=JunctionMeta(table=_meta(3, "link"), source_columns=("sa",), target_columns=("p", "q"))
+        via=JunctionMeta(
+            table=_meta(3, "link"),
+            source_columns=("sa",),
+            target_columns=("p", "q"),
+            source_types=(("integer", "integer"),),
+            target_types=(("integer", "integer"), ("integer", "integer")),
+        )
     )
     with pytest.raises(ValueError):
         approved_joins(ctx)
@@ -141,7 +153,13 @@ def test_a_single_column_junction_is_unchanged():
     link = _meta(3, "link")
     ctx, _ = _model(
         via=dataclasses.replace(
-            JunctionMeta(table=link, source_columns=("sa",), target_columns=("p",))
+            JunctionMeta(
+                table=link,
+                source_columns=("sa",),
+                target_columns=("p",),
+                source_types=(("integer", "integer"),),
+                target_types=(("integer", "integer"),),
+            )
         ),
         source_column="a",
         target_column="x",
