@@ -1025,7 +1025,17 @@
     "commands": {
       "argument_required": "{{argument}} es obligatorio",
       "positive_integer_required": "{{argument}} debe ser un entero positivo",
-      "nl_rate_limited": "Se superó el límite de consultas NL: vuelva a intentarlo en {{seconds}} s"
+      "nl_rate_limited": "Se superó el límite de consultas NL: vuelva a intentarlo en {{seconds}} s",
+      "argument_not_one_of": "{{argument}} es uno de {{choices}}, no '{{value}}'"
+    },
+    "stats": {
+      "columns_not_in_result": "La(s) columna(s) {{columns}} no están en el resultado; el resultado tiene {{available}}",
+      "columns_not_numeric": "La(s) columna(s) {{columns}} no son numéricas",
+      "too_few_columns": "{{command}} necesita {{needed}} o más columnas en {{argument}}; se dieron {{given}}",
+      "too_few_rows": "{{command}} necesita {{needed}} o más filas completas; el resultado tiene {{rows}}",
+      "logistic_target_not_binary": "Un objetivo logístico tiene dos valores; '{{target}}' tiene {{values}}",
+      "too_few_groups": "compare necesita dos o más grupos de '{{group}}' con un valor de '{{value}}'",
+      "group_too_small": "Cada grupo necesita 2 o más valores; {{groups}} tiene menos"
     }
   }
 }

@@ -1025,7 +1025,17 @@
     "commands": {
       "argument_required": "{{argument}} आवश्यक है",
       "positive_integer_required": "{{argument}} एक धनात्मक पूर्णांक होना चाहिए",
-      "nl_rate_limited": "NL क्वेरी दर सीमा पार हो गई: {{seconds}} सेकंड बाद फिर से प्रयास करें"
+      "nl_rate_limited": "NL क्वेरी दर सीमा पार हो गई: {{seconds}} सेकंड बाद फिर से प्रयास करें",
+      "argument_not_one_of": "{{argument}} इनमें से एक है: {{choices}}, '{{value}}' नहीं"
+    },
+    "stats": {
+      "columns_not_in_result": "कॉलम {{columns}} परिणाम में नहीं हैं; परिणाम में {{available}} हैं",
+      "columns_not_numeric": "कॉलम {{columns}} संख्यात्मक नहीं हैं",
+      "too_few_columns": "{{command}} को {{argument}} में {{needed}} या अधिक कॉलम चाहिए; {{given}} दिए गए",
+      "too_few_rows": "{{command}} को {{needed}} या अधिक पूर्ण पंक्तियाँ चाहिए; परिणाम में {{rows}} हैं",
+      "logistic_target_not_binary": "लॉजिस्टिक लक्ष्य के दो मान होते हैं; '{{target}}' के {{values}} हैं",
+      "too_few_groups": "compare को '{{value}}' के मान वाले '{{group}}' के दो या अधिक समूह चाहिए",
+      "group_too_small": "हर समूह को 2 या अधिक मान चाहिए; {{groups}} में कम हैं"
     }
   }
 }

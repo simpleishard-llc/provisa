@@ -1025,7 +1025,17 @@
     "commands": {
       "argument_required": "{{argument}} is required",
       "positive_integer_required": "{{argument}} must be a positive integer",
-      "nl_rate_limited": "NL query rate limit exceeded: retry in {{seconds}}s"
+      "nl_rate_limited": "NL query rate limit exceeded: retry in {{seconds}}s",
+      "argument_not_one_of": "{{argument}} is one of {{choices}}, not '{{value}}'"
+    },
+    "stats": {
+      "columns_not_in_result": "Column(s) {{columns}} are not in the result; the result has {{available}}",
+      "columns_not_numeric": "Column(s) {{columns}} are not numeric",
+      "too_few_columns": "{{command}} needs {{needed}} or more columns in {{argument}}; {{given}} given",
+      "too_few_rows": "{{command}} needs {{needed}} or more complete rows; the result has {{rows}}",
+      "logistic_target_not_binary": "A logistic target has two values; '{{target}}' has {{values}}",
+      "too_few_groups": "compare needs two or more groups of '{{group}}' with a value of '{{value}}'",
+      "group_too_small": "Every group needs 2 or more values; {{groups}} has fewer"
     }
   }
 }

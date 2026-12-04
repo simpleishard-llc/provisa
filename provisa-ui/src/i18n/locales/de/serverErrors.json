@@ -1025,7 +1025,17 @@
     "commands": {
       "argument_required": "{{argument}} ist erforderlich",
       "positive_integer_required": "{{argument}} muss eine positive ganze Zahl sein",
-      "nl_rate_limited": "NL-Abfragelimit überschritten: in {{seconds}} s erneut versuchen"
+      "nl_rate_limited": "NL-Abfragelimit überschritten: in {{seconds}} s erneut versuchen",
+      "argument_not_one_of": "{{argument}} ist einer der Werte {{choices}}, nicht '{{value}}'"
+    },
+    "stats": {
+      "columns_not_in_result": "Spalte(n) {{columns}} sind nicht im Ergebnis; das Ergebnis hat {{available}}",
+      "columns_not_numeric": "Spalte(n) {{columns}} sind nicht numerisch",
+      "too_few_columns": "{{command}} benötigt {{needed}} oder mehr Spalten in {{argument}}; {{given}} angegeben",
+      "too_few_rows": "{{command}} benötigt {{needed}} oder mehr vollständige Zeilen; das Ergebnis hat {{rows}}",
+      "logistic_target_not_binary": "Ein logistisches Ziel hat zwei Werte; '{{target}}' hat {{values}}",
+      "too_few_groups": "compare benötigt zwei oder mehr Gruppen von '{{group}}' mit einem Wert von '{{value}}'",
+      "group_too_small": "Jede Gruppe benötigt 2 oder mehr Werte; {{groups}} hat weniger"
     }
   }
 }

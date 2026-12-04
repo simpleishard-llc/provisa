@@ -1025,7 +1025,17 @@
     "commands": {
       "argument_required": "{{argument}} は必須です",
       "positive_integer_required": "{{argument}} は正の整数である必要があります",
-      "nl_rate_limited": "NL クエリのレート制限を超えました: {{seconds}} 秒後に再試行してください"
+      "nl_rate_limited": "NL クエリのレート制限を超えました: {{seconds}} 秒後に再試行してください",
+      "argument_not_one_of": "{{argument}} は {{choices}} のいずれかです。'{{value}}' ではありません"
+    },
+    "stats": {
+      "columns_not_in_result": "列 {{columns}} は結果にありません。結果の列は {{available}} です",
+      "columns_not_numeric": "列 {{columns}} は数値ではありません",
+      "too_few_columns": "{{command}} には {{argument}} に {{needed}} 列以上が必要です。指定は {{given}} 列です",
+      "too_few_rows": "{{command}} には {{needed}} 行以上の完全な行が必要です。結果は {{rows}} 行です",
+      "logistic_target_not_binary": "ロジスティック回帰の目的変数は 2 値です。'{{target}}' は {{values}} 値あります",
+      "too_few_groups": "compare には '{{value}}' の値を持つ '{{group}}' のグループが 2 つ以上必要です",
+      "group_too_small": "各グループには 2 つ以上の値が必要です。{{groups}} は不足しています"
     }
   }
 }
