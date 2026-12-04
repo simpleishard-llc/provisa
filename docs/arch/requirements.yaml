@@ -100834,3 +100834,13 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     Then the hub row is held for review and listed on the Context Health page, and a resolved hub row shows, for each
     of its rows, the rule, evidence and score that joined it'
 
+- id: REQ-2376
+  status: proposed
+  target: "2026-Q4"
+  group: 1. Access Governance & Security
+  category: Security
+  feature: roles-and-capabilities-domain-access
+  priority: SHOULD
+  type: behavioral
+  description: 'Maintainer 2026-12-03 ("otherwise - chaos"). A wildcard is limited to the domains selected in the domain filter; an explicit reference is governed by the role and its entitlements alone. A wildcard is anything that reaches objects the query does not name: a Cypher node or relationship with no label or type, a variable-length path ([*], [*1..n]), a SPARQL triple pattern with an unbound predicate or class, a search, and a schema or catalog listing. Each reaches only objects in the selected domains (system domains included). An explicit reference (a named label, relationship type, table, column, class or predicate) reaches what the role may read whether or not its domain is selected. The filter never widens what the role may read; it only narrows what a wildcard reaches. Queries the UI generates from a filtered view therefore return what that view shows.'
+  scenario: 'Given the domain filter set to pet_store and shelter and a role that reads every domain; When the user runs MATCH p = (t:Ontology:Terms {id: 29})-[*]-(n) RETURN p; Then the path reaches only nodes in pet_store, shelter and the system domains; And when the user runs MATCH (o:Finance:Orders) RETURN o, Then the finance rows the role may read are returned.'

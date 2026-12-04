@@ -28491,3 +28491,15 @@ Maintainer 2026-12-01. Merges are guarded against over-merging and every hub row
 **Code:** —
 
 **Tests:** —
+
+## 1. Access Governance & Security
+
+### REQ-2376 · Security {#REQ-2376}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-03 ("otherwise - chaos"). A wildcard is limited to the domains selected in the domain filter; an explicit reference is governed by the role and its entitlements alone. A wildcard is anything that reaches objects the query does not name: a Cypher node or relationship with no label or type, a variable-length path ([*], [*1..n]), a SPARQL triple pattern with an unbound predicate or class, a search, and a schema or catalog listing. Each reaches only objects in the selected domains (system domains included). An explicit reference (a named label, relationship type, table, column, class or predicate) reaches what the role may read whether or not its domain is selected. The filter never widens what the role may read; it only narrows what a wildcard reaches. Queries the UI generates from a filtered view therefore return what that view shows.
+
+**Code:** —
+
+**Tests:** —
