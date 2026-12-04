@@ -22,8 +22,11 @@
 # The walk: the sources ingested; the relationships between their tables, each with its kind
 # (identity, lookup, hierarchy, related, and one through a junction); the terms the tables mean;
 # the entities declared on them, built by setup.yaml's build_entities.py; the customers queried by entity.
-# Some CRM records carry an LEI: they resolve to GLEIF's record of the company exactly, by the global
-# identifier; the rest resolve by name. GLEIF's parents give the customers a hierarchy (CHILD_OF).
+# Each CRM record resolves with its billing account through IS_CUSTOMER first, and that match is
+# final (REQ-2281): two records resolved apart are never merged by a later name match. Some CRM
+# records carry an LEI: GLEIF's record of the company joins them exactly, by the global identifier;
+# for the rest, GLEIF's record may join by name. GLEIF's parents give the customers a hierarchy
+# (CHILD_OF).
 auth:
   assignments_source: provisa
   default_assignments:

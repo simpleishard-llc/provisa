@@ -20,10 +20,12 @@ config.yaml, are built by build_entities.py. Then:
 
 * each tour statement, its Cypher and its example query answer rows, and the records answer shows
   the same company more than once;
-* the customer hub holds fewer customers than the CRM holds records: Northwind Traders and
-  Northwind Traders Inc. are one customer, and each billing account is the customer its CRM record
-  is (its customer_id an attribute, one row with its CRM record through the identity relationship
-  IS_CUSTOMER; there is no surrogate role);
+* each billing account is the customer its CRM record is (its customer_id an attribute, one row
+  with its CRM record through the identity relationship IS_CUSTOMER; there is no surrogate role),
+  and that rung-1 match is final (REQ-2281, A HIGHER-CONFIDENCE MATCH IS FINAL): Northwind Traders
+  and Northwind Traders Inc., each resolved with its own account, stay two customers, and so does
+  the Contoso pair; no later name or probabilistic match merges them, so the hub holds as many
+  customers as the CRM holds records;
 * the customers are queried by entity: in SQL through the hub and the CRM's link table, in Cypher by
   the entity's label, and in GraphQL by the hub's root field;
 * GLEIF's reference data (gleif/, a files source in the reference domain) grounds the LEI as a global
@@ -256,16 +258,19 @@ def _hub_of(server, customer_name: str) -> str:
     return row["hub_key"]
 
 
-def test_the_hub_holds_fewer_customers_than_the_crm_holds_records(set_up):
-    # The hub also holds GLEIF's entities (reference data); the CRM's records resolve to fewer.
+def test_a_record_resolved_at_rung_one_is_never_merged_by_name(set_up):
+    """REQ-2281 (A HIGHER-CONFIDENCE MATCH IS FINAL): IS_CUSTOMER resolves each CRM record with its
+    billing account at rung 1, so two records resolved apart stay two customers however alike their
+    names: the hub holds as many customers as the CRM holds records."""
+    # The hub also holds GLEIF's entities (reference data); these are the CRM's records' hub rows.
     hub = _sql(
         set_up,
         "SELECT DISTINCT hub_key FROM crm.crm_entity_links "
         "WHERE source_ref = 'customers.customer_name'",
     )
-    assert 0 < len(hub) < _CRM_RECORDS, hub
-    assert _hub_of(set_up, "Northwind Traders") == _hub_of(set_up, "Northwind Traders Inc.")
-    assert _hub_of(set_up, "Contoso Ltd") == _hub_of(set_up, "Contoso Limited")
+    assert len(hub) == _CRM_RECORDS, hub
+    assert _hub_of(set_up, "Northwind Traders") != _hub_of(set_up, "Northwind Traders Inc.")
+    assert _hub_of(set_up, "Contoso Ltd") != _hub_of(set_up, "Contoso Limited")
 
 
 def test_each_billing_account_is_the_customer_its_crm_record_is(set_up):
@@ -292,7 +297,11 @@ def test_the_customers_are_queried_by_entity_in_sql(set_up):
     rows = _sql(set_up, BY_ENTITY_SQL)
     assert sum(r["crm_records"] for r in rows) == _CRM_RECORDS, rows
     northwind = [r for r in rows if r["hub_key"] == _hub_of(set_up, "Northwind Traders")]
-    assert [(r["crm_records"], r["accounts"], r["open_tickets"]) for r in northwind] == [(2, 2, 1)]
+    assert [(r["crm_records"], r["accounts"], r["open_tickets"]) for r in northwind] == [(1, 1, 0)]
+    northwind_inc = [r for r in rows if r["hub_key"] == _hub_of(set_up, "Northwind Traders Inc.")]
+    assert [(r["crm_records"], r["accounts"], r["open_tickets"]) for r in northwind_inc] == [
+        (1, 1, 1)
+    ]
 
 
 def test_the_customers_are_queried_by_entity_in_cypher(set_up):

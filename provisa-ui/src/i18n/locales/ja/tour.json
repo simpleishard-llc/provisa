@@ -2068,7 +2068,7 @@
       },
       "realcustomersRecap": {
         "title": "ここまでの内容",
-        "description": "三つのソースと GLEIF の参照データを取り込み、ライブで読み取りました。種類付きのリレーションシップ、テーブルの意味を表す用語(ロード時刻は除外)、そしてまず LEI で、次に名前で解決された顧客と、それぞれの GLEIF 上の親会社です。"
+        "description": "三つのソースと GLEIF の参照データを取り込み、ライブで読み取りました。種類付きのリレーションシップ、テーブルの意味を表す用語(ロード時刻は除外)、そしてまず同一性で、次に LEI で、次に名前で解決され、より信頼度の高い一致が確定した顧客と、それぞれの GLEIF 上の親会社です。"
       },
       "realcustomersIngest": {
         "title": "3つのソースをライブで読む",
@@ -2116,7 +2116,7 @@
       },
       "realcustomersRecordsAnswer": {
         "title": "レコードに問う",
-        "description": "CRM レコードごとに1行、口座、未払い請求書、未解決チケットを示します。Northwind、Contoso、Adventure Works、Wide World、Fourth Coffee はそれぞれ複数回現れます。レコードはまだ顧客ではありません。"
+        "description": "CRM レコードごとに1行、口座、未払い請求書、未解決チケットを示します。Northwind、Contoso、Adventure Works、Wide World、Fourth Coffee はそれぞれ複数回現れ、各レコードが自身の請求口座を持ちます。"
       },
       "realcustomersGraphql": {
         "title": "各口座への請求内容",
@@ -2132,11 +2132,11 @@
       },
       "realcustomersByEntity": {
         "title": "エンティティで問う",
-        "description": "同じ問いを顧客ごとに 1 行で。各 CRM レコードは、名前が解決された顧客にリンクされます。Northwind Traders と Northwind Traders Inc. は、2 件のレコードを持つ 1 社の顧客になりました。"
+        "description": "同じ問いを顧客ごとに 1 行で。各 CRM レコードは、解決された顧客にリンクされます。IS_CUSTOMER が各レコードをまず自身の請求口座とともに解決し、より信頼度の高い一致は確定します。Northwind Traders と Northwind Traders Inc. は 2 社の顧客のままで、名前の一致で統合されることはありません。"
       },
       "realcustomersEntityGraph": {
         "title": "レコードから顧客へ",
-        "description": "各 CRM レコードと、それが解決される顧客をグラフで表示します。同じ会社の 2 件のレコードが 1 つの顧客ノードで合流します。"
+        "description": "各 CRM レコードと、それが解決される顧客をグラフで表示します。各レコードは、請求口座と共有する自身の顧客ノードにつながります。"
       },
       "realcustomersReference": {
         "title": "参照データ: GLEIF",

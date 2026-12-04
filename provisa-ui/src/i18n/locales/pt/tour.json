@@ -2069,7 +2069,7 @@
       },
       "realcustomersRecap": {
         "title": "O que você viu",
-        "description": "Três fontes e os dados de referência da GLEIF ingeridos e lidos ao vivo; relacionamentos com seus tipos; termos para o que as tabelas significam, sem os carimbos de data e hora de carga; os clientes resolvidos primeiro por LEI e depois por nome, cada um com sua controladora na GLEIF."
+        "description": "Três fontes e os dados de referência da GLEIF ingeridos e lidos ao vivo; relacionamentos com seus tipos; termos para o que as tabelas significam, sem os carimbos de data e hora de carga; os clientes resolvidos primeiro por identidade, depois por LEI e depois por nome, com uma correspondência de confiança maior como definitiva, cada um com sua controladora na GLEIF."
       },
       "realcustomersIngest": {
         "title": "Três fontes, lidas ao vivo",
@@ -2117,7 +2117,7 @@
       },
       "realcustomersRecordsAnswer": {
         "title": "A pergunta, feita aos registros",
-        "description": "Uma linha por registro do CRM com sua conta, faturas em aberto e tickets abertos. Northwind, Contoso, Adventure Works, Wide World e Fourth Coffee aparecem mais de uma vez: os registros ainda não são os clientes."
+        "description": "Uma linha por registro do CRM com sua conta, faturas em aberto e tickets abertos. Northwind, Contoso, Adventure Works, Wide World e Fourth Coffee aparecem mais de uma vez, cada registro com sua própria conta de faturamento."
       },
       "realcustomersGraphql": {
         "title": "O que cada conta é cobrada",
@@ -2133,11 +2133,11 @@
       },
       "realcustomersByEntity": {
         "title": "A pergunta, feita por entidade",
-        "description": "A mesma pergunta, uma linha por cliente: cada registro do CRM ligado ao cliente ao qual seu nome foi resolvido. Northwind Traders e Northwind Traders Inc. agora são um só cliente com dois registros."
+        "description": "A mesma pergunta, uma linha por cliente: cada registro do CRM ligado ao cliente ao qual foi resolvido. IS_CUSTOMER resolveu primeiro cada registro com sua própria conta de faturamento, e uma correspondência de confiança maior é definitiva: Northwind Traders e Northwind Traders Inc. continuam sendo dois clientes, e nenhuma correspondência por nome os funde."
       },
       "realcustomersEntityGraph": {
         "title": "De registros a clientes",
-        "description": "Cada registro do CRM e o cliente ao qual ele se resolve, como grafo: dois registros de uma empresa se encontram em um só nó de cliente."
+        "description": "Cada registro do CRM e o cliente ao qual ele se resolve, como grafo: cada registro chega ao seu próprio nó de cliente, o que compartilha com sua conta de faturamento."
       },
       "realcustomersReference": {
         "title": "Dados de referência: GLEIF",

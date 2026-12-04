@@ -2068,7 +2068,7 @@
       },
       "realcustomersRecap": {
         "title": "您看到了甚麼",
-        "description": "三個數據來源和 GLEIF 參考數據已接入並即時讀取；帶有類型的關係；表示表格含義的術語，排除了載入時間戳；客戶先按 LEI、再按名稱解析，各自帶有其在 GLEIF 中的母公司。"
+        "description": "三個數據來源和 GLEIF 參考數據已接入並即時讀取；帶有類型的關係；表示表格含義的術語，排除了載入時間戳；客戶先按身份、再按 LEI、再按名稱解析，置信度更高的匹配為最終結果，各自帶有其在 GLEIF 中的母公司。"
       },
       "realcustomersIngest": {
         "title": "三個數據源，即時讀取",
@@ -2116,7 +2116,7 @@
       },
       "realcustomersRecordsAnswer": {
         "title": "向記錄提問",
-        "description": "每條 CRM 記錄一行，附其賬戶、未付發票和未結工單。Northwind、Contoso、Adventure Works、Wide World 和 Fourth Coffee 各出現不止一次：記錄還不是客戶。"
+        "description": "每條 CRM 記錄一行，附其賬戶、未付發票和未結工單。Northwind、Contoso、Adventure Works、Wide World 和 Fourth Coffee 各出現不止一次，每條記錄都有自己的計費賬戶。"
       },
       "realcustomersGraphql": {
         "title": "每個賬戶的收費",
@@ -2132,11 +2132,11 @@
       },
       "realcustomersByEntity": {
         "title": "按實體提出的問題",
-        "description": "同一個問題，每個客戶一行：每條 CRM 記錄都連結到其名稱解析到的客戶。Northwind Traders 和 Northwind Traders Inc. 現在是擁有兩條記錄的同一個客戶。"
+        "description": "同一個問題，每個客戶一行：每條 CRM 記錄都連結到其解析到的客戶。IS_CUSTOMER 先將每條記錄與其自己的計費賬戶一起解析，置信度更高的匹配即為最終結果：Northwind Traders 和 Northwind Traders Inc. 仍是兩個客戶，任何名稱匹配都不會合併它們。"
       },
       "realcustomersEntityGraph": {
         "title": "從記錄到客戶",
-        "description": "每條 CRM 記錄及其解析到的客戶，以圖的形式呈現：同一家公司的兩條記錄匯聚到一個客戶節點。"
+        "description": "每條 CRM 記錄及其解析到的客戶，以圖的形式呈現：每條記錄連到自己的客戶節點，即它與其計費賬戶共享的節點。"
       },
       "realcustomersReference": {
         "title": "參考數據：GLEIF",

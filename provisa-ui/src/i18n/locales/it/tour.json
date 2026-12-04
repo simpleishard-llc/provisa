@@ -2069,7 +2069,7 @@
       },
       "realcustomersRecap": {
         "title": "Cosa hai visto",
-        "description": "Tre sorgenti e i dati di riferimento di GLEIF acquisiti e letti dal vivo; relazioni con il loro tipo; termini per ciò che significano le tabelle, esclusi i timestamp di caricamento; i clienti risolti prima per LEI e poi per nome, ciascuno con la sua controllante in GLEIF."
+        "description": "Tre sorgenti e i dati di riferimento di GLEIF acquisiti e letti dal vivo; relazioni con il loro tipo; termini per ciò che significano le tabelle, esclusi i timestamp di caricamento; i clienti risolti prima per identità, poi per LEI, poi per nome, con una corrispondenza a confidenza più alta definitiva, ciascuno con la sua controllante in GLEIF."
       },
       "realcustomersIngest": {
         "title": "Tre origini, lette dal vivo",
@@ -2117,7 +2117,7 @@
       },
       "realcustomersRecordsAnswer": {
         "title": "La domanda, posta alle schede",
-        "description": "Una riga per scheda CRM con il suo conto, le fatture non pagate e i ticket aperti. Northwind, Contoso, Adventure Works, Wide World e Fourth Coffee compaiono più volte: le schede non sono ancora i clienti."
+        "description": "Una riga per scheda CRM con il suo conto, le fatture non pagate e i ticket aperti. Northwind, Contoso, Adventure Works, Wide World e Fourth Coffee compaiono più volte, ogni scheda con il proprio conto di fatturazione."
       },
       "realcustomersGraphql": {
         "title": "Quanto viene fatturato a ogni conto",
@@ -2133,11 +2133,11 @@
       },
       "realcustomersByEntity": {
         "title": "La domanda, posta per entità",
-        "description": "La stessa domanda, una riga per cliente: ogni scheda CRM collegata al cliente a cui è stato risolto il suo nome. Northwind Traders e Northwind Traders Inc. sono ora un solo cliente con due schede."
+        "description": "La stessa domanda, una riga per cliente: ogni scheda CRM collegata al cliente a cui è stata risolta. IS_CUSTOMER ha risolto prima ogni scheda con il proprio conto di fatturazione, e una corrispondenza a confidenza più alta è definitiva: Northwind Traders e Northwind Traders Inc. restano due clienti, e nessuna corrispondenza per nome li unisce."
       },
       "realcustomersEntityGraph": {
         "title": "Dalle schede ai clienti",
-        "description": "Ogni scheda CRM e il cliente a cui si risolve, come grafo: due schede della stessa azienda si incontrano in un unico nodo cliente."
+        "description": "Ogni scheda CRM e il cliente a cui si risolve, come grafo: ogni scheda raggiunge il proprio nodo cliente, quello che condivide con il suo conto di fatturazione."
       },
       "realcustomersReference": {
         "title": "Dati di riferimento: GLEIF",

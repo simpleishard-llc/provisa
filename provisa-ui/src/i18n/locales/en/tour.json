@@ -2068,7 +2068,7 @@
       },
       "realcustomersRecap": {
         "title": "What you saw",
-        "description": "Three sources and GLEIF's reference data ingested and read live; relationships with their kinds; terms for what the tables mean, with the load timestamps left out; the customers resolved by LEI first and by name after, each with its GLEIF parent."
+        "description": "Three sources and GLEIF's reference data ingested and read live; relationships with their kinds; terms for what the tables mean, with the load timestamps left out; the customers resolved by identity first, then by LEI, then by name, a higher-confidence match final, each with its GLEIF parent."
       },
       "realcustomersIngest": {
         "title": "Three sources, read live",
@@ -2116,7 +2116,7 @@
       },
       "realcustomersRecordsAnswer": {
         "title": "The question, asked of the records",
-        "description": "One row per CRM record with its account, unpaid invoices and open tickets. Northwind, Contoso, Adventure Works, Wide World and Fourth Coffee each appear more than once: the records are not yet the customers."
+        "description": "One row per CRM record with its account, unpaid invoices and open tickets. Northwind, Contoso, Adventure Works, Wide World and Fourth Coffee each appear more than once, each record with its own billing account."
       },
       "realcustomersGraphql": {
         "title": "What each account is billed",
@@ -2132,11 +2132,11 @@
       },
       "realcustomersByEntity": {
         "title": "The question, asked by entity",
-        "description": "The same question, one row per customer: each CRM record linked to the customer its name resolved to. Northwind Traders and Northwind Traders Inc. are now one customer with two records."
+        "description": "The same question, one row per customer: each CRM record linked to the customer it resolved to. IS_CUSTOMER resolved each record with its own billing account first, and a higher-confidence match is final: Northwind Traders and Northwind Traders Inc. stay two customers, and no name match merges them."
       },
       "realcustomersEntityGraph": {
         "title": "Records to customers",
-        "description": "Each CRM record and the customer it resolves to, as a graph: two records of one company meet at one customer node."
+        "description": "Each CRM record and the customer it resolves to, as a graph: each record meets its own customer node, the one it shares with its billing account."
       },
       "realcustomersReference": {
         "title": "Reference data: GLEIF",

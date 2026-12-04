@@ -2068,7 +2068,7 @@
       },
       "realcustomersRecap": {
         "title": "Was Sie gesehen haben",
-        "description": "Drei Quellen und die Referenzdaten von GLEIF eingelesen und live gelesen; Beziehungen mit ihrer Art; Begriffe für die Bedeutung der Tabellen, ohne die Ladezeitstempel; die Kunden zuerst per LEI und danach per Name aufgelöst, jeder mit seiner Muttergesellschaft laut GLEIF."
+        "description": "Drei Quellen und die Referenzdaten von GLEIF eingelesen und live gelesen; Beziehungen mit ihrer Art; Begriffe für die Bedeutung der Tabellen, ohne die Ladezeitstempel; die Kunden zuerst per Identität, dann per LEI, dann per Name aufgelöst, ein Treffer mit höherer Konfidenz endgültig, jeder mit seiner Muttergesellschaft laut GLEIF."
       },
       "realcustomersIngest": {
         "title": "Drei Quellen, live gelesen",
@@ -2116,7 +2116,7 @@
       },
       "realcustomersRecordsAnswer": {
         "title": "Die Frage, an die Datensätze gestellt",
-        "description": "Eine Zeile pro CRM-Datensatz mit Konto, offenen Rechnungen und offenen Tickets. Northwind, Contoso, Adventure Works, Wide World und Fourth Coffee erscheinen jeweils mehrfach: Die Datensätze sind noch nicht die Kunden."
+        "description": "Eine Zeile pro CRM-Datensatz mit Konto, offenen Rechnungen und offenen Tickets. Northwind, Contoso, Adventure Works, Wide World und Fourth Coffee erscheinen jeweils mehrfach, jeder Datensatz mit seinem eigenen Abrechnungskonto."
       },
       "realcustomersGraphql": {
         "title": "Was jedem Konto berechnet wird",
@@ -2132,11 +2132,11 @@
       },
       "realcustomersByEntity": {
         "title": "Die Frage, nach Entität gestellt",
-        "description": "Dieselbe Frage, eine Zeile pro Kunde: jeder CRM-Datensatz verknüpft mit dem Kunden, zu dem sein Name aufgelöst wurde. Northwind Traders und Northwind Traders Inc. sind jetzt ein Kunde mit zwei Datensätzen."
+        "description": "Dieselbe Frage, eine Zeile pro Kunde: jeder CRM-Datensatz verknüpft mit dem Kunden, zu dem er aufgelöst wurde. IS_CUSTOMER hat jeden Datensatz zuerst mit seinem eigenen Abrechnungskonto aufgelöst, und ein Treffer mit höherer Konfidenz ist endgültig: Northwind Traders und Northwind Traders Inc. bleiben zwei Kunden, und kein Namensabgleich führt sie zusammen."
       },
       "realcustomersEntityGraph": {
         "title": "Datensätze zu Kunden",
-        "description": "Jeder CRM-Datensatz und der Kunde, zu dem er aufgelöst wird, als Graph: zwei Datensätze einer Firma treffen sich an einem Kundenknoten."
+        "description": "Jeder CRM-Datensatz und der Kunde, zu dem er aufgelöst wird, als Graph: Jeder Datensatz trifft seinen eigenen Kundenknoten, den er mit seinem Abrechnungskonto teilt."
       },
       "realcustomersReference": {
         "title": "Referenzdaten: GLEIF",

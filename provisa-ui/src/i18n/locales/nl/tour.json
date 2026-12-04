@@ -2068,7 +2068,7 @@
       },
       "realcustomersRecap": {
         "title": "Wat u zag",
-        "description": "Drie bronnen en de referentiegegevens van GLEIF ingelezen en live gelezen; relaties met hun soort; termen voor wat de tabellen betekenen, zonder de laadtijdstempels; de klanten eerst via LEI en daarna via naam opgelost, elk met zijn moedermaatschappij in GLEIF."
+        "description": "Drie bronnen en de referentiegegevens van GLEIF ingelezen en live gelezen; relaties met hun soort; termen voor wat de tabellen betekenen, zonder de laadtijdstempels; de klanten eerst via identiteit, dan via LEI, dan via naam opgelost, een match met hogere zekerheid definitief, elk met zijn moedermaatschappij in GLEIF."
       },
       "realcustomersIngest": {
         "title": "Drie bronnen, live gelezen",
@@ -2116,7 +2116,7 @@
       },
       "realcustomersRecordsAnswer": {
         "title": "De vraag, gesteld aan de records",
-        "description": "Eén rij per CRM-record met rekening, onbetaalde facturen en open tickets. Northwind, Contoso, Adventure Works, Wide World en Fourth Coffee komen elk meer dan eens voor: de records zijn nog niet de klanten."
+        "description": "Eén rij per CRM-record met rekening, onbetaalde facturen en open tickets. Northwind, Contoso, Adventure Works, Wide World en Fourth Coffee komen elk meer dan eens voor, elk record met een eigen factuurrekening."
       },
       "realcustomersGraphql": {
         "title": "Wat elke rekening gefactureerd krijgt",
@@ -2132,11 +2132,11 @@
       },
       "realcustomersByEntity": {
         "title": "De vraag, per entiteit gesteld",
-        "description": "Dezelfde vraag, één rij per klant: elk CRM-record gekoppeld aan de klant waartoe de naam is herleid. Northwind Traders en Northwind Traders Inc. zijn nu één klant met twee records."
+        "description": "Dezelfde vraag, één rij per klant: elk CRM-record gekoppeld aan de klant waartoe het is herleid. IS_CUSTOMER herleidde elk record eerst met zijn eigen factuurrekening, en een match met hogere zekerheid is definitief: Northwind Traders en Northwind Traders Inc. blijven twee klanten, en geen naammatch voegt ze samen."
       },
       "realcustomersEntityGraph": {
         "title": "Van records naar klanten",
-        "description": "Elk CRM-record en de klant waartoe het wordt herleid, als graaf: twee records van één bedrijf komen samen in één klantknooppunt."
+        "description": "Elk CRM-record en de klant waartoe het wordt herleid, als graaf: elk record komt uit bij zijn eigen klantknooppunt, dat het deelt met zijn factuurrekening."
       },
       "realcustomersReference": {
         "title": "Referentiegegevens: GLEIF",
