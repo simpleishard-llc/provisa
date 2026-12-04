@@ -43,7 +43,17 @@ def test_the_navigate_tool_names_both_tabs_and_says_their_results_come_back():
         in described
     )
     assert "%load_ext" not in described
-    assert "so notebook cells carry no setup cell" in described
+    # The kernel gives only the cell magics for free: notebook code that calls provisa_client
+    # directly imports it and signs in, exactly like the Python tab.
+    assert "no setup cell" not in described
+    assert "already has provisa_client" not in described
+    assert (
+        "A Notebook kernel gives only the %%sql, %%graphql and %%cypher cell magics for free: "
+        "it does not have provisa_client imported or signed in, so notebook code that uses "
+        "provisa_client directly (provisa_client.query(...) for a DataFrame, and so on) begins "
+        "with `import provisa_client` and `provisa_client.sign_in()`, exactly like the Python "
+        "tab, while cells that use only the cell magics need neither." in described
+    )
     assert (
         "Cells added without autoRun are not run: say they were added, not run, and offer to "
         "run them." in described
@@ -58,4 +68,10 @@ def test_the_system_prompt_names_both_tabs_and_how_to_choose():
     s = _flat(chat_mod._SYSTEM)
     assert "the Python tab /python (state.code into the active script tab; state.newTab=true" in s
     assert "never call the Python tab a notebook" in s
-    assert "give notebook cells no setup cell" in s
+    assert "no setup cell" not in s
+    assert "already has provisa_client" not in s
+    assert (
+        "start notebook code that uses provisa_client directly with the same two lines (a "
+        "Notebook kernel gives only the %%sql, %%graphql and %%cypher cell magics for free, not "
+        "provisa_client; cells that use only the magics need neither)" in s
+    )
