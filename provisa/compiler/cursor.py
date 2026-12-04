@@ -24,6 +24,8 @@ import json
 from decimal import Decimal
 from typing import Any, Protocol
 
+from sqlglot import exp
+
 from provisa.compiler.sql_rewrite import _q
 
 # Requirements: REQ-218
@@ -197,27 +199,11 @@ def extract_sort_columns(args: dict) -> list[str]:  # REQ-218
     return cols if cols else ["id"]
 
 
-def reverse_order(order_sql: str) -> str:  # REQ-218
-    """Reverse ASC/DESC in an ORDER BY clause for backward pagination."""
-    import re as _re_local
-
-    result = order_sql
-    # Replace compound patterns first (longer matches)
-    replacements = [
-        ("ASC NULLS FIRST", "__DESC_NULLS_LAST__"),
-        ("ASC NULLS LAST", "__DESC_NULLS_FIRST__"),
-        ("DESC NULLS FIRST", "__ASC_NULLS_LAST__"),
-        ("DESC NULLS LAST", "__ASC_NULLS_FIRST__"),
-    ]
-    for old, new in replacements:
-        result = result.replace(old, new)
-    # Replace remaining plain ASC/DESC with word-boundary awareness
-    result = _re_local.sub(r"\bASC\b", "__PLACEHOLDER_DESC__", result)
-    result = _re_local.sub(r"\bDESC\b", "ASC", result)
-    result = result.replace("__PLACEHOLDER_DESC__", "DESC")
-    # Restore compound patterns
-    result = result.replace("__DESC_NULLS_LAST__", "DESC NULLS LAST")
-    result = result.replace("__DESC_NULLS_FIRST__", "DESC NULLS FIRST")
-    result = result.replace("__ASC_NULLS_LAST__", "ASC NULLS LAST")
-    result = result.replace("__ASC_NULLS_FIRST__", "ASC NULLS FIRST")
-    return result
+def reverse_order(order: exp.Order) -> exp.Order:  # REQ-218, REQ-913
+    """``order`` reversed for backward pagination: a copy with each key's direction and NULLS
+    placement flipped, so a page read backward is the forward order turned around."""
+    turned = order.copy()
+    for key in turned.expressions:
+        key.set("desc", not key.args.get("desc"))
+        key.set("nulls_first", not key.args.get("nulls_first"))
+    return turned

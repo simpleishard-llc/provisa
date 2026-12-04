@@ -104,7 +104,11 @@ def _order_by(draw) -> str:
 def test_reverse_order_is_an_involution(clause: str) -> None:
     """Reversing an ORDER BY twice restores it — so a backward page read forward is
     the original forward order (no drift in NULLS placement or direction)."""
-    assert reverse_order(reverse_order(clause)) == clause
+    order = sqlglot.parse_one(f"SELECT 1 ORDER BY {clause}", read="postgres").args["order"]
+    assert reverse_order(reverse_order(order)).sql(dialect="postgres") == order.sql(
+        dialect="postgres"
+    )
+    assert reverse_order(order).sql(dialect="postgres") != order.sql(dialect="postgres")
 
 
 # --------------------------------------------------------------------------- #

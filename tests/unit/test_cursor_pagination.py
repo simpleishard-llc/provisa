@@ -11,6 +11,7 @@
 """Unit tests for cursor pagination — helpers, serialization, SQL compilation (REQ-218)."""
 
 import pytest
+import sqlglot
 from graphql import parse, validate
 
 from provisa.compiler.introspect import ColumnMetadata
@@ -264,10 +265,16 @@ class TestCursorHelpers:
     def test_reverse_order(self):
         from provisa.compiler.cursor import reverse_order
 
-        assert reverse_order('"id" ASC') == '"id" DESC'
-        assert reverse_order('"id" DESC') == '"id" ASC'
-        assert reverse_order('"a" ASC NULLS FIRST') == '"a" DESC NULLS LAST'
-        assert reverse_order('"a" DESC NULLS LAST') == '"a" ASC NULLS FIRST'
+        def order(keys: str) -> sqlglot.exp.Order:
+            return sqlglot.parse_one(f"SELECT 1 ORDER BY {keys}", read="postgres").args["order"]
+
+        def same(a: sqlglot.exp.Order, b: str) -> bool:
+            return a.sql(dialect="postgres") == order(b).sql(dialect="postgres")
+
+        assert same(reverse_order(order('"id" ASC')), '"id" DESC')
+        assert same(reverse_order(order('"id" DESC')), '"id" ASC')
+        assert same(reverse_order(order('"a" ASC NULLS FIRST')), '"a" DESC NULLS LAST')
+        assert same(reverse_order(order('"a" DESC NULLS LAST')), '"a" ASC NULLS FIRST')
 
     def test_first_and_last_raises(self):
         from provisa.compiler.cursor import apply_cursor_pagination
