@@ -618,6 +618,23 @@ def _duckdb_strict_array_to_string(self: DuckDB.Generator, expression: exp.Array
 DuckDB.Generator.TRANSFORMS[exp.ArrayToString] = _duckdb_strict_array_to_string
 
 
+_duckdb_regexp_like = DuckDB.Generator.regexplike_sql
+
+
+def _duckdb_strict_regexp_like(self: DuckDB.Generator, expression: exp.RegexpLike) -> str:
+    """regexp_like is strict in its flags: NULL flags answer NULL (REQ-2236), where DuckDB's
+    REGEXP_MATCHES refuses NULL options. Any other flags are DuckDB's options, as sqlglot writes
+    them."""
+    flags = expression.args.get("flag")
+    constant = flags.this if isinstance(flags, exp.Cast) else flags
+    if isinstance(constant, exp.Null):
+        return self.sql(exp.cast(exp.null(), exp.DataType.Type.BOOLEAN))
+    return _duckdb_regexp_like(self, expression)
+
+
+DuckDB.Generator.TRANSFORMS[exp.RegexpLike] = _duckdb_strict_regexp_like
+
+
 def _duckdb_regexp_matches(self: DuckDB.Generator, expression: exp.RegexpCount) -> str:
     """regexp_count as the length of DuckDB's REGEXP_EXTRACT_ALL, which finds an empty match as
     PostgreSQL does: regexp_count('abc', '') is 4, where sqlglot's form answers 0 of the empty
