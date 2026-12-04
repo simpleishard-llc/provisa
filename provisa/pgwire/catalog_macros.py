@@ -36,6 +36,7 @@ def _type_name(oid: str, qualified: bool = False) -> str:
     """The name of the type ``oid`` (an expression over the body's own columns) as format_type
     writes it; ``qualified``, as format_type_be_qualified does (a type with an SQL name of its own
     stays unqualified)."""
+    # REQ-913: template -- catalog DB macro text, authored once
     cases = " ".join(
         f"WHEN '{internal}' THEN '{display}'"
         for internal, display in _PG_TYPE_DISPLAY_NAMES.items()
@@ -45,6 +46,7 @@ def _type_name(oid: str, qualified: bool = False) -> str:
         if qualified
         else "_ty.typname"
     )
+    # REQ-913: template -- catalog DB macro text, authored once
     return (
         f"(SELECT CASE _ty.typname {cases} ELSE {other} END FROM _pg_type _ty "
         f"JOIN _pg_namespace _tn ON _tn.oid = _ty.typnamespace WHERE _ty.oid = {oid})"
@@ -57,6 +59,7 @@ def type_display_name(oid: str) -> str:
 
 
 def _relation_kind(relkind: str) -> str:
+    # REQ-913: template -- catalog DB macro text, authored once
     return (
         f"CASE {relkind} WHEN 'r' THEN 'table' WHEN 'p' THEN 'table' WHEN 'v' THEN 'view' "
         "WHEN 'm' THEN 'materialized view' WHEN 'i' THEN 'index' WHEN 'I' THEN 'index' "
@@ -67,6 +70,7 @@ def _relation_kind(relkind: str) -> str:
 
 def _type_names(vector: str, separator: str, qualified: bool) -> str:
     """The names of a vector of type oids, in order, joined by ``separator``."""
+    # REQ-913: template -- catalog DB macro text, authored once
     return (
         f"(SELECT coalesce(string_agg({_type_name('_v._k', qualified)}, '{separator}' "
         f"ORDER BY _v._i), '') FROM (SELECT unnest({vector}) AS _k, "
@@ -78,6 +82,7 @@ def _partition_relation(columns: str) -> str:
     """The relation ``rel`` names when it can be a partition (a table or an index): no relation
     is partitioned, so it is its own partition tree, a leaf at level 0, and its own only
     ancestor."""
+    # REQ-913: template -- catalog DB macro text, authored once
     return (
         f"SELECT {columns} FROM (SELECT rel AS _k) _a JOIN _pg_class _c ON _c.oid = _a._k "
         "WHERE _c.relkind IN ('r', 'p', 'i', 'I')"
@@ -88,6 +93,7 @@ def _set_returning(name: str, params: str, select: str, columns: str) -> tuple[s
     """A set-returning function's two macros (its FROM form and its select-list form, unnesting
     its rows), over ``select``, whose columns are ``columns``."""
     fields = ", ".join(f"{c} := _r.{c}" for c in columns.split(", "))
+    # REQ-913: template -- catalog DB macro text, authored once
     return (
         f"CREATE MACRO {name}({params}) AS TABLE {select}",
         f"CREATE MACRO {name}({params}) AS unnest((SELECT list(struct_pack({fields})) "
@@ -105,16 +111,19 @@ def _values(rows: tuple[tuple, ...]) -> str:
     return ", ".join("(" + ", ".join(_literal(v) for v in row) + ")" for row in rows)
 
 
+# REQ-913: template -- catalog DB macro text, authored once
 _KEYWORDS_SELECT = (
     f"SELECT * FROM (VALUES {_values(PG_KEYWORDS)}) _k(word, catcode, barelabel, catdesc, baredesc)"
 )
 # The default parser, the one parser PostgreSQL ships, by its oid or its name.
+# REQ-913: template -- catalog DB macro text, authored once
 _TOKENS_SELECT = (
     f"SELECT * FROM (VALUES {_values(TS_TOKEN_TYPES)}) _t(tokid, alias, description) "
     "WHERE CAST(parser AS VARCHAR) IN ('3722', 'default', 'pg_catalog.default')"
 )
 _SETTINGS_SELECT = "SELECT * FROM _pg_settings"
 
+# REQ-913: template -- catalog DB macro text, authored once
 _MACROS = (
     # The database's encoding.
     "CREATE MACRO getdatabaseencoding() AS 'UTF8'",
@@ -204,26 +213,32 @@ _MACROS = (
 def _catalog_relations() -> str:
     """Whether an oid is one of PostgreSQL's own relations, tables the catalog DB answers."""
     oids = ", ".join(str(oid) for oid in _CATALOG_CLASS_OIDS.values())
+    # REQ-913: template -- catalog DB macro text, authored once
     return f"CREATE MACRO provisa_is_catalog_relation(rel) AS rel IN ({oids})"
 
 
 def _catalog_relation_oids() -> str:
     """A relation's oid: PostgreSQL's own for its catalog relations, which the catalog DB numbers
     otherwise."""
+    # REQ-913: template -- catalog DB macro text, authored once
     known = " ".join(f"WHEN '{name}' THEN {oid}" for name, oid in _CATALOG_CLASS_OIDS.items())
+    # REQ-913: template -- catalog DB macro text, authored once
     return f"CREATE MACRO provisa_relation_oid(name, oid) AS CASE name {known} ELSE oid END"
 
 
 def _type_spellings() -> str:
     """A type's internal name from the name format_type writes, for to_regtype."""
+    # REQ-913: template -- catalog DB macro text, authored once
     spelled = " ".join(
         f"WHEN '{display}' THEN '{internal}'"
         for internal, display in _PG_TYPE_DISPLAY_NAMES.items()
     )
+    # REQ-913: template -- catalog DB macro text, authored once
     return f"CREATE MACRO provisa_type_name(n) AS CASE n {spelled} ELSE n END"
 
 
 def _named_in_path(schema: str, name: str) -> str:
+    # REQ-913: template -- catalog DB macro text, authored once
     return (
         f"CASE WHEN {schema} IN {_VISIBLE} THEN '' ELSE {quoted_identifier(schema)} || '.' END "
         f"|| {quoted_identifier(name)}"
@@ -246,6 +261,7 @@ _PROC = (
     "FROM (SELECT objid AS _k) _a JOIN _pg_proc _p ON _p.oid = _a._k "
     "JOIN _pg_namespace _n ON _n.oid = _p.pronamespace"
 )
+# REQ-913: template -- catalog DB macro text, authored once
 _COLUMN = (
     f"(SELECT {quoted_identifier('_att.attname')} FROM _pg_attribute _att "
     "WHERE _att.attrelid = _c.oid AND _att.attnum = _a._s)"
@@ -259,6 +275,7 @@ def _describe_object() -> str:
     relation = (
         f"{_relation_kind('_c.relkind')} || ' ' || {_named_in_path('_n.nspname', '_c.relname')}"
     )
+    # REQ-913: template -- catalog DB macro text, authored once
     return (
         f"CREATE MACRO pg_describe_object(classid, objid, objsubid) AS CASE {_CLASS_ID} "
         f"WHEN '1259' THEN (SELECT CASE WHEN _a._s = 0 THEN {relation} "
@@ -278,6 +295,7 @@ def _identify_object() -> str:
     column's)."""
 
     def row(kind: str, schema: str, name: str, identity: str) -> str:
+        # REQ-913: template -- catalog DB macro text, authored once
         return (
             f"struct_pack(type := {kind}, schema := {schema}, name := {name}, "
             f"identity := {identity})"
@@ -285,6 +303,7 @@ def _identify_object() -> str:
 
     relation = f"{quoted_identifier('_n.nspname')} || '.' || {quoted_identifier('_c.relname')}"
     no_name = "CAST(NULL AS VARCHAR)"
+    # REQ-913: template -- catalog DB macro text, authored once
     return (
         f"CREATE MACRO pg_identify_object(classid, objid, objsubid) AS CASE {_CLASS_ID} "
         "WHEN '1259' THEN (SELECT CASE WHEN _a._s = 0 THEN "

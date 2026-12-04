@@ -43,6 +43,7 @@ def _default_expression(preset: dict, pg_type: str) -> str:
     if source == "now":
         return "now()"
     if source == "session":
+        # REQ-913: template -- the default as pg_attrdef shows it, catalog data text
         return f"current_setting({_literal(preset['name'])})"
     value = preset["value"]
     if pg_type in _NUMERIC_TYPES and _NUMBER.fullmatch(value):
@@ -109,6 +110,7 @@ def populate_table_privileges(
 
 def _fold(name: str) -> str:
     """An identifier as regclass input reads it: quoted, as written; bare, in lowercase."""
+    # REQ-913: template -- catalog DB macro text, authored once
     return (
         f"CASE WHEN starts_with({name}, '\"') THEN replace(trim({name}, '\"'), '\"\"', '\"') "
         f"ELSE lower({name}) END"
@@ -121,8 +123,11 @@ _NAME = r"""'^(?:("[^"]*"|[^".]*)\.)?("[^"]*"|[^".]*)$'"""
 def _table_oid(table: str) -> str:
     """The oid of the table ``table`` names: an oid as it is, a name resolved on the search path
     (or by its schema), NULL where it names none."""
+    # REQ-913: template -- catalog DB macro text, authored once
     schema = f"nullif(regexp_extract(CAST({table} AS VARCHAR), {_NAME}, 1), '')"
+    # REQ-913: template -- catalog DB macro text, authored once
     relation = f"regexp_extract(CAST({table} AS VARCHAR), {_NAME}, 2)"
+    # REQ-913: template -- catalog DB macro text, authored once
     return (
         f"CASE WHEN typeof({table}) = 'VARCHAR' THEN (SELECT _c.oid FROM _pg_class _c "
         "JOIN _pg_namespace _n ON _n.oid = _c.relnamespace "
@@ -139,12 +144,14 @@ def populate_privilege_macros(db, role_id: str) -> None:  # REQ-2167
     has no grant of: REFERENCES, TRIGGER, TRUNCATE, and any ``WITH GRANT OPTION``), NULL for a
     table that does not exist or a user other than the session role, whose grants this catalog
     does not hold."""
+    # REQ-913: template -- catalog DB macro text, authored once
     held = (
         "(SELECT CASE WHEN _r._k IS NULL THEN NULL ELSE EXISTS (SELECT 1 FROM "
         "_pg_table_privilege _p WHERE _p.relid = _r._k AND list_contains("
         "list_transform(string_split(upper(priv), ','), lambda _s: trim(_s)), _p.privilege)) END "
         f"FROM (SELECT {_table_oid('tbl')} AS _k) _r)"
     )
+    # REQ-913: template -- catalog DB macro text, authored once
     db.execute(
         f"CREATE MACRO has_table_privilege(tbl, priv) AS {held}, "
         f"(usr, tbl, priv) AS CASE WHEN CAST(usr AS VARCHAR) = {_literal(role_id)} "

@@ -299,9 +299,11 @@ class SessionZone:
         elif _TO_SAVEPOINT.match(sql):
             if (self.current, self._session) != (self._at_begin, self._at_begin):
                 self.current = self._session = UNKNOWN_ZONE
+        # REQ-913: client-utility -- SET and RESET, read only as commands, once
         if _RESET.match(sql):
             self._set(self.started, False, was_open)
             return
+        # REQ-913: client-utility -- SET and RESET, read only as commands, once
         written = _SET.match(sql)
         if written is None:
             self._set_config(sql, was_open, params)
