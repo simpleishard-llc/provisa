@@ -250,6 +250,55 @@ class TestChatLoop:
         assert tr["is_error"] is True
         assert events[-1]["type"] == "done"
 
+    async def test_api_error_reported_as_its_message(self, monkeypatch):  # REQ-1008
+        """A tool's caller error (ApiError) reaches the model as the message its HTTP error
+        response carries, never as the exception's "<status>: <message>" text."""
+        from provisa.api.errors import ApiError
+
+        resp1 = SimpleNamespace(
+            content=[
+                _block(
+                    type="tool_use",
+                    name="describe_table",
+                    input={"schema": "sales", "table": "ghost"},
+                    id="t1",
+                )
+            ],
+            stop_reason="tool_use",
+        )
+        resp2 = SimpleNamespace(
+            content=[_block(type="text", text="That table does not exist.")],
+            stop_reason="end_turn",
+        )
+        holder = _install_fake_anthropic(monkeypatch, [resp1, resp2])
+
+        async def fake_describe_table(*_a, **_k):
+            raise ApiError(
+                404,
+                "schema.table_not_found",
+                "Table 'sales.ghost' not found",
+                schema="sales",
+                table="ghost",
+            )
+
+        monkeypatch.setattr(catalog_commands, "describe_table", fake_describe_table)
+
+        events = [
+            ev
+            async for ev in chat_mod.run_chat(
+                _state(), "analyst", [{"role": "user", "content": "describe sales.ghost"}]
+            )
+        ]
+        assert next(e for e in events if e["type"] == "tool_result")["is_error"] is True
+        [result] = [
+            b
+            for m in holder["client"].messages.calls[1]["messages"]
+            if isinstance(m["content"], list)
+            for b in m["content"]
+            if isinstance(b, dict) and b.get("type") == "tool_result"
+        ]
+        assert result["content"] == "Error: Table 'sales.ghost' not found"
+
     async def test_read_doc_unknown_address_is_error_not_raised(self, monkeypatch):  # REQ-2114
         """When read_doc raises UnknownDocAddress the error reaches the model as is_error=True
         and the turn continues — it never ends silently with the no-answer ending because the error blocked

@@ -2564,8 +2564,13 @@ def _prepare_client_call(
 
 def _tool_error(exc: BaseException) -> str:
     """A failed tool's result, as the model is told it: its text told as a client is told an
-    error's, since the model's answer returns to the caller (REQ-2087)."""
-    return client_text(f"Error: {exc}")
+    error's, since the model's answer returns to the caller (REQ-2087). A caller error (ApiError)
+    is told by its message, the ``detail`` its HTTP error response carries (REQ-1008), never the
+    exception's ``<status>: <message>`` text."""
+    from provisa.api.errors import ApiError
+
+    text = exc.detail if isinstance(exc, ApiError) else exc
+    return client_text(f"Error: {text}")
 
 
 async def _checked_graph_navigates(
