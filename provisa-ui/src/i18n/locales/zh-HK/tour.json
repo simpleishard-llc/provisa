@@ -2125,6 +2125,18 @@
       "realcustomersGraph": {
         "title": "賬戶、記錄、工單、文件",
         "description": "每個賬單賬戶、其對應的 CRM 記錄、針對該記錄的工單以及隨之歸檔的文件，以圖的形式展示。"
+      },
+      "realcustomersEntity": {
+        "title": "實體：customer",
+        "description": "<strong>customer</strong> 也是一個實體：其術語的實體區塊列出為它提供依據的欄，每欄都有自己的角色。CRM 中的客戶名稱是它的名稱；賬單的 customer_id 是一個屬性，隨其所屬的記錄一併攜帶。"
+      },
+      "realcustomersByEntity": {
+        "title": "按實體提出的問題",
+        "description": "同一個問題，每個客戶一行：每條 CRM 記錄都連結到其名稱解析到的客戶。Northwind Traders 和 Northwind Traders Inc. 現在是擁有兩條記錄的同一個客戶。"
+      },
+      "realcustomersEntityGraph": {
+        "title": "從記錄到客戶",
+        "description": "每條 CRM 記錄及其解析到的客戶，以圖的形式呈現：同一家公司的兩條記錄匯聚到一個客戶節點。"
       }
     },
     "status": {

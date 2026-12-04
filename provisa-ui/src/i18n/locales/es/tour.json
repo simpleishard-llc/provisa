@@ -2126,6 +2126,18 @@
       "realcustomersGraph": {
         "title": "Cuenta, registro, ticket, documento",
         "description": "Cada cuenta de facturación, el registro del CRM que es, los tickets abiertos contra ese registro y los documentos archivados con ellos, como grafo."
+      },
+      "realcustomersEntity": {
+        "title": "La entidad: customer",
+        "description": "<strong>customer</strong> es también una entidad: el bloque de entidad de su término nombra las columnas que la anclan, cada una con su rol. El nombre del cliente en el CRM es su nombre; customer_id de facturación es un atributo, que acompaña al registro al que pertenece."
+      },
+      "realcustomersByEntity": {
+        "title": "La pregunta, hecha por entidad",
+        "description": "La misma pregunta, una fila por cliente: cada registro del CRM enlazado con el cliente al que se resolvió su nombre. Northwind Traders y Northwind Traders Inc. son ahora un solo cliente con dos registros."
+      },
+      "realcustomersEntityGraph": {
+        "title": "De registros a clientes",
+        "description": "Cada registro del CRM y el cliente al que se resuelve, como grafo: dos registros de una empresa se unen en un solo nodo de cliente."
       }
     },
     "status": {

@@ -12,7 +12,7 @@
 #   client  a script of the demo's own, run against the server until it exits
 # The first step that fails stops the run, naming the step.
 #
-# The customer and document entities: each column grounded to its entity's term, its role
-# confirmed, the entity made and built (build_entities.py).
+# The customer and document entities, each declared on its term in config.yaml, built
+# (build_entities.py).
 steps:
 - client: build_entities.py

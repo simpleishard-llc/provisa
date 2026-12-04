@@ -8,10 +8,11 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""The realcustomers demo's setup client (demo/named/realcustomers/build_entities.py) asks only for
-groundings the server confirms (REQ-2281 amended 2026-12-02): every role is one of name,
-identifier and attribute with the key space and rule it needs, no integer key column of a table in
-config.yaml is grounded, and no integer column is a name."""
+"""The realcustomers demo's entities, each the entity block of its term in config.yaml (REQ-2281
+amended 2026-12-03), declare only groundings the server confirms (REQ-2281 amended 2026-12-02):
+every role is one of name, identifier and attribute with the key space and rule it needs, no integer
+key column of a table in config.yaml is grounded, and no integer column is a name. The setup client
+(demo/named/realcustomers/build_entities.py) builds each entity config.yaml declares."""
 
 # Requirements: REQ-2281, REQ-2371
 
@@ -24,10 +25,15 @@ from types import ModuleType
 import pytest
 import yaml
 
+from provisa.core.models import EntityBlockConfig
 from provisa.entities.groundings import check_role
 
 _DEMO = Path(__file__).resolve().parents[2] / "demo" / "named" / "realcustomers"
 _INTEGER = {"integer", "int", "bigint", "smallint"}
+
+
+def _config() -> dict:
+    return yaml.safe_load((_DEMO / "config.yaml").read_text())
 
 
 def _client(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
@@ -41,42 +47,59 @@ def _client(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     return module
 
 
-def _columns() -> dict[tuple[str, str, str], dict]:
-    config = yaml.safe_load((_DEMO / "config.yaml").read_text())
+def _columns() -> dict[tuple[str, str], dict]:
+    """Each column of config.yaml's tables, by its table's virtual name (as a grounding names it)."""
     return {
-        (t["domain_id"], t["table"], c["name"]): c for t in config["tables"] for c in t["columns"]
+        (t.get("alias") or t["table"], c["name"]): c
+        for t in _config()["tables"]
+        for c in t["columns"]
     }
 
 
-def _groundings(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict]]:
-    return [(e, g) for e, gs in _client(monkeypatch).ENTITIES.items() for g in gs]
+def _entities() -> dict[str, list[dict]]:
+    """Each entity config.yaml declares (its term's entity block), with its groundings."""
+    return {
+        t["name"]: EntityBlockConfig.model_validate(t["entity"]).model_dump()["groundings"]
+        for t in _config()["glossary_terms"]
+        if t.get("entity") is not None
+    }
 
 
-def test_every_role_is_one_the_server_confirms(monkeypatch):
-    for entity, g in _groundings(monkeypatch):
+def _groundings() -> list[tuple[str, dict]]:
+    return [(e, g) for e, gs in _entities().items() for g in gs]
+
+
+def test_the_demo_declares_the_customer_and_document_entities():
+    assert set(_entities()) == {"customer", "document"}
+
+
+def test_the_setup_client_builds_each_declared_entity(monkeypatch):
+    assert _client(monkeypatch).entities() == list(_entities())
+
+
+def test_every_role_is_one_the_server_confirms():
+    for entity, g in _groundings():
         check_role(g["role"], g.get("key_space"), g.get("survivorship"))
 
 
-def test_no_integer_key_column_is_grounded(monkeypatch):
+def test_no_integer_key_column_is_grounded():
     columns = _columns()
-    for entity, g in _groundings(monkeypatch):
-        column = columns[(g["domain"], g["table"], g["column"])]
+    for entity, g in _groundings():
+        column = columns[(g["table"], g["column"])]
         assert not (column["data_type"] in _INTEGER and column.get("is_primary_key")), (entity, g)
 
 
-def test_no_integer_column_is_a_name(monkeypatch):
+def test_no_integer_column_is_a_name():
     columns = _columns()
-    for entity, g in _groundings(monkeypatch):
-        column = columns[(g["domain"], g["table"], g["column"])]
+    for entity, g in _groundings():
+        column = columns[(g["table"], g["column"])]
         assert not (column["data_type"] in _INTEGER and g["role"] == "name"), (entity, g)
 
 
-def test_each_entity_has_a_text_name(monkeypatch):
+def test_each_entity_has_a_text_name():
     columns = _columns()
-    entities = _client(monkeypatch).ENTITIES
-    for entity, gs in entities.items():
+    for entity, gs in _entities().items():
         assert any(
-            g["role"] == "name"
-            and columns[(g["domain"], g["table"], g["column"])]["data_type"] == "varchar"
+            g["role"] == "name" and columns[(g["table"], g["column"])]["data_type"] == "varchar"
             for g in gs
         ), entity

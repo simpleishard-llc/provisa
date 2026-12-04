@@ -15,8 +15,8 @@ that are queried by entity from SQL, Cypher and GraphQL.
 Its own docker-compose.yml brings the three databases (crm, billing, support) up on a port of this
 test's own. A real Provisa server (DuckDB engine, its own control plane and materialize store) loads
 the demo's config.yaml as is. scripts/run_demo_setup.py runs the demo's setup.yaml against it, as
-start-ui-install.sh does: build_entities.py grounds the columns, makes the customer and document
-entities and builds them. Then:
+start-ui-install.sh does: the customer and document entities, declared on their terms in
+config.yaml, are built by build_entities.py. Then:
 
 * each tour statement, its Cypher and its example query answer rows, and the records answer shows
   the same company more than once;
@@ -203,11 +203,11 @@ def test_the_three_systems_are_read_live(server):
 @pytest.mark.parametrize(
     "step", [s for s in _TOUR if {"sql", "cypher"} & set(s)], ids=lambda s: s["key"]
 )
-def test_each_tour_statement_answers_rows(server, step):
+def test_each_tour_statement_answers_rows(set_up, step):
     if "sql" in step:
-        assert _sql(server, step["sql"]), step["key"]
+        assert _sql(set_up, step["sql"]), step["key"]
         return
-    assert _cypher(server, step["cypher"]), step["key"]
+    assert _cypher(set_up, step["cypher"]), step["key"]
 
 
 def test_the_example_query_answers(server):
