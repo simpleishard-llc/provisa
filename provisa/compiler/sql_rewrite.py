@@ -1205,22 +1205,13 @@ FLAT_NAMESPACE_SOURCES: frozenset[str] = frozenset({"sqlite"})
 UPPER_FOLDING_SOURCES: frozenset[str] = frozenset({"saphana"})
 
 
-def strip_schema(sql: str) -> str:  # REQ-1361
-    """Drop the schema segment from every table ref: "schema"."table" → "table".
-
-    Structural, AST-only, mirrors strip_catalog: used to lower a DIRECT-routed mutation/query onto
-    a FLAT_NAMESPACE_SOURCES driver (sqlite via the generic SQLAlchemy fallback), whose connection
-    is already scoped to the one physical file — the schema segment is unresolvable there.
-    """
-    import sqlglot
-
-    tree = sqlglot.parse_one(sql, read="postgres")
-    return strip_schema_tree(tree).sql(dialect="postgres")
-
-
 def strip_schema_tree(tree: exp.Expr) -> exp.Expr:  # REQ-1361, REQ-913
-    """:func:`strip_schema` on the statement's tree, in place; the statement returned is
-    ``tree``."""
+    """Drop the schema segment from every table ref of the statement ``tree``, in place:
+    "schema"."table" → "table"; the statement returned is ``tree``.
+
+    Structural, mirroring strip_catalog: used to lower a DIRECT-routed mutation/query onto a
+    FLAT_NAMESPACE_SOURCES driver (sqlite via the generic SQLAlchemy fallback), whose connection
+    is already scoped to the one physical file -- the schema segment is unresolvable there."""
     for tbl in tree.find_all(exp.Table):
         if tbl.args.get("db") is not None:
             tbl.set("db", None)

@@ -33,7 +33,6 @@ import sqlglot
 import sqlglot.expressions as exp
 
 _NF_PREFIX = "_nf_"
-_PARAM_RE = re.compile(r"\$(\d+)")
 
 
 def _flatten_and(expr: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
@@ -975,15 +974,15 @@ class _Binding:
             int(str(p.this)) for p in binder.ast.find_all(exp.Parameter) if str(p.this).isdigit()
         }
         gone = {i for i in range(1, len(self._params) + 1) if i not in left}
-        clean_sql = binder.ast.sql(dialect="postgres")
         if not gone:
-            return Bound(clean_sql, self._params, nf_args, reads)
+            return Bound(binder.ast.sql(dialect="postgres"), self._params, nf_args, reads)
         clean_params = [v for i, v in enumerate(self._params, 1) if i not in gone]
+        # The values left are numbered again in order, on the statement's parameter nodes.
         renumber = {old: new for new, old in enumerate(sorted(left), 1)}
-        clean_sql = _PARAM_RE.sub(
-            lambda m: f"${renumber.get(int(m.group(1)), int(m.group(1)))}", clean_sql
-        )
-        return Bound(clean_sql, clean_params, nf_args, reads)
+        for placeholder in binder.ast.find_all(exp.Parameter):
+            if str(placeholder.this).isdigit():
+                placeholder.set("this", exp.Literal.number(renumber[int(str(placeholder.this))]))
+        return Bound(binder.ast.sql(dialect="postgres"), clean_params, nf_args, reads)
 
 
 def extract_nf_args(
@@ -1019,11 +1018,10 @@ def find_api_table_names(sql: str) -> list[str]:  # REQ-599
     return list(_table_names(sql))
 
 
-def left_join_table_names(sql: str) -> set[str]:  # REQ-599
-    """Return table names that appear in LEFT JOIN clauses."""
-    ast = sqlglot.parse_one(sql, dialect="postgres")
+def left_join_table_names(tree: exp.Expr) -> set[str]:  # REQ-599, REQ-913
+    """Return the table names the statement ``tree`` reads in LEFT JOIN clauses."""
     names: set[str] = set()
-    for join in ast.find_all(exp.Join):
+    for join in tree.find_all(exp.Join):
         if join.side and join.side.upper() == "LEFT":
             for tbl in join.find_all(exp.Table):
                 if tbl.name:
@@ -1031,11 +1029,9 @@ def left_join_table_names(sql: str) -> set[str]:  # REQ-599
     return names
 
 
-def drop_joined_table(sql: str, table_name: str) -> str:  # REQ-264
-    """Remove any JOIN for *table_name* (any join type) and NULL-out its SELECT-list columns."""
-    # Parse failure must fail loud: returning input skips the REQ-264 governance transform.
-    tree = sqlglot.parse_one(sql, dialect="postgres")
-
+def drop_joined_table(tree: exp.Expr, table_name: str) -> exp.Expr:  # REQ-264, REQ-913
+    """Remove any JOIN for *table_name* (any join type) from the statement ``tree`` and NULL-out
+    its SELECT-list columns, in place; the statement returned is ``tree``."""
     for select in tree.find_all(exp.Select):
         joins = select.args.get("joins") or []
         pruned_aliases: set[str] = set()
@@ -1072,11 +1068,7 @@ def drop_joined_table(sql: str, table_name: str) -> str:  # REQ-264
                     new_exprs.append(expr)
             select.set("expressions", new_exprs)
 
-    return tree.sql(dialect="postgres")
-
-
-# Keep old name as alias for callers that imported it before the rename.
-drop_left_join_table = drop_joined_table
+    return tree
 
 
 def _union_arms(union: exp.Union) -> list[exp.Expression]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
@@ -1235,11 +1227,11 @@ def apply_dropped_tables(sql: str, dropped: dict[str, list[str]]) -> str:  # REQ
     return sql
 
 
-def where_referenced_tables(sql: str) -> set[str]:  # REQ-599
-    """Return table names (or aliases) that appear in WHERE predicates (not JOIN ON conditions)."""
-    ast = sqlglot.parse_one(sql, dialect="postgres")
+def where_referenced_tables(tree: exp.Expr) -> set[str]:  # REQ-599, REQ-913
+    """Return the table names (or aliases) the statement ``tree`` names in WHERE predicates (not
+    JOIN ON conditions)."""
     names: set[str] = set()
-    for where in ast.find_all(exp.Where):
+    for where in tree.find_all(exp.Where):
         for col in where.find_all(exp.Column):
             tbl = col.table
             if tbl:
