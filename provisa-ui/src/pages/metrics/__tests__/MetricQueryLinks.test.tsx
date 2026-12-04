@@ -8,16 +8,21 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-1319: a metric's detail draws a Query it line, one link per surface the metric is served on
-// to the acting role. Choosing one asks for the grain and filter, both optional, then opens that
-// surface's Explore tab with the metric's query filled in and run.
+// REQ-1319 (amended 2026-12-04): a metric's detail draws a Query it line, one link per surface the
+// metric is served on to the acting role. Choosing one opens that surface's Explore tab with the
+// metric's grand total filled in and run, with no arguments dialog
+// (tests/fixtures/metric_query_examples.json, the examples the server compiles).
 
-import { describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { Route, Routes, useLocation } from "react-router-dom";
 import { render, screen } from "../../../test-utils/render";
+import { RoleSchema, type MetaReader } from "../../../api/metaGraph";
 import type { ServedCommand } from "../../../components/commands/commandQueries";
+import type { QueryLink } from "../../../components/relationships/relationshipQueries";
 import { MetricQueryLinks } from "../MetricQueryLinks";
 
 const QUERY_METRIC: ServedCommand = {
@@ -30,15 +35,38 @@ const QUERY_METRIC: ServedCommand = {
     sql: "provisa.query_metric",
     cypher: "provisa.query_metric",
     rest: "provisa.query_metric",
-    mcp: null,
+    mcp: "query_metric",
     grpc: "provisa_query_metric",
   },
 };
 
-const surfaces = vi.hoisted(() => ({ commands: [] as unknown[] }));
+const EXAMPLES = JSON.parse(
+  readFileSync(
+    resolve(__dirname, "../../../../../tests/fixtures/metric_query_examples.json"),
+    "utf8",
+  ),
+) as { links: Record<string, QueryLink> };
+
+// The role's GraphQL schema: provisa.query_metric answers its rows as JSON, so it selects nothing.
+const READER: MetaReader = {
+  schema: new RoleSchema({
+    __schema: {
+      queryType: { name: "Query" },
+      types: [
+        {
+          name: "Query",
+          fields: [{ name: "provisaQueryMetric", type: { kind: "SCALAR", name: "JSON" } }],
+        },
+      ],
+    },
+  }),
+  roots: new Map(),
+};
+
+const surfaces = vi.hoisted(() => ({ commands: [] as unknown[], reader: null as unknown }));
 vi.mock("../../../components/relationships/useRelationshipSurfaces", () => ({
   useRelationshipSurfaces: () => ({
-    reader: null,
+    reader: surfaces.reader,
     graph: { commands: surfaces.commands },
     vocabulary: null,
     odata: null,
@@ -73,6 +101,10 @@ const links = () =>
     .map((id) => id.slice("metric-query-".length));
 
 describe("a metric's Query it line", () => {
+  beforeEach(() => {
+    surfaces.reader = null;
+  });
+
   it("links every surface that serves the metric to the role, none on SPARQL or OData", () => {
     surfaces.commands = [QUERY_METRIC];
     routed(<MetricQueryLinks metric={METRIC} actingRole="analyst" />);
@@ -92,45 +124,25 @@ describe("a metric's Query it line", () => {
     expect(screen.queryByTestId("metric-query-links")).toBeNull();
   });
 
-  it("asks for the grain and filter, then opens SQL reading the metric at that grain", async () => {
-    surfaces.commands = [QUERY_METRIC];
+  it.each(["cypher", "sql", "graphql", "rest", "grpc", "jsonapi", "mcp"])(
+    "opens %s with the metric's grand total at once, asking nothing",
+    async (surface) => {
+      surfaces.commands = [QUERY_METRIC];
+      surfaces.reader = READER;
+      routed(<MetricQueryLinks metric={METRIC} actingRole="analyst" />);
+      await userEvent.click(screen.getByTestId(`metric-query-${surface}`));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(opened()).toEqual(EXAMPLES.links[surface]);
+    },
+  );
+
+  it("opens SQL reading the metric's value alone, the grand total", async () => {
+    surfaces.commands = [];
     routed(<MetricQueryLinks metric={METRIC} actingRole="analyst" />);
     await userEvent.click(screen.getByTestId("metric-query-sql"));
-    expect(screen.getByRole("dialog")).toHaveTextContent(`${METRIC} in SQL`);
-    expect(screen.queryByTestId("opened")).toBeNull();
-    await userEvent.type(screen.getByTestId("command-arg-dimensions"), "species");
-    await userEvent.type(screen.getByTestId("command-arg-filters"), "species <> 'fish'");
-    await userEvent.click(screen.getByTestId("command-args-open"));
     expect(opened()).toEqual({
       to: "/sql",
-      state: {
-        sql: `SELECT species, value FROM metrics.${METRIC} WHERE species <> 'fish' GROUP BY species`,
-        autoRun: true,
-      },
-    });
-  });
-
-  it("opens Cypher calling provisa.query_metric for the grand total when nothing is given", async () => {
-    surfaces.commands = [QUERY_METRIC];
-    routed(<MetricQueryLinks metric={METRIC} actingRole="analyst" />);
-    await userEvent.click(screen.getByTestId("metric-query-cypher"));
-    await userEvent.click(screen.getByTestId("command-args-open"));
-    expect(opened()).toEqual({
-      to: "/graph",
-      state: { query: `CALL provisa.query_metric('${METRIC}', '')` },
-    });
-  });
-
-  it("asks the MCP chat to run the metric's SQL read", async () => {
-    surfaces.commands = [QUERY_METRIC];
-    routed(<MetricQueryLinks metric={METRIC} actingRole="analyst" />);
-    await userEvent.click(screen.getByTestId("metric-query-mcp"));
-    await userEvent.click(screen.getByTestId("command-args-open"));
-    expect(opened()).toEqual({
-      to: "/explore",
-      state: {
-        mcpQuestion: `Call the run_sql tool with these arguments: {"sql":"SELECT value FROM metrics.${METRIC}"}`,
-      },
+      state: { sql: `SELECT value FROM metrics.${METRIC}`, autoRun: true },
     });
   });
 });

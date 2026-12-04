@@ -10,13 +10,16 @@
 
 """REQ-1319: every example a metric's Query it line opens compiles on its surface.
 
+Each example is the metric's grand total, opened at once with no arguments dialog (REQ-1319,
+amended 2026-12-04).
+
 The examples are the client's own (tests/fixtures/metric_query_examples.json, which
 provisa-ui/src/pages/metrics/__tests__/metricQueries.test.ts asserts metricQueryLink answers). Each
 is run through its surface's translator against a fixture model holding the metric: SQL and the
 MCP chat's run_sql read the reserved metrics schema; Cypher, GraphQL, REST, JSON:API and gRPC call
 provisa.query_metric, which reads it as the caller. Only the governed execution is recorded instead
 of run: what reaches it is expanded over the metric's fact table (expand_metric_query), and every
-surface's example of one read expands to the same statement."""
+surface's example expands to the same statement."""
 
 # Requirements: REQ-1319, REQ-1317, REQ-1008
 
@@ -265,8 +268,7 @@ _SURFACES = {
 
 
 def test_the_examples_cover_every_surface_offered():
-    for case in EXAMPLES["cases"]:
-        assert set(case["links"]) == set(_SURFACES)
+    assert set(EXAMPLES["links"]) == set(_SURFACES)
 
 
 def test_the_served_command_is_the_one_graph_schema_lists():
@@ -282,25 +284,17 @@ def test_the_served_command_is_the_one_graph_schema_lists():
 def test_grpc_names_the_command_by_its_graphql_binding():
     from provisa.core.command_bindings import binding_name
 
-    grpc_name = EXAMPLES["cases"][0]["links"]["grpc"]["state"]["grpcBody"]["name"]
+    grpc_name = EXAMPLES["links"]["grpc"]["state"]["grpcBody"]["name"]
     assert binding_name(_query_metric(), "graphql") == grpc_name
 
 
-def test_sql_reads_the_metric_as_the_server_builds_its_read():
+def test_sql_reads_the_metric_s_grand_total_as_the_server_builds_it():
     from provisa.compiler.metric_expand import metric_semantic_sql
 
-    for case in EXAMPLES["cases"]:
-        read = case["read"]
-        assert case["links"]["sql"]["state"]["sql"] == metric_semantic_sql(
-            METRIC.name, read["dimensions"], read["filters"]
-        )
+    assert EXAMPLES["links"]["sql"]["state"]["sql"] == metric_semantic_sql(METRIC.name, [], None)
 
 
-@pytest.mark.parametrize(
-    ("case", "surface"),
-    [(i, s) for i in range(len(EXAMPLES["cases"])) for s in _SURFACES],
-)
-async def test_each_example_compiles_to_the_metric_s_aggregate(model, case, surface):
-    example = EXAMPLES["cases"][case]
-    sql = await _SURFACES[surface](example["links"][surface], model)
-    assert _expanded(sql) == example["expanded"]
+@pytest.mark.parametrize("surface", list(_SURFACES))
+async def test_each_example_compiles_to_the_metric_s_grand_total(model, surface):
+    sql = await _SURFACES[surface](EXAMPLES["links"][surface], model)
+    assert _expanded(sql) == EXAMPLES["expanded"]
