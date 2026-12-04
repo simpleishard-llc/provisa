@@ -52,11 +52,11 @@ A grounding takes a role: name, identifier, surrogate or attribute. An identifie
 
 A column that is a foreign key to the entity's own hub row takes no role. The entity page lists it as a reference, through the relationship that carries the key.
 
-### Entity block
+### Entity settings
 
-An entity is not a separate object. It is an optional block on its Class term.
+An entity is not a separate object. It is a Class term marked as an entity.
 
-The block holds the entity's kind, grounding roles, authoritative source, aliases and negative aliases, normalization rules, thresholds, and closed setting. It is stored and versioned with the term, exported with it, and carried with it into environment branches and demo bundles. In `config.yaml` the entity block is a property of its term. Retiring or deleting a term takes its entity block with it.
+The term's entity settings hold the entity's kind, grounding roles, authoritative source, aliases and negative aliases, normalization rules, thresholds, and closed setting. They are stored and versioned with the term, exported with it, and carried with it into environment branches and demo bundles. In `config.yaml` they sit under the term's `entity:` key. Retiring or deleting a term takes its entity settings with it.
 
 #### Resolved and keyed entities
 
@@ -96,7 +96,7 @@ However many table relationships state the same pairing, the two terms share one
 
 #### Entity map
 
-The Entities page leads with a map of the terms that have an entity block, joined by the `PART_OF` and `RELATED_TO` edges between them. Each edge shows its alias when one is set. Expanding an entity drills into its grounded terms, then their columns and tables.
+The Entities page leads with a map of the terms marked as entities, joined by the `PART_OF` and `RELATED_TO` edges between them. Each edge shows its alias when one is set. Expanding an entity drills into its grounded terms, then their columns and tables.
 
 The map is the entity schema. Entity records open from a hub row’s panel or a Cypher query under the `Entity` label.
 

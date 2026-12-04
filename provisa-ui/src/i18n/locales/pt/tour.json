@@ -2129,7 +2129,7 @@
       },
       "realcustomersEntity": {
         "title": "A entidade: customer",
-        "description": "<strong>customer</strong> também é uma entidade: o bloco de entidade do seu termo nomeia as colunas que a ancoram, cada uma com seu papel. O nome do cliente no CRM é o seu nome; o customer_id do faturamento é um atributo, levado com o registro ao qual pertence."
+        "description": "<strong>customer</strong> também é uma entidade: as configurações de entidade do seu termo nomeiam as colunas que a ancoram, cada uma com seu papel. O nome do cliente no CRM é o seu nome; o customer_id do faturamento é um atributo, levado com o registro ao qual pertence."
       },
       "realcustomersByEntity": {
         "title": "A pergunta, feita por entidade",

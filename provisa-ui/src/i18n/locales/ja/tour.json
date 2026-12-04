@@ -2128,7 +2128,7 @@
       },
       "realcustomersEntity": {
         "title": "エンティティ：customer",
-        "description": "<strong>customer</strong> はエンティティでもあります。用語のエンティティブロックが、それを根拠づける列をそれぞれのロールとともに示します。CRM の顧客名がその名前で、請求の customer_id は属性として、属するレコードとともに保持されます。"
+        "description": "<strong>customer</strong> はエンティティでもあります。用語のエンティティ設定が、それを根拠づける列をそれぞれのロールとともに示します。CRM の顧客名がその名前で、請求の customer_id は属性として、属するレコードとともに保持されます。"
       },
       "realcustomersByEntity": {
         "title": "エンティティで問う",

@@ -2128,7 +2128,7 @@
       },
       "realcustomersEntity": {
         "title": "Die Entität: customer",
-        "description": "<strong>customer</strong> ist auch eine Entität: der Entitätsblock seines Begriffs nennt die Spalten, die ihn verankern, jede mit ihrer Rolle. Der Kundenname im CRM ist sein Name; customer_id der Abrechnung ist ein Attribut, mitgeführt mit dem Datensatz, zu dem es gehört."
+        "description": "<strong>customer</strong> ist auch eine Entität: die Entitätseinstellungen seines Begriffs nennen die Spalten, die ihn verankern, jede mit ihrer Rolle. Der Kundenname im CRM ist sein Name; customer_id der Abrechnung ist ein Attribut, mitgeführt mit dem Datensatz, zu dem es gehört."
       },
       "realcustomersByEntity": {
         "title": "Die Frage, nach Entität gestellt",

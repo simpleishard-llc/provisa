@@ -2128,7 +2128,7 @@
       },
       "realcustomersEntity": {
         "title": "De entiteit: customer",
-        "description": "<strong>customer</strong> is ook een entiteit: het entiteitsblok van de term noemt de kolommen die haar verankeren, elk met een rol. De klantnaam in het CRM is haar naam; customer_id uit facturatie is een attribuut, meegedragen met het record waartoe het hoort."
+        "description": "<strong>customer</strong> is ook een entiteit: de entiteitsinstellingen van de term noemen de kolommen die haar verankeren, elk met een rol. De klantnaam in het CRM is haar naam; customer_id uit facturatie is een attribuut, meegedragen met het record waartoe het hoort."
       },
       "realcustomersByEntity": {
         "title": "De vraag, per entiteit gesteld",

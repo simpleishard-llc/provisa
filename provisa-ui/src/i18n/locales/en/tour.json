@@ -2128,7 +2128,7 @@
       },
       "realcustomersEntity": {
         "title": "The entity: customer",
-        "description": "<strong>customer</strong> is also an entity: its term's entity block names the columns that ground it, each with its role. The CRM's customer name is its name; billing's customer_id is an attribute, carried with the record it belongs to."
+        "description": "<strong>customer</strong> is also an entity: its term's entity settings name the columns that ground it, each with its role. The CRM's customer name is its name; billing's customer_id is an attribute, carried with the record it belongs to."
       },
       "realcustomersByEntity": {
         "title": "The question, asked by entity",

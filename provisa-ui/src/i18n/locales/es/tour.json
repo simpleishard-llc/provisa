@@ -2129,7 +2129,7 @@
       },
       "realcustomersEntity": {
         "title": "La entidad: customer",
-        "description": "<strong>customer</strong> es también una entidad: el bloque de entidad de su término nombra las columnas que la anclan, cada una con su rol. El nombre del cliente en el CRM es su nombre; customer_id de facturación es un atributo, que acompaña al registro al que pertenece."
+        "description": "<strong>customer</strong> es también una entidad: la configuración de entidad de su término nombra las columnas que la anclan, cada una con su rol. El nombre del cliente en el CRM es su nombre; customer_id de facturación es un atributo, que acompaña al registro al que pertenece."
       },
       "realcustomersByEntity": {
         "title": "La pregunta, hecha por entidad",

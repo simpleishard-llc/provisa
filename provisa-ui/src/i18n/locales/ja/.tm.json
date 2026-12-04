@@ -11381,7 +11381,7 @@
   "ja/tour.json::tour.steps.qualityWhichChecks.title": "Which checks admitted silver",
   "ja/tour.json::tour.steps.realcustomersByEntity.description": "The same question, one row per customer: each CRM record linked to the customer its name resolved to. Northwind Traders and Northwind Traders Inc. are now one customer with two records.",
   "ja/tour.json::tour.steps.realcustomersByEntity.title": "The question, asked by entity",
-  "ja/tour.json::tour.steps.realcustomersEntity.description": "<strong>customer</strong> is also an entity: its term's entity block names the columns that ground it, each with its role. The CRM's customer name is its name; billing's customer_id is an attribute, carried with the record it belongs to.",
+  "ja/tour.json::tour.steps.realcustomersEntity.description": "<strong>customer</strong> is also an entity: its term's entity settings name the columns that ground it, each with its role. The CRM's customer name is its name; billing's customer_id is an attribute, carried with the record it belongs to.",
   "ja/tour.json::tour.steps.realcustomersEntity.title": "The entity: customer",
   "ja/tour.json::tour.steps.realcustomersEntityGraph.description": "Each CRM record and the customer it resolves to, as a graph: two records of one company meet at one customer node.",
   "ja/tour.json::tour.steps.realcustomersEntityGraph.title": "Records to customers",
