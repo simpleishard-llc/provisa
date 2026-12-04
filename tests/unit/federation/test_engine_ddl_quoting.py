@@ -779,21 +779,7 @@ REVIEWED: frozenset[tuple[str, str, str]] = frozenset(
             "repository",
         ),  # extension_repository(): EXTENSION_REPOSITORIES constant
         # connector_duckdb.py
-        ("connector_duckdb.py", "_attach_options", "kind"),  # "sqlite" or "duckdb", from the caller
-        ("connector_duckdb.py", "details", "_attach_options(source, 'sqlite')"),  # option keywords
-        ("connector_duckdb.py", "details", "_attach_options(source, 'duckdb')"),  # option keywords
-        ("connector_duckdb.py", "_scan_view_ddl", "scanner"),  # the connector's table function
-        ("connector_duckdb.py", "_s3_secret_ddl", "', '.join(clauses)"),  # clauses of lit()
-        (
-            "connector_duckdb.py",
-            "object_store_secret_ddl",
-            "', '.join(clauses)",
-        ),  # clauses of lit()
-        ("connector_duckdb.py", "object_store_secret_ddl", "name"),  # ident()
-        ("connector_duckdb.py", "details", "', '.join(options)"),  # snowflake: options of lit()
-        ("connector_duckdb.py", "details", "provider"),  # azure: keywords and lit()
         # duckdb_runtime.py
-        ("duckdb_runtime.py", "_point_databricks_view", "options"),  # DuckDB's option names, lit()
         ("duckdb_runtime.py", "_point_databricks_view", "phys"),  # _phys_name: ident()
         ("duckdb_runtime.py", "_point_databricks_view", "scan_args"),  # the connector's constant
         ("duckdb_runtime.py", "attach_source", "phys"),  # _phys_name: ident()
@@ -801,10 +787,6 @@ REVIEWED: frozenset[tuple[str, str, str]] = frozenset(
         ("duckdb_runtime.py", "attach_source", "renamed"),  # ident() pairs
         ("duckdb_runtime.py", "attach_source", "scan"),  # the connector's scan: _scan_view_ddl
         ("duckdb_runtime.py", "attach_region_ops", "select"),  # an ops view's own SELECT
-        ("duckdb_runtime.py", "attach_region_store", "store_type"),  # _ATTACH_TYPE_BY_SCHEME
-        ("duckdb_runtime.py", "ensure_materialize_attached", "store_type"),  # the same
-        ("duckdb_runtime.py", "ensure_materialize_attached", "self._MAT_STORE"),  # "mat_store"
-        ("duckdb_runtime.py", "_attach_motherduck_store", "self._MAT_STORE"),  # "mat_store"
         ("duckdb_runtime.py", "_copy_store_table", "target"),  # _local_store_name: ident()
         ("duckdb_runtime.py", "_copy_store_table", "_typed_back(arrow_tbl.schema)"),  # ident()
         ("duckdb_runtime.py", "_index_replica_vectors", "target"),  # _local_store_name: ident()
@@ -813,23 +795,12 @@ REVIEWED: frozenset[tuple[str, str, str]] = frozenset(
         ("duckdb_runtime.py", "introspect_columns", "target"),  # phys, or the ClickHouse read
         ("duckdb_runtime.py", "describe_sync", "duck_sql"),  # the governed statement itself
         # connector_duckdb.py, PostgreSQL engine classes
-        ("connector_duckdb.py", "details", "pw"),  # pgwire bridge: ", password " + pg_lit()
         # pg_motherduck.py
         ("pg_motherduck.py", "_server", "clause"),  # option names from a fixed list, values bound
         ("pg_motherduck.py", "_server", "f' OPTIONS ({clause})' if clause else ''"),  # the same
         # pg_runtime.py
-        ("pg_runtime.py", "_apply_events", "key_where"),  # pg_ident() = %s, values bound
-        ("pg_runtime.py", "_apply_events", "where"),  # pg_ident() = %s, values bound
-        ("pg_runtime.py", "_held", "key_where"),  # the same
         ("pg_runtime.py", "_create_live_view", "remote"),  # a relation of pg_ident() / pg_lit()
         ("pg_runtime.py", "_create_table_ddl", "', '.join(col_defs)"),  # pg_ident() + to_physical
-        ("pg_runtime.py", "_insert_rows", "cols_sql"),  # pg_ident()
-        ("pg_runtime.py", "_insert_rows", "placeholders"),  # "%s, %s, ..."
-        ("pg_runtime.py", "_upsert_rows", "cols_sql"),  # pg_ident()
-        ("pg_runtime.py", "_upsert_rows", "conflict_cols"),  # pg_ident()
-        ("pg_runtime.py", "_upsert_rows", "do_update"),  # set_sql, or DO NOTHING
-        ("pg_runtime.py", "_upsert_rows", "placeholders"),  # "%s, %s, ..."
-        ("pg_runtime.py", "_upsert_rows", "set_sql"),  # pg_ident() = EXCLUDED.pg_ident()
         ("pg_runtime.py", "_scan_relation", "cols"),  # r[pg_lit()]::<column type> AS pg_ident()
         ("pg_runtime.py", "_scan_relation", "scan"),  # the connector's scan: reader(pg_lit())
         ("pg_runtime.py", "attach_source", "cols"),  # pg_ident() <column type>
@@ -842,10 +813,7 @@ REVIEWED: frozenset[tuple[str, str, str]] = frozenset(
         # clickhouse_runtime.py
         ("clickhouse_runtime.py", "attach_source", "clause"),  # the connector's, bind_table()
         ("clickhouse_runtime.py", "attach_source", "col_ddl"),  # ch_ident() <column type>
-        ("clickhouse_runtime.py", "attach_source", "phys"),  # ch_ident()
-        ("clickhouse_runtime.py", "attach_source", "remote"),  # ch_ident()
         ("clickhouse_runtime.py", "attach_source", "staged"),  # ch_ident()
-        ("clickhouse_runtime.py", "insert_arrow", "names"),  # ch_ident()
         ("clickhouse_runtime.py", "introspect_columns", "phys"),  # ch_ident()
         # custom_connectors.py: a template takes raw values; each placeholder is quoted by kind
         ("custom_connectors.py", "details", "_pg_options(self._server_options, fields)"),  # pg_lit
@@ -856,6 +824,28 @@ REVIEWED: frozenset[tuple[str, str, str]] = frozenset(
         ("custom_connectors.py", "details", "_clause(self._engine_template, 'clickhouse', fields)"),
         # materialize_broker.py: table name from duckdb_tables() introspection and renamed dict
         ("materialize_broker.py", "_into", "copy"),  # already SQL-quoted: '"{copy}"'
+        # bigquery_runtime.py: a SQLGlot table node written for BigQuery (the writer step of DROP EXTERNAL TABLE)
+        ("bigquery_runtime.py", "detach_source", "name"),
+        # duckdb_quoting.py: the secret writer: TYPE and keys written by the code, values lit()
+        ("duckdb_quoting.py", "secret_ddl", "', '.join(clauses)"),
+        # the secret type, a keyword written by the caller
+        ("duckdb_quoting.py", "secret_ddl", "kind"),
+        # pg_quoting.py: the SQL/MED writers: option names written by the code, values pg_lit()
+        (
+            "pg_quoting.py",
+            "_pg_options",
+            "', '.join((key + ' ' + pg_lit(value) for key, value in options))",
+        ),
+        # options of pg_lit()
+        ("pg_quoting.py", "fdw_server_ddl", "_pg_options(options)"),
+        # an extension wrapper name written by the caller
+        ("pg_quoting.py", "fdw_server_ddl", "wrapper"),
+        # options of pg_lit()
+        ("pg_quoting.py", "fdw_user_mapping_ddl", "_pg_options(options)"),
+        # the server TYPE: empty, or TYPE and pg_lit()
+        ("pg_quoting.py", "fdw_server_ddl", "typed"),
+        # LIMIT TO and names of pg_ident(), or empty
+        ("pg_quoting.py", "import_foreign_schema_ddl", "only"),
     }
 )
 
@@ -955,11 +945,6 @@ PENDING: frozenset[tuple[str, str, str]] = frozenset(
         ("bigquery_connectors.py", "external_table_ddl", "uri"),
         ("bigquery_connectors.py", "external_table_ddl", "with_conn"),
         # bigquery_runtime.py
-        ("bigquery_runtime.py", "detach_source", "dataset"),
-        ("bigquery_runtime.py", "detach_source", "project"),
-        ("bigquery_runtime.py", "detach_source", "table"),
-        ("bigquery_runtime.py", "landed_table_exists", "self._location.lower()"),
-        ("bigquery_runtime.py", "landed_table_exists", "self._project"),
         # bigquery_store.py
         ("bigquery_store.py", "constraint_statements", "cols"),
         ("bigquery_store.py", "constraint_statements", "edge.name"),
@@ -996,16 +981,6 @@ PENDING: frozenset[tuple[str, str, str]] = frozenset(
         ("clickhouse_http_scan.py", "rewrite", "replacement"),
         ("clickhouse_http_scan.py", "secret_ddl", "source_id"),
         # clickhouse_store.py
-        ("clickhouse_store.py", "create_ddl", "cols"),
-        ("clickhouse_store.py", "create_ddl", "order_clause"),
-        ("clickhouse_store.py", "create_ddl", "qualified(parts)"),
-        ("clickhouse_store.py", "ensure_namespace", "database"),
-        ("clickhouse_store.py", "existing_columns", "_lit(database)"),
-        ("clickhouse_store.py", "existing_columns", "_lit(table)"),
-        ("clickhouse_store.py", "land_clickhouse_native", "collist"),
-        ("clickhouse_store.py", "land_clickhouse_native", "fq"),
-        ("clickhouse_store.py", "land_clickhouse_native", "values"),
-        ("clickhouse_store.py", "reconcile_clickhouse_native", "qualified(parts)"),
         # codehost_connectors.py
         ("codehost_connectors.py", "details", "DATABASE"),
         ("codehost_connectors.py", "details", "USER"),
@@ -1029,7 +1004,6 @@ PENDING: frozenset[tuple[str, str, str]] = frozenset(
         ("connector_mssql.py", "fetch_database_comment", "port"),
         ("connector_mssql.py", "fetch_database_comment", "username"),
         # connector_sqlite.py
-        ("connector_sqlite.py", "fetch_all_rows", "table"),
         # databricks_runtime.py
         ("databricks_runtime.py", "attach_source", "catalog"),
         ("databricks_runtime.py", "attach_source", "d['format']"),
@@ -1188,39 +1162,23 @@ PENDING: frozenset[tuple[str, str, str]] = frozenset(
         ("replica_source.py", "batches", "self._ref"),
         ("replica_source.py", "batches", "self._where"),
         # replica_target.py
-        ("replica_target.py", "__init__", "_lit(schema)"),
-        ("replica_target.py", "_begin", "qualified(build)"),
         ("replica_target.py", "_build", "_q(spec.name)"),
         ("replica_target.py", "_build", "cols"),
         ("replica_target.py", "_build", "index"),
         ("replica_target.py", "_build", "mark"),
         ("replica_target.py", "_build", "replica"),
         ("replica_target.py", "_build", "unique"),
-        ("replica_target.py", "_drop", "qualified((self._database, name))"),
-        ("replica_target.py", "_pg_index_vectors", "_q(_hnsw_index_name(table, column))"),
-        ("replica_target.py", "_pg_index_vectors", "_q(column)"),
-        ("replica_target.py", "_pg_index_vectors", "replica"),
         ("replica_target.py", "_pg_swap", "_q(build)"),
         ("replica_target.py", "_pg_swap", "_q(schema)"),
         ("replica_target.py", "_pg_swap", "_q(table)"),
-        ("replica_target.py", "_pg_swap", "replica"),
         ("replica_target.py", "_swap", "build"),
         ("replica_target.py", "_swap", "previous"),
         ("replica_target.py", "_swap", "quote(self._table)"),
         ("replica_target.py", "_swap", "replica"),
-        ("replica_target.py", "_table_engine", "_lit(name)"),
-        ("replica_target.py", "_table_engine", "_lit(self._database)"),
         ("replica_target.py", "_write", "', '.join('?' * len(names))"),
         ("replica_target.py", "_write", "', '.join((quote(name) for name in names))"),
         ("replica_target.py", "_write", "quote(self._build)"),
         ("replica_target.py", "_write", "quote(self._schema)"),
-        ("replica_target.py", "abort", "build"),
-        ("replica_target.py", "begin", "_q(self._build)"),
-        ("replica_target.py", "begin", "_q(self._schema)"),
-        ("replica_target.py", "begin", "names"),
-        ("replica_target.py", "drop", "_q(name)"),
-        ("replica_target.py", "drop", "_q(self._schema)"),
-        ("replica_target.py", "pg_statement_copy", "_q(schema)"),
         ("replica_target.py", "pg_statement_copy", "names"),
         ("replica_target.py", "pg_statement_copy", "selected"),
         ("replica_target.py", "pg_statement_copy", "source_relation"),
@@ -1377,7 +1335,6 @@ PENDING: frozenset[tuple[str, str, str]] = frozenset(
         ("snowflake_connectors.py", "stage_and_external_table_ddl", "url"),
         # snowflake_runtime.py
         ("snowflake_runtime.py", "detach_source", "qualified(self._phys_parts(source))"),
-        ("snowflake_runtime.py", "resolve_snowflake_iceberg_metadata_location", "table"),
         # snowflake_store.py
         ("snowflake_store.py", "col_tag", "_literal(value)"),
         ("snowflake_store.py", "col_tag", "column"),
@@ -1454,50 +1411,6 @@ PENDING: frozenset[tuple[str, str, str]] = frozenset(
         # sqlalchemy_runtime.py
         ("sqlalchemy_runtime.py", "_ensure_schema", "ident"),
         # store_connection.py
-        ("store_connection.py", "_bulk_insert_rows", "collist"),
-        ("store_connection.py", "_bulk_insert_rows", "qualified"),
-        ("store_connection.py", "_bulk_insert_rows", "view_name"),
-        ("store_connection.py", "_unchanged_keys", "c"),
-        ("store_connection.py", "_unchanged_keys", "joined"),
-        ("store_connection.py", "_unchanged_keys", "keys"),
-        ("store_connection.py", "_unchanged_keys", "qualified"),
-        ("store_connection.py", "_unchanged_keys", "same"),
-        ("store_connection.py", "_unchanged_keys", "staged"),
-        ("store_connection.py", "apply_cdc_duckdb_native", "keys_view"),
-        ("store_connection.py", "apply_cdc_duckdb_native", "pk_list"),
-        ("store_connection.py", "apply_cdc_duckdb_native", "qualified"),
-        ("store_connection.py", "delete_where_duckdb_native", "qualified"),
-        ("store_connection.py", "delete_where_duckdb_native", "where"),
-        (
-            "store_connection.py",
-            "ensure_row_cache_table_duckdb_native",
-            "_qualified(catalog, schema, table)",
-        ),
-        (
-            "store_connection.py",
-            "filter_fetched_at_duckdb_native",
-            "_qualified(catalog, schema, record)",
-        ),
-        ("store_connection.py", "land_duckdb_native", "qualified"),
-        ("store_connection.py", "persist_duckdb_native", "pk_list"),
-        ("store_connection.py", "persist_duckdb_native", "placeholders"),
-        ("store_connection.py", "persist_duckdb_native", "qualified"),
-        ("store_connection.py", "read_row_cache_duckdb_native", "keys_view"),
-        ("store_connection.py", "read_row_cache_duckdb_native", "pk_list"),
-        ("store_connection.py", "read_row_cache_duckdb_native", "qualified"),
-        ("store_connection.py", "reconcile_duckdb_native", "_qualified(catalog, schema, table)"),
-        ("store_connection.py", "replace_filtered_rows_duckdb_native", "collist"),
-        ("store_connection.py", "replace_filtered_rows_duckdb_native", "pk_list"),
-        ("store_connection.py", "replace_filtered_rows_duckdb_native", "qualified"),
-        ("store_connection.py", "replace_filtered_rows_duckdb_native", "record"),
-        ("store_connection.py", "replace_filtered_rows_duckdb_native", "view"),
-        ("store_connection.py", "replace_filtered_rows_duckdb_native", "where_sql"),
-        ("store_connection.py", "tombstone_row_cache_duckdb_native", "qualified"),
-        ("store_connection.py", "tombstone_row_cache_duckdb_native", "where"),
-        ("store_connection.py", "upsert_arrow_duckdb_native", "collist"),
-        ("store_connection.py", "upsert_arrow_duckdb_native", "pk_list"),
-        ("store_connection.py", "upsert_arrow_duckdb_native", "qualified"),
-        ("store_connection.py", "upsert_arrow_duckdb_native", "view"),
         # store_scope.py
         ("store_scope.py", "drop_env_store", "export"),
         ("store_scope.py", "drop_env_store", "name"),
@@ -1511,8 +1424,6 @@ PENDING: frozenset[tuple[str, str, str]] = frozenset(
         ("store_scope.py", "drop_temp_table", "quoted"),
         ("store_scope.py", "drop_temp_table", "schema"),
         # store_writer.py
-        ("store_writer.py", "reconcile_table", "quoted_schema"),
-        ("store_writer.py", "reconcile_table", "quoted_table"),
         # trino_connectors.py
         ("trino_connectors.py", "_lake_post_create", "catalog_name"),
         ("trino_connectors.py", "_lake_post_create", "location"),

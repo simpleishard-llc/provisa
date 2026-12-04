@@ -33,6 +33,8 @@ import logging
 import time
 from typing import Any
 
+import sqlglot.expressions as exp
+
 log = logging.getLogger(__name__)
 
 SOURCE_COMMITTED_AT = "source_committed_at"
@@ -91,13 +93,15 @@ def tracks_commit_time(source: Any) -> bool:
     return keeps
 
 
-def source_expression(source: Any) -> str:
-    """What a build's read of a carrying table selects as ``source_committed_at``, in the
-    source's own SQL: PostgreSQL's commit time of the row when it keeps it, else NULL."""
+def source_expression(source: Any) -> exp.Expr:
+    """What a build's read of a carrying table selects as ``source_committed_at``, written by the
+    caller in the source's own SQL: PostgreSQL's commit time of the row when it keeps it, else
+    NULL (REQ-913: a select item node, never text)."""
     if getattr(source, "type", None) is not None and _type(source) == "postgresql":
         if tracks_commit_time(source):
-            return f"pg_xact_commit_timestamp(xmin) AS {SOURCE_COMMITTED_AT}"
-    return f"CAST(NULL AS TIMESTAMP) AS {SOURCE_COMMITTED_AT}"
+            stamp = exp.Anonymous(this="pg_xact_commit_timestamp", expressions=[exp.column("xmin")])
+            return exp.alias_(stamp, SOURCE_COMMITTED_AT)
+    return exp.alias_(exp.cast(exp.null(), exp.DataType.Type.TIMESTAMP), SOURCE_COMMITTED_AT)
 
 
 def reads_commit_time(source: Any) -> bool:

@@ -38,7 +38,19 @@ from typing import Any, Protocol, TypeVar
 import duckdb
 
 from provisa.federation.duckdb_extensions import load_extension
-from provisa.federation.duckdb_quoting import ident, lit
+import sqlglot.expressions as exp
+
+from provisa.federation.duckdb_quoting import (
+    attach,
+    attach_option,
+    configure_pool,
+    create_schema,
+    ident,
+    lit,
+    literal_node,
+    secret_ddl,
+    table_node,
+)
 from provisa.federation.file_locks import ReadersWriterGate
 from provisa.executor.drivers.duckdb_arrow import LOSSLESS_ARROW, answered_batches, arrow_rows
 from provisa.executor.result import ArrowResult, ArrowStreamResult, QueryResult, ResultStream
@@ -67,8 +79,17 @@ def _tz_name(zone: StatementZone) -> str | None:
     return zone.name
 
 
+def _read_only_postgres() -> list[Any]:
+    """``(TYPE postgres, READ_ONLY)``: the options of a read-only Postgres attach."""
+    return [attach_option("TYPE", "postgres"), attach_option("READ_ONLY")]
+
+
 def _set_zone(zone: str) -> str:
-    return "SET SESSION TimeZone = '" + zone.replace("'", "''") + "'"
+    """``SET SESSION TimeZone = 'zone'``: SQLGlot's Set node, written for DuckDB (REQ-913)."""
+    import sqlglot.expressions as exp
+
+    item = exp.SetItem(this=exp.column("TimeZone").eq(literal_node(zone)), kind="SESSION")
+    return exp.Set(expressions=[item]).sql("duckdb", normalize_functions=False)
 
 
 _T = TypeVar("_T")
@@ -506,10 +527,10 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         if catalog not in self._phys_catalogs:
             # A writable in-memory catalog so the 3-part physical name resolves (an ATTACHed remote
             # DB is read-only and cannot host the schema/view the compiler references).
-            self._on_instance(f"ATTACH ':memory:' AS {ident(catalog)}")
+            self._on_instance(attach(":memory:", catalog))
             self._phys_catalogs.add(catalog)
             self._attach_source[catalog] = source.id
-        self._on_instance(f"CREATE SCHEMA IF NOT EXISTS {ident(catalog, source.schema_name)}")
+        self._on_instance(create_schema(catalog, source.schema_name))
         return ident(catalog, source.schema_name, source.table_name)
 
     def attach_source(self, source: Any) -> None:
@@ -628,9 +649,10 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         with self._catalog_gate.write():
             for alias in sorted(self._raw_attached):
                 try:
-                    self._on_instance(
-                        f"SELECT 1 FROM {ident(alias, '__provisa_probe__', 'x')} LIMIT 0"
+                    probe = exp.select(exp.Literal.number(1)).from_(
+                        table_node(alias, "__provisa_probe__", "x")
                     )
+                    self._on_instance(probe.limit(0).sql("duckdb", normalize_functions=False))
                 except duckdb.IOException as exc:
                     self._on_instance(f"DETACH {ident(alias)}")
                     self._raw_attached.discard(alias)
@@ -648,13 +670,13 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
     def _bring_back(self, duck_sql: str) -> None:
         """ATTACH again each set-aside source ``duck_sql`` reads (by any catalog it is read
         under); one whose server still does not answer refuses the statement by its name."""
-        for alias, attach in list(self._unreachable.items()):
+        for alias, statement in list(self._unreachable.items()):
             source_id = self._attach_source[alias]
             catalogs = [c for c, sid in self._attach_source.items() if sid == source_id]
             if not any(ident(c).lower() in duck_sql.lower() for c in catalogs):
                 continue
             try:
-                self._on_instance(attach)
+                self._on_instance(statement)
             except duckdb.IOException as exc:
                 log.warning("source %s is still unreachable: %s", source_id, exc)
                 raise SourceUnreachable(source_id) from exc
@@ -685,10 +707,8 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
 
         table = resolve_databricks_iceberg_table(source)
         for i, credential in enumerate(table.credentials):
-            options = ", ".join(f"{k} {lit(v)}" for k, v in s3_secret_options(credential).items())
-            self._on_instance(
-                f"CREATE OR REPLACE SECRET {ident(f'_dbx_{source.id}_{i}')} (TYPE s3, {options})"
-            )
+            options = list(s3_secret_options(credential).items())
+            self._on_instance(secret_ddl(f"_dbx_{source.id}_{i}", "s3", options))
         self._on_instance(
             f"CREATE OR REPLACE VIEW {phys} AS SELECT * FROM "
             f"iceberg_scan({lit(table.metadata_location)}{scan_args})"
@@ -771,7 +791,9 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         cur = self._open_cursor(live_http=True)
         try:
             with request_deadline.cancel_on_deadline(cur.interrupt):
-                rows = cur.execute(f"SELECT name, type FROM read_parquet({lit(url)})").fetchall()
+                scan = exp.Anonymous(this="read_parquet", expressions=[literal_node(url)])
+                listing = exp.select("name", "type").from_(exp.Table(this=scan))
+                rows = cur.execute(listing.sql("duckdb", normalize_functions=False)).fetchall()
         finally:
             close_cursor(cur)
         if not rows:
@@ -925,15 +947,11 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
             raw_alias = catalog_alias
         if raw_alias not in self._raw_attached:
             self._on_instance(attach)
-            if "configure_pool" in details:  # REQ-1909: the source's share of its live-read cap
+            pool = details.get("pool_max_connections")
+            if pool is not None:  # REQ-1909: the source's share of its live-read cap
                 # The pool is the catalog's as attached: an environment's own attach is named for
                 # its catalog above, and so is the pool its statement configures.
-                self._on_instance(
-                    details["configure_pool"].replace(
-                        f"catalog_name={lit(details.get('raw_alias', source.id))}",
-                        f"catalog_name={lit(raw_alias)}",
-                    )
-                )
+                self._on_instance(configure_pool(raw_alias, pool))
             self._raw_attached.add(raw_alias)
             self._unreachable.pop(raw_alias, None)
             self._raw_attach_ddl[raw_alias] = attach
@@ -1109,12 +1127,9 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
                 "plane: the control plane cannot be attached under its name"
             )
         self._ensure_postgres_loaded()
-        self._on_instance(f"ATTACH {lit(dsn)} AS {ident(catalog)} (TYPE postgres, READ_ONLY)")
+        self._on_instance(attach(dsn, catalog, *_read_only_postgres()))
         if max_connections is not None:
-            self._on_instance(
-                f"FROM postgres_configure_pool(catalog_name={lit(catalog)}, "
-                f"max_connections={int(max_connections)}, acquire_mode='wait')"
-            )
+            self._on_instance(configure_pool(catalog, int(max_connections)))
 
     def attach_region_ops(
         self, catalog: str, schema: str, stores: dict[str, str], views: dict[str, str]
@@ -1127,12 +1142,12 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         self._ensure_postgres_loaded()
         for alias, dsn in stores.items():
             if alias not in self._region_stores_attached:
-                self._on_instance(f"ATTACH {lit(dsn)} AS {ident(alias)} (TYPE postgres, READ_ONLY)")
+                self._on_instance(attach(dsn, alias, *_read_only_postgres()))
                 self._region_stores_attached.add(alias)
         if catalog not in self._phys_catalogs:
-            self._on_instance(f"ATTACH ':memory:' AS {ident(catalog)}")
+            self._on_instance(attach(":memory:", catalog))
             self._phys_catalogs.add(catalog)
-        self._on_instance(f"CREATE SCHEMA IF NOT EXISTS {ident(catalog, schema)}")
+        self._on_instance(create_schema(catalog, schema))
         for name, select in views.items():
             self._on_instance(f"CREATE OR REPLACE VIEW {ident(catalog, schema, name)} AS {select}")
 
@@ -1254,7 +1269,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
                     # A Postgres store loads the extension with its settings too (#241).
                     self._load_extension(store_type)
                 self._on_instance(
-                    f"ATTACH {lit(str(target))} AS {self._MAT_STORE} (TYPE {store_type})"
+                    attach(str(target), self._MAT_STORE, attach_option("TYPE", store_type))
                 )
             self._store_attached = True
             self._attached_store_dsn = dsn
@@ -1278,7 +1293,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
             self._load_extension("motherduck")
             self._ext_loaded.add("motherduck")
         self._sign_in_motherduck_as(token, "The materialize store")
-        self._on_instance(f"ATTACH {lit('md:' + url.database)} AS {self._MAT_STORE}")
+        self._on_instance(attach("md:" + url.database, self._MAT_STORE))
         self._store_broker = EngineAttachedStore(self._con, self._listing)
 
     def region_table_address(self, name: str, schema: str, table: str) -> tuple[str, str, str]:
@@ -1318,7 +1333,12 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
                 # A Postgres store loads the extension with its settings too (#241).
                 self._load_extension(store_type)
             self._on_instance(
-                f"ATTACH {lit(_attach_url(url))} AS {ident(alias)} (TYPE {store_type}, READ_ONLY)"
+                attach(
+                    _attach_url(url),
+                    alias,
+                    attach_option("TYPE", store_type),
+                    attach_option("READ_ONLY"),
+                )
             )
             self._region_stores.add(alias)
         return alias
@@ -1571,7 +1591,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         if not refs:
             return duck_sql
         with self._store_relation_lock:
-            self._on_instance(f"CREATE SCHEMA IF NOT EXISTS {ident(_LOCAL_STORE_SCHEMA)}")
+            self._on_instance(create_schema(_LOCAL_STORE_SCHEMA))
             for schema, table in refs:
                 self._copy_store_table(schema, table, _local_store_name(schema, table))
         return _MAT_STORE_REF.sub(lambda m: _local_store_name(*_store_ref(m)), duck_sql)

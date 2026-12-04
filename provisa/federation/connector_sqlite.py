@@ -23,6 +23,10 @@ from collections.abc import Iterator
 from pathlib import Path
 from urllib.parse import quote
 
+import sqlglot.expressions as exp
+
+from provisa.federation.sql_nodes import select_all, table as table_node
+
 
 def _open(path: str, *, write: bool = False, **options: object) -> sqlite3.Connection:
     """The source's file, opened as it is: never created. ``sqlite3.connect`` makes an empty
@@ -48,7 +52,12 @@ def table_info(path: str, table: str) -> list[tuple]:
     """Return PRAGMA table_info(table) rows: (cid, name, type, notnull, dflt_value, pk)."""
     conn = _open(path)
     try:
-        return conn.execute(f'PRAGMA table_info("{table}")').fetchall()  # noqa: S608
+        info = exp.Pragma(
+            this=exp.Anonymous(
+                this="table_info", expressions=[exp.to_identifier(table, quoted=True)]
+            )
+        )
+        return conn.execute(info.sql("sqlite")).fetchall()
     finally:
         conn.close()
 
@@ -85,6 +94,6 @@ def fetch_all_rows(path: str, table: str) -> list[tuple]:  # REQ-012, REQ-017, R
     """SELECT * FROM table, returning raw row tuples (for bulk migration reads)."""
     conn = _open(path)
     try:
-        return conn.execute(f'SELECT * FROM "{table}"').fetchall()  # noqa: S608
+        return conn.execute(select_all(table_node(table)).sql("sqlite")).fetchall()
     finally:
         conn.close()

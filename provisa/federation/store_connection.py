@@ -35,12 +35,25 @@ from __future__ import annotations
 import json
 from typing import Any
 
+import sqlglot.expressions as exp
 from sqlalchemy.schema import CreateSchema, CreateTable
 
 from provisa.core import engine_memory
 from provisa.core.change_signal import APPEND, select_landing_shape
 from provisa.federation.materialize_exec import build_table
 from provisa.federation.replica_guard import require_duckdb_replica_table
+from provisa.federation.sql_nodes import (
+    all_equal,
+    columns as column_nodes,
+    drop_table,
+    insert_select,
+    keys_in,
+    placeholders as placeholder_row,
+    table as table_node,
+)
+
+# REQ-913: every statement below is a SQLGlot tree written once, for DuckDB, where it is executed.
+_DUCKDB = "duckdb"
 
 
 def _duckdb_dialect() -> Any:
@@ -58,8 +71,8 @@ def _cell(value: Any) -> Any:
     return value
 
 
-def _bulk_insert_rows(cur: Any, qualified: str, colnames: list[str], rows: list[dict]) -> None:
-    """Bulk-load ``rows`` into ``qualified`` via a registered pandas view + INSERT SELECT.
+def _bulk_insert_rows(cur: Any, target: exp.Table, colnames: list[str], rows: list[dict]) -> None:
+    """Bulk-load ``rows`` into ``target`` via a registered pandas view + INSERT SELECT.
 
     Replaces ``executemany`` (this module's own former approach, and every land/persist path's
     original one) -- confirmed live and by direct benchmark that despite its name, DuckDB's
@@ -87,14 +100,32 @@ def _bulk_insert_rows(cur: Any, qualified: str, colnames: list[str], rows: list[
     )
     cur.register(view_name, df)
     try:
-        collist = ", ".join(f'"{cn}"' for cn in colnames)
-        cur.execute(f'INSERT INTO {qualified} ({collist}) SELECT {collist} FROM "{view_name}"')
+        cur.execute(insert_select(target, colnames, table_node(view_name)).sql(_DUCKDB))
     finally:
         cur.unregister(view_name)
 
 
 def _qualified(catalog: str, schema: str, table: str) -> str:
     return f'{catalog}."{schema}"."{table}"'
+
+
+def _table(catalog: str, schema: str, table: str) -> exp.Table:
+    return table_node(catalog, schema, table)
+
+
+def _delete(target: exp.Table, where: exp.Expr | None = None) -> str:
+    delete = exp.delete(target)
+    return (delete if where is None else delete.where(where)).sql(_DUCKDB)
+
+
+def _keys_of(keys: list[str], view: str) -> exp.In:
+    """``(k1, ...) IN (SELECT k1, ... FROM "view")``."""
+    return keys_in(keys, exp.select(*column_nodes(keys)).from_(table_node(view)))
+
+
+def _bound_rows(width: int, count: int) -> exp.Tuple:
+    """``((?, ...), ...)``: ``count`` bound rows of ``width`` values."""
+    return exp.Tuple(expressions=[placeholder_row(width) for _ in range(count)])
 
 
 def _existing_columns(con: Any, catalog: str, schema: str, table: str) -> list[str]:
@@ -162,7 +193,7 @@ def reconcile_duckdb_native(
         return "created"
     if have == want:
         return "kept"
-    con.execute(f"DROP TABLE IF EXISTS {_qualified(catalog, schema, table)}")
+    con.execute(drop_table(_table(catalog, schema, table)).sql(_DUCKDB))
     con.execute(_create_ddl(catalog, schema, table, columns))
     return "recreated"
 
@@ -205,21 +236,20 @@ def persist_duckdb_native(
     require_duckdb_replica_table(con, catalog, schema, table, action="write the replica")
     con.execute(_create_ddl(catalog, schema, table, columns))  # create-if-absent (first land)
     qualified = _qualified(catalog, schema, table)
+    target = _table(catalog, schema, table)
     colnames = [name for name, _ in columns]
 
     def _bulk_insert(data_rows: list[dict]) -> None:
-        _bulk_insert_rows(con, qualified, colnames, data_rows)
+        _bulk_insert_rows(con, target, colnames, data_rows)
 
     if persist == PERSIST_REPLACE:
-        con.execute(f"DELETE FROM {qualified}")
+        con.execute(_delete(target))
         _bulk_insert(rows)
         return qualified
     pk = list(pk_columns or ())
     if persist in (PERSIST_APPEND, PERSIST_UPSERT) and pk and rows:
-        pk_list = ", ".join(f'"{c}"' for c in pk)
-        placeholders = ", ".join("(" + ", ".join("?" * len(pk)) + ")" for _ in rows)
         params = [v for r in rows for v in (r.get(c) for c in pk)]
-        con.execute(f"DELETE FROM {qualified} WHERE ({pk_list}) IN ({placeholders})", params)
+        con.execute(_delete(target, keys_in(pk, _bound_rows(len(pk), len(rows)))), params)
     _bulk_insert(rows)
     return qualified
 
@@ -259,7 +289,7 @@ def apply_cdc_duckdb_native(
     _ensure_schema(con, catalog, schema, dialect)
     require_duckdb_replica_table(con, catalog, schema, table, action="write the replica")
     con.execute(_create_ddl(catalog, schema, table, columns))  # create-if-absent (first land)
-    qualified = _qualified(catalog, schema, table)
+    target = _table(catalog, schema, table)
     colnames = [name for name, _ in columns]
     counts: dict[str, Any] = {"upsert": 0, "delete": 0, "unchanged": []}
     last: dict[tuple[Any, ...], Any] = {}
@@ -278,7 +308,7 @@ def apply_cdc_duckdb_native(
     if report_unchanged:
         held = _unchanged_keys(
             con,
-            qualified,
+            target,
             colnames,
             pk_columns,
             [ev.row for ev in last.values() if ev.operation.lower() != "delete"],
@@ -291,40 +321,57 @@ def apply_cdc_duckdb_native(
     keys_view = f"_cdc_keys_{uuid.uuid4().hex}"
     con.register(keys_view, pd.DataFrame(list(last), columns=pd.Index(pk_columns)))
     try:
-        pk_list = ", ".join(f'"{c}"' for c in pk_columns)
-        con.execute(
-            f'DELETE FROM {qualified} WHERE ({pk_list}) IN (SELECT {pk_list} FROM "{keys_view}")'
-        )
+        con.execute(_delete(target, _keys_of(pk_columns, keys_view)))
     finally:
         con.unregister(keys_view)
     upserts = [ev.row for ev in last.values() if ev.operation.lower() != "delete"]
-    _bulk_insert_rows(con, qualified, colnames, upserts)
+    _bulk_insert_rows(con, target, colnames, upserts)
     return counts
 
 
 def _unchanged_keys(
-    con: Any, qualified: str, colnames: list[str], pk_columns: list[str], rows: list[dict]
+    con: Any, target: exp.Table, colnames: list[str], pk_columns: list[str], rows: list[dict]
 ) -> set[tuple[Any, ...]]:
-    """The keys of ``rows`` whose row ``qualified`` already holds, value for value: ``rows`` are
-    staged in a table of ``qualified``'s own column types (cast as the land casts them), then
+    """The keys of ``rows`` whose row ``target`` already holds, value for value: ``rows`` are
+    staged in a table of ``target``'s own column types (cast as the land casts them), then
     compared with what it holds, NULL equal to NULL."""
     import uuid
 
     if not rows:
         return set()
-    staged = f'"_cdc_staged_{uuid.uuid4().hex}"'
-    con.execute(f"CREATE TEMP TABLE {staged} AS SELECT * FROM {qualified} LIMIT 0")
+    staged = table_node(f"_cdc_staged_{uuid.uuid4().hex}")
+    empty_copy = exp.select(exp.Star()).from_(target.copy()).limit(0)
+    con.execute(
+        exp.Create(this=staged.copy(), kind="TABLE", expression=empty_copy, properties=_TEMP).sql(
+            _DUCKDB
+        )
+    )
     try:
         _bulk_insert_rows(con, staged, colnames, rows)
-        same = " AND ".join(f's."{c}" IS NOT DISTINCT FROM h."{c}"' for c in colnames)
-        joined = " AND ".join(f's."{c}" = h."{c}"' for c in pk_columns)
-        keys = ", ".join(f's."{c}"' for c in pk_columns)
-        found = con.execute(
-            f"SELECT {keys} FROM {staged} s JOIN {qualified} h ON {joined} WHERE {same}"
-        ).fetchall()
+        same = exp.and_(
+            *(
+                exp.NullSafeEQ(
+                    this=exp.column(c, "s", quoted=True), expression=exp.column(c, "h", quoted=True)
+                )
+                for c in colnames
+            )
+        )
+        joined = all_equal(
+            (exp.column(c, "s", quoted=True), exp.column(c, "h", quoted=True)) for c in pk_columns
+        )
+        query = (
+            exp.select(*column_nodes(pk_columns, "s"))
+            .from_(staged.copy().as_("s"))
+            .join(target.copy().as_("h"), on=joined)
+            .where(same)
+        )
+        found = con.execute(query.sql(_DUCKDB)).fetchall()
     finally:
-        con.execute(f"DROP TABLE IF EXISTS {staged}")
+        con.execute(drop_table(staged).sql(_DUCKDB))
     return {tuple(r) for r in found}
+
+
+_TEMP = exp.Properties(expressions=[exp.TemporaryProperty()])
 
 
 def delete_where_duckdb_native(
@@ -333,10 +380,10 @@ def delete_where_duckdb_native(
     """Remove from the DuckDB store's landing table every row that matches all the column
     values of one of ``matches``: rows named by part of their key (every recipient of one
     message). The values are bound, never spliced."""
-    qualified = _qualified(catalog, schema, table)
+    target = _table(catalog, schema, table)
     for match in matches:
-        where = " AND ".join(f'"{column}" = ?' for column in match)
-        con.execute(f"DELETE FROM {qualified} WHERE {where}", list(match.values()))
+        where = all_equal((column_nodes([c])[0], exp.Placeholder()) for c in match)
+        con.execute(_delete(target, where), list(match.values()))
 
 
 def upsert_arrow_duckdb_native(
@@ -362,18 +409,15 @@ def upsert_arrow_duckdb_native(
     _ensure_schema(con, catalog, schema, dialect)
     require_duckdb_replica_table(con, catalog, schema, table, action="write the replica")
     con.execute(_create_ddl(catalog, schema, table, columns))  # create-if-absent (first land)
-    qualified = _qualified(catalog, schema, table)
+    target = _table(catalog, schema, table)
     import uuid
 
     view = f"_upsert_arrow_{uuid.uuid4().hex}"
     con.register(view, data)
     try:
-        pk_list = ", ".join(f'"{c}"' for c in pk_columns)
-        collist = ", ".join(f'"{name}"' for name, _ in columns)
-        con.execute(
-            f'DELETE FROM {qualified} WHERE ({pk_list}) IN (SELECT {pk_list} FROM "{view}")'
-        )
-        con.execute(f'INSERT INTO {qualified} ({collist}) SELECT {collist} FROM "{view}"')
+        con.execute(_delete(target, _keys_of(pk_columns, view)))
+        colnames = [name for name, _ in columns]
+        con.execute(insert_select(target, colnames, table_node(view)).sql(_DUCKDB))
     finally:
         con.unregister(view)
     return int(data.num_rows)
@@ -409,11 +453,12 @@ def land_duckdb_native(
         require_duckdb_replica_table(cur, catalog, schema, table, action="write the replica")
         cur.execute(_create_ddl(catalog, schema, table, columns))  # create-if-absent (first land)
         qualified = _qualified(catalog, schema, table)
+        target = _table(catalog, schema, table)
         if select_landing_shape(change_signal, watermark_column) != APPEND:
-            cur.execute(f"DELETE FROM {qualified}")
+            cur.execute(_delete(target))
         if rows:
             colnames = [name for name, _ in columns]
-            _bulk_insert_rows(cur, qualified, colnames, rows)
+            _bulk_insert_rows(cur, target, colnames, rows)
         return qualified
     finally:
         cur.close()
@@ -444,7 +489,7 @@ def ensure_row_cache_table_duckdb_native(
         if have == want:
             return
         if have:
-            cur.execute(f"DROP TABLE IF EXISTS {_qualified(catalog, schema, table)}")
+            cur.execute(drop_table(_table(catalog, schema, table)).sql(_DUCKDB))
         cur.execute(_create_ddl(catalog, schema, table, columns))
     finally:
         cur.close()
@@ -472,8 +517,7 @@ def read_row_cache_duckdb_native(
     try:
         if not _existing_columns(cur, catalog, schema, table):
             return {}
-        qualified = _qualified(catalog, schema, table)
-        pk_list = ", ".join(f'"{c}"' for c in pk_columns)
+        target = _table(catalog, schema, table)
         # The keys join as a registered frame, never a bound IN list: confirmed live, a 1M-key
         # IN (?, ...) took ~18s to bind and plan for large_federated_join. The key columns may
         # repeat in the cache (a keyed fetch on a non-PK join column, e.g. order_events.order_id),
@@ -485,10 +529,14 @@ def read_row_cache_duckdb_native(
         keys_view = f"_row_cache_keys_{uuid.uuid4().hex}"
         cur.register(keys_view, pd.DataFrame(list(keys), columns=pd.Index(pk_columns)))
         try:
-            rows = cur.execute(
-                f'SELECT {pk_list}, min("_row_cached_at") FROM {qualified} '
-                f'WHERE ({pk_list}) IN (SELECT {pk_list} FROM "{keys_view}") GROUP BY {pk_list}'
-            ).fetchall()
+            oldest = exp.Min(this=exp.column("_row_cached_at", quoted=True))
+            query = (
+                exp.select(*column_nodes(pk_columns), oldest)
+                .from_(target)
+                .where(_keys_of(pk_columns, keys_view))
+                .group_by(*column_nodes(pk_columns))
+            )
+            rows = cur.execute(query.sql(_DUCKDB)).fetchall()
         finally:
             cur.unregister(keys_view)
         # DuckDB's TIMESTAMP has no timezone of its own -- every _row_cached_at this module ever
@@ -522,14 +570,14 @@ def replace_filtered_rows_duckdb_native(
     table: str,
     columns: list[tuple[str, str]],
     pk_columns: list[str],
-    where_sql: str,
+    where: exp.Expr,
     spool_path: str,
     filter_hash: str,
     filter_sql: str,
     fetched_at: Any,
 ) -> int:
     """Replace the rows a filter selects in the DuckDB store's row-level replica with the rows the
-    source returned for it (REQ-1915), in ONE transaction: delete what ``where_sql`` (DuckDB text
+    source returned for it (REQ-1915), in ONE transaction: delete what ``where`` (a condition
     over the replica's own columns) selects -- rows that no longer match, or were deleted at the
     source, go --, upsert the fetched rows read batch by batch from the Arrow IPC file at
     ``spool_path`` (already stamped with the cache's columns), and record the filter's fetch time.
@@ -540,18 +588,14 @@ def replace_filtered_rows_duckdb_native(
     _ensure_schema(con, catalog, schema, dialect)
     require_duckdb_replica_table(con, catalog, schema, table, action="write the row-level replica")
     con.execute(_create_ddl(catalog, schema, table, columns))
-    qualified = _qualified(catalog, schema, table)
-    record = _qualified(catalog, schema, filter_record_table(table))
-    pk_list = ", ".join(f'"{c}"' for c in pk_columns)
-    collist = ", ".join(f'"{name}"' for name, _ in columns)
+    target = _table(catalog, schema, table)
+    record = _table(catalog, schema, filter_record_table(table))
+    colnames = [name for name, _ in columns]
     landed = 0
     con.execute("BEGIN TRANSACTION")
     try:
-        con.execute(
-            f"CREATE TABLE IF NOT EXISTS {record} (filter_hash VARCHAR PRIMARY KEY, "
-            "filter_sql VARCHAR, fetched_at TIMESTAMP)"
-        )
-        con.execute(f"DELETE FROM {qualified} WHERE {where_sql}")
+        con.execute(_create_filter_record(record))
+        con.execute(_delete(target, where))
         import uuid
 
         with pa.memory_map(spool_path) as source:
@@ -561,26 +605,46 @@ def replace_filtered_rows_duckdb_native(
                 view = f"_filtered_{uuid.uuid4().hex}"
                 con.register(view, pa.Table.from_batches([batch]))
                 try:
-                    con.execute(
-                        f"DELETE FROM {qualified} WHERE ({pk_list}) IN "
-                        f'(SELECT {pk_list} FROM "{view}")'
-                    )
-                    con.execute(
-                        f'INSERT INTO {qualified} ({collist}) SELECT {collist} FROM "{view}"'
-                    )
+                    con.execute(_delete(target, _keys_of(pk_columns, view)))
+                    con.execute(insert_select(target, colnames, table_node(view)).sql(_DUCKDB))
                 finally:
                     con.unregister(view)
                 landed += batch.num_rows
-        con.execute(f"DELETE FROM {record} WHERE filter_hash = ?", [filter_hash])
-        con.execute(
-            f"INSERT INTO {record} (filter_hash, filter_sql, fetched_at) VALUES (?, ?, ?)",
-            [filter_hash, filter_sql, fetched_at],
+        by_hash = exp.EQ(this=exp.column("filter_hash", quoted=True), expression=exp.Placeholder())
+        con.execute(_delete(record, by_hash), [filter_hash])
+        recorded = exp.Insert(
+            this=exp.Schema(this=record.copy(), expressions=_filter_record_names()),
+            expression=exp.Values(expressions=[placeholder_row(3)]),
         )
+        con.execute(recorded.sql(_DUCKDB), [filter_hash, filter_sql, fetched_at])
         con.execute("COMMIT")
     except BaseException:
         con.execute("ROLLBACK")
         raise
     return landed
+
+
+def _filter_record_names() -> list[exp.Identifier]:
+    return [exp.to_identifier(n, quoted=True) for n in ("filter_hash", "filter_sql", "fetched_at")]
+
+
+def _create_filter_record(record: exp.Table) -> str:
+    """``CREATE TABLE IF NOT EXISTS record (filter_hash VARCHAR PRIMARY KEY, filter_sql VARCHAR,
+    fetched_at TIMESTAMP)``."""
+    hash_col, sql_col, at_col = _filter_record_names()
+    defs = exp.Schema(
+        this=record.copy(),
+        expressions=[
+            exp.ColumnDef(
+                this=hash_col,
+                kind=exp.DataType.build("VARCHAR"),
+                constraints=[exp.ColumnConstraint(kind=exp.PrimaryKeyColumnConstraint())],
+            ),
+            exp.ColumnDef(this=sql_col, kind=exp.DataType.build("VARCHAR")),
+            exp.ColumnDef(this=at_col, kind=exp.DataType.build("TIMESTAMP")),
+        ],
+    )
+    return exp.Create(this=defs, kind="TABLE", exists=True).sql(_DUCKDB)
 
 
 def filter_fetched_at_duckdb_native(
@@ -598,12 +662,12 @@ def filter_fetched_at_duckdb_native(
     )
     if exists is None:
         return None
-    row = engine_memory.first_row(
-        con.execute(
-            f"SELECT fetched_at FROM {_qualified(catalog, schema, record)} WHERE filter_hash = ?",
-            [filter_hash],
-        )
+    fetched = (
+        exp.select(exp.column("fetched_at", quoted=True))
+        .from_(_table(catalog, schema, record))
+        .where(exp.EQ(this=exp.column("filter_hash", quoted=True), expression=exp.Placeholder()))
     )
+    row = engine_memory.first_row(con.execute(fetched.sql(_DUCKDB), [filter_hash]))
     return None if row is None else row[0]
 
 
@@ -627,16 +691,16 @@ def tombstone_row_cache_duckdb_native(
         require_duckdb_replica_table(
             cur, catalog, schema, table, action="write the row-level replica"
         )
-        qualified = _qualified(catalog, schema, table)
-        pk_list = ", ".join(f'"{c}"' for c in pk_columns)
+        target = _table(catalog, schema, table)
         if len(pk_columns) == 1:
-            placeholders = ", ".join("?" * len(keys))
             params: list[Any] = [k[0] for k in keys]
-            where = f'"{pk_columns[0]}" IN ({placeholders})'
+            where = exp.In(
+                this=column_nodes(pk_columns)[0],
+                expressions=[exp.Placeholder() for _ in keys],
+            )
         else:
-            placeholders = ", ".join("(" + ", ".join("?" * len(pk_columns)) + ")" for _ in keys)
             params = [v for k in keys for v in k]
-            where = f"({pk_list}) IN ({placeholders})"
-        cur.execute(f"DELETE FROM {qualified} WHERE {where}", params)
+            where = keys_in(pk_columns, _bound_rows(len(pk_columns), len(keys)))
+        cur.execute(_delete(target, where), params)
     finally:
         cur.close()

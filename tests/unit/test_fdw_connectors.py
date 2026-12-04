@@ -98,7 +98,7 @@ def test_sqlite_fdw_attach_ddl_binds_file_path():
     assert "CREATE EXTENSION IF NOT EXISTS sqlite_fdw" in ddl[0]
     assert any("FOREIGN DATA WRAPPER sqlite_fdw" in s for s in ddl)
     assert any("database '/data/inq.sqlite'" in s for s in ddl)
-    assert any('IMPORT FOREIGN SCHEMA public FROM SERVER "fdw_inq"' in s for s in ddl)
+    assert any('IMPORT FOREIGN SCHEMA "public" FROM SERVER "fdw_inq"' in s for s in ddl)
     assert details["local_schema"] == "fdw_inq"
 
 
