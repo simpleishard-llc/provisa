@@ -1,3 +1,13 @@
+# Copyright (c) 2026 SimpleIsHard LLC
+# Canary: 01e7aac3-f77b-4942-a62b-aa61661d7d80
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
 """A junction join casts a pair of mismatched column types as a foreign-key join does (REQ-1586).
 
 A keyed entity's integer key reaches its hub through the entity link table, whose ``raw_value``
