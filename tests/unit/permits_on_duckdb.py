@@ -45,7 +45,8 @@ def answer(sql: str, params: list, model: tuple, rows: list[dict]) -> list:
 
 def answer_rows(sql: str, params: list, model: tuple, rows: list[dict]) -> list[dict]:
     """Semantic ``sql``'s answer over a permits table of ``rows``, a row a map of its columns."""
-    from provisa.compiler.sql_rewrite import lower_to_catalog_physical, make_semantic_sql
+    from provisa.compiler.sql_rewrite import make_semantic_sql
+    from tests.sql_text import lower_to_catalog_physical
     from provisa.compiler.view_expand import expand_view_refs
     from provisa.transpiler.transpile import transpile_to_duckdb
 

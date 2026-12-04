@@ -138,9 +138,7 @@ async def test_qdrant_plans_a_complete_dataset_for_what_its_api_states_exactly(m
 
     from provisa.federation.connector_contract import Read, contract_for
 
-    monkeypatch.setattr(
-        "provisa.compiler.sql_rewrite.rewrite_semantic_to_physical", lambda sql, _ctx: sql
-    )
+    monkeypatch.setattr("provisa.compiler.sql_rewrite.lowered_to_physical", lambda tree, _ctx: tree)
 
     class _Driver:
         def __init__(self, why):

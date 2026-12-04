@@ -39,9 +39,13 @@ def compile_view_sql_to_physical(sql: str, ctx) -> str:
     catalog-qualified *physical* plan. Normalize first (sqlglot parse) so unquoted
     semantic refs resolve, then catalog-qualify — the exact rewrite the query path
     applies to inline views. Idempotent on already-physical SQL."""
-    from provisa.compiler.sql_rewrite import lower_to_catalog_physical
+    import sqlglot
 
-    return lower_to_catalog_physical(sql, ctx)
+    from provisa.compiler.sql_rewrite import lowered_to_catalog_physical
+
+    # REQ-913: admin-rule -- a view's SQL as its administrator wrote it, read once here.
+    tree = sqlglot.parse_one(sql, read="postgres")
+    return lowered_to_catalog_physical(tree, ctx).sql(dialect="postgres")
 
 
 def compile_registry_mvs_to_physical(mv_registry, ctx) -> None:

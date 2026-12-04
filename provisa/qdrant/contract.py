@@ -23,10 +23,15 @@ from provisa.federation.connector_contract import Plan, Read, SourceContract
 
 class QdrantContract(SourceContract):
     async def plan(self, state: Any, read: Read, ctx: Any = None) -> Plan:
-        from provisa.compiler.sql_rewrite import rewrite_semantic_to_physical
+        import sqlglot
+
+        from provisa.compiler.sql_rewrite import lowered_to_physical
 
         driver = state.source_pools.get(read.source_id)
-        why = await driver.reason(rewrite_semantic_to_physical(read.statement, ctx), read.table)
+        # REQ-913: the read's statement is handed over as text (connector_contract.Read), read
+        # once here and lowered on its tree.
+        statement = lowered_to_physical(sqlglot.parse_one(read.statement, read="postgres"), ctx)
+        why = await driver.reason(statement.sql(dialect="postgres"), read.table)
         if why is not None:
             return Plan(read=read, arguments=dict(read.arguments or {}), incomplete_because=why)
         return Plan(read=read, arguments=dict(read.arguments or {}), complete_dataset=True)

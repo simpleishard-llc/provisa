@@ -47,7 +47,7 @@ from provisa.api.admin._dev_shared import detect_target
 from provisa.api.errors import ApiError
 from provisa.api.error_answer import error_answer
 from provisa.core import domain_policy
-from provisa.compiler.sql_rewrite import rewrite_semantic_to_physical
+from provisa.compiler.sql_rewrite import lowered_to_physical
 from provisa.compiler.sql_validator import GovernanceRefused
 from provisa.security.rights import Capability, InsufficientRightsError, check_capability
 from provisa.compiler.complexity import ComplexityLimitExceeded
@@ -1170,7 +1170,7 @@ async def _run_sql_generation_loop(
                 last_error = checked_error
                 continue
         else:
-            normalized = rewrite_semantic_to_physical(last_sql, ctx)
+            normalized = lowered_to_physical(tree.copy(), ctx).sql(dialect="postgres")
             violations = validate_sql(normalized, ctx, gov_ctx, role_obj, raw_tables)
             if violations:
                 last_error = "; ".join(f"[{v.code}] {v.message}" for v in violations)

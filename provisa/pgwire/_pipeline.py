@@ -570,7 +570,7 @@ async def _optimize_and_route(
     if decision.route == Route.ENGINE and not is_mutation:
         # REQ-2000: a live-only table the engine reads is read live for this statement -- its
         # part of it -- and handed to the engine; it has no replica.
-        _live, _live_inline = await _read_live_parts(exec_sql, governed_sql, ctx, state, table_ids)
+        _live, _live_inline = await _read_live_parts(exec_sql, governed_tree, ctx, state, table_ids)
         exec_sql = build_values_ctes_sql(exec_sql, _live_inline)
         if _live:
             exec_sql = rewrite_all_from_cache(exec_sql, _live)
@@ -605,7 +605,7 @@ def _view_answering(
 
 
 async def _read_live_parts(
-    exec_sql: str, governed_sql: str, ctx, state, table_ids: tuple[int, ...]
+    exec_sql: str, governed_tree: Any, ctx, state, table_ids: tuple[int, ...]
 ) -> tuple[dict, dict]:
     """The live-only tables an engine-answered statement reads, each read live for it
     (``federation.live_only``), by the name the statement gives it: the cache rewrites of those
@@ -618,9 +618,10 @@ async def _read_live_parts(
     tables = live_only_tables(state, table_ids)
     if not tables:
         return {}, {}
-    from provisa.compiler.sql_rewrite import rewrite_semantic_to_physical
+    from provisa.compiler.sql_rewrite import lowered_to_physical
 
-    physical = rewrite_semantic_to_physical(governed_sql, ctx)
+    # REQ-913: lowered on a copy of the governed tree, written once for the live read's cut.
+    physical = lowered_to_physical(governed_tree.copy(), ctx).sql(dialect="postgres")
     named = {apply_sql_name(tn): tn for tn in find_api_table_names(exec_sql)}
     rewrites: dict = {}
     inline: dict = {}
@@ -3087,11 +3088,11 @@ async def route_governed(
 
     # REQ-863 pipeline order: governance → post-governance optimization → routing.
     # Lower the ONE accepted reference model — the semantic domain.table the catalog
-    # advertises — to catalog-physical for the engine: lower_to_catalog_physical, the same
+    # advertises — to catalog-physical for the engine: lowered_to_catalog_physical, the same
     # lowering the GQL/Cypher path uses (_govern_and_route_compiled). It normalizes the refs
     # first: an UNQUOTED semantic ref like `pet_store.inquiries` is invisible to the literal-match
     # rename, so it is parsed, qualified and quoted before it is lowered.
-    from provisa.compiler.sql_rewrite import lower_to_catalog_physical, lowered_to_catalog_physical
+    from provisa.compiler.sql_rewrite import lowered_to_catalog_physical
 
     # REQ-031: an UPDATE/DELETE/INSERT/MERGE always routes DIRECT — the engine terminal takes no
     # writes. decide_route only applies that rule when told; the raw-SQL surfaces (pgwire, /data/sql)
@@ -3588,7 +3589,7 @@ async def route_governed(
         # stage the compiled path runs (_route_compiled). _qualified is catalog-physical; a view
         # ref is source-less so it survives the rewrites unchanged and still matches its key.
         if _view_map:
-            from provisa.compiler.view_expand import expand_view_refs
+            from provisa.compiler.view_expand import expand_view_tree, parse_marked
             from provisa.mv.view_read import (
                 lowered_view_catalog,
                 read_views_at,
@@ -3598,16 +3599,18 @@ async def route_governed(
             # REQ-1163: a bitemporal view reference that says its own time is read at it; the
             # rest at the request's.
             _qualified = read_views_at(_qualified, state, _travel)
-            _qualified = expand_view_refs(
-                _qualified,
+            # REQ-913: read once (the view stage still writes text), expanded and lowered on that
+            # tree, written once for the stages below that read text.
+            _view_tree = expand_view_tree(
+                parse_marked(_qualified),
                 unnarrowed_view_bodies(_qualified, _view_map, state, as_of=_travel.default),
                 # Lowered: its views are named under the org's derived catalog (REQ-1266).
                 view_catalog=lowered_view_catalog(state),
             )
             # View bodies are stored in semantic form; after expansion, lower any
             # newly-introduced semantic refs to catalog-physical (same pass the outer SQL
-            # went through at line 456 before routing).
-            _qualified = lower_to_catalog_physical(_qualified, ctx)
+            # went through before routing).
+            _qualified = lowered_to_catalog_physical(_view_tree, ctx).sql(dialect="postgres")
         # REQ-2109: a table updated in place is read from its version log under as_of.
         from provisa.mv.bitemporal_capture import read_logs
 

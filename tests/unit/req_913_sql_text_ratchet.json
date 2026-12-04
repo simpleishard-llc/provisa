@@ -1,8 +1,4 @@
 [
-["provisa/compiler/json_instants.py", "state_json_instants", "parse-text", 1, "ast-one-expression"],
-["provisa/compiler/native_nested.py", "mark_native_nested_reads", "parse-text", 1, "ast-one-expression"],
-["provisa/compiler/native_subtype.py", "mark_subtype_operations", "parse-text", 1, "ast-one-expression"],
-["provisa/compiler/native_subtype.py", "mark_subtype_reads", "parse-text", 1, "ast-one-expression"],
 ["provisa/compiler/nf_extractor.py", "_Binding.__init__", "parse-text", 1, "ast-one-expression"],
 ["provisa/compiler/nf_extractor.py", "_table_names", "parse-text", 1, "ast-one-expression"],
 ["provisa/compiler/nf_extractor.py", "drop_union_branches_for_table", "parse-text", 1, "ast-one-expression"],
@@ -16,9 +12,7 @@
 ["provisa/compiler/row_limit.py", "next_row_sql", "parse-text", 1, "ast-one-expression"],
 ["provisa/compiler/sql_rewrite.py", "_renamed", "parse-text", 1, "ast-one-expression"],
 ["provisa/compiler/sql_rewrite.py", "fold_catalog_into_schema", "parse-text", 1, "ast-one-expression"],
-["provisa/compiler/sql_rewrite.py", "normalize_table_refs", "parse-text", 1, "ast-one-expression"],
 ["provisa/compiler/sql_rewrite.py", "strip_catalog", "parse-text", 1, "ast-one-expression"],
-["provisa/compiler/sql_rewrite.py", "translate_epoch_temporal_columns", "parse-text", 1, "ast-one-expression"],
 ["provisa/compiler/supertype.py", "_decimal", "fstring", 1, "ast-graphql-compiler"],
 ["provisa/compiler/supertype.py", "_spelled", "fstring", 1, "ast-graphql-compiler"],
 ["provisa/compiler/view_expand.py", "parse_marked", "parse-text", 2, "ast-one-expression"],

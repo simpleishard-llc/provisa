@@ -240,7 +240,8 @@ def test_a_generated_camel_case_parameter_column_is_read_by_the_name_the_store_h
     from provisa.compiler.introspect import ColumnMetadata
     from provisa.compiler.rls import RLSContext
     from provisa.compiler.schema_gen import SchemaInput
-    from provisa.compiler.sql_rewrite import lower_to_catalog_physical, make_semantic_sql
+    from provisa.compiler.sql_rewrite import make_semantic_sql
+    from tests.sql_text import lower_to_catalog_physical
     from provisa.compiler.stage2 import apply_governance, build_governance_context
     from provisa.synthetic.datasets import as_generated
 

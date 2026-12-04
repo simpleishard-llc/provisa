@@ -31,7 +31,7 @@ from provisa.compiler.sql_gen import compile_query
 import sqlglot
 
 from provisa.compiler import sql_rewrite
-from provisa.compiler.sql_rewrite import lower_to_catalog_physical
+from tests.sql_text import lower_to_catalog_physical
 from provisa.compiler.stage2 import apply_governance, build_governance_context
 
 

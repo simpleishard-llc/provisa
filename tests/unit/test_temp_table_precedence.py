@@ -23,7 +23,7 @@ import sqlglot.expressions as exp
 
 from provisa.compiler import temp_tables
 from provisa.compiler.naming import table_id_of
-from provisa.compiler.sql_rewrite import normalize_table_refs
+from tests.sql_text import normalize_table_refs
 
 
 def _table(sql: str) -> exp.Table:

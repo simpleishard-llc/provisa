@@ -20,7 +20,7 @@ import duckdb
 import pytest
 import sqlglot
 
-from provisa.compiler.native_subtype import mark_subtype_operations
+from tests.sql_text import mark_subtype_operations
 from provisa.federation.duckdb_pg_functions import register
 from provisa.transpiler import function_macros
 from provisa.transpiler.pg_forms_system import OF_A_STORED_VALUE

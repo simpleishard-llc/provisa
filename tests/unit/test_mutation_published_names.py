@@ -192,7 +192,7 @@ def test_a_sql_write_naming_published_columns_is_lowered_to_the_physical_ones(bu
     """SQL speaks its own published names (here the alias; the snake convention keeps
     total_cents): a write naming a column by its published name writes the physical column, as a
     read does."""
-    from provisa.compiler.sql_rewrite import lower_to_catalog_physical
+    from tests.sql_text import lower_to_catalog_physical
 
     _, ctx = built
     lowered = lower_to_catalog_physical(sql, ctx)
@@ -244,7 +244,7 @@ def test_a_returning_column_keeps_its_published_name():
 def test_a_cypher_create_names_the_columns_published_name_and_writes_the_physical_column(built):
     """Cypher names a column by its property -- the same key its MATCH reads -- and the write it
     translates to names the published column, admitted and lowered to the physical one."""
-    from provisa.compiler.sql_rewrite import lower_to_catalog_physical
+    from tests.sql_text import lower_to_catalog_physical
     from provisa.gql.label_map import CypherLabelMap
     from provisa.cypher.write_translator import WriteTranslator, parse_cypher_write
     from tests.write_governance import admitted

@@ -113,7 +113,7 @@ async def _apply_pipeline_transforms(  # REQ-040, REQ-041, REQ-134, REQ-198, REQ
     the statement runs through: its views expanded, its validation, then row filters, masks
     wherever a column is referenced (a join on a masked key included, REQ-740), hidden columns and
     the row cap -- so the SQL shown is the SQL that runs, refused where the run would be."""
-    from provisa.compiler.sql_rewrite import lower_to_catalog_physical
+    from provisa.compiler.sql_rewrite import lowered_to_catalog_physical
     from provisa.core.request_context import current_session_vars
     from provisa.mv.view_reinject import reinject
     from provisa.pgwire._pipeline import _govern_compiled
@@ -125,7 +125,8 @@ async def _apply_pipeline_transforms(  # REQ-040, REQ-041, REQ-134, REQ-198, REQ
 
     # The view the pipeline's optimize stage would read in place of the governed statement
     # (pgwire._pipeline._view_answering): shown as the view's catalog among the sources.
-    hit = reinject(lower_to_catalog_physical(compiled.sql, ctx), fresh_mvs, ctx)
+    lowered = lowered_to_catalog_physical(governed.governed_tree.copy(), ctx)
+    hit = reinject(lowered.sql(dialect="postgres"), fresh_mvs, ctx)
     mv_applied = hit is not None
     if hit is not None:
         compiled.sources = {hit.mv.target_catalog}

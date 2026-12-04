@@ -30,9 +30,6 @@ import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.compiler.governed_relation import ReadThrough, read_through
-from provisa.compiler.native_nested import mark_native_nested_reads
-from provisa.compiler.json_instants import state_json_instants
-from provisa.compiler.native_subtype import mark_subtype_operations, mark_subtype_reads
 from provisa.compiler.ontology_classes import is_class_table_id
 from provisa.compiler.sql_types import CompilationContext, TableMeta
 from provisa.core.ir_types import EPOCH_UNITS
@@ -330,9 +327,10 @@ def rename_tables(  # REQ-913
 
 
 def _renamed(sql: str, renames: TableRenames) -> str:
-    """``sql`` with :func:`rename_tables` applied by ``renames``. Parsed here because its callers
-    still hand the statement over as text: the stage handoffs become one expression in the
-    ast-one-expression job (REQ-913). No caller names a physically named table to keep yet."""
+    """``sql`` with :func:`rename_tables` applied by ``renames``. Parsed here because
+    :func:`make_semantic_sql`'s callers still hand the statement over as text, with the
+    provisa-params directive or a Cypher statement's comments as line comments ahead of it
+    (REQ-913, ast-one-expression). No caller names a physically named table to keep yet."""
     if not renames:
         return sql
     tree = sqlglot.parse_one(sql, read="postgres")
@@ -532,13 +530,6 @@ def _table_lookups(ctx: CompilationContext) -> TableLookups:
                     )
 
     return by_name, by_schema_name, by_field, by_catalog_name
-
-
-def normalize_table_refs(sql: str, ctx: CompilationContext) -> str:  # REQ-641
-    """:func:`normalized_tables` for a caller that holds the statement as text."""
-    # Parse failure must fail loud: returning un-rewritten SQL skips physical/catalog qualification.
-    tree = sqlglot.parse_one(sql, read="postgres")
-    return normalized_tables(tree, ctx).sql(dialect="postgres", copy=False)
 
 
 def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # REQ-641, REQ-913
@@ -955,28 +946,12 @@ def _semantic_to_physical(ctx: CompilationContext) -> TableRenames:
     return renames
 
 
-def rewrite_semantic_to_physical(sql: str, ctx: CompilationContext) -> str:  # REQ-641
-    """Replace semantic (domain.field_name) refs with physical (schema.table) refs."""
-    # normalize_table_refs FIRST — the same order the ENGINE lowering uses: it qualifies each
-    # unqualified ref, so the rename below finds it by its schema-qualified name.
-    sql = _renamed(
-        normalize_table_refs(sql, ctx),
-        context_derived(ctx, "semantic_to_physical", _semantic_to_physical),
-    )
-    # DIRECT route: a native driver addresses schema.table, not catalog.schema.table — strip the
-    # catalog normalize_table_refs re-attaches for already-qualified refs (REQ-641/REQ-863).
-    sql = translate_epoch_temporal_columns(  # REQ-1908
-        strip_catalog(sql).sql(dialect="postgres"), ctx.epoch_columns
-    )
-    sql = mark_subtype_operations(sql, ctx.subtype_columns)  # REQ-2171
-    sql = mark_subtype_reads(sql, ctx.read_columns)  # REQ-2171
-    sql = state_json_instants(sql, ctx.instant_columns)  # REQ-2171
-    return mark_native_nested_reads(sql, ctx.nested_columns)  # REQ-1965
-
-
 def lowered_to_physical(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # REQ-641, REQ-913
-    """:func:`rewrite_semantic_to_physical` on the statement's tree, in place; the statement
-    returned is ``tree``."""
+    """The statement ``tree`` with its semantic (domain.field_name) refs replaced by physical
+    (schema.table) refs, in place; the statement returned is ``tree``. Its refs are normalized
+    first -- the same order the ENGINE lowering uses: each unqualified ref is qualified, so the
+    rename finds it by its schema-qualified name -- and the catalog a qualified ref carries is
+    dropped after: on the DIRECT route a native driver addresses schema.table (REQ-641/REQ-863)."""
     tree = normalized_tables(tree, ctx)
     rename_tables(
         tree,
@@ -1014,22 +989,30 @@ def _all_table_metas(ctx: CompilationContext) -> list[TableMeta]:
     return metas
 
 
-def lower_to_catalog_physical(sql: str, ctx: CompilationContext) -> str:  # REQ-641
-    """A governed semantic statement lowered to catalog-physical, the one way every surface lowers
-    one: its table refs normalized first -- an unaliased ref pinned to its own name as an alias,
-    which the statement's column qualifiers bind to (``normalize_table_refs``) -- then renamed to
-    their physical names. Lowered without the first step, a ref the statement reads unaliased
-    (a Cypher node's star projection, ``SELECT "pets"."id" ... FROM "pet_store"."pets"``) was
-    renamed under its qualifiers, which then named a table the statement no longer had."""
-    return rewrite_semantic_to_catalog_physical(normalize_table_refs(sql, ctx), ctx)
-
-
 def lowered_to_catalog_physical(  # REQ-641, REQ-913
     tree: exp.Expr, ctx: CompilationContext
 ) -> exp.Expr:
-    """:func:`lower_to_catalog_physical` on the statement's tree, in place; the statement returned
-    is ``tree``."""
-    tree = normalized_tables(tree, ctx)
+    """A governed semantic statement lowered to catalog-physical, in place, the one way every
+    surface lowers one; the statement returned is ``tree``. Its table refs are normalized first --
+    an unaliased ref pinned to its own name as an alias, which the statement's column qualifiers
+    bind to (:func:`normalized_tables`) -- then renamed to their physical names. Lowered without
+    the first step, a ref the statement reads unaliased (a Cypher node's star projection,
+    ``SELECT "pets"."id" ... FROM "pet_store"."pets"``) was renamed under its qualifiers, which then
+    named a table the statement no longer had."""
+    return renamed_to_catalog_physical(normalized_tables(tree, ctx), ctx)
+
+
+def renamed_to_catalog_physical(  # REQ-641, REQ-913
+    tree: exp.Expr, ctx: CompilationContext
+) -> exp.Expr:
+    """The statement ``tree`` with its semantic and physical table refs replaced by
+    catalog-qualified physical refs, in place; the statement returned is ``tree``.
+
+    Handles both semantic refs (domain.field_name, produced by make_semantic_sql for root
+    tables) and physical refs without catalog (schema.table, left by make_semantic_sql for
+    join targets that are not in ctx.tables). Distinct from :func:`lowered_to_physical`,
+    which only rewrites semantic → uncatalogued schema.table.
+    """
     rename_tables(
         tree,
         _address_by(
@@ -1040,28 +1023,8 @@ def lowered_to_catalog_physical(  # REQ-641, REQ-913
     return _physical_reads_marked(tree, ctx)
 
 
-def rewrite_semantic_to_catalog_physical(sql: str, ctx: CompilationContext) -> str:  # REQ-641
-    """Replace semantic and physical table refs with catalog-qualified physical refs.
-
-    Handles both semantic refs (domain.field_name, produced by make_semantic_sql for root
-    tables) and physical refs without catalog (schema.table, left by make_semantic_sql for
-    join targets that are not in ctx.tables). Distinct from ``rewrite_semantic_to_physical``,
-    which only rewrites semantic → uncatalogued schema.table.
-    """
-    sql = translate_epoch_temporal_columns(  # REQ-1908
-        _renamed(
-            sql, context_derived(ctx, "semantic_to_catalog_physical", _semantic_to_catalog_physical)
-        ),
-        ctx.epoch_columns,
-    )
-    sql = mark_subtype_operations(sql, ctx.subtype_columns)  # REQ-2171
-    sql = mark_subtype_reads(sql, ctx.read_columns)  # REQ-2171
-    sql = state_json_instants(sql, ctx.instant_columns)  # REQ-2171
-    return mark_native_nested_reads(sql, ctx.nested_columns)  # REQ-1965
-
-
 def _semantic_to_catalog_physical(ctx: CompilationContext) -> TableRenames:
-    """The renames :func:`rewrite_semantic_to_catalog_physical` applies."""
+    """The renames :func:`renamed_to_catalog_physical` applies."""
     from provisa.compiler.naming import source_to_catalog
 
     renames: TableRenames = {}
@@ -1086,8 +1049,9 @@ def _semantic_to_catalog_physical(ctx: CompilationContext) -> TableRenames:
     return renames
 
 
-def qualify_with_catalogs(sql: str, ctx: CompilationContext) -> str:  # REQ-641
-    """Add catalog prefix to physical table refs: "schema"."table" → "catalog"."schema"."table"."""
+def catalogs_qualified(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # REQ-641, REQ-913
+    """The statement ``tree`` with a catalog prefix added to its physical table refs, in place:
+    "schema"."table" → "catalog"."schema"."table"; the statement returned is ``tree``."""
     renames: TableRenames = {}
     seen: set[tuple[str, str]] = set()
     for meta in _all_table_metas(ctx):
@@ -1096,7 +1060,8 @@ def qualify_with_catalogs(sql: str, ctx: CompilationContext) -> str:  # REQ-641
             continue
         seen.add(key)
         renames[_key(meta, use_catalog=False)] = _key(meta, use_catalog=True)
-    return _renamed(sql, renames)
+    rename_tables(tree, _address_by(renames), keep=frozenset())
+    return tree
 
 
 def strip_catalog(sql: str) -> exp.Expr:  # REQ-863
@@ -2033,11 +1998,12 @@ def _translate_writes(stmt: exp.Expr, epoch_columns: EpochColumns) -> None:
                 row.expressions[i].replace(converted)
 
 
-def translate_epoch_temporal_columns(  # REQ-1908
-    sql: str, epoch_columns: EpochColumns
-) -> str:
-    """Translate every reference to an epoch-stored temporal column (REQ-1908) so the statement
-    sees the registered temporal type — on every surface, since both physical rewrites call this.
+def translate_epoch_temporal_columns_tree(  # REQ-913, REQ-1908
+    tree: exp.Expr, epoch_columns: EpochColumns
+) -> bool:
+    """The statement ``tree``, in place, with every reference to an epoch-stored temporal column
+    (REQ-1908) translated so the statement sees the registered temporal type — on every surface,
+    since both physical rewrites call this.
 
     * A read yields the temporal (``TO_TIMESTAMP`` & co., transpiled per engine later), aliased to
       the column's own name in a select list so the output column keeps its name.
@@ -2049,24 +2015,8 @@ def translate_epoch_temporal_columns(  # REQ-1908
     * An ``INSERT``/``UPDATE`` stores an ISO 8601 value as its epoch number, and its ``RETURNING``
       reads the temporal back under the column's own name.
 
-    Idempotent — every call site may see already-translated SQL. Parses only when an affected table
-    is referenced, so every other statement's text is returned unchanged."""
-    if not epoch_columns:
-        return sql
-    lowered = sql.lower()
-    if not any(table in lowered for (_schema, table) in epoch_columns):
-        return sql
-    tree = sqlglot.parse_one(sql, read="postgres")
-    if not translate_epoch_temporal_columns_tree(tree, epoch_columns):
-        return sql
-    return tree.sql(dialect="postgres")
-
-
-def translate_epoch_temporal_columns_tree(  # REQ-913, REQ-1908
-    tree: exp.Expr, epoch_columns: EpochColumns
-) -> bool:
-    """:func:`translate_epoch_temporal_columns` on the statement's tree, in place; whether the
-    statement reads an epoch-stored table (and so was translated)."""
+    Idempotent — every call site may see already-translated SQL. Whether the statement reads an
+    epoch-stored table (and so was translated)."""
     if not epoch_columns or not any(
         (t.db.lower(), t.name.lower()) in epoch_columns for t in tree.find_all(exp.Table) if t.db
     ):

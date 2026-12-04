@@ -31,7 +31,7 @@ import pytest
 from psycopg import pq
 
 from provisa.compiler.introspect import ColumnMetadata
-from provisa.compiler.native_subtype import mark_subtype_operations
+from tests.sql_text import mark_subtype_operations
 from provisa.compiler.parameter_types import parameter_types
 from provisa.compiler.result_shape import derive_result_shape
 from provisa.compiler.sql_types import CompilationContext, TableMeta

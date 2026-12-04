@@ -24,7 +24,7 @@ from typing import Any
 
 import pytest
 
-from provisa.compiler.native_subtype import mark_subtype_operations
+from tests.sql_text import mark_subtype_operations
 from provisa.executor.pool import SourcePool
 from provisa.transpiler.transpile import transpile
 from tests.unit import range_corpus as corpus
