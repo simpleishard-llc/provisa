@@ -39,6 +39,9 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
+import sqlglot.expressions as exp
+
+from provisa.federation.sql_nodes import table as table_node
 from provisa.kafka.security import HINT_CA, PLAINTEXT, KafkaSecurity
 
 #: The store backend (SQLAlchemy dialect name) whose engine lands by pipeline.
@@ -161,16 +164,25 @@ def procedure_name(schema: str, table: str) -> str:
 # -- SQL rendering ---------------------------------------------------------------------------------
 
 
+# SingleStore's pipeline, link and procedure statements are forms SQLGlot cannot parse: each is a
+# writer step (REQ-913) whose every name and value is a SQLGlot node written for SingleStore here.
+
+
+def _s2(node: exp.Expr) -> str:
+    """``node`` written for SingleStore, where it is executed (REQ-913)."""
+    return node.sql("singlestore")
+
+
 def _ident(name: str) -> str:
-    return "`" + name.replace("`", "``") + "`"
+    return _s2(exp.to_identifier(name, quoted=True))
 
 
 def _qualified(schema: str, name: str) -> str:
-    return f"{_ident(schema)}.{_ident(name)}"
+    return _s2(table_node(schema, name))
 
 
 def _literal(value: str) -> str:
-    return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
+    return _s2(exp.Literal.string(value))
 
 
 def _json_literal(value: dict) -> str:
@@ -217,6 +229,7 @@ def object_store_link_ddl(schema: str, link: str, location: str, hints: dict) ->
             "account_name": hints["azure_account_name"],
             "account_key": hints["azure_account_key"],
         }
+    # REQ-913: writer, SQLGlot cannot parse CREATE LINK; names and values are nodes.
     return (
         f"CREATE OR REPLACE LINK {_qualified(schema, link)} AS {store} "
         f"CREDENTIALS {_json_literal(credentials)} CONFIG '{{}}'"
@@ -240,6 +253,7 @@ def s3_link_ddl(schema: str, link: str, hints: dict) -> str:
         "aws_access_key_id": hints["access_key_id"],
         "aws_secret_access_key": hints["secret_access_key"],
     }
+    # REQ-913: writer, SQLGlot cannot parse CREATE LINK; names and values are nodes.
     return (
         f"CREATE OR REPLACE LINK {_qualified(schema, link)} AS S3 "
         f"CREDENTIALS {_json_literal(credentials)} CONFIG {_json_literal(config)}"
@@ -321,7 +335,9 @@ def iceberg_pipeline_ddl(
         "aws_access_key_id": hints["access_key_id"],
         "aws_secret_access_key": hints["secret_access_key"],
     }
+    # REQ-913: writer, a pipeline's field mapping; each name is a quoted node.
     fields = ", ".join(f"{_ident(c)} <- {_ident(c)}" for c in columns)
+    # REQ-913: writer, SQLGlot cannot parse CREATE PIPELINE; names and values are nodes.
     return (
         f"CREATE PIPELINE {_qualified(schema, pipeline)} AS "
         f"LOAD DATA S3 {_literal(hints['iceberg_table_id'])} "
@@ -346,10 +362,14 @@ def file_pipeline_ddl(
     file) names what each position is: a header column the table does not declare is skipped, and
     a declared column the header lacks is refused by name. A Parquet file is read by field name.
     ``into_table`` has no key (the build table), so no duplicate-key policy is needed."""
+    # REQ-913: writer, a pipeline's LOAD DATA clause, which SQLGlot cannot parse; nodes written.
     source = f"LOAD DATA LINK {_qualified(schema, link)} {_literal(store_path(origin.location))}"
+    # REQ-913: writer, a pipeline's INTO TABLE clause; the name is a node.
     target = f"INTO TABLE {_qualified(schema, into_table)}"
     if origin.format == "parquet":
+        # REQ-913: writer, a pipeline's Parquet field mapping; each name is a node.
         fields = ", ".join(f"{_ident(c)} <- {_ident(c)}" for c in columns)
+        # REQ-913: writer, a pipeline's FORMAT PARQUET clause over the clauses written above.
         body = f"{target} FORMAT PARQUET ({fields})"
     elif origin.format == "csv":
         if csv_header is None:
@@ -361,12 +381,14 @@ def file_pipeline_ddl(
             )
         wanted = set(columns)
         positions = ", ".join(_ident(h) if h in wanted else "@skip" for h in csv_header)
+        # REQ-913: writer, a pipeline's CSV clause, constants and quoted names.
         body = (
             f"{target} FIELDS TERMINATED BY ',' OPTIONALLY ENCLOSED BY '\"' "
             f"LINES TERMINATED BY '\\n' IGNORE 1 LINES ({positions})"
         )
     else:
         raise PipelineRefused(f"{origin.format} files do not land through a SingleStore pipeline")
+    # REQ-913: writer, SQLGlot cannot parse CREATE PIPELINE; its clauses are written above.
     return f"CREATE PIPELINE {_qualified(schema, pipeline)} AS {source} {body}"
 
 
@@ -399,29 +421,38 @@ def kafka_pipeline_ddl(
     field_of = {column: field for field, column in (field_mapping or {}).items()}
     names = [name for name, _ in columns]
     non_key = [n for n in names if n not in pk_columns]
+    # REQ-913: writer, the ON DUPLICATE KEY clause of a pipeline and its procedure; names are nodes.
     upsert = ", ".join(f"{_ident(n)} = VALUES({_ident(n)})" for n in non_key) or (
         f"{_ident(pk_columns[0])} = VALUES({_ident(pk_columns[0])})"
     )
+    # REQ-913: writer, a pipeline's LOAD DATA KAFKA clause; the topic is a literal node.
     source = f"LOAD DATA KAFKA {_literal(f'{bootstrap}/{origin.location}')}"
     settings = security.pipeline_config()  # REQ-147
     if settings is not None:
         config, credentials = settings
+        # REQ-913: writer, a pipeline's CONFIG clause; the settings are a literal node.
         source += f" CONFIG {_json_literal(config)}"
         if credentials:
+            # REQ-913: writer, a pipeline's CREDENTIALS clause; a literal node.
             source += f" CREDENTIALS {_json_literal(credentials)}"
     target_table = _qualified(schema, table)
     if origin.format == "avro":
         if not schema_registry:
             raise PipelineRefused(f"Kafka Avro into {table} needs a schema registry URL")
+        # REQ-913: writer, an Avro pipeline's field mapping; each name is a node.
         fields = ", ".join(f"{_ident(n)} <- %::{_ident(field_of.get(n, n))}" for n in names)
+        # REQ-913: writer, SQLGlot cannot parse CREATE PIPELINE; its clauses are nodes written.
         return [
             f"CREATE PIPELINE {_qualified(schema, pipeline)} AS {source} "
             f"INTO TABLE {target_table} FORMAT AVRO SCHEMA REGISTRY {_literal(schema_registry)} "
             f"({fields}) ON DUPLICATE KEY UPDATE {upsert}"
         ]
+    # REQ-913: writer, the QUERY type of a procedure's batch parameter; names are nodes.
     batch = ", ".join(["op TEXT"] + [f"{_ident(n)} {t}" for n, t in columns])
     cols = ", ".join(_ident(n) for n in names)
+    # REQ-913: writer, the key match inside a procedure body SQLGlot cannot parse; names are nodes.
     key_match = " AND ".join(f"t.{_ident(k)} = b.{_ident(k)}" for k in pk_columns)
+    # REQ-913: writer, SQLGlot cannot parse a SingleStore procedure; names are nodes.
     proc = (
         f"CREATE OR REPLACE PROCEDURE {_qualified(schema, procedure)}(batch QUERY({batch})) AS "
         f"BEGIN "
@@ -435,9 +466,13 @@ def kafka_pipeline_ddl(
     sets = []
     for i, n in enumerate(names):
         field = _ident(field_of.get(n, n))
+        # REQ-913: writer, a JSON pipeline's field read; the field is a quoted node.
         reads.append(f"@f{i} <- {field} DEFAULT NULL")
+        # REQ-913: writer, a JSON pipeline's envelope read; the field is a quoted node.
         reads.append(f"@r{i} <- row::{field} DEFAULT NULL")
+        # REQ-913: writer, a JSON pipeline's SET clause; the column is a quoted node.
         sets.append(f"{_ident(n)} = COALESCE(@r{i}, @f{i})")
+    # REQ-913: writer, SQLGlot cannot parse CREATE PIPELINE; its clauses are nodes written.
     pipe = (
         f"CREATE PIPELINE {_qualified(schema, pipeline)} AS {source} "
         f"INTO PROCEDURE {_qualified(schema, procedure)} FORMAT JSON ({', '.join(reads)}) "
@@ -462,11 +497,12 @@ def teardown(
     """The statements that remove a pipeline and what it owns, in order. ``DROP PIPELINE`` stops a
     running pipeline first. SingleStore has no ``DROP LINK IF EXISTS``: dropping an absent link
     fails with :data:`NO_SUCH_LINK`, which a caller tidying up after an unknown state tolerates."""
-    out = [f"DROP PIPELINE IF EXISTS {_qualified(schema, pipeline)}"]
+    out = [_s2(exp.Drop(tables=[table_node(schema, pipeline)], kind="PIPELINE", exists=True))]
     if procedure:
-        out.append(f"DROP PROCEDURE IF EXISTS {_qualified(schema, procedure)}")
+        drop = exp.Drop(tables=[table_node(schema, procedure)], kind="PROCEDURE", exists=True)
+        out.append(_s2(drop))
     if link:
-        out.append(f"DROP LINK {_qualified(schema, link)}")
+        out.append(_s2(exp.Drop(tables=[table_node(schema, link)], kind="LINK")))
     return out
 
 
@@ -536,18 +572,28 @@ def offsets_from(schema: str, pipeline: str, landed: dict[int, int]) -> str:
     landing recorded it starts at the earliest offsets: from the latest, a message published
     before it was created would never be landed."""
     if not landed:
+        # REQ-913: writer, SQLGlot cannot parse ALTER PIPELINE; the name is a node.
         return f"ALTER PIPELINE {_qualified(schema, pipeline)} SET OFFSETS EARLIEST"
     offsets = {str(partition): offset for partition, offset in sorted(landed.items())}
+    # REQ-913: writer, SQLGlot cannot parse ALTER PIPELINE; name and offsets are nodes.
     return f"ALTER PIPELINE {_qualified(schema, pipeline)} SET OFFSETS {_json_literal(offsets)}"
 
 
 def kafka_pipelines_query(schema: str) -> str:
     """The continuous Kafka pipelines Provisa runs in ``schema`` and their state, by name."""
-    return (
-        "SELECT PIPELINE_NAME, STATE FROM information_schema.PIPELINES "
-        f"WHERE DATABASE_NAME = {_literal(schema)} "
-        f"AND PIPELINE_NAME LIKE {_literal(KAFKA_PIPELINE_PREFIX.replace('_', chr(92) + '_') + '%')}"
+    # The prefix's underscores are matched as themselves, not as LIKE's any-character.
+    pattern = "".join("\\_" if ch == "_" else ch for ch in KAFKA_PIPELINE_PREFIX) + "%"
+    query = (
+        exp.select("PIPELINE_NAME", "STATE")
+        .from_(exp.table_("PIPELINES", db="information_schema"))
+        .where(
+            exp.and_(
+                exp.column("DATABASE_NAME").eq(exp.Literal.string(schema)),
+                exp.column("PIPELINE_NAME").like(exp.Literal.string(pattern)),
+            )
+        )
     )
+    return _s2(query)
 
 
 def batches_since_query(schema: str, pipelines: dict[str, int]) -> str:
@@ -555,13 +601,27 @@ def batches_since_query(schema: str, pipelines: dict[str, int]) -> str:
     landed since, with the rows each changed."""
     if not pipelines:
         raise ValueError("no pipelines to read batches of")
-    since = " OR ".join(
-        f"(PIPELINE_NAME = {_literal(name)} AND BATCH_ID > {int(last)})"
-        for name, last in sorted(pipelines.items())
+    since = exp.or_(
+        *(
+            exp.Paren(
+                this=exp.and_(
+                    exp.column("PIPELINE_NAME").eq(exp.Literal.string(name)),
+                    exp.column("BATCH_ID") > exp.Literal.number(int(last)),
+                )
+            )
+            for name, last in sorted(pipelines.items())
+        )
     )
-    return (
-        "SELECT PIPELINE_NAME, BATCH_ID, ROWS_INSERTED, ROWS_UPDATED, ROWS_DELETED "
-        "FROM information_schema.PIPELINES_BATCHES_SUMMARY "
-        f"WHERE DATABASE_NAME = {_literal(schema)} AND BATCH_STATE = 'Succeeded' AND ({since}) "
-        "ORDER BY PIPELINE_NAME, BATCH_ID"
+    query = (
+        exp.select("PIPELINE_NAME", "BATCH_ID", "ROWS_INSERTED", "ROWS_UPDATED", "ROWS_DELETED")
+        .from_(exp.table_("PIPELINES_BATCHES_SUMMARY", db="information_schema"))
+        .where(
+            exp.and_(
+                exp.column("DATABASE_NAME").eq(exp.Literal.string(schema)),
+                exp.column("BATCH_STATE").eq(exp.Literal.string("Succeeded")),
+                exp.Paren(this=since),
+            )
+        )
+        .order_by("PIPELINE_NAME", "BATCH_ID")
     )
+    return _s2(query)

@@ -34,8 +34,11 @@ import logging
 import re
 from typing import TYPE_CHECKING, Any
 
+import sqlglot.expressions as exp
+
 from provisa.core.ir_types import to_ir
 from provisa.federation.landed_keys import FK_PREFIX, KeyTarget, Parts
+from provisa.federation.sql_nodes import create_view, drop_table, select_all
 
 if TYPE_CHECKING:
     from provisa.federation.landed_keys import ForeignKeyEdge
@@ -77,8 +80,32 @@ def bq_type(ir_type: str) -> str:
     return t
 
 
+def _bq(node: exp.Expr) -> str:
+    """``node`` written for BigQuery, where it is executed (REQ-913)."""
+    return node.sql("bigquery", normalize_functions=False)
+
+
+def _path(*parts: str) -> exp.Table:
+    """The table at the dotted path ``parts`` as one quoted name, as BigQuery reads
+    ```project.dataset.table``` (and ```project.dataset.INFORMATION_SCHEMA.VIEW```)."""
+    return exp.Table(this=exp.Identifier(this=".".join(parts), quoted=True))
+
+
+def table_path(project: str, dataset: str, table: str) -> exp.Table:
+    """```project.dataset.table``` as a table node."""
+    return _path(project, dataset, table)
+
+
 def qualified(parts: Parts) -> str:
-    return "`" + ".".join(parts) + "`"
+    return _bq(_path(*parts))
+
+
+def _ident(name: str) -> exp.Identifier:
+    return exp.to_identifier(name, quoted=True)
+
+
+#: BigQuery declares every key ``NOT ENFORCED``: an option of SQLGlot's key nodes.
+_NOT_ENFORCED = "NOT ENFORCED"
 
 
 def label_key(tag_id: str) -> str:
@@ -110,11 +137,18 @@ def existing_columns(client: Any, parts: Parts) -> list[str]:
 
 def existing_primary_key(client: Any, parts: Parts) -> tuple[str, ...]:
     project, dataset, table = parts
-    rows = client.query(
-        f"SELECT column_name FROM `{project}.{dataset}.INFORMATION_SCHEMA.KEY_COLUMN_USAGE` "
-        f"WHERE table_name = @t AND constraint_name = @c ORDER BY ordinal_position",
-        job_config=_params(t=table, c=_pk_name(table)),
-    ).result()
+    query = (
+        exp.select("column_name")
+        .from_(_path(project, dataset, "INFORMATION_SCHEMA", "KEY_COLUMN_USAGE"))
+        .where(
+            exp.and_(
+                exp.column("table_name").eq(exp.Parameter(this=exp.var("t"))),
+                exp.column("constraint_name").eq(exp.Parameter(this=exp.var("c"))),
+            )
+        )
+        .order_by("ordinal_position")
+    )
+    rows = client.query(_bq(query), job_config=_params(t=table, c=_pk_name(table))).result()
     return tuple(str(r["column_name"]) for r in rows)
 
 
@@ -122,11 +156,17 @@ def existing_foreign_keys(client: Any, parts: Parts) -> frozenset[str]:
     """The table's FOREIGN KEY names as declared (``INFORMATION_SCHEMA`` prefixes them with the
     table name)."""
     project, dataset, table = parts
-    rows = client.query(
-        f"SELECT constraint_name FROM `{project}.{dataset}.INFORMATION_SCHEMA.TABLE_CONSTRAINTS` "
-        f"WHERE table_name = @t AND constraint_type = 'FOREIGN KEY'",
-        job_config=_params(t=table),
-    ).result()
+    query = (
+        exp.select("constraint_name")
+        .from_(_path(project, dataset, "INFORMATION_SCHEMA", "TABLE_CONSTRAINTS"))
+        .where(
+            exp.and_(
+                exp.column("table_name").eq(exp.Parameter(this=exp.var("t"))),
+                exp.column("constraint_type").eq(exp.Literal.string("FOREIGN KEY")),
+            )
+        )
+    )
+    rows = client.query(_bq(query), job_config=_params(t=table)).result()
     prefix = f"{table}."
     return frozenset(str(r["constraint_name"]).removeprefix(prefix) for r in rows)
 
@@ -140,10 +180,22 @@ def _params(**values: str) -> Any:
 
 
 def create_ddl(parts: Parts, columns: list[tuple[str, str]], pk_columns: list[str] | None) -> str:
-    cols = ", ".join(f"`{name}` {bq_type(ir_type)}" for name, ir_type in columns)
+    defs: list[exp.Expr] = [
+        exp.ColumnDef(
+            this=_ident(name), kind=exp.DataType.build(bq_type(ir_type), dialect="bigquery")
+        )
+        for name, ir_type in columns
+    ]
     keys = list(pk_columns or [])
-    constraint = f", PRIMARY KEY ({', '.join(f'`{c}`' for c in keys)}) NOT ENFORCED" if keys else ""
-    return f"CREATE TABLE IF NOT EXISTS {qualified(parts)} ({cols}{constraint})"
+    if keys:
+        defs.append(_primary_key(keys))
+    target = exp.Schema(this=_path(*parts), expressions=defs)
+    return _bq(exp.Create(this=target, kind="TABLE", exists=True))
+
+
+def _primary_key(keys: list[str] | tuple[str, ...]) -> exp.PrimaryKey:
+    """``PRIMARY KEY (keys) NOT ENFORCED``."""
+    return exp.PrimaryKey(expressions=[_ident(k) for k in keys], options=[exp.var(_NOT_ENFORCED)])
 
 
 def reconcile_bigquery_native(
@@ -167,7 +219,7 @@ def reconcile_bigquery_native(
         return "created"
     if have == want and existing_primary_key(client, parts) == tuple(pk_columns or ()):
         return "kept"
-    client.query(f"DROP TABLE IF EXISTS {qualified(parts)}").result()
+    client.query(_bq(drop_table(_path(*parts)))).result()
     client.query(create_ddl(parts, columns, pk_columns)).result()
     return "recreated"
 
@@ -181,16 +233,22 @@ def expose_view(client: Any, *, view: Parts, replica: Parts, replace: bool) -> N
 
     project, dataset, _ = view
     client.create_dataset(bigquery.Dataset(f"{project}.{dataset}"), exists_ok=True)
-    body = f"SELECT * FROM {qualified(replica)}"
+    query = select_all(_path(*replica))
+    body = _bq(query)
     try:
         current = client.get_table(".".join(view)).view_query
     except NotFound:
         current = None
     if current is None or replace or current.strip() != body:
-        client.query(f"CREATE OR REPLACE VIEW {qualified(view)} AS {body}").result()
+        client.query(_bq(create_view(_path(*view), query, replace=True))).result()
 
 
 # -- landed metadata -------------------------------------------------------------------------------
+
+
+def _alter(parts: Parts, *actions: exp.Expr) -> str:
+    """``ALTER TABLE <parts> <actions>``, written for BigQuery."""
+    return _bq(exp.Alter(this=_path(*parts), kind="TABLE", actions=list(actions)))
 
 
 def constraint_statements(
@@ -213,12 +271,12 @@ def constraint_statements(
         current = existing_primary_keys.get(target.replica, ())
         if current == target.primary_key:
             continue
-        fq = qualified(target.replica)
         if current:
-            stmts.append(f"ALTER TABLE {fq} DROP PRIMARY KEY")
+            # SQLGlot holds DROP PRIMARY KEY as a constant action of its ALTER node.
+            stmts.append(_alter(target.replica, exp.Command(this="DROP", expression="PRIMARY KEY")))
             replaced.add(target.replica)
-        cols = ", ".join(f"`{c}`" for c in target.primary_key)
-        stmts.append(f"ALTER TABLE {fq} ADD PRIMARY KEY ({cols}) NOT ENFORCED")
+        add_key = exp.AddConstraint(expressions=[_primary_key(target.primary_key)])
+        stmts.append(_alter(target.replica, add_key))
     wanted: dict[Parts, set[str]] = {}
     for edge in edges:
         holder = targets[edge.holder].replica
@@ -229,16 +287,23 @@ def constraint_statements(
             and referenced not in replaced
         ):
             continue
-        cols = ", ".join(f"`{c}`" for c in edge.holder_columns)
-        ref_cols = ", ".join(f"`{c}`" for c in edge.referenced_columns)
-        stmts.append(
-            f"ALTER TABLE {qualified(holder)} ADD CONSTRAINT `{edge.name}` FOREIGN KEY ({cols}) "
-            f"REFERENCES {qualified(referenced)} ({ref_cols}) NOT ENFORCED"
+        reference = exp.Reference(
+            this=exp.Schema(
+                this=_path(*referenced),
+                expressions=[_ident(c) for c in edge.referenced_columns],
+            ),
+            options=[exp.var(_NOT_ENFORCED)],
         )
+        foreign = exp.ForeignKey(
+            expressions=[_ident(c) for c in edge.holder_columns], reference=reference
+        )
+        constraint = exp.Constraint(this=_ident(edge.name), expressions=[foreign])
+        stmts.append(_alter(holder, exp.AddConstraint(expressions=[constraint])))
     for holder, names in existing_foreign_keys.items():
         for name in sorted(names):
             if name.startswith(FK_PREFIX) and name not in wanted.get(holder, set()):
-                stmts.append(f"ALTER TABLE {qualified(holder)} DROP CONSTRAINT `{name}`")
+                drop = exp.Drop(tables=[exp.Table(this=_ident(name))], kind="CONSTRAINT")
+                stmts.append(_alter(holder, drop))
     return stmts
 
 

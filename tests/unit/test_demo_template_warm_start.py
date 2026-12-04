@@ -271,6 +271,8 @@ def test_the_built_in_views_every_runtime_makes_again_are_not_a_templates_shape(
 _DDL = re.compile(
     rb"CREATE (OR REPLACE )?(TABLE|VIEW|FUNCTION|TRIGGER|INDEX|UNIQUE INDEX|MATERIALIZED VIEW"
     rb"|SEQUENCE|TYPE)|CreateTable\(|CreateIndex\(|\.create_all\(|CreateSchema"
+    # DDL built as a SQLGlot tree (REQ-913): a CREATE node, or the shared builders that make one.
+    rb"|exp\.Create\(|create_view\(|create_schema\("
 )
 _NOT_ORG_SCHEMA_DDL = {
     "core/schema_org.py": "this metadata, compiled by the fingerprint itself",
@@ -359,6 +361,9 @@ _NOT_ORG_SCHEMA_DDL = {
     "federation/sqlalchemy_runtime.py": "an engine's own schemas",
     "federation/store_connection.py": "the materialization store",
     "federation/store_writer.py": "the materialization store",
+    "federation/sql_nodes.py": "the CREATE nodes federation's engine and store modules share",
+    "federation/duckdb_quoting.py": "a DuckDB engine's schemas",
+    "federation/pg_quoting.py": "a pg engine's schemas",
     "reference_library/store.py": "a held passage dimension's vector index (data)",
     "vector/text_embedding.py": "text embedding companion table in the materialization store (data)",
 }
