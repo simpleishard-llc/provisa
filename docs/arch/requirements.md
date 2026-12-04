@@ -28515,3 +28515,15 @@ Maintainer 2026-12-04. The SQL explorer has a Convert to API icon button in its 
 **Code:** —
 
 **Tests:** —
+
+## 3. Source Registration & Data Modeling
+
+### REQ-2378 · Tables {#REQ-2378}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-04. A registered table can carry computed columns: each is a semantic SQL (PostgreSQL) expression over that row's own columns, such as first_name || ' ' || last_name for a full name or a composite identifier built from its parts. The expression may use scalar functions only and may reference another computed column of the same table; aggregates, window functions, subqueries and other tables are refused, and so is a reference cycle. The expression is checked against the table's columns when it is saved, and a bad one is refused then. The compiler expands the expression inline wherever the column is read, so a computed column is served on every surface like any column (SQL, GraphQL, Cypher, SPARQL, REST, MCP) and can be filtered, ordered, grouped and joined on; it is pushed to the source where the source can compute it and otherwise computed by the engine through the PostgreSQL-equivalence translation. It is read-only: a write never takes a value for it. It inherits governance from its inputs: if any input column is masked or sensitive the computed column is too, row rules apply as to the table, and lineage traces it to its input columns. It can be grounded to a glossary term like any column, so a computed full name or composite key can be an entity's name or identifier grounding.
+
+**Code:** —
+
+**Tests:** —
