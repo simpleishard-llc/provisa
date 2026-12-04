@@ -101,7 +101,6 @@
 ["provisa/compiler/xml_mapping.py", "calls_one", "regex-read", 1, "ast-graphql-compiler"],
 ["provisa/compiler/xml_mapping.py", "fold", "parse-text", 1, "ast-one-expression"],
 ["provisa/compiler/xml_mapping.py", "undescribed", "parse-text", 1, "ast-one-expression"],
-["provisa/cypher/merge_writer.py", "_merge_part", "fstring", 1, "ast-pipeline-builders"],
 ["provisa/executor/direct.py", "execute_direct", "regex-read", 1, "ast-text-decisions"],
 ["provisa/executor/drivers/athena.py", "_to_pyformat", "str-replace", 2, "ast-pipeline-builders"],
 ["provisa/executor/drivers/mysql.py", "MySQLDriver.execute", "str-replace", 1, "ast-pipeline-builders"],
