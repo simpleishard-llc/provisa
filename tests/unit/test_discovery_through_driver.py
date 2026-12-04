@@ -215,7 +215,7 @@ def test_a_floored_source_has_no_live_attach(settings, attached):
 
 
 def test_a_source_the_engine_only_replicates_has_no_live_attach():
-    api = Source(id="pets", type=SourceType.openapi, path="https://example.test/openapi.json")
+    api = Source(id="pets", type=SourceType.grpc_remote, base_url="grpc://example.test:443")
     assert has_live_attach(api, build_engine("duckdb")) is False
 
 
