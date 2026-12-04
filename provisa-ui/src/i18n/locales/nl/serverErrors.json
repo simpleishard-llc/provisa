@@ -1025,7 +1025,17 @@
     "commands": {
       "argument_required": "{{argument}} is vereist",
       "positive_integer_required": "{{argument}} moet een positief geheel getal zijn",
-      "nl_rate_limited": "Limiet voor NL-query's overschreden: probeer het over {{seconds}} s opnieuw"
+      "nl_rate_limited": "Limiet voor NL-query's overschreden: probeer het over {{seconds}} s opnieuw",
+      "argument_not_one_of": "{{argument}} is een van {{choices}}, niet '{{value}}'"
+    },
+    "stats": {
+      "columns_not_in_result": "Kolom(men) {{columns}} staan niet in het resultaat; het resultaat heeft {{available}}",
+      "columns_not_numeric": "Kolom(men) {{columns}} zijn niet numeriek",
+      "too_few_columns": "{{command}} heeft {{needed}} of meer kolommen nodig in {{argument}}; {{given}} opgegeven",
+      "too_few_rows": "{{command}} heeft {{needed}} of meer volledige rijen nodig; het resultaat heeft {{rows}}",
+      "logistic_target_not_binary": "Een logistisch doel heeft twee waarden; '{{target}}' heeft er {{values}}",
+      "too_few_groups": "compare heeft twee of meer groepen van '{{group}}' met een waarde van '{{value}}' nodig",
+      "group_too_small": "Elke groep heeft 2 of meer waarden nodig; {{groups}} heeft er minder"
     }
   }
 }

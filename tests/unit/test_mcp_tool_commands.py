@@ -339,6 +339,114 @@ _STATS_CALLS = {
 }
 
 
+# tool, SQL call, MCP arguments, and the code the caller's error is refused with (400)
+_REFUSED_STATS = [
+    (
+        "correlate",
+        "SELECT * FROM provisa.correlate('SELECT * FROM sales', 'amount,qty', 'kendall')",
+        {"sql": "SELECT * FROM sales", "columns": "amount,qty", "method": "kendall"},
+        "commands.argument_not_one_of",
+    ),
+    (
+        "correlate",
+        "SELECT * FROM provisa.correlate('SELECT * FROM sales', 'amount', 'pearson')",
+        {"sql": "SELECT * FROM sales", "columns": "amount", "method": "pearson"},
+        "stats.too_few_columns",
+    ),
+    (
+        "correlate",
+        "SELECT * FROM provisa.correlate('SELECT * FROM sales', 'amount,nope', 'pearson')",
+        {"sql": "SELECT * FROM sales", "columns": "amount,nope", "method": "pearson"},
+        "stats.columns_not_in_result",
+    ),
+    (
+        "correlate",
+        "SELECT * FROM provisa.correlate('SELECT * FROM sales', 'amount,region', 'pearson')",
+        {"sql": "SELECT * FROM sales", "columns": "amount,region", "method": "pearson"},
+        "stats.columns_not_numeric",
+    ),
+    (
+        "correlate",
+        "SELECT * FROM provisa.correlate('SELECT * FROM sales LIMIT 2', 'amount,qty', 'pearson')",
+        {"sql": "SELECT * FROM sales LIMIT 2", "columns": "amount,qty", "method": "pearson"},
+        "stats.too_few_rows",
+    ),
+    (
+        "regress",
+        "SELECT * FROM provisa.regress('SELECT * FROM sales', 'amount', 'qty', 'poisson')",
+        {"sql": "SELECT * FROM sales", "target": "amount", "features": "qty", "kind": "poisson"},
+        "commands.argument_not_one_of",
+    ),
+    (
+        "regress",
+        "SELECT * FROM provisa.regress('SELECT * FROM sales', 'amount', ' , ')",
+        {"sql": "SELECT * FROM sales", "target": "amount", "features": " , "},
+        "stats.too_few_columns",
+    ),
+    (
+        "regress",
+        "SELECT * FROM provisa.regress('SELECT * FROM sales', 'nope', 'qty')",
+        {"sql": "SELECT * FROM sales", "target": "nope", "features": "qty"},
+        "stats.columns_not_in_result",
+    ),
+    (
+        "regress",
+        "SELECT * FROM provisa.regress('SELECT * FROM sales', 'region', 'qty')",
+        {"sql": "SELECT * FROM sales", "target": "region", "features": "qty"},
+        "stats.columns_not_numeric",
+    ),
+    (
+        "regress",
+        "SELECT * FROM provisa.regress('SELECT * FROM sales LIMIT 2', 'amount', 'qty')",
+        {"sql": "SELECT * FROM sales LIMIT 2", "target": "amount", "features": "qty"},
+        "stats.too_few_rows",
+    ),
+    (
+        "regress",
+        "SELECT * FROM provisa.regress('SELECT * FROM sales', 'qty', 'amount', 'logistic')",
+        {"sql": "SELECT * FROM sales", "target": "qty", "features": "amount", "kind": "logistic"},
+        "stats.logistic_target_not_binary",
+    ),
+    (
+        "compare",
+        "SELECT * FROM provisa.compare('SELECT * FROM sales WHERE region = ''east''', "
+        "'amount', 'region')",
+        {"sql": "SELECT * FROM sales WHERE region = 'east'", "value": "amount", "group": "region"},
+        "stats.too_few_groups",
+    ),
+    (
+        "compare",
+        "SELECT * FROM provisa.compare('SELECT * FROM sales LIMIT 3', 'amount', 'region')",
+        {"sql": "SELECT * FROM sales LIMIT 3", "value": "amount", "group": "region"},
+        "stats.group_too_small",
+    ),
+    (
+        "forecast",
+        "SELECT * FROM provisa.forecast('SELECT * FROM series', 't', 'y', 0)",
+        {"sql": "SELECT * FROM series", "time": "t", "value": "y", "horizon": 0},
+        "commands.positive_integer_required",
+    ),
+    (
+        "forecast",
+        "SELECT * FROM provisa.forecast('SELECT * FROM series', 't', 'nope', 3)",
+        {"sql": "SELECT * FROM series", "time": "t", "value": "nope", "horizon": 3},
+        "stats.columns_not_in_result",
+    ),
+    (
+        "forecast",
+        "SELECT * FROM provisa.forecast('SELECT t, ''x'' AS y FROM series', 't', 'y', 3)",
+        {"sql": "SELECT t, 'x' AS y FROM series", "time": "t", "value": "y", "horizon": 3},
+        "stats.columns_not_numeric",
+    ),
+    (
+        "forecast",
+        "SELECT * FROM provisa.forecast('SELECT * FROM series LIMIT 3', 't', 'y', 3)",
+        {"sql": "SELECT * FROM series LIMIT 3", "time": "t", "value": "y", "horizon": 3},
+        "stats.too_few_rows",
+    ),
+]
+
+
 class TestStatistics:
     @pytest.mark.parametrize("tool", sorted(_STATS_CALLS))
     async def test_sql_and_mcp_answer_the_same_row_as_the_caller(self, state, duck, tool):
@@ -362,6 +470,23 @@ class TestStatistics:
         with pytest.raises(ApiError, match="Unknown command"):
             await tool_commands.call(state, role, tool, arguments)
         assert duck == []
+
+    @pytest.mark.parametrize(("tool", "sql", "arguments", "code"), _REFUSED_STATS)
+    async def test_a_caller_error_is_a_named_400_on_both(
+        self, state, duck, tool, sql, arguments, code
+    ):
+        """An unknown method, a column not in the result or not numeric, too few columns, rows or
+        groups is the caller's error, answered by name (400), never a ValueError the surfaces
+        answer as HTTP 500 (REQ-1008)."""
+        from provisa.api.errors import ApiError
+
+        with pytest.raises(ApiError) as in_sql:
+            await _sql(sql, "analyst", state)
+        with pytest.raises(ApiError) as in_mcp:
+            await tool_commands.call(state, "analyst", tool, arguments)
+        for refused in (in_sql.value, in_mcp.value):
+            assert (refused.status_code, refused.code) == (400, code)
+        assert in_sql.value.params == in_mcp.value.params
 
 
 # -- the provisa namespace ----------------------------------------------------------------------

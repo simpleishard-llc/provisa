@@ -1025,7 +1025,17 @@
     "commands": {
       "argument_required": "требуется {{argument}}",
       "positive_integer_required": "{{argument}} должно быть положительным целым числом",
-      "nl_rate_limited": "Превышен лимит частоты NL-запросов: повторите попытку через {{seconds}} с"
+      "nl_rate_limited": "Превышен лимит частоты NL-запросов: повторите попытку через {{seconds}} с",
+      "argument_not_one_of": "{{argument}} принимает одно из значений {{choices}}, а не '{{value}}'"
+    },
+    "stats": {
+      "columns_not_in_result": "Столбцы {{columns}} отсутствуют в результате; в результате есть {{available}}",
+      "columns_not_numeric": "Столбцы {{columns}} не являются числовыми",
+      "too_few_columns": "{{command}} требует {{needed}} или более столбцов в {{argument}}; указано {{given}}",
+      "too_few_rows": "{{command}} требует {{needed}} или более полных строк; в результате {{rows}}",
+      "logistic_target_not_binary": "У логистической целевой переменной два значения; у '{{target}}' их {{values}}",
+      "too_few_groups": "compare требует две или более группы '{{group}}' со значением '{{value}}'",
+      "group_too_small": "Каждой группе нужно 2 или более значений; в {{groups}} меньше"
     }
   }
 }

@@ -1025,7 +1025,17 @@
     "commands": {
       "argument_required": "必須提供 {{argument}}",
       "positive_integer_required": "{{argument}} 必須是正整數",
-      "nl_rate_limited": "已超出 NL 查詢速率限制：請在 {{seconds}} 秒後重試"
+      "nl_rate_limited": "已超出 NL 查詢速率限制：請在 {{seconds}} 秒後重試",
+      "argument_not_one_of": "{{argument}} 取值為 {{choices}} 之一，而不是 '{{value}}'"
+    },
+    "stats": {
+      "columns_not_in_result": "欄 {{columns}} 不在結果中；結果包含 {{available}}",
+      "columns_not_numeric": "欄 {{columns}} 不是數值類型",
+      "too_few_columns": "{{command}} 需要在 {{argument}} 中提供 {{needed}} 個或更多欄；已提供 {{given}} 個",
+      "too_few_rows": "{{command}} 需要 {{needed}} 行或更多完整行；結果有 {{rows}} 行",
+      "logistic_target_not_binary": "邏輯迴歸目標有兩個值；'{{target}}' 有 {{values}} 個",
+      "too_few_groups": "compare 需要兩個或更多帶有 '{{value}}' 值的 '{{group}}' 分組",
+      "group_too_small": "每個分組需要 2 個或更多值；{{groups}} 不足"
     }
   }
 }

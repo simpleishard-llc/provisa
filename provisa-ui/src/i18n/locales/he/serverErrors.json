@@ -1025,7 +1025,17 @@
     "commands": {
       "argument_required": "{{argument}} הוא שדה חובה",
       "positive_integer_required": "{{argument}} חייב להיות מספר שלם חיובי",
-      "nl_rate_limited": "חריגה ממגבלת קצב שאילתות NL: נסו שוב בעוד {{seconds}} שניות"
+      "nl_rate_limited": "חריגה ממגבלת קצב שאילתות NL: נסו שוב בעוד {{seconds}} שניות",
+      "argument_not_one_of": "{{argument}} הוא אחד מהערכים {{choices}}, לא '{{value}}'"
+    },
+    "stats": {
+      "columns_not_in_result": "העמודה/ות {{columns}} אינן בתוצאה; בתוצאה יש {{available}}",
+      "columns_not_numeric": "העמודה/ות {{columns}} אינן מספריות",
+      "too_few_columns": "{{command}} דורש {{needed}} עמודות או יותר ב-{{argument}}; ניתנו {{given}}",
+      "too_few_rows": "{{command}} דורש {{needed}} שורות מלאות או יותר; בתוצאה יש {{rows}}",
+      "logistic_target_not_binary": "למטרה לוגיסטית יש שני ערכים; ל-'{{target}}' יש {{values}}",
+      "too_few_groups": "compare דורש שתי קבוצות או יותר של '{{group}}' עם ערך של '{{value}}'",
+      "group_too_small": "כל קבוצה דורשת 2 ערכים או יותר; ל-{{groups}} יש פחות"
     }
   }
 }
