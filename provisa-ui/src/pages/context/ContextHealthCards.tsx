@@ -407,16 +407,17 @@ export function TagsLostCard() {
 type Waiting =
   { kind: "none" } | { kind: "count"; total: number } | { kind: "failed"; error: string };
 
-async function waitingOf(entry: SyncEntry): Promise<Waiting> {
+async function waitingOf(entry: SyncEntry, within: ReadonlySet<string> | null): Promise<Waiting> {
   if (entry.type !== "data_catalog" || entry.role === null) return { kind: "none" };
   try {
-    return { kind: "count", total: (await fetchReview(entry.id)).total };
+    return { kind: "count", total: (await fetchReview(entry.id, within)).total };
   } catch (e) {
     return { kind: "failed", error: message(e) };
   }
 }
 
-/** The entries working with a domain in view (an entry of no domain under every narrowing). */
+/** The entries working with a domain in view (an entry of no domain under every narrowing), each
+ * with its differences of the domains in view waiting (REQ-2259, amended 2026-12-04). */
 async function syncRows(
   within: ReadonlySet<string> | null,
 ): Promise<{ entry: SyncEntry; waiting: Waiting }[]> {
@@ -424,7 +425,7 @@ async function syncRows(
   return Promise.all(
     entries
       .filter((entry) => inViewDomains(within, entry.domains))
-      .map(async (entry) => ({ entry, waiting: await waitingOf(entry) })),
+      .map(async (entry) => ({ entry, waiting: await waitingOf(entry, within) })),
   );
 }
 
