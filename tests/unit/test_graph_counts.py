@@ -13,6 +13,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from provisa.api.rest.cypher_router import _countable_labels
+from provisa.security.selected_domains import wildcards_within
 
 
 def _node(label, domain_id="d", nf=None, required=True):
@@ -54,7 +55,7 @@ def test_excludes_parameterized_nodes_and_their_relationships():
             _rel("Breed", "Employees", "BREED_OF"),  # touches it → excluded
         ],
     )
-    node_labels, rel_types = _countable_labels(lm, set(), _READS_ALL)
+    node_labels, rel_types = _countable_labels(lm, _READS_ALL)
     assert node_labels == ["Breeds", "Employees"]
     assert rel_types == ["WORKS_WITH"]
 
@@ -68,7 +69,9 @@ def test_domain_filter_applies_alongside_parameterized_exclusion():
         ],
         rels=[],
     )
-    node_labels, rel_types = _countable_labels(lm, {"keep"}, _READS_ALL)
+    # REQ-2376: the sweep counts only the domain filter's selection bound for the request.
+    with wildcards_within(frozenset({"keep"})):
+        node_labels, rel_types = _countable_labels(lm, _READS_ALL)
     assert node_labels == ["A"]
     assert rel_types == []
 
@@ -82,7 +85,7 @@ def test_a_label_whose_parameters_are_all_optional_is_counted_with_its_relations
         ],
         rels=[_rel("PetsByStatus", "Pets", "IS")],
     )
-    node_labels, rel_types = _countable_labels(lm, set(), _READS_ALL)
+    node_labels, rel_types = _countable_labels(lm, _READS_ALL)
     assert node_labels == ["Pets", "PetsByStatus"]
     assert rel_types == ["IS"]
 
@@ -95,6 +98,71 @@ def test_a_domain_the_role_reaches_only_by_traversal_is_not_counted():
         nodes=[_node("Orders", domain_id="sales"), _node("DerivedTags", domain_id="meta")],
         rels=[_rel("Orders", "DerivedTags", "TAGGED")],
     )
-    node_labels, rel_types = _countable_labels(lm, set(), lambda d: d == "sales")
+    node_labels, rel_types = _countable_labels(lm, lambda d: d == "sales")
     assert node_labels == ["Orders"]
     assert rel_types == []
+
+
+def test_with_no_selection_every_domain_is_counted():
+    """REQ-2376: a request sending no selection (an API client) is narrowed by nothing."""
+    lm = _label_map(
+        nodes=[_node("A", domain_id="keep"), _node("B", domain_id="drop")],
+        rels=[_rel("A", "B", "LINKS")],
+    )
+    node_labels, rel_types = _countable_labels(lm, _READS_ALL)
+    assert node_labels == ["A", "B"]
+    assert rel_types == ["LINKS"]
+
+
+def test_a_selection_counts_system_domains_and_only_relationships_within_it():
+    """REQ-2376: the system domains are always counted; a relationship is counted only when the
+    sweep counts both of its ends."""
+    lm = _label_map(
+        nodes=[
+            _node("A", domain_id="keep"),
+            _node("B", domain_id="drop"),
+            _node("Terms", domain_id="ontology"),
+        ],
+        rels=[
+            _rel("A", "B", "CROSSES"),
+            _rel("A", "Terms", "MEANS"),
+        ],
+    )
+    with wildcards_within(frozenset({"keep"})):
+        node_labels, rel_types = _countable_labels(lm, _READS_ALL)
+    assert node_labels == ["A", "Terms"]
+    assert rel_types == ["MEANS"]
+
+
+def _counts_selection(monkeypatch, domains: list[str] | None) -> frozenset[str] | None:
+    """The wildcard selection the sweep counted within, for a request sending ``domains``."""
+    import asyncio
+
+    from provisa.api.app import state
+    from provisa.api.rest import cypher_router
+    from provisa.security.selected_domains import wildcard_selection
+
+    seen: dict = {}
+
+    def countable(label_map, reads):
+        seen["selection"] = wildcard_selection()
+        return [], []
+
+    monkeypatch.setattr(state, "contexts", {"analyst": object()}, raising=False)
+    monkeypatch.setattr(state, "roles", {"analyst": {"domain_access": ["*"]}}, raising=False)
+    monkeypatch.setattr(cypher_router, "_resolve_role_id", lambda request, st: "analyst")
+    monkeypatch.setattr(cypher_router, "_build_label_map", lambda ctx, role, st: None)
+    monkeypatch.setattr(cypher_router, "_countable_labels", countable)
+    request = SimpleNamespace(query_params={})
+    response = asyncio.run(cypher_router.graph_counts(request, domains=domains))  # type: ignore[arg-type]
+    assert response.status_code == 200
+    return seen["selection"]
+
+
+def test_the_requests_domains_bind_the_sweep(monkeypatch):
+    """REQ-2376: repeated ``domains=`` is the selection the sweep counts within."""
+    assert _counts_selection(monkeypatch, ["sales", "crm"]) == frozenset({"sales", "crm"})
+
+
+def test_a_request_sending_no_domains_binds_no_selection(monkeypatch):
+    assert _counts_selection(monkeypatch, None) is None

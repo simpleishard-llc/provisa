@@ -130,8 +130,8 @@ def test_a_table_with_several_grounded_columns_relates_to_the_hub_once():
 
 def test_an_identifier_joins_before_a_name_whatever_the_column_order():
     # REQ-2281 (amended 2026-12-02): the join roles are identifier, then name; there is no
-    # surrogate role.
-    assert JOIN_ROLE_ORDER == ("identifier", "name")
+    # surrogate role. A keyed entity's authoritative key comes before both (amended 2026-12-03).
+    assert JOIN_ROLE_ORDER == ("key", "identifier", "name")
     rels = generated_relationships(
         "lei",
         [_gleif("legal_name", "name"), _gleif("code", "identifier")],
@@ -174,3 +174,28 @@ def test_the_generated_relationships_of_one_table_take_one_graphql_field():
         )
     ]
     assert len({(r["source_table_id"], r["graphql_field"]) for r in rows}) == len(rows) == 1
+
+
+def test_a_keyed_entitys_authoritative_table_joins_its_hub_through_its_key():
+    # REQ-2281 (amended 2026-12-03, cddda6318b): a keyed entity's hub row is its authoritative
+    # row, linked from its key, so the authoritative table relates to the hub through the key,
+    # before any name or identifier it also holds; the junction reads only the key's links.
+    def inquiry(column: str, role: str) -> GroundedColumn:
+        return GroundedColumn(
+            21, "pg", "public", Grounding("crm", "inquiries", '"inquiries"', column, role, None)
+        )
+
+    [rel] = generated_relationships(
+        "inquiry",
+        [inquiry("subject", "name"), inquiry("id", "key")],
+        hub_table_id=HUB,
+        link_table_id=LINKS.__getitem__,
+        registered=[],
+    )
+    assert (rel.source_table_id, rel.source_column, rel.target_table_id) == (21, "id", HUB)
+    assert (rel.via_table_id, rel.via_source_column, rel.via_target_column) == (
+        LINKS["crm"],
+        "raw_value",
+        "hub_key",
+    )
+    assert (rel.via_type_column, rel.via_type_value) == ("source_ref", "inquiries.id")

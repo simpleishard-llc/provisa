@@ -53,6 +53,7 @@ import json
 from types import SimpleNamespace
 from typing import Any, cast
 
+from provisa.api.engine_error_names import client_text
 from provisa.api.errors import ApiError
 
 #: The input fields a call names as arguments, never in settings.
@@ -307,7 +308,7 @@ async def _answered(info: Any, result: Any, rel_id: str, status: str, held: dict
             "name": held["name"],
             "kind": held["kind"],
             "status": status,
-            "message": result.message,
+            "message": client_text(result.message),
             "code": result.code,
         }
     ]

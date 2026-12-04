@@ -17,7 +17,7 @@
     "names": {
       "sql": "provisa.query_metric",
       "cypher": "provisa.query_metric",
-      "mcp": null,
+      "mcp": "query_metric",
       "rest": "provisa.query_metric",
       "grpc": "provisa_query_metric"
     }

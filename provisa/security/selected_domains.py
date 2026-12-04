@@ -150,3 +150,16 @@ def wildcard_admits(domain_id: str | None) -> bool:
 
     domain = domain_id or ""
     return domain in selection or domain in SYSTEM_DOMAINS
+
+
+def wildcard_narrowed(allowed: frozenset[str] | None) -> frozenset[str] | None:
+    """``allowed`` (a caller's domains, None for every domain) as far as a wildcard reaches: the
+    domains of it :func:`wildcard_admits` admits, or ``allowed`` itself when no selection is
+    bound. Every domain (None) narrows to the selection and the system domains."""
+    selection = _WILDCARDS.get()
+    if selection is None:
+        return allowed
+    from provisa.security.rights import SYSTEM_DOMAINS
+
+    candidates = selection | SYSTEM_DOMAINS if allowed is None else allowed
+    return frozenset(d for d in candidates if wildcard_admits(d))
