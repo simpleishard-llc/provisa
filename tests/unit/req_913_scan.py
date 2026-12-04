@@ -32,6 +32,13 @@ heuristics:
   set by assignment (``f.__doc__ = ...``) and the prose field of a polyfill grid record
   (:data:`MESSAGE_FIELDS`: a ``Refusal``'s message, a ``Feature``'s summary, a ``Limitation``'s
   text), each a sentence a person reads and no engine runs.
+- **A data-type spelling is not SQL.** An f-string that is only a data-type name with its
+  parameters (``f"decimal({precision},{scale})"``, ``f"timestamp({params[0]})"``,
+  ``f"array({data_type})"``) spells a model column's type, not a statement: its name is one of
+  :data:`TYPE_NAMES`, it has no other text, and each parameter is an integer literal or an
+  expression over names that read as type parameters (``_TYPE_PARAM``). A spelling inside a
+  statement's keywords (``CAST(x AS decimal(...))``), over SQL text or a value
+  (``array({inner_sql})``, ``array({col})``), or a call to any other function stays flagged.
 - **Text in another language is not SQL.** Each scope of :data:`NON_SQL` writes or reads text in
   another query or diagram language (SPARQL, Cypher, Mermaid) whose words overlap SQL's keywords;
   its sites are not flagged. Each entry names the language and why the text is not SQL.
@@ -226,6 +233,21 @@ _STR_METHODS = {
     "upper", "lower", "split", "rsplit", "startswith", "endswith", "strip", "lstrip", "rstrip",
     "find", "index", "count", "partition", "rpartition", "casefold", "replace",
 }  # fmt: skip
+#: Data-type names a model spells with parameters (``decimal(p,s)``, ``array(t)``); see
+#: :func:`_type_spelling`.
+TYPE_NAMES = frozenset(
+    {"decimal", "numeric", "array", "map", "timestamp", "time", "varchar", "char", "varbinary"}
+)
+_HOLE = "\x00"  # a placeholder's place in a type spelling's text
+_TYPE_ARG = rf"(?:{_HOLE}|\d+)"
+_TYPE_SPELLING = re.compile(
+    rf"\s*(?:{'|'.join(sorted(TYPE_NAMES))})\s*\(\s*{_TYPE_ARG}(?:\s*,\s*{_TYPE_ARG})*\s*\)\s*",
+    re.IGNORECASE,
+)
+#: A name reading as a type parameter: a data type, a precision, scale or length, or the parameter
+#: tuple of a parsed type.
+_TYPE_PARAM = re.compile(r"(^|_)(type|precision|scale|length|width|params?)$", re.IGNORECASE)
+_TYPE_PARAM_FUNCS = {"min", "max", "int", "str"}
 _MARKER = re.compile(r"REQ-913:\s*([A-Za-z][A-Za-z-]*)\W+(.*)$")
 
 
@@ -241,12 +263,50 @@ def _prose(text: str) -> bool:
     return bool(_PROSE.search(text))
 
 
-def _fstring_shaped(node: ast.JoinedStr) -> bool:
+def _type_param(node: ast.AST) -> bool:
+    """Whether a placeholder of a type spelling is a type parameter: an integer, a constant, a
+    name reading as a type parameter, an item of one, or ``min``/``max``/``int``/``str`` of those."""
+    if isinstance(node, ast.Constant):
+        return isinstance(node.value, int) and not isinstance(node.value, bool)
+    if isinstance(node, ast.Subscript):
+        return _type_param(node.value)
+    if isinstance(node, ast.Call):
+        return (
+            isinstance(node.func, ast.Name)
+            and node.func.id in _TYPE_PARAM_FUNCS
+            and not node.keywords
+            and bool(node.args)
+            and all(_type_param(a) for a in node.args)
+        )
+    name = _name_of(node)
+    return bool(name and (_TYPE_PARAM.search(name) or _CONSTANT_NAME.match(name)))
+
+
+def _type_spelling(node: ast.JoinedStr, tainted: frozenset[str] | set[str]) -> bool:
+    """Whether an f-string is only a data-type name with its parameters (see the module
+    docstring): no keyword, no other text, and every placeholder a type parameter that is not
+    SQL text."""
+    text = ""
+    for part in node.values:
+        if isinstance(part, ast.Constant) and isinstance(part.value, str):
+            text += part.value
+        elif isinstance(part, ast.FormattedValue):
+            if part.format_spec is not None or not _type_param(part.value):
+                return False
+            if any(isinstance(n, ast.Name) and n.id in tainted for n in ast.walk(part.value)):
+                return False
+            text += _HOLE
+        else:
+            return False
+    return bool(_TYPE_SPELLING.fullmatch(text))
+
+
+def _fstring_shaped(node: ast.JoinedStr, tainted: frozenset[str] | set[str] = frozenset()) -> bool:
     parts = node.values
     literal = "".join(
         p.value for p in parts if isinstance(p, ast.Constant) and isinstance(p.value, str)
     )
-    if _prose(literal):
+    if _prose(literal) or _type_spelling(node, tainted):
         return False
     for i, part in enumerate(parts):
         if isinstance(part, ast.Constant) and isinstance(part.value, str):
@@ -285,7 +345,7 @@ def _is_sql_text(node: ast.AST, tainted: frozenset[str] | set[str] = frozenset()
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return sql_shaped(node.value)
     if isinstance(node, ast.JoinedStr):
-        return _fstring_shaped(node)
+        return _fstring_shaped(node, tainted)
     name = _name_of(node)
     return bool(name and _SQL_NAME.search(name))
 
@@ -644,7 +704,7 @@ class _Scanner(ast.NodeVisitor):
             self._flag(node, "parse-text")
 
     def visit_JoinedStr(self, node: ast.JoinedStr) -> None:
-        if _fstring_shaped(node):
+        if _fstring_shaped(node, self._tainted[-1]):
             self._flag(node, "fstring")
         super().generic_visit(node)
 
