@@ -4605,6 +4605,7 @@
   "zh-HK/metricsPage.json::metricsPage.purposeAria": "About metrics",
   "zh-HK/metricsPage.json::metricsPage.purposeBody": "A metric is the business definition of a measure: an aggregate over one fact table. You define it once here, and it appears in SQL, GraphQL, the explore canvas, views built from metrics, and interchange export.",
   "zh-HK/metricsPage.json::metricsPage.purposeTitle": "What metrics are for",
+  "zh-HK/metricsPage.json::metricsPage.queryLink": "Query {{name}} in {{surface}}",
   "zh-HK/metricsPage.json::metricsPage.saveFailed": "Save failed.",
   "zh-HK/metricsPage.json::metricsPage.title": "Metrics",
   "zh-HK/metricsPage.json::sqlJoinCanvas.dimensionsHeading": "Dimensions",

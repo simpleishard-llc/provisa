@@ -36,6 +36,7 @@ const show = (m: Metric, dependentViews: string[] = []) =>
   render(
     <MetricDetailPanel
       m={m}
+      actingRole={null}
       dependentViews={dependentViews}
       onEdit={vi.fn()}
       onDuplicate={vi.fn()}

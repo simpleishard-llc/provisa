@@ -4605,6 +4605,7 @@
   "fr/metricsPage.json::metricsPage.purposeAria": "About metrics",
   "fr/metricsPage.json::metricsPage.purposeBody": "A metric is the business definition of a measure: an aggregate over one fact table. You define it once here, and it appears in SQL, GraphQL, the explore canvas, views built from metrics, and interchange export.",
   "fr/metricsPage.json::metricsPage.purposeTitle": "What metrics are for",
+  "fr/metricsPage.json::metricsPage.queryLink": "Query {{name}} in {{surface}}",
   "fr/metricsPage.json::metricsPage.saveFailed": "Save failed.",
   "fr/metricsPage.json::metricsPage.title": "Metrics",
   "fr/metricsPage.json::sqlJoinCanvas.dimensionsHeading": "Dimensions",

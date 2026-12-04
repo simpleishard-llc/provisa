@@ -19,12 +19,15 @@ import { Tip } from "../../components/Tip";
 import { DetailFields } from "../../components/detail/DetailFields";
 import { TagControl } from "../../components/TagControl";
 import { EntityLink } from "../../components/EntityLink";
+import { MetricQueryLinks } from "./MetricQueryLinks";
 
 interface MetricDetailPanelProps {
   /** REQ-2259: the Context group's Metrics page -- no Edit, Duplicate or Delete, no tag edits,
    * and the name links to the metric in its editor when the viewer may open it. */
   readOnly?: boolean;
   m: Metric;
+  /** REQ-1319: the role Explore runs as; the Query it line offers the surfaces it is served. */
+  actingRole: string | null;
   dependentViews: string[];
   onEdit: () => void;
   /** Opens the create form filled from this metric, under a new name. */
@@ -89,6 +92,7 @@ function MetricActions({
 export function MetricDetailPanel({
   readOnly = false,
   m,
+  actingRole,
   dependentViews,
   onEdit,
   onDuplicate,
@@ -101,6 +105,7 @@ export function MetricDetailPanel({
       {!readOnly && (
         <MetricActions m={m} onEdit={onEdit} onDuplicate={onDuplicate} onDelete={onDelete} />
       )}
+      <MetricQueryLinks metric={m.name} actingRole={actingRole} />
       {/* Every value of the metric, under its form's labels. */}
       <DetailFields
         testId={`metric-read-${m.name}`}

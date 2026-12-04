@@ -49,7 +49,8 @@
     "purposeBody": "Une métrique est la définition métier d'une mesure : un agrégat sur une table de faits. Vous la définissez une fois ici, et elle apparaît dans SQL, GraphQL, le canevas d'exploration, les vues construites à partir de métriques et l'export d'échange.",
     "purposeAdd": "Définissez-la une fois pour que les consommateurs ne dérivent pas en réimplémentant le calcul. Une vue construite à partir d'une métrique est régénérée dès que la métrique change : le chiffre reste le même partout.",
     "purposeAria": "À propos des métriques",
-    "detailPanel": "Détails de la métrique"
+    "detailPanel": "Détails de la métrique",
+    "queryLink": "Interroger {{name}} dans {{surface}}"
   },
   "sqlJoinCanvas": {
     "removeMetric": "Retirer la métrique {{metricName}}",

@@ -49,7 +49,8 @@
     "purposeBody": "Een metric is de bedrijfsdefinitie van een maat: een aggregaat over één feitentabel. Je definieert hem hier één keer, en hij verschijnt in SQL, GraphQL, het verkenningscanvas, views die uit metrics zijn opgebouwd en de uitwisselingsexport.",
     "purposeAdd": "Eén definitie voorkomt dat consumenten afwijken door het rekenwerk opnieuw te implementeren. Een view die op een metriek is gebouwd wordt opnieuw gegenereerd zodra de metriek verandert, dus het getal blijft overal gelijk.",
     "purposeAria": "Over metrieken",
-    "detailPanel": "Details van de metric"
+    "detailPanel": "Details van de metric",
+    "queryLink": "{{name}} opvragen in {{surface}}"
   },
   "sqlJoinCanvas": {
     "removeMetric": "Metric {{metricName}} verwijderen",
