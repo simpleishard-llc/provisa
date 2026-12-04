@@ -274,6 +274,9 @@
     "edgeAliasFormat": "Gebruik hoofdletters met underscores, zoals WORKS_FOR.",
     "edgeProposed": "Voorgesteld",
     "confirmEdge": "Bevestigen",
+    "uncoveredLabel": "Tabelrelaties tussen deze termen die geen termrand dekt",
+    "uncoveredShort": "Niet gedekt",
+    "noTermEdge": "geen termrand",
     "rejectEdge": "Afwijzen",
     "rejectedEdges": "Afgewezen",
     "restoreEdge": "Herstellen"

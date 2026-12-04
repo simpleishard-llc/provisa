@@ -274,6 +274,9 @@
     "edgeAliasFormat": "WORKS_FOR のように、大文字とアンダースコアを使用してください。",
     "edgeProposed": "提案",
     "confirmEdge": "確認",
+    "uncoveredLabel": "これらの用語間で用語エッジにカバーされていないテーブルリレーションシップ",
+    "uncoveredShort": "未カバー",
+    "noTermEdge": "用語エッジなし",
     "rejectEdge": "却下",
     "rejectedEdges": "却下済み",
     "restoreEdge": "復元"

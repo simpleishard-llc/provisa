@@ -269,6 +269,7 @@ const DANGLING: GlossaryTermSummary = {
 // What every detail fixture below holds alike.
 const DETAIL_COMMON = {
   command_refs: [],
+  uncovered: [],
   tags: [],
   pending_on: [],
   curatable: true,

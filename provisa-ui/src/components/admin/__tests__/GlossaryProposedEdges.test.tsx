@@ -44,6 +44,7 @@ const detail = (
     domains: ["sales"],
     edges_out,
     edges_in,
+    uncovered: [],
     edges_rejected,
   }) as unknown as GlossaryTermDetail;
 

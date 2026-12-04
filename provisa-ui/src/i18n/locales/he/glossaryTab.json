@@ -288,6 +288,9 @@
     "edgeAliasFormat": "השתמשו באותיות גדולות עם קווים תחתונים, כמו WORKS_FOR.",
     "edgeProposed": "מוצע",
     "confirmEdge": "אישור",
+    "uncoveredLabel": "קשרי טבלה בין המונחים האלה שאף קשת מונח אינה מכסה",
+    "uncoveredShort": "לא מכוסים",
+    "noTermEdge": "אין קשת מונח",
     "rejectEdge": "דחה",
     "rejectedEdges": "נדחו",
     "restoreEdge": "שחזר"

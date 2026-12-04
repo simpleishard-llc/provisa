@@ -107,6 +107,7 @@ const REVENUE_DETAIL: GlossaryTermDetail = {
   ],
   edges_out: [{ term_id: 2, rel_type: "RELATED_TO", name: "Churn", domains: [] }],
   edges_in: [{ term_id: 2, rel_type: "PART_OF", name: "Churn", domains: [] }],
+  uncovered: [],
   edges_rejected: [],
   experts: [{ user_id: "u1", kind: "expert" }],
   tags: [],

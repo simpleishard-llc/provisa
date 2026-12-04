@@ -70,6 +70,7 @@ const TERM = {
   edges_out: [{ to: 2 }],
   edges_in: [],
   edges_rejected: [],
+  uncovered: [],
   experts: [],
   tags: [],
   pending_on: [],

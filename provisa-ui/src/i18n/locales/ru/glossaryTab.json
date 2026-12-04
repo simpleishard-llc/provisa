@@ -304,6 +304,9 @@
     "edgeAliasFormat": "Используйте заглавные буквы с подчёркиваниями, например WORKS_FOR.",
     "edgeProposed": "Предложено",
     "confirmEdge": "Подтвердить",
+    "uncoveredLabel": "Связи таблиц между этими терминами, не покрытые ребром термина",
+    "uncoveredShort": "Не покрыто",
+    "noTermEdge": "нет ребра термина",
     "rejectEdge": "Отклонить",
     "rejectedEdges": "Отклонённые",
     "restoreEdge": "Восстановить"

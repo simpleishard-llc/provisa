@@ -16,6 +16,9 @@
 * A THIRD KIND, LOOKUP. A lookup is many-to-one onto the referenced table's key: a key value the
   referenced table holds more than once, or a referencing value it does not hold, has no single
   referenced row, and is listed (:data:`LOOKUP_KEY_REPEATS`, :data:`LOOKUP_KEY_MISSING`).
+* REQ-2281 rule 5 and 7: a one-to-one relationship is checked against the data as a lookup is:
+  a value either end holds more than once is listed (:data:`ONE_TO_ONE_REPEATS`); a one-to-one
+  lookup's referenced end is the lookup's own key check.
 * CARDINALITY GIVES THE HIERARCHY'S DIRECTION. Every hierarchy is acyclic: a cycle among the rows
   of one table's hierarchy is listed (:data:`HIERARCHY_CYCLE`). A many-to-one hierarchy is also
   single-parent: a parent key value its table holds more than once gives every child referencing
@@ -32,7 +35,7 @@ only close within one table's rows, so hierarchies between two tables are checke
 parents alone.
 """
 
-# Requirements: REQ-2371
+# Requirements: REQ-2371, REQ-2281
 
 from __future__ import annotations
 
@@ -54,6 +57,7 @@ LOOKUP_KEY_REPEATS = "lookup_key_repeats"
 LOOKUP_KEY_MISSING = "lookup_key_missing"
 HIERARCHY_CYCLE = "hierarchy_cycle"
 TWO_PARENTS = "two_parents"
+ONE_TO_ONE_REPEATS = "one_to_one_repeats"
 #: Every check, in the order a run's counts are given.
 CHECKS: tuple[str, ...] = (
     NAME_KINDS_DISAGREE,
@@ -61,6 +65,7 @@ CHECKS: tuple[str, ...] = (
     LOOKUP_KEY_MISSING,
     HIERARCHY_CYCLE,
     TWO_PARENTS,
+    ONE_TO_ONE_REPEATS,
 )
 
 #: How many offending values a listing names; it counts them all.
@@ -157,8 +162,9 @@ def _single(column: str | None) -> bool:
 
 
 def plan(rel: Mapping[str, Any]) -> list[Check]:
-    """The data checks a relationship row's kind asks: none for identity and related, a lookup's
-    two, and a hierarchy's (see the module docstring)."""
+    """The data checks a relationship row asks: a one-to-one's uniqueness of each end, then its
+    kind's -- none for identity and related, a lookup's two, and a hierarchy's (see the module
+    docstring)."""
     kind = RelationKind(rel["relation_kind"])
     rel_id = rel["id"]
     junction = rel["via_table_id"] is not None
@@ -168,6 +174,20 @@ def plan(rel: Mapping[str, Any]) -> list[Check]:
         return []
     source = End(rel["source_table_id"], rel["source_column"])
     target = End(rel["target_table_id"], rel["target_column"])
+    one_to_one: list[Check] = []
+    if not junction and Cardinality(rel["cardinality"]) is Cardinality.one_to_one:
+        one_to_one.append(Check(rel_id, ONE_TO_ONE_REPEATS, (source,)))
+        if kind is not RelationKind.lookup:
+            # A lookup's referenced end is checked by its own key check below.
+            one_to_one.append(Check(rel_id, ONE_TO_ONE_REPEATS, (target,)))
+    return one_to_one + _kind_checks(rel, kind, junction, source, target)
+
+
+def _kind_checks(
+    rel: Mapping[str, Any], kind: RelationKind, junction: bool, source: End, target: End
+) -> list[Check]:
+    """The data checks ``rel``'s kind asks (see :func:`plan`)."""
+    rel_id = rel["id"]
     if kind is RelationKind.lookup and not junction:
         one, many = (
             (source, target)
@@ -214,7 +234,7 @@ def _q(name: str) -> str:
 def statement(check: Check, relations: Mapping[int, str], columns: Mapping[End, str]) -> str:
     """``check``'s statement, ``relations`` each table's quoted published name and ``columns``
     each end's published column name."""
-    if check.check in (LOOKUP_KEY_REPEATS, TWO_PARENTS):
+    if check.check in (LOOKUP_KEY_REPEATS, TWO_PARENTS, ONE_TO_ONE_REPEATS):
         (key,) = check.ends
         col = _q(columns[key])
         return (
@@ -313,7 +333,8 @@ def findings(check: Check, rows: list[tuple]) -> Suspicious | None:
 
 
 async def checked_relationships(conn: "Connection") -> list[dict]:
-    """Every relationship in service whose kind asks a data check: lookup and hierarchical."""
+    """Every relationship in service that asks a data check: a lookup, a hierarchy, or a
+    one-to-one of any kind."""
     rows = await conn.execute_core(
         select(
             relationships.c.id,
@@ -331,7 +352,8 @@ async def checked_relationships(conn: "Connection") -> list[dict]:
             relationships.c.retired.is_(False),
             relationships.c.relation_kind.in_(
                 [RelationKind.lookup.value, RelationKind.hierarchical.value]
-            ),
+            )
+            | (relationships.c.cardinality == Cardinality.one_to_one.value),
         )
         .order_by(relationships.c.id)
     )
