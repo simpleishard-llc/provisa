@@ -2128,7 +2128,7 @@
       },
       "realcustomersEntity": {
         "title": "实体：customer",
-        "description": "<strong>customer</strong> 也是一个实体：其术语的实体块列出为它提供依据的列，每列都有自己的角色。CRM 中的客户名称是它的名称；账单的 customer_id 是一个属性，随其所属的记录一起携带。"
+        "description": "<strong>customer</strong> 也是一个实体：其术语的实体设置列出为它提供依据的列，每列都有自己的角色。CRM 中的客户名称是它的名称；账单的 customer_id 是一个属性，随其所属的记录一起携带。"
       },
       "realcustomersByEntity": {
         "title": "按实体提出的问题",

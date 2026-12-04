@@ -2129,7 +2129,7 @@
       },
       "realcustomersEntity": {
         "title": "L'entità: customer",
-        "description": "<strong>customer</strong> è anche un'entità: il blocco entità del suo termine nomina le colonne che la ancorano, ciascuna con il suo ruolo. Il nome del cliente nel CRM è il suo nome; il customer_id della fatturazione è un attributo, portato con la scheda a cui appartiene."
+        "description": "<strong>customer</strong> è anche un'entità: le impostazioni entità del suo termine nominano le colonne che la ancorano, ciascuna con il suo ruolo. Il nome del cliente nel CRM è il suo nome; il customer_id della fatturazione è un attributo, portato con la scheda a cui appartiene."
       },
       "realcustomersByEntity": {
         "title": "La domanda, posta per entità",
