@@ -313,9 +313,11 @@ describe("the SPARQL tab", () => {
       ].join("\n"),
     );
     await waitFor(() => expect(framesSeen.some((f) => f.status === "done")).toBe(true));
-    // The query in the bar is left as it was.
-    const bar = document.querySelector(".gf-header-query-collapsed") as HTMLElement;
-    expect(bar.textContent).toBe(DEFAULT_QUERY.sparql.replace(/\s*\n\s*/g, " "));
+    // The query in the bar is left as it was: empty, showing its hint.
+    expect(graphStateOf("sparql").currentQuery).toBe(DEFAULT_QUERY.sparql);
+    expect(screen.getByTestId("graph-query-placeholder")).toHaveTextContent(
+      "Pick a class from the sidebar, or type a SPARQL query",
+    );
   });
 
   it("runs a property pill as its own query, the triples using it with a limit", async () => {
@@ -333,7 +335,7 @@ describe("the SPARQL tab", () => {
     const bar = document.querySelector(".gf-header-query-collapsed") as HTMLElement;
     await waitFor(() =>
       expect(bar.textContent).toBe(
-        `PREFIX sales: <${BASE}/vocab/sales/> ${DEFAULT_QUERY.sparql.replace(/\s*\n\s*/g, " ")}`,
+        `PREFIX sales: <${BASE}/vocab/sales/> `,
       ),
     );
     expect(posted()).toHaveLength(0);

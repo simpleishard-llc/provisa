@@ -6318,6 +6318,8 @@
   "ru/queryBar.json::queryBar.autoImputeOff": "Auto-impute relationships between visible nodes",
   "ru/queryBar.json::queryBar.autoImputeOn": "Auto-impute relationships is on. Click to disable.",
   "ru/queryBar.json::queryBar.clear": "Clear query",
+  "ru/queryBar.json::queryBar.placeholderCypher": "Pick a label from the sidebar, or type a Cypher query",
+  "ru/queryBar.json::queryBar.placeholderSparql": "Pick a class from the sidebar, or type a SPARQL query",
   "ru/queryBar.json::queryBar.run": "Run query (⌘↵)",
   "ru/queryPage.json::queryPage.dismissRedirect": "Dismiss redirect notice",
   "ru/queryPage.json::queryPage.download": "Download",
