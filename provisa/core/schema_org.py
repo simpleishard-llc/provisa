@@ -1616,7 +1616,9 @@ contract_type_checks = Table(
 # REQ-2371 (amended 2026-12-03, kind checks run on demand and on a schedule): the latest scheduled
 # run of the relationship kind checks (provisa.scheduler.relationship_checks): when it ran, how many
 # findings each check listed, and how many checks it did not run for want of a read right. Counts
-# only, never a value: what a check finds is listed to a reader under their own role.
+# only, never a value: what a check finds is listed to a reader under their own role. REQ-2259
+# (amended 2026-12-04): ``findings`` holds each check's findings by the relationship ids each
+# concerns, so a reader's domain selection narrows the counts.
 relationship_check_runs = Table(
     "relationship_check_runs",
     metadata,
@@ -1624,6 +1626,7 @@ relationship_check_runs = Table(
     Column("ran_at", DateTime(timezone=True), nullable=False),
     Column("counts", JSON, nullable=False),
     Column("unread", Integer, nullable=False),
+    Column("findings", JSON, nullable=False),
     CheckConstraint("id = 1", name="relationship_check_runs_id_check"),
 )
 

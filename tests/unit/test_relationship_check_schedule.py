@@ -79,10 +79,10 @@ def test_the_interval_setting_is_in_the_catalog_the_admin_ui_renders():
 # -- a scheduled run, against a control plane of its own --------------------------------------
 
 
-def _tbl(name: str, columns: list[str]) -> Table:
+def _tbl(name: str, columns: list[str], domain: str = "sales") -> Table:
     return Table(
         source_id="__derived__",
-        domain_id="sales",
+        domain_id=domain,
         schema_name="s",
         table_name=name,
         columns=[
@@ -96,14 +96,30 @@ def _tbl(name: str, columns: list[str]) -> Table:
 @pytest.fixture
 async def plane(control_plane, monkeypatch):
     """Orders referencing a status lookup, and two relationships sharing a name with different
-    kinds; the app state bound to this control plane, and the governed pipeline answered: the
-    status code ``s1`` held twice."""
+    kinds, in sales; staff referencing a team lookup, in hr; the app state bound to this control
+    plane, and the governed pipeline answered: each lookup's key ``s1`` held twice."""
     db = control_plane.org()
     async with db.acquire() as conn:
         await conn.execute_core(insert(domains).values(id="sales", description=""))
+        await conn.execute_core(insert(domains).values(id="hr", description=""))
         await conn.execute_core(insert(sources).values(id="__derived__", type="derived"))
         await table_repo.upsert(conn, _tbl("statuses", ["code", "label"]))
         await table_repo.upsert(conn, _tbl("orders", ["id", "status_code"]))
+        await table_repo.upsert(conn, _tbl("teams", ["code", "label"], "hr"))
+        await table_repo.upsert(conn, _tbl("staff", ["id", "team_code"], "hr"))
+        await rel_repo.upsert(
+            conn,
+            Relationship(
+                id="staff-team",
+                source_table_id="staff",
+                target_table_id="teams",
+                source_column="team_code",
+                target_column="code",
+                cardinality=Cardinality.many_to_one,
+                alias="ON_TEAM",
+                relation_kind=RelationKind.lookup,
+            ),
+        )
         await rel_repo.upsert(
             conn,
             Relationship(
@@ -142,7 +158,7 @@ async def plane(control_plane, monkeypatch):
     ran: list[tuple[str, str, Any]] = []
 
     def published(state: Any, role: str, check: checks.Check):
-        names = {ids["statuses"]: '"sales"."statuses"', ids["orders"]: '"sales"."orders"'}
+        names = {t: f'"s"."{n}"' for n, t in ids.items()}
         return names, {end: end.column for end in check.ends}
 
     async def rows(sql: str, role: str) -> list[tuple]:
@@ -171,7 +187,7 @@ async def test_a_scheduled_run_fires_and_records_each_checks_count(plane):
     assert latest is not None and latest["ran_at"] is not None
     assert latest["counts"] == {
         checks.NAME_KINDS_DISAGREE: 1,
-        checks.LOOKUP_KEY_REPEATS: 1,
+        checks.LOOKUP_KEY_REPEATS: 2,
         checks.LOOKUP_KEY_MISSING: 0,
         checks.HIERARCHY_CYCLE: 0,
         checks.TWO_PARENTS: 0,
@@ -210,5 +226,28 @@ async def test_context_health_reads_its_own_checks_and_the_latest_scheduled_coun
     assert {role for _sql, role, _org in plane.ran} == {"steward"}
     await scheduled.run_org("default")
     second = await router.suspicious(request)  # type: ignore[arg-type]
-    assert second["scheduled"]["counts"][checks.LOOKUP_KEY_REPEATS] == 1
+    assert second["scheduled"]["counts"][checks.LOOKUP_KEY_REPEATS] == 2
     assert isinstance(second["scheduled"]["ran_at"], str)
+
+
+async def test_the_scheduled_counts_narrow_to_the_selected_domains(plane, monkeypatch):
+    """REQ-2259 (amended 2026-12-04): the latest scheduled run's counts are of the findings
+    concerning a relationship in the navbar's selected domains, as the live checks are; cleared,
+    they are the whole run's."""
+    monkeypatch.setattr(router, "_require_right", lambda request, right: None)
+    monkeypatch.setattr(router, "require_active_org_id", lambda request: "default")
+    request = SimpleNamespace(state=SimpleNamespace(role="steward"))
+    await scheduled.run_org("default")
+
+    async def counts(selected: list[str] | None) -> dict[str, int]:
+        read = await router.suspicious(request, selected)  # type: ignore[arg-type]
+        return read["scheduled"]["counts"]
+
+    whole = await counts(None)
+    assert (whole[checks.NAME_KINDS_DISAGREE], whole[checks.LOOKUP_KEY_REPEATS]) == (1, 2)
+    sales = await counts(["sales"])
+    assert (sales[checks.NAME_KINDS_DISAGREE], sales[checks.LOOKUP_KEY_REPEATS]) == (1, 1)
+    hr = await counts(["hr"])
+    assert (hr[checks.NAME_KINDS_DISAGREE], hr[checks.LOOKUP_KEY_REPEATS]) == (0, 1)
+    assert sum((await counts(["finance"])).values()) == 0
+    assert await counts(None) == whole
