@@ -28,7 +28,10 @@ from provisa.compiler.naming import (
 from provisa.compiler.native_nested import NestedColumn, NestedColumns
 from provisa.compiler.native_subtype import SubtypeColumns
 from provisa.compiler.schema_types import physical_table_name
-from provisa.compiler.sql_rewrite import _sql_str_literal, semantic_table_name
+import sqlglot.expressions as exp
+
+from provisa.compiler.sql_nodes import str_value
+from provisa.compiler.sql_rewrite import semantic_table_name
 from provisa.compiler.sql_where import META_QUERY_NAME
 from provisa.core.ir_types import Subtype
 from provisa.security.rights import (
@@ -48,6 +51,7 @@ from provisa.compiler.sql_types import (
     JoinMeta,
     JunctionMeta,
     TableMeta,
+    hole_column,
     key_list,
     _TableInfoProto,  # noqa: F401  (used in type annotations)
 )
@@ -518,11 +522,11 @@ def _register_meta_synthetic_joins(
     ctx.unique_constraints.setdefault(meta_rt.table_id, []).append(
         (f"uq_registered_tables_{_QUERY_NAME}", ["domain_id", _QUERY_NAME])
     )
-    target_expr = f'({{alias}}."domain_id", {query_name_case(names, "{alias}")})'
+    target_expr = exp.Tuple(expressions=[hole_column("domain_id"), query_name_case(names)])
     for t in tables:
         if t.domain_id == "meta":
             continue
-        pair = f"({_sql_str_literal(t.domain_id)}, {_sql_str_literal(names[t.table_id])})"
+        pair = exp.Tuple(expressions=[str_value(t.domain_id), str_value(names[t.table_id])])
         ctx.joins[(t.type_name, "_meta")] = JoinMeta(
             source_column="__table_id__",
             target_column=_QUERY_NAME,
@@ -552,12 +556,31 @@ def _catalog_of(si: object, source_id: str, physical_name: str) -> str:  # objec
 _QUERY_NAME = META_QUERY_NAME
 
 
-def query_name_case(names: dict[int, str], alias: str) -> str:
-    """``CASE <alias>."id" WHEN <table id> THEN '<name as queried>' ... END``: a registration's
-    table_query_name, from the names this compilation gives the tables it holds (NULL for a
-    registration of a table it does not hold)."""
-    whens = " ".join(f"WHEN {tid} THEN {_sql_str_literal(n)}" for tid, n in sorted(names.items()))
-    return f'CASE {alias}."id" {whens} END' if whens else "CAST(NULL AS VARCHAR)"
+def query_name_case(names: dict[int, str]) -> exp.Expr:
+    """``CASE <alias hole>."id" WHEN <table id> THEN '<name as queried>' ... END``: a
+    registration's table_query_name, from the names this compilation gives the tables it holds
+    (NULL for a registration of a table it does not hold)."""
+    if not names:
+        return exp.Cast(this=exp.Null(), to=exp.DataType.build("VARCHAR"))
+    return exp.Case(
+        this=hole_column("id"),
+        ifs=[
+            exp.If(this=exp.Literal.number(tid), true=str_value(n))
+            for tid, n in sorted(names.items())
+        ],
+    )
+
+
+def _domain_table() -> exp.Expr:
+    """``CONCAT(<alias hole>."domain_id", '.', <alias hole>."table_name")``: a registration's or an
+    ops row's ``domain.table``, read under the alias each use fills."""
+    return exp.func(
+        "CONCAT",
+        hole_column("domain_id"),
+        exp.Literal.string("."),
+        hole_column("table_name"),
+        dialect="postgres",
+    )
 
 
 def _register_ops_synthetic_joins(
@@ -598,9 +621,9 @@ def _register_ops_synthetic_joins(
         if meta_rt:
             ctx.joins[(meta_rt.type_name, join_field)] = JoinMeta(
                 source_column="table_name",
-                source_expr='CONCAT({alias}."domain_id", \'.\', {alias}."table_name")',
+                source_expr=_domain_table(),
                 target_column="table_name",
-                target_expr='CONCAT({alias}."domain_id", \'.\', {alias}."table_name")',
+                target_expr=_domain_table(),
                 source_column_type="text",
                 target_column_type="text",
                 target=ops_tgt,

@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any
 
 import sqlglot.expressions as exp
 
-from provisa.compiler.sql_types import key_list
+from provisa.compiler.sql_types import fill_alias, key_list
 from provisa.gql.label_map import GRAPH_ID, LABELS_COLUMN, is_session_node
 from provisa.gql.path_walk import graph_identity
 from provisa.gql.select_builder import node_identity, node_key_text
@@ -521,10 +521,7 @@ class _UnionMixin:  # mixin for _Translator
                                 _const_literal(rm.source_constant)
                                 if rm.source_constant is not None
                                 else (
-                                    exp.maybe_parse(
-                                        rm.source_expr.replace("{alias}", sa),
-                                        dialect="postgres",
-                                    )
+                                    fill_alias(rm.source_expr, sa, quoted=False)
                                     if rm.source_expr is not None
                                     else exp.Column(
                                         this=exp.Identifier(
@@ -535,10 +532,7 @@ class _UnionMixin:  # mixin for _Translator
                                 )
                             ),
                             expression=(
-                                exp.maybe_parse(
-                                    rm.target_expr.replace("{alias}", ta),
-                                    dialect="postgres",
-                                )
+                                fill_alias(rm.target_expr, ta, quoted=False)
                                 if rm.target_expr is not None
                                 else exp.Column(
                                     this=exp.Identifier(this=rm.join_target_column, quoted=True),

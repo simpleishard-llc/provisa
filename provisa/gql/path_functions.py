@@ -20,10 +20,10 @@ from __future__ import annotations
 import dataclasses
 from typing import Any, Literal, cast
 
-import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.compiler import walk_checks
+from provisa.compiler.sql_types import fill_alias
 from provisa.core import settings_registry
 from provisa.gql.label_map import (
     CypherLabelMap,
@@ -44,10 +44,6 @@ from provisa.gql.translator_helpers import _make_junction_joins  # REQ-1586
 #: How a walk's trail takes each hop: added after the hops before it, or, for a walk read back
 #: to the pattern's first node (_in_pattern_order), before them.
 Trail = Literal["append", "prepend"]
-
-
-def _parse_sql_expr(sql: str) -> Any:
-    return sqlglot.parse_one(sql, dialect="postgres")
 
 
 # ---------------------------------------------------------------------------
@@ -354,7 +350,7 @@ def _hop_on(rel: RelationshipMapping, src_ref: str, tgt_alias: str) -> Any:
             exp.Literal.string(str(rel.source_constant))
             if rel.source_constant is not None
             else (
-                _parse_sql_expr(rel.source_expr.replace("{alias}", f'"{src_ref}"'))
+                fill_alias(rel.source_expr, src_ref)
                 if rel.source_expr is not None
                 else exp.Column(
                     this=exp.Identifier(this=rel.join_source_column, quoted=True),
@@ -363,7 +359,7 @@ def _hop_on(rel: RelationshipMapping, src_ref: str, tgt_alias: str) -> Any:
             )
         ),
         expression=(
-            _parse_sql_expr(rel.target_expr.replace("{alias}", f'"{tgt_alias}"'))
+            fill_alias(rel.target_expr, tgt_alias)
             if rel.target_expr is not None
             else exp.Column(
                 this=exp.Identifier(this=rel.join_target_column, quoted=True),
@@ -1108,9 +1104,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
                     exp.Literal.string(str(rel_mapping.source_constant))
                     if rel_mapping.source_constant is not None
                     else (
-                        _parse_sql_expr(
-                            rel_mapping.source_expr.replace("{alias}", f'"{prev_alias}"')
-                        )
+                        fill_alias(rel_mapping.source_expr, prev_alias)
                         if rel_mapping.source_expr is not None
                         else exp.Column(
                             this=exp.Identifier(this=rel_mapping.join_source_column, quoted=True),
@@ -1119,7 +1113,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
                     )
                 ),
                 expression=(
-                    _parse_sql_expr(rel_mapping.target_expr.replace("{alias}", f'"{nxt_alias}"'))
+                    fill_alias(rel_mapping.target_expr, nxt_alias)
                     if rel_mapping.target_expr is not None
                     else exp.Column(
                         this=exp.Identifier(this=rel_mapping.join_target_column, quoted=True),

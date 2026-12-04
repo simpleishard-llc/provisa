@@ -20,6 +20,7 @@ from provisa.gql.label_map import (
     RelationshipMapping,
 )
 from provisa.gql.translator import cypher_to_sql, cypher_calls_to_sql_list
+from tests.unit.join_side_trees import side
 
 
 def _make_label_map_multi_path() -> CypherLabelMap:
@@ -2196,7 +2197,7 @@ def _make_has_table_target_expr_label_map() -> CypherLabelMap:
         join_target_column="id",
         field_name="_meta",
         source_constant="pet-store.pets",
-        target_expr='CONCAT({alias}."domain_id", \'.\', {alias}."table_name")',
+        target_expr=side('CONCAT({alias}."domain_id", \'.\', {alias}."table_name")'),
     )
     return CypherLabelMap(
         nodes={"Pets": pets, "RegisteredTables": rt},
@@ -2304,8 +2305,8 @@ def _make_ops_join_label_map() -> CypherLabelMap:
         join_source_column="table_name",
         join_target_column="table_name",
         field_name="_traces",
-        source_expr='CONCAT({alias}."domain_id", \'.\', {alias}."table_name")',
-        target_expr='CONCAT({alias}."domain_id", \'.\', {alias}."table_name")',
+        source_expr=side('CONCAT({alias}."domain_id", \'.\', {alias}."table_name")'),
+        target_expr=side('CONCAT({alias}."domain_id", \'.\', {alias}."table_name")'),
     )
     return CypherLabelMap(
         nodes={"RegisteredTables": rt, "Traces": traces},

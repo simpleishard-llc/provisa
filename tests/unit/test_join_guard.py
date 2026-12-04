@@ -24,6 +24,7 @@ import pytest
 from provisa.compiler.sql_gen import CompilationContext, JoinMeta, TableMeta
 from provisa.compiler.sql_validator import validate_sql
 from provisa.compiler.stage2 import GovernanceContext
+from tests.unit.join_side_trees import side as join_side
 
 _REPO = Path(__file__).resolve().parents[2]
 _ROLE = {"id": "analyst", "capabilities": [], "domain_access": ["*"]}
@@ -527,7 +528,7 @@ def _computed_model():
             target_column_type="varchar",
             target=customers,
             cardinality="many-to-one",
-            source_expr='LOWER({alias}."customer_code")',
+            source_expr=join_side('LOWER({alias}."customer_code")'),
         ),
         ("Customers", "home"): JoinMeta(
             source_column="id",
@@ -573,7 +574,7 @@ def _computed_model():
         join_source_column="customer_code",
         join_target_column="code",
         field_name="customer",
-        source_expr='LOWER({alias}."customer_code")',
+        source_expr=join_side('LOWER({alias}."customer_code")'),
     )
     home = RelationshipMapping(
         rel_type="HOME",

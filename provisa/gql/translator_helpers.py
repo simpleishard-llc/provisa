@@ -21,7 +21,7 @@ from collections.abc import Callable
 
 import sqlglot.expressions as exp
 
-from provisa.compiler.sql_types import key_list
+from provisa.compiler.sql_types import fill_alias, key_list
 from provisa.gql.expr_ast import CypherExpr
 from provisa.gql.ir import MatchClause, PathPattern
 from provisa.gql.label_map import JunctionMapping, NodeMapping, RelationshipMapping
@@ -228,13 +228,10 @@ def _node_table_expr(nm: "NodeMapping", alias: str) -> "exp.Expression":  # pyri
     return exp.alias_(exp.Subquery(this=subq), alias=alias)  # pyright: ignore[reportReturnType]
 
 
-def _tgt_col_expr_for_rm(rm: "RelationshipMapping", alias: str) -> "exp.Expression":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+def _tgt_col_expr_for_rm(rm: "RelationshipMapping", alias: str) -> exp.Expr:
     """Build the target column expression for a RelationshipMapping."""
     if rm.target_expr is not None:
-        return exp.maybe_parse(
-            rm.target_expr.replace("{alias}", alias),
-            dialect="postgres",
-        )
+        return fill_alias(rm.target_expr, alias, quoted=False)
     return exp.Column(
         this=exp.Identifier(this=rm.join_target_column, quoted=True),
         table=exp.Identifier(this=alias),
@@ -245,15 +242,12 @@ def _src_col_expr_for_rm(
     rm: "RelationshipMapping",
     src_table_ref: str,
     src_nm: "NodeMapping | None",
-) -> "exp.Expression":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+) -> exp.Expr:
     """Build the source column expression for a RelationshipMapping (forward direction)."""
     if rm.source_constant is not None:
         return _const_literal(rm.source_constant)
     if rm.source_expr is not None:
-        return exp.maybe_parse(
-            rm.source_expr.replace("{alias}", src_table_ref),
-            dialect="postgres",
-        )
+        return fill_alias(rm.source_expr, src_table_ref, quoted=False)
     if rm.join_source_column == "_name_" and src_nm is not None:
         # The table's _name_: its name as queried (compiler.context), as SQL and GraphQL read it.
         if not src_nm.query_name:
