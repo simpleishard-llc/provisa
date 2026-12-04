@@ -34,7 +34,7 @@ renumber it. Children -- a table's columns, a term's edges -- are replaced withi
 because the file is the whole statement of what they are.
 """
 
-# Requirements: REQ-1489, REQ-1491, REQ-1496, REQ-1524, REQ-1526, REQ-1539, REQ-1556
+# Requirements: REQ-1489, REQ-1491, REQ-1496, REQ-1524, REQ-1526, REQ-1539, REQ-1556, REQ-2281
 
 from __future__ import annotations
 
@@ -686,8 +686,19 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
                 )
             named(path, "source", own.get("source_id"), known_sources)
             rows["registered_tables"].append({**own, "id": tid, "domain_id": domain})
+            tname = own.get("table_name", "")
             for column in nested["columns"]:
-                rows["table_columns"].append({**column, "table_id": tid, "domain_id": domain})
+                col = column.copy()
+                entity_rules = col.pop("entity_rules", None)  # REQ-2281: carried column rules
+                rows["table_columns"].append({**col, "table_id": tid, "domain_id": domain})
+                if entity_rules is not None:
+                    rows["entity_column_rules"].append(
+                        {
+                            "table_name": tname,
+                            "column_name": col["column_name"],
+                            "rules": entity_rules,
+                        }
+                    )
             # A relationship tag names its edge the way the projection wrote it: alias, else id.
             rel_ids = {
                 (rel.get("alias") or rel["id"]): rel["id"] for rel in nested["relationships"]
@@ -695,6 +706,7 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
             for rel in nested["relationships"]:
                 target = rel.pop("target", None)
                 via = rel.pop("via", None)
+                edge_decision = rel.pop("entity_edge_decision", None)  # REQ-2281
                 rows["relationships"].append(
                     {
                         **rel,
@@ -707,6 +719,10 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
                         ),
                     }
                 )
+                if edge_decision is not None:  # REQ-2281: entity edge-type decision for this rel
+                    rows["entity_relationship_edges"].append(
+                        {**edge_decision, "relationship_id": rel["id"]}
+                    )
             table_rules = policies(
                 nested["row_policies"], path, _rule_owner(path, None, None, None), table_id=tid
             )

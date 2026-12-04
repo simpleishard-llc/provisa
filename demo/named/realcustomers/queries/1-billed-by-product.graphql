@@ -10,7 +10,10 @@
 # What each account has been invoiced, by product and status: invoices and products joined
 # through the invoice_lines junction.
 query BilledByProduct {
-  b__viewBilledByProduct(limit: 50) {
+  b__viewBilledByProduct(
+    order_by: [{ accountName: asc }, { productName: asc }, { status: asc }]
+    limit: 50
+  ) {
     accountName
     productName
     status
