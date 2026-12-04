@@ -40,7 +40,7 @@ from datetime import UTC, date, datetime
 
 from sqlalchemy import and_, delete as _delete, func, insert, or_, select, update
 
-from provisa.core.term_edge_proposals import CONFIRMED, PROPOSED, proposals
+from provisa.core.term_edge_proposals import CONFIRMED, PROPOSED, REJECTED, proposals
 
 from provisa.core.glossary import (
     GROUNDED,
@@ -1490,8 +1490,16 @@ async def get_term(conn: "Connection", term_id: int) -> dict | None:
     def edge(r: Any) -> dict:
         return {**r._mapping, "domains": sorted(scopes.get(r.term_id, set()))}
 
-    term["edges_out"] = [edge(r) for r in outgoing]
-    term["edges_in"] = [edge(r) for r in incoming]
+    # REQ-2281 rule 2: a rejected edge is read nowhere but the term's rejected list, each with the
+    # side this term is on, from which a steward restores it to a proposal.
+    term["edges_out"] = [edge(r) for r in outgoing if r.status != REJECTED]
+    term["edges_in"] = [edge(r) for r in incoming if r.status != REJECTED]
+    term["edges_rejected"] = [
+        edge(r) | {"direction": side}
+        for side, rows in (("out", outgoing), ("in", incoming))
+        for r in rows
+        if r.status == REJECTED and not (side == "in" and r.term_id == term_id)
+    ]
     experts = (
         await conn.execute_core(
             select(glossary_term_experts.c.user_id, glossary_term_experts.c.kind)
@@ -2413,13 +2421,35 @@ async def confirm_edge(
 ) -> bool:
     """REQ-2281 rule 2 (amended 2026-12-03): a steward confirms a proposed term edge, its type as
     the table relationship's kind proposed it. False when there is no such proposed edge."""
+    return await _move_edge(conn, from_term_id, to_term_id, rel_type, PROPOSED, CONFIRMED)
+
+
+async def reject_edge(
+    conn: "Connection", from_term_id: int, to_term_id: int, rel_type: str
+) -> bool:
+    """REQ-2281 rule 2: a steward rejects a proposed term edge. The row stays, rejected, so the
+    kind never proposes the pair and type again; it is read nowhere but the term's rejected list.
+    False when there is no such proposed edge."""
+    return await _move_edge(conn, from_term_id, to_term_id, rel_type, PROPOSED, REJECTED)
+
+
+async def restore_edge(
+    conn: "Connection", from_term_id: int, to_term_id: int, rel_type: str
+) -> bool:
+    """REQ-2281 rule 2: a steward restores a rejected term edge to a proposal, to confirm or
+    reject again. False when there is no such rejected edge."""
+    return await _move_edge(conn, from_term_id, to_term_id, rel_type, REJECTED, PROPOSED)
+
+
+async def _move_edge(
+    conn: "Connection", from_term_id: int, to_term_id: int, rel_type: str, was: str, now: str
+) -> bool:
     result = await conn.execute_core(
         update(glossary_term_edges)
         .where(
-            _edge_where(from_term_id, to_term_id, rel_type)
-            & (glossary_term_edges.c.status == PROPOSED)
+            _edge_where(from_term_id, to_term_id, rel_type) & (glossary_term_edges.c.status == was)
         )
-        .values(status=CONFIRMED)
+        .values(status=now)
     )
     if (result.rowcount or 0) == 0:
         return False
@@ -2430,7 +2460,8 @@ async def confirm_edge(
 async def propose_term_edges(conn: "Connection") -> list[tuple[int, int, str]]:
     """REQ-2281 rule 2 (amended 2026-12-03): write the term edges the table relationships' kinds
     propose (:func:`provisa.core.term_edge_proposals.proposals`) that no edge states yet, as
-    proposed, and return them. Current with the model: run whenever the term edges are read for
+    proposed, and return them. A rejected edge is an edge stated, so its pair and type are never
+    proposed again. Current with the model: run whenever the term edges are read for
     a steward, so a new relationship, kind, class term or approval shows its proposal."""
     rels = [
         dict(r._mapping)

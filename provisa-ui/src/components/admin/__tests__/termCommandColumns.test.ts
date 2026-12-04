@@ -37,6 +37,7 @@ const TERM = {
   tags: [],
   edges_out: [],
   edges_in: [],
+  edges_rejected: [],
   experts: [],
   refs: [],
   command_refs: [{ command_name: "lookup", column_name: "ssn" }],

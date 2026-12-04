@@ -11970,5 +11970,8 @@
   "ru/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "ru/yourData.json::yourData.rest": "REST",
   "ru/yourData.json::yourData.sql": "SQL",
-  "ru/yourData.json::yourData.title": "Your data"
+  "ru/yourData.json::yourData.title": "Your data",
+  "ru/glossaryTab.json::glossaryTab.rejectEdge": "Reject",
+  "ru/glossaryTab.json::glossaryTab.rejectedEdges": "Rejected",
+  "ru/glossaryTab.json::glossaryTab.restoreEdge": "Restore"
 }

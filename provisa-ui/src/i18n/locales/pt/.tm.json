@@ -11970,5 +11970,8 @@
   "pt/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "pt/yourData.json::yourData.rest": "REST",
   "pt/yourData.json::yourData.sql": "SQL",
-  "pt/yourData.json::yourData.title": "Your data"
+  "pt/yourData.json::yourData.title": "Your data",
+  "pt/glossaryTab.json::glossaryTab.rejectEdge": "Reject",
+  "pt/glossaryTab.json::glossaryTab.rejectedEdges": "Rejected",
+  "pt/glossaryTab.json::glossaryTab.restoreEdge": "Restore"
 }
