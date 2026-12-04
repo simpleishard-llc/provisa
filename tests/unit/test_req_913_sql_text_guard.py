@@ -215,13 +215,33 @@ def test_every_non_sql_scope_still_holds_its_text():
     [
         # The client's SQL statement parsed beside the SPARQL text.
         ("provisa/sparql/pushdown.py", "narrowed_query", "parse-text"),
-        # INSERT ... RETURNING beside the Cypher RETURN items.
-        ("provisa/cypher/merge_writer.py", "_merge_part", "fstring"),
     ],
 )
 def test_sql_in_a_non_sql_scope_is_still_found(found, key):
-    """A NON_SQL entry narrowed by kind or target leaves the SQL in its scope flagged."""
+    """A NON_SQL entry narrowed by kind leaves the SQL in its scope flagged."""
     assert found[key] >= 1, key
+
+
+# The live _merge_part builds its INSERT ... RETURNING as a SQLGlot tree, so the target narrowing
+# is shown on a stage of the same shape: the Cypher RETURN items assigned to ``returned`` are not
+# flagged, an SQL text in the same scope is.
+_TARGET_STAGE = """
+async def _merge_part(items, insert, needed):
+    returned = ", ".join(f"{v}.{p} AS key{i}" for i, (v, p) in enumerate(items))
+    sql = f"{insert} RETURNING {needed}"
+    return returned, sql
+"""
+
+
+def test_sql_beside_a_non_sql_target_is_still_found():
+    """A NON_SQL entry narrowed by target leaves an SQL text assigned to another name flagged."""
+    narrowed = scan.scan_source("provisa/cypher/merge_writer.py", _TARGET_STAGE)
+    unscoped = scan.scan_source("provisa/compiler/synthetic_stage.py", _TARGET_STAGE)
+    assert [(s.scope, s.kind, s.line) for s in narrowed] == [("_merge_part", "fstring", 4)]
+    assert [(s.scope, s.kind, s.line) for s in unscoped] == [
+        ("_merge_part", "fstring", 3),
+        ("_merge_part", "fstring", 4),
+    ]
 
 
 @pytest.mark.parametrize(

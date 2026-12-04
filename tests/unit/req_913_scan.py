@@ -177,8 +177,8 @@ NON_SQL: tuple[NonSql, ...] = (
         "provisa/cypher/merge_writer.py",
         "_merge_part",
         "Cypher",
-        "the RETURN items (v.p AS key) of the Cypher read of a MERGE pattern; the SQL INSERT ... "
-        "RETURNING in the same function stays flagged",
+        "the RETURN items (v.p AS key) of the Cypher read of a MERGE pattern; any SQL text in the "
+        "same function stays flagged",
         kinds=frozenset({"fstring"}),
         target="returned",
     ),
