@@ -47,7 +47,6 @@ from collections.abc import Collection, Mapping
 from typing import Any
 from dataclasses import dataclass, replace
 
-import sqlglot
 import sqlglot.expressions as exp
 from sqlglot.dialects.postgres import Postgres
 from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
@@ -474,7 +473,7 @@ def _command_table_reads(tbl: exp.Table, command: dict) -> list[tuple[exp.Table,
             continue
         value = values[i]
         named = (
-            sqlglot.parse_one(value.this, into=exp.Table, dialect="postgres")
+            exp.to_table(value.this, dialect="postgres")
             if isinstance(value, exp.Literal) and value.is_string
             else exp.table_(value.sql(dialect="postgres"))
         )

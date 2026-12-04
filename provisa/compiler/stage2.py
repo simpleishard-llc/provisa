@@ -17,7 +17,6 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.compiler.cte_utils import physical_tables
@@ -2183,7 +2182,7 @@ def _read_key_partner(
     side: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
 ) -> tuple[exp.Column, exp.Select] | None:
     """For ``side``, the key a relationship's grouped read is joined back by
-    (``sql_selection.rel_read``: ``t1.k AS "_key0"``, LEFT JOIN ... ON r."_key0" = t0.k), the
+    (``sql_selection.grouped_read``: ``t1.k AS "_key0"``, LEFT JOIN ... ON r."_key0" = t0.k), the
     column of the statement around the read it equals and the SELECT that joins the read; None
     for any other column. The read numbers its rows in a derived table (READ_ROWS) or is that
     SELECT itself."""
@@ -3065,14 +3064,6 @@ def apply_row_cap(
     """Inject or cap a query's LIMIT to ``cap`` (no-op when ``cap`` is None), in place; the
     statement returned is a new root where a subquery is put round it (:func:`_limit_ceiling`)."""
     return tree if cap is None else _limit_ceiling(tree, cap)
-
-
-def _apply_limit_ceiling(sql: str, ceiling: int) -> str:
-    """:func:`_limit_ceiling` on a statement given as text (a compiled statement); one already
-    within the ceiling is returned byte-identical."""
-    tree = sqlglot.parse_one(sql, read="postgres")
-    bounded = _limit_ceiling(tree.copy(), ceiling)
-    return sql if bounded == tree else bounded.sql(dialect="postgres")
 
 
 def _limit_ceiling(tree: exp.Expr, ceiling: int) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
