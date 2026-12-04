@@ -156,8 +156,15 @@ def test_an_entity_refresh_on_clickhouse_is_refused_by_name(clickhouse, chdb_run
         7,
         "pg",
         "public",
+        # REQ-2281 (amended 2026-12-02): the table's key locates the entity's rows.
         Grounding(
-            "crm", "customers", f'"{db}"."customers"', "email", "identifier", "email_address"
+            "crm",
+            "customers",
+            f'"{db}"."customers"',
+            "email",
+            "identifier",
+            "email_address",
+            key_columns=("id",),
         ),
     )
     plan = EntityPlan(3, Entity(name="party"), [grounded], [])
