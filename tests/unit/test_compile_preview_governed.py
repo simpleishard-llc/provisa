@@ -115,3 +115,15 @@ async def test_the_preview_shows_a_join_on_a_masked_key_reading_the_mask(monkeyp
 async def test_the_preview_carries_the_row_filter_and_the_row_cap_the_run_applies(monkeypatch):
     shown = await _shown(monkeypatch)
     assert '"t0"."region" = \'east\'' in shown and "LIMIT 50" in shown
+
+
+async def test_the_preview_carries_the_governed_tree_beside_its_text(monkeypatch):
+    # REQ-913: the semantic statement shown is made from the governed tree, not a parse of its text.
+    import provisa.api.app as app_mod
+
+    ctx, state = _state()
+    monkeypatch.setattr(app_mod, "state", state, raising=False)
+    shown, _mv = await _apply_pipeline_transforms(_compiled(), ctx, "analyst", [], state)
+    tree = shown.statement_tree
+    assert tree is not None
+    assert tree.sql(dialect="postgres") == shown.sql
