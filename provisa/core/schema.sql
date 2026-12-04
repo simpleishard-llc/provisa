@@ -1922,6 +1922,17 @@ CREATE TABLE IF NOT EXISTS contract_type_checks (
     failing    JSONB NOT NULL
 );
 
+-- REQ-2371 (amended 2026-12-03, kind checks run on demand and on a schedule): the latest scheduled
+-- run of the relationship kind checks: when it ran, how many findings each check listed
+-- (``counts``: check -> findings), and how many checks it did not run for want of a read right.
+-- Counts only, never a value.
+CREATE TABLE IF NOT EXISTS relationship_check_runs (
+    id      INTEGER PRIMARY KEY CHECK (id = 1),
+    ran_at  TIMESTAMPTZ NOT NULL,
+    counts  JSONB NOT NULL,
+    unread  INTEGER NOT NULL
+);
+
 -- Relationship Discovery Candidates (Phase R)
 CREATE TABLE IF NOT EXISTS relationship_candidates (
     id              SERIAL PRIMARY KEY,

@@ -47,6 +47,8 @@
     "relationshipsMore": "और {{count}} अधिक",
     "relationshipsUnread_one": "उस डेटा पर {{count}} जाँच नहीं चलाई गई जिसे आप पढ़ नहीं सकते",
     "relationshipsUnread_other": "उस डेटा पर {{count}} जाँचें नहीं चलाई गईं जिसे आप पढ़ नहीं सकते",
+    "relationshipsScheduled": "{{when}} की निर्धारित जाँच में मिले निष्कर्ष",
+    "relationshipsScheduledNone": "निर्धारित जाँचें अभी तक नहीं चली हैं",
     "unresolvableTitle": "बिना कुंजी वाली इकाई तालिकाएँ",
     "unresolvableCount": "तालिकाएँ जिनकी पंक्तियों का पता नहीं लगाया जा सकता",
     "unresolvableTable": "{{domain}} में {{entity}}: {{table}} ({{columns}}) की कोई कुंजी नहीं है",

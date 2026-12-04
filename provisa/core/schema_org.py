@@ -1610,6 +1610,20 @@ contract_type_checks = Table(
     CheckConstraint("outcome IN ('pass', 'fail')", name="contract_type_checks_outcome_check"),
 )
 
+# REQ-2371 (amended 2026-12-03, kind checks run on demand and on a schedule): the latest scheduled
+# run of the relationship kind checks (provisa.scheduler.relationship_checks): when it ran, how many
+# findings each check listed, and how many checks it did not run for want of a read right. Counts
+# only, never a value: what a check finds is listed to a reader under their own role.
+relationship_check_runs = Table(
+    "relationship_check_runs",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=False),
+    Column("ran_at", DateTime(timezone=True), nullable=False),
+    Column("counts", JSON, nullable=False),
+    Column("unread", Integer, nullable=False),
+    CheckConstraint("id = 1", name="relationship_check_runs_id_check"),
+)
+
 relationship_candidates = Table(
     "relationship_candidates",
     metadata,
