@@ -247,6 +247,29 @@ describe("JoinCanvas metric drop (REQ-1322 / REQ-1321)", () => {
     expect(listed).toEqual(["orders.status", "customers.region"]);
   });
 
+  it("labels a role-playing dimension readably; checking it sends its path name", async () => {
+    // REQ-1319 (amended 2026-12-04): dim_date reached by order and ship dates, once per path.
+    const user = userEvent.setup();
+    const onGenerateSql = vi.fn();
+    render(
+      <JoinCanvas
+        tables={[factTable]}
+        metrics={[
+          { ...revenueMetric, dimensions: ["order_date.dim_date.year", "ship_date.dim_date.year"] },
+        ]}
+        onGenerateSql={onGenerateSql}
+      />,
+    );
+    dropMetric("revenue");
+    expect(screen.getByText("dim_date.year (order_date)")).toBeInTheDocument();
+    expect(screen.getByText("dim_date.year (ship_date)")).toBeInTheDocument();
+    await user.click(screen.getByTestId("canvas-metric-dim-revenue-ship_date.dim_date.year"));
+    await user.click(screen.getByText("→ SQL"));
+    expect(onGenerateSql).toHaveBeenLastCalledWith(
+      "SELECT ship_date.dim_date.year, value\nFROM metrics.revenue\nGROUP BY ship_date.dim_date.year",
+    );
+  });
+
   it("says a metric has no dimensions when the server lists none", () => {
     render(
       <JoinCanvas

@@ -170,6 +170,34 @@ describe("a metric's Query it line", () => {
     expect(offered).toEqual(DIMENSIONS);
   });
 
+  it("labels a role-playing dimension readably and sends its path name (REQ-1319)", async () => {
+    // order_date.dim_date.year: dim_date reached by more than one path, named by the path.
+    surfaces.commands = [];
+    const roles = ["order_date.dim_date.year", "ship_date.month_id.dim_month.month_name"];
+    routed(<MetricQueryLinks metric={METRIC} dimensions={roles} actingRole="analyst" />);
+    await userEvent.click(screen.getByRole("textbox", { name: "Group by (optional)" }));
+    const offered = (await screen.findAllByRole("option", { hidden: true })).map(
+      (o) => o.textContent,
+    );
+    expect(offered).toEqual([
+      "dim_date.year (order_date)",
+      "dim_month.month_name (ship_date → month_id)",
+    ]);
+    await userEvent.click(
+      await screen.findByRole("option", { name: "dim_date.year (order_date)", hidden: true }),
+    );
+    await userEvent.click(screen.getByTestId("metric-query-sql"));
+    expect(opened()).toEqual({
+      to: "/sql",
+      state: {
+        sql:
+          `SELECT order_date.dim_date.year, value FROM metrics.${METRIC} ` +
+          "GROUP BY order_date.dim_date.year",
+        autoRun: true,
+      },
+    });
+  });
+
   it("draws no picker for a metric with no dimensions; its grand total still opens", async () => {
     surfaces.commands = [];
     routed(<MetricQueryLinks metric={METRIC} dimensions={[]} actingRole="analyst" />);

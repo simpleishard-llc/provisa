@@ -19,6 +19,7 @@ import { approvedEdges, buildJoinSql, type ApprovedJoin } from "../../components
 import { fetchApprovedJoins } from "../../api/admin";
 import type { CanvasTable, CanvasJoin, CanvasMetric, JoinCanvasProps } from "./types";
 import type { Metric, ListedTable } from "../../types/admin";
+import { dimensionLabel } from "../metrics/metricQueries";
 
 // REQ-1322: metric card on the canvas. Distinct accent styling; checkboxes pick
 // the dimensions the semantic query groups by. The UI never generates joins or
@@ -126,7 +127,7 @@ function MetricCanvasCard({
           <Checkbox
             key={dim}
             size="xs"
-            label={dim}
+            label={dimensionLabel(dim)}
             checked={selectedDims.has(dim)}
             onChange={() => onToggleDim(dim)}
             data-testid={`canvas-metric-dim-${metric.name}-${dim}`}

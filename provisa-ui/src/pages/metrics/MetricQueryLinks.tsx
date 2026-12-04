@@ -24,7 +24,13 @@ import { MultiSelect } from "../../components/MultiSelect";
 import { QuerySurfaceRow } from "../../components/relationships/RelationshipQueryLinks";
 import { useRelationshipSurfaces } from "../../components/relationships/useRelationshipSurfaces";
 import { servedCommand } from "../../components/commands/commandQueries";
-import { QUERY_METRIC, metricQueryLink, metricSurfaces, type MetricSurface } from "./metricQueries";
+import {
+  QUERY_METRIC,
+  dimensionLabel,
+  metricQueryLink,
+  metricSurfaces,
+  type MetricSurface,
+} from "./metricQueries";
 
 export function MetricQueryLinks({
   metric,
@@ -32,7 +38,8 @@ export function MetricQueryLinks({
   actingRole,
 }: {
   metric: string;
-  /** The metric's dimensions as the server states them (Metric.dimensions), each table.column. */
+  /** The metric's dimensions as the server states them (Metric.dimensions), each table.column or
+   *  a role-playing dimension's path.table.column; the picker shows dimensionLabel, sends the name. */
   dimensions: readonly string[];
   /** The role Explore runs as: every metric the list shows is one it reads. */
   actingRole: string | null;
@@ -70,7 +77,7 @@ export function MetricQueryLinks({
           <FormField size="long" hint={t("metricsPage.queryGrainHint")}>
             <MultiSelect
               label={t("metricsPage.queryGrain")}
-              options={dimensions.map((d) => ({ id: d, label: d }))}
+              options={dimensions.map((d) => ({ id: d, label: dimensionLabel(d) }))}
               value={grain}
               onChange={setGrain}
             />

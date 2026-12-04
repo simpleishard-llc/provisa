@@ -20,6 +20,7 @@ import { DetailFields } from "../../components/detail/DetailFields";
 import { TagControl } from "../../components/TagControl";
 import { EntityLink } from "../../components/EntityLink";
 import { MetricQueryLinks } from "./MetricQueryLinks";
+import { dimensionLabel } from "./metricQueries";
 
 interface MetricDetailPanelProps {
   /** REQ-2259: the Context group's Metrics page -- no Edit, Duplicate or Delete, no tag edits,
@@ -153,7 +154,7 @@ export function MetricDetailPanel({
                 data-testid={`metric-dimensions-${m.name}`}
               >
                 {m.dimensions.length
-                  ? m.dimensions.join(", ")
+                  ? m.dimensions.map(dimensionLabel).join(", ")
                   : t("metricsPage.detail.noDimensions")}
               </Text>
             ),

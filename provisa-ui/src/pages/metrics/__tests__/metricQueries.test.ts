@@ -18,7 +18,13 @@ import { describe, expect, it } from "vitest";
 import { RoleSchema, type MetaReader } from "../../../api/metaGraph";
 import type { ServedCommand } from "../../../components/commands/commandQueries";
 import type { QueryLink } from "../../../components/relationships/relationshipQueries";
-import { metricQueryLink, metricSql, metricSurfaces, type MetricSurface } from "../metricQueries";
+import {
+  dimensionLabel,
+  metricQueryLink,
+  metricSql,
+  metricSurfaces,
+  type MetricSurface,
+} from "../metricQueries";
 
 interface Examples {
   metric: { name: string };
@@ -126,5 +132,24 @@ describe("a metric's query on each surface", () => {
       grpcCommand: "served_grpc_name",
       grpcBody: { name: "served_grpc_name" },
     });
+  });
+});
+
+describe("dimensionLabel (REQ-1319, amended 2026-12-04)", () => {
+  it("shows a table.column dimension as named", () => {
+    expect(dimensionLabel("dim_pet.species")).toBe("dim_pet.species");
+  });
+
+  it("shows a role-playing dimension as its table and column beside its path", () => {
+    expect(dimensionLabel("order_date.dim_date.year")).toBe("dim_date.year (order_date)");
+    expect(dimensionLabel("ship_date.month_id.dim_month.month_name")).toBe(
+      "dim_month.month_name (ship_date → month_id)",
+    );
+  });
+
+  it("writes a role-playing dimension into SQL by its path name", () => {
+    expect(metricSql("m", ["order_date.dim_date.year"])).toBe(
+      "SELECT order_date.dim_date.year, value FROM metrics.m GROUP BY order_date.dim_date.year",
+    );
   });
 });

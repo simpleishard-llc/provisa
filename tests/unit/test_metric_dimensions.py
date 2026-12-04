@@ -235,6 +235,196 @@ def test_semantic_sql_writes_qualified_dimensions():
     )
 
 
-def test_semantic_sql_refuses_a_deeper_path():
-    with pytest.raises(ValueError, match="invalid metric identifier"):
-        metric_semantic_sql("m", ["a.b.c"])
+def test_semantic_sql_refuses_a_name_that_is_not_dotted_identifiers():
+    for bad in ("a..b", "a.b.", "a.1b", "a.b; DROP TABLE x"):
+        with pytest.raises(ValueError, match="invalid metric identifier"):
+            metric_semantic_sql("m", [bad])
+
+
+# ── one-to-one relationships and role-playing dimensions (REQ-1319, amended 2026-12-04) ──────
+#
+#   fact_orders --order_date--> dim_date   (many-to-one)
+#   fact_orders --ship_date---> dim_date   (many-to-one: dim_date plays two roles)
+#   dim_date    --month_id----> dim_month  (many-to-one: reached through both roles)
+#   fact_orders --customer_id-> dim_customer (many-to-one)
+#   dim_customer <-> customer_profile      (one-to-one, declared from the profile's side)
+
+ORDER_TABLES = [
+    _table(20, "fact_orders", "id", "order_date", "ship_date", "customer_id", "amount", pk=("id",)),
+    _table(21, "dim_date", "date_key", "year", "month_id", pk=("date_key",)),
+    _table(22, "dim_month", "month_id", "month_name", pk=("month_id",)),
+    _table(23, "dim_customer", "id", "name", pk=("id",)),
+    _table(24, "customer_profile", "customer_id", "segment"),
+]
+ORDER_RELATIONSHIPS = [
+    _rel(20, "order_date", 21, "date_key", "many-to-one"),
+    _rel(20, "ship_date", 21, "date_key", "many-to-one"),
+    _rel(21, "month_id", 22, "month_id", "many-to-one"),
+    _rel(20, "customer_id", 23, "id", "many-to-one"),
+    _rel(24, "customer_id", 23, "id", "one-to-one"),
+]
+ORDER_SUM = Metric(
+    name="fact_orders_amount_sum", expression="SUM(fact_orders.amount)", from_fact="fact_orders"
+)
+
+
+def _order_dims() -> list[str]:
+    return metric_dimensions(ORDER_SUM, ORDER_TABLES, ORDER_RELATIONSHIPS, [ORDER_SUM])
+
+
+def test_one_to_one_relationship_is_followed():
+    assert "customer_profile.segment" in _order_dims()
+
+
+def test_one_to_one_declared_from_the_fact_is_followed():
+    tables = [
+        _table(1, "orders", "id", "status", "amount", pk=("id",)),
+        _table(2, "order_extra", "order_id", "gift_note"),
+    ]
+    metric = Metric(name="orders_amount_sum", expression="SUM(orders.amount)", from_fact="orders")
+    rels = [_rel(1, "id", 2, "order_id", "one-to-one")]
+    assert metric_dimensions(metric, tables, rels, [metric]) == [
+        "orders.status",
+        "order_extra.gift_note",
+    ]
+
+
+def test_role_playing_dimension_is_listed_once_per_path_named_by_the_path():
+    dims = _order_dims()
+    assert {"order_date.dim_date.year", "ship_date.dim_date.year"} <= set(dims)
+    assert "dim_date.year" not in dims
+
+
+def test_a_table_reached_through_a_role_is_named_by_the_whole_path():
+    dims = _order_dims()
+    assert {
+        "order_date.month_id.dim_month.month_name",
+        "ship_date.month_id.dim_month.month_name",
+    } <= set(dims)
+    assert "dim_month.month_name" not in dims
+
+
+def test_role_playing_list_in_reach_order():
+    assert _order_dims() == [
+        "order_date.dim_date.year",
+        "ship_date.dim_date.year",
+        "dim_customer.name",
+        "order_date.month_id.dim_month.month_name",
+        "ship_date.month_id.dim_month.month_name",
+        "customer_profile.segment",
+    ]
+
+
+def test_served_dimensions_reads_the_table_and_column_of_a_path_name():
+    from provisa.compiler.metric_dimensions import served_dimensions
+
+    served = {(21, "year")}
+    assert served_dimensions(
+        _order_dims(), ORDER_TABLES, lambda tid, col: (tid, col) in served
+    ) == ["order_date.dim_date.year", "ship_date.dim_date.year"]
+
+
+def _order_registry() -> dict:
+    return {
+        t["table_name"]: {"id": t["id"], "columns": [c["column_name"] for c in t["columns"]]}
+        for t in ORDER_TABLES
+    }
+
+
+def _order_duck():
+    conn = duckdb.connect()
+    conn.execute(
+        "CREATE TABLE fact_orders (id INT, order_date INT, ship_date INT, customer_id INT, "
+        "amount DOUBLE)"
+    )
+    # Ordered in 2023 and 2024; shipped in 2024 and 2025.
+    conn.execute(
+        "INSERT INTO fact_orders VALUES (1, 1, 2, 1, 10), (2, 2, 3, 1, 20), (3, 1, 3, 2, 5)"
+    )
+    conn.execute("CREATE TABLE dim_date (date_key INT, year INT, month_id INT)")
+    conn.execute("INSERT INTO dim_date VALUES (1, 2023, 12), (2, 2024, 1), (3, 2025, 2)")
+    conn.execute("CREATE TABLE dim_month (month_id INT, month_name VARCHAR)")
+    conn.execute("INSERT INTO dim_month VALUES (12, 'dec'), (1, 'jan'), (2, 'feb')")
+    conn.execute("CREATE TABLE dim_customer (id INT, name VARCHAR)")
+    conn.execute("INSERT INTO dim_customer VALUES (1, 'ann'), (2, 'bob')")
+    conn.execute("CREATE TABLE customer_profile (customer_id INT, segment VARCHAR)")
+    conn.execute("INSERT INTO customer_profile VALUES (1, 'gold'), (2, 'silver')")
+    return conn
+
+
+def _order_run(sql: str) -> tuple[str, list]:
+    tree = sqlglot.parse_one(sql, read="postgres")
+    out = expand_metric_query(
+        tree, {ORDER_SUM.name: ORDER_SUM}, _order_registry(), ORDER_RELATIONSHIPS
+    )
+    assert out is not None
+    expanded = out.sql(dialect="duckdb")
+    return expanded, sorted(_order_duck().execute(expanded).fetchall())
+
+
+def test_each_role_groups_along_its_own_path():
+    _, by_order = _order_run(metric_semantic_sql(ORDER_SUM.name, ["order_date.dim_date.year"]))
+    _, by_ship = _order_run(metric_semantic_sql(ORDER_SUM.name, ["ship_date.dim_date.year"]))
+    assert by_order == [(2023, 15.0), (2024, 20.0)]
+    assert by_ship == [(2024, 10.0), (2025, 25.0)]
+
+
+def test_a_role_joins_along_its_foreign_key():
+    expanded, _ = _order_run(metric_semantic_sql(ORDER_SUM.name, ["ship_date.dim_date.year"]))
+    assert "fact_orders.ship_date = ship_date__dim_date.date_key" in expanded
+    assert "order_date" not in expanded
+
+
+def test_both_roles_in_one_query_join_the_table_twice():
+    expanded, rows = _order_run(
+        metric_semantic_sql(ORDER_SUM.name, ["order_date.dim_date.year", "ship_date.dim_date.year"])
+    )
+    assert expanded.count("JOIN dim_date AS") == 2
+    assert rows == [(2023, 2024, 10.0), (2023, 2025, 5.0), (2024, 2025, 20.0)]
+
+
+def test_both_roles_in_one_query_are_named_by_their_paths():
+    tree = sqlglot.parse_one(
+        metric_semantic_sql(
+            ORDER_SUM.name, ["order_date.dim_date.year", "ship_date.dim_date.year"]
+        ),
+        read="postgres",
+    )
+    out = expand_metric_query(
+        tree, {ORDER_SUM.name: ORDER_SUM}, _order_registry(), ORDER_RELATIONSHIPS
+    )
+    assert out is not None
+    assert out.named_selects[:2] == ["order_date.dim_date.year", "ship_date.dim_date.year"]
+
+
+def test_a_two_hop_role_joins_every_hop_of_its_path():
+    _, rows = _order_run(
+        metric_semantic_sql(ORDER_SUM.name, ["ship_date.month_id.dim_month.month_name"])
+    )
+    assert rows == [("feb", 25.0), ("jan", 10.0)]
+
+
+def test_one_to_one_dimension_groups():
+    _, rows = _order_run(metric_semantic_sql(ORDER_SUM.name, ["customer_profile.segment"]))
+    assert rows == [("gold", 30.0), ("silver", 5.0)]
+
+
+def test_every_listed_role_playing_dimension_expands_and_groups():
+    for dim in _order_dims():
+        _, rows = _order_run(metric_semantic_sql(ORDER_SUM.name, [dim]))
+        assert sum(r[-1] for r in rows) == 35.0, dim
+
+
+def test_a_filter_on_a_role_joins_along_its_path():
+    _, rows = _order_run(metric_semantic_sql(ORDER_SUM.name, [], "ship_date.dim_date.year = 2025"))
+    assert rows == [(25.0,)]
+
+
+def test_a_role_playing_table_named_without_its_path_is_refused():
+    with pytest.raises(ValueError, match="more than one path; name one"):
+        _order_run(metric_semantic_sql(ORDER_SUM.name, ["dim_date.year"]))
+
+
+def test_an_unknown_path_is_refused():
+    with pytest.raises(ValueError, match="more than one path; name one"):
+        _order_run(metric_semantic_sql(ORDER_SUM.name, ["due_date.dim_date.year"]))
