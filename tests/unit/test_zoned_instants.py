@@ -169,6 +169,15 @@ def test_trino_writes_the_zone_into_each_read(name):
     assert _TIMESTAMP_ZONE in sql
 
 
+@pytest.mark.parametrize("set_zone", [s for s in _SESSIONS if s != "SET TimeZone = 'UTC'"])
+def test_trino_start_of_a_day_off_utc_names_its_unit(set_zone):
+    """The session's start of a day on Trino names the unit the statement asked for: no template
+    hole is left in the SQL Trino reads (REQ-913, REQ-2171)."""
+    sql = _in_session(set_zone, lambda: transpile_to_trino(statement("trunc"), generated=False))
+    assert "__" not in sql
+    assert "date_trunc('day'" in sql.lower()
+
+
 def test_trino_text_is_postgresqls_on_utc_too():
     assert _TIMESTAMP_ZONE in transpile_to_trino(statement("text"), generated=False)
 

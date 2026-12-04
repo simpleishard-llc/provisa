@@ -11,10 +11,10 @@
 """A form authored as SQL text, parsed once into a template whose holes take nodes (REQ-913).
 
 A form's text is a constant of its module, or text authored once at import from constants. Each
-hole is a column named ``__<name>`` (``__0``, ``__1`` ... for positional holes), or a lambda's
-parameter of that name, and :func:`fill` puts a node in each: a subtree of the statement, a number
-as its literal, or a name (a column where the template reads a column, an identifier where it
-names a lambda's parameter). No request's value and no rendered SQL is ever written into the text:
+hole is a column named ``__<name>`` (``__0``, ``__1`` ... for positional holes), a lambda's
+parameter of that name, or that name in a unit's place (read as a unit, in upper case), and
+:func:`fill` puts a node in each: a subtree of the statement, a number as its literal, or a name (a
+column where the template reads a column, an identifier where it names a lambda's parameter). No request's value and no rendered SQL is ever written into the text:
 the template is parsed once per text and dialect, and copied for each use."""
 
 # Requirements: REQ-913
@@ -58,6 +58,7 @@ def fill(written: str, *args: Filling, dialect: str = "postgres", **named: Filli
     that no value is given for is a mistake in the form, raised."""
     holes = {f"__{at}": value for at, value in enumerate(args)}
     holes.update({f"__{name}": value for name, value in named.items()})
+    units = {name.upper(): value for name, value in holes.items()}
     tree = template(written, dialect).copy()
     for hole in list(tree.find_all(exp.Column)):
         items = holes.get(hole.name) if not hole.table else None
@@ -79,6 +80,10 @@ def fill(written: str, *args: Filling, dialect: str = "postgres", **named: Filli
             and not isinstance(node.parent, exp.Column)
         ):
             return _node(holes[node.name], column=False)
+        if isinstance(node, exp.Var) and node.name.startswith("__"):
+            # A hole in a unit's place (date_trunc(__unit, ...)) is read as a unit, a Var the
+            # parser upper-cases: it takes the value given for its name in any case.
+            return _node(units[node.name.upper()], column=False)
         return node
 
     # transform does not visit what it put: a filled subtree is never read as the template's.
