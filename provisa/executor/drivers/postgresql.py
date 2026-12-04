@@ -41,7 +41,7 @@ import weakref
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, LiteralString, cast
 
 import psycopg
 from psycopg import sql as pg_sql
@@ -208,7 +208,28 @@ _TRAILING_LIMIT = re.compile(
 )
 # The one server-side cursor a pooled connection holds at a time. A fixed name, so DECLARE / FETCH
 # / CLOSE are the same text for every stream on the connection and are prepared once.
-_CURSOR = '"provisa_direct"'
+_CURSOR = pg_sql.Identifier("provisa_direct")
+
+
+# REQ-913: DECLARE / FETCH / CLOSE are the driver's runtime statements around the governed one, a
+# form SQLGlot carries only as a Command, so they are written by the driver's own composition
+# (psycopg.sql, every name an Identifier and every count a Literal). psycopg's server-side cursor
+# was considered: it sends them unprepared, and a repeated stream's cursor statements are prepared
+# once on the connection (test_pg_direct_prepared).
+def _declare(statement: str) -> pg_sql.Composed:
+    """``statement`` (its values bound as parameters) opened as the stream's cursor."""
+    return pg_sql.SQL("DECLARE {} NO SCROLL CURSOR FOR {}").format(
+        _CURSOR, pg_sql.SQL(cast(LiteralString, statement))
+    )
+
+
+def _fetch(rows: int) -> pg_sql.Composed:
+    """The next ``rows`` rows of the stream's cursor."""
+    return pg_sql.SQL("FETCH FORWARD {} FROM {}").format(pg_sql.Literal(int(rows)), _CURSOR)
+
+
+def _close_cursor() -> pg_sql.Composed:
+    return pg_sql.SQL("CLOSE {}").format(_CURSOR)
 
 
 def _tell_zone(conn: psycopg.Connection[Any], sql: str) -> None:
@@ -305,12 +326,10 @@ class _PgDirectStream(DirectResultStream):  # REQ-1190
             # transaction is opened explicitly and committed in close().
             conn.execute(_q("BEGIN"))
             _tell_zone(conn, self._sql)
-            sql, args = _exec_args(
-                f"DECLARE {_CURSOR} NO SCROLL CURSOR FOR {self._sql}", self._params
-            )
+            sql, args = _exec_args(self._sql, self._params)
             with request_deadline.cancel_on_deadline(conn.cancel):
-                conn.execute(_q(sql), args)
-                cur = conn.execute(_q(f"FETCH FORWARD {int(first_batch)} FROM {_CURSOR}"))
+                conn.execute(_declare(sql), args)
+                cur = conn.execute(_fetch(first_batch))
                 self._first = [tuple(r) for r in cur.fetchall()]
             desc = cur.description or []
             self.column_names = [d.name for d in desc]
@@ -344,7 +363,7 @@ class _PgDirectStream(DirectResultStream):  # REQ-1190
         if self._conn is None:
             return []  # a bounded read: its one batch has been handed over
         with request_deadline.cancel_on_deadline(self._conn.cancel):
-            cur = self._conn.execute(_q(f"FETCH FORWARD {int(size)} FROM {_CURSOR}"))
+            cur = self._conn.execute(_fetch(size))
             return [tuple(r) for r in cur.fetchall()]
 
     # Async only for the DirectResultStream awaitable contract; releases synchronously in-thread.
@@ -366,7 +385,7 @@ class _PgDirectStream(DirectResultStream):  # REQ-1190
                     # cursor. The request ends with the deadline's error, not a refused CLOSE.
                     conn.execute(_q("ROLLBACK"))
                 else:
-                    conn.execute(_q(f"CLOSE {_CURSOR}"))
+                    conn.execute(_close_cursor())
                     conn.execute(_q("COMMIT"))
             finally:
                 # A failed close leaves the transaction open or the connection broken: putconn
