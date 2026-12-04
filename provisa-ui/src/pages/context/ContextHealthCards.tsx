@@ -11,7 +11,7 @@
 // REQ-2259: Context Health's cards, each built only from a signal already specified and each
 // number linked to the page it counts, drawn as a link only for a viewer holding that page's right.
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Alert, Card, Code, Divider, Group, Loader, Stack, Text, Title } from "@mantine/core";
 import { EntityLink, EntityPageLink } from "../../components/EntityLink";
@@ -48,6 +48,7 @@ import { fetchReviewsDue, type DocumentReviewsDue } from "../../api/referenceLib
 import { fetchReview, fetchSyncing, type SyncEntry } from "../../api/syncing";
 import { detailHref } from "../../components/list/useDetailParam";
 import { REVIEWS_DUE_PARAM } from "../library/libraryParts";
+import { inViewDomains, useViewDomains } from "../../lib/viewDomains";
 
 /** A read a card shows: loading, its value, or the server's refusal in words. */
 type Read<T> =
@@ -70,6 +71,18 @@ function useRead<T>(load: () => Promise<T>, seq = 0): Read<T> {
     };
   }, [load, seq]);
   return held === null || held.seq !== seq ? { state: "loading" } : held.read;
+}
+
+/** REQ-2259 (amended 2026-12-04): ``load`` of the navbar's narrowing (useViewDomains; null for
+ * none), read again whenever the narrowing or ``seq`` changes: every card counts only the selected
+ * domains, and clearing the filter counts everything the role reads. */
+function useViewRead<T>(
+  load: (within: ReadonlySet<string> | null) => Promise<T>,
+  seq = 0,
+): Read<T> {
+  const within = useViewDomains();
+  const bound = useCallback(() => load(within), [load, within]);
+  return useRead(bound, seq);
 }
 
 function HealthCard({
@@ -147,9 +160,9 @@ const TERM_COUNTS = {
 
 type TermCount = keyof typeof TERM_COUNTS;
 
-async function termCounts(): Promise<Record<TermCount, number>> {
-  // Every status, as the Ontology page's list reads them.
-  const terms = await listGlossaryTerms("", true);
+async function termCounts(within: ReadonlySet<string> | null): Promise<Record<TermCount, number>> {
+  // Every status, as the Ontology page's list reads them, of the domains in view.
+  const terms = await listGlossaryTerms("", true, within === null ? null : [...within]);
   const counted = (key: TermCount) =>
     terms.filter((term) => matchesTermFilters(term, { ...NO_TERM_FILTERS, ...TERM_COUNTS[key] }))
       .length;
@@ -171,7 +184,7 @@ const TERM_ROWS: { key: TermCount; label: string; testId: string }[] = [
 /** Terms visible to agents, approved and reaching data, approved but reaching none, drafts. */
 export function TermsCard({ seq }: { seq: number }) {
   const { t } = useTranslation();
-  const read = useRead(termCounts, seq);
+  const read = useViewRead(termCounts, seq);
   return (
     <HealthCard title={t("contextHealth.termsTitle")} testId="health-terms">
       <Body read={read} testId="health-terms">
@@ -198,7 +211,7 @@ const DRIFT_REPORT = detailHref("reports", "ontology_quality");
 
 export function DriftCard() {
   const { t } = useTranslation();
-  const read = useRead<OntologyDrift>(fetchOntologyDrift);
+  const read = useViewRead<OntologyDrift>(fetchOntologyDrift);
   return (
     <HealthCard title={t("contextHealth.driftTitle")} testId="health-drift">
       <Body read={read} testId="health-drift">
@@ -242,7 +255,9 @@ const total = (rows: { awaiting: number }[], hidden: number) =>
 /** Classification detections no one has accepted or rejected, per table the viewer reads. */
 export function ClassificationCard() {
   const { t } = useTranslation();
-  const read = useRead<{ tables: AwaitingTable[]; hidden: number }>(fetchClassificationAwaiting);
+  const read = useViewRead<{ tables: AwaitingTable[]; hidden: number }>(
+    fetchClassificationAwaiting,
+  );
   return (
     <HealthCard title={t("contextHealth.classificationTitle")} testId="health-classification">
       <Body read={read} testId="health-classification">
@@ -285,7 +300,7 @@ export function ClassificationCard() {
 /** REQ-2208: the documents whose citations hold review items. */
 export function DocumentsCard() {
   const { t } = useTranslation();
-  const read = useRead<{ documents: DocumentReviewsDue[] }>(fetchReviewsDue);
+  const read = useViewRead<{ documents: DocumentReviewsDue[] }>(fetchReviewsDue);
   return (
     <HealthCard title={t("contextHealth.documentsTitle")} testId="health-documents">
       <Body read={read} testId="health-documents">
@@ -360,7 +375,7 @@ function TagLossRow({ loss, index }: { loss: TagLoss; index: number }) {
  * listed when on a column the viewer reads, the rest counted. */
 export function TagsLostCard() {
   const { t } = useTranslation();
-  const read = useRead(fetchTagsLost);
+  const read = useViewRead(fetchTagsLost);
   return (
     <HealthCard title={t("contextHealth.tagsLostTitle")} testId="health-tags-lost">
       <Body read={read} testId="health-tags-lost">
@@ -401,9 +416,16 @@ async function waitingOf(entry: SyncEntry): Promise<Waiting> {
   }
 }
 
-async function syncRows(): Promise<{ entry: SyncEntry; waiting: Waiting }[]> {
+/** The entries working with a domain in view (an entry of no domain under every narrowing). */
+async function syncRows(
+  within: ReadonlySet<string> | null,
+): Promise<{ entry: SyncEntry; waiting: Waiting }[]> {
   const { entries } = await fetchSyncing();
-  return Promise.all(entries.map(async (entry) => ({ entry, waiting: await waitingOf(entry) })));
+  return Promise.all(
+    entries
+      .filter((entry) => inViewDomains(within, entry.domains))
+      .map(async (entry) => ({ entry, waiting: await waitingOf(entry) })),
+  );
 }
 
 const SYNC = "/context/sync";
@@ -431,7 +453,7 @@ function LastRun({ entry }: { entry: SyncEntry }) {
  * viewer holding Context Sync's right: every read behind it asks it. */
 export function SyncCard() {
   const { t } = useTranslation();
-  const read = useRead(syncRows);
+  const read = useViewRead(syncRows);
   return (
     <HealthCard title={t("contextHealth.syncTitle")} testId="health-sync">
       <Body read={read} testId="health-sync">
@@ -505,7 +527,7 @@ function VetoRow({ veto, index }: { veto: VetoedPair; index: number }) {
  * and both identifiers, listed when in a domain the viewer reaches; the rest counted. */
 export function VetoesCard() {
   const { t } = useTranslation();
-  const read = useRead(fetchEntityVetoes);
+  const read = useViewRead(fetchEntityVetoes);
   return (
     <HealthCard title={t("contextHealth.vetoesTitle")} testId="health-vetoes">
       <Body read={read} testId="health-vetoes">
@@ -537,7 +559,7 @@ export function VetoesCard() {
  * rest counted. */
 export function OversizedBlocksCard() {
   const { t } = useTranslation();
-  const read = useRead(fetchEntityBlocks);
+  const read = useViewRead(fetchEntityBlocks);
   return (
     <HealthCard title={t("contextHealth.blocksTitle")} testId="health-blocks">
       <Body read={read} testId="health-blocks">
@@ -768,10 +790,10 @@ function ConsistencySection({ c }: { c: RelationshipConsistency }) {
   );
 }
 
-async function relationshipHealth() {
+async function relationshipHealth(within: ReadonlySet<string> | null) {
   const [checks, consistency] = await Promise.all([
-    fetchSuspiciousRelationships(),
-    fetchRelationshipConsistency(),
+    fetchSuspiciousRelationships(within),
+    fetchRelationshipConsistency(within),
   ]);
   return { ...checks, consistency };
 }
@@ -783,7 +805,7 @@ async function relationshipHealth() {
  * rules 7 and 8: then the consistency counts (:func:`ConsistencySection`). */
 export function SuspiciousRelationshipsCard() {
   const { t } = useTranslation();
-  const read = useRead(relationshipHealth);
+  const read = useViewRead(relationshipHealth);
   return (
     <HealthCard title={t("contextHealth.relationshipsTitle")} testId="health-relationships">
       <Body read={read} testId="health-relationships">
@@ -820,17 +842,22 @@ const ENTITY_KINDS: { kind: EntityKind; label: string }[] = [
   { kind: "keyed", label: "contextHealth.entitiesKeyed" },
 ];
 
-async function entityKindCounts(): Promise<Record<EntityKind, number>> {
+/** The entities of the domains in view -- an entity's are its class term's (REQ-2281, amended
+ * 2026-12-04) -- by kind. The list is every entity, so it is narrowed here. */
+async function entityKindCounts(
+  within: ReadonlySet<string> | null,
+): Promise<Record<EntityKind, number>> {
   const { entities } = await fetchEntities();
+  const viewed = entities.filter((e) => inViewDomains(within, e.domains));
   return {
-    resolved: entities.filter((e) => e.kind === "resolved").length,
-    keyed: entities.filter((e) => e.kind === "keyed").length,
+    resolved: viewed.filter((e) => e.kind === "resolved").length,
+    keyed: viewed.filter((e) => e.kind === "keyed").length,
   };
 }
 
 export function EntitiesCard() {
   const { t } = useTranslation();
-  const read = useRead(entityKindCounts);
+  const read = useViewRead(entityKindCounts);
   return (
     <HealthCard title={t("contextHealth.entitiesTitle")} testId="health-entities">
       <Body read={read} testId="health-entities">
@@ -857,7 +884,7 @@ export function EntitiesCard() {
  * domain the viewer reaches; the rest counted. */
 export function UnresolvableCard() {
   const { t } = useTranslation();
-  const read = useRead(fetchUnresolvableTables);
+  const read = useViewRead(fetchUnresolvableTables);
   return (
     <HealthCard title={t("contextHealth.unresolvableTitle")} testId="health-unresolvable">
       <Body read={read} testId="health-unresolvable">

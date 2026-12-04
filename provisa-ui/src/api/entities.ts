@@ -12,6 +12,7 @@
 // cannot reach comes back as a count, never named.
 
 import { requestFailed, serverMessage } from "../i18n/serverMessage";
+import { selectedDomainsQuery } from "./selectedDomains";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
 
@@ -189,6 +190,9 @@ export interface EntitySummary {
   block_size_limit: number;
   owner: string | null;
   created_at: string | null;
+  /** REQ-2281 (amended 2026-12-04): its class term's domains, which the navbar Domains filter
+   * narrows the Entities page by. */
+  domains: string[];
   sources: EntitySource[];
   hidden_sources: number;
   scan: EntityScan;
@@ -390,16 +394,16 @@ export interface UnresolvableTable {
   columns: string[];
 }
 
-export const fetchUnresolvableTables = () =>
+export const fetchUnresolvableTables = (domains: ReadonlySet<string> | null) =>
   call<{ tables: UnresolvableTable[]; hidden_count: number }>(
     "fetchUnresolvableTables",
-    "/admin/entities/unresolvable",
+    `/admin/entities/unresolvable${selectedDomainsQuery(domains)}`,
   );
 
-export const fetchEntityVetoes = () =>
+export const fetchEntityVetoes = (domains: ReadonlySet<string> | null) =>
   call<{ vetoes: VetoedPair[]; hidden_count: number }>(
     "fetchEntityVetoes",
-    "/admin/entities/vetoes",
+    `/admin/entities/vetoes${selectedDomainsQuery(domains)}`,
   );
 
 /** REQ-2374: a block of an entity's rows past its block size limit, never compared: its key as
@@ -415,8 +419,8 @@ export interface OversizedBlock {
 
 /** REQ-2374 (Context Health): every entity's blocks past its limit in the domains the caller
  * reaches; the others are counted in ``hidden_count``. */
-export const fetchEntityBlocks = () =>
+export const fetchEntityBlocks = (domains: ReadonlySet<string> | null) =>
   call<{ blocks: OversizedBlock[]; hidden_count: number }>(
     "fetchEntityBlocks",
-    "/admin/entities/blocks",
+    `/admin/entities/blocks${selectedDomainsQuery(domains)}`,
   );

@@ -29,7 +29,15 @@ import { ListRow } from "../../components/list/ListTable";
 import { SortGroupTable } from "../../components/list/SortGroupTable";
 import { SplitPane } from "../../components/list/SplitPane";
 import { useRememberedDetail } from "../../components/list/useDetailParam";
-import { detailListOf, searchNarrowing, shownBy } from "../../components/list/leftOut";
+import {
+  detailListOf,
+  domainNarrowing,
+  searchNarrowing,
+  shownBy,
+} from "../../components/list/leftOut";
+import { WHOLE_ORG } from "../../components/admin/referenceScope";
+import { useDomainFilter } from "../../context/DomainFilterContext";
+import { useViewDomains } from "../../lib/viewDomains";
 import { useUrlFilter, useUrlTab } from "../../components/list/useUrlFilter";
 import { EntityEditForm } from "./EntityEditForm";
 import { EntityPanel, ScanStatus } from "./EntityPanel";
@@ -74,7 +82,9 @@ function rowTexts(t: TFunction, e: EntitySummary): (string | null)[] {
  * setting, normalization, aliases, exclusions, references and its edges, read only), Map (the
  * entity map, leading to the instance graph) and Settings (text scanning). An entity is made
  * from its term's panel on the Ontology page, never here: the empty list points there. The tab is
- * in the URL (?tab=).
+ * in the URL (?tab=). Amended 2026-12-04: no domain filter of its own -- the navbar Domains filter
+ * narrows the list and the map to the entities whose class term is in a selected domain, and
+ * clearing it shows every entity the role reads.
  */
 export function EntitiesPage() {
   const { t } = useTranslation();
@@ -138,7 +148,13 @@ function EntitiesTab({ search, setSearch }: { search: string; setSearch: (v: str
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [editing, setEditing] = useState(false);
+  const within = useViewDomains();
+  const { ensureDomainChecked } = useDomainFilter();
   const narrowings = [
+    // An entity is in its class term's domains; a whole-org term's entity is in every domain.
+    domainNarrowing<EntitySummary>(t, within, ensureDomainChecked, (e) =>
+      e.domains.includes(WHOLE_ORG) ? [] : e.domains,
+    ),
     searchNarrowing<EntitySummary>(
       t,
       search,

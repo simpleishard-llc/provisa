@@ -14,12 +14,17 @@
 // only for a viewer holding that page's right; the Context Sync card only for a holder of its right.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, within } from "../../../test-utils/render";
+import { act, fireEvent, render, screen, waitFor, within } from "../../../test-utils/render";
 import type { GlossaryTermSummary } from "../../../api/glossary";
 import type { SyncEntry } from "../../../api/syncing";
 
 const auth = vi.hoisted(() => ({ capabilities: ["glossary_read"] as string[] }));
 vi.mock("../../../context/AuthContext", () => ({ useAuth: () => auth }));
+// REQ-2259 (amended 2026-12-04): the navbar Domains filter; unnarrowed unless a case sets it.
+vi.mock("../../../context/DomainFilterContext", async () => ({
+  useDomainFilter: (await import("../../../test-utils/navDomains")).useNavDomainFilter,
+}));
+import { navDomains } from "../../../test-utils/navDomains";
 
 const api = vi.hoisted(() => ({
   listGlossaryTerms: vi.fn(),
@@ -97,6 +102,7 @@ const entry = (id: string, extra: Partial<SyncEntry>): SyncEntry => ({
 
 beforeEach(() => {
   auth.capabilities = ["glossary_read"];
+  navDomains.reset();
   api.listGlossaryTerms.mockResolvedValue([
     term(1, "approved", "grounded", true),
     term(2, "approved", "grounded", true),
@@ -808,5 +814,65 @@ describe("Context Health's entity tables without a key (REQ-2281)", () => {
     await count("health-terms-agent-visible");
     expect(screen.queryByTestId("health-unresolvable")).not.toBeInTheDocument();
     expect(api.fetchUnresolvableTables).not.toHaveBeenCalled();
+  });
+});
+
+// REQ-2259 (amended 2026-12-04): Context Health has no domain filter of its own; every card counts
+// only the navbar's selected domains, and clearing the filter counts everything the role reads.
+describe("Context Health under the navbar Domains filter", () => {
+  const CARD_READS = [
+    "fetchOntologyDrift",
+    "fetchClassificationAwaiting",
+    "fetchTagsLost",
+    "fetchReviewsDue",
+    "fetchEntityVetoes",
+    "fetchUnresolvableTables",
+    "fetchEntityBlocks",
+    "fetchSuspiciousRelationships",
+    "fetchRelationshipConsistency",
+  ] as const;
+
+  beforeEach(() => {
+    auth.capabilities = ["glossary_read", "org_settings", "table_registration"];
+    api.fetchEntities.mockResolvedValue({
+      can_create: true,
+      entities: [
+        { name: "party", kind: "resolved", domains: ["crm"] },
+        { name: "inquiry", kind: "keyed", domains: ["sales"] },
+        { name: "order", kind: "keyed", domains: ["sales", "crm"] },
+        { name: "place", kind: "resolved", domains: ["*"] },
+      ],
+    });
+    api.fetchSyncing.mockResolvedValue({
+      entries: [entry("collibra", { domains: ["sales"] }), entry("purview", { domains: ["crm"] })],
+    });
+  });
+
+  it("asks every card's read for the selected domains, and counts what is in them", async () => {
+    navDomains.set(["crm", "sales"], ["sales"]);
+    render(<ContextHealthPage />);
+    expect(await count("health-entities-keyed")).toHaveTextContent("2");
+    expect(screen.getByTestId("health-entities-resolved")).toHaveTextContent("1");
+    expect(await screen.findByTestId("health-sync-collibra")).toBeInTheDocument();
+    expect(screen.queryByTestId("health-sync-purview")).not.toBeInTheDocument();
+    expect(api.listGlossaryTerms).toHaveBeenLastCalledWith("", true, ["sales"]);
+    for (const read of CARD_READS) {
+      await waitFor(() => expect(api[read]).toHaveBeenLastCalledWith(new Set(["sales"])));
+    }
+  });
+
+  it("counts everything the role reads once the filter is cleared", async () => {
+    navDomains.set(["crm", "sales"], ["sales"]);
+    render(<ContextHealthPage />);
+    expect(await count("health-entities-keyed")).toHaveTextContent("2");
+    act(() => navDomains.set(["crm", "sales"], []));
+    await waitFor(() =>
+      expect(screen.getByTestId("health-entities-resolved")).toHaveTextContent("2"),
+    );
+    expect(await screen.findByTestId("health-sync-purview")).toBeInTheDocument();
+    await waitFor(() => expect(api.listGlossaryTerms).toHaveBeenLastCalledWith("", true, null));
+    for (const read of CARD_READS) {
+      await waitFor(() => expect(api[read]).toHaveBeenLastCalledWith(null));
+    }
   });
 });
