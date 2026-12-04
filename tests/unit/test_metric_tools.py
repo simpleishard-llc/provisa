@@ -54,7 +54,7 @@ def _make_state():
             description="Net revenue",
             ai_context="Revenue after refunds.",
         ),
-        _metric("headcount", ["hr"], from_fact="employees"),
+        _metric("headcount", ["hr"], from_fact="employees", expression="COUNT(employees.id)"),
     ]
     from provisa.core.builtin_commands import declared
 
@@ -65,10 +65,62 @@ def _make_state():
             fn["visible_to"] = ["analyst", "hr"]
             commands[fn["name"]] = fn
     return RoleState(
-        contexts={"analyst": SimpleNamespace(tables={}), "hr": SimpleNamespace(tables={})},
+        # Each role's compiled context: the tables and columns it is served (role_visibility).
+        contexts={
+            "analyst": SimpleNamespace(
+                tables={
+                    "orders": SimpleNamespace(table_id=1),
+                    "customers": SimpleNamespace(table_id=2),
+                },
+                physical_to_sql={(1, "region"): "region", (2, "segment"): "segment"},
+            ),
+            "hr": SimpleNamespace(
+                tables={
+                    "orders": SimpleNamespace(table_id=1),
+                    "employees": SimpleNamespace(table_id=3),
+                },
+                physical_to_sql={(1, "region"): "region", (3, "dept"): "dept"},
+            ),
+        },
         # The registry the build publishes (state.metrics): fact-derived metrics included, which
         # the loaded config never holds.
         metrics={m.name: m for m in registry},
+        # The tables and relationships the build publishes, which a metric's dimensions are
+        # computed from (REQ-1319).
+        tables=[
+            {
+                "id": 1,
+                "table_name": "orders",
+                "columns": [
+                    {"column_name": c, "is_primary_key": c == "id"}
+                    for c in ("id", "customer_id", "amount", "region")
+                ],
+            },
+            {
+                "id": 2,
+                "table_name": "customers",
+                "columns": [
+                    {"column_name": c, "is_primary_key": c == "id"} for c in ("id", "segment")
+                ],
+            },
+            {
+                "id": 3,
+                "table_name": "employees",
+                "columns": [
+                    {"column_name": c, "is_primary_key": c == "id"} for c in ("id", "dept")
+                ],
+            },
+        ],
+        relationships=[
+            {
+                "source_table_id": 1,
+                "source_column": "customer_id",
+                "target_table_id": 2,
+                "target_column": "id",
+                "cardinality": "many-to-one",
+                "via_table_id": None,
+            }
+        ],
         config=SimpleNamespace(metrics=[]),
         tracked_functions=commands,
         tracked_webhooks={},
@@ -96,8 +148,19 @@ async def test_list_metrics_granted_to_the_role(state):
             "ai_context": "Revenue after refunds.",
             "datatype": "decimal",
             "from_fact": None,
+            # REQ-1319: the server's one list -- the degenerate column and the dimension reached
+            # many-to-one; never the key, the foreign key or the measure.
+            "dimensions": ["orders.region", "customers.segment"],
         }
     ]
+
+
+async def test_list_metrics_fact_dimensions(state):
+    result = await metric_commands.list_metrics({}, state, "hr")
+    dims = {m["name"]: m["dimensions"] for m in result}
+    assert dims["headcount"] == ["employees.dept"]
+    # REQ-1958: hr is not served customers, so customers.segment is never named to it.
+    assert dims["net_revenue"] == ["orders.region"]
 
 
 async def test_list_metrics_role_scoped_visibility(state):

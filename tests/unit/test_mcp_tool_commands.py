@@ -118,6 +118,7 @@ def _metric(name: str, visible_to: list[str]) -> SimpleNamespace:
         ai_context=f"what {name} means",
         datatype="decimal",
         from_fact="orders",
+        expression="SUM(orders.amount)",
         visible_to=visible_to,
     )
 
@@ -144,7 +145,21 @@ def state():
         metrics={
             m.name: m for m in (_metric("net_revenue", ["analyst"]), _metric("headcount", ["hr"]))
         },
-        contexts={"analyst": SimpleNamespace(tables={})},
+        # The analyst's compiled context serves it no table (the catalog reads' cases rely on it),
+        # so no dimension is named to it (REQ-1958).
+        contexts={"analyst": SimpleNamespace(tables={}, physical_to_sql={})},
+        # The tables and relationships the build publishes: a metric's dimensions (REQ-1319).
+        tables=[
+            {
+                "id": 1,
+                "table_name": "orders",
+                "columns": [
+                    {"column_name": c, "is_primary_key": c == "id"}
+                    for c in ("id", "amount", "region")
+                ],
+            }
+        ],
+        relationships=[],
         roles={
             "analyst": {
                 "id": "analyst",
@@ -202,6 +217,7 @@ class TestListMetrics:
                     "ai_context": "what net_revenue means",
                     "datatype": "decimal",
                     "from_fact": "orders",
+                    "dimensions": [],
                 }
             ]
         )

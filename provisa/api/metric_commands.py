@@ -60,8 +60,20 @@ def dimension_names(written: str) -> list[str]:
 
 async def list_metrics(_args: dict, state: Any, role: str) -> list[dict]:
     """The built-in ``provisa.list_metrics()``: each metric granted to ``role`` by name,
-    description, ai_context (definition text written for AI consumers), datatype and from_fact.
-    Never the expression — an agent selects a meaning by name, not by SQL."""
+    description, ai_context (definition text written for AI consumers), datatype, from_fact and
+    dimensions (REQ-1319: what it may be grouped by, as table.column, the server's one list,
+    compiler/metric_dimensions.py). Never the expression — an agent selects a meaning by name,
+    not by SQL."""
+    from provisa.api.flight.catalog import role_visibility
+    from provisa.compiler.metric_dimensions import metric_dimensions, served_dimensions
+
+    registry = state.metrics.values()
+    served = role_visibility(state, role)
+
+    def serves(table_id: int, column: str) -> bool:
+        # A dimension the caller is not served is never named to it (REQ-1958).
+        return column in served.get(table_id, set())
+
     return [
         {
             "name": m.name,
@@ -69,6 +81,11 @@ async def list_metrics(_args: dict, state: Any, role: str) -> list[dict]:
             "ai_context": m.ai_context,
             "datatype": m.datatype,
             "from_fact": m.from_fact,
+            "dimensions": served_dimensions(
+                metric_dimensions(m, state.tables, state.relationships, registry),
+                state.tables,
+                serves,
+            ),
         }
         for m in visible_metrics(state, role)
     ]

@@ -48,6 +48,9 @@ _DIALECT = "postgres"
 # Bare SQL identifier — metric names are snake_case (Metric._valid_name) and dimension
 # names are semantic column names; anything else is rejected before SQL assembly.
 _IDENT_RE = re.compile(r"[A-Za-z_]\w*")
+# A dimension: a bare column name, or table.column as the server's dimension list names it
+# (REQ-1319, compiler/metric_dimensions.py).
+_DIMENSION_RE = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?")
 
 
 def metric_semantic_sql(
@@ -57,14 +60,16 @@ def metric_semantic_sql(
 
     ``SELECT <dims>, value FROM metrics.<name> [WHERE <filters>] GROUP BY <dims>``
     (no dims → ``SELECT value FROM metrics.<name>``). Every identifier is validated
-    as a bare SQL identifier so callers (Bolt CALL args, NL resolution, Flight
+    as a bare SQL identifier (a dimension may be table.column) so callers (Bolt CALL args, NL resolution, Flight
     tickets) cannot inject SQL through names; ``filters`` is a raw boolean SQL
     string governed like any user predicate by the pipeline downstream.
     """
-    for ident in (name, *dimensions):
-        if not _IDENT_RE.fullmatch(ident):
+    if not _IDENT_RE.fullmatch(name):
+        raise ValueError(f"invalid metric identifier {name!r}")
+    for ident in dimensions:
+        if not _DIMENSION_RE.fullmatch(ident):
             raise ValueError(f"invalid metric identifier {ident!r}")
-    dims = [exp.column(dim) for dim in dimensions]
+    dims = [exp.column(*reversed(dim.split("."))) for dim in dimensions]
     query = exp.select(*dims, exp.column("value")).from_(exp.table_(name, db=METRICS_SCHEMA))
     if filters:
         # REQ-913: client-statement the caller's filter is the client's predicate, read once here.
@@ -197,6 +202,34 @@ class _JoinPlan:
             )
         root_col, other_col = pair
         self.joins[name] = _equals(self.root, root_col, name, other_col)
+
+    def resolve_qualified_dimension(
+        self, table: str, dim: str, base_tables: list[str], *, context: str
+    ) -> exp.Column:
+        """Resolve a ``table.column`` dimension (REQ-1319: the form the server's dimension list
+        names, compiler/metric_dimensions.py): a column of a metric base table, or of a table the
+        base tables reach along many-to-one relationships, each hop of that path joined. A table
+        reached only one-to-many, or a column the table does not have, is a hard error."""
+        from provisa.compiler.metric_dimensions import many_to_one_paths
+
+        if table not in self._tables:
+            raise ValueError(
+                f"{context}: dimension {table}.{dim}: unknown semantic table {table!r}"
+            )
+        if dim not in _table_columns(self._tables[table]):
+            raise ValueError(f"{context}: dimension {table}.{dim}: {table!r} has no column {dim!r}")
+        if table in base_tables:
+            return exp.column(dim, table=table)
+        path = many_to_one_paths(base_tables, self._tables, self._rels).get(table)
+        if path is None:
+            raise ValueError(
+                f"{context}: dimension {table}.{dim}: {table!r} is not reached from the metric's "
+                f"tables {sorted(base_tables)} along many-to-one relationships"
+            )
+        for from_table, from_col, to_table, to_col in path:
+            if to_table not in self.joins and to_table != self.root:
+                self.joins[to_table] = _equals(from_table, from_col, to_table, to_col)
+        return exp.column(dim, table=table)
 
     def resolve_dimension(self, dim: str, base_tables: list[str], *, context: str) -> exp.Column:
         """Resolve a dimension name to a qualified column, joining one hop if needed.
@@ -342,6 +375,13 @@ def expand_metric_query(  # REQ-1317
         out_alias = proj.alias if isinstance(proj, exp.Alias) else col.name
         if col.name in ("value", metric_name):
             select_items.append(exp.alias_(parsed_expr.copy(), out_alias))
+        elif col.table and col.table not in relation_names:
+            # REQ-1319: a dimension named table.column, as the server's dimension list names it.
+            qualified = plan.resolve_qualified_dimension(
+                col.table, col.name, base_tables, context=f"metrics.{metric_name}"
+            )
+            select_items.append(exp.alias_(qualified, out_alias))
+            group_items.append(qualified.copy())
         else:
             qualified = plan.resolve_dimension(
                 col.name, base_tables, context=f"metrics.{metric_name}"

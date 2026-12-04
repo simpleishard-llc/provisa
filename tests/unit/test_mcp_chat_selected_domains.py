@@ -289,6 +289,17 @@ async def test_a_selection_lists_only_metrics_within_it(monkeypatch):
         visible_to=["analyst"],
     )
     state.metrics = {metric.name: metric}  # the registry the build publishes
+    # The tables and relationships the build publishes: a listed metric's dimensions (REQ-1319).
+    state.tables = [
+        {
+            "id": 1,
+            "table_name": "orders",
+            "columns": [{"column_name": "id", "is_primary_key": True}],
+        },
+        {"id": 2, "table_name": "customers", "columns": []},
+    ]
+    state.relationships = []
+    state.contexts["analyst"].physical_to_sql = {}
     monkeypatch.setattr(
         "provisa.compiler.metric_expand.metric_reference_tables", lambda _n, _e: ["customers"]
     )
