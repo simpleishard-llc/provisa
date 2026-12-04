@@ -33,7 +33,7 @@ from dataclasses import dataclass
 import json
 import logging
 import time as _time
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from fastapi import APIRouter, Header, Query, Request
 from fastapi.responses import JSONResponse, Response
@@ -625,7 +625,7 @@ async def cypher_query(  # REQ-345, REQ-346, REQ-347, REQ-349, REQ-350, REQ-351,
     request: Request,
     query_id: str | None = Query(None),
     x_provisa_stats: str | None = Header(None),
-    domains: list[str] | None = Query(None),
+    domains: Annotated[list[str] | None, Query()] = None,
 ) -> Response:
     """Execute a Cypher read or write query and return typed rows or affected_rows. A request
     runs in its principal's graph session (REQ-2176), and its answer says when it wrote to it.
