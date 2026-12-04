@@ -332,7 +332,9 @@ async def test_each_region_builds_its_own_copy_of_a_view_against_its_own_state(
 
     # What the build reads is test_mv_governed_build's; here, who claims and records it.
     async def _select(view, _engine):
-        return view.sql
+        import sqlglot
+
+        return sqlglot.parse_one(view.sql, read="postgres")  # its physical tree (REQ-913)
 
     monkeypatch.setattr(governed_build, "view_build_sql", _select)
 

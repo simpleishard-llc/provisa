@@ -202,10 +202,10 @@ async def test_a_refresh_names_its_preflight_inputs_as_the_view_does(monkeypatch
     # The one pipeline's plan for the view reads its served input at its replica (the
     # transpile seam); the build hands that statement on (REQ-1922).
     build_through_a_stand_in_pipeline(monkeypatch, lambda view: rt.engine_physical(view.sql))
-    select_sql = await _build_refresh_sql(mv, rt)
-    assert "org_acme_replicas" in select_sql
+    select = await _build_refresh_sql(mv, rt)
+    assert "org_acme_replicas" in select.sql()
 
-    verdict = await _evaluate_preflight(rt, mv, select_sql)
+    verdict = await _evaluate_preflight(rt, mv, select)
 
     assert verdict is not None and verdict.is_continue  # the check found its input by name
     (scan,) = rt.statements
@@ -423,7 +423,7 @@ async def test_a_join_pattern_reads_a_replica_served_table_at_its_replica(monkey
     [semantic] = calls.routed
     assert 'FROM "src"."orders" AS "orders" ' in semantic
     assert 'JOIN "src"."customers" AS "customers" ON ' in semantic
-    assert calls.resident == ["SELECT 1"] and sql == "SELECT 1"
+    assert calls.resident == ["SELECT 1"] and sql.sql() == "SELECT 1"
 
 
 async def test_a_join_pattern_view_keeps_reading_its_table_after_another_source_registers_it(

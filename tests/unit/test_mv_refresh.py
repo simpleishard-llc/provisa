@@ -181,7 +181,7 @@ class TestBuildRefreshSQL:
         mv.semantic_sql = "SELECT id FROM sales.orders"
         result = await _build_refresh_sql(mv, _FakeEngine())
         assert pipeline.routed == [("SELECT id FROM sales.orders", "org_admin")]
-        assert result == "SELECT id FROM governed"
+        assert result.sql() == "SELECT id FROM governed"
 
     async def test_a_views_region_setting_is_the_building_regions(self, monkeypatch):
         """REQ-1922: each region builds its own copy of a view, governed as its administrator
@@ -224,7 +224,7 @@ class TestBuildRefreshSQL:
             sql = await _build_refresh_sql(mv, _FakeEngine())
         finally:
             process_region._region = was
-        assert sql == "SELECT id FROM orders WHERE region = 'eu' AND team = NULL"
+        assert sql.sql() == "SELECT id FROM orders WHERE region = 'eu' AND team = NULL"
 
     async def test_a_join_views_build_is_its_semantic_join_through_the_pipeline(
         self, monkeypatch, pipeline

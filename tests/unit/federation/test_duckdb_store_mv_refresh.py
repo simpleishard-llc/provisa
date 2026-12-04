@@ -16,6 +16,8 @@ and delta appends, and reclaim — and the engine connection never ATTACHes the 
 
 from __future__ import annotations
 
+from datetime import datetime
+
 import asyncio
 
 import pytest
@@ -168,9 +170,9 @@ def test_a_refreshed_mv_reads_back_through_the_engine(engine):
 
 def test_bitemporal_snapshot_appends_never_rewrite_history(engine):
     mv = _mv(bitemporal=BitemporalSpec(key=("id",)))
-    asyncio.run(apply_bitemporal_append(engine, mv, system_ts="TIMESTAMP '2026-01-01 00:00:00'"))
+    asyncio.run(apply_bitemporal_append(engine, mv, system_ts=datetime(2026, 1, 1)))
     engine.rt.connection.execute("UPDATE src SET amount = 11 WHERE id = 1")
-    asyncio.run(apply_bitemporal_append(engine, mv, system_ts="TIMESTAMP '2026-02-01 00:00:00'"))
+    asyncio.run(apply_bitemporal_append(engine, mv, system_ts=datetime(2026, 2, 1)))
     rows = _store_rows(
         engine,
         'SELECT id, amount, sys_recorded_at FROM mat_store."org_x"."mv_x" '
@@ -182,10 +184,10 @@ def test_bitemporal_snapshot_appends_never_rewrite_history(engine):
 
 def test_bitemporal_delta_appends_upserts_and_tombstones(engine):
     mv = _mv(bitemporal=BitemporalSpec(key=("id",), mode=MODE_DELTA))
-    asyncio.run(apply_bitemporal_append(engine, mv, system_ts="TIMESTAMP '2026-01-01 00:00:00'"))
+    asyncio.run(apply_bitemporal_append(engine, mv, system_ts=datetime(2026, 1, 1)))
     engine.rt.connection.execute("UPDATE src SET amount = 11 WHERE id = 1")
     engine.rt.connection.execute("DELETE FROM src WHERE id = 2")
-    asyncio.run(apply_bitemporal_append(engine, mv, system_ts="TIMESTAMP '2026-02-01 00:00:00'"))
+    asyncio.run(apply_bitemporal_append(engine, mv, system_ts=datetime(2026, 2, 1)))
     second = _store_rows(
         engine,
         'SELECT id, amount, sys_op FROM mat_store."org_x"."mv_x" '

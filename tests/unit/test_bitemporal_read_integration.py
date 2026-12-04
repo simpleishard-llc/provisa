@@ -17,6 +17,7 @@ rows — the live create->materialize->query path, minus only the HTTP/control-p
 from __future__ import annotations
 
 import duckdb
+from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
@@ -27,7 +28,13 @@ import provisa.mv.refresh as refresh_mod
 from provisa.compiler.sql_gen import CompiledQuery
 from provisa.compiler.view_expand import VIEW_CATALOG, expand_views
 from provisa.executor.result import QueryResult
-from provisa.mv.bitemporal import BitemporalSpec, as_of_view_map, parse_as_of, view_read
+from provisa.mv.bitemporal import (
+    BitemporalSpec,
+    as_of_view_map,
+    parse_as_of,
+    timestamp_node,
+    view_read,
+)
 from provisa.mv.models import MVDefinition
 from provisa.mv.refresh import refresh_mv
 from provisa.mv.registry import MVRegistry
@@ -113,8 +120,8 @@ async def _materialize(monkeypatch, mode: str):
     registry.register(mv)
 
     # Deterministic system-time stamps so as-of boundaries are known.
-    stamps = iter(f"TIMESTAMP '{t}'" for t in TS)
-    monkeypatch.setattr(refresh_mod, "_now_ts_literal", lambda: next(stamps))
+    stamps = iter(timestamp_node(datetime.fromisoformat(t)) for t in TS)
+    monkeypatch.setattr(refresh_mod, "_stamp", lambda _system_ts: next(stamps))
 
     for rows in (STEP1, STEP2, STEP3):
         con.execute("DELETE FROM base")
