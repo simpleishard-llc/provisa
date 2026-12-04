@@ -41,6 +41,7 @@ const detail = (uncovered: UncoveredWith[]) =>
     domains: ["sales"],
     edges_out: [edge],
     edges_in: [],
+    edges_rejected: [],
     uncovered,
   }) as unknown as GlossaryTermDetail;
 
