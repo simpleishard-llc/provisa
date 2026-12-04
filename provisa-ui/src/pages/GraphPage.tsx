@@ -400,12 +400,13 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
     if (schemaNodeLabels.length === 0 && schemaRels.length === 0) return;
     const headers: Record<string, string> = {};
     if (roleHeaderValue) headers["X-Provisa-Role"] = roleHeaderValue;
-    const domainsKey = [...checkedDomains].sort().join(",");
+    // REQ-2376: the sweep is a listing, so it counts only the navbar filter's selection (and the
+    // system domains); no selection is no narrowing.
+    const domainsKey = viewDomains === null ? "" : [...viewDomains].sort().join(",");
     // v3: only counts are stored (a v2 entry could hold a refused request's error body).
     const countsKey = `provisa.graph.counts.v3.${roleHeaderValue ?? "default"}.${domainsKey}`;
     setCounts(getStoredJson<GraphCounts>(countsKey));
-    const domainsParam = checkedDomains.size > 0 ? `?domains=${[...checkedDomains].join(",")}` : "";
-    fetch(`/data/graph-counts${domainsParam}`, { headers })
+    fetch(`/data/graph-counts${selectedDomainsQuery(viewDomains)}`, { headers })
       .then(async (r) => {
         // A refused request's body is its error, never counts: shown, and not stored.
         if (!r.ok) throw new Error(refusalOf(await r.text()));
@@ -420,7 +421,7 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
         setCounts(null);
         setCountsError(e instanceof Error ? e.message : String(e));
       });
-  }, [schemaNodeLabels, schemaRels, roleHeaderValue, checkedDomains, sparql]);
+  }, [schemaNodeLabels, schemaRels, roleHeaderValue, viewDomains, sparql]);
 
   // Each frame's request still out, by frame: its token and the controller that aborts it. A frame
   // shows only the answer to its latest request: a newer request, Stop, or closing the frame takes

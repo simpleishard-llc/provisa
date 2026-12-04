@@ -94,7 +94,7 @@ async def test_a_parameterized_table_is_uncounted_and_the_other_labels_are_count
     monkeypatch.setattr(
         cypher_router,
         "_countable_labels",
-        lambda label_map, domains, reads: (["Breed", "AssignmentsByBreed"], []),
+        lambda label_map, reads: (["Breed", "AssignmentsByBreed"], []),
     )
     monkeypatch.setattr(
         cypher_router, "_build_sql_from_ast", lambda ast, *a: (ast_sql(ast), None, None)
@@ -155,7 +155,7 @@ async def test_a_label_governance_refuses_is_uncounted_and_the_other_labels_are_
     monkeypatch.setattr(
         cypher_router,
         "_countable_labels",
-        lambda label_map, domains, reads: (["Breed", "Kept"], []),
+        lambda label_map, reads: (["Breed", "Kept"], []),
     )
     monkeypatch.setattr(
         cypher_router, "_build_sql_from_ast", lambda ast, *a: (ast_sql(ast), None, None)

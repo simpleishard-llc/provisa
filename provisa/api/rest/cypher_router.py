@@ -1214,16 +1214,31 @@ def _with_withdrawn(state: Any, role_id: str, surface: Any) -> tuple[Any, frozen
 
 
 @router.get("/data/graph-schema")
-async def graph_schema(
-    request: Request, include_withdrawn: bool = False
-) -> JSONResponse:  # REQ-392, REQ-398
+async def graph_schema(  # REQ-392, REQ-398, REQ-2376
+    request: Request,
+    include_withdrawn: bool = False,
+    domains: Annotated[list[str] | None, Query()] = None,
+) -> JSONResponse:
     """Return node labels and relationship types for the current role. REQ-1921: a withdrawn
     table and its relationships are left out; ``include_withdrawn`` returns them, marked
-    withdrawn, to a role that may preview them (table registration reaching their domains)."""
+    withdrawn, to a role that may preview them (table registration reaching their domains).
+
+    ``domains`` (repeated): the navbar domain filter's selection. A schema listing is a wildcard,
+    so it lists only those domains' labels, relationships, tables and commands and the system
+    domains' (REQ-2376); a request sending none is narrowed by nothing."""
+    from provisa.security.selected_domains import wildcards_within
+
+    with wildcards_within(None if domains is None else frozenset(domains)):
+        return _graph_schema(request, include_withdrawn)
+
+
+def _graph_schema(request: Request, include_withdrawn: bool) -> JSONResponse:
+    """:func:`graph_schema`'s answer, within the bound wildcard selection."""
     from provisa.api.app import state
 
     from provisa.api.role_surface import role_surface
     from provisa.security.rights import SYSTEM_DOMAINS
+    from provisa.security.selected_domains import wildcard_admits
 
     role_id = _resolve_role_id(request, state)
     # One surface, taken once: its context and its root fields come from the same build.
@@ -1306,7 +1321,8 @@ async def graph_schema(
                         n.table_label, {"scl1": None, "scl2": None, "scl3": None}
                     ),
                 }
-                for n in label_map.nodes.values()
+                for type_name, n in label_map.nodes.items()
+                if label_map.wildcard_reaches(type_name)
             ],
             # REQ-2128: every table's root query field in this role's GraphQL schema and the name
             # it is registered under, so a client queries a table by the field the compiler named
@@ -1319,11 +1335,16 @@ async def graph_schema(
                     "graphql_field": field,
                 }
                 for field, info in surface.table_path_map.items()
+                if wildcard_admits(info["domain_id"])
             ],
             # REQ-1159 (amended 2026-11-27): every command the role may use, by the names it is
             # called by on each surface, so a client writes its call (a command's Query it line) by
             # the field and names the compiler gave it rather than re-deriving them.
-            "commands": served_commands(surface.schema, state, role_id),
+            "commands": [
+                c
+                for c in served_commands(surface.schema, state, role_id)
+                if wildcard_admits(c["domain_id"])
+            ],
             "relationship_types": [
                 {
                     "type": r.rel_type,
@@ -1347,6 +1368,8 @@ async def graph_schema(
                     or (r.via is not None and r.via.table_name in withdrawn_junctions),
                 }
                 for r in label_map.relationships.values()
+                if label_map.wildcard_reaches(r.source_label)
+                and label_map.wildcard_reaches(r.target_label)
             ],
         }
     )
@@ -1403,9 +1426,7 @@ def served_commands(schema: Any, state: Any, role_id: str) -> list[dict]:
     return out
 
 
-def _countable_labels(
-    label_map, filtered_domains: set[str], reads_domain
-) -> tuple[list[str], list[str]]:
+def _countable_labels(label_map, reads_domain) -> tuple[list[str], list[str]]:
     """The node labels and relationship types the schema-wide count sweep may safely count.
 
     ``reads_domain(domain_id)``: whether the role reads that domain's tables directly. A count is a
@@ -1417,13 +1438,16 @@ def _countable_labels(
     it: ``MATCH (n:Label) RETURN count(n)`` has no value to give, so it is left out with any
     relationship that touches it -- asked of the metadata, never found out by counting (one refused
     count would, because ``_run_count`` re-raises, zero the WHOLE panel). A node whose parameters
-    are all optional is counted as any other. Domain filtering (when a domain set is supplied) is
-    also applied.
+    are all optional is counted as any other. The sweep is a listing, a wildcard: it counts only
+    the labels of the domain filter's selection bound for the request and the system domains'
+    (REQ-2376, ``wildcard_admits``), and only relationships both of whose ends it counts.
     """
+    from provisa.security.selected_domains import wildcard_admits
+
     node_labels = [
         nm.label
         for nm in label_map.nodes.values()
-        if (not filtered_domains or nm.domain_id in filtered_domains)
+        if wildcard_admits(nm.domain_id)
         and not nm.required_parameters
         and reads_domain(nm.domain_id)
     ]
@@ -1432,9 +1456,7 @@ def _countable_labels(
     for rel in label_map.relationships.values():
         src_nm = label_map.nodes[rel.source_label]
         tgt_nm = label_map.nodes[rel.target_label]
-        if filtered_domains and (
-            src_nm.domain_id not in filtered_domains or tgt_nm.domain_id not in filtered_domains
-        ):
+        if not (wildcard_admits(src_nm.domain_id) and wildcard_admits(tgt_nm.domain_id)):
             continue
         if src_nm.required_parameters or tgt_nm.required_parameters:
             continue  # a rel to/from a node that requires a parameter is uncountable without it
@@ -1447,8 +1469,22 @@ def _countable_labels(
 
 
 @router.get("/data/graph-counts")
-async def graph_counts(request: Request) -> JSONResponse:  # REQ-392
-    """Count nodes and relationships via the normal Cypher pipeline, filtered by domain."""
+async def graph_counts(  # REQ-392, REQ-2376
+    request: Request, domains: Annotated[list[str] | None, Query()] = None
+) -> JSONResponse:
+    """Count nodes and relationships via the normal Cypher pipeline.
+
+    ``domains`` (repeated): the navbar domain filter's selection. The sweep is a listing, a
+    wildcard, so it counts only those domains' labels and the system domains' (REQ-2376); a
+    request sending none is narrowed by nothing."""
+    from provisa.security.selected_domains import wildcards_within
+
+    with wildcards_within(None if domains is None else frozenset(domains)):
+        return await _graph_counts(request)
+
+
+async def _graph_counts(request: Request) -> JSONResponse:
+    """:func:`graph_counts`'s answer, within the bound wildcard selection."""
     from provisa.api.app import state
     from provisa.cypher.parser import parse_cypher
     from provisa.gql.translator import cypher_to_sql
@@ -1462,11 +1498,6 @@ async def graph_counts(request: Request) -> JSONResponse:  # REQ-392
         return cypher_error(
             503, "data.no_schema_for_role", f"No schema for role '{role_id}'", role_id=role_id
         )
-
-    domains_param = request.query_params.get("domains", "")
-    filtered_domains: set[str] = (
-        set(d for d in domains_param.split(",") if d) if domains_param else set()
-    )
 
     label_map = _build_label_map(ctx, role_id, state)
 
@@ -1513,7 +1544,7 @@ async def graph_counts(request: Request) -> JSONResponse:  # REQ-392
     def _reads_domain(domain_id: str | None) -> bool:
         return not domain_id or reaches_domain(_domain_access, domain_id)
 
-    node_labels, rel_types = _countable_labels(label_map, filtered_domains, _reads_domain)
+    node_labels, rel_types = _countable_labels(label_map, _reads_domain)
 
     # Counts run SEQUENTIALLY, not via asyncio.gather: a native engine (DuckDB) executes on ONE
     # connection whose ATTACH/cache state is not reentrant, so concurrent count queries race and
