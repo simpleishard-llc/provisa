@@ -2126,6 +2126,18 @@
       "realcustomersGraph": {
         "title": "חשבון, רשומה, קריאה, מסמך",
         "description": "כל חשבון חיוב, רשומת ה-CRM שהוא, הקריאות שנפתחו עבורה והמסמכים שתויקו איתן, כגרף."
+      },
+      "realcustomersEntity": {
+        "title": "הישות: customer",
+        "description": "<strong>customer</strong> הוא גם ישות: בלוק הישות של המונח שלו מציין את העמודות שמעגנות אותו, כל אחת עם התפקיד שלה. שם הלקוח ב-CRM הוא השם שלו; customer_id של החיוב הוא תכונה, שנלווית לרשומה שאליה היא שייכת."
+      },
+      "realcustomersByEntity": {
+        "title": "השאלה, לפי ישות",
+        "description": "אותה שאלה, שורה אחת לכל לקוח: כל רשומת CRM מקושרת ללקוח שאליו השם שלה זוהה. Northwind Traders ו-Northwind Traders Inc. הם עכשיו לקוח אחד עם שתי רשומות."
+      },
+      "realcustomersEntityGraph": {
+        "title": "מרשומות ללקוחות",
+        "description": "כל רשומת CRM והלקוח שאליו היא מזוהה, כגרף: שתי רשומות של חברה אחת נפגשות בצומת לקוח אחד."
       }
     },
     "status": {

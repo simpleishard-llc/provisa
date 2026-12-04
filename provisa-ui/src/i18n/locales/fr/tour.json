@@ -2126,6 +2126,18 @@
       "realcustomersGraph": {
         "title": "Compte, fiche, ticket, document",
         "description": "Chaque compte de facturation, la fiche CRM qu'il est, les tickets ouverts pour cette fiche et les documents classés avec eux, sous forme de graphe."
+      },
+      "realcustomersEntity": {
+        "title": "L'entité : customer",
+        "description": "<strong>customer</strong> est aussi une entité : le bloc d'entité de son terme nomme les colonnes qui l'ancrent, chacune avec son rôle. Le nom du client dans le CRM est son nom ; le customer_id de la facturation est un attribut, porté avec la fiche à laquelle il appartient."
+      },
+      "realcustomersByEntity": {
+        "title": "La question, posée par entité",
+        "description": "La même question, une ligne par client : chaque fiche CRM reliée au client auquel son nom a été résolu. Northwind Traders et Northwind Traders Inc. sont désormais un seul client avec deux fiches."
+      },
+      "realcustomersEntityGraph": {
+        "title": "Des fiches aux clients",
+        "description": "Chaque fiche CRM et le client auquel elle se résout, sous forme de graphe : deux fiches d'une même entreprise se rejoignent en un seul nœud client."
       }
     },
     "status": {

@@ -434,13 +434,8 @@ def _extract_alias_mappings(
 
     for tbl in sql_ast.find_all(exp.Table):
         alias = tbl.alias
-        table_name = tbl.name
-        if alias and table_name:
-            for nm in label_map.nodes.values():
-                phys = nm.physical_table_name or nm.table_name
-                if phys == table_name or nm.table_name == table_name:
-                    alias_map[alias] = nm
-                    break
+        if alias and tbl.name and (nm := _node_of_table(tbl, label_map)) is not None:
+            alias_map[alias] = nm
 
     # Subquery-wrapped tables: (SELECT *, "phys" AS sql_alias FROM phys_table) AS c
     # Skip domain-union subqueries (UNION ALL of multiple tables) — they must be handled
@@ -452,15 +447,26 @@ def _extract_alias_mappings(
         if isinstance(subq.this, exp.Union) or _is_domain_arm(subq.this):
             continue
         inner_table = subq.find(exp.Table)
-        if inner_table:
-            table_name = inner_table.name
-            for nm in label_map.nodes.values():
-                phys = nm.physical_table_name or nm.table_name
-                if phys == table_name or nm.table_name == table_name:
-                    alias_map[sq_alias] = nm
-                    break
+        if inner_table and (nm := _node_of_table(inner_table, label_map)) is not None:
+            alias_map[sq_alias] = nm
 
     return alias_map
+
+
+def _node_of_table(tbl: exp.Table, label_map: CypherLabelMap) -> NodeMapping | None:
+    """The node whose relation ``tbl`` reads: its table name, and the schema and catalog the
+    reference names (translator_helpers._node_table_expr names all three). Two nodes may share a
+    table name under two schemas -- an entity's hub ``entities.customer`` and its term's Class
+    ``ontology.customer`` (REQ-2281, REQ-2163) -- and a node is built only from its own columns."""
+    for nm in label_map.nodes.values():
+        if tbl.name not in (nm.sql_table_name, nm.table_name):
+            continue
+        if tbl.db and tbl.db != nm.schema_name:
+            continue
+        if tbl.catalog and tbl.catalog != nm.catalog_name:
+            continue
+        return nm
+    return None
 
 
 def _is_property_column(expr: exp.Expression) -> bool:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__

@@ -19,7 +19,7 @@
 #   support  tickets raised against CRM records, and the documents filed with them
 # The walk: the sources ingested; the relationships between their tables, each with its kind
 # (identity, lookup, hierarchy, related, and one through a junction); the terms the tables mean;
-# the entities built from them (setup.yaml's build_entities.py); the customers queried by entity.
+# the entities declared on them, built by setup.yaml's build_entities.py; the customers queried by entity.
 auth:
   assignments_source: provisa
   default_assignments:
@@ -251,13 +251,22 @@ relationships:
 - {id: billing-address-account, relation_kind: related, relation_kind_confirmed: true, alias: BILLS, cardinality: many-to-one, source_table_id: billing_addresses, source_column: account_id, target_table_id: accounts, target_column: account_id}
 - {id: shipping-address-account, relation_kind: related, relation_kind_confirmed: true, alias: SHIPS_TO, cardinality: many-to-one, source_table_id: shipping_addresses, source_column: account_id, target_table_id: accounts, target_column: account_id}
 - {id: document-ticket, relation_kind: related, relation_kind_confirmed: true, alias: FILED_WITH, cardinality: many-to-one, source_table_id: documents, source_column: ticket_id, target_table_id: tickets, target_column: ticket_id}
-# The terms the tables mean. Customer and Document become entities (build_entities.py); a billing
-# address and a shipping address are two kinds of address, two meanings between the same concepts.
+# The terms the tables mean. Customer and Document are entities, each its term's entity block
+# (REQ-2281): each grounding a column the tables ground the term with, and its confirmed role. A row
+# is located by its table's key, and an integer key column (crm.customers.customer_id,
+# support.documents.document_id) is never a grounding. billing.accounts.customer_id is an attribute
+# of the customer, so an account is a source row, one row with its CRM record through the identity
+# relationship IS_CUSTOMER. A billing address and a shipping address are two kinds of address, two
+# meanings between the same concepts.
 glossary_terms:
 - name: customer
   approve: true
   definition: A company we sell to, however many records the CRM, billing and support keep for it.
   domains: [crm, billing, support]
+  entity:
+    groundings:
+    - {table: customers, column: customer_name, role: name}
+    - {table: accounts, column: customer_id, role: attribute, key_space: customer_id, survivorship: most_complete}
 - name: address
   approve: true
   definition: A place we send something to a customer.
@@ -286,6 +295,9 @@ glossary_terms:
   approve: true
   definition: A note, letter or transcript filed with a customer's support case.
   domains: [support]
+  entity:
+    groundings:
+    - {table: documents, column: title, role: name}
 # When each nightly load wrote a row: plumbing, with no business meaning, so it reaches no term.
 tag_assignments:
 - {tag_id: technical, object_type: column, table_ref: crm.public.customers, column_name: loaded_at}

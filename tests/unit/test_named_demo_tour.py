@@ -24,6 +24,7 @@ from provisa.core import demo
 from tests.integration.polly_bakeoff_questions import QUESTIONS
 
 if TYPE_CHECKING:
+    from provisa.core.models import EntityBlockConfig
     from provisa.gql.label_map import CypherLabelMap
 
 _REPO = Path(__file__).resolve().parents[2]
@@ -61,6 +62,7 @@ _TARGETS = (
     "scan",
     "library",
     "report",
+    "entity",
 )
 # What a step runs that a role may stand beside: the role is picked as the step opens (demoTour.ts).
 _RUN_AS_ITS_ROLE = {"example", "sql", "mcp"}
@@ -121,6 +123,14 @@ _PROFILE_GRAPHS = set(
 # REQ-2201: the page the glossary's Find terms opens on, and the Reference library page.
 _GLOSSARY_PAGE = "/context/ontology"
 _LIBRARY_PAGE = "/context/documents"
+# REQ-2281: the Entities page, and the tabs of an entity's panel a step may open it on.
+_ENTITIES_PAGE = "/context/entities"
+_ENTITY_TABS = set(
+    re.findall(
+        r'<Tabs\.Tab value="([a-z]+)" data-testid="entity-tab-',
+        (_REPO / "provisa-ui" / "src" / "pages" / "context" / "EntityPanel.tsx").read_text(),
+    )
+)
 # The page each surface's step runs on.
 _SURFACE_PAGES = {"api": "/openapi", "jsonapi": "/jsonapi", "grpc": "/grpc", "cypher": "/graph"}
 
@@ -160,26 +170,133 @@ def _relations(config: dict) -> set[str]:
     tables = views_as_tables(json.loads(json.dumps(config)))["tables"]
     from provisa.observability.ops_schema import OPS_SIGNAL_VIEWS
 
+    # REQ-2281: each entity's hub and values tables and each grounded domain's link table.
+    served = {
+        f"{t['domain_id']}.{t.get('alias') or t['table_name']}" for t in entity_tables(config)
+    }
+
     # REQ-862: and the ops signal views, each MV refresh's lineage among them.
     signals = [v[0] for v in OPS_SIGNAL_VIEWS]
     ops = {f"ops.{name}" for name in (*_OPS_LOG_TABLE_VIEWS, *_OPS_REPORT_VIEWS, *signals)}
     meta = {f"meta.{name}" for name in _META_TABLES}
     return (
-        {f"{t['domain_id']}.{t.get('alias') or config_table_name(t)}" for t in tables} | ops | meta
+        {f"{t['domain_id']}.{t.get('alias') or config_table_name(t)}" for t in tables}
+        | ops
+        | meta
+        | served
     )
 
 
-def _surface(config: dict) -> tuple[set[tuple[str, str]], set[str], "CypherLabelMap"]:
-    """What the demo's API surfaces name, as the schema build makes them for a role reaching every
-    domain: the (domain, table) of each REST and JSON:API path, each gRPC method, and the Cypher
-    label map a statement is compiled against (its served labels, Domain:Table, and its
-    relationships). Built from the config's tables, columns and relationships, with no server."""
-    from provisa.compiler.context import build_context
+def declared_entities(config: dict) -> dict[str, "EntityBlockConfig"]:
+    """REQ-2281 (amended 2026-12-03): each entity the demo declares, the entity block of its term,
+    by the term's name as stored (lower case)."""
+    from provisa.core.models import EntityBlockConfig
+
+    return {
+        t["name"].strip().lower(): EntityBlockConfig.model_validate(t["entity"])
+        for t in config.get("glossary_terms") or []
+        if t.get("entity") is not None
+    }
+
+
+def entity_schema_rows(
+    config: dict,
+    rows: list[dict],
+    column_types: dict[int, list],
+    relationships: list[dict],
+    role_ids: list[str],
+) -> tuple[list[dict], list[dict], dict[int, list]]:
+    """REQ-2281 HUB AND LINKS: what the schema build adds for the demo's declared entities once
+    each is built (``provisa.entities.served.build_rows``): each entity's hub and values tables in
+    the Entities domain, each grounded domain's link table, and the relationships the groundings
+    generate (each grounded table to its hub through its domain's link table, each values table to
+    its hub). ``rows`` are the build's table rows, by id, a grounding naming one by its alias or
+    table name as a relationship does; ``column_types`` their columns' types; ``relationships``
+    the build's registered relationships, by table id. Returns the added table rows, relationship
+    rows and their columns' types."""
     from provisa.compiler.introspect import ColumnMetadata
-    from provisa.compiler.schema_gen import SchemaInput, build_table_path_map
+    from provisa.entities import served
+
+    declared = declared_entities(config)
+    if not declared:
+        return [], [], {}
+    by_name: dict[str, dict] = {}
+    for row in rows:
+        by_name[row["table_name"]] = row
+        if row.get("alias"):
+            by_name[row["alias"]] = row
+    types = {
+        (table_id, c.column_name): c.data_type
+        for table_id, columns in column_types.items()
+        for c in columns
+    }
+    sources = []
+    for name, block in declared.items():
+        for g in block.groundings:
+            row = by_name.get(g.table)
+            assert row is not None, f"entity {name!r}: no table {g.table!r}"
+            data_type = types.get((row["id"], g.column))
+            assert data_type is not None, f"entity {name!r}: no column {g.table}.{g.column}"
+            sources.append(
+                {
+                    "entity": name,
+                    "table_id": row["id"],
+                    "domain_id": row["domain_id"],
+                    "table_name": row["table_name"],
+                    "column_name": g.column,
+                    "role": g.role,
+                    "data_type": data_type,
+                }
+            )
+    # A term's id stands for it in its hub's and values table's ids; any distinct ids serve.
+    entities = [{"name": name, "term_id": i} for i, name in enumerate(declared, start=1)]
+    tables, rels = served.build_rows(
+        entities,
+        sources,
+        registered=relationships,
+        naming_rules=config.get("naming", {}).get("rules", []),
+        role_ids=role_ids,
+        built=lambda _table: True,
+    )
+    # Written by the entity refresh alone: none takes a write (the build gives the derived
+    # source's tables none), as every table here is read.
+    tables = [
+        {**t, "write_ops": [], "write_returns_rows": False, "write_refused_forms": []}
+        for t in tables
+    ]
+    added_types = {
+        t["id"]: [
+            ColumnMetadata(column_name=c["column_name"], data_type=c["data_type"], is_nullable=True)
+            for c in t["columns"]
+        ]
+        for t in tables
+    }
+    return tables, rels, added_types
+
+
+def entity_tables(config: dict) -> list[dict]:
+    """The table rows the demo's declared entities are served as once built (hub, values and link
+    tables), over the demo's own tables."""
+    rows, column_types, rels = _schema_rows(config)
+    return entity_schema_rows(config, rows, column_types, rels, ["all"])[0]
+
+
+def entity_domains(config: dict) -> list[dict]:
+    """The demo's domains, and the Entities domain (in every org, REQ-2281) where it declares an
+    entity, as the schema build is given them."""
+    from provisa.entities.model import ENTITIES_DOMAIN_ID
+
+    domains = list(config["domains"])
+    if declared_entities(config) and ENTITIES_DOMAIN_ID not in {d["id"] for d in domains}:
+        domains.append({"id": ENTITIES_DOMAIN_ID, "description": "Entities"})
+    return domains
+
+
+def _schema_rows(config: dict) -> tuple[list[dict], dict[int, list], list[dict]]:
+    """The demo's tables and views as the schema build reads them, for a role reaching every
+    domain: their rows (by id), their columns' types, and the config's relationships by id."""
+    from provisa.compiler.introspect import ColumnMetadata
     from provisa.core.config_loader import views_as_tables
-    from provisa.gql.label_map import CypherLabelMap
-    from provisa.grpc.proto_gen import generate_proto
 
     tables = views_as_tables(json.loads(json.dumps(config)))["tables"]
     rows = [
@@ -199,19 +316,36 @@ def _surface(config: dict) -> tuple[set[tuple[str, str]], set[str], "CypherLabel
         }
         for i, t in enumerate(tables, start=1)
     ]
+    column_types = {
+        row["id"]: [
+            ColumnMetadata(column_name=c["name"], data_type=c["data_type"], is_nullable=True)
+            for c in t["columns"]
+        ]
+        for row, t in zip(rows, tables)
+    }
+    return rows, column_types, _schema_relationships(config, tables)
+
+
+def _surface(config: dict) -> tuple[set[tuple[str, str]], set[str], "CypherLabelMap"]:
+    """What the demo's API surfaces name, as the schema build makes them for a role reaching every
+    domain: the (domain, table) of each REST and JSON:API path, each gRPC method, and the Cypher
+    label map a statement is compiled against (its served labels, Domain:Table, and its
+    relationships). Built from the config's tables, columns and relationships, and (REQ-2281) the
+    hub, values and link tables of its declared entities, each built, with no server."""
+    from provisa.compiler.context import build_context
+    from provisa.compiler.schema_gen import SchemaInput, build_table_path_map
+    from provisa.gql.label_map import CypherLabelMap
+    from provisa.grpc.proto_gen import generate_proto
+
+    rows, column_types, rels = _schema_rows(config)
+    added, added_rels, added_types = entity_schema_rows(config, rows, column_types, rels, ["all"])
     si = SchemaInput(
-        tables=rows,
-        relationships=_schema_relationships(config, tables),
-        column_types={
-            row["id"]: [
-                ColumnMetadata(column_name=c["name"], data_type=c["data_type"], is_nullable=True)
-                for c in t["columns"]
-            ]
-            for row, t in zip(rows, tables)
-        },
+        tables=[*rows, *added],
+        relationships=[*rels, *added_rels],
+        column_types={**column_types, **added_types},
         naming_rules=config.get("naming", {}).get("rules", []),
         role={"id": "all", "capabilities": [], "domain_access": ["*"]},
-        domains=config["domains"],
+        domains=entity_domains(config),
         domain_prefix=config.get("naming", {}).get("domain_prefix", False),
     )
     paths = {(m["domain_id"], m["table_name"]) for m in build_table_path_map(si).values()}
@@ -344,6 +478,12 @@ def _check_steps(home: Path, steps: list[dict]) -> None:
     gates = _route_capabilities()
     paths, methods, label_map = _surface(config)
     labels = {nm.label for nm in label_map.nodes.values()}
+    # REQ-2281: the relationship types the demo's entities' groundings generate (a grounded table
+    # to its hub), which a Cypher step walks as it walks the config's.
+    rows, column_types, registered = _schema_rows(config)
+    generated = entity_schema_rows(config, rows, column_types, registered, ["all"])[1]
+    aliases |= {r["cypher_type"] for r in generated if r.get("cypher_type")}
+    entities = set(declared_entities(config))
     keys = [s["key"] for s in steps]
     assert len(keys) == len(set(keys)), keys
     assert "route" in steps[0], "the first step names the page the tour opens on"
@@ -368,7 +508,7 @@ def _check_steps(home: Path, steps: list[dict]) -> None:
         # A table's section is opened at a route the tour builds from the step (demoTour.ts), and
         # a built route takes the step's capability: without both the tour does not start.
         if "open" in step:
-            assert "route" in step, f"{step['key']}: opens a table section, so names its route"
+            assert "route" in step, f"{step['key']}: opens a section, so names its route"
         if "source" in step:
             assert step["source"] in sources, step
         surface = next((k for k in _SURFACE_PAGES if k in step), None)
@@ -394,7 +534,15 @@ def _check_steps(home: Path, steps: list[dict]) -> None:
             _compile_cypher(step["cypher"], label_map)
         if "table" in step:
             assert step["table"] in tables, step
-        if "open" in step:
+        if "entity" in step:
+            # REQ-2281: an entity the demo declares (its term's entity block), its panel opened on
+            # the Entities page from its deep link (?entity=<name>), on a tab the panel has.
+            assert step["entity"] in entities, f"{step['key']}: no entity {step['entity']!r}"
+            assert page == _ENTITIES_PAGE, f"{step['key']}: an entity opens on {_ENTITIES_PAGE}"
+            assert "route" in step, f"{step['key']}: an entity's panel opens from its route"
+            if "open" in step:
+                assert step["open"] in _ENTITY_TABS, f"{step['key']}: no panel tab {step['open']!r}"
+        elif "open" in step:
             # The table's detail panel, on a section whose panel a step can anchor on and, in
             # Columns, a column tab the read view has.
             assert "table" in step and page == "/tables", f"{step['key']}: open is a table's panel"
@@ -1160,3 +1308,108 @@ def test_a_scan_or_library_step_off_its_page_or_on_a_document_never_scanned_is_r
 ):
     with pytest.raises(AssertionError):
         _check_steps(scanning, steps)
+
+
+# -- REQ-2281: a demo's entities ------------------------------------------------------------------
+
+_REALCUSTOMERS = _NAMED / "realcustomers"
+_ENTITIES = {"route": _ENTITIES_PAGE, "capability": "glossary_read"}
+
+
+def test_a_demo_s_entities_are_its_terms_entity_blocks():
+    config = yaml.safe_load((_REALCUSTOMERS / "config.yaml").read_text())
+    assert set(declared_entities(config)) == {"customer", "document"}
+    assert declared_entities(yaml.safe_load((_WEBLOGS / "config.yaml").read_text())) == {}
+
+
+def test_a_demo_s_entities_are_served_as_their_hub_values_and_link_tables():
+    """Each entity's hub and values tables in the Entities domain, and each grounded domain's link
+    table, are read in SQL, served over REST and gRPC, and labelled for Cypher as any table is."""
+    config = yaml.safe_load((_REALCUSTOMERS / "config.yaml").read_text())
+    assert {
+        "entities.customer",
+        "entities.customer__values",
+        "entities.document",
+        "entities.document__values",
+        "crm.crm_entity_links",
+        "billing.billing_entity_links",
+        "support.support_entity_links",
+    } <= _relations(config)
+    paths, methods, label_map = _surface(config)
+    assert {
+        ("entities", "customer"),
+        ("entities", "customer__values"),
+        ("crm", "entity_links"),
+    } <= (paths)
+    assert {"QueryECustomer", "QueryECustomerValues", "QueryCCrmEntityLinks"} <= methods
+    labels = {nm.label for nm in label_map.nodes.values()}
+    assert {"Entities:Customer", "Entities:CustomerValues", "Entities:Document"} <= labels
+
+
+def test_a_grounded_table_walks_to_its_entity_in_cypher():
+    _check_steps(
+        _REALCUSTOMERS,
+        [
+            {
+                "key": "c",
+                "route": "/graph",
+                "capability": "query_development",
+                "cypher": "MATCH (d:Support:Documents)-[r:IS_DOCUMENT]->(h:Entities:Document) "
+                "RETURN d, r, h",
+            }
+        ],
+    )
+
+
+def test_a_demo_s_entities_are_its_graphql_types():
+    """REQ-2281: each built entity's hub and values tables are fields of the schema, beside the
+    demo's tables, and a grounded table's field reaches its hub."""
+    from graphql import parse, validate
+
+    from tests.unit.test_named_demo_example_queries import _views_schema
+
+    admin = {"id": "org_admin", "capabilities": [], "domain_access": ["*"]}
+    schema = _views_schema(_REALCUSTOMERS, admin, include_tables=True)
+    query = "{ e__customer { hubKey displayName } e__documentValues { hubKey role value } }"
+    assert validate(schema, parse(query)) == []
+    walk = "{ c__customers { customerName isCustomer { hubKey displayName } } }"
+    assert validate(schema, parse(walk)) == []
+
+
+def test_an_entity_opens_on_the_entities_page_on_a_tab_its_panel_has():
+    _check_steps(
+        _REALCUSTOMERS,
+        [
+            {"key": "e", **_ENTITIES, "entity": "customer"},
+            {"key": "s", **_ENTITIES, "entity": "document", "open": "references"},
+        ],
+    )
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [
+        # An entity the demo does not declare (a term with no entity block).
+        [{"key": "e", **_ENTITIES, "entity": "invoice"}],
+        # Off the Entities page.
+        [
+            {
+                "key": "e",
+                "route": "/context/ontology",
+                "capability": "glossary_read",
+                "entity": "customer",
+            }
+        ],
+        # A tab the panel does not have.
+        [{"key": "e", **_ENTITIES, "entity": "customer", "open": "columns"}],
+        # Continuing on the page with no route: the panel opens from its deep link.
+        [
+            {"key": "e", **_ENTITIES, "entity": "customer"},
+            {"key": "f", "entity": "document"},
+        ],
+    ],
+    ids=["undeclared", "page", "tab", "no-route"],
+)
+def test_an_entity_step_off_its_page_or_naming_no_entity_is_refused(steps):
+    with pytest.raises(AssertionError):
+        _check_steps(_REALCUSTOMERS, steps)
