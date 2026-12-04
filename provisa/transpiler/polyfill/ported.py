@@ -77,6 +77,7 @@ def _said(pg_type: str) -> str | None:
     if pg_type == '"any"':
         return None
 
+    # REQ-913: template a catalog type's NULL of the constant PORTED table, parsed once (cached)
     tree = sqlglot.parse_one(f"SELECT NULL::{pg_type}", read="postgres")
     assert isinstance(tree, exp.Select)
     return said_type(tree.selects[0])

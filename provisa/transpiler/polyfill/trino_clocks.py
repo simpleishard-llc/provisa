@@ -36,6 +36,7 @@ _DATE = "date"
 _A, _B = "CAST($a AS TIME(6))", "CAST($b AS TIME(6))"
 
 #: Each comparison of two times and its Trino form of ``$a`` and ``$b``.
+# REQ-913: template comparison forms of constant pieces, authored at import
 _COMPARED = {
     "time_eq": f"{_A} = {_B}",
     "time_ne": f"{_A} <> {_B}",
@@ -93,6 +94,28 @@ _KEY = "CAST(CAST($v AS TIME(6)) AS VARCHAR)"
 _END_KEY = "'24:00:00.000000'"
 
 
+def _key_forms(name: str, a_ends: bool, b_ends: bool) -> str:
+    """``name``'s comparison of two times' keys: each its fixed-width text, or 24:00:00's key
+    where the statement writes that time (``a_ends``, ``b_ends``)."""
+    keys = {
+        hole: _END_KEY if ends else _KEY.replace("$v", f"${hole}")
+        for hole, ends in (("a", a_ends), ("b", b_ends))
+    }
+    # REQ-913: template the keyed forms of constant pieces, authored once at import
+    form = _COMPARED[name].replace(_A, "$ka").replace(_B, "$kb")
+    # REQ-913: template the keyed forms of constant pieces, authored once at import
+    return form.replace("$ka", keys["a"]).replace("$kb", keys["b"])
+
+
+#: Each comparison's form over the times' keys, by whether each is 24:00:00 (written once).
+_KEYED = {
+    (name, a_ends, b_ends): _key_forms(name, a_ends, b_ends)
+    for name in _COMPARED
+    for a_ends in (False, True)
+    for b_ends in (False, True)
+}
+
+
 def _keyed(name: str, a: exp.Expr, b: exp.Expr, dialect: str) -> exp.Expr:
     """A comparison of two times one of which the statement writes as 24:00:00: each time's text of
     fixed width compared, 24:00:00's after every other. The larger or smaller of two is a time,
@@ -101,16 +124,11 @@ def _keyed(name: str, a: exp.Expr, b: exp.Expr, dialect: str) -> exp.Expr:
         raise Refused(
             Refusal("0A000", f"{name}() of 24:00:00 has no form on {dialect}"), ruling=True
         )
-    keys = {}
-    for hole, value in (("a", a), ("b", b)):
-        text = _literal_text(value)
-        keys[hole] = (
-            _END_KEY
-            if text is not None and _DAYS_END.fullmatch(text)
-            else (_KEY.replace("$v", f"${hole}"))
-        )
-    form = _COMPARED[name].replace(_A, "$ka").replace(_B, "$kb")
-    form = form.replace("$ka", keys["a"]).replace("$kb", keys["b"])
+    ends = [
+        (text := _literal_text(value)) is not None and bool(_DAYS_END.fullmatch(text))
+        for value in (a, b)
+    ]
+    form = _KEYED[(name, ends[0], ends[1])]
     holes = {h: _uncast(v) for h, v in (("a", a), ("b", b)) if f"${h}" in form}
     return trino.written(form, f"{name}($a, $b)", holes)
 

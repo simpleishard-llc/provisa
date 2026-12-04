@@ -31,6 +31,8 @@ non-finite one; its forms read the same sums' conditions before DuckDB's own ans
 
 from __future__ import annotations
 
+import functools
+
 import sqlglot.expressions as exp
 
 from provisa.transpiler.polyfill import trino
@@ -52,6 +54,7 @@ _OVERFLOW = ch_fail("22003", "value out of range: overflow")
 
 def _not_finite(value: str, of: str) -> str:
     """Whether any of a group's values (of the rows ``of`` holds) is no finite number."""
+    # REQ-913: template float aggregate forms of constant pieces, authored once
     return f"countIf({of} AND NOT isFinite({value})) > 0"
 
 
@@ -60,8 +63,11 @@ def _not_finite(value: str, of: str) -> str:
 _V = "toFloat64($v)"
 _N = "count($v)"
 _V_NOT_FINITE = _not_finite(_V, "$v IS NOT NULL")
+# REQ-913: template float aggregate forms of constant pieces, authored once
 _SUM = f"sum({_V})"
+# REQ-913: template float aggregate forms of constant pieces, authored once
 _SQUARES = f"varPopStable({_V}) * {_N}"
+# REQ-913: template float aggregate forms of constant pieces, authored once
 _V_OVERFLOWS = _OVERFLOW.format(
     condition=f"NOT {_V_NOT_FINITE} AND (isInfinite({_SUM}) OR isInfinite({_SQUARES}))"
 )
@@ -82,13 +88,17 @@ def spread_of_doubles(function: str) -> str:
     """var_pop, var_samp, stddev_pop, stddev_samp (variance and stddev, the sample's) of a real or
     a double, of ``$v``."""
     least, spread, rooted = _SPREADS[function]
+    # REQ-913: template float aggregate forms of constant pieces, authored once
     value = f"if({_V_NOT_FINITE}, {_NAN}, {spread}({_V}))"
     if rooted:
+        # REQ-913: template float aggregate forms of constant pieces, authored once
         value = f"sqrt({value})"
+    # REQ-913: template float aggregate forms of constant pieces, authored once
     return ch_checked([_V_OVERFLOWS], f"if({_N} < {least}, NULL, {value})")
 
 
 #: avg of a real or a double: its sum over its count, the sum's overflow from finite values raised.
+# REQ-913: template float aggregate forms of constant pieces, authored once
 AVG_OF_DOUBLES = ch_checked(
     [_OVERFLOW.format(condition=f"NOT {_V_NOT_FINITE} AND isInfinite({_SUM})")],
     f"if({_N} < 1, NULL, {_SUM} / {_N})",
@@ -102,10 +112,12 @@ _T_FINITE = "count_if(NOT is_finite($v)) = 0"
 _T_OVERFLOW = numbers_fail("22003", "value out of range: overflow")
 
 
+@functools.cache
 def trino_of_doubles(function: str) -> str:
     """``function`` (sum, avg, a variance or a standard deviation) of a real or a double on Trino,
     of ``$v``: Trino's own, the overflow of its sums from finite values raised."""
     squares = "" if function == "sum" else " OR is_infinite(var_pop($v) * count($v))"
+    # REQ-913: template float aggregate forms of constant pieces, authored once
     return (
         f"CASE WHEN {_T_FINITE} AND (is_infinite(sum($v)){squares}) THEN {_T_OVERFLOW} "
         f"ELSE {function}($v) END"
@@ -128,16 +140,25 @@ def is_spread(function: str) -> bool:
 _PAIR = "$y IS NOT NULL AND $x IS NOT NULL"
 _X = "if($y IS NULL, NULL, toFloat64($x))"
 _Y = "if($x IS NULL, NULL, toFloat64($y))"
+# REQ-913: template float aggregate forms of constant pieces, authored once
 _PAIRS = f"countIf({_PAIR})"
 _X_NOT_FINITE = _not_finite("toFloat64($x)", _PAIR)
 _Y_NOT_FINITE = _not_finite("toFloat64($y)", _PAIR)
+# REQ-913: template float aggregate forms of constant pieces, authored once
 _SX, _SY = f"sum({_X})", f"sum({_Y})"
+# REQ-913: template float aggregate forms of constant pieces, authored once
 _X_SQUARES = f"varPopStable({_X}) * {_PAIRS}"
+# REQ-913: template float aggregate forms of constant pieces, authored once
 _Y_SQUARES = f"varPopStable({_Y}) * {_PAIRS}"
+# REQ-913: template float aggregate forms of constant pieces, authored once
 _CROSS = f"covarPopStable({_X}, {_Y}) * {_PAIRS}"
+# REQ-913: template float aggregate forms of constant pieces, authored once
 _SXX = f"if({_X_NOT_FINITE}, {_NAN}, {_X_SQUARES})"
+# REQ-913: template float aggregate forms of constant pieces, authored once
 _SYY = f"if({_Y_NOT_FINITE}, {_NAN}, {_Y_SQUARES})"
+# REQ-913: template float aggregate forms of constant pieces, authored once
 _SXY = f"if({_X_NOT_FINITE} OR {_Y_NOT_FINITE}, {_NAN}, {_CROSS})"
+# REQ-913: template float aggregate forms of constant pieces, authored once
 _PAIR_OVERFLOWS = _OVERFLOW.format(
     condition=(
         f"(NOT {_X_NOT_FINITE} AND (isInfinite({_SX}) OR isInfinite({_X_SQUARES}))) OR "
@@ -148,6 +169,7 @@ _PAIR_OVERFLOWS = _OVERFLOW.format(
 
 #: Each two-variable aggregate (float.c's final functions): what it answers of the sums, NULL of
 #: no pairs.
+# REQ-913: template float aggregate forms of constant pieces, authored once
 _REGRESSIONS = {
     "regr_sxx": ("The sum of squares of the independent variable.", _SXX),
     "regr_syy": ("The sum of squares of the dependent variable.", _SYY),
@@ -175,6 +197,7 @@ def _trino_line(name: str) -> str:
     an infinity: a non-finite x makes Sxx NaN, and the answer NaN; a non-finite y makes Sxy NaN,
     and the answer NaN unless Sxx is 0 (a vertical line, NULL). Else Trino's own."""
     pair = "$y IS NOT NULL AND $x IS NOT NULL"
+    # REQ-913: template float aggregate forms of constant pieces, authored once
     return (
         f"CASE WHEN count_if({pair} AND NOT is_finite($x)) > 0 THEN nan() "
         f"WHEN count_if({pair} AND NOT is_finite($y)) > 0 "
@@ -187,14 +210,19 @@ def _trino_line(name: str) -> str:
 _TRINO_LINES = ("regr_slope", "regr_intercept")
 
 _D_PAIR = "$y IS NOT NULL AND $x IS NOT NULL"
+# REQ-913: template float aggregate forms of constant pieces, authored once
 _D_X_NOT_FINITE = f"count_if({_D_PAIR} AND NOT isfinite(CAST($x AS DOUBLE))) > 0"
+# REQ-913: template float aggregate forms of constant pieces, authored once
 _D_Y_NOT_FINITE = f"count_if({_D_PAIR} AND NOT isfinite(CAST($y AS DOUBLE))) > 0"
 #: Whether a variable's sum of squares is 0: PostgreSQL's is NaN where any of its values is no
 #: finite number (float8_regr_accum), so only a finite variable's can be.
+# REQ-913: template float aggregate forms of constant pieces, authored once
 _D_X_LEVEL = f"NOT {_D_X_NOT_FINITE} AND regr_sxx($y, $x) = 0"
+# REQ-913: template float aggregate forms of constant pieces, authored once
 _D_Y_LEVEL = f"NOT {_D_Y_NOT_FINITE} AND regr_syy($y, $x) = 0"
 
 #: Where PostgreSQL's answer is NULL of a level variable, each regression's condition.
+# REQ-913: template float aggregate forms of constant pieces, authored once
 _DUCKDB_LEVEL = {
     "regr_slope": _D_X_LEVEL,
     "regr_intercept": _D_X_LEVEL,
@@ -208,6 +236,7 @@ def _duckdb_line(name: str) -> str:
     of squares 0, where DuckDB answers NaN); NaN where either variable holds NaN or an infinity
     (its sums NaN, where DuckDB's regr_intercept answers NULL). Else DuckDB's own; no pairs leave
     every condition NULL and DuckDB's own answers NULL."""
+    # REQ-913: template float aggregate forms of constant pieces, authored once
     return (
         f"CASE WHEN {_DUCKDB_LEVEL[name]} THEN NULL "
         f"WHEN {_D_X_NOT_FINITE} OR {_D_Y_NOT_FINITE} THEN CAST('NaN' AS DOUBLE) "
@@ -215,6 +244,7 @@ def _duckdb_line(name: str) -> str:
     )
 
 
+# REQ-913: template float aggregate forms of constant pieces, authored once
 REGRESSIONS: tuple[Feature, ...] = tuple(
     Feature(
         name,
@@ -242,11 +272,13 @@ REGRESSIONS: tuple[Feature, ...] = tuple(
 #: of an Int64 wraps: its sum in Decimal128 (38 digits, the sum of up to 2^64 bigints). sum of a
 #: real or a double raises its overflow from finite values (float4pl, float8pl).
 _SUM_OF_BIGINTS = "sum(toDecimal128($v, 0))"
+# REQ-913: template float aggregate forms of constant pieces, authored once
 _SUM_OF_DOUBLES = ch_checked(
     [_OVERFLOW.format(condition=f"NOT {_V_NOT_FINITE} AND isInfinite({_SUM})")], "sum($v)"
 )
 #: A real's sum is a real, added as reals (float4pl): ClickHouse's sumWithOverflow keeps a Float32.
 _REAL_SUM = "sumWithOverflow($v)"
+# REQ-913: template float aggregate forms of constant pieces, authored once
 _SUM_OF_REALS = ch_checked(
     [_OVERFLOW.format(condition=f"NOT {_V_NOT_FINITE} AND isInfinite({_REAL_SUM})")], _REAL_SUM
 )

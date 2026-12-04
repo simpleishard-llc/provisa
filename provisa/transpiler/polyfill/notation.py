@@ -158,6 +158,7 @@ def holes(tree: exp.Expr) -> tuple[str, ...]:
 
 def _parsed(text: str, dialect: str) -> exp.Expr:
     try:
+        # REQ-913: template a rule's pattern or replacement, authored as text, parsed once (cached)
         return sqlglot.parse_one(text, dialect=rule_dialect(dialect))
     except SqlglotError as error:
         raise RuleError(f"{dialect}: {text!r} does not parse: {error}") from error

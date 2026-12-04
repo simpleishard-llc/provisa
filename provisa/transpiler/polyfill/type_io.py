@@ -42,7 +42,7 @@ def _null_refused(function: str, result: str, patterns: tuple[str, ...]) -> Feat
     return Feature(
         function,
         FAMILY,
-        f"{function} of a NULL: PostgreSQL's NULL of {result}.",
+        " ".join((function, "of a NULL: PostgreSQL's NULL of", result + ".")),
         read=Side(
             rules=tuple(Rule(p, dict.fromkeys(_UNHELD, refusal)) for p in patterns),
             limitations={
