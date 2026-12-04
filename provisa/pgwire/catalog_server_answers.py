@@ -21,7 +21,6 @@ from __future__ import annotations
 import calendar
 import re
 
-import sqlglot
 import sqlglot.expressions as exp
 from provisa.transpiler.node_names import pg_type_name
 from sqlglot.errors import SqlglotError
@@ -35,6 +34,7 @@ from provisa.transpiler.rows.base import strict
 from provisa.transpiler.rows.system import WAL_SEGMENT, lsn_number, wal_file
 
 #: The aliases that let a statement name them in a cast.
+# REQ-913: template -- catalog DB macro text, authored once
 PG_ONLY_TYPES = tuple(
     f"CREATE TYPE {name} AS {held}" for held, names in HELD_AS.items() for name in names
 )
@@ -54,10 +54,12 @@ _FILE_REFUSALS = (
 
 def _missing_file(path: str, missing_ok: str, verb: str, sql_type: str) -> str:
     """What a call on the file ``path`` answers: every file is missing."""
+    # REQ-913: template -- catalog DB macro text, authored once
     refusals = " ".join(
         f"WHEN {test.format(f=path)} THEN {refusal}" for test, refusal in _FILE_REFUSALS
     )
     missing = raising("58P01", f"'could not {verb} file \"' || {path} || '\": {_NO_FILE}'")
+    # REQ-913: template -- catalog DB macro text, authored once
     return f"CASE {refusals} WHEN {missing_ok} THEN CAST(NULL AS {sql_type}) ELSE {missing} END"
 
 
@@ -65,9 +67,11 @@ def _read_file(name: str, sql_type: str) -> str:
     """pg_read_file or pg_read_binary_file: (filename [, offset, length] [, missing_ok])."""
 
     def read(path: str, missing_ok: str, length: str | None = None) -> str:
+        # REQ-913: template -- catalog DB macro text, authored once
         nulls = " OR ".join(
             f"{a} IS NULL" for a in (path, missing_ok, *(() if length is None else ("off", length)))
         )
+        # REQ-913: template -- catalog DB macro text, authored once
         negative = (
             ""
             if length is None
@@ -77,8 +81,10 @@ def _read_file(name: str, sql_type: str) -> str:
         opened = _missing_file(path, missing_ok, "open", sql_type).replace(
             "'\": No such", "'\" for reading: No such"
         )
+        # REQ-913: template -- catalog DB macro text, authored once
         return f"CASE WHEN {nulls} THEN CAST(NULL AS {sql_type}) {negative} ELSE {opened} END"
 
+    # REQ-913: template -- catalog DB macro text, authored once
     return (
         f"CREATE MACRO {name}(f) AS {read('f', 'false')}, "
         f"(f, missing_ok) AS {read('f', 'missing_ok')}, "
@@ -99,6 +105,7 @@ _STAT_STRUCT = "STRUCT(" + ", ".join(f"{c} {t}" for c, t in _STAT_COLUMNS) + ")"
 
 
 def _stat(path: str, missing_ok: str) -> str:
+    # REQ-913: template -- catalog DB macro text, authored once
     return (
         f"CASE WHEN {path} IS NULL OR {missing_ok} IS NULL THEN CAST(NULL AS {_STAT_STRUCT}) "
         f"ELSE {_missing_file(path, missing_ok, 'stat', _STAT_STRUCT)} END"
@@ -107,7 +114,9 @@ def _stat(path: str, missing_ok: str) -> str:
 
 def _stat_table(path: str, missing_ok: str) -> str:
     """pg_stat_file in FROM: its one row, of NULLs where it has no file."""
+    # REQ-913: template -- catalog DB macro text, authored once
     columns = ", ".join(f"_s.{c} AS {c}" for c, _ in _STAT_COLUMNS)
+    # REQ-913: template -- catalog DB macro text, authored once
     return f"SELECT {columns} FROM (SELECT {_stat(path, missing_ok)} AS _s)"
 
 
@@ -146,6 +155,7 @@ class _Answers:
 
     def body(self, name: str, params: str, sql: str) -> None:
         """``name(params)`` answers ``sql``."""
+        # REQ-913: template -- catalog DB macro text, authored once
         self.scalar.setdefault(name, []).append(f"({params}) AS {sql}")
 
     def strict(self, name: str, params: str, sql_type: str, answer: str) -> None:
@@ -160,18 +170,23 @@ class _Answers:
         self, name: str, params: str, columns: tuple[tuple[str, str], ...], where: str
     ) -> None:
         """A set-returning function of ``columns``: no rows, or (``where``) its refusal."""
+        # REQ-913: template -- catalog DB macro text, authored once
         typed = ", ".join(f"CAST(NULL AS {t}) AS {c}" for c, t in columns)
+        # REQ-913: template -- catalog DB macro text, authored once
         self.table.setdefault(name, []).append(
             f"({params}) AS TABLE (SELECT {typed} WHERE {where})"
         )
         struct = "STRUCT(" + ", ".join(f"{c} {t}" for c, t in columns) + ")"
+        # REQ-913: template -- catalog DB macro text, authored once
         self.body(
             name, params, f"unnest(CASE WHEN {where} THEN [] ELSE CAST([] AS {struct}[]) END)"
         )
 
     def values(self, name: str, sql_type: str) -> None:
         """A set-returning function of one column, with no rows."""
+        # REQ-913: template -- catalog DB macro text, authored once
         self.body(name, "", f"unnest(CAST([] AS {sql_type}[]))")
+        # REQ-913: template -- catalog DB macro text, authored once
         self.table.setdefault(name, []).append(
             f"() AS TABLE (SELECT CAST(NULL AS {sql_type}) AS {name} WHERE false)"
         )
@@ -179,10 +194,14 @@ class _Answers:
     def record(self, name: str, params: str, columns: tuple[tuple[str, str, str], ...]) -> None:
         """A record-returning function: its one row, strict in ``params``."""
         struct = "STRUCT(" + ", ".join(f"{c} {t}" for c, t, _ in columns) + ")"
+        # REQ-913: template -- catalog DB macro text, authored once
         fields = ", ".join(f"{c} := CAST({v} AS {t})" for c, t, v in columns)
+        # REQ-913: template -- catalog DB macro text, authored once
         value = strict(params, struct, f"struct_pack({fields})")
         self.body(name, params, value)
+        # REQ-913: template -- catalog DB macro text, authored once
         out = ", ".join(f"_s.{c} AS {c}" for c, _, _ in columns)
+        # REQ-913: template -- catalog DB macro text, authored once
         self.table.setdefault(name, []).append(
             f"({params}) AS TABLE (SELECT {out} FROM (SELECT {value} AS _s))"
         )
@@ -194,7 +213,9 @@ class _Answers:
         struct = "STRUCT(" + ", ".join(f"{c} {t}" for c, t in columns) + ")"
         value = strict(params, struct, refusal)
         self.body(name, params, value)
+        # REQ-913: template -- catalog DB macro text, authored once
         out = ", ".join(f"_s.{c} AS {c}" for c, _ in columns)
+        # REQ-913: template -- catalog DB macro text, authored once
         self.table.setdefault(name, []).append(
             f"({params}) AS TABLE (SELECT {out} FROM (SELECT {value} AS _s))"
         )
@@ -236,6 +257,7 @@ def _server_objects(a: _Answers) -> None:  # noqa: PLR0915 -- one line per funct
     a.strict("pg_stat_reset_single_function_counters", "oid", "VARCHAR", _VOID)
     a.body("pg_stat_reset_subscription_stats", "oid", _VOID)
     a.body("pg_stat_reset_slru", "target", _VOID)
+    # REQ-913: template -- catalog DB macro text, authored once
     a.body(
         "pg_stat_reset_shared",
         "target",
@@ -243,6 +265,7 @@ def _server_objects(a: _Answers) -> None:  # noqa: PLR0915 -- one line per funct
         + raising("22023", "'unrecognized reset target: \"' || target || '\"'")
         + " END",
     )
+    # REQ-913: template -- catalog DB macro text, authored once
     a.body(
         "pg_stat_reset_replication_slot",
         "slot",
@@ -250,6 +273,7 @@ def _server_objects(a: _Answers) -> None:  # noqa: PLR0915 -- one line per funct
         + raising("42704", "'replication slot \"' || slot || '\" does not exist'")
         + " END",
     )
+    # REQ-913: template -- catalog DB macro text, authored once
     a.strict(
         "pg_stat_have_stats",
         "kind, db, obj",
@@ -308,6 +332,7 @@ def _server_objects(a: _Answers) -> None:  # noqa: PLR0915 -- one line per funct
         for params in arities:
             a.refused_record(name, params, slot, no_slot)
     a.strict("pg_drop_replication_slot", "name", "VARCHAR", no_slot)
+    # REQ-913: template -- catalog DB macro text, authored once
     a.refused_record(
         "pg_replication_slot_advance",
         "name, upto",
@@ -342,6 +367,7 @@ def _server_objects(a: _Answers) -> None:  # noqa: PLR0915 -- one line per funct
             ("file_offset", "INTEGER", f"{lsn_number('lsn')} % {WAL_SEGMENT}"),
         ),
     )
+    # REQ-913: template -- catalog DB macro text, authored once
     a.record(
         "pg_split_walfile_name",
         "f",
@@ -440,6 +466,7 @@ def _server_objects(a: _Answers) -> None:  # noqa: PLR0915 -- one line per funct
     ):
         a.rows(name, "", named, "false")
     a.rows("pg_ls_tmpdir", "", named, "false")
+    # REQ-913: template -- catalog DB macro text, authored once
     a.rows(
         "pg_ls_tmpdir",
         "tablespace",
@@ -449,6 +476,7 @@ def _server_objects(a: _Answers) -> None:  # noqa: PLR0915 -- one line per funct
         + raising("42704", "'tablespace with OID ' || tablespace || ' does not exist'")
         + ")",
     )
+    # REQ-913: template -- catalog DB macro text, authored once
     a.rows(
         "pg_ls_replslotdir",
         "slot",
@@ -615,6 +643,7 @@ def _server_objects(a: _Answers) -> None:  # noqa: PLR0915 -- one line per funct
     ):
         a.rows(name, "", columns, "false")  # fmt: skip
     a.values("pg_listening_channels", "VARCHAR")
+    # REQ-913: template -- catalog DB macro text, authored once
     a.body(
         "pg_ls_dir",
         "f",
@@ -622,6 +651,7 @@ def _server_objects(a: _Answers) -> None:  # noqa: PLR0915 -- one line per funct
         + _missing_directory("f", "false")
         + " END",
     )
+    # REQ-913: template -- catalog DB macro text, authored once
     a.body(
         "pg_ls_dir",
         "f, missing_ok, include_dots",
@@ -668,10 +698,12 @@ def _server_objects(a: _Answers) -> None:  # noqa: PLR0915 -- one line per funct
 
 
 def _missing_directory(path: str, missing_ok: str) -> str:
+    # REQ-913: template -- catalog DB macro text, authored once
     refusals = " ".join(
         f"WHEN {test.format(f=path)} THEN {refusal}" for test, refusal in _FILE_REFUSALS
     )
     missing = raising("58P01", f"'could not open directory \"' || {path} || '\": {_NO_FILE}'")
+    # REQ-913: template -- catalog DB macro text, authored once
     return (
         f"unnest(CASE {refusals} WHEN {missing_ok} THEN CAST([] AS VARCHAR[]) ELSE {missing} END)"
     )
@@ -685,6 +717,7 @@ def _xid(a: _Answers) -> None:
     snapshot = "(SELECT _n || ':' || _n || ':' FROM (SELECT provisa_next_xid() AS _n))"
     a.body("pg_current_snapshot", "", snapshot)
     a.body("txid_current_snapshot", "", snapshot)
+    # REQ-913: template -- catalog DB macro text, authored once
     status = (
         "CASE WHEN x >= provisa_next_xid() THEN "
         + raising("22023", "'transaction ID ' || x || ' is in the future'")
@@ -737,18 +770,22 @@ _NAMED_STRUCT = "STRUCT(oid BIGINT, name VARCHAR)"
 
 
 def _last_part(name: str) -> str:
+    # REQ-913: template -- catalog DB macro text, authored once
     return f"provisa_parse_ident({name}, true)[-1]"
 
 
 def _qualifier(name: str) -> str:
     """The schema a possibly qualified name names; NULL for none."""
+    # REQ-913: template -- catalog DB macro text, authored once
     parts = f"provisa_parse_ident({name}, true)"
+    # REQ-913: template -- catalog DB macro text, authored once
     return f"CASE WHEN len({parts}) > 1 THEN {parts}[-2] END"
 
 
 def _to_reg(a: _Answers) -> None:
     """to_regclass and its kin: an object identifier of the object a name names; NULL for none."""
     in_path = "('pg_catalog', 'public')"
+    # REQ-913: template -- catalog DB macro text, authored once
     a.strict(
         "to_regclass",
         "name",
@@ -758,6 +795,7 @@ def _to_reg(a: _Answers) -> None:
         f"WHERE _c.relname = {_last_part('name')} AND (_n.nspname = {_qualifier('name')} "
         f"OR ({_qualifier('name')} IS NULL AND _n.nspname IN {in_path})) LIMIT 1)",
     )
+    # REQ-913: template -- catalog DB macro text, authored once
     a.strict(
         "to_regnamespace",
         "name",
@@ -765,12 +803,14 @@ def _to_reg(a: _Answers) -> None:
         "(SELECT struct_pack(oid := _n.oid, name := _n.nspname) FROM _pg_namespace _n "
         f"WHERE _n.nspname = {_last_part('name')})",
     )
+    # REQ-913: template -- catalog DB macro text, authored once
     a.strict(
         "to_regrole",
         "name",
         "VARCHAR",
         f"(SELECT _r.rolname FROM _pg_roles _r WHERE _r.rolname = {_last_part('name')})",
     )
+    # REQ-913: template -- catalog DB macro text, authored once
     a.strict(
         "to_regproc",
         "name",
@@ -796,6 +836,7 @@ def _to_reg(a: _Answers) -> None:
         "VARCHAR",
         "(SELECT name FROM _pg_operator _o WHERE _o.oprname = split_part(name, '(', 1) LIMIT 1)",
     )
+    # REQ-913: template -- catalog DB macro text, authored once
     a.strict(
         "to_regcollation",
         "name",
@@ -804,6 +845,7 @@ def _to_reg(a: _Answers) -> None:
         "LIMIT 1)",
     )
     a.strict("to_regtype", "name", "BIGINT", _type_lookup("name"))
+    # REQ-913: template -- catalog DB macro text, authored once
     a.strict(
         "to_regtypemod",
         "name",
@@ -814,6 +856,7 @@ def _to_reg(a: _Answers) -> None:
 
 
 def _type_lookup(name: str) -> str:
+    # REQ-913: template -- catalog DB macro text, authored once
     return (
         "(SELECT _t.oid FROM _pg_type _t WHERE _t.typname = "
         f"provisa_type_name(lower(trim({name}))) LIMIT 1)"
@@ -824,6 +867,7 @@ def _addresses(a: _Answers) -> None:
     """pg_identify_object_as_address and pg_get_object_address, for what pg_identify_object
     identifies: relations, types and schemas."""
     identified = "pg_identify_object(classid, objid, objsubid)"
+    # REQ-913: template -- catalog DB macro text, authored once
     address = (
         ("type", "VARCHAR", f"{identified}.type"),
         (
@@ -851,6 +895,7 @@ def _addresses(a: _Answers) -> None:
         "type": raising("42704", f"'type \"' || {named} || '\" does not exist'"),
     }
     one_name = raising("22023", "'name list length must be exactly 1'")
+    # REQ-913: template -- catalog DB macro text, authored once
     found = (
         f"CASE WHEN kind IN ('schema', 'type') AND len(names) <> 1 THEN {one_name} ELSE "
         f"CASE kind WHEN 'table' THEN coalesce({relation}, {missing['table']}) "
@@ -894,12 +939,14 @@ def _catalog_objects(a: _Answers) -> None:
         "is_binary BOOLEAN, is_scrollable BOOLEAN, creation_time TIMESTAMPTZ)[]))",
     )
     # The pinned release's zones, and PostgreSQL's Default abbreviations (pg_zones).
+    # REQ-913: template -- catalog DB macro text, authored once
     a.body(
         "pg_timezone_names",
         "",
         "unnest((SELECT list(struct_pack(name := _z.name, abbrev := _z.abbrev, "
         f"utc_offset := _z.utc_offset, is_dst := _z.is_dst)) FROM ({pg_zones.NAMES}) _z))",
     )
+    # REQ-913: template -- catalog DB macro text, authored once
     a.body(
         "pg_timezone_abbrevs",
         "",
@@ -907,7 +954,9 @@ def _catalog_objects(a: _Answers) -> None:
         f"is_dst := _z.is_dst)) FROM ({pg_zones.ABBREVS}) _z))",
     )
     # In FROM, each is its rows.
+    # REQ-913: template -- catalog DB macro text, authored once
     a.table.setdefault("pg_timezone_names", []).append(f"() AS TABLE ({pg_zones.NAMES})")
+    # REQ-913: template -- catalog DB macro text, authored once
     a.table.setdefault("pg_timezone_abbrevs", []).append(f"() AS TABLE ({pg_zones.ABBREVS})")
     a.rows(
         "pg_wal_summary_contents",
@@ -935,6 +984,7 @@ def _catalog_objects(a: _Answers) -> None:
     )
     a.strict("pg_basetype", "t", "BIGINT", "t")
     a.body("pg_client_encoding", "", "'UTF8'")
+    # REQ-913: template -- catalog DB macro text, authored once
     a.strict(
         "pg_collation_actual_version",
         "c",
@@ -944,6 +994,7 @@ def _catalog_objects(a: _Answers) -> None:
         + raising("42704", "'collation with OID ' || c || ' does not exist'")
         + " END",
     )
+    # REQ-913: template -- catalog DB macro text, authored once
     a.strict(
         "pg_database_collation_actual_version",
         "d",
@@ -956,6 +1007,7 @@ def _catalog_objects(a: _Answers) -> None:
         "coalesce((SELECT _c.relkind IN ('r', 'p') FROM _pg_class _c WHERE _c.oid = rel), "
         "provisa_is_catalog_relation(rel))"
     )
+    # REQ-913: template -- catalog DB macro text, authored once
     a.strict(
         "pg_relation_is_updatable",
         "rel, cascaded",
@@ -964,6 +1016,7 @@ def _catalog_objects(a: _Answers) -> None:
     )
     # A system column (attnum of zero or less) is never updatable; past attnum 32760 the bitmapset
     # member (attnum + 7) wraps an int16 negative, and bms_make_singleton raises XX000.
+    # REQ-913: template -- catalog DB macro text, authored once
     a.strict(
         "pg_column_is_updatable",
         "rel, att, cascaded",
@@ -982,7 +1035,9 @@ def _catalog_objects(a: _Answers) -> None:
     a.strict("pg_relation_filepath", "rel", "VARCHAR", "CAST(NULL AS VARCHAR)")
     a.strict("pg_get_function_arg_default", "f, n", "VARCHAR", "CAST(NULL AS VARCHAR)")
     a.strict("pg_get_statisticsobjdef", "s", "VARCHAR", "CAST(NULL AS VARCHAR)")
+    # REQ-913: template -- catalog DB macro text, authored once
     phases = " ".join(f"WHEN {n} THEN '{name}'" for n, name in _BTREE_BUILD_PHASES)
+    # REQ-913: template -- catalog DB macro text, authored once
     a.strict(
         "pg_indexam_progress_phasename",
         "am, n",
@@ -1030,6 +1085,7 @@ def _catalog_objects(a: _Answers) -> None:
         "VARCHAR",
         raising("42P01", "'relation with OID ' || seq || ' does not exist'"),
     )
+    # REQ-913: template -- catalog DB macro text, authored once
     a.rows(
         "pg_extension_update_paths",
         "name",
@@ -1073,10 +1129,12 @@ def _catalog_objects(a: _Answers) -> None:
     # 22004 before any option is read (FDW_NULL_OPTION).
     server_options = ", ".join(f"'{n}'" for n in FDW_SERVER_OPTIONS)
     option = "split_part(_o, '=', 1)"
+    # REQ-913: template -- catalog DB macro text, authored once
     refused = (
         f"list_filter(options, lambda _o: NOT (({option} IN ({server_options}) AND catalog = 1417) "
         f"OR ({option} IN ('user', 'password') AND catalog = 1418)))"
     )
+    # REQ-913: template -- catalog DB macro text, authored once
     a.strict(
         "postgresql_fdw_validator",
         "options, catalog",
@@ -1100,6 +1158,7 @@ def _catalog_objects(a: _Answers) -> None:
         raising("0A000", "'aclremove is no longer supported'"),
     )
     # Any role may set what the catalog holds: Provisa keeps no ACLs.
+    # REQ-913: template -- catalog DB macro text, authored once
     privilege = (
         "CASE WHEN upper(priv) NOT IN ('SET', 'ALTER SYSTEM', 'SET WITH GRANT OPTION', "
         "'ALTER SYSTEM WITH GRANT OPTION') THEN "
@@ -1123,8 +1182,11 @@ def _answers() -> _Answers:
 
 def macros() -> tuple[str, ...]:
     """The macros, over the catalog relations they read."""
+    # REQ-913: template -- catalog DB macro text, authored once
     stat = ", ".join(f"({p}) AS {_stat(*a)}" for p, a in _STAT_ARITIES)
+    # REQ-913: template -- catalog DB macro text, authored once
     stat_table = ", ".join(f"({p}) AS TABLE ({_stat_table(*a)})" for p, a in _STAT_ARITIES)
+    # REQ-913: template -- catalog DB macro text, authored once
     return (
         # A reload of a configuration Provisa does not read from a file: nothing to do, and
         # PostgreSQL's signal to its postmaster answers true.
@@ -1174,15 +1236,17 @@ REWRITTEN = frozenset(
 
 def indexam_property(am: exp.Expr, name: exp.Expr) -> exp.Expr:
     """pg_indexam_has_property: strict; NULL for an access method or a property it has not."""
-    method, prop = am.sql(dialect="duckdb"), name.sql(dialect="duckdb")
-    cases = " ".join(
-        f"WHEN {prop} = '{p}' THEN ({method}) IN ({', '.join(map(str, ams))})"
-        for p, ams in _INDEXAM_PROPERTIES.items()
+
+    def among(oids: tuple[int, ...]) -> exp.Expr:
+        return exp.Paren(this=am.copy()).isin(*(exp.Literal.number(o) for o in oids))
+
+    cases = exp.Case(
+        ifs=[
+            exp.If(this=exp.EQ(this=name.copy(), expression=exp.Literal.string(p)), true=among(ams))
+            for p, ams in _INDEXAM_PROPERTIES.items()
+        ]
     )
-    methods = ", ".join(map(str, _BUILT_IN_ACCESS_METHODS))
-    return sqlglot.parse_one(
-        f"CASE WHEN ({method}) IN ({methods}) THEN CASE {cases} END END", read="duckdb"
-    )
+    return exp.Case(ifs=[exp.If(this=among(_BUILT_IN_ACCESS_METHODS), true=cases)])
 
 
 def known_type(name: str) -> bool:
@@ -1220,7 +1284,9 @@ def input_failure(value: exp.Expr, type_name: exp.Expr) -> tuple[str, str]:
     display = _type_display(type_name.this)
     text = value.name
     bits = _INTEGER_RANGES.get(display)
-    if bits is not None and re.fullmatch(r"\s*[-+]?\d+\s*", text):
+    digits = text.strip()
+    unsigned = digits[1:] if digits[:1] in ("+", "-") else digits
+    if bits is not None and unsigned.isdecimal():
         return f'value "{text}" is out of range for type {display}', "22003"
     if display == "date" and _day_past_its_month(text):
         return f'date/time field value out of range: "{text}"', "22008"

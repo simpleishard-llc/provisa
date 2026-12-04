@@ -52,6 +52,7 @@ _NOT_FAMILIES = frozenset(
         "measured",
         "notation",
         "provenance",
+        "templates",
         "trino",
     }
 )

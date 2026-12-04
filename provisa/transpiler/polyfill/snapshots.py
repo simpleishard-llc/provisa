@@ -77,9 +77,11 @@ _NO_BYTES = "CAST(NULL AS Nullable(String))"
 
 def _bytes(value: str, width: int) -> str:
     """``value``'s ``width`` bytes, most significant first, as pq_sendint writes them."""
+    # REQ-913: template snapshot forms of constant hole names, authored at import
     return f"leftPad(hex({value}), {2 * width}, '0')"
 
 
+# REQ-913: template snapshot forms of constant hole names, authored at import
 _XID8_SEND = (
     f"CASE WHEN $v IS NULL THEN {_NO_BYTES} ELSE unhex({_bytes('toUInt64($v)', 8)}) END"
 )  # fmt: skip
@@ -93,11 +95,14 @@ def _ids(snapshot: str) -> str:
     """The snapshot's in-progress ids as written, each a UInt64 (NULL past its range). The text is
     split as not NULL (each caller reads a NULL snapshot first): the server (24.3) holds no array
     of a Nullable text's split, "Nested type Array(String) cannot be inside Nullable type"."""
+    # REQ-913: template snapshot forms of constant hole names, authored at import
     listed = f"splitByChar(',', splitByChar(':', assumeNotNull({snapshot}))[3])"
+    # REQ-913: template snapshot forms of constant hole names, authored at import
     return f"arrayMap(_x -> toUInt64OrNull(_x), arrayFilter(_x -> _x != '', {listed}))"
 
 
 def _part(snapshot: str, which: int) -> str:
+    # REQ-913: template snapshot forms of constant hole names, authored at import
     return f"toUInt64OrNull(splitByChar(':', assumeNotNull({snapshot}))[{which}])"
 
 
@@ -106,7 +111,9 @@ def _invalid(snapshot: str) -> str:
     xmax before xmin, or the ids out of order."""
     ids = _ids(snapshot)
     xmin, xmax = _part(snapshot, 1), _part(snapshot, 2)
+    # REQ-913: template snapshot forms of constant hole names, authored at import
     ordered = f"arrayAll((_a, _b) -> _a <= _b, arrayPopBack({ids}), arrayPopFront({ids}))"
+    # REQ-913: template snapshot forms of constant hole names, authored at import
     return (
         f"NOT match({snapshot}, '{_SNAPSHOT_TEXT}') OR {xmin} IS NULL OR {xmax} IS NULL "
         f"OR arrayExists(_x -> _x IS NULL, {ids}) OR {xmin} = 0 OR {xmax} = 0 "
@@ -119,17 +126,21 @@ def _checked(answer: str, nothing: str) -> str:
     raised = ch_fail("22P02", "invalid input syntax for type pg_snapshot").format(
         condition=_invalid("$s")
     )
+    # REQ-913: template snapshot forms of constant hole names, authored at import
     return f"CASE WHEN $s IS NULL THEN {nothing} ELSE if({raised} = 0, {answer}, {nothing}) END"
 
 
 def _held(snapshot: str) -> str:
     """The ids parse_snapshot keeps: each once, a 0 (before any other) not at all."""
+    # REQ-913: template snapshot forms of constant hole names, authored at import
     return f"arrayFilter(_x -> _x != 0, arrayDistinct(arrayMap(_x -> assumeNotNull(_x), {_ids(snapshot)})))"
 
 
 def _bound_of(which: int, signed: bool) -> str:
+    # REQ-913: template snapshot forms of constant hole names, authored at import
     value = f"assumeNotNull({_part('$s', which)})"
     if signed:
+        # REQ-913: template snapshot forms of constant hole names, authored at import
         return _checked(f"reinterpretAsInt64({value})", "CAST(NULL AS Nullable(Int64))")
     return _checked(value, "CAST(NULL AS Nullable(UInt64))")
 
@@ -139,13 +150,17 @@ def _ids_of(signed: bool) -> str:
     each = "arrayMap(_x -> reinterpretAsInt64(_x), {})" if signed else "{}"
     held = each.format(_held("$s"))
     empty = "CAST([] AS Array(Int64))" if signed else "CAST([] AS Array(UInt64))"
+    # REQ-913: template snapshot forms of constant hole names, authored at import
     return f"arrayJoin({_checked(held, empty)})"
 
 
 def _send() -> str:
     held = _held("$s")
+    # REQ-913: template snapshot forms of constant hole names, authored at import
     xmin, xmax = (f"assumeNotNull({_part('$s', i)})" for i in (1, 2))
+    # REQ-913: template snapshot forms of constant hole names, authored at import
     each = f"arrayStringConcat(arrayMap(_x -> {_bytes('_x', 8)}, {held}))"
+    # REQ-913: template snapshot forms of constant hole names, authored at import
     written = (
         f"unhex(concat({_bytes(f'toUInt32(length({held}))', 4)}, "
         f"{_bytes(xmin, 8)}, {_bytes(xmax, 8)}, {each}))"
@@ -157,12 +172,15 @@ def _visible(signed: bool) -> str:
     """is_visible_fxid: before xmin, visible; at or past xmax, not; else, not where in progress.
     A bigint is read as its 64 bits (a negative one past every xmax)."""
     value = "toUInt64($x)" if signed else "$x"
+    # REQ-913: template snapshot forms of constant hole names, authored at import
     xmin, xmax = (f"assumeNotNull({_part('$s', i)})" for i in (1, 2))
+    # REQ-913: template snapshot forms of constant hole names, authored at import
     answer = (
         f"multiIf({value} < {xmin}, true, {value} >= {xmax}, false, "
         f"NOT has({_held('$s')}, {value}))"
     )
     nothing = "CAST(NULL AS Nullable(Bool))"
+    # REQ-913: template snapshot forms of constant hole names, authored at import
     return f"CASE WHEN $x IS NULL THEN {nothing} ELSE {_checked(answer, nothing)} END"
 
 
@@ -186,6 +204,7 @@ _BITS = (
 
 def _digits(written: str) -> str:
     """``written`` (digits of the bits ``_u``) without its leading zeros; '0' of zero."""
+    # REQ-913: template snapshot forms of constant hole names, authored at import
     return (
         f"CASE WHEN $v IS NULL THEN CAST(NULL AS Nullable(String)) ELSE "
         f"arrayElement(arrayMap(_u -> if(_u = 0, '0', replaceRegexpOne({written}, '^0+', '')), "
@@ -234,6 +253,7 @@ _BASE_READ = (
 #: The family's place in the grid (polyfill.GRID), which tries the rules of one function in
 #: the order of their families.
 ORDER = 290
+# REQ-913: template snapshot forms of constant hole names, authored at import
 FEATURES: tuple[Feature, ...] = (
     *(
         _feature(

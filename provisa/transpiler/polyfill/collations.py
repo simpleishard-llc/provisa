@@ -59,6 +59,7 @@ def _rules() -> tuple[Rule, ...]:
             for sql_type in _COLLATABLE:
                 rules.append(
                     Rule(
+                        # REQ-913: template rule patterns of the built-in collations, authored at import
                         f"pg_collation_for($v::{sql_type} COLLATE {_written(name, quoted)})",
                         dict.fromkeys(_EVERY, "'" + answer.replace("'", "''") + "'"),
                     )

@@ -266,9 +266,11 @@ async def reconcile_table(
         # store dialect (materialize_stores' own docstring) and the only one CASCADE is applied
         # for; other dialects keep the plain DROP behavior unchanged.
         if conn.capabilities.dialect == "postgresql":
-            quoted_schema = schema.replace('"', '""')
-            quoted_table = table.replace('"', '""')
-            await conn.execute(f'DROP TABLE IF EXISTS "{quoted_schema}"."{quoted_table}" CASCADE')
+            from provisa.federation.sql_nodes import drop_table, table as table_node
+
+            # REQ-913: the drop is a SQLGlot tree, its names identifier nodes, written for PG.
+            cascade = drop_table(table_node(schema, table), cascade=True)
+            await conn.execute(cascade.sql("postgres"))
         else:
             await conn.execute_core(DropTable(tbl, if_exists=True))
         await conn.execute_core(CreateTable(tbl))

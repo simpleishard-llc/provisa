@@ -29,6 +29,7 @@ from provisa.transpiler import (
     pg_held_types,
     transpile_correlated,
 )
+from provisa.transpiler.form_templates import template
 from provisa.transpiler.transpile import transpile
 
 #: Statements each step of the chain writes forms for, on the dialects those forms are for.
@@ -119,14 +120,14 @@ def test_readable_of_json_object_reads_the_tree_only_where_it_writes(
 
 
 def test_a_memoized_json_form_is_not_what_the_statement_edits() -> None:
-    """``_form`` keeps one tree per text. Filling it is a copy: without one, the first statement's
-    columns would be every later statement's."""
+    """``template`` keeps one tree per text (``_duckdb`` reads its forms there). Filling it is a
+    copy: without one, the first statement's columns would be every later statement's."""
     sql = "CASE WHEN _p IS NOT NULL THEN _a END"
-    kept = pg_forms_json._form(sql).sql(dialect="duckdb")
+    kept = template(sql, "duckdb").sql(dialect="duckdb")
     filled = pg_forms_json._duckdb(sql, _p=exp.column("x"), _a=exp.column("y"))
     filled.set("default", exp.Null())
-    assert filled is not pg_forms_json._form(sql)
-    assert pg_forms_json._form(sql).sql(dialect="duckdb") == kept
+    assert filled is not template(sql, "duckdb")
+    assert template(sql, "duckdb").sql(dialect="duckdb") == kept
 
 
 def test_a_memoized_macro_form_is_not_what_the_statement_edits() -> None:

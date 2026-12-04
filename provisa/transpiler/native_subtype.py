@@ -34,11 +34,11 @@ import re
 from collections.abc import Callable
 from typing import TypeGuard
 
-import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.core.ir_types import SUBTYPES, read_form
 from provisa.transpiler.semantic_dialect import ContainedByOrEqual, ContainsOrEqual
+from provisa.transpiler.form_templates import fill
 
 MARKER = "provisa_subtype"
 READ_MARKER = "provisa_subtype_read"
@@ -135,9 +135,8 @@ def resolve_reads(tree: exp.Expr, dialect: str) -> exp.Expr:
         if form is None:
             node.replace(column)
         else:
-            node.replace(
-                sqlglot.parse_one(form.format(col=column.sql(dialect=dialect)), read=dialect)
-            )
+            # The subtype's read form, its column a hole the column's node takes.
+            node.replace(fill(form.format(col="__col"), col=column, dialect=dialect))
     return tree
 
 

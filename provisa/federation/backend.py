@@ -1161,9 +1161,13 @@ class TrinoBackend(EngineBackend):
                     f"no Trino terminal to define {CATALOG!r} on; the engine is not bound"
                 )
             cur = conn.cursor()
+            from provisa.federation.sql_nodes import create_schema, table as table_node
+
+            # REQ-913: writer, SQLGlot has no CREATE CATALOG node; CATALOG is a constant name.
+            define_catalog = "CREATE CATALOG IF NOT EXISTS " + CATALOG + " USING memory"
             for statement in (
-                f"CREATE CATALOG IF NOT EXISTS {CATALOG} USING memory",
-                f'CREATE SCHEMA IF NOT EXISTS "{CATALOG}"."{model_schema}"',
+                define_catalog,
+                create_schema(table_node(CATALOG, model_schema)).sql("trino"),
                 *(
                     f'CREATE OR REPLACE VIEW "{CATALOG}"."{model_schema}"."{name}" AS {select}'
                     for name, select in views.items()

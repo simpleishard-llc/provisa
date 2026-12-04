@@ -44,6 +44,7 @@ _TRINO = ("trino", "presto", "athena")
 
 def _trino(test: str) -> str:
     """Trino's form: NULL for a NULL record, else ``test`` of the two rows."""
+    # REQ-913: template Trino's rule form of a constant operator, authored at import
     return f"CASE WHEN $a IS NULL OR $b IS NULL THEN CAST(NULL AS BOOLEAN) ELSE $a {test} $b END"
 
 

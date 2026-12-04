@@ -32,8 +32,9 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
-import sqlglot
 import sqlglot.expressions as exp
+
+from provisa.transpiler.form_templates import fill
 
 from provisa.core.json_refusal import NON_FINITE, JsonRefused
 from provisa.core.native_types import natively_nested
@@ -137,6 +138,7 @@ def _postgres_each(col: str, depth: int, element: str) -> str:
     array stays NULL."""
     del depth
     mapped = element.format(x="x")
+    # REQ-913: template a backend's to-JSON form authored from constants, its holes taking nodes
     return (
         f"CASE WHEN {col} IS NULL THEN NULL ELSE "
         f"ARRAY(SELECT {mapped} FROM UNNEST({col}) WITH ORDINALITY AS u(x, i) ORDER BY i) END"
@@ -162,14 +164,17 @@ def _timestamp(plain: str, with_time_zone: str) -> _ElementForm:
 
 # A float element that is not a number or is infinite is not JSON. The backend refuses it, naming
 # the rule; nothing is substituted for it.
+# REQ-913: template a backend's to-JSON form authored from constants, its holes taking nodes
 _DUCKDB_FINITE = (
     f"CASE WHEN {{x}} IS NULL OR isfinite({{x}}) THEN {{x}} ELSE error('{NON_FINITE}') END"
 )
+# REQ-913: template a backend's to-JSON form authored from constants, its holes taking nodes
 _TRINO_FINITE = f"IF({{x}} IS NULL OR is_finite({{x}}), {{x}}, fail('{NON_FINITE}'))"
 # PostgreSQL has no function that raises; a cast that cannot succeed raises with the rule's name
 # in the source's own message ("invalid input syntax for type double precision"). The cast reads
 # the element: a cast of a constant is evaluated when the statement is planned, branch taken or
 # not, and refused every array of finite numbers.
+# REQ-913: template a backend's to-JSON form authored from constants, its holes taking nodes
 _POSTGRES_FINITE = (
     "CASE WHEN {x} IS NULL OR ({x} <> 'NaN' AND {x} <> 'Infinity' AND {x} <> '-Infinity') "
     f"THEN {{x}} ELSE CAST('{NON_FINITE}: ' || CAST({{x}} AS TEXT) AS DOUBLE PRECISION) END"
@@ -308,8 +313,9 @@ def resolve_native_json(tree: exp.Expr, dialect: str) -> exp.Expr:
         if _projected(node) and _read_natively(nested, dialect):
             node.replace(column)
             continue
-        rendered = to_json_sql(column.sql(dialect=dialect), nested, dialect, column.name)
-        node.replace(sqlglot.parse_one(rendered, read=dialect))
+        # The backend's form, its column a hole the column's node takes.
+        written = to_json_sql("__col", nested, dialect, column.name)
+        node.replace(fill(written, col=column, dialect=dialect))
     return tree
 
 

@@ -22,6 +22,7 @@ import threading
 import uuid
 
 import trino
+from sqlglot import exp
 
 # Requirements: REQ-029, REQ-044, REQ-138, REQ-141
 
@@ -38,6 +39,15 @@ from provisa.executor.redirect import (  # noqa: E402,F401  # re-export for impl
 RESULTS_CATALOG = "results"
 RESULTS_SCHEMA = "provisa_results"
 RESULTS_BUCKET = "provisa-results"
+
+
+def _result_table(table_name: str) -> exp.Table:
+    """A result table's name in the results schema, each part an identifier node."""
+    return exp.Table(
+        this=exp.to_identifier(table_name, quoted=True),
+        db=exp.to_identifier(RESULTS_SCHEMA),
+        catalog=exp.to_identifier(RESULTS_CATALOG),
+    )
 
 
 def _iceberg_format(fmt: str) -> str:
@@ -60,10 +70,16 @@ def ensure_results_schema(conn: trino.dbapi.Connection) -> None:
     global _results_schema_ensured
     if _results_schema_ensured:
         return
-    sql = (
-        f"CREATE SCHEMA IF NOT EXISTS {RESULTS_CATALOG}.{RESULTS_SCHEMA} "
-        f"WITH (location = 's3a://{RESULTS_BUCKET}/')"
-    )
+    sql = exp.Create(
+        this=exp.Table(
+            db=exp.to_identifier(RESULTS_SCHEMA), catalog=exp.to_identifier(RESULTS_CATALOG)
+        ),
+        kind="SCHEMA",
+        exists=True,
+        properties=exp.Properties(
+            expressions=[exp.LocationProperty(this=exp.Literal.string(f"s3a://{RESULTS_BUCKET}/"))]
+        ),
+    ).sql(dialect="trino")
     with _results_schema_lock:
         if _results_schema_ensured:
             return
@@ -135,7 +151,9 @@ def execute_ctas_redirect(  # REQ-029, REQ-044, REQ-138
 
 def cleanup_result_table(conn: trino.dbapi.Connection, table_name: str) -> None:  # REQ-141
     """Drop a result table (metadata only — external table data stays on S3)."""
-    sql = f'DROP TABLE IF EXISTS {RESULTS_CATALOG}.{RESULTS_SCHEMA}."{table_name}"'
+    sql = exp.Drop(tables=[_result_table(table_name)], kind="TABLE", exists=True).sql(
+        dialect="trino"
+    )
     cur = conn.cursor()
     cur.execute(sql)
     log.info("[CTAS CLEANUP] dropped table %s", table_name)

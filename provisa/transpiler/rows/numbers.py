@@ -41,6 +41,7 @@ _NULL_SCALE = "CASE WHEN n IS NULL THEN NULL ELSE {}(x, COALESCE(n, 0)) END"
 #: (DuckDB's own), a version 1 UUID's 100-nanosecond count since 1582-10-15, and NULL for any other
 #: version or a variant that is not RFC 9562's. DuckDB's own refuses all but version 7.
 _UUID_HEX = "replace(CAST(u AS VARCHAR), '-', '')"
+# REQ-913: template a macro row authored at import from constants, parsed once (cached)
 _UUID_TIMESTAMP = (
     f"CASE WHEN (CAST('0x' || substr({_UUID_HEX}, 17, 1) AS INTEGER) & 12) <> 8 THEN NULL "
     "WHEN uuid_extract_version(u) = 7 THEN uuid_extract_timestamp(u) "
@@ -76,6 +77,7 @@ def _wider(left: str, right: str) -> str:
 
 def _integer_pairs() -> tuple[Macro, ...]:
     def compared(operator: str, left: str, right: str) -> str:
+        # REQ-913: template a macro row authored at import from constants, parsed once (cached)
         return f"CAST(a AS {left}) {operator} CAST(b AS {right})"
 
     wider = {"INTEGER": "int4", "BIGINT": "int8"}
@@ -210,6 +212,7 @@ def _numeric_conversions() -> tuple[Macro, ...]:
 #: The regression aggregates read only the rows where both arguments are not NULL.
 _PAIRED_X = "CASE WHEN y IS NOT NULL THEN x END"
 _PAIRED_Y = "CASE WHEN x IS NOT NULL THEN y END"
+# REQ-913: template a macro row authored at import from constants, parsed once (cached)
 _SLOPE = f"COVAR_POP(y, x) / VAR_POP({_PAIRED_X})"
 
 
@@ -219,6 +222,7 @@ def _regression(name: str, form: str, native: frozenset[str] = frozenset()) -> M
     return Macro(name, ("y", "x"), forms, own={native: MAPPED} if native else {})
 
 
+# REQ-913: template a macro row authored at import from constants, parsed once (cached)
 _REGRESSIONS: tuple[Macro, ...] = (
     _regression("regr_count", "COUNT(CASE WHEN y IS NOT NULL AND x IS NOT NULL THEN 1 END)"),
     _regression("regr_avgx", f"AVG({_PAIRED_X})"),
@@ -240,6 +244,7 @@ _REGRESSIONS: tuple[Macro, ...] = (
     ),
 )
 
+# REQ-913: template a macro row authored at import from constants, parsed once (cached)
 _NUMBERS: tuple[Macro, ...] = (
     *_integer_pairs(),
     *_float_pairs(),
@@ -339,14 +344,17 @@ _WHOLE_SQUARES = "sum(CAST(a0 AS HUGEINT) * CAST(a0 AS HUGEINT))"
 
 
 def _exact_unary(function: str) -> str:
+    # REQ-913: template a macro row authored at import from constants, parsed once (cached)
     return f"provisa_numeric_unary('{function}', {_NUMERIC_TEXT})"
 
 
 def _exact_binary(function: str) -> str:
+    # REQ-913: template a macro row authored at import from constants, parsed once (cached)
     return f"provisa_numeric_binary('{function}', {_NUMERIC_TEXT}, {_SECOND_NUMERIC})"
 
 
 def _spread(function: str, squares: str) -> str:
+    # REQ-913: template a macro row authored at import from constants, parsed once (cached)
     return (
         f"provisa_numeric_spread('{function}', count(a0), CAST(sum(a0) AS VARCHAR), "
         f"CAST({squares} AS VARCHAR))"
@@ -354,6 +362,7 @@ def _spread(function: str, squares: str) -> str:
 
 
 _SPREADS = ("stddev", "stddev_pop", "stddev_samp", "variance", "var_pop", "var_samp")
+# REQ-913: template a macro row authored at import from constants, parsed once (cached)
 _EXACT_ROWS: tuple[Macro, ...] = (
     Macro("exact_avg", ("a0",), {_DUCKDB: _AVG}),
     *(Macro(f"exact_{n}", ("a0",), {_DUCKDB: _spread(n, _WHOLE_SQUARES)}) for n in _SPREADS),
@@ -402,6 +411,7 @@ _EXACT_OVERLOADS: dict[tuple[str, int, str], str] = {
     ("pg_size_pretty", 1, "decimal"): "exact_pg_size_pretty",
 }
 
+# REQ-913: template a macro row authored at import from constants, parsed once (cached)
 ROWS: tuple[Macro, ...] = (
     # DuckDB 2.0 refuses a NULL scale when it binds (1.5 answered NULL, as PostgreSQL does).
     Macro(

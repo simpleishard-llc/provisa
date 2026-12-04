@@ -81,29 +81,36 @@ _PATTERN = "{}($v)"
 
 
 def _power_of_ten(digits: str) -> str:
+    # REQ-913: template of constant hole names, parsed once by replacement()
     return f"toInt256(concat('1', repeat('0', toUInt64({digits}))))"
 
 
 def _weight(value: str) -> str:
     """The base-10000 weight of an integer's leading digit (0 for zero)."""
+    # REQ-913: template of constant hole names, parsed once by replacement()
     return f"intDiv(length(toString(abs({value}))) - 1, 4)"
 
 
 def _first(value: str) -> str:
     """An integer's leading base-10000 digit (0 for zero)."""
+    # REQ-913: template of constant hole names, parsed once by replacement()
     text = f"toString(abs({value}))"
+    # REQ-913: template of constant hole names, parsed once by replacement()
     return f"toInt256(substring({text}, 1, length({text}) - 4 * {_weight(value)}))"
 
 
 def _scale(dividend: str, divisor: str) -> str:
     """select_div_scale of two integers: 16 significant digits, none below 0."""
     weight = f"{_weight(dividend)} - {_weight(divisor)}"
+    # REQ-913: template of constant hole names, parsed once by replacement()
     lower = f"if({_first(dividend)} <= {_first(divisor)}, 1, 0)"
+    # REQ-913: template of constant hole names, parsed once by replacement()
     return f"greatest(16 - 4 * ({weight} - {lower}), 0)"
 
 
 def _quotient(dividend: str, divisor: str, scale: str) -> str:
     """|dividend / divisor| at ``scale`` digits, rounded half away from zero (divisor > 0)."""
+    # REQ-913: template of constant hole names, parsed once by replacement()
     return (
         f"intDiv(2 * abs({dividend}) * {_power_of_ten(scale)} + {divisor}, 2 * {divisor})"
     )  # fmt: skip
@@ -111,9 +118,13 @@ def _quotient(dividend: str, divisor: str, scale: str) -> str:
 
 def _text(digits: str, scale: str) -> str:
     """A non-negative integer of ``scale`` digits past the point, as numeric_out writes it."""
+    # REQ-913: template of constant hole names, parsed once by replacement()
     raw = f"toString({digits})"
+    # REQ-913: template of constant hole names, parsed once by replacement()
     padded = f"leftPad({raw}, greatest(length({raw}), toUInt64({scale}) + 1), '0')"
+    # REQ-913: template of constant hole names, parsed once by replacement()
     point = f"length({padded}) - {scale}"
+    # REQ-913: template of constant hole names, parsed once by replacement()
     return (
         f"if({scale} = 0, {padded}, "
         f"concat(substring({padded}, 1, {point}), '.', substring({padded}, {point} + 1)))"
@@ -122,13 +133,16 @@ def _text(digits: str, scale: str) -> str:
 
 def _bound(variables: str, body: str, values: str) -> str:
     """``body`` with ``variables`` bound to ``values``: ClickHouse's lambda of one-element arrays."""
+    # REQ-913: template of constant hole names, parsed once by replacement()
     return f"arrayElement(arrayMap({variables} -> {body}, {values}), 1)"
 
 
 def _divided(dividend: str, divisor: str) -> str:
     """numeric_div's text of two Int256 integers, the divisor positive."""
     quotient = _quotient(dividend, divisor, "_r")
+    # REQ-913: template of constant hole names, parsed once by replacement()
     sign = f"if({dividend} < 0 AND _q != 0, '-', '')"
+    # REQ-913: template of constant hole names, parsed once by replacement()
     written = _bound("(_q, _r)", f"concat({sign}, {_text('_q', '_r')})", f"[{quotient}], [_r]")
     return _bound("_r", written, f"[{_scale(dividend, divisor)}]")
 
@@ -136,12 +150,15 @@ def _divided(dividend: str, divisor: str) -> str:
 def _integer_root(square: str) -> str:
     """The integer square root of a non-negative Int256: a Float64 estimate, two Newton steps
     (which leave it at the root or one past), and the one-step corrections either way."""
+    # REQ-913: template of constant hole names, parsed once by replacement()
     estimate = f"greatest(toInt256(sqrt(toFloat64({square}))), toInt256(1))"
 
     def step(value: str) -> str:
+        # REQ-913: template of constant hole names, parsed once by replacement()
         return f"intDiv({value} + intDiv({square}, {value}), 2)"
 
     stepped = _bound("_x1", step("_x1"), f"[{step(estimate)}]")
+    # REQ-913: template of constant hole names, parsed once by replacement()
     corrected = (
         f"_x2 - if(_x2 * _x2 > {square}, 1, 0) + if((_x2 + 1) * (_x2 + 1) <= {square}, 1, 0)"
     )
@@ -160,6 +177,7 @@ _NO_ANSWER = "CAST(NULL AS Nullable(String))"
 
 
 def _too_many(function: str) -> str:
+    # REQ-913: template of constant hole names, parsed once by replacement()
     return ch_fail(
         "0A000",
         f"{function} of more than {MOST_VALUES} values has no exact form on clickhouse",
@@ -182,6 +200,7 @@ def avg_form(distinct: bool = False) -> str:
     """avg of an integer: the sum over the count, as numeric_div writes it; NULL of no value."""
     total, _, count = _SUMS[distinct]
     answer = _bound("(_s, _n)", _divided("_s", "_n"), f"[{total}], [{count}]")
+    # REQ-913: template of constant hole names, parsed once by replacement()
     return f"if(count($v) = 0, {_NO_ANSWER}, if({_too_many(_AVG)} = 0, {answer}, {_NO_ANSWER}))"
 
 
@@ -194,10 +213,13 @@ def spread_form(function: str, distinct: bool = False) -> str:
     divisor = "_n * (_n - 1)" if sample else "_n * _n"
     spread = (_rooted if root else _divided)("_m", "_d")
     numerator = "[_n * _s2 - _s * _s]"
+    # REQ-913: template of constant hole names, parsed once by replacement()
     answered = _bound("(_m, _d)", f"if(_m <= 0, '0', {spread})", f"{numerator}, [{divisor}]")
     answer = _bound("(_s, _s2, _n)", answered, f"[{total}], [{squares}], [{count}]")
     fewest = 1 if sample else 0
+    # REQ-913: template of constant hole names, parsed once by replacement()
     checked = f"if({_too_many(function)} = 0, {answer}, {_NO_ANSWER})"
+    # REQ-913: template of constant hole names, parsed once by replacement()
     return f"if({count} <= {fewest}, {_NO_ANSWER}, {checked})"
 
 

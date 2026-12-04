@@ -33,6 +33,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from sqlglot import exp
+
 from provisa.compiler.naming import suggest_metric_name
 
 HISTORY_NONE = "none"
@@ -42,8 +44,17 @@ _HISTORY = frozenset({HISTORY_NONE, HISTORY_SCD2, HISTORY_SNAPSHOT})
 _AGGS = frozenset({"sum", "avg", "min", "max", "count"})
 
 
-def _q(ident: str) -> str:
-    return '"' + ident.replace('"', '""') + '"'
+_AGG_NODES: dict[str, type[exp.AggFunc]] = {
+    "sum": exp.Sum,
+    "avg": exp.Avg,
+    "min": exp.Min,
+    "max": exp.Max,
+    "count": exp.Count,
+}
+
+
+def _col(ident: str) -> exp.Column:
+    return exp.column(exp.to_identifier(ident, quoted=True))
 
 
 def _dedup(seq) -> list[str]:
@@ -127,7 +138,7 @@ def entity_registration(e: Entity) -> dict:
     """Lower an entity to a table-registration dict (the same shape a hand-written view would use)."""
     times = [c for c in (e.valid_time, e.recorded_time) if c]
     cols = _dedup([*e.key, *e.attributes, *times])
-    view_sql = f"SELECT {', '.join(_q(c) for c in cols)} FROM {_qualify(e.source)}"
+    view_sql = exp.select(*(_col(c) for c in cols)).from_(_qualify(e.source)).sql("postgres")
     reg: dict = {
         "table_name": e.name,
         "view_sql": view_sql,
@@ -150,11 +161,14 @@ def fact_registration(f: Fact) -> dict:
     """Lower a fact to a table-registration dict plus relationships to its dimension entities."""
     dim_cols = [d.via for d in f.dimensions]
     group_cols = _dedup([*f.grain, *dim_cols])
-    measure_sql = [f"{m.agg.upper()}({_q(m.column)}) AS {_q(m.column)}" for m in f.measures]
-    select = ", ".join([*(_q(c) for c in group_cols), *measure_sql])
-    view_sql = f"SELECT {select} FROM {_qualify(f.source)}"
+    measures = [
+        exp.alias_(_AGG_NODES[m.agg](this=_col(m.column)), exp.to_identifier(m.column, quoted=True))
+        for m in f.measures
+    ]
+    select = exp.select(*(_col(c) for c in group_cols), *measures).from_(_qualify(f.source))
     if f.measures:  # aggregate to the grain; a measureless fact is a pure key-set (DV link)
-        view_sql += f" GROUP BY {', '.join(_q(c) for c in group_cols)}"
+        select = select.group_by(*(_col(c) for c in group_cols))
+    view_sql = select.sql("postgres")
     return {
         "table_name": f.name,
         "view_sql": view_sql,
@@ -180,9 +194,15 @@ def fact_registration(f: Fact) -> dict:
     }
 
 
-def _qualify(source: str) -> str:
-    """Quote a possibly-dotted source relation: ``schema.table`` → ``"schema"."table"``.
-    An already-quoted ref is passed through unchanged."""
+def _qualify(source: str) -> exp.Table:
+    """A possibly-dotted source relation as a table node, each part quoted: ``schema.table`` is
+    ``"schema"."table"``. An already-quoted ref keeps its parts as written."""
     if '"' in source:
-        return source
-    return ".".join(_q(part) for part in source.split("."))
+        return exp.to_table(source, dialect="postgres")
+    *qualifiers, name = source.split(".")
+    parts = [exp.to_identifier(p, quoted=True) for p in qualifiers]
+    return exp.Table(
+        this=exp.to_identifier(name, quoted=True),
+        db=parts[-1] if parts else None,
+        catalog=parts[-2] if len(parts) > 1 else None,
+    )

@@ -148,6 +148,7 @@ def test_each_kind_of_text_step_is_found(fixture_sites):
         ("rendered_read", "rendered-read"),
         ("tainted_regex", "regex-read"),
         ("unnamed_comment", "parse-text"),
+        ("grid_record_sql", "fstring"),
     }
 
 
@@ -160,6 +161,8 @@ def test_allowed_steps_and_non_sql_string_work_are_not_flagged(fixture_sites):
         "prose",
         "identifier",
         "tree_replace",
+        "grid_message",
+        "docstring",
         "<module>",
     ):
         assert quiet not in scopes, quiet
@@ -191,6 +194,54 @@ def test_a_removed_listed_site_fails_the_guard(found):
             f"{first[0]} {first[1]} {first[2]}: {found[first]} found, {found[first] + 1} listed",
         ]
     )
+
+
+def test_every_non_sql_scope_names_its_language_and_why():
+    for entry in scan.NON_SQL:
+        assert entry.language in {"SPARQL", "Cypher", "Mermaid"}, entry
+        assert len(entry.why.split()) >= 5, entry
+        assert entry.kinds is None or entry.kinds <= KINDS, entry
+
+
+def test_every_non_sql_scope_still_holds_its_text():
+    """An exclusion that leaves no site unflagged is stale: remove it with the text it covered."""
+    counts = scan.non_sql_counts(ROOT)
+    stale = [e for i, e in enumerate(scan.NON_SQL) if counts[i] == 0]
+    assert not stale, stale
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        # The client's SQL statement parsed beside the SPARQL text.
+        ("provisa/sparql/pushdown.py", "narrowed_query", "parse-text"),
+    ],
+)
+def test_sql_in_a_non_sql_scope_is_still_found(found, key):
+    """A NON_SQL entry narrowed by kind leaves the SQL in its scope flagged."""
+    assert found[key] >= 1, key
+
+
+# The live _merge_part builds its INSERT ... RETURNING as a SQLGlot tree, so the target narrowing
+# is shown on a stage of the same shape: the Cypher RETURN items assigned to ``returned`` are not
+# flagged, an SQL text in the same scope is.
+_TARGET_STAGE = """
+async def _merge_part(items, insert, needed):
+    returned = ", ".join(f"{v}.{p} AS key{i}" for i, (v, p) in enumerate(items))
+    sql = f"{insert} RETURNING {needed}"
+    return returned, sql
+"""
+
+
+def test_sql_beside_a_non_sql_target_is_still_found():
+    """A NON_SQL entry narrowed by target leaves an SQL text assigned to another name flagged."""
+    narrowed = scan.scan_source("provisa/cypher/merge_writer.py", _TARGET_STAGE)
+    unscoped = scan.scan_source("provisa/compiler/synthetic_stage.py", _TARGET_STAGE)
+    assert [(s.scope, s.kind, s.line) for s in narrowed] == [("_merge_part", "fstring", 4)]
+    assert [(s.scope, s.kind, s.line) for s in unscoped] == [
+        ("_merge_part", "fstring", 3),
+        ("_merge_part", "fstring", 4),
+    ]
 
 
 @pytest.mark.parametrize(

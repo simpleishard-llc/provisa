@@ -36,6 +36,8 @@ import re
 
 import sqlglot
 import sqlglot.expressions as exp
+from provisa.transpiler.form_templates import decimal as decimal_type
+from provisa.transpiler.form_templates import fill
 
 #: DuckDB's widest decimal.
 _MAX_PRECISION = 38
@@ -152,7 +154,7 @@ def _exact_numeric(literal: exp.Literal, room: int = _ROOM) -> exp.DataType | No
     # Room to compute in, and not the widest: an engine cannot widen a list of DECIMAL(38,1) and
     # DECIMAL(38,3), and DuckDB refuses a product of a width that is too narrow.
     width = min(_MAX_PRECISION, precision + room)
-    return exp.DataType.build(f"DECIMAL({width}, {scale})", dialect="postgres")
+    return decimal_type(width, scale)
 
 
 def _number_of(node: exp.Expr) -> exp.Literal | None:
@@ -317,7 +319,9 @@ def duckdb_year_of_era(value: str) -> str:
     SQL generated again is not corrected a second time. A timestamptz's YEAR is ICU's year of its
     era, 4713 of 4713 BC, whose text marks the era ``(BC)``: that year is negated. The era is read
     from the text, which every type DuckDB writes YEAR of has (date_part('era') binds no interval)."""
+    # REQ-913: writer the DuckDB generator's EXTRACT transform writes this once at emission
     year = f"YEAR({value})"
+    # REQ-913: writer the DuckDB generator's EXTRACT transform writes this once at emission
     return (
         f"CASE WHEN {year} <= 0 AND TYPEOF({value}) <> 'INTERVAL' THEN {year} - 1 "
         f"WHEN CAST({value} AS VARCHAR) LIKE '% (BC)%' THEN -{year} ELSE {year} END"
@@ -332,8 +336,13 @@ def _year_of_era(node: exp.Anonymous) -> exp.Expr:
         return node
     # Its value's literal in DuckDB's spelling first: the CASE that replaces the call is not
     # visited again.
-    value = node.expressions[1].transform(duckdb_eras).sql(dialect="duckdb")
-    return sqlglot.parse_one(duckdb_year_of_era(value), read="duckdb")
+    value = node.expressions[1].transform(duckdb_eras)
+    return fill(
+        "CASE WHEN YEAR(__v) <= 0 AND TYPEOF(__v) <> 'INTERVAL' THEN YEAR(__v) - 1 "
+        "WHEN CAST(__v AS VARCHAR) LIKE '% (BC)%' THEN -YEAR(__v) ELSE YEAR(__v) END",
+        v=value,
+        dialect="duckdb",
+    )
 
 
 def literal_input(node: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]

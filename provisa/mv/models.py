@@ -16,6 +16,8 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING
 
+import sqlglot.expressions as exp
+
 from provisa.mv.bitemporal import BitemporalSpec
 
 if TYPE_CHECKING:
@@ -95,6 +97,15 @@ class TableIdentity:  # REQ-939
     @property
     def label(self) -> str:
         return f"{self.source_id}/{self.schema_name}.{self.table_name}"
+
+
+def stored_table(catalog: str, schema: str, table: str, *, catalog_qualified: bool) -> exp.Table:
+    """:func:`stored_table_ref` as a table node, each part a quoted identifier (REQ-913)."""
+    return exp.Table(
+        this=exp.to_identifier(table, quoted=True),
+        db=exp.to_identifier(schema, quoted=True),
+        catalog=exp.to_identifier(catalog, quoted=True) if catalog_qualified else None,
+    )
 
 
 def stored_table_ref(catalog: str, schema: str, table: str, *, catalog_qualified: bool) -> str:

@@ -75,15 +75,12 @@ def test_a_cap_below_the_worker_count_is_refused_by_name(workers):
 def test_a_capped_source_is_attached_with_its_share_and_waits(workers):
     workers(2)
     details = DuckDBPostgresConnector().details(_pg(6))
-    assert details["configure_pool"] == (
-        "FROM postgres_configure_pool(catalog_name='_src_orders-pg', "
-        "max_connections=3, acquire_mode='wait')"
-    )
+    assert details["pool_max_connections"] == 3
 
 
 def test_an_uncapped_source_is_attached_as_the_extension_builds_it(workers):
     workers(2)
-    assert "configure_pool" not in DuckDBPostgresConnector().details(_pg(None))
+    assert "pool_max_connections" not in DuckDBPostgresConnector().details(_pg(None))
 
 
 def test_the_attach_refuses_a_cap_below_the_worker_count(workers):
@@ -120,8 +117,8 @@ def test_the_runtime_configures_the_pool_right_after_the_attach(workers):
     runtime._attach_raw(source, DuckDBPostgresConnector().details(source))
     attach = next(i for i, sql in enumerate(executed) if sql.startswith("ATTACH "))
     assert executed[attach + 1 :] == [
-        "FROM postgres_configure_pool(catalog_name='_src_orders-pg', "
-        "max_connections=2, acquire_mode='wait')"
+        "SELECT * FROM postgres_configure_pool(catalog_name := '_src_orders-pg', "
+        "max_connections := 2, acquire_mode := 'wait')"
     ]
 
 
@@ -156,8 +153,8 @@ def test_an_environments_own_attach_has_its_own_pool_configured(workers):
     alias = runtime._attach_raw(source, DuckDBPostgresConnector().details(source))
     assert alias == "_src_orders-pg__dev"
     assert executed[-1] == (
-        "FROM postgres_configure_pool(catalog_name='_src_orders-pg__dev', "
-        "max_connections=2, acquire_mode='wait')"
+        "SELECT * FROM postgres_configure_pool(catalog_name := '_src_orders-pg__dev', "
+        "max_connections := 2, acquire_mode := 'wait')"
     )
 
 
@@ -264,10 +261,7 @@ def test_a_runtime_registered_capped_source_is_attached_with_its_pool_capped(wor
     backend's shims, which carry its live-read cap; its pool is its share of the cap."""
     workers(2)
     [attached] = _walk_attaches(monkeypatch, 4)
-    assert attached["configure_pool"] == (
-        "FROM postgres_configure_pool(catalog_name='_src_shop-db', "
-        "max_connections=2, acquire_mode='wait')"
-    )
+    assert attached["pool_max_connections"] == 2
 
 
 def test_a_runtime_registered_uncapped_source_is_attached_as_the_extension_builds_it(
@@ -275,4 +269,4 @@ def test_a_runtime_registered_uncapped_source_is_attached_as_the_extension_build
 ):
     workers(2)
     [attached] = _walk_attaches(monkeypatch, None)
-    assert "configure_pool" not in attached
+    assert "pool_max_connections" not in attached

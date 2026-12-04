@@ -27,6 +27,7 @@ FAMILY = "person names"
 def _part(hole: str, spaced: str) -> str:
     """A part with its trailing space, or nothing where it is NULL or empty once trimmed."""
     return (
+        # REQ-913: template the parts' rule form of constant holes, authored at import
         f"CASE WHEN TRIM({hole}) IS NULL OR TRIM({hole}) = '' THEN '' "
         f"ELSE {spaced.format(hole=hole)} END"
     )

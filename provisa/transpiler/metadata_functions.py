@@ -49,6 +49,7 @@ from provisa.pgwire.catalog_pg17_procs import (
     VIEW_DEFINITIONS,
 )
 from provisa.pgwire.catalog_pg17_viewdefs import VIEW_WRAPS
+from provisa.transpiler.form_templates import template
 from provisa.transpiler.metadata_arguments import strict_null
 from provisa.transpiler.metadata_facts import (
     PRIVILEGES,
@@ -113,20 +114,24 @@ _INTERVAL_RANGES = (
 
 
 def _number(sql: str) -> str:
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     return f"CAST({sql} AS TEXT)"
 
 
 def _sized(name: str) -> str:
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     return f"'{name}' || CASE WHEN typmod > {_HEADER} THEN '(' || {_number(f'typmod - {_HEADER}')} || ')' ELSE '' END"
 
 
 def _numeric() -> str:
     packed = f"(typmod - {_HEADER})"
     low = f"({packed} & {_NUMERIC_SCALE_MASK})"
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     scale = (
         f"CASE WHEN {low} >= {_NUMERIC_SCALE_SIGN} THEN {low} - {_NUMERIC_SCALE_MASK + 1} "
         f"ELSE {low} END"
     )
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     return (
         f"'numeric' || CASE WHEN typmod >= {_HEADER} THEN '(' "
         f"|| {_number(f'(({packed} >> 16) & 65535)')} || ',' || {_number(scale)} || ')' "
@@ -143,8 +148,10 @@ def _timed(name: str, zone: str) -> str:
 
 
 def _interval() -> str:
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     ranges = " ".join(f"WHEN {bit} THEN ' {text}'" for bit, text in _INTERVAL_RANGES)
     precision = "(typmod & 65535)"
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     return (
         f"'interval' || COALESCE(CASE ((typmod >> 16) & 32767) {ranges} END, '') || "
         f"CASE WHEN {precision} = {_INTERVAL_FULL_PRECISION} THEN '' "
@@ -171,20 +178,24 @@ _NEGATIVE_TYPMOD = {1042: "bpchar", 1560: '"bit"'}
 
 
 def _format_type() -> str:
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     names = " ".join(
         f"WHEN {oid} THEN '{entry[-1].replace(chr(39), chr(39) * 2)}'"
         for oid, entry in sorted(TYPES.items())
     )
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     modified = " ".join(
         f"WHEN {oid} THEN {form}{suffix}"
         for base, form in _MODIFIED.items()
         for oid, suffix in ((base, ""), (_ARRAY_OF[base], " || '[]'"))
     )
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     negative = " ".join(
         f"WHEN {oid} THEN '{name}{suffix}'"
         for base, name in _NEGATIVE_TYPMOD.items()
         for oid, suffix in ((base, ""), (_ARRAY_OF[base], "[]"))
     )
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     return (
         "CASE WHEN type_oid IS NULL THEN CAST(NULL AS TEXT) "
         f"WHEN typmod >= 0 THEN COALESCE(CASE type_oid {modified} END, "
@@ -207,7 +218,9 @@ ENCODINGS = (
 
 
 def _encoding_to_char() -> str:
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     names = " ".join(f"WHEN {n} THEN '{name}'" for n, name in enumerate(ENCODINGS))
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     return f"CASE WHEN encoding IS NULL THEN CAST(NULL AS TEXT) ELSE CASE encoding {names} ELSE '' END END"
 
 
@@ -256,6 +269,7 @@ _CHARACTER_TYPES = ("varchar", "char", "character", "character varying", "bpchar
 
 def _bare_type(spelling: str) -> str:
     """A spelling without its modifiers, in lower case."""
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     return f"TRIM(LOWER(SPLIT_PART({spelling}, '(', 1)))"
 
 
@@ -263,6 +277,7 @@ def listed_type_sql(data_type: str, native_type: str, subtype: str) -> str:
     """The spelling a column is listed by, of its columns in meta (REQ-1961, REQ-2171): its
     subtype; a text column's native type, where that is a character type; its registered type."""
     characters = ", ".join(f"'{name}'" for name in _CHARACTER_TYPES)
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     return (
         f"COALESCE({subtype}, CASE WHEN LOWER({data_type}) = 'text' "
         f"AND {_bare_type(native_type)} IN ({characters}) THEN {native_type} ELSE {data_type} END)"
@@ -271,24 +286,32 @@ def listed_type_sql(data_type: str, native_type: str, subtype: str) -> str:
 
 def pg_type_name_sql(spelling: str) -> str:
     """The PostgreSQL type name a listed ``spelling`` (SQL) has, as information_schema writes it."""
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     cases = " ".join(f"WHEN '{key}' THEN '{name}'" for key, (name, _) in _LISTED_TYPES.items())
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     return f"CASE {_bare_type(spelling)} {cases} ELSE '{_TEXT_TYPE[0]}' END"
 
 
 def pg_type_oid_sql(spelling: str) -> str:
     """The oid of the PostgreSQL type a listed ``spelling`` (SQL) has, as pg_attribute holds it."""
     oids = {**{key: oid for key, (_, oid) in _LISTED_TYPES.items()}, **_LISTED_OID_ONLY}
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     cases = " ".join(f"WHEN '{key}' THEN {oid}" for key, oid in oids.items())
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     return f"CASE {_bare_type(spelling)} {cases} ELSE {_TEXT_TYPE[1]} END"
 
 
 def pg_typmod_sql(spelling: str) -> str:
     """The typmod of a listed ``spelling`` (SQL): a sized numeric's, a character type's length; -1
     for any other, as pgwire describes it (cast_types.described_type)."""
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     inside = f"SPLIT_PART(SPLIT_PART({spelling}, '(', 2), ')', 1)"
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     first = f"CAST(TRIM(SPLIT_PART({inside}, ',', 1)) AS INTEGER)"
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     scale = f"COALESCE(CAST(NULLIF(TRIM(SPLIT_PART({inside}, ',', 2)), '') AS INTEGER), 0)"
     characters = ", ".join(f"'{name}'" for name in _CHARACTER_TYPES)
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     return (
         f"CASE WHEN {inside} = '' THEN -1 "
         f"WHEN {_bare_type(spelling)} IN ('numeric', 'decimal') "
@@ -314,7 +337,9 @@ class Form:
 
 def _named(schema: str, table: str) -> str:
     """A table's name as a definition names it: with its schema unless that is on the path."""
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     bare = f"QUOTE_IDENT({table})"
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     return f"CASE WHEN {schema} IN {_ON_THE_PATH} THEN {bare} ELSE QUOTE_IDENT({schema}) || '.' || {bare} END"
 
 
@@ -328,6 +353,7 @@ _REFERENCED_TABLE = _named("MIN(k.referenced_schema_name)", "MIN(k.referenced_ta
 def _entries(entry: str, value: str, source: str) -> str:
     """The one row a statement reads a form's answers from, the answers by their key in a jsonb
     object: a client asks of a catalog once for each row, and a lookup there costs no view."""
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     return (
         "SELECT JSONB_OBJECT_AGG(_e.entry, _e.answer) AS entries "
         f"FROM (SELECT CAST({entry} AS TEXT) AS entry, {value} AS answer {source}) _e"
@@ -335,6 +361,7 @@ def _entries(entry: str, value: str, source: str) -> str:
 
 
 def _answer(relation: str, entry: str) -> str:
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     return f"(SELECT _m.entries ->> CAST({entry} AS TEXT) FROM {relation} _m)"
 
 
@@ -360,10 +387,12 @@ def visible_on_the_path(catalog: str, alias: str, name: str, namespace: str) -> 
     search path ('public, "$user"', catalog_data): pg_catalog first, as PostgreSQL puts it where
     the path does not name it, then public, an object there visible unless pg_catalog has one of
     its name."""
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     earlier = (
         f"(SELECT CAST(_e.{name} AS TEXT) FROM meta.{catalog} _e "
         f"WHERE _e.{namespace} = {PG_CATALOG_OID})"
     )
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     return (
         f"COALESCE((SELECT _vn.nspname FROM meta.catalog_pg_namespace _vn "
         f"WHERE _vn.oid = {alias}.{namespace}) = 'pg_catalog' "
@@ -377,6 +406,7 @@ _RELATION_VISIBLE = visible_on_the_path("catalog_pg_class", "_l", "relname", "re
 
 #: What a form reads once, by the relation a statement holds it in. A statement reads only those
 #: its forms name, each as a role reads the view: what it does not list has no answer here.
+# REQ-913: template a catalog form authored from constants, parsed once (cached)
 _READ_ONCE: dict[str, str] = {
     KEY_DEFINITIONS: _entries(
         "k.key_id",
@@ -424,17 +454,20 @@ _READ_ONCE: dict[str, str] = {
 
 def _index_column(key: str, position: str) -> str:
     """pg_get_indexdef(index, column, pretty) of a key column: that column's name."""
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     entry = f"CAST({key_id_sql(key)} AS TEXT) || ':' || CAST({position} AS TEXT)"
     return _answer(INDEX_COLUMNS, entry)
 
 
 _OBJECT_COMMENT = _answer(OBJECT_COMMENTS, "object_oid")
 #: PostgreSQL's oid of the catalog obj_description is asked about, by the name it is asked with.
+# REQ-913: template a catalog form authored from constants, parsed once (cached)
 _CATALOG_OIDS = " ".join(
     f"WHEN '{name}' THEN {oid}"
     for (schema, name), (oid, kind) in sorted(RELATION_CLASS.items())
     if schema == "pg_catalog" and kind == "r"
 )
+# REQ-913: template a catalog form authored from constants, parsed once (cached)
 _COMMENT_IN_CATALOG = _answer(
     COMMENTS,
     f"CAST(object_oid AS TEXT) || ':' || CAST(CASE CAST(catalog AS TEXT) {_CATALOG_OIDS} END "
@@ -448,17 +481,21 @@ _COLUMN_COMMENT = _answer(
 def _of_system(oid: str, answers: dict[int, str]) -> str:
     """What ``answers`` holds of the object PostgreSQL ships whose oid is ``oid``; NULL for any
     other."""
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     arms = " ".join(
         "WHEN {} THEN '{}'".format(k, v.replace("'", "''")) for k, v in sorted(answers.items())
     )
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     return f"CASE CAST({oid} AS BIGINT) {arms} END"
 
 
 #: A key's definition, and its index's, of the model's keys or of PostgreSQL's own catalogs.
+# REQ-913: template a catalog form authored from constants, parsed once (cached)
 _KEY_DEFINITION = (
     f"COALESCE({_answer(KEY_DEFINITIONS, key_id_sql('conoid'))}, "
     f"{_of_system('conoid', {row[0]: row[6] for row in SYSTEM_CONSTRAINTS})})"
 )
+# REQ-913: template a catalog form authored from constants, parsed once (cached)
 _INDEX_DEFINITION = (
     f"COALESCE({_answer(INDEX_DEFINITIONS, key_id_sql('indexoid'))}, "
     f"{_of_system('indexoid', {row[0]: row[11] for row in SYSTEM_INDEXES})})"
@@ -474,6 +511,7 @@ def system_index_definition(row: tuple, pretty: bool) -> str:
     first (generate_relation_name under PRETTYFLAG_SCHEMA)."""
     schema = "" if pretty else "pg_catalog."
     unique = "UNIQUE " if row[5] else ""
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     return (
         f"CREATE {unique}INDEX {row[1]} ON {schema}{_CATALOG_NAMES[row[2]]} "
         f"USING btree ({', '.join(row[12])})"
@@ -482,20 +520,24 @@ def system_index_definition(row: tuple, pretty: bool) -> str:
 
 #: pg_get_indexdef(index, 0, pretty): of an index on a system catalog, its pretty definition
 #: where told so; of a key's index, the definition the plain form gives.
+# REQ-913: template a catalog form authored from constants, parsed once (cached)
 _PRETTY_INDEX_DEFINITION = (
     f"CASE WHEN pretty THEN COALESCE({_answer(INDEX_DEFINITIONS, key_id_sql('indexoid'))}, "
     f"{_of_system('indexoid', {r[0]: system_index_definition(r, True) for r in SYSTEM_INDEXES})}) "
     f"ELSE {_INDEX_DEFINITION} END"
 )
+# REQ-913: template a catalog form authored from constants, parsed once (cached)
 _SYSTEM_INDEX_COLUMN = " ".join(
     "WHEN '{}:{}' THEN '{}'".format(row[0], n, column.replace("'", "''"))
     for row in SYSTEM_INDEXES
     for n, column in enumerate(row[12], 1)
 )
 _SYSTEM_INDEX_OIDS = ", ".join(str(row[0]) for row in SYSTEM_INDEXES)
+# REQ-913: template a catalog form authored from constants, parsed once (cached)
 _SYSTEM_INDEX_WIDTHS = " ".join(f"WHEN {row[0]} THEN {row[3]}" for row in SYSTEM_INDEXES)
 
 #: pg_index_has_property of an index on a catalog: each is a btree, which has all four.
+# REQ-913: template a catalog form authored from constants, parsed once (cached)
 _INDEX_PROPERTY = (
     f"CASE WHEN CAST(idx AS BIGINT) IN ({_SYSTEM_INDEX_OIDS}) THEN CASE LOWER(CAST(prop AS TEXT)) "
     "WHEN 'clusterable' THEN TRUE WHEN 'index_scan' THEN TRUE WHEN 'bitmap_scan' THEN TRUE "
@@ -503,6 +545,7 @@ _INDEX_PROPERTY = (
 )
 #: pg_index_column_has_property of a column of an index on a catalog: a btree's ascending key,
 #: nulls last.
+# REQ-913: template a catalog form authored from constants, parsed once (cached)
 _INDEX_COLUMN_PROPERTY = (
     f"CASE WHEN CAST(col AS BIGINT) BETWEEN 1 AND CASE CAST(idx AS BIGINT) {_SYSTEM_INDEX_WIDTHS} "
     "ELSE 0 END THEN CASE LOWER(CAST(prop AS TEXT)) WHEN 'asc' THEN TRUE WHEN 'desc' THEN FALSE "
@@ -511,6 +554,7 @@ _INDEX_COLUMN_PROPERTY = (
     "WHEN 'search_array' THEN TRUE WHEN 'search_nulls' THEN TRUE END END"
 )
 #: pg_table_is_visible: of a relation a role lists, whether search_path sees it; NULL for another.
+# REQ-913: template a catalog form authored from constants, parsed once (cached)
 _LISTED = (
     f"CASE WHEN CAST(relation_oid AS BIGINT) >= {KEY_OID_BASE} "
     f"AND CAST(relation_oid AS BIGINT) < {FIRST_METRIC_OID} "
@@ -528,11 +572,13 @@ _WRITTEN_NAME = (
 _RELATIONS = (
     "FROM meta.catalog_pg_class _c JOIN meta.catalog_pg_namespace _n ON _n.oid = _c.relnamespace"
 )
+# REQ-913: template a catalog form authored from constants, parsed once (cached)
 _NAMED = (
     f"{_WRITTEN_NAME} IN (CAST(_c.oid AS TEXT), "
     "_n.nspname || '.' || _c.relname, "
     f"CASE WHEN _n.nspname IN {_ON_THE_PATH} THEN _c.relname END)"
 )
+# REQ-913: template a catalog form authored from constants, parsed once (cached)
 _NAMED_RELATION = f"{_RELATIONS} WHERE {_NAMED}"
 _PATH_FIRST = " ORDER BY _n.nspname = 'pg_catalog' DESC LIMIT 1"
 
@@ -542,12 +588,15 @@ def _held(privileges: str, of_role: str = "") -> str:
     ``_c``: on a system relation, SELECT, which PostgreSQL grants every role, and no write
     (REQ-2167, amended 2026-11-03: nobody writes a system catalog through Provisa). The session
     role's, or the model role named ``of_role`` (SQL)."""
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     listed = f"',' || REPLACE(UPPER({privileges}), ' ', '') || ','"
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     granted = (
         f"{ROLE_PRIVILEGES} _p WHERE _p.role_name = {of_role} AND"
         if of_role
         else f"{PRIVILEGES} _p WHERE"
     )
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     return (
         f"CASE WHEN _c.relnamespace IN {SYSTEM_SCHEMA_OIDS} THEN POSITION(',SELECT,' IN {listed}) > 0 "
         f"ELSE EXISTS (SELECT 1 FROM {granted} _p.relation_oid = _c.oid "
@@ -555,6 +604,7 @@ def _held(privileges: str, of_role: str = "") -> str:
     )
 
 
+# REQ-913: template a catalog form authored from constants, parsed once (cached)
 _TABLE_PRIVILEGE = f"(SELECT {_held('priv')} {_NAMED_RELATION}{_PATH_FIRST})"
 
 
@@ -562,11 +612,13 @@ def _column_served(of_role: str = "") -> str:
     """Whether the role is served the column of ``_a`` and holds a privilege on its relation
     ``_c``: a listed column the role is not served is false (its table is read, and it is not).
     The session role's, or the model role named ``of_role`` (SQL)."""
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     unserved = (
         f"{ROLE_UNSERVED} _u WHERE _u.role_name = {of_role} AND"
         if of_role
         else f"{UNSERVED} _u WHERE"
     )
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     return (
         f"NOT EXISTS (SELECT 1 FROM {unserved} _u.relation_oid = _c.oid "
         f"AND _u.column_name = _a.attname) AND {_held('priv', of_role)}"
@@ -582,6 +634,7 @@ _ATTRIBUTE_NAMED = (
 def _column_privilege(of_role: str = "") -> str:
     """The privilege on a column, as ``_column_served`` reads it: NULL for a column no relation
     the name gives has."""
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     return (
         f"(SELECT {_column_served(of_role)} {_RELATIONS} {_ATTRIBUTE_NAMED} "
         f"WHERE {_NAMED}{_PATH_FIRST})"
@@ -589,6 +642,7 @@ def _column_privilege(of_role: str = "") -> str:
 
 
 _COLUMN_PRIVILEGE = _column_privilege()
+# REQ-913: template a catalog form authored from constants, parsed once (cached)
 _OWN_TYPE_NAMES = " ".join(
     f"WHEN {subtype.pg_oid} THEN '{name}'"
     for name, subtype in sorted(SUBTYPES.items())
@@ -625,13 +679,17 @@ _NOTHING_KEPT: tuple[tuple[str, tuple[int, ...], str], ...] = (
 #: (m), its name (nm), as print_function_arguments writes it (written), and, of an input that takes
 #: one, its default (deflt): the inputs' last pronargdefaults have one each.
 def _arguments(proc: str) -> str:
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     mode = f"COALESCE(CAST({proc}.proargmodes[_u.i] AS TEXT), 'i')"
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     name = f"COALESCE({proc}.proargnames[_u.i], '')"
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     inputs_so_far = (
         f"(SELECT COUNT(*) FROM GENERATE_SERIES(1, _u.i) _j(j) "
         f"WHERE COALESCE(CAST({proc}.proargmodes[_j.j] AS TEXT), 'i') IN ('i', 'b', 'v'))"
     )
     without_default = f"{proc}.pronargs - {proc}.pronargdefaults"
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     return (
         f"(SELECT _u.i, _u.t, {mode} AS m, {name} AS nm, "
         f"CASE {mode} WHEN 'o' THEN 'OUT ' WHEN 'b' THEN 'INOUT ' WHEN 'v' THEN 'VARIADIC ' "
@@ -645,6 +703,7 @@ def _arguments(proc: str) -> str:
     )
 
 
+# REQ-913: template a catalog form authored from constants, parsed once (cached)
 _ORDERED_SET = " ".join(
     "WHEN {} THEN '{}'".format(oid, args.replace("'", "''"))
     for oid, args in sorted(ORDERED_SET_ARGUMENTS.items())
@@ -653,6 +712,7 @@ _ORDERED_SET = " ".join(
 
 def _of_function(f: str, answer: str) -> str:
     """``answer`` of the function whose oid is ``f``, as ``_p`` its pg_proc row; NULL for none."""
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     return f"(SELECT {answer} FROM meta.catalog_pg_proc _p WHERE _p.oid = {f} LIMIT 1)"
 
 
@@ -660,6 +720,7 @@ def _listed_arguments(with_defaults: bool) -> str:
     written = (
         "_w.written || COALESCE(' DEFAULT ' || _w.deflt, '')" if with_defaults else "_w.written"
     )
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     return (
         f"CASE CAST(_p.oid AS BIGINT) {_ORDERED_SET} ELSE COALESCE((SELECT STRING_AGG({written}, "
         f"', ' ORDER BY _w.i) FROM {_arguments('_p')} _w WHERE _w.m <> 't'), '') END"
@@ -667,6 +728,7 @@ def _listed_arguments(with_defaults: bool) -> str:
 
 
 #: pg_get_function_result: a TABLE function's columns, a set's SETOF, else the type.
+# REQ-913: template a catalog form authored from constants, parsed once (cached)
 _RESULT = (
     "CASE WHEN EXISTS (SELECT 1 FROM {args} _w WHERE _w.m = 't') THEN 'TABLE(' || "
     "(SELECT STRING_AGG(CASE WHEN _w.nm <> '' THEN QUOTE_IDENT(_w.nm) || ' ' ELSE '' END "
@@ -675,6 +737,7 @@ _RESULT = (
 ).format(args=_arguments("_p"))
 
 #: pg_get_functiondef: as ruleutils writes CREATE OR REPLACE of a function PostgreSQL ships.
+# REQ-913: template a catalog form authored from constants, parsed once (cached)
 _FUNCTIONDEF = (
     "CASE WHEN _p.prokind = 'a' THEN "
     + raising("42809", "'\"' || _p.proname || '\" is an aggregate function'").replace(
@@ -705,6 +768,7 @@ _FUNCTIONDEF = (
 
 
 def _functiondef(f: str) -> str:
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     return (
         f"(SELECT {_FUNCTIONDEF} FROM meta.catalog_pg_proc _p JOIN meta.catalog_pg_namespace _n "
         "ON _n.oid = _p.pronamespace JOIN meta.catalog_pg_language _l ON _l.oid = _p.prolang "
@@ -714,9 +778,11 @@ def _functiondef(f: str) -> str:
 
 #: pg_get_function_arg_default(f, n): the default of the nth argument, where it is an input
 #: that takes one.
+# REQ-913: template a catalog form authored from constants, parsed once (cached)
 _ARG_DEFAULT = _of_function("f", f"(SELECT _w.deflt FROM {_arguments('_p')} _w WHERE _w.i = n)")
 
 #: The oid of the view ``tbl`` names, by its oid or by its name as regclass reads one.
+# REQ-913: template a catalog form authored from constants, parsed once (cached)
 _VIEW_OID = (
     "CASE WHEN CAST(tbl AS TEXT) ~ '^[0-9]+$' THEN CAST(CAST(tbl AS TEXT) AS BIGINT) "
     f"ELSE (SELECT CAST(_c.oid AS BIGINT) {_NAMED_RELATION}{_PATH_FIRST}) END"
@@ -726,10 +792,12 @@ _VIEW_OID = (
 def _view_definitions(which: int) -> str:
     """A system view's definition as pg_get_viewdef writes it, plain (0) or pretty (1); NULL for a
     relation that is no view PostgreSQL ships."""
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     arms = " ".join(
         "WHEN {} THEN '{}'".format(oid, written[which].replace("'", "''"))
         for oid, written in sorted(VIEW_DEFINITIONS.items())
     )
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     return f"CASE {_VIEW_OID} {arms} END"
 
 
@@ -765,18 +833,23 @@ def _view_definitions_wrapped() -> str:
     them at that column; NULL for a relation that is no view PostgreSQL ships. One literal for a
     view, unnested into its parts: a form spelled out separator by separator is too large a
     statement to govern."""
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     arms = " ".join(
         f"WHEN {oid} THEN {_wrap_literal(*written)}" for oid, written in sorted(VIEW_WRAPS.items())
     )
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     view = f"CASE {_VIEW_OID} {arms} END"
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     lists = ", ".join(
         f"STRING_TO_ARRAY(SPLIT_PART({view}, CHR(30), {n}), CHR(31))" for n in range(1, 5)
     )
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     at = (
         "EXISTS (SELECT 1 FROM UNNEST(STRING_TO_ARRAY(_u.s, ',')) AS _r(r) "
         f"WHERE {_WRAP} >= CAST(SPLIT_PART(_r.r, ':', 1) AS BIGINT) "
         f"AND (SPLIT_PART(_r.r, ':', 2) = '' OR {_WRAP} <= CAST(SPLIT_PART(_r.r, ':', 2) AS BIGINT)))"
     )
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     return (
         f"(SELECT STRING_AGG(CASE WHEN _u.i = 1 THEN '' WHEN {at} THEN _u.f ELSE _u.l END || _u.t, "
         f"'' ORDER BY _u.i) FROM UNNEST({lists}) WITH ORDINALITY AS _u(t, f, l, s, i))"
@@ -785,6 +858,7 @@ def _view_definitions_wrapped() -> str:
 
 #: pg_get_viewdef(view, pretty) or pg_get_viewdef(view, wrap column): plain where told false,
 #: pretty where told true, and wrapped at a column where given one.
+# REQ-913: template a catalog form authored from constants, parsed once (cached)
 _PRETTY_VIEWDEF = (
     "CASE WHEN pretty IS NULL THEN NULL WHEN LOWER(CAST(pretty AS TEXT)) IN ('false', 'f') "
     f"THEN {_view_definitions(0)} WHEN LOWER(CAST(pretty AS TEXT)) IN ('true', 't') "
@@ -814,6 +888,7 @@ _VISIBLE_IN = {
 
 
 def _visible(catalog: str, name: str, namespace: str) -> str:
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     return (
         f"(SELECT {visible_on_the_path(catalog, '_o', name, namespace)} FROM meta.{catalog} _o "
         "WHERE _o.oid = object_oid LIMIT 1)"
@@ -822,7 +897,9 @@ def _visible(catalog: str, name: str, namespace: str) -> str:
 
 def _strictly(arity: int, answer: str) -> str:
     """``answer`` where no argument is NULL, as a strict function answers."""
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     nulls = " OR ".join(f"arg_{n} IS NULL" for n in range(arity))
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     return f"CASE WHEN {nulls} THEN NULL ELSE {answer} END"
 
 
@@ -831,6 +908,7 @@ _role_name = role_name
 
 def _no_such_role(role: str) -> str:
     """PostgreSQL's refusal of a role named by a name no role has; an oid no role has is none."""
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     return (
         f"WHEN {_role_name(role)} IS NULL AND CAST({role} AS TEXT) !~ '^[0-9]+$' THEN "
         + raising("42704", f"'role \"' || CAST({role} AS TEXT) || '\" does not exist'").replace(
@@ -842,6 +920,7 @@ def _no_such_role(role: str) -> str:
 
 #: pg_has_role(user, role, privilege): the session role holds every role; another holds itself and
 #: each role it is a member of, as pg_auth_members lists them.
+# REQ-913: template a catalog form authored from constants, parsed once (cached)
 _HAS_ROLE = _strictly(
     3,
     f"CASE {_no_such_role('arg_0')}{_no_such_role('arg_1')}"
@@ -859,6 +938,7 @@ def _unused_params(arity: int) -> str:
     return ", ".join(f"arg_{n}" for n in range(arity))
 
 
+# REQ-913: template a catalog form authored from constants, parsed once (cached)
 _FORMS: tuple[Form, ...] = (
     _form(
         "format_type",
@@ -1003,7 +1083,7 @@ def refuse_server_reads(sql: str) -> None:
     """Raise :class:`MetadataFunctionRefused` for a statement on the control plane calling a
     function that would read the server: the admin terminal's own check, whichever surface the
     statement came from. A statement that merely holds the word, in a string, is not refused."""
-    if _NAMES_A_SERVER_READ.search(sql) is None:
+    if _NAMES_A_SERVER_READ.search(sql) is None:  # REQ-913: walk-test, decides only the walk
         return
     tree = sqlglot.parse_one(sql, read="postgres")
     for call in tree.find_all(exp.Anonymous):
@@ -1143,7 +1223,7 @@ def _written(form: Form, args: list[exp.Expr]) -> exp.Expr:
     values = {
         param: _argument(arg, reads_as.get(param, "")) for param, arg in zip(form.params, args)
     }
-    tree = sqlglot.parse_one(form.sql, read="postgres")
+    tree = template(form.sql)  # parsed once; transform below writes a copy
     uses = Counter(c.name for c in tree.find_all(exp.Column) if not c.table)
     once = {p for p, v in values.items() if uses[p] > 1 and not _is_cheap(v)}
 
@@ -1435,7 +1515,7 @@ def _on_row(sql: str, names: list[str], resolved: bool) -> exp.Expr:
             return exp.column("rolname", table=_ROLE)
         return node
 
-    return sqlglot.parse_one(sql, read="postgres").transform(bound)
+    return template(sql).transform(bound)  # parsed once; transform writes a copy
 
 
 def _of_session_role(
@@ -1466,6 +1546,7 @@ def _of_session_role(
         .limit(1)
     )
     role_row = exp.Subquery(this=role, alias=exp.TableAlias(this=exp.to_identifier(_ROLE)))
+    # REQ-913: template a catalog form authored from constants, parsed once (cached)
     resolve = (
         f"{_RESOLVED}, _a.attname AS attname {_RELATIONS} LEFT {_ATTRIBUTE_NAMED} "
         f"WHERE {_NAMED} ORDER BY _a.attname IS NULL, _n.nspname = 'pg_catalog' DESC LIMIT 1"
@@ -1479,9 +1560,10 @@ def _of_session_role(
 
     def found(held: str, needs_column: bool = True) -> exp.Expr:
         """``held``, NULL where no relation (or, of a column, no column) is named."""
-        missing = f"{_REL}.attname IS NULL" if column and needs_column else f"{_REL}.oid IS NULL"
+        key = "attname" if column and needs_column else "oid"
+        missing = exp.Is(this=exp.column(key, table=_REL), expression=exp.null())
         return exp.Case(
-            ifs=[exp.If(this=sqlglot.parse_one(missing, read="postgres"), true=exp.null())],
+            ifs=[exp.If(this=missing, true=exp.null())],
             default=_on_row(held, names, True),
         )
 

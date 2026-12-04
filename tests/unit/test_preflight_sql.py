@@ -68,7 +68,8 @@ def test_translates_boolean_arithmetic_and_null() -> None:
         )
     )
     assert sp is not None
-    assert sp.predicate_sql == '((("a" + 1) > "b") AND ("c" IS NOT NULL))'
+    # c != None is NOT (c IS NULL), which PostgreSQL's writer spells without IS NOT.
+    assert sp.predicate_sql == '((("a" + 1) > "b") AND (NOT "c" IS NULL))'
 
 
 @pytest.mark.parametrize(

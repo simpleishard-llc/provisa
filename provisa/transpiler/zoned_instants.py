@@ -38,9 +38,9 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
-import sqlglot
 import sqlglot.expressions as exp
 
+from provisa.transpiler.form_templates import fill
 
 from provisa.core.pg_error import PostgresError
 from provisa.pgwire import function_types
@@ -86,68 +86,101 @@ _NOT_ZONED_UNITS = frozenset(
 )
 
 
-def _clickhouse_declared(v: str) -> str:
+_CH, _TRINO = "clickhouse", "trino"
+
+
+def _ch(written: str, **holes: exp.Expr) -> exp.Expr:
+    return fill(written, dialect=_CH, **holes)
+
+
+def _tr(written: str, **holes: exp.Expr) -> exp.Expr:
+    return fill(written, dialect=_TRINO, **holes)
+
+
+def _clickhouse_declared(v: exp.Expr) -> exp.Expr:
     """The zone ``v``'s type declares, empty where it declares none: its type name's first quoted
     part. Not ClickHouse's extract(), which the function forms read as PostgreSQL's and refuse."""
-    return f"arrayElement(splitByChar('''', toTypeName({v})), 2)"
+    return _ch("arrayElement(splitByChar('''', toTypeName(__v)), 2)", v=v)
 
 
-def _clickhouse_local(v: str, zone: str) -> str:
-    declared = _clickhouse_declared(v)
-    return (
-        f"toTimeZone(parseDateTime64BestEffortOrNull(toString({v}), 6, "
-        f"if({declared} = '', 'UTC', {declared})), '{zone}')"
+def _clickhouse_local(v: exp.Expr, zone: str) -> exp.Expr:
+    return _ch(
+        "toTimeZone(parseDateTime64BestEffortOrNull(toString(__v), 6, "
+        "if(__declared = '', 'UTC', __declared)), __zone)",
+        v=v,
+        declared=_clickhouse_declared(v),
+        zone=exp.Literal.string(zone),
     )
 
 
-def _clickhouse_two_digits(count: str) -> str:
-    return f"substring(toString(100 + {count}), 2)"
+def _clickhouse_two_digits(count: exp.Expr) -> exp.Expr:
+    return _ch("substring(toString(100 + __count), 2)", count=count)
 
 
-def _clickhouse_offset(local: str) -> str:
+def _clickhouse_offset(local: exp.Expr) -> exp.Expr:
     """The local instant's offset as PostgreSQL writes it: +HH, +HH:MM or +HH:MM:SS. From its count
     of seconds, not formatDateTime, which the function forms read as to_char and refuse."""
-    seconds = f"timeZoneOffset({local})"
-    whole = f"abs({seconds})"
-    minutes = _clickhouse_two_digits(f"intDiv({whole} % 3600, 60)")
-    return (
-        f"concat(if({seconds} < 0, '-', '+'), {_clickhouse_two_digits(f'intDiv({whole}, 3600)')}, "
-        f"if({whole} % 3600 = 0, '', concat(':', {minutes})), "
-        f"if({whole} % 60 = 0, '', concat(':', {_clickhouse_two_digits(f'{whole} % 60')})))"
+    seconds = _ch("timeZoneOffset(__local)", local=local)
+    whole = _ch("abs(__seconds)", seconds=seconds)
+    return _ch(
+        "concat(if(__seconds < 0, '-', '+'), __hours, "
+        "if(__whole % 3600 = 0, '', concat(':', __minutes)), "
+        "if(__whole % 60 = 0, '', concat(':', __secs)))",
+        seconds=seconds,
+        whole=whole,
+        hours=_clickhouse_two_digits(_ch("intDiv(__whole, 3600)", whole=whole)),
+        minutes=_clickhouse_two_digits(_ch("intDiv(__whole % 3600, 60)", whole=whole)),
+        secs=_clickhouse_two_digits(_ch("__whole % 60", whole=whole)),
     )
 
 
-def _clickhouse_text(local: str) -> str:
-    wall = rf"replaceRegexpOne(toString({local}), '([.][0-9]*[1-9])0+$', '\\1')"
-    return f"concat(replaceRegexpOne({wall}, '[.]0+$', ''), {_clickhouse_offset(local)})"
+def _clickhouse_text(local: exp.Expr) -> exp.Expr:
+    wall = _ch(r"replaceRegexpOne(toString(__local), '([.][0-9]*[1-9])0+$', '\\1')", local=local)
+    return _ch(
+        "concat(replaceRegexpOne(__wall, '[.]0+$', ''), __offset)",
+        wall=wall,
+        offset=_clickhouse_offset(local),
+    )
 
 
-def _trino_wall(local: str) -> str:
+def _trino_wall(local: exp.Expr) -> exp.Expr:
     """The local instant's date and time, its fraction's trailing zeros dropped."""
-    wall = (
-        f"regexp_replace(CAST(CAST({local} AS TIMESTAMP(6)) AS VARCHAR), "
-        "'([.][0-9]*[1-9])0+$', '$1')"
+    wall = _tr(
+        "regexp_replace(CAST(CAST(__local AS TIMESTAMP(6)) AS VARCHAR), "
+        "'([.][0-9]*[1-9])0+$', '$1')",
+        local=local,
     )
-    return f"regexp_replace({wall}, '[.]0+$', '')"
+    return _tr("regexp_replace(__wall, '[.]0+$', '')", wall=wall)
 
 
-def _trino_text(local: str) -> str:
-    offset = rf"regexp_replace(format_datetime({local}, 'ZZ'), '^Z$', '+00')"
-    return f"concat({_trino_wall(local)}, regexp_replace({offset}, ':00$', ''))"
+def _trino_text(local: exp.Expr) -> exp.Expr:
+    offset = _tr("regexp_replace(format_datetime(__local, 'ZZ'), '^Z$', '+00')", local=local)
+    return _tr(
+        "concat(__wall, regexp_replace(__offset, ':00$', ''))",
+        wall=_trino_wall(local),
+        offset=offset,
+    )
 
 
-def _trino_json(local: str) -> str:
+def _trino_json(local: exp.Expr) -> exp.Expr:
     """to_json's text of the instant: the T, and an offset's minutes, as a JSON string."""
-    offset = rf"regexp_replace(format_datetime({local}, 'ZZ'), '^Z$', '+00:00')"
-    return f"json_parse(concat('\"', replace({_trino_wall(local)}, ' ', 'T'), {offset}, '\"'))"
+    offset = _tr("regexp_replace(format_datetime(__local, 'ZZ'), '^Z$', '+00:00')", local=local)
+    return _tr(
+        "json_parse(concat('\"', replace(__wall, ' ', 'T'), __offset, '\"'))",
+        wall=_trino_wall(local),
+        offset=offset,
+    )
 
 
-def _trino_trunc(v: str, local: str, unit: str, _zone: str) -> str:
+def _trino_trunc(v: exp.Expr, local: exp.Expr, unit: str, _zone: str) -> exp.Expr:
     """The session's start of ``unit``, as a value of ``v``'s own type: the other branch has that
     type, and one a date or a timestamp reads must not come back an instant."""
-    return (
-        f"date_add('second', date_diff('second', date_trunc('second', {local}), "
-        f"date_trunc('{unit}', {local})), date_trunc('second', {v}))"
+    return _tr(
+        "date_add('second', date_diff('second', date_trunc('second', __local), "
+        "date_trunc(__unit, __local)), date_trunc('second', __v))",
+        v=v,
+        local=local,
+        unit=exp.Literal.string(unit),
     )
 
 
@@ -156,7 +189,7 @@ def _trino_trunc(v: str, local: str, unit: str, _zone: str) -> str:
 _TRINO_OWN_START = frozenset({"MICROSECOND", "MICROSECONDS"})
 
 
-def _trino_plain_trunc(v: str, unit: str) -> str | None:
+def _trino_plain_trunc(v: exp.Expr, unit: str) -> exp.Expr | None:
     return v if unit in _TRINO_OWN_START else None
 
 
@@ -169,12 +202,12 @@ class _Engine:
 
     name: str
     spelling: Callable[[StatementZone], str | None]
-    is_instant: Callable[[str], str]
-    local: Callable[[str, str], str]
-    text: Callable[[str], str]
-    day: Callable[[str], str]
-    trunc: Callable[[str, str, str, str], str]
-    plain_trunc: Callable[[str, str], str | None]
+    is_instant: Callable[[exp.Expr], exp.Expr]
+    local: Callable[[exp.Expr, str], exp.Expr]
+    text: Callable[[exp.Expr], exp.Expr]
+    day: Callable[[exp.Expr], exp.Expr]
+    trunc: Callable[[exp.Expr, exp.Expr, str, str], exp.Expr]
+    plain_trunc: Callable[[exp.Expr, str], exp.Expr | None]
     own_day_differs: bool
 
 
@@ -184,37 +217,37 @@ class _Engine:
 #: as sqlglot writes them, are a DateTime, which drops the fraction and reaches Arrow as a count of
 #: seconds; and ClickHouse 24.3's dateTrunc refuses a millisecond and a microsecond, in a branch not
 #: taken too, as it types every branch.
-def _clickhouse_trunc(_v: str, local: str, unit: str, zone: str) -> str:
+def _clickhouse_trunc(_v: exp.Expr, local: exp.Expr, unit: str, zone: str) -> exp.Expr:
     """The session's start of ``unit`` as Provisa's instant, DateTime64(6, 'UTC'): the grid's
     builder (polyfill.clickhouse.truncated) of the wall clock in ``zone``."""
     from provisa.transpiler.polyfill import clickhouse  # read when called, as semantic_dialect's
 
-    start = clickhouse.truncated(unit, sqlglot.parse_one(local, read="clickhouse"), zone)
-    return f"toTimeZone({start.sql(dialect='clickhouse')}, 'UTC')"
+    start = clickhouse.truncated(unit, local.copy(), zone)
+    return _ch("toTimeZone(__start, 'UTC')", start=start)
 
 
-def _clickhouse_plain_trunc(v: str, unit: str) -> str | None:
+def _clickhouse_plain_trunc(v: exp.Expr, unit: str) -> exp.Expr | None:
     """The start of sub-minute ``unit`` of a plain timestamp (or a date), by the grid's builder,
     its fraction kept. None for a longer unit, whose dateTrunc the same builder writes."""
     from provisa.transpiler.polyfill import clickhouse  # read when called, as semantic_dialect's
 
     if unit.lower() not in clickhouse.SUBMINUTE:
         return None
-    return clickhouse.truncated(unit, sqlglot.parse_one(v, read="clickhouse")).sql(
-        dialect="clickhouse"
-    )
+    return clickhouse.truncated(unit, v.copy())
 
 
 _ENGINES = {
     "trino": _Engine(
         name="Trino",
         spelling=trino_spelling,
-        is_instant=lambda v: f"typeof({v}) LIKE 'timestamp(%) with time zone'",
-        local=lambda v, zone: (
-            f"CAST(CAST({v} AS VARCHAR) AS TIMESTAMP(6) WITH TIME ZONE) AT TIME ZONE '{zone}'"
+        is_instant=lambda v: _tr("typeof(__v) LIKE 'timestamp(%) with time zone'", v=v),
+        local=lambda v, zone: _tr(
+            "CAST(CAST(__v AS VARCHAR) AS TIMESTAMP(6) WITH TIME ZONE) AT TIME ZONE __zone",
+            v=v,
+            zone=exp.Literal.string(zone),
         ),
         text=_trino_text,
-        day=lambda local: f"CAST({local} AS DATE)",
+        day=lambda local: _tr("CAST(__local AS DATE)", local=local),
         trunc=_trino_trunc,
         plain_trunc=_trino_plain_trunc,
         own_day_differs=False,
@@ -222,10 +255,10 @@ _ENGINES = {
     "clickhouse": _Engine(
         name="ClickHouse",
         spelling=clickhouse_spelling,
-        is_instant=lambda v: f"{_clickhouse_declared(v)} != ''",
+        is_instant=lambda v: _ch("__declared != ''", declared=_clickhouse_declared(v)),
         local=_clickhouse_local,
         text=_clickhouse_text,
-        day=lambda local: f"toDate32({local})",
+        day=lambda local: _ch("toDate32(__local)", local=local),
         trunc=_clickhouse_trunc,
         plain_trunc=_clickhouse_plain_trunc,
         own_day_differs=True,
@@ -264,7 +297,9 @@ def _may_be_instant(value: exp.Expr) -> bool:
     return not isinstance(value, _NO_INSTANT)
 
 
-def _instant_form(node: exp.Expr, value: exp.Expr, engine: _Engine, dialect: str) -> str | None:
+def _instant_form(
+    node: exp.Expr, value: exp.Expr, engine: _Engine, dialect: str
+) -> exp.Expr | None:
     """``node``'s answer for an instant ``value``; None where the zone cannot move it. A zone the
     engine has no spelling of is refused here, where a form is written in it."""
     is_text = isinstance(node, exp.Cast) and node.to.this in _TEXTS
@@ -278,8 +313,8 @@ def _instant_form(node: exp.Expr, value: exp.Expr, engine: _Engine, dialect: str
     if is_day:
         return engine.day(engine.local(v, _zone_named(engine)))
     if isinstance(node, exp.Extract) and node.name.upper() not in _NOT_ZONED_PARTS:
-        local = sqlglot.parse_one(engine.local(v, _zone_named(engine)), read=dialect)
-        return exp.Extract(this=node.this.copy(), expression=local).sql(dialect=dialect)
+        local = engine.local(v, _zone_named(engine))
+        return exp.Extract(this=node.this.copy(), expression=local)
     if _is_trunc(node, engine):
         zone = _zone_named(engine)
         return engine.trunc(v, engine.local(v, zone), node.text("unit").upper(), zone)
@@ -293,7 +328,7 @@ def _is_trunc(node: exp.Expr, engine: _Engine) -> bool:
     return engine.own_day_differs or node.text("unit").upper() not in _NOT_ZONED_UNITS
 
 
-def _plain_form(node: exp.Expr, value: exp.Expr, engine: _Engine, dialect: str) -> str | None:
+def _plain_form(node: exp.Expr, value: exp.Expr, engine: _Engine, dialect: str) -> exp.Expr | None:
     """``node``'s answer for a ``value`` that is no instant, None where the engine's own answers."""
     if not isinstance(node, exp.TimestampTrunc):
         return None
@@ -306,11 +341,11 @@ CLICKHOUSE_INSTANT = "Nullable(DateTime64(6, 'UTC'))"
 _TIMESTAMPS = (exp.DataType.Type.TIMESTAMP, exp.DataType.Type.TIMESTAMPTZ)
 
 
-def _written(node: exp.Expr, dialect: str) -> str:
-    """``node``'s SQL in ``dialect``: on ClickHouse each timestamp it casts to its DateTime64(6),
-    as the statement's other timestamps are written, never its DateTime."""
+def _written(node: exp.Expr, dialect: str) -> exp.Expr:
+    """A copy of ``node`` as ``dialect`` holds it: on ClickHouse each timestamp it casts to its
+    DateTime64(6), as the statement's other timestamps are written, never its DateTime."""
     if dialect != "clickhouse":
-        return node.sql(dialect=dialect)
+        return node.copy()
     from provisa.transpiler.polyfill import instants  # the grid's rows read this module
 
     def held(part: exp.Expr) -> exp.Expr:
@@ -321,7 +356,7 @@ def _written(node: exp.Expr, dialect: str) -> str:
             return exp.DataType.build(CLICKHOUSE_INSTANT, dialect="clickhouse")
         return part
 
-    return node.copy().transform(held).sql(dialect=dialect)
+    return node.copy().transform(held)
 
 
 #: Where a form holds a value a call computes, on ClickHouse: the value itself is grafted there.
@@ -363,17 +398,17 @@ def _form(node: exp.Expr, engine: _Engine, dialect: str) -> exp.Expr | None:
         else None
     )
     if instant is None:
-        return None if plain is None else sqlglot.parse_one(plain, read=dialect)
-    v = _HELD_VALUE if held else _written(value, dialect)
+        return plain
+    v = exp.column(_HELD_VALUE) if held else _written(value, dialect)
     asked = engine.is_instant(v)
     if dialect == "clickhouse" and _is_day(node):
         # Its own Date (DATE(), CAST AS DATE) holds 1970 to 2149: a day is Date32's.
-        otherwise = f"toDate32({v})"
+        otherwise = _ch("toDate32(__v)", v=v)
     elif plain is None:
         otherwise = _written(_with_value(node) if held else node, dialect)
     else:
         otherwise = plain
-    form = sqlglot.parse_one(f"CASE WHEN {asked} THEN {instant} ELSE {otherwise} END", read=dialect)
+    form: exp.Expr = exp.Case(ifs=[exp.If(this=asked, true=instant)], default=otherwise)
     if held:
         form = form.transform(
             lambda n: value.copy() if isinstance(n, exp.Column) and n.name == _HELD_VALUE else n
@@ -421,7 +456,7 @@ def _json_of_instant(node: exp.Expr, dialect: str) -> exp.Expr | None:
         return None
     engine = _ENGINES[dialect]
     local = engine.local(_written(value, dialect), _zone_named(engine))
-    return sqlglot.parse_one(_trino_json(local), read=dialect)
+    return _trino_json(local)
 
 
 def _refuse_json_of_said_instant(tree: exp.Expr) -> None:

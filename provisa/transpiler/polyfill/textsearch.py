@@ -39,6 +39,7 @@ def _forms() -> dict[str, str]:
     forms: dict[str, str] = {}
     for dialect, engine in ts.ENGINES:
         held = engine.has.format("$x", "{}")
+        # REQ-913: template ts_delete's rule forms of constant pieces, authored at import
         not_held = f"NOT coalesce({held}, false)" if dialect == "trino" else f"NOT {held}"
         forms.update(dict.fromkeys(ts._OF[dialect], _form(engine, not_held)))
     return forms

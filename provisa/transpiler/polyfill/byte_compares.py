@@ -40,18 +40,23 @@ FAMILY = "index support"
 
 
 def _byte(value: str, at: str) -> str:
+    # REQ-913: template rule form of constant holes, authored at import
     return f"toInt32(reinterpretAsUInt8(substring({value}, {at}, 1)))"
 
 
 def _first_difference(a: str, b: str, length: str) -> str:
     """The difference of the first pair of bytes of ``a`` and ``b`` that differs among the first
     ``length``, 0 where none does; the place is read once."""
+    # REQ-913: template rule form of constant holes, authored at import
     place = f"arrayFirstIndex(_i -> substring({a}, _i, 1) != substring({b}, _i, 1), range(1, {length} + 1))"
+    # REQ-913: template rule form of constant holes, authored at import
     return f"arrayElement(arrayMap(_k -> if(_k = 0, 0, {_byte(a, '_k')} - {_byte(b, '_k')}), [{place}]), 1)"
 
 
 def _memcmp(a: str, b: str) -> str:
+    # REQ-913: template rule form of constant holes, authored at import
     common = f"least(length({a}), length({b}))"
+    # REQ-913: template rule form of constant holes, authored at import
     return (
         f"arrayElement(arrayMap(_d -> if(_d != 0, _d, if(length({a}) < length({b}), -1, "
         f"if(length({a}) > length({b}), 1, 0))), [{_first_difference(a, b, common)}]), 1)"
@@ -59,7 +64,9 @@ def _memcmp(a: str, b: str) -> str:
 
 
 def _strncmp(a: str, b: str) -> str:
+    # REQ-913: template rule form of constant holes, authored at import
     ended_a, ended_b = f"concat({a}, '\\0')", f"concat({b}, '\\0')"
+    # REQ-913: template rule form of constant holes, authored at import
     common = f"least(length({ended_a}), length({ended_b}))"
     return _first_difference(ended_a, ended_b, common)
 
@@ -68,11 +75,13 @@ def _compared(answer: str) -> str:
     """``answer``, NULL of a NULL argument: a NULL of Int32, for the server (24.3) refuses an if of
     a Nullable(Nothing) branch inside a lambda ("Unexpected type of filter column")."""
     nothing = "CAST(NULL AS Nullable(Int32))"
+    # REQ-913: template rule form of constant holes, authored at import
     return ch_once(f"CAST(if($a IS NULL OR $b IS NULL, {nothing}, {answer}) AS Nullable(Int32))")
 
 
 #: bcTruelen: a character value's trailing spaces are padding.
 def _unpadded(hole: str) -> str:
+    # REQ-913: template rule form of constant holes, authored at import
     return f"replaceRegexpOne({hole}, ' +$', '')"
 
 

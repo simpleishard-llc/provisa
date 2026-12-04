@@ -116,10 +116,12 @@ class BigQueryFederationRuntime:  # REQ — BigQuery federation engine
 
         if self._engine_for().resolve(source).mechanism not in LIVE_IN_PLACE:
             return
+        import sqlglot.expressions as exp
+
         project, dataset, table = self._phys_parts(source)
-        self._client.query(
-            f"DROP EXTERNAL TABLE IF EXISTS `{project}`.`{dataset}`.`{table}`"
-        ).result()
+        name = exp.table_(table, db=dataset, catalog=project, quoted=True).sql("bigquery")
+        # REQ-913: writer, SQLGlot has no DROP EXTERNAL TABLE node; the name is a quoted node.
+        self._client.query("DROP EXTERNAL TABLE IF EXISTS " + name).result()
 
     # -- materialization store -------------------------------------------------
 
@@ -152,12 +154,21 @@ class BigQueryFederationRuntime:  # REQ — BigQuery federation engine
         Absent is False; a listing that cannot be read raises."""
         import asyncio
 
+        import sqlglot.expressions as exp
         from google.cloud import bigquery
 
-        sql = (
-            f"SELECT 1 FROM `{self._project}`.`region-{self._location.lower()}`"
-            ".INFORMATION_SCHEMA.TABLES WHERE table_schema = @schema AND table_name = @table"
+        # The region's listing as SQLGlot's BigQuery dialect reads it: the INFORMATION_SCHEMA
+        # view is one quoted name under the region's dataset.
+        listing = exp.Table(
+            this=exp.to_identifier("INFORMATION_SCHEMA.TABLES", quoted=True),
+            db=exp.to_identifier(f"region-{self._location.lower()}", quoted=True),
+            catalog=exp.to_identifier(self._project, quoted=True),
         )
+        named = exp.and_(
+            exp.column("table_schema").eq(exp.Parameter(this=exp.Var(this="schema"))),
+            exp.column("table_name").eq(exp.Parameter(this=exp.Var(this="table"))),
+        )
+        sql = exp.select(exp.Literal.number(1)).from_(listing).where(named).sql("bigquery")
         cfg = bigquery.QueryJobConfig(
             query_parameters=[
                 bigquery.ScalarQueryParameter("schema", "STRING", schema),

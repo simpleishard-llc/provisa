@@ -33,17 +33,18 @@ instants.to_char_written)."""
 from __future__ import annotations
 
 import datetime
+import functools
 import math
 import re
 
-import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.core.pg_error import raising
 from provisa.transpiler.polyfill import instants, trino
 from provisa.transpiler.polyfill.grid import DIALECTS, NATIVE, Feature, Limitation, Rule, Side
 from provisa.transpiler.polyfill.notation import Refusal, Refused, Rewrite
-from provisa.transpiler.polyfill.numbers import ch_fail, fail, refused
+from provisa.transpiler.polyfill.numbers import ch_fail, ch_raised, fail, refused
+from provisa.transpiler.polyfill.templates import fill
 
 FAMILY = "dates"
 
@@ -54,7 +55,9 @@ _DAYS_FROM_2000 = "date_diff('day', DATE '2000-01-01', CAST($a AS DATE))"
 
 def _moved(sign: str) -> str:
     """date_pli or date_mii: the day moved, or PostgreSQL's refusal of one past a date's range."""
+    # REQ-913: template date forms of constant pieces, authored once
     days = f"({_DAYS_FROM_2000} {sign} CAST($b AS BIGINT))"
+    # REQ-913: template date forms of constant pieces, authored once
     return (
         f"CASE WHEN {days} < {_DATE_DAYS[0]} OR {days} >= {_DATE_DAYS[1]} "
         f"THEN {fail('22008', 'date out of range')} "
@@ -62,6 +65,7 @@ def _moved(sign: str) -> str:
     )
 
 
+# REQ-913: template date forms of constant pieces, authored once
 DATE_MI = Feature(
     "date_mi",
     FAMILY,
@@ -89,6 +93,7 @@ DATE_MI = Feature(
 #: date_bin on DuckDB: its time_bucket, which answers NULL of an infinite origin. PostgreSQL
 #: (timestamp_bin, timestamptz_bin) answers an infinite source as it is, and then refuses an
 #: infinite origin (REQ-2236).
+# REQ-913: template date forms of constant pieces, authored once
 DATE_BIN = Feature(
     "date_bin",
     FAMILY,
@@ -116,14 +121,19 @@ DATE32_DAYS = (-25567, 120529)
 DATE32_BOUND = "1900-01-01 .. 2299-12-31"
 
 
+@functools.cache
 def ch_moved(name: str, sign: str, date: str = "$a", days: str = "$b") -> str:
     """date_pli, date_mii or integer_pl_date on ClickHouse: the day moved in Date32, exact; a day
     past a date's range raises PostgreSQL's 22008, and one within it that Date32 does not hold
     exactly raises 0A000. The old table's form moved the day in a Date (1970 to 2149), which wrapped
     a day outside it."""
+    # REQ-913: template date forms of constant pieces, authored once
     moved = f"(toInt64(toInt32(toDate32({date}))) {sign} toInt64({days}))"
+    # REQ-913: template date forms of constant pieces, authored once
     past = f"({moved} < {_EPOCH_DAYS[0]} OR {moved} >= {_EPOCH_DAYS[1]})"
+    # REQ-913: template date forms of constant pieces, authored once
     unheld = f"({moved} < {DATE32_DAYS[0]} OR {moved} > {DATE32_DAYS[1]})"
+    # REQ-913: template date forms of constant pieces, authored once
     return (
         f"toDate32({date}) {sign} toInt32({days}) + "
         + ch_fail("22008", "date out of range").format(condition=past)
@@ -211,6 +221,7 @@ _CH_MAKE_DATE = (
     "<end of postgresql-error>') AS Nullable(Date32)) END"
 )
 
+# REQ-913: template date forms of constant pieces, authored once
 MAKE_DATE = Feature(
     "make_date",
     FAMILY,
@@ -333,7 +344,7 @@ def unix_seconds(node: exp.Expr, dialect: str) -> exp.Expr | None:
         return None
     seconds = _seconds(node.this, dialect)
     if seconds is None:
-        return sqlglot.parse_one(f"CAST(NULL AS {instants.INSTANT})", read="clickhouse")
+        return fill(_NULL_STAMP, "clickhouse")
     if math.isnan(seconds):
         raise Refused(Refusal("22008", "timestamp cannot be NaN"), ruling=True)
     outside = Refusal(
@@ -349,10 +360,21 @@ def unix_seconds(node: exp.Expr, dialect: str) -> exp.Expr | None:
     if not instants.FIRST <= stamp <= instants.LAST:
         raise Refused(outside, ruling=True)
     text = stamp.strftime("%Y-%m-%d %H:%M:%S.%f")
-    return sqlglot.parse_one(f"CAST('{text}' AS {instants.INSTANT})", read="clickhouse")
+    return fill(_HELD_STAMP, "clickhouse", text=exp.Literal.string(text))
 
 
 _STAMPS = frozenset({"timestamp without time zone", "timestamp"})
+# REQ-913: template ClickHouse's held instant of constant pieces, authored at import
+_NULL_STAMP = f"CAST(NULL AS {instants.INSTANT})"
+# REQ-913: template ClickHouse's held instant of constant pieces, authored at import
+_HELD_STAMP = f"CAST(__text AS {instants.INSTANT})"
+# REQ-913: template ClickHouse's held instant of constant pieces, authored at import
+_SCALED_STAMP = (
+    "CAST(fromUnixTimestamp64Micro(if(__since >= 0, intDiv(__since + __half, __scale) * __scale, "
+    f"-(intDiv(-__since + __half, __scale) * __scale)) + 946684800000000, 'UTC') AS {instants.INSTANT})"
+)
+# REQ-913: template ClickHouse's held instant of constant pieces, authored at import
+_UNSCALED_STAMP = f"if(__raised = 0, CAST(NULL AS {instants.INSTANT}), NULL)"
 
 
 def _precision(node: exp.Expr) -> int | None | bool:
@@ -390,28 +412,15 @@ def stamp_scaled(node: exp.Expr, dialect: str) -> exp.Expr | None:
     if digits is False:
         raise Refused(trino.no_form("timestamp", dialect))
     if digits is None:
-        return sqlglot.parse_one(f"CAST(NULL AS {instants.INSTANT})", read="clickhouse")
+        return fill(_NULL_STAMP, "clickhouse")
     assert isinstance(digits, int)
     if not 0 <= digits <= 6:
-        raised = ch_fail("22023", f"timestamp({digits}) precision must be between 0 and 6").format(
-            condition="provisa_s IS NOT NULL"
-        )
-        form = f"if({raised} = 0, CAST(NULL AS {instants.INSTANT}), NULL)"
-    else:
-        scale = 10 ** (6 - digits)
-        since = "(toUnixTimestamp64Micro(provisa_s) - 946684800000000)"
-        rounded = (
-            f"if({since} >= 0, intDiv({since} + {scale // 2}, {scale}) * {scale}, "
-            f"-(intDiv(-{since} + {scale // 2}, {scale}) * {scale}))"
-        )
-        form = (
-            f"CAST(fromUnixTimestamp64Micro({rounded} + 946684800000000, 'UTC') "
-            f"AS {instants.INSTANT})"
-        )
-    written = sqlglot.parse_one(form, read="clickhouse")
-    return written.transform(
-        lambda n: stamp.copy() if isinstance(n, exp.Column) and n.name == "provisa_s" else n
-    )
+        present = fill("__stamp IS NOT NULL", "clickhouse", stamp=stamp)
+        message = f"timestamp({digits}) precision must be between 0 and 6"
+        return fill(_UNSCALED_STAMP, "clickhouse", raised=ch_raised("22023", message, present))
+    scale = 10 ** (6 - digits)
+    since = fill("(toUnixTimestamp64Micro(__stamp) - 946684800000000)", "clickhouse", stamp=stamp)
+    return fill(_SCALED_STAMP, "clickhouse", since=since, half=scale // 2, scale=scale)
 
 
 STAMP_SCALED = Feature(
@@ -467,22 +476,23 @@ def _written_day(node: exp.Expr) -> bool:
 
 
 _LAST_US = (instants.LAST - datetime.datetime(1970, 1, 1)) // datetime.timedelta(microseconds=1)
+#: A written date ``__d`` and a held time ``__c``: the instant of their wall time in UTC.
+_SUM_US = "(toInt64(__d) * 86400000000 + toInt64(__c))"
+# REQ-913: template the instant of a day and a clock, of constant pieces, authored at import
+_DAY_AND_CLOCK = (
+    f"CAST(fromUnixTimestamp64Micro({_SUM_US} + "
+    + ch_fail(
+        "0A000",
+        f"timestamptz() of a value outside {instants.BOUND} has no exact form on clickhouse",
+    ).format(condition=f"{_SUM_US} > {_LAST_US}")
+    + f", 'UTC') AS {instants.INSTANT})"
+)
 
 
 def _day_and_clock(day: exp.Expr, clock: exp.Expr) -> exp.Expr:
     """A written date (Date32) and a held time (Int64 microseconds) as the instant of their wall
     time in UTC; one past DateTime64's bound (2299-12-31 24:00:00) raises 0A000."""
-    sum_us = "(toInt64(provisa_d) * 86400000000 + toInt64(provisa_c))"
-    raised = ch_fail(
-        "0A000",
-        f"timestamptz() of a value outside {instants.BOUND} has no exact form on clickhouse",
-    ).format(condition=f"{sum_us} > {_LAST_US}")
-    form = f"CAST(fromUnixTimestamp64Micro({sum_us} + {raised}, 'UTC') AS {instants.INSTANT})"
-    written = sqlglot.parse_one(form, read="clickhouse")
-    nodes = {"provisa_d": day, "provisa_c": clock}
-    return written.transform(
-        lambda n: nodes[n.name].copy() if isinstance(n, exp.Column) and n.name in nodes else n
-    )
+    return fill(_DAY_AND_CLOCK, "clickhouse", d=day, c=clock)
 
 
 def instant_of_wall(node: exp.Expr, dialect: str) -> exp.Expr | None:

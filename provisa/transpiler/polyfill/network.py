@@ -163,12 +163,14 @@ _BITS = 281474976710655
 
 def _written_as_macaddr(number: str) -> str:
     """A number of 48 bits as macaddr_out writes it: six bytes of two lowercase hex digits."""
+    # REQ-913: template MAC address forms of constant pieces, authored at import
     return (
         f"regexp_replace(lpad(to_base({number}, 16), 12, '0'), "
         "'(..)(..)(..)(..)(..)(..)', '$1:$2:$3:$4:$5:$6')"
     )
 
 
+# REQ-913: template MAC address forms of constant pieces, authored at import
 _MACADDR_FORMS = {
     "macaddr_and": (
         "macaddr_and($a, $b)",
@@ -212,6 +214,7 @@ MACADDR8_BITS: tuple[Feature, ...] = tuple(
 #: trunc's form of each type: the first three bytes kept, the rest zero, as macaddr_out and
 #: macaddr8_out write them.
 _KEPT_BYTES = "substr(lower(regexp_replace(CAST($m AS VARCHAR), '[^0-9A-Fa-f]', '')), 1, 6)"
+# REQ-913: template MAC address forms of constant pieces, authored at import
 _TRUNCATED = {
     "macaddr": f"regexp_replace({_KEPT_BYTES} || '000000', "
     "'(..)(..)(..)(..)(..)(..)', '$1:$2:$3:$4:$5:$6')",
@@ -221,6 +224,7 @@ _TRUNCATED = {
 _TRUNC = "trunc($m)"
 #: ClickHouse's form of the same bytes: its replaceRegexpOne writes a group as \\N.
 _CH_KEPT_BYTES = "substring(lower(replaceRegexpAll(toString($m), '[^0-9A-Fa-f]', '')), 1, 6)"
+# REQ-913: template MAC address forms of constant pieces, authored at import
 _CH_TRUNCATED = {
     "macaddr": f"replaceRegexpOne(concat({_CH_KEPT_BYTES}, '000000'), "
     "'(..)(..)(..)(..)(..)(..)', '\\\\1:\\\\2:\\\\3:\\\\4:\\\\5:\\\\6')",

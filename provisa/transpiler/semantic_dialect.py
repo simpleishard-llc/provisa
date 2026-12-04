@@ -74,6 +74,7 @@ def _trino_extract_year(self: Trino.Generator, expression: exp.Extract) -> str:
     if expression.name.upper() != "YEAR":
         return _trino_extract(self, expression)
     year = self.func("YEAR", expression.expression)
+    # REQ-913: writer a dialect generator transform writes this node once at final emission
     return f"CASE WHEN {year} <= 0 THEN {year} - 1 ELSE {year} END"
 
 
@@ -96,6 +97,7 @@ def _split_part(self: Generator, expression: exp.SplitPart) -> str:
     delimiter = self.sql(expression.args["delimiter"])
     part = self.sql(expression.args["part_index"])
     # An Array cannot be Nullable, so the parts are of the value with its NULL taken out first.
+    # REQ-913: writer a dialect generator transform writes this node once at final emission
     return (
         f"if(isNull({value}), NULL, "
         f"splitByString(assumeNotNull({delimiter}), assumeNotNull({value}))[{part}])"
@@ -155,6 +157,7 @@ ClickHouse.Generator.TRANSFORMS[exp.LogicalOr] = rename_func("max")
 ClickHouse.Generator.TRANSFORMS[exp.ArrayAppend] = rename_func("arrayPushBack")
 ClickHouse.Generator.TRANSFORMS[exp.ArrayPrepend] = rename_func("arrayPushFront")
 #: array_position: the first index of the value, NULL where it is not there (indexOf's 0).
+# REQ-913: writer a dialect generator transform writes this node once at final emission
 ClickHouse.Generator.TRANSFORMS[exp.ArrayPosition] = lambda self, e: (
     f"nullIf(indexOf({self.sql(e.this)}, {self.sql(e.expression)}), 0)"
 )
@@ -586,6 +589,7 @@ def _duckdb_joined(self: DuckDB.Generator, expression: exp.ArrayToString) -> str
     elements = self.sql(expression.this)
     if _filtered(expression.this):  # this form read and written again
         return self.func("ARRAY_TO_STRING", expression.this, expression.expression)
+    # REQ-913: writer a dialect generator transform writes this node once at final emission
     return (
         f"ARRAY_TO_STRING(LIST_FILTER({elements}, LAMBDA _e : _e IS NOT NULL), "
         f"{self.sql(expression.expression)})"
@@ -604,6 +608,7 @@ def _duckdb_strict_array_to_string(self: DuckDB.Generator, expression: exp.Array
         or (isinstance(constant, exp.Literal) and constant.is_string)
     ):
         return _duckdb_joined(self, expression)
+    # REQ-913: writer a dialect generator transform writes this node once at final emission
     return (
         f"CASE WHEN {self.sql(separator)} IS NULL THEN NULL "
         f"ELSE {_duckdb_joined(self, expression)} END"
@@ -611,6 +616,23 @@ def _duckdb_strict_array_to_string(self: DuckDB.Generator, expression: exp.Array
 
 
 DuckDB.Generator.TRANSFORMS[exp.ArrayToString] = _duckdb_strict_array_to_string
+
+
+_duckdb_regexp_like = DuckDB.Generator.regexplike_sql
+
+
+def _duckdb_strict_regexp_like(self: DuckDB.Generator, expression: exp.RegexpLike) -> str:
+    """regexp_like is strict in its flags: NULL flags answer NULL (REQ-2236), where DuckDB's
+    REGEXP_MATCHES refuses NULL options. Any other flags are DuckDB's options, as sqlglot writes
+    them."""
+    flags = expression.args.get("flag")
+    constant = flags.this if isinstance(flags, exp.Cast) else flags
+    if isinstance(constant, exp.Null):
+        return self.sql(exp.cast(exp.null(), exp.DataType.Type.BOOLEAN))
+    return _duckdb_regexp_like(self, expression)
+
+
+DuckDB.Generator.TRANSFORMS[exp.RegexpLike] = _duckdb_strict_regexp_like
 
 
 def _duckdb_regexp_matches(self: DuckDB.Generator, expression: exp.RegexpCount) -> str:
@@ -660,6 +682,7 @@ def _duckdb_regexp_count(self: DuckDB.Generator, expression: exp.RegexpCount) ->
         return written
     held = self.sql(start)
     refused = raising("22023", f"'invalid value for parameter \"start\": ' || {held}")
+    # REQ-913: writer a dialect generator transform writes this node once at final emission
     return f"CASE WHEN {held} < 1 THEN {refused} ELSE {written} END"
 
 

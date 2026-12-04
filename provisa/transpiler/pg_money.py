@@ -212,6 +212,7 @@ def _source_type(source: Scope, name: str, column: ColumnType) -> str | None:
 def names_money(sql: str) -> bool:
     """Whether ``sql`` can hold a money expression its text says: every other statement is left
     unread by what follows money through it."""
+    # REQ-913: walk-test a read-only test that only decides whether the statement is read
     return _NAMED.search(sql) is not None
 
 
@@ -368,12 +369,29 @@ def _rint(value: exp.Expr, dialect: str) -> exp.Expr:
     )
     doubled = exp.Mul(
         this=exp.Literal.number(2),
-        expression=exp.Round(
-            this=exp.Div(this=value.copy(), expression=exp.Literal.number(2)),
-            decimals=exp.Literal.number(0),
+        expression=_numeric_round(
+            exp.Div(this=value.copy(), expression=exp.Literal.number(2)), dialect
         ),
     )
-    return _case(half, doubled, exp.Round(this=value, decimals=exp.Literal.number(0)))
+    return _case(half, doubled, _numeric_round(value, dialect))
+
+
+def _numeric_round(value: exp.Expr, dialect: str) -> exp.Expr:
+    """ROUND(``value``, 0) of a double as PostgreSQL has it: round(numeric, integer) of the value
+    cast to numeric, for PostgreSQL has no round(double precision, integer). The statement is
+    PostgreSQL's until the target's forms read it (round's grid row), as its text said when the
+    steps read text (REQ-913).
+
+    On ClickHouse the double is rounded as it is: round takes a Float64 there, and ClickHouse
+    evaluates every branch whatever the guard says, so the cast of the cents of money's least
+    divided by a half (-1.8e19, refused by _rounded's guard) to its Decimal raised CH407 where
+    PostgreSQL raises 22003 (run 47365655667)."""
+    if dialect == "clickhouse":
+        return exp.Round(this=value, decimals=exp.Literal.number(0))
+    return exp.Round(
+        this=exp.Cast(this=value, to=exp.DataType.build("DECIMAL")),
+        decimals=exp.Literal.number(0),
+    )
 
 
 def _rounded(cents: exp.Expr, dialect: str) -> exp.Expr:
@@ -577,9 +595,11 @@ def _base_of_text(value: exp.Expr) -> exp.Expr:
     """A value in a source's text form (``-$1,234.56``), or its number, as the base."""
     stripped: exp.Expr = _as(value, "VARCHAR")
     for symbol in ("$", ","):
-        stripped = exp.Anonymous(
-            this="REPLACE",
-            expressions=[stripped, exp.Literal.string(symbol), exp.Literal.string("")],
+        # REQ-913: the node the parser builds for replace(), which each dialect's checks know.
+        stripped = exp.Replace(
+            this=stripped,
+            expression=exp.Literal.string(symbol),
+            replacement=exp.Literal.string(""),
         )
     return exp.Cast(this=stripped, to=_base())
 
@@ -597,11 +617,11 @@ def _array_items(text: str) -> list[str | None]:
     stripped = text.strip()
     if not (stripped.startswith("{") and stripped.endswith("}")):
         raise malformed
-    body = stripped[1:-1].strip()
-    if not body:
+    inside = stripped[1:-1].strip()
+    if not inside:
         return []
     items: list[str | None] = []
-    for match in _ARRAY_ITEM.finditer(body):
+    for match in _ARRAY_ITEM.finditer(inside):
         quoted, bare = match.group(1), match.group(2)
         if quoted is not None:
             items.append(re.sub(r"\\(.)", r"\1", quoted))

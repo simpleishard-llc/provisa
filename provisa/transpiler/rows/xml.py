@@ -37,6 +37,7 @@ _COMMENT_REFUSED = (
 #: XML: DuckDB's forms, over the UDFs of provisa.federation.duckdb_pg_xml, and what another dialect
 #: can do itself. A dialect with no form is refused by provisa.transpiler.pg_xml.for_dialect before
 #: any row is read.
+# REQ-913: template a macro row authored at import from constants, parsed once (cached)
 _XML: tuple[Macro, ...] = (
     # A value that needs no reading: what query_to_xml wrote (provisa.compiler.xml_mapping).
     _pg("provisa_xml", "value", "CAST(value AS TEXT)"),

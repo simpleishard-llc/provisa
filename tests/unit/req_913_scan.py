@@ -28,7 +28,13 @@ heuristics:
   ``dml`` (or ends ``_query``/``_stmt``/``_template``). A call to ``.sql(...)`` is rendered SQL.
 - **Messages are not SQL.** An f-string, format or concatenation inside a ``raise``, an
   ``assert`` message, a logging call (``log``/``logger``/``logging``... ``.debug/.info/...``),
-  ``warnings.warn``, or a ``__repr__``/``__str__`` is a message, never flagged.
+  ``warnings.warn``, or a ``__repr__``/``__str__`` is a message, never flagged. So is a docstring
+  set by assignment (``f.__doc__ = ...``) and the prose field of a polyfill grid record
+  (:data:`MESSAGE_FIELDS`: a ``Refusal``'s message, a ``Feature``'s summary, a ``Limitation``'s
+  text), each a sentence a person reads and no engine runs.
+- **Text in another language is not SQL.** Each scope of :data:`NON_SQL` writes or reads text in
+  another query or diagram language (SPARQL, Cypher, Mermaid) whose words overlap SQL's keywords;
+  its sites are not flagged. Each entry names the language and why the text is not SQL.
 
 Kinds of site:
 
@@ -107,6 +113,93 @@ EXCLUDED_PREFIXES = (
     "provisa/sparql/reasoning.py",
     "provisa/gql/mistakes.py",
 )
+
+
+@dataclass(frozen=True)
+class NonSql:
+    """A scope whose flagged text is in another language than SQL. ``kinds``: only these kinds of
+    site (None: every kind), so a SQL site in the same scope is still flagged. ``target``: only a
+    site in a statement assigning this name. ``scope`` matches the site's scope and any scope
+    nested in it."""
+
+    path: str
+    scope: str
+    language: str
+    why: str
+    kinds: frozenset[str] | None = None
+    target: str | None = None
+
+    def covers(self, path: str, scope: str, kind: str, assigned: frozenset[str]) -> bool:
+        return (
+            path == self.path
+            and (scope == self.scope or scope.startswith(self.scope + "."))
+            and (self.kinds is None or kind in self.kinds)
+            and (self.target is None or self.target in assigned)
+        )
+
+
+NON_SQL: tuple[NonSql, ...] = (
+    NonSql(
+        "provisa/sparql/pushdown.py",
+        "_filter",
+        "SPARQL",
+        "writes one SPARQL FILTER expression (STR(?var), ?var IN (...)) sent to a SPARQL endpoint",
+    ),
+    NonSql(
+        "provisa/sparql/pushdown.py",
+        "narrowed_query",
+        "SPARQL",
+        "reads the endpoint's SPARQL query template's prologue and writes the narrowed SPARQL query "
+        "(SELECT * WHERE { ... } FILTER(...) LIMIT n); its parse of the client's SQL statement "
+        "(parse-text) stays flagged",
+        kinds=frozenset({"fstring", "regex-read"}),
+    ),
+    NonSql(
+        "provisa/executor/explain.py",
+        "build_explain_mermaid",
+        "Mermaid",
+        "writes a Mermaid flowchart of the plan for the UI to draw; no engine reads it",
+    ),
+    NonSql(
+        "provisa/executor/plan_stats.py",
+        "build_plan_mermaid",
+        "Mermaid",
+        "writes a Mermaid flowchart of the plan for the UI to draw; no engine reads it",
+    ),
+    NonSql(
+        "provisa/cypher/merge_writer.py",
+        "written_merge",
+        "Cypher",
+        "writes the Cypher read (MATCH ... RETURN v.p AS key) of a MERGE's leading MATCHes, run by "
+        "the Cypher reader",
+    ),
+    NonSql(
+        "provisa/cypher/merge_writer.py",
+        "_merge_part",
+        "Cypher",
+        "the RETURN items (v.p AS key) of the Cypher read of a MERGE pattern; any SQL text in the "
+        "same function stays flagged",
+        kinds=frozenset({"fstring"}),
+        target="returned",
+    ),
+    NonSql(
+        "provisa/cypher/write_translator.py",
+        "_reads_apart",
+        "Cypher",
+        "writes each unrelated MATCH pattern's own Cypher read (MATCH ... WHERE ...) of a MERGE",
+    ),
+)
+
+#: The prose field of each polyfill grid record (``provisa.transpiler.polyfill``): the record's
+#: name, and the field's position and keyword. The field is a sentence a person reads (a refused
+#: client's message, a feature's documented summary, a limitation's documented text); no engine
+#: runs it, so text there is a message, as in a ``raise``.
+MESSAGE_FIELDS: dict[str, tuple[int, str]] = {
+    "Refusal": (1, "message"),
+    "Feature": (2, "summary"),
+    "Limitation": (0, "text"),
+}
+_MESSAGE_MODULE = "provisa.transpiler.polyfill"
 
 _KEYWORDS = (
     "SELECT|FROM|WHERE|JOIN|INSERT|UPDATE|DELETE|MERGE|GROUP BY|ORDER BY|HAVING|LIMIT|OFFSET|UNION|"
@@ -255,6 +348,8 @@ class _Scanner(ast.NodeVisitor):
         self._compiled: set[str] = set()
         self._re_modules = {"re", "regex"}
         self._tainted: list[set[str]] = [set()]
+        self._records: dict[str, tuple[int, str]] = {}  # message records by local name
+        self.excluded: Counter[int] = Counter()  # sites each NON_SQL entry left unflagged
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 for a in node.names:
@@ -262,6 +357,14 @@ class _Scanner(ast.NodeVisitor):
                         self._sg_modules.add(a.asname or a.name)
                     elif a.name in {"re", "regex"}:
                         self._re_modules.add(a.asname or a.name)
+            elif (
+                isinstance(node, ast.ImportFrom)
+                and node.module
+                and (node.module + ".").startswith(_MESSAGE_MODULE + ".")
+            ):
+                for a in node.names:
+                    if a.name in MESSAGE_FIELDS:
+                        self._records[a.asname or a.name] = MESSAGE_FIELDS[a.name]
             elif (
                 isinstance(node, ast.ImportFrom)
                 and node.module
@@ -277,6 +380,11 @@ class _Scanner(ast.NodeVisitor):
                         name = _name_of(t)
                         if name:
                             self._compiled.add(name)
+
+        if path.startswith(_MESSAGE_MODULE.replace(".", "/") + "/"):
+            for node in tree.body:
+                if isinstance(node, ast.ClassDef) and node.name in MESSAGE_FIELDS:
+                    self._records[node.name] = MESSAGE_FIELDS[node.name]
 
     # -- scope and statement tracking --------------------------------------------------------
     def _scoped(self, node: ast.AST, name: str) -> None:
@@ -313,6 +421,12 @@ class _Scanner(ast.NodeVisitor):
                     self._tainted[-1].add(n.id)
 
     def visit_Assign(self, node: ast.Assign) -> None:
+        if any(isinstance(t, ast.Attribute) and t.attr == "__doc__" for t in node.targets):
+            # A docstring set by assignment: prose for a person, never SQL.
+            self._quiet += 1
+            self.generic_visit(node)
+            self._quiet -= 1
+            return
         self.generic_visit(node)
         self._taint(node.targets, node.value)
 
@@ -385,10 +499,26 @@ class _Scanner(ast.NodeVisitor):
             ln -= 1
         return False
 
+    def _assigned(self) -> frozenset[str]:
+        """The names the innermost statement assigns."""
+        stmt = self._stmt[-1] if self._stmt else None
+        if isinstance(stmt, ast.Assign):
+            targets = stmt.targets
+        elif isinstance(stmt, (ast.AnnAssign, ast.AugAssign)):
+            targets = [stmt.target]
+        else:
+            return frozenset()
+        return frozenset(n.id for t in targets for n in ast.walk(t) if isinstance(n, ast.Name))
+
     def _flag(self, node: ast.AST, kind: str) -> None:
         if self._quiet or self._allowed(node):
             return
         scope = ".".join(self._scope) or "<module>"
+        assigned = self._assigned()
+        for i, entry in enumerate(NON_SQL):
+            if entry.covers(self.path, scope, kind, assigned):
+                self.excluded[i] += 1
+                return
         self.sites.append(Site(self.path, scope, kind, getattr(node, "lineno", 0)))
 
     # -- detection ----------------------------------------------------------------------------
@@ -404,7 +534,26 @@ class _Scanner(ast.NodeVisitor):
             self._attr_call(node, f, owner)
         elif isinstance(f, ast.Name) and f.id in self._sg_funcs:
             self._parse_call(node)
+        elif isinstance(f, ast.Name) and f.id in self._records:
+            self._record_call(node, *self._records[f.id])
+            return
         super().generic_visit(node)
+
+    def _record_call(self, node: ast.Call, position: int, keyword: str) -> None:
+        """A polyfill grid record: its prose field is a message (:data:`MESSAGE_FIELDS`), every
+        other argument is scanned."""
+        message = node.args[position] if len(node.args) > position else None
+        for k in node.keywords:
+            if k.arg == keyword:
+                message = k.value
+        self.visit(node.func)
+        for arg in [*node.args, *(k.value for k in node.keywords)]:
+            if arg is message:
+                self._quiet += 1
+                self.visit(arg)
+                self._quiet -= 1
+            else:
+                self.visit(arg)
 
     def _attr_call(self, node: ast.Call, f: ast.Attribute, owner: str | None) -> None:
         attr = f.attr
@@ -522,13 +671,25 @@ class _Scanner(ast.NodeVisitor):
         super().generic_visit(node)
 
 
-def scan_source(path: str, source: str) -> list[Site]:
-    """The text-manipulation sites in one module's source, minus those carrying an allowed
-    ``# REQ-913:`` step comment."""
+def _scan(path: str, source: str) -> _Scanner:
     tree = ast.parse(source, filename=path)
     scanner = _Scanner(path, source, tree)
     scanner.visit(tree)
-    return scanner.sites
+    return scanner
+
+
+def scan_source(path: str, source: str) -> list[Site]:
+    """The text-manipulation sites in one module's source, minus those carrying an allowed
+    ``# REQ-913:`` step comment and those in a :data:`NON_SQL` scope."""
+    return _scan(path, source).sites
+
+
+def non_sql_counts(root: Path) -> Counter[int]:
+    """How many sites each :data:`NON_SQL` entry (by index) leaves unflagged under ``root``."""
+    counts: Counter[int] = Counter()
+    for entry in {e.path for e in NON_SQL}:
+        counts.update(_scan(entry, (root / entry).read_text(encoding="utf-8")).excluded)
+    return counts
 
 
 def pipeline_files(root: Path) -> list[Path]:

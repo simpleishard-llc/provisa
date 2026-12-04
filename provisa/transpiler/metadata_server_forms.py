@@ -20,19 +20,9 @@ is text unless it names a type (``x:bigint``): an argument may be of a type no f
 
 from __future__ import annotations
 
-import re
-
 from provisa.pgwire.catalog_pg17_acl import NO_PUBLIC_SELECT, PG17_ROLES, REVOKED_FUNCTIONS
 from provisa.pgwire.catalog_pg17_procs import CATALOG_FOREIGN_KEYS, OPCLASSES, SETTING_FLAGS
 from provisa.transpiler.metadata_oids import SYSTEM_SCHEMA_OIDS
-
-_OLD_RELATION = re.compile(r"\b_pg_([a-z_]+)\b")
-
-
-def _catalog_relations(sql: str) -> str:
-    """Every relation a form names is meta's, by its PostgreSQL name."""
-    return _OLD_RELATION.sub(lambda m: f"meta.catalog_pg_{m[1]}", sql)
-
 
 WAL_SEGMENT = 16777216
 NEXT_XID = "provisa_next_xid()"
@@ -52,6 +42,7 @@ _ALWAYS_PRIVILEGED = (
 
 def role_name(role: str) -> str:
     """The name of the role ``role`` (SQL) names, by its name or its oid; NULL for none."""
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     return (
         "(SELECT CAST(_ro.rolname AS TEXT) FROM meta.catalog_pg_roles _ro "
         f"WHERE CAST({role} AS TEXT) IN (CAST(_ro.rolname AS TEXT), CAST(_ro.oid AS TEXT)) LIMIT 1)"
@@ -61,11 +52,13 @@ def role_name(role: str) -> str:
 def no_such_role_name(role: str) -> str:
     """SQL: whether ``role`` names a role by a name no role has, which PostgreSQL refuses; an oid
     no role has is read as a role holding PUBLIC's privileges alone."""
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     return f"({role_name(role)} IS NULL AND CAST({role} AS TEXT) !~ '^[0-9]+$')"
 
 
 def refused_role(role: str, sql_type: str) -> str:
     """PostgreSQL's refusal of a role name no role has."""
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     return _typed(
         raising("42704", f"'role \"' || CAST({role} AS TEXT) || '\" does not exist'"), sql_type
     )
@@ -74,6 +67,7 @@ def refused_role(role: str, sql_type: str) -> str:
 def holds_public_alone(role: str) -> str:
     """SQL: whether ``role`` holds what PostgreSQL grants by default and no more: a predefined
     role (beside its own rights), or an oid no role has."""
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     return f"({role_name(role)} IN {PREDEFINED_ROLES} OR {role_name(role)} IS NULL)"
 
 
@@ -85,6 +79,7 @@ _NO_PRIVILEGE = "CAST(ARRAY[] AS TEXT[])"
 def any_held(priv: str, held: str) -> str:
     """Whether any privilege the list ``priv`` names is among ``held`` (SQL, a text array), as
     has_*_privilege reads a list: a privilege WITH GRANT OPTION is held by no predefined role."""
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     return (
         f"EXISTS (SELECT 1 FROM UNNEST(STRING_TO_ARRAY(UPPER({priv}), ',')) _p(p) "
         f"WHERE TRIM(_p.p) = ANY({held}))"
@@ -93,6 +88,7 @@ def any_held(priv: str, held: str) -> str:
 
 def _roles_held(name: str) -> str:
     """The role named ``name`` (SQL) and each role it is a member of."""
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     return (
         "(SELECT CAST(_hr.rolname AS TEXT) FROM meta.catalog_pg_auth_members _hm "
         "JOIN meta.catalog_pg_roles _hmr ON _hmr.oid = _hm.member "
@@ -111,7 +107,9 @@ def predefined_relation_privileges(who: str) -> str:
     ``_c`` and ``_n``: SELECT on a system relation PUBLIC may read, SELECT on every relation for
     pg_read_all_data, and INSERT, UPDATE and DELETE for pg_write_all_data on every relation but a
     system catalog, which only a superuser may change."""
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     system = f"_c.relnamespace IN {SYSTEM_SCHEMA_OIDS}"
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     return (
         f"CASE WHEN {system} "
         f"AND (CAST(_n.nspname AS TEXT), CAST(_c.relname AS TEXT)) NOT IN ({_NO_PUBLIC_SELECT}) "
@@ -127,6 +125,7 @@ _REVOKED = ", ".join(
     for oid, signature, grantees in REVOKED_FUNCTIONS
     for grantee in grantees or (None,)
 )
+# REQ-913: template a server form authored at import from constants, parsed once (cached)
 _REVOKED_OF = (
     f"FROM (VALUES {_REVOKED}) _f(oid, signature, grantee) WHERE CAST(thing AS TEXT) = "
     "CAST(_f.oid AS TEXT) OR REPLACE(LOWER(REGEXP_REPLACE(CAST(thing AS TEXT), "
@@ -145,12 +144,14 @@ def _held_by_predefined(name: str) -> str:
             "(SELECT CAST(_n.nspname AS TEXT) FROM meta.catalog_pg_namespace _n "
             "WHERE CAST(thing AS TEXT) IN (CAST(_n.nspname AS TEXT), CAST(_n.oid AS TEXT)) LIMIT 1)"
         )
+        # REQ-913: template a server form authored at import from constants, parsed once (cached)
         return (
             f"CASE WHEN {who} IN ('pg_read_all_data', 'pg_write_all_data') "
             f"OR {schema} IN ('pg_catalog', 'information_schema', 'public') "
             f"THEN ARRAY['USAGE'] ELSE {_NO_PRIVILEGE} END"
         )
     if name == "has_function_privilege":
+        # REQ-913: template a server form authored at import from constants, parsed once (cached)
         return (
             f"CASE WHEN NOT EXISTS (SELECT 1 {_REVOKED_OF}) OR EXISTS (SELECT 1 {_REVOKED_OF} "
             f"AND _f.grantee IN {_roles_held(who)}) THEN ARRAY['EXECUTE'] ELSE {_NO_PRIVILEGE} END"
@@ -158,6 +159,7 @@ def _held_by_predefined(name: str) -> str:
     if name in ("has_language_privilege", "has_type_privilege"):
         return "ARRAY['USAGE']"
     if name == "has_sequence_privilege":
+        # REQ-913: template a server form authored at import from constants, parsed once (cached)
         return (
             f"CASE {who} WHEN 'pg_read_all_data' THEN ARRAY['SELECT'] "
             f"WHEN 'pg_write_all_data' THEN ARRAY['UPDATE'] ELSE {_NO_PRIVILEGE} END"
@@ -178,6 +180,7 @@ RAISE_DIALECTS = frozenset({"duckdb", "trino", "presto", "athena", "clickhouse"}
 #: PostgreSQL engine, which reads a statement with no table. One statement each, for a driver that
 #: prepares what it sends. The second takes the refusal an engine that cannot write the message
 #: from a value raises instead (``raising_or_refused``); PostgreSQL writes the message.
+# REQ-913: template a server form authored at import from constants, parsed once (cached)
 RAISE_FUNCTIONS_SQL = tuple(
     f"CREATE OR REPLACE FUNCTION {SERVER_FORM_RAISE}({params}) RETURNS TEXT "
     "LANGUAGE plpgsql AS $$ BEGIN "
@@ -188,6 +191,7 @@ RAISE_FUNCTIONS_SQL = tuple(
 
 def raising(sqlstate: str, message_sql: str) -> str:
     """SQL raising PostgreSQL's error ``sqlstate`` with the text of ``message_sql``."""
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     return f"CAST({SERVER_FORM_RAISE}('{sqlstate}', {message_sql}) AS {_ITS_TYPE})"
 
 
@@ -195,6 +199,7 @@ def raising_or_refused(sqlstate: str, message_sql: str, refusal: str) -> str:
     """``raising``, where ``message_sql`` is written from a value: an engine whose error takes only
     a constant message (ClickHouse 24.3's throwIf) raises 0A000 ``refusal`` there instead, by name
     (REQ-2236, a stated limitation; provisa.transpiler.rows.system's provisa_raise)."""
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     return f"CAST({SERVER_FORM_RAISE}('{sqlstate}', {message_sql}, '{refusal}') AS {_ITS_TYPE})"
 
 
@@ -208,6 +213,7 @@ def _column_is_updatable(is_table: str) -> str:
     the greatest member attnum bms_make_singleton raises XX000 before the relation is read; a
     table's column is updatable."""
     negative = raising("XX000", "'negative bitmapset member not allowed'")
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     return (
         f"CASE WHEN att <= 0 THEN false WHEN att > {_GREATEST_MEMBER_ATTNUM} THEN {negative} "
         f"ELSE coalesce({is_table}, false) END"
@@ -218,7 +224,9 @@ def strict(params: str, sql_type: str, answer: str) -> str:
     """``answer``, NULL of ``sql_type`` where any of ``params`` is NULL."""
     if not params:
         return answer
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     nulls = " OR ".join(f"{_name(p)} IS NULL" for p in params.split(", "))
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     return f"CASE WHEN {nulls} THEN CAST(NULL AS {sql_type}) ELSE {answer} END"
 
 
@@ -227,6 +235,7 @@ def _name(param: str) -> str:
 
 
 def _typed(sql: str, sql_type: str) -> str:
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     return sql.replace(_ITS_TYPE, sql_type)
 
 
@@ -242,18 +251,24 @@ def _field_text(value: str, sql_type: str) -> str:
     if value == "NULL":
         return "''"
     if sql_type == "BOOLEAN":
+        # REQ-913: template a server form authored at import from constants, parsed once (cached)
         return f"COALESCE(CASE WHEN {value} THEN 't' ELSE 'f' END, '')"
     if sql_type in _TEXT_AS_CAST:
+        # REQ-913: template a server form authored at import from constants, parsed once (cached)
         return f"COALESCE(CAST({value} AS TEXT), '')"
     if sql_type not in ("TEXT", "VARCHAR"):
         raise ValueError(f"a record form's field of type {sql_type} has no text written")
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     text = f"CAST({value} AS TEXT)"
     backslash = "CHR(92)"
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     quoted = (
         f"'\"' || REPLACE(REPLACE({text}, {backslash}, {backslash} || {backslash}), "
         "'\"', '\"\"') || '\"'"
     )
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     special = f"{text} = '' OR {text} ~ '[(),\"[:space:]]' OR STRPOS({text}, {backslash}) > 0"
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     return f"COALESCE(CASE WHEN {special} THEN {quoted} ELSE {text} END, '')"
 
 
@@ -271,10 +286,12 @@ _FILE_REFUSALS = (
 
 def _missing_file(path: str, missing_ok: str, verb: str, sql_type: str) -> str:
     """What a call on the file ``path`` answers: every file is missing."""
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     refusals = " ".join(
         f"WHEN {test.format(f=path)} THEN {refusal}" for test, refusal in _FILE_REFUSALS
     )
     missing = raising("58P01", f"'could not {verb} file \"' || {path} || '\": {_NO_FILE}'")
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     return f"CASE {refusals} WHEN {missing_ok} THEN CAST(NULL AS {sql_type}) ELSE {missing} END"
 
 
@@ -282,9 +299,11 @@ def _read_file(a: "_Answers", name: str, sql_type: str) -> None:
     """pg_read_file or pg_read_binary_file: (filename [, offset, length] [, missing_ok])."""
 
     def read(path: str, missing_ok: str, length: str | None = None) -> str:
+        # REQ-913: template a server form authored at import from constants, parsed once (cached)
         nulls = " OR ".join(
             f"{p} IS NULL" for p in (path, missing_ok, *(() if length is None else ("off", length)))
         )
+        # REQ-913: template a server form authored at import from constants, parsed once (cached)
         negative = (
             ""
             if length is None
@@ -294,6 +313,7 @@ def _read_file(a: "_Answers", name: str, sql_type: str) -> None:
         opened = _missing_file(path, missing_ok, "open", sql_type).replace(
             "'\": No such", "'\" for reading: No such"
         )
+        # REQ-913: template a server form authored at import from constants, parsed once (cached)
         return f"CASE WHEN {nulls} THEN CAST(NULL AS {sql_type}) {negative} ELSE {opened} END"
 
     a.body(name, "f", read("f", "FALSE"), sql_type)
@@ -320,8 +340,10 @@ _STAT_COLUMNS = (
 def _not_an_index(*params: str) -> str:
     """brin_summarize_range and its kin: no relation of a Provisa model is an index, since indexes
     are the source's, so each refuses as PostgreSQL does a relation that is none."""
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     nulls = " OR ".join(f"{_name(p)} IS NULL" for p in params)
     relation = "(SELECT _sc.relname FROM meta.catalog_pg_class _sc WHERE _sc.oid = rel)"
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     return (
         f"CASE WHEN {nulls} THEN NULL "
         f"WHEN {relation} IS NOT NULL THEN "
@@ -409,9 +431,12 @@ class _Answers:
         self, name: str, params: str, columns: tuple[tuple[str, str], ...], where: str
     ) -> None:
         """A set-returning function of ``columns``: no rows, or (``where``) its refusal."""
+        # REQ-913: template a server form authored at import from constants, parsed once (cached)
         typed = ", ".join(f"CAST(NULL AS {t}) AS {c}" for c, t in columns)
         where = _typed(where, "BOOLEAN")
+        # REQ-913: template a server form authored at import from constants, parsed once (cached)
         self.table.setdefault(name, []).append((params, f"SELECT {typed} WHERE {where}"))
+        # REQ-913: template a server form authored at import from constants, parsed once (cached)
         self.body(
             name,
             params,
@@ -423,17 +448,21 @@ class _Answers:
         record, or ``value`` where the function returns one value."""
         self.table.setdefault(name, []).append((params, select))
         row = value or "CAST(_r AS TEXT)"
+        # REQ-913: template a server form authored at import from constants, parsed once (cached)
         self.body(name, params, f"UNNEST(ARRAY(SELECT {row} FROM ({select}) _r))")
 
     def one_row(self, name: str, params: str, select: str) -> None:
         """A function returning one record, the row of ``select``: as a value, that row's record,
         and NULL where ``select`` has none, as PostgreSQL answers of an object it does not have."""
         self.table.setdefault(name, []).append((params, select))
+        # REQ-913: template a server form authored at import from constants, parsed once (cached)
         self.body(name, params, f"(SELECT CAST(_r AS TEXT) FROM ({select}) _r LIMIT 1)")
 
     def values(self, name: str, sql_type: str) -> None:
         """A set-returning function of one column, with no rows."""
+        # REQ-913: template a server form authored at import from constants, parsed once (cached)
         self.body(name, "", f"UNNEST(CAST(ARRAY[] AS {sql_type}[]))", sql_type)
+        # REQ-913: template a server form authored at import from constants, parsed once (cached)
         self.table.setdefault(name, []).append(
             ("", f"SELECT CAST(NULL AS {sql_type}) AS {name} WHERE FALSE")
         )
@@ -444,9 +473,11 @@ class _Answers:
         PostgreSQL's (DuckDB writes a struct's fields spaced, NULL by name and true as true)."""
         fields = " || ',' || ".join(_field_text(_typed(v, t), t) for _, t, v in columns)
         self.body(name, params, strict(params, "TEXT", f"'(' || {fields} || ')'"))
+        # REQ-913: template a server form authored at import from constants, parsed once (cached)
         out = ", ".join(
             f"CAST({strict(params, t, _typed(v, t))} AS {t}) AS {c}" for c, t, v in columns
         )
+        # REQ-913: template a server form authored at import from constants, parsed once (cached)
         self.table.setdefault(name, []).append((params, f"SELECT {out}"))
 
     def refused_record(
@@ -455,8 +486,11 @@ class _Answers:
         """A record-returning function that refuses every non-NULL call."""
         self.body(name, params, strict(params, "TEXT", refusal))
         first, *rest = columns
+        # REQ-913: template a server form authored at import from constants, parsed once (cached)
         out = [f"{strict(params, first[1], _typed(refusal, first[1]))} AS {first[0]}"]
+        # REQ-913: template a server form authored at import from constants, parsed once (cached)
         out += [f"CAST(NULL AS {t}) AS {c}" for c, t in rest]
+        # REQ-913: template a server form authored at import from constants, parsed once (cached)
         self.table.setdefault(name, []).append((params, f"SELECT {', '.join(out)}"))
 
 
@@ -537,6 +571,7 @@ def _server_objects(a: _Answers) -> None:  # noqa: PLR0915 -- one line per funct
     a.strict("pg_stat_reset_single_function_counters", "oid", "VARCHAR", _VOID)
     a.body("pg_stat_reset_subscription_stats", "oid", _VOID)
     a.body("pg_stat_reset_slru", "target", _VOID)
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     a.body(
         "pg_stat_reset_shared",
         "target",
@@ -544,6 +579,7 @@ def _server_objects(a: _Answers) -> None:  # noqa: PLR0915 -- one line per funct
         + raising("22023", "'unrecognized reset target: \"' || target || '\"'")
         + " END",
     )
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     a.body(
         "pg_stat_reset_replication_slot",
         "slot",
@@ -551,6 +587,7 @@ def _server_objects(a: _Answers) -> None:  # noqa: PLR0915 -- one line per funct
         + raising("42704", "'replication slot \"' || slot || '\" does not exist'")
         + " END",
     )
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     a.strict(
         "pg_stat_have_stats",
         "kind, db, obj",
@@ -610,6 +647,7 @@ def _server_objects(a: _Answers) -> None:  # noqa: PLR0915 -- one line per funct
         for params in arities:
             a.refused_record(name, params, slot, no_slot)
     a.strict("pg_drop_replication_slot", "name", "VARCHAR", no_slot)
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     a.refused_record(
         "pg_replication_slot_advance",
         "name, upto",
@@ -718,6 +756,7 @@ def _server_objects(a: _Answers) -> None:  # noqa: PLR0915 -- one line per funct
     ):
         a.rows(name, "", named, "false")
     a.rows("pg_ls_tmpdir", "", named, "false")
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     a.rows(
         "pg_ls_tmpdir",
         "tablespace:bigint",
@@ -725,6 +764,7 @@ def _server_objects(a: _Answers) -> None:  # noqa: PLR0915 -- one line per funct
         "tablespace IS NOT NULL AND tablespace NOT IN (1663, 1664) AND "
         + raising("42704", "'tablespace with OID ' || tablespace || ' does not exist'"),
     )
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     a.rows(
         "pg_ls_replslotdir",
         "slot",
@@ -932,11 +972,13 @@ def _server_objects(a: _Answers) -> None:  # noqa: PLR0915 -- one line per funct
 
 def _missing_directory(path: str, missing_ok: str) -> str:
     """pg_ls_dir's rows: strict, and every directory is missing."""
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     refusals = " ".join(
         f"WHEN {test.format(f=path)} THEN {refusal}" for test, refusal in _FILE_REFUSALS
     )
     missing = raising("58P01", f"'could not open directory \"' || {path} || '\": {_NO_FILE}'")
     empty = "CAST(ARRAY[] AS TEXT[])"
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     return (
         f"UNNEST(CASE WHEN {path} IS NULL THEN {empty} {refusals} WHEN {missing_ok} THEN {empty} "
         f"ELSE {missing} END)"
@@ -951,6 +993,7 @@ def _xid(a: _Answers) -> None:
     snapshot = f"{NEXT_XID} || ':' || {NEXT_XID} || ':'"
     a.body("pg_current_snapshot", "", snapshot)
     a.body("txid_current_snapshot", "", snapshot)
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     status = (
         f"CASE WHEN x >= {NEXT_XID} THEN "
         + raising("22023", "'transaction ID ' || x || ' is in the future'")
@@ -967,6 +1010,7 @@ def _xid(a: _Answers) -> None:
         no_commit_ts,
     )
     a.rows("pg_get_multixact_members", "m", (("xid", "BIGINT"), ("mode", "TEXT")), "FALSE")
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     a.body(
         "pg_export_snapshot",
         "",
@@ -995,12 +1039,15 @@ _BUILT_IN_COLLATIONS = "(100, 811, 950, 951, 962, 963)"
 
 
 def _last_part(name: str) -> str:
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     return f"(PARSE_IDENT({name}, FALSE))[ARRAY_LENGTH(PARSE_IDENT({name}, FALSE), 1)]"
 
 
 def _qualifier(name: str) -> str:
     """The schema a possibly qualified name names; NULL for none."""
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     parts = f"PARSE_IDENT({name}, FALSE)"
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     return (
         f"CASE WHEN ARRAY_LENGTH({parts}, 1) > 1 THEN ({parts})[ARRAY_LENGTH({parts}, 1) - 1] END"
     )
@@ -1008,6 +1055,7 @@ def _qualifier(name: str) -> str:
 
 def _pair(oid: str, name: str) -> str:
     """An object identifier value with the name its text form writes."""
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     return f"JSONB_BUILD_OBJECT('oid', CAST({oid} AS BIGINT), 'name', {name})"
 
 
@@ -1030,6 +1078,7 @@ _ACL_RIGHTS = (
 
 def _to_reg(a: _Answers) -> None:
     """to_regclass and its kin: an object identifier of the object a name names; NULL for none."""
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     a.strict(
         "to_regclass",
         "name",
@@ -1038,6 +1087,7 @@ def _to_reg(a: _Answers) -> None:
         f"WHERE _c.relname = {_last_part('name')} AND (_n.nspname = {_qualifier('name')} "
         f"OR ({_qualifier('name')} IS NULL AND _n.nspname IN {_IN_PATH})) LIMIT 1)",
     )
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     a.strict(
         "to_regnamespace",
         "name",
@@ -1045,6 +1095,7 @@ def _to_reg(a: _Answers) -> None:
         f"(SELECT _n.oid FROM meta.catalog_pg_namespace _n "
         f"WHERE _n.nspname = {_last_part('name')})",
     )
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     a.strict(
         "to_regrole",
         "name",
@@ -1053,6 +1104,7 @@ def _to_reg(a: _Answers) -> None:
         f"WHERE _r.rolname = {_last_part('name')})",
     )
     # regproc's text of the one function of that name; NULL for none, or for more than one.
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     a.strict(
         "to_regproc",
         "name",
@@ -1065,6 +1117,7 @@ def _to_reg(a: _Answers) -> None:
     # regprocedure's text of the function a signature names, its argument types as written.
     called = "SPLIT_PART(name, '(', 1)"
     given = "LOWER(REPLACE(RTRIM(SPLIT_PART(name, '(', 2), ') '), ' ', ''))"
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     a.strict(
         "to_regprocedure",
         "name",
@@ -1089,6 +1142,7 @@ def _to_reg(a: _Answers) -> None:
         "(SELECT name FROM meta.catalog_pg_operator _o "
         "WHERE _o.oprname = SPLIT_PART(name, '(', 1) LIMIT 1)",
     )
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     a.strict(
         "to_regcollation",
         "name",
@@ -1097,6 +1151,7 @@ def _to_reg(a: _Answers) -> None:
         f"WHERE _c.collname = {_last_part('name')} LIMIT 1)",
     )
     a.strict("to_regtype", "name", "OID", _type_lookup("name"))
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     a.strict(
         "to_regtypemod",
         "name",
@@ -1140,6 +1195,7 @@ def _acl_default() -> str:
             for p in ([f"'{part}'"] if part else []) + ([owner] if i < len(parts) - 1 else [])
         )
 
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     arms = " ".join(
         f"WHEN '{kind}' THEN '{{' || {items(written)} || '}}'"
         if written
@@ -1147,11 +1203,13 @@ def _acl_default() -> str:
         for kind, written in _DEFAULT_ACLS
     )
     refused = raising("22023", "'unrecognized object type abbreviation: ' || kind")
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     return f"CAST(CASE CAST(kind AS TEXT) {arms} ELSE {_typed(refused, 'TEXT')} END AS TEXT[])"
 
 
 def _proc_types(proc: str, separator: str) -> str:
     """The types of function ``proc``'s arguments, as format_type writes each."""
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     return (
         f"COALESCE((SELECT STRING_AGG(format_type(_t.t, NULL), '{separator}' ORDER BY _t.i) "
         f"FROM UNNEST(CAST(STRING_TO_ARRAY(NULLIF(CAST({proc}.proargtypes AS TEXT), ''), ' ') "
@@ -1160,7 +1218,9 @@ def _proc_types(proc: str, separator: str) -> str:
 
 
 def _type_lookup(name: str) -> str:
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     spelled = " ".join(f"WHEN '{d}' THEN '{i}'" for i, d in _TYPE_SPELLINGS)
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     return (
         "(SELECT _t.oid FROM meta.catalog_pg_type _t WHERE _t.typname = "
         f"CASE LOWER(TRIM({name})) {spelled} ELSE LOWER(TRIM({name})) END LIMIT 1)"
@@ -1183,6 +1243,7 @@ _TYPE_SPELLINGS = (
 
 
 def _relation_kind(relkind: str) -> str:
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     return (
         f"CASE {relkind} WHEN 'r' THEN 'table' WHEN 'p' THEN 'table' WHEN 'v' THEN 'view' "
         "WHEN 'm' THEN 'materialized view' WHEN 'i' THEN 'index' WHEN 'I' THEN 'index' "
@@ -1192,6 +1253,7 @@ def _relation_kind(relkind: str) -> str:
 
 
 def _named_in_path(schema: str, name: str) -> str:
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     return (
         f"CASE WHEN {schema} IN {_IN_PATH} THEN '' ELSE QUOTE_IDENT({schema}) || '.' END "
         f"|| QUOTE_IDENT({name})"
@@ -1219,6 +1281,7 @@ def _type_names(vector: str, separator: str, qualified: bool) -> str:
         "LEFT JOIN meta.catalog_pg_type _te ON _te.oid = _ty.typelem AND _ty.typcategory = 'A' "
         "LEFT JOIN meta.catalog_pg_namespace _ten ON _ten.oid = _te.typnamespace"
     )
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     return (
         f"(SELECT COALESCE(STRING_AGG({name}, '{separator}' ORDER BY _v._i), '') FROM "
         f"UNNEST(CAST(REGEXP_SPLIT_TO_ARRAY(TRIM(BOTH '{{}}[]' FROM CAST({vector} AS TEXT)), '[ ,]+') "
@@ -1237,6 +1300,7 @@ _RELATION_ROW = "QUOTE_IDENT(_n.nspname) || '.' || QUOTE_IDENT(_c.relname)"
 #: types and schemas -- as (type, schema, name, identity, description), the identity
 #: schema-qualified, the name only where it alone names the object, and the description as
 #: pg_describe_object writes it.
+# REQ-913: template a server form authored at import from constants, parsed once (cached)
 _IDENTIFIED = (
     f"SELECT CASE WHEN objsubid = 0 THEN {_relation_kind('_c.relkind')} "
     f"ELSE {_relation_kind('_c.relkind')} || ' column' END AS type, "
@@ -1283,6 +1347,7 @@ _ROUTINE_NAMES = (
     "FROM meta.catalog_pg_proc _p JOIN meta.catalog_pg_namespace _n "
     "ON _n.oid = _p.pronamespace WHERE _p.oid = objid)"
 )
+# REQ-913: template a server form authored at import from constants, parsed once (cached)
 _ROUTINE_ARGS = (
     "(SELECT COALESCE(STRING_TO_ARRAY(NULLIF("
     f"{_type_names('_p.proargtypes', ',', True)}, ''), ','), CAST(ARRAY[] AS TEXT[])) "
@@ -1294,13 +1359,16 @@ def _addresses(a: _Answers) -> None:
     """pg_describe_object, pg_identify_object, pg_identify_object_as_address and
     pg_get_object_address, for what a catalog holds. Any other object is none it holds, which
     PostgreSQL answers NULL."""
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     a.body(
         "pg_describe_object",
         _OBJECT_PARAMS,
         f"(SELECT _i.description FROM ({_IDENTIFIED}) _i)",
     )
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     identified = f"SELECT _i.type, _i.schema, _i.name, _i.identity FROM ({_IDENTIFIED}) _i"
     a.one_row("pg_identify_object", _OBJECT_PARAMS, identified)
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     a.one_row(
         "pg_identify_object_as_address",
         _OBJECT_PARAMS,
@@ -1313,10 +1381,12 @@ def _addresses(a: _Answers) -> None:
     names = "names:text[]"
     last = "names[ARRAY_LENGTH(names, 1)]"
     before = "names[ARRAY_LENGTH(names, 1) - 1]"
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     relation = (
         f"(SELECT _c.oid FROM {_CLASSES} WHERE _c.relname = {last} "
         f"AND (ARRAY_LENGTH(names, 1) = 1 OR _n.nspname = {before}) LIMIT 1)"
     )
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     namespace = f"(SELECT _n.oid FROM meta.catalog_pg_namespace _n WHERE _n.nspname = {last})"
     named = "ARRAY_TO_STRING(names, '.')"
     missing = {
@@ -1325,6 +1395,7 @@ def _addresses(a: _Answers) -> None:
         "type": raising("42704", f"'type \"' || {named} || '\" does not exist'"),
     }
     listed = "LOWER(REPLACE(ARRAY_TO_STRING(args, ','), ' ', ''))"
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     function = (
         "(SELECT _p.oid FROM meta.catalog_pg_proc _p JOIN meta.catalog_pg_namespace _n "
         f"ON _n.oid = _p.pronamespace WHERE _p.proname = {last} "
@@ -1336,6 +1407,7 @@ def _addresses(a: _Answers) -> None:
         f"'function ' || {named} || '(' || ARRAY_TO_STRING(args, ',') || ') does not exist'",
     )
     one_name = raising("22023", "'name list length must be exactly 1'")
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     found = (
         f"CASE WHEN kind IN ('schema', 'type') AND ARRAY_LENGTH(names, 1) <> 1 THEN {one_name} "
         f"ELSE CASE kind WHEN 'table' THEN COALESCE({relation}, {missing['table']}) "
@@ -1367,6 +1439,7 @@ def _walfile(a: _Answers) -> None:
     part = "CAST(CAST('x' || LPAD(SPLIT_PART(lsn, '/', {n}), 16, '0') AS BIT(64)) AS BIGINT)"
     position = f"({part.format(n=1)} * 4294967296 + {part.format(n=2)})"
     segment = f"({position} / {WAL_SEGMENT})"
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     written = (
         "UPPER('00000001' "
         f"|| LPAD(pg_catalog.to_hex({segment} / 256), 8, '0') "
@@ -1387,10 +1460,12 @@ def _listed(a: _Answers, name: str, params: str, columns: str, rows: tuple[tuple
     from provisa.pgwire.cast_types import record_text
 
     values = ", ".join("(" + ", ".join(_literal(v) for v in row) + ")" for row in rows)
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     a.table.setdefault(name, []).append(
         (params, f"SELECT * FROM (VALUES {values}) _r({columns}) WHERE {where}")
     )
     records = ", ".join(_literal(record_text(row)) for row in rows)
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     a.body(
         name,
         params,
@@ -1454,13 +1529,16 @@ def _catalog_objects(a: _Answers) -> None:
     a.body("getdatabaseencoding", "", "'UTF8'")
     a.body("pg_client_encoding", "", "'UTF8'")
     a.strict("pg_sequence_last_value", "seq", "BIGINT", "CAST(NULL AS BIGINT)")
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     partitionable = f"FROM {_CLASSES} WHERE _c.oid = rel AND _c.relkind IN ('r', 'p', 'i', 'I')"
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     a.selected(
         "pg_partition_tree",
         "rel:bigint",
         "SELECT _c.oid AS relid, CAST(NULL AS OID) AS parentrelid, "
         f"_c.relkind NOT IN ('p', 'I') AS isleaf, 0 AS level {partitionable}",
     )
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     a.selected(
         "pg_partition_ancestors",
         "rel:bigint",
@@ -1468,6 +1546,7 @@ def _catalog_objects(a: _Answers) -> None:
         "_r.relid",
     )
     # As a result column: a regclass, sent with its oid and its name together.
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     a.selected(
         "pg_partition_ancestors_named",
         "rel:bigint",
@@ -1475,6 +1554,7 @@ def _catalog_objects(a: _Answers) -> None:
         _pair("_r.relid", _NAME_OF_RELID),
     )
     # A relation in no partition tree has no root: only a partitioned one, or a partition, does.
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     a.strict(
         "pg_partition_root",
         "rel:bigint",
@@ -1488,6 +1568,7 @@ def _catalog_objects(a: _Answers) -> None:
         a.strict(name, "thing, priv", "BOOLEAN", "TRUE")
         # The session role and every model role as the session role is answered: PostgreSQL's
         # defaults for each, which Provisa's grants do not narrow (REQ-2167, amended 2026-11-03).
+        # REQ-913: template a server form authored at import from constants, parsed once (cached)
         a.strict(
             name,
             "who, thing, priv",
@@ -1518,6 +1599,7 @@ def _catalog_objects(a: _Answers) -> None:
         raising("42P01", "'relation \"' || rel || '\" does not exist'"),
     )
     a.strict("pg_basetype", "t:oid", "OID", "t")
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     rights = " || ".join(
         f"CASE WHEN POSITION('{word}' IN UPPER(priv)) > 0 THEN '{letter}' "
         "|| CASE WHEN grantable THEN '*' ELSE '' END ELSE '' END"
@@ -1527,6 +1609,7 @@ def _catalog_objects(a: _Answers) -> None:
         "COALESCE((SELECT CAST(_r.rolname AS TEXT) FROM meta.catalog_pg_roles _r "
         "WHERE _r.oid = {oid}), {other})"
     )
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     a.strict(
         "makeaclitem",
         "grantee:bigint, grantor:bigint, priv, grantable:boolean",
@@ -1540,24 +1623,27 @@ def _catalog_objects(a: _Answers) -> None:
         + " END",
     )
     a.strict("acldefault", "kind, owner:bigint", "TEXT[]", _acl_default())
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     a.strict(
         "pg_collation_actual_version",
         "c:bigint",
         "VARCHAR",
-        f"CASE WHEN c IN (SELECT _c.oid FROM _pg_collation _c) OR c IN {_BUILT_IN_COLLATIONS} "
+        f"CASE WHEN c IN (SELECT _c.oid FROM meta.catalog_pg_collation _c) OR c IN {_BUILT_IN_COLLATIONS} "
         "THEN CAST(NULL AS VARCHAR) ELSE "
         + raising("42704", "'collation with OID ' || c || ' does not exist'")
         + " END",
     )
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     a.strict(
         "pg_database_collation_actual_version",
         "d:bigint",
         "VARCHAR",
-        "CASE WHEN d IN (SELECT _d.oid FROM _pg_database _d) THEN CAST(NULL AS VARCHAR) ELSE "
+        "CASE WHEN d IN (SELECT _d.oid FROM meta.catalog_pg_database _d) THEN CAST(NULL AS VARCHAR) ELSE "
         + raising("42704", "'database with OID ' || d || ' does not exist'")
         + " END",
     )
-    is_table = "(SELECT _c.relkind IN ('r', 'p') FROM _pg_class _c WHERE _c.oid = rel)"
+    is_table = "(SELECT _c.relkind IN ('r', 'p') FROM meta.catalog_pg_class _c WHERE _c.oid = rel)"
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     a.strict(
         "pg_relation_is_updatable",
         "rel:bigint, cascaded",
@@ -1574,7 +1660,9 @@ def _catalog_objects(a: _Answers) -> None:
     a.strict("pg_relation_filenode", "rel", "BIGINT", "CAST(NULL AS BIGINT)")
     a.strict("pg_relation_filepath", "rel", "VARCHAR", "CAST(NULL AS VARCHAR)")
     a.strict("pg_get_statisticsobjdef", "s", "VARCHAR", "CAST(NULL AS VARCHAR)")
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     phases = " ".join(f"WHEN {n} THEN '{name}'" for n, name in _BTREE_BUILD_PHASES)
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     a.strict(
         "pg_indexam_progress_phasename",
         "am:bigint, n:bigint",
@@ -1590,16 +1678,18 @@ def _catalog_objects(a: _Answers) -> None:
     a.strict("row_security_active", "rel", "BOOLEAN", "false")
     # A setting's flags as PostgreSQL 17 gives them; one Provisa lists that has none, none. A
     # setting is named in any case, as SHOW names one (TimeZone, timezone).
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     flagged = " ".join(
         f"WHEN '{name}' THEN CAST('{flags}' AS TEXT[])"
         for name, flags in sorted(SETTING_FLAGS.items())
     )
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     a.strict(
         "pg_settings_get_flags",
         "name",
         "VARCHAR[]",
         f"CASE LOWER(name) {flagged} ELSE "
-        "(SELECT CAST(ARRAY[] AS TEXT[]) FROM _pg_settings _s "
+        "(SELECT CAST(ARRAY[] AS TEXT[]) FROM meta.catalog_pg_settings _s "
         "WHERE LOWER(_s.name) = LOWER(name)) END",
     )
     a.strict(
@@ -1630,6 +1720,7 @@ def _catalog_objects(a: _Answers) -> None:
         "TEXT",
         raising("42P01", "'relation with OID ' || seq || ' does not exist'"),
     )
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     a.rows(
         "pg_extension_update_paths",
         "name",
@@ -1662,6 +1753,7 @@ def _catalog_objects(a: _Answers) -> None:
         "plpgsql_validator",
     ):
         # A function the catalog lists validates (void); any other is no function.
+        # REQ-913: template a server form authored at import from constants, parsed once (cached)
         a.strict(
             name,
             "f:bigint",
@@ -1671,6 +1763,7 @@ def _catalog_objects(a: _Answers) -> None:
             + " END",
         )
     # An operator class PostgreSQL ships validates; any other is none (REQ-2167).
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     a.strict(
         "amvalidate",
         "c:bigint",
@@ -1687,11 +1780,14 @@ def _catalog_objects(a: _Answers) -> None:
     # options are read as their elements (an ``elements`` parameter): '{{a,b},{c,d}}' as '{a,b,c,d}'.
     _server_options = ", ".join(f"'{n}'" for n in FDW_SERVER_OPTIONS)
     _option = "SPLIT_PART(COALESCE(_o, ''), '=', 1)"
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     _invalid = (
         f"NOT (({_option} IN ({_server_options}) AND catalog = 1417) "
         f"OR ({_option} IN ('user', 'password') AND catalog = 1418))"
     )
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     _refused = f"ARRAY_FILTER(options, _o -> {_invalid})"
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     a.strict(
         "postgresql_fdw_validator",
         "options:elements, catalog:bigint",
@@ -1720,6 +1816,7 @@ def _catalog_objects(a: _Answers) -> None:
         raising("0A000", "'aclremove is no longer supported'"),
     )
     # Any role may set what the catalog holds: Provisa keeps no ACLs.
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     privilege = (
         "CASE WHEN UPPER(priv) NOT IN ('SET', 'ALTER SYSTEM', 'SET WITH GRANT OPTION', "
         "'ALTER SYSTEM WITH GRANT OPTION') THEN "
@@ -1728,6 +1825,7 @@ def _catalog_objects(a: _Answers) -> None:
     )
     a.strict("has_parameter_privilege", "param, priv", "BOOLEAN", privilege)
     # No predefined role is granted a parameter (pg_parameter_acl lists none).
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
     a.strict(
         "has_parameter_privilege",
         "who, param, priv",
@@ -1761,18 +1859,23 @@ def _files(a: _Answers) -> None:
     _read_file(a, "pg_read_file", "TEXT")
     _read_file(a, "pg_read_binary_file", "BYTEA")
     for params, missing_ok in (("f", "FALSE"), ("f, missing_ok:boolean", "missing_ok")):
+        # REQ-913: template a server form authored at import from constants, parsed once (cached)
         nulls = "f IS NULL OR " + (missing_ok + " IS NULL")
+        # REQ-913: template a server form authored at import from constants, parsed once (cached)
         check = (
             f"CASE WHEN {nulls} THEN NULL ELSE "
             + _missing_file("f", missing_ok, "stat", "TEXT")
             + " END"
         )
+        # REQ-913: template a server form authored at import from constants, parsed once (cached)
         a.body(
             "pg_stat_file",
             params,
             f"CASE WHEN ({check}) IS NULL THEN CAST(NULL AS TEXT) END",
         )
+        # REQ-913: template a server form authored at import from constants, parsed once (cached)
         columns = ", ".join(f"CAST(NULL AS {t}) AS {c}" for c, t in _STAT_COLUMNS)
+        # REQ-913: template a server form authored at import from constants, parsed once (cached)
         a.table.setdefault("pg_stat_file", []).append(
             (
                 params,
@@ -1799,5 +1902,5 @@ for _kind, _forms in ((_built.scalar, SCALAR_FORMS), (_built.table, TABLE_FORMS)
             _typed_params = parameters(_params)
             _forms[(_name_of, len(_typed_params))] = (
                 _typed_params,
-                _catalog_relations(_typed(_sql, "TEXT")),
+                _typed(_sql, "TEXT"),
             )

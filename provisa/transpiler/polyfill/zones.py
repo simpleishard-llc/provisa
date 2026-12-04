@@ -42,14 +42,16 @@ def _no_form(function: str) -> dict[str, Refusal]:
 
 
 @functools.cache
-def _zone_rows() -> str:
-    """pg_timezone_names' rows on DuckDB, read once: each zone at its first use."""
-    return f"unnest((SELECT list(_z) FROM ({pg_zones.NAMES}) _z))"
+def _zone_rows() -> exp.Expr:
+    """pg_timezone_names' rows on DuckDB, parsed once: each zone at its first use. The tree is
+    shared: copy it to change it."""
+    # REQ-913: template pg_zones' constant query of the pinned release, parsed once (cached)
+    return sqlglot.parse_one(f"unnest((SELECT list(_z) FROM ({pg_zones.NAMES}) _z))", read="duckdb")
 
 
 def zone_names(node: exp.Expr, dialect: str) -> exp.Expr | None:
     """The pinned release's zones each read now: abbreviation, offset and daylight flag."""
-    return sqlglot.parse_one(_zone_rows(), read="duckdb")
+    return _zone_rows().copy()
 
 
 PG_TIMEZONE_NAMES = Feature(

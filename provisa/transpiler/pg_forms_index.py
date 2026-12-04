@@ -27,21 +27,26 @@ from provisa.transpiler.pg_forms_types import REFUSED, Form, refused
 
 
 def _compare(a: str, b: str) -> str:
+    # REQ-913: template a support function's form authored at import from constants, parsed once by its row
     return f"CASE WHEN {a} < {b} THEN -1 WHEN {a} > {b} THEN 1 WHEN {a} = {b} THEN 0 END"
 
 
 def _strict(params: str, sql_type: str, answer: str) -> str:
+    # REQ-913: template a support function's form authored at import from constants, parsed once by its row
     nulls = " OR ".join(f"{p} IS NULL" for p in params.split(", "))
+    # REQ-913: template a support function's form authored at import from constants, parsed once by its row
     return f"CASE WHEN {nulls} THEN CAST(NULL AS {sql_type}) ELSE {answer} END"
 
 
 def _integer(name: str, left: str = "BIGINT", right: str = "BIGINT") -> Form:
+    # REQ-913: template a support function's form authored at import from constants, parsed once by its row
     return Form(name, "a, b", _compare(f"CAST(a AS {left})", f"CAST(b AS {right})"))
 
 
 def _float(name: str) -> Form:
     """btfloat8cmp: a NaN sorts above every other value and equals itself."""
     a, b = "CAST(a AS DOUBLE PRECISION)", "CAST(b AS DOUBLE PRECISION)"
+    # REQ-913: template a support function's form authored at import from constants, parsed once by its row
     sql = (
         f"CASE WHEN isnan({a}) AND isnan({b}) THEN 0 WHEN isnan({a}) AND b IS NOT NULL THEN 1 "
         f"WHEN isnan({b}) AND a IS NOT NULL THEN -1 ELSE {_compare(a, b)} END"
@@ -64,8 +69,10 @@ def _collated(name: str) -> Form:
     """bttextcmp sorts by the server's collation, which only values of these characters do not
     depend on: any other pair that differs is refused by name."""
     a, b = "CAST(a AS TEXT)", "CAST(b AS TEXT)"
+    # REQ-913: template a support function's form authored at import from constants, parsed once by its row
     alike = f"{a} ~ {_COLLATES_ALIKE} AND {b} ~ {_COLLATES_ALIKE}"
     message = refused("0A000", f"'{name} {REFUSED}'", "INTEGER")
+    # REQ-913: template a support function's form authored at import from constants, parsed once by its row
     return Form(
         name,
         "a, b",
@@ -81,7 +88,9 @@ def _of_no_client(name: str, params: str, sql_type: str) -> Form:
     """A value no client can make: NULL, or refused by name, in a test since a refusal is no
     value of every type."""
     message = refused("0A000", f"'{name} {REFUSED}'", "INTEGER")
+    # REQ-913: template a support function's form authored at import from constants, parsed once by its row
     values = " AND ".join(f"{p} IS NOT NULL" for p in params.split(", "))
+    # REQ-913: template a support function's form authored at import from constants, parsed once by its row
     return Form(
         name, params, f"CASE WHEN {values} AND {message} = 0 THEN CAST(NULL AS {sql_type}) END"
     )
@@ -155,9 +164,11 @@ ARRAY_INPUT = frozenset({"btarraycmp"})
 
 def _tid_cmp(e: Engine) -> str:
     def part(value: str, which: int) -> str:
+        # REQ-913: template a support function's form authored at import from constants, parsed once by its row
         inner = f"replace(replace({e.text.format(value)}, '(', ''), ')', '')"
         return e.big.format(e.part.format(inner, "','", which))
 
+    # REQ-913: template a support function's form authored at import from constants, parsed once by its row
     return (
         "CASE WHEN a IS NULL OR b IS NULL THEN NULL "
         f"WHEN {part('a', 1)} <> {part('b', 1)} THEN {_compare(part('a', 1), part('b', 1))} "
@@ -169,6 +180,7 @@ def _char_cmp(e: Engine) -> str:
     """btcharcmp: the bytes' difference, unsigned; a text past ASCII is no "char"'s one byte."""
 
     def byte(value: str) -> str:
+        # REQ-913: template a support function's form authored at import from constants, parsed once by its row
         return e.ascii.format(f"substr({e.text.format(value)}, 1, 1)")
 
     return f"{e.big.format(byte('a'))} - {e.big.format(byte('b'))}"
@@ -188,8 +200,10 @@ def _oidvector_cmp(e: Engine) -> str:
 
     def size(value: str) -> str:
         text = e.text.format(value)
+        # REQ-913: template a support function's form authored at import from constants, parsed once by its row
         return f"(length({text}) - length(replace({text}, ' ', '')))"
 
+    # REQ-913: template a support function's form authored at import from constants, parsed once by its row
     return (
         f"CASE WHEN a IS NULL OR b IS NULL THEN NULL "
         f"WHEN {size('a')} < {size('b')} THEN -1 WHEN {size('a')} > {size('b')} THEN 1 "

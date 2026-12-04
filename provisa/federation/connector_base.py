@@ -220,12 +220,21 @@ class Connector(ABC):  # REQ-842
         )
 
 
+def _catalog_has(catalog: str, column: str, value: str) -> str:
+    """``SELECT 1 FROM catalog WHERE column = 'value'``, built as a tree and written for
+    PostgreSQL (REQ-913)."""
+    import sqlglot.expressions as exp
+
+    match = exp.column(column).eq(exp.Literal.string(value))
+    return exp.select(exp.Literal.number(1)).from_(exp.table_(catalog)).where(match).sql("postgres")
+
+
 async def probe_pg_extension(fetch, ext: str, *, auto_create: bool) -> ProbeResult:  # REQ-904
     """Probe a Postgres extension/FDW: created -> available; installable -> available iff the engine
     auto-creates it on attach; absent -> unavailable with an install remediation."""
-    if await fetch(f"SELECT 1 FROM pg_extension WHERE extname = '{ext}'"):
+    if await fetch(_catalog_has("pg_extension", "extname", ext)):
         return ProbeResult(True, f"{ext} installed")
-    if await fetch(f"SELECT 1 FROM pg_available_extensions WHERE name = '{ext}'"):
+    if await fetch(_catalog_has("pg_available_extensions", "name", ext)):
         return ProbeResult(
             auto_create,
             f"{ext} available" + ("" if auto_create else " but not created"),

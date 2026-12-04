@@ -32,6 +32,7 @@ import re
 from collections.abc import Callable
 
 import sqlglot.expressions as exp
+from sqlglot.dialects.clickhouse import ClickHouse
 
 from provisa.transpiler.polyfill import trino
 from provisa.transpiler.polyfill.grid import Feature, Limitation, Rule, Side
@@ -58,6 +59,7 @@ _JSONS = frozenset({"json", "jsonb"})
 
 def _first(v: str) -> str:
     """A JSON text's kind by its first character: { [ " or a scalar's."""
+    # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
     return f"substring(trimLeft({v}), 1, 1)"
 
 
@@ -70,6 +72,7 @@ _INEXACT = (
 
 def _inexact(v: str, only: str = "") -> str:
     """0A000 where ``v`` holds a number ClickHouse would round; ``only``: a further condition."""
+    # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
     condition = f"{v} IS NOT NULL AND {only + ' AND ' if only else ''}" + _INEXACT.format(v=v)
     return ch_fail(
         "0A000",
@@ -84,6 +87,7 @@ def _raise(sqlstate: str, message: str, condition: str) -> str:
 
 def _checked(raises: list[str], answer: str) -> str:
     """``answer`` where no raise of ``raises`` holds (each answers 0 where it does not)."""
+    # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
     return f"if({' + '.join(raises)} = 0, {answer}, NULL)"
 
 
@@ -97,6 +101,7 @@ def _json(node: exp.Expr, function: str, dialect: str) -> exp.Expr:
 
 def _string(e: str) -> str:
     """A JSON value's text as a _text function answers it: a string unquoted, null NULL."""
+    # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
     return f"multiIf({e} = 'null', NULL, startsWith({e}, '\"'), JSONExtractString({e}), {e})"
 
 
@@ -109,34 +114,43 @@ _FIELD = (
 
 
 def _field(f: str) -> str:
+    # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
     return f"if(isNull({f}), '', {_FIELD.format(f=f'assumeNotNull({f})')})"
 
 
 def _pairs(v: str) -> str:
+    # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
     return f"JSONExtractKeysAndValuesRaw(ifNull({v}, '{{}}'))"
 
 
 def _canonical(pairs: str) -> str:
     """An object's members as jsonb holds them: a repeated key's last, in jsonb's key order."""
+    # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
     reversed_ = f"arrayReverse({pairs})"
+    # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
     distinct = (
         f"arrayFilter((_p, _i) -> indexOf(arrayMap(_q -> _q.1, {reversed_}), _p.1) = _i, "
         f"{reversed_}, arrayEnumerate({reversed_}))"
     )
+    # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
     return f"arraySort(_p -> (length(_p.1), _p.1), {distinct})"
 
 
 def _object(pairs: str) -> str:
     """An object's text of its (key, JSON text) members."""
+    # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
     members = f"arrayMap(_p -> concat(toJSONString(_p.1), ': ', _p.2), {pairs})"
+    # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
     return f"concat('{{', arrayStringConcat({members}, ', '), '}}')"
 
 
 def _elements(v: str) -> str:
+    # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
     return f"JSONExtractArrayRaw(ifNull({v}, '[]'))"
 
 
 def _array(elements: str) -> str:
+    # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
     return f"concat('[', arrayStringConcat({elements}, ', '), ']')"
 
 
@@ -173,6 +187,7 @@ def array_elements(node: exp.Expr, dialect: str) -> exp.Expr | None:
         )
     else:
         scalar, other = f"cannot call {name} on a scalar", f"cannot call {name} on a non-array"
+    # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
     raises = [
         _raise("22023", scalar, f"$v IS NOT NULL AND {_first('$v')} NOT IN ('{{', '[')"),
         _raise("22023", other, f"$v IS NOT NULL AND {_first('$v')} = '{{'"),
@@ -181,8 +196,11 @@ def array_elements(node: exp.Expr, dialect: str) -> exp.Expr | None:
     elements = _elements("$v")
     held = "Array(String)"
     if name.endswith("_text"):
+        # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
         elements, held = f"arrayMap(_e -> {_string('_e')}, {elements})", "Array(Nullable(String))"
+    # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
     none = f"CAST([] AS {held})"
+    # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
     form = (
         f"arrayJoin(if({' + '.join(raises)} = 0 AND $v IS NOT NULL, "
         f"CAST({elements} AS {held}), {none}))"
@@ -204,6 +222,7 @@ def each(node: exp.Expr, dialect: str) -> exp.Expr | None:
     value = _json(arg, name, dialect)
     first = _first("$v")
     if name.startswith("jsonb"):
+        # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
         raises = [
             _raise(
                 "22023",
@@ -213,6 +232,7 @@ def each(node: exp.Expr, dialect: str) -> exp.Expr | None:
         ]
         pairs = _canonical(_pairs("$v"))
     else:
+        # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
         raises = [
             _raise(
                 "22023",
@@ -228,7 +248,9 @@ def each(node: exp.Expr, dialect: str) -> exp.Expr | None:
         pairs = _pairs("$v")
     raises.append(_inexact("$v"))
     member = _string("_p.2") if name.endswith("_text") else "_p.2"
+    # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
     record = f"arrayMap(_p -> concat('(', {_field('_p.1')}, ',', {_field(member)}, ')'), {pairs})"
+    # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
     form = (
         f"arrayJoin(if({' + '.join(raises)} = 0 AND $v IS NOT NULL, {record}, "
         "CAST([] AS Array(String))))"
@@ -260,24 +282,24 @@ def _literal_texts(node: exp.Expr) -> list[str | None] | None:
     return out
 
 
-def _quoted(text: str) -> str:
-    return "'" + text.replace("\\", "\\\\").replace("'", "\\'") + "'"
-
-
 _INDEX = re.compile(r"\s*[+-]?\d+\s*")
 
 
-def _step(current: str, step: str) -> str:
+def _step(current: str, step: str, n: int, holes: dict[str, exp.Expr]) -> str:
     """A path step read of a JSON text: an object's key, an array's index where the step is an
-    integer's text (a negative counts from the end)."""
-    key = f"nullif(JSONExtractRaw({current}, {_quoted(step)}), '')"
+    integer's text (a negative counts from the end). The step's text and index are holes of the
+    form (``$s<n>``, ``$i<n>``), each bound in ``holes`` to its literal."""
+    holes[f"s{n}"] = exp.Literal.string(step)
+    # REQ-913: template a path step's form of constant pieces and holes, parsed once by written()
+    key = f"nullif(JSONExtractRaw({current}, $s{n}), '')"
     if not _INDEX.fullmatch(step) or abs(int(step)) >= 1 << 31:
         return key
     index = int(step)
-    at = index + 1 if index >= 0 else index
+    holes[f"i{n}"] = exp.Literal.number(index + 1 if index >= 0 else index)
+    # REQ-913: template a path step's form of constant pieces and holes, parsed once by written()
     return (
         f"if(startsWith(trimLeft({current}), '['), "
-        f"nullif(JSONExtractRaw({current}, toInt64({at})), ''), {key})"
+        f"nullif(JSONExtractRaw({current}, toInt64($i{n})), ''), {key})"
     )
 
 
@@ -300,15 +322,41 @@ def extract_path(node: exp.Expr, dialect: str) -> exp.Expr | None:
     if any(step is None for step in steps):
         return written("CAST(NULL AS Nullable(String))", {}, dialect)
     read = "$v"
-    for step in steps:
+    holes: dict[str, exp.Expr] = {"v": value}
+    for n, step in enumerate(steps):
         assert step is not None
-        read = _step(read, step)
+        read = _step(read, step, n, holes)
     if name.endswith("_text"):
         read = _string(read) if steps else "$v"
+    # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
     answer = f"CAST({read} AS Nullable(String))"
     # A scalar has no path to read: only a container's numbers are read.
+    # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
     guard = _inexact("$v", f"{_first('$v')} IN ('{{', '[')")
-    return written(_checked([guard], answer), {"v": value}, dialect)
+    return _with_paths(written(_checked([guard], answer), holes, dialect))
+
+
+#: ClickHouse's parser's reading of JSONExtractRaw of a literal step: its JSON path.
+_PATH_OF = ClickHouse.Parser.FUNCTIONS["JSONEXTRACTRAW"]
+
+
+def _with_paths(tree: exp.Expr) -> exp.Expr:
+    """``tree`` with each JSONExtractRaw of a step's literal (a hole when the form was parsed) read
+    as ClickHouse's parser reads one written so, a JSON path: sqlglot's own builder of it."""
+
+    # Each step's own extract first: a step reads the one before it (its ``this``).
+    for node in reversed(list(tree.dfs())):
+        if (
+            isinstance(node, exp.JSONExtract)
+            and isinstance(node.expression, exp.Literal)
+            and node.expression.is_string
+            and not node.args.get("expressions")
+        ):
+            built = _PATH_OF([node.this, node.expression])
+            if node is tree:
+                return built
+            node.replace(built)
+    return tree
 
 
 # --- objects built ----------------------------------------------------------------------------
@@ -358,10 +406,13 @@ def built_object(node: exp.Expr, dialect: str) -> exp.Expr | None:
         said_k, holes[f"k{i}"] = _key(args[i], name, dialect)
         said_v, holes[f"v{i}"] = value_of(args[i + 1], name, dialect)
         key = _KEYS[said_k].format(k=f"$k{i}")
+        # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
         members.append(f"concat(toJSONString({key}), ' : ', {element(said_v, f'$v{i}')})")
+        # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
         raises.append(_raise("22004", _NULL_KEY, f"isNull($k{i})"))
     if not members:
         return written("'{}'", {}, dialect)
+    # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
     answer = f"concat('{{', arrayStringConcat([{', '.join(members)}], ', '), '}}')"
     return written(_checked(raises, answer), holes, dialect)
 
@@ -404,12 +455,14 @@ def object_aggregate(node: exp.Expr, dialect: str) -> exp.Expr | None:
     said_v, holes["v"] = value_of(value_arg, name, dialect)
     text = _KEYS[said_k].format(k="$k")
     order = "isNull($o), assumeNotNull($o)" if sort else "0, 0"
+    # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
     rows = (
         f"groupArray(tuple(if(isNull($k), '', {text}), {element(said_v, '$v')}, isNull($v), "
         f"{order}))"
     )
     every = rows  # a repeated key raises whatever its value (json.c, jsonb.c: before strict)
     if strict:
+        # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
         rows = f"arrayFilter(_t -> NOT _t.3, {rows})"
     if sort:
         rows = f"{sort[0]}(_t -> {sort[1]}, {rows})"
@@ -421,7 +474,9 @@ def object_aggregate(node: exp.Expr, dialect: str) -> exp.Expr | None:
     )
     raises = [_raise(*null_key, "countIf(isNull($k)) > 0")]
     if unique:
+        # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
         keys = f"arrayMap(_t -> _t.1, {every})"
+        # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
         raises.append(
             _raise(
                 "22030",
@@ -429,7 +484,9 @@ def object_aggregate(node: exp.Expr, dialect: str) -> exp.Expr | None:
                 f"length(arrayDistinct({keys})) != length({keys})",
             )
         )
+    # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
     members = f"arrayMap(_t -> concat(toJSONString(_t.1), ' : ', _t.2), {rows})"
+    # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
     answer = f"if(count() = 0, NULL, concat('{{ ', arrayStringConcat({members}, ', '), ' }}'))"
     return written(_checked(raises, answer), holes, dialect)
 
@@ -447,11 +504,16 @@ def concat(node: exp.Expr, dialect: str) -> exp.Expr | None:
     holes = {"a": _json(left, name, dialect), "b": _json(right, name, dialect)}
 
     def as_array(v: str) -> str:
+        # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
         return f"if({_first(v)} = '[', {_elements(v)}, [JSONExtractRaw(ifNull({v}, 'null'))])"
 
+    # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
     objects = f"{_first('$a')} = '{{' AND {_first('$b')} = '{{'"
+    # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
     merged = _object(_canonical(f"arrayConcat({_pairs('$a')}, {_pairs('$b')})"))
+    # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
     joined = _array(f"arrayConcat({as_array('$a')}, {as_array('$b')})")
+    # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
     answer = f"if(isNull($a) OR isNull($b), NULL, if({objects}, {merged}, {joined}))"
     return written(_checked([_inexact("$a"), _inexact("$b")], answer), holes, dialect)
 
@@ -469,7 +531,9 @@ def delete(node: exp.Expr, dialect: str) -> exp.Expr | None:
         return None
     name, (arg, removed) = called
     holes = {"v": _json(arg, name, dialect)}
+    texts_held: dict[str, exp.Expr] = {}  # the removed keys' literals, no NULL among them
     first = _first("$v")
+    # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
     raises = [_raise("22023", _SCALAR_DELETE, f"$v IS NOT NULL AND {first} NOT IN ('{{', '[')")]
     pairs, elements = _canonical(_pairs("$v")), _elements("$v")
     if isinstance(removed, exp.Variadic):
@@ -485,18 +549,26 @@ def delete(node: exp.Expr, dialect: str) -> exp.Expr | None:
             # An array of arrays: PostgreSQL raises before it reads the value.
             raises.insert(0, _raise("2202E", "wrong number of array subscripts", "$v IS NOT NULL"))
             keys = []
-        texts = "[" + ", ".join(_quoted(k) for k in keys if k is not None) + "]"
+        listed = [k for k in keys if k is not None]
+        texts_held = {f"t{i}": exp.Literal.string(k) for i, k in enumerate(listed)}
+        texts = "[" + ", ".join(f"$t{i}" for i in range(len(listed))) + "]"
+        # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
         texts = f"CAST({texts} AS Array(String))"
+        # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
         kept_pairs = f"arrayFilter(_p -> NOT has({texts}, _p.1), {pairs})"
+        # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
         kept = f"arrayFilter(_e -> NOT (startsWith(_e, '\"') AND has({texts}, JSONExtractString(_e))), {elements})"
     else:
         said = said_of(removed)
         if said in ("text", "character varying") and plain(removed):
             holes["k"] = removed
+            # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
             kept_pairs = f"arrayFilter(_p -> _p.1 != $k, {pairs})"
+            # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
             kept = f"arrayFilter(_e -> NOT (startsWith(_e, '\"') AND JSONExtractString(_e) = $k), {elements})"
         elif said in ("smallint", "integer") and plain(removed):
             holes["k"] = integer_literal(removed, dialect)
+            # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
             raises.append(
                 _raise(
                     "22023",
@@ -507,14 +579,18 @@ def delete(node: exp.Expr, dialect: str) -> exp.Expr | None:
             kept_pairs = pairs  # an object raises above
             # Both branches Int64: a length is a UInt64, and a ClickHouse without Variant types (24.3)
             # holds no common type of a UInt64 and an Int64.
+            # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
             at = f"if($k < 0, toInt64(length({elements})) + $k, toInt64($k)) + 1"
+            # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
             kept = f"arrayFilter((_e, _j) -> _j != {at}, {elements}, arrayEnumerate({elements}))"
         else:
             raise Refused(trino.no_form(name, dialect))
     raises.append(_inexact("$v"))
+    # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
     nulls = " OR ".join(f"isNull(${h})" for h in holes)
+    # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
     answer = f"if({nulls}, NULL, if({first} = '{{', {_object(kept_pairs)}, {_array(kept)}))"
-    return written(_checked(raises, answer), holes, dialect)
+    return written(_checked(raises, answer), {**holes, **texts_held}, dialect)
 
 
 # --- the grid's rows --------------------------------------------------------------------------
