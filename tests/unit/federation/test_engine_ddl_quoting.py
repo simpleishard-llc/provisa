@@ -965,20 +965,6 @@ PENDING: frozenset[tuple[str, str, str]] = frozenset(
         # bigquery_runtime.py
         # bigquery_store.py
         # clickhouse_http_scan.py
-        ("clickhouse_http_scan.py", "_replacement", "cols"),
-        ("clickhouse_http_scan.py", "_replacement", "scan"),
-        ("clickhouse_http_scan.py", "clickhouse_query", "', '.join(exprs)"),
-        ("clickhouse_http_scan.py", "clickhouse_query", "_ch_ident(rel.database)"),
-        ("clickhouse_http_scan.py", "clickhouse_query", "_ch_ident(rel.table)"),
-        (
-            "clickhouse_http_scan.py",
-            "clickhouse_query",
-            "f' WHERE {' AND '.join(predicates)}' if predicates else ''",
-        ),
-        ("clickhouse_http_scan.py", "columns_query", "_ch_string(database)"),
-        ("clickhouse_http_scan.py", "columns_query", "_ch_string(table)"),
-        ("clickhouse_http_scan.py", "rewrite", "_duck_ident(alias)"),
-        ("clickhouse_http_scan.py", "rewrite", "replacement"),
         ("clickhouse_http_scan.py", "secret_ddl", "source_id"),
         # clickhouse_store.py
         # codehost_connectors.py

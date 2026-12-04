@@ -87,17 +87,19 @@ class ClickHouseRelation:
 _READ_SETTINGS = {"output_format_parquet_string_as_string": "1"}
 
 
-def _ch_ident(name: str) -> str:
-    return '"' + name.replace("\\", "\\\\").replace('"', '\\"') + '"'
+def _ch(node: exp.Expr) -> str:
+    """``node`` written for ClickHouse, which answers it over HTTP (REQ-913). ClickHouse's
+    generator escapes a backslash and a quote in a string as ClickHouse reads them."""
+    return node.sql("clickhouse", normalize_functions=False)
 
 
-def _ch_string(value: str) -> str:
-    # ClickHouse string literals interpret backslash escapes; DuckDB's do not.
-    return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
+def _ch_column(name: str) -> exp.Column:
+    return exp.column(name, quoted=True)
 
 
-def _duck_ident(name: str) -> str:
-    return '"' + name.replace('"', '""') + '"'
+def _ch_call(name: str, *args: exp.Expr) -> exp.Anonymous:
+    """The ClickHouse function ``name`` over ``args``, its name written as ClickHouse spells it."""
+    return exp.Anonymous(this=name, expressions=list(args))
 
 
 def secret_ddl(source_id: str, base_url: str, user: str, password: str) -> str:
@@ -107,6 +109,7 @@ def secret_ddl(source_id: str, base_url: str, user: str, password: str) -> str:
     def lit(v: str) -> str:
         return sql_literal(v, "duckdb")
 
+    # REQ-913: writer, SQLGlot reads CREATE SECRET only as a command; name and values quoted here.
     return (
         f'CREATE OR REPLACE SECRET "_ch_{source_id}" (TYPE http, EXTRA_HTTP_HEADERS MAP '
         f"{{'X-ClickHouse-User': {lit(user)}, 'X-ClickHouse-Key': {lit(password)}}}, "
@@ -127,11 +130,19 @@ def read_url(base_url: str, ch_sql: str, *, deadline_s: float | None) -> str:
 
 def columns_query(database: str, table: str) -> str:
     """ClickHouse query listing a table's (name, type) in table order."""
-    return (
-        "SELECT name, type FROM system.columns "
-        f"WHERE database = {_ch_string(database)} AND table = {_ch_string(table)} "
-        "ORDER BY position FORMAT Parquet"
+    query = (
+        exp.select("name", "type")
+        .from_(exp.table_("columns", db="system"))
+        .where(
+            exp.and_(
+                exp.column("database").eq(exp.Literal.string(database)),
+                exp.column("table").eq(exp.Literal.string(table)),
+            )
+        )
+        .order_by("position")
     )
+    query.set("format", exp.to_identifier("Parquet"))
+    return _ch(query)
 
 
 # -- type mapping ---------------------------------------------------------------------------------
@@ -178,14 +189,21 @@ def _decimal_precision(base: str) -> int | None:
     return int(m.group(1)) if m else None
 
 
-def _export(expr: str, ch_type: str, column: str, depth: int = 0) -> tuple[str, str | None]:
+def _export(
+    expr: exp.Expr, ch_type: str, column: str, depth: int = 0
+) -> tuple[exp.Expr, str | None]:
     """(ClickHouse projection expression, DuckDB cast type or None) exporting ``expr`` of
     ``ch_type`` so DuckDB reads the value, not its Parquet storage bytes."""
     base = _unwrap(ch_type)
     if base.startswith("Array(") and base.endswith(")"):
-        var = f"_v{depth}"
-        inner, cast = _export(var, base[len("Array(") : -1], column, depth + 1)
-        ch = expr if inner == var else f"arrayMap({var} -> {inner}, {expr})"
+        var = exp.to_identifier(f"_v{depth}")
+        element = exp.column(var.copy())
+        inner, cast = _export(element, base[len("Array(") : -1], column, depth + 1)
+        ch = (
+            expr
+            if inner is element
+            else _ch_call("arrayMap", exp.Lambda(this=inner, expressions=[var]), expr)
+        )
         return ch, (f"{cast}[]" if cast else None)
     if base.startswith(("Map(", "Tuple(", "Nested(")):
         if _NEEDS_CONVERSION.search(base):
@@ -196,23 +214,23 @@ def _export(expr: str, ch_type: str, column: str, depth: int = 0) -> tuple[str, 
         return expr, None
     name = base.split("(", 1)[0].strip()
     if name == "UUID":
-        return f"toString({expr})", "UUID"
+        return _ch_call("toString", expr), "UUID"
     if name in _TO_STRING:
-        return f"toString({expr})", None
+        return _ch_call("toString", expr), None
     if name == "Date":
-        return f"toDate32({expr})", None
+        return _ch_call("toDate32", expr), None
     if name == "DateTime":
-        return f"toDateTime64({expr}, 0)", None
+        return _ch_call("toDateTime64", expr, exp.Literal.number(0)), None
     if name == "Int128":
-        return f"toString({expr})", "HUGEINT"
+        return _ch_call("toString", expr), "HUGEINT"
     if name == "UInt128":
-        return f"toString({expr})", "UHUGEINT"
+        return _ch_call("toString", expr), "UHUGEINT"
     if name in ("Int256", "UInt256", "Decimal256"):
-        return f"toString({expr})", None  # wider than any DuckDB numeric: exact text
+        return _ch_call("toString", expr), None  # wider than any DuckDB numeric: exact text
     if name == "Decimal":
         precision = _decimal_precision(base)
         if precision is not None and precision > _MAX_DECIMAL_PRECISION:
-            return f"toString({expr})", None  # ClickHouse would export a lossy DOUBLE
+            return _ch_call("toString", expr), None  # ClickHouse would export a lossy DOUBLE
         return expr, None
     if name in _NATIVE:
         return expr, None
@@ -260,7 +278,7 @@ def _operand(node: exp.Expr, params: list | None) -> _Value | _Unset:
     return _UNSET
 
 
-def _render_value(value: _Value | _Unset, base: str) -> str | None:
+def _render_value(value: _Value | _Unset, base: str) -> exp.Expr | None:
     """``value`` as a ClickHouse literal comparable to a column of base type ``base`` with the
     same outcome DuckDB's comparison has, or None when that equivalence is not guaranteed (the
     predicate then simply isn't pushed — the outer statement still applies it)."""
@@ -271,76 +289,85 @@ def _render_value(value: _Value | _Unset, base: str) -> str | None:
         if isinstance(value, int):
             if name.startswith("Float") and abs(value) > 2**53:
                 return None
-            return str(value)
+            return exp.Literal.number(str(value))
         if isinstance(value, float):
             value = decimal.Decimal(repr(value)) if math.isfinite(value) else None
         if not isinstance(value, decimal.Decimal) or not value.is_finite():
             return None
         if value == value.to_integral_value():
-            return str(int(value))
+            return exp.Literal.number(str(int(value)))
         if name == "Float32":
             return None  # DuckDB and ClickHouse round a fractional literal differently at FLOAT
         text = format(value, "f")
         if name.startswith("Float"):
-            return text
+            return exp.Literal.number(text)
         scale = len(text.split(".", 1)[1])
-        return (
-            None if scale > _MAX_DECIMAL_PRECISION else f"toDecimal128({_ch_string(text)}, {scale})"
-        )
+        if scale > _MAX_DECIMAL_PRECISION:
+            return None
+        return _ch_call("toDecimal128", exp.Literal.string(text), exp.Literal.number(scale))
     if name in _STRINGISH:
-        return _ch_string(value) if isinstance(value, str) else None
+        return exp.Literal.string(value) if isinstance(value, str) else None
     if name in _DATE:
         if isinstance(value, datetime.datetime):
             return None
         if isinstance(value, datetime.date):
-            return _ch_string(value.isoformat())
-        return _ch_string(value) if isinstance(value, str) else None
+            return exp.Literal.string(value.isoformat())
+        return exp.Literal.string(value) if isinstance(value, str) else None
     return None  # DateTime/DateTime64 (time-zone semantics differ), UUID, Bool, nested: not pushed
 
 
-def _pushable_sql(
-    conjunct: exp.Expr, column_expr: str, base: str, params: list | None
-) -> str | None:
-    """The ClickHouse text of a classified literal conjunct over ``column_expr``, or None."""
+#: Each comparison a literal predicate is pushed as, and the one it is when its sides swap.
+_FLIPPED: dict[type[exp.Binary], type[exp.Binary]] = {
+    exp.EQ: exp.EQ,
+    exp.GT: exp.LT,
+    exp.GTE: exp.LTE,
+    exp.LT: exp.GT,
+    exp.LTE: exp.GTE,
+}
 
-    def val(node: exp.Expr | None) -> str | None:
+
+def _pushable(
+    conjunct: exp.Expr, column_expr: exp.Expr, base: str, params: list | None
+) -> exp.Expr | None:
+    """A classified literal conjunct over ``column_expr`` as a ClickHouse predicate, or None."""
+
+    def val(node: exp.Expr | None) -> exp.Expr | None:
         return None if node is None else _render_value(_operand(node, params), base)
 
-    ops = {exp.EQ: "=", exp.GT: ">", exp.GTE: ">=", exp.LT: "<", exp.LTE: "<="}
-    for kind, op in ops.items():
-        if isinstance(conjunct, kind) and isinstance(conjunct, exp.Binary):
-            flipped = {">": "<", ">=": "<=", "<": ">", "<=": ">=", "=": "="}
+    for kind, flipped in _FLIPPED.items():
+        if type(conjunct) is kind:
+            assert isinstance(conjunct, exp.Binary)
             if isinstance(conjunct.left, exp.Column):
                 rhs = val(conjunct.right)
-                return None if rhs is None else f"{column_expr} {op} {rhs}"
+                return None if rhs is None else kind(this=column_expr.copy(), expression=rhs)
             lhs = val(conjunct.left)
-            return None if lhs is None else f"{column_expr} {flipped[op]} {lhs}"
+            return None if lhs is None else flipped(this=column_expr.copy(), expression=lhs)
     if isinstance(conjunct, exp.In):
         values = [val(e) for e in conjunct.args.get("expressions") or []]
         if not values or any(v is None for v in values):
             return None
-        return f"{column_expr} IN ({', '.join(v for v in values if v is not None)})"
+        return exp.In(this=column_expr.copy(), expressions=[v for v in values if v is not None])
     if isinstance(conjunct, exp.Between):
         low, high = val(conjunct.args.get("low")), val(conjunct.args.get("high"))
         if low is None or high is None:
             return None
-        return f"{column_expr} BETWEEN {low} AND {high}"
+        return exp.Between(this=column_expr.copy(), low=low, high=high)
     return None
 
 
-def _predicate_column_expr(name: str, ch_type: str) -> str | None:
+def _predicate_column_expr(name: str, ch_type: str) -> exp.Expr | None:
     """The ClickHouse expression a predicate on ``name`` compares — the SAME expression the
     projection exports for a to-string type (so DuckDB and ClickHouse compare identical values),
     the raw column otherwise; None for a type whose comparison is not pushed."""
     base = _unwrap(ch_type)
     kind = base.split("(", 1)[0].strip()
     if kind in ("IPv4", "IPv6", "FixedString", "Enum8", "Enum16"):
-        return f"toString({_ch_ident(name)})"
+        return _ch_call("toString", _ch_column(name))
     if kind == "Decimal" and (_decimal_precision(base) or 0) > _MAX_DECIMAL_PRECISION:
         return None
     if kind in ("Int128", "UInt128", "Int256", "UInt256", "Decimal256"):
         return None
-    return _ch_ident(name)
+    return _ch_column(name)
 
 
 # -- the rewrite ----------------------------------------------------------------------------------
@@ -447,10 +474,10 @@ def _governed_conjuncts(through: ReadThrough) -> list[exp.Expr]:
 
 def _pushed_predicates(
     tbl: exp.Table, select: exp.Select | None, rel: ClickHouseRelation, params: list | None
-) -> list[str]:
+) -> list[exp.Expr]:
     alias = tbl.alias_or_name.lower()
     types = {name.lower(): (name, t) for name, t in rel.columns}
-    pushed: list[str] = []
+    pushed: list[exp.Expr] = []
     through = relation_of(tbl)
     conjuncts = _candidate_conjuncts(tbl, select)
     if through is not None:
@@ -463,41 +490,53 @@ def _pushed_predicates(
         column_expr = _predicate_column_expr(name, ch_type)
         if column_expr is None:
             continue
-        rendered = _pushable_sql(conjunct, column_expr, _unwrap(ch_type), params)
-        if rendered is not None and rendered not in pushed:
-            pushed.append(rendered)
+        predicate = _pushable(conjunct, column_expr, _unwrap(ch_type), params)
+        if predicate is not None and predicate not in pushed:
+            pushed.append(predicate)
     return pushed
 
 
 def clickhouse_query(
-    rel: ClickHouseRelation, columns: list[str], predicates: list[str], *, describe: bool
+    rel: ClickHouseRelation, columns: list[str], predicates: list[exp.Expr], *, describe: bool
 ) -> tuple[str, list[tuple[str, str | None]]]:
-    """(ClickHouse SELECT ... FORMAT Parquet, [(column, DuckDB cast or None)])."""
+    """(ClickHouse SELECT ... FORMAT Parquet, [(column, DuckDB cast or None)]), the query
+    written for ClickHouse's HTTP interface."""
     types = dict(rel.columns)
-    exprs: list[str] = []
+    exprs: list[exp.Expr] = []
     casts: list[tuple[str, str | None]] = []
     for name in columns:
-        ch_expr, cast = _export(_ch_ident(name), types[name], name)
-        exprs.append(ch_expr if ch_expr == _ch_ident(name) else f"{ch_expr} AS {_ch_ident(name)}")
+        column = _ch_column(name)
+        ch_expr, cast = _export(column, types[name], name)
+        exprs.append(ch_expr if ch_expr is column else exp.alias_(ch_expr, name, quoted=True))
         casts.append((name, cast))
-    sql = (
-        f"SELECT {', '.join(exprs)} FROM {_ch_ident(rel.database)}.{_ch_ident(rel.table)}"
-        + (f" WHERE {' AND '.join(predicates)}" if predicates else "")
-        + (" LIMIT 0" if describe else "")
-        + " FORMAT Parquet"
-    )
-    return sql, casts
+    query = exp.select(*exprs).from_(exp.table_(rel.table, db=rel.database, quoted=True))
+    if predicates:
+        query = query.where(exp.and_(*predicates))
+    if describe:
+        query = query.limit(0)
+    query.set("format", exp.to_identifier("Parquet"))
+    return _ch(query), casts
 
 
-def _replacement(url: str, casts: list[tuple[str, str | None]]) -> str:
-    scan = f"read_parquet('{url}')"
+def _replacement(url: str, casts: list[tuple[str, str | None]], alias: str) -> exp.Expr:
+    """The DuckDB relation reading ``url``'s Parquet under ``alias``: the scan itself, or a
+    subquery casting each column DuckDB reads as text back to its type."""
+    scan = exp.Table(this=exp.ReadParquet(expressions=[exp.Literal.string(url)]))
+    named = exp.TableAlias(this=exp.to_identifier(alias, quoted=True))
     if not any(cast for _, cast in casts):
+        scan.set("alias", named)
         return scan
-    cols = ", ".join(
-        f"CAST({_duck_ident(n)} AS {cast}) AS {_duck_ident(n)}" if cast else _duck_ident(n)
+    cols = [
+        exp.alias_(
+            exp.cast(exp.column(n, quoted=True), exp.DataType.build(cast, dialect="duckdb")),
+            n,
+            quoted=True,
+        )
+        if cast
+        else exp.column(n, quoted=True)
         for n, cast in casts
-    )
-    return f"(SELECT {cols} FROM {scan})"
+    ]
+    return exp.Subquery(this=exp.select(*cols).from_(scan), alias=named)
 
 
 def rewrite(
@@ -540,10 +579,8 @@ def rewrite(
             columns = _needed_columns(through.relation, tbl, select, rel)
         predicates = _pushed_predicates(tbl, select, rel, params)
         ch_sql, casts = clickhouse_query(rel, columns, predicates, describe=describe)
-        planned.append(
-            (tbl, _replacement(read_url(rel.base_url, ch_sql, deadline_s=deadline_s), casts))
-        )
-    for tbl, replacement in planned:
+        planned.append((tbl, read_url(rel.base_url, ch_sql, deadline_s=deadline_s), casts))
+    for tbl, url, casts in planned:
         alias = tbl.alias_or_name
         if not tbl.alias:
             # An unaliased reference may qualify columns with its catalog/schema; the replacement
@@ -554,10 +591,5 @@ def rewrite(
                 ):
                     col.set("db", None)
                     col.set("catalog", None)
-        new = (
-            sqlglot.parse_one(f"SELECT 1 FROM {replacement} AS {_duck_ident(alias)}", read="duckdb")
-            .args["from_"]
-            .this
-        )
-        tbl.replace(new)
+        tbl.replace(_replacement(url, casts, alias))
     return tree.sql(dialect="duckdb")
