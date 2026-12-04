@@ -225,7 +225,11 @@ async def test_a_declared_entity_is_exported():
         "name": "party",
         "domains": ["sales"],
         "entity": {
-            "groundings": [{"table": "customers", "column": "id", "role": "key"}],
+            "groundings": [
+                {"table": "customers", "column": "id", "role": "key"},
+                # REQ-2281 (amended 2026-12-03, column aliases): a delimited alias's separator.
+                {"table": "customers", "column": "nicknames", "role": "alias", "separator": ";"},
+            ],
             "closed": True,
         },
     }
