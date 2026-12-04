@@ -1126,6 +1126,11 @@ services:
       # otherwise, and nothing is stopped.
       PROVISA_SANDBOX_INSTANCE: "\${PROVISA_SANDBOX_INSTANCE:-}"
       PROVISA_SANDBOX_IDLE_STOP_SECONDS: "\${PROVISA_SANDBOX_IDLE_STOP_SECONDS:-}"
+      # REQ-2379: the live govdata demos read AskAmerica at run time with this key, which their
+      # configs reference as \${env:ASKAMERICA_API_KEY} (terraform/gcp-saas: askamerica_api_key,
+      # persisted into provisa.env by write_env_file). Passed through with no value: unset on the
+      # node, it stays unset in the container, and such a demo fails naming the variable.
+      ASKAMERICA_API_KEY:
     # Healthy once the API serves (/live answers only after the app's startup has run). The
     # regions tier's nodes wait on it (service_healthy below), so on a boot this tier, which
     # serves most demos, has the VM to itself instead of sharing it with their startups. The
@@ -1454,6 +1459,7 @@ write_env_file() {
              PROVISA_SANDBOX_REGIONS_API_URL PROVISA_SANDBOX_REGIONS_NODES \
              PROVISA_SANDBOX_REGIONS_PUBLISH PROVISA_SANDBOX_REGIONS_WAREHOUSE_PUBLISH \
              PROVISA_SANDBOX_INSTANCE PROVISA_SANDBOX_IDLE_STOP_SECONDS \
+             ASKAMERICA_API_KEY \
              TRINO_HOST TRINO_PORT \
              PROVISA_ISOLATED_ENGINE_HOST_TEMPLATE PROVISA_ISOLATED_ENGINE_PORT; do
     if [ -n "${!var:-}" ]; then

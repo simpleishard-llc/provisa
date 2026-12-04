@@ -61,8 +61,8 @@ def test_the_coordinator_hands_the_tier_over_only_when_asked():
     main = (_TF / "main.tf").read_text()
     assert "${local.coordinator_sandbox_exports}" in main
     assert (
-        'coordinator_sandbox_exports    = var.sandbox_vm ? local.coordinator_sandbox_vm_exports : ""'
-        in sandbox
+        "coordinator_sandbox_exports    = var.sandbox_vm ? local.coordinator_sandbox_vm_exports "
+        ": local.sandbox_tier_exports" in sandbox
     )
     for line in (
         "export COMPOSE_PROFILES=control",
@@ -75,6 +75,33 @@ def test_the_coordinator_hands_the_tier_over_only_when_asked():
     variables = (_TF / "variables.tf").read_text()
     block = variables[variables.index('variable "sandbox_vm"') :]
     assert "default     = false" in block[: block.index("}\n") + 2]
+
+
+def test_the_sandbox_tier_is_given_the_askamerica_key_wherever_it_runs():
+    """REQ-2379: the live govdata demos read AskAmerica at run time on the sandbox tier, so the
+    tier carries ASKAMERICA_API_KEY from the deployment's sensitive variable -- on the sandbox VM,
+    or on the coordinator when it runs both profiles -- persisted by first-launch and passed
+    through to the tier's container with no value of its own: unset stays unset, and the demo's
+    ${env:ASKAMERICA_API_KEY} fails naming the variable."""
+    sandbox = (_TF / "sandbox.tf").read_text()
+    variables = (_TF / "variables.tf").read_text()
+    declared = variables[variables.index('variable "askamerica_api_key"') :]
+    declared = declared[: declared.index("\n}\n")]
+    assert "sensitive   = true" in declared
+    assert "default" not in declared
+    exports = sandbox[sandbox.index("sandbox_tier_exports = <<-SHELL") :]
+    exports = exports[: exports.index("  SHELL\n")]
+    assert "export ASKAMERICA_API_KEY='${var.askamerica_api_key}'" in exports
+    instance = sandbox[sandbox.index('resource "google_compute_instance" "sandbox"') :]
+    assert "${local.sandbox_tier_exports}" in instance
+    assert ": local.sandbox_tier_exports" in sandbox
+    setup = (_TF.parents[1] / "packaging" / "linux" / "first-launch.sh").read_text()
+    allowlist = setup[setup.index("write_env_file() {") :]
+    allowlist = allowlist[: allowlist.index("; do\n")]
+    assert " ASKAMERICA_API_KEY " in allowlist
+    tier = setup[setup.index('      PROVISA_SANDBOX_TIER: "true"') :]
+    tier = tier[: tier.index("    healthcheck:")]
+    assert "\n      ASKAMERICA_API_KEY:\n" in tier
 
 
 def test_the_vm_may_be_started_and_stopped_by_the_node_account_and_on_it_alone():
