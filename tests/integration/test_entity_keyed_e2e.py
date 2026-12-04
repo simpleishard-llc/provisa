@@ -282,11 +282,21 @@ def test_cypher_walks_from_each_inquiry_to_its_own_hub_row(inquiry):
         "MATCH (q)-[r:IS_INQUIRY]->(i:Inquiry) RETURN labels(q) AS labels, q AS q, r AS r, "
         "i.hub_key AS hub_key",
     )
+    print("WALKED", json.dumps(walked, default=str))
+    print(
+        "PAIRS",
+        json.dumps(
+            _cypher(
+                inquiry,
+                "MATCH (q)-[r:IS_INQUIRY]->(i) RETURN DISTINCT labels(q) AS q, labels(i) AS i",
+            )
+        ),
+    )
     assert [(str(r["id"]), r["hub_key"]) for r in rows] == [
         ("1", hub["1"]),
         ("2", hub["2"]),
         ("3", hub["3"]),
-    ], walked
+    ]
 
 
 @pytest.fixture(scope="module")
