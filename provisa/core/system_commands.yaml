@@ -19,7 +19,8 @@
 functions:
 - name: provisa.list_metrics
   description: 'The governed metrics the caller may read: name, description, ai_context (what it
-    means, for AI), datatype and from_fact. Never the expression: evaluate one with provisa.query_metric.'
+    means, for AI), datatype, from_fact and dimensions (what it may be grouped by, as table.column).
+    Never the expression: evaluate one with provisa.query_metric.'
   domain_id: meta
   kind: query
   impl_kind: builtin
@@ -337,9 +338,10 @@ functions:
     sparql:
       exclude: true
 - name: provisa.query_metric
-  description: 'One governed metric evaluated as the caller, grouped by dimensions (comma-separated
-    column names, empty for one grand-total row) and narrowed by filters (a SQL boolean condition,
-    null for none). One row per group: each dimension, then the metric.'
+  description: 'One governed metric evaluated as the caller, grouped by dimensions (comma-separated,
+    each table.column as provisa.list_metrics lists them or a column name, empty for one grand-total
+    row) and narrowed by filters (a SQL boolean condition, null for none). One row per group: each
+    dimension, then the metric.'
   domain_id: meta
   kind: query
   impl_kind: builtin

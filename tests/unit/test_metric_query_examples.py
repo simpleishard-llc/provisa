@@ -338,3 +338,39 @@ async def test_an_unknown_metric_on_the_graphql_command_is_a_named_404(model):
     assert (refused.value.status_code, refused.value.code) == (404, "schema.metric_not_found")
     assert refused.value.params == {"metric": "ghost"}
     assert model.handed == []
+
+
+# ── the optional grain (REQ-1319, amended 2026-12-04: Query it offers a dimension picker) ──────
+
+
+def test_the_grouped_examples_cover_every_surface_offered():
+    assert set(EXAMPLES["grouped"]["links"]) == set(_SURFACES)
+
+
+def test_the_grain_is_picked_from_the_server_s_dimension_list():
+    from provisa.compiler.metric_dimensions import metric_dimensions
+
+    tables = [
+        {
+            "id": 1,
+            "table_name": FACT,
+            "columns": [{"column_name": c, "is_primary_key": False} for c in COLUMNS],
+        }
+    ]
+    listed = metric_dimensions(METRIC, tables, [], [METRIC])
+    assert set(EXAMPLES["grouped"]["dimensions"]) <= set(listed)
+
+
+def test_sql_reads_the_grouped_metric_as_the_server_builds_it():
+    from provisa.compiler.metric_expand import metric_semantic_sql
+
+    grouped = EXAMPLES["grouped"]
+    assert grouped["links"]["sql"]["state"]["sql"] == metric_semantic_sql(
+        METRIC.name, grouped["dimensions"], None
+    )
+
+
+@pytest.mark.parametrize("surface", list(_SURFACES))
+async def test_each_grouped_example_compiles_to_the_metric_grouped(model, surface):
+    sql = await _SURFACES[surface](EXAMPLES["grouped"]["links"][surface], model)
+    assert _expanded(sql) == EXAMPLES["grouped"]["expanded"]

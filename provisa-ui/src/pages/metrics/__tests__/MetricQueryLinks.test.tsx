@@ -45,7 +45,10 @@ const EXAMPLES = JSON.parse(
     resolve(__dirname, "../../../../../tests/fixtures/metric_query_examples.json"),
     "utf8",
   ),
-) as { links: Record<string, QueryLink> };
+) as {
+  links: Record<string, QueryLink>;
+  grouped: { dimensions: string[]; links: Record<string, QueryLink> };
+};
 
 // The role's GraphQL schema: provisa.query_metric answers its rows as JSON, so it selects nothing.
 const READER: MetaReader = {
@@ -93,6 +96,8 @@ function routed(ui: ReactElement) {
 
 const opened = () => JSON.parse(screen.getByTestId("opened").textContent ?? "null");
 const METRIC = "fact_pet_inquiries_id_count";
+// The metric's dimensions as the server states them (Metric.dimensions).
+const DIMENSIONS = ["fact_pet_inquiries.species", "fact_pet_inquiries.inquired_on"];
 
 const links = () =>
   [...screen.getByTestId("metric-query-links").querySelectorAll("[data-testid]")]
@@ -107,7 +112,7 @@ describe("a metric's Query it line", () => {
 
   it("links every surface that serves the metric to the role, none on SPARQL or OData", () => {
     surfaces.commands = [QUERY_METRIC];
-    routed(<MetricQueryLinks metric={METRIC} actingRole="analyst" />);
+    routed(<MetricQueryLinks metric={METRIC} dimensions={DIMENSIONS} actingRole="analyst" />);
     expect(links()).toEqual(["cypher", "sql", "rest", "grpc", "jsonapi", "mcp"]);
   });
 
@@ -115,19 +120,19 @@ describe("a metric's Query it line", () => {
     // A metric's GraphQL query is its SQL converted to GraphQL, which no conversion builds yet.
     surfaces.commands = [QUERY_METRIC];
     surfaces.reader = READER;
-    routed(<MetricQueryLinks metric={METRIC} actingRole="analyst" />);
+    routed(<MetricQueryLinks metric={METRIC} dimensions={DIMENSIONS} actingRole="analyst" />);
     expect(links()).toEqual(["cypher", "sql", "rest", "grpc", "jsonapi", "mcp"]);
   });
 
   it("links SQL and MCP alone to a role not served provisa.query_metric", () => {
     surfaces.commands = [];
-    routed(<MetricQueryLinks metric={METRIC} actingRole="analyst" />);
+    routed(<MetricQueryLinks metric={METRIC} dimensions={DIMENSIONS} actingRole="analyst" />);
     expect(links()).toEqual(["sql", "mcp"]);
   });
 
   it("draws nothing without an acting role", () => {
     surfaces.commands = [QUERY_METRIC];
-    routed(<MetricQueryLinks metric={METRIC} actingRole={null} />);
+    routed(<MetricQueryLinks metric={METRIC} dimensions={DIMENSIONS} actingRole={null} />);
     expect(screen.queryByTestId("metric-query-links")).toBeNull();
   });
 
@@ -136,7 +141,7 @@ describe("a metric's Query it line", () => {
     async (surface) => {
       surfaces.commands = [QUERY_METRIC];
       surfaces.reader = READER;
-      routed(<MetricQueryLinks metric={METRIC} actingRole="analyst" />);
+      routed(<MetricQueryLinks metric={METRIC} dimensions={DIMENSIONS} actingRole="analyst" />);
       await userEvent.click(screen.getByTestId(`metric-query-${surface}`));
       expect(screen.queryByRole("dialog")).toBeNull();
       expect(opened()).toEqual(EXAMPLES.links[surface]);
@@ -145,11 +150,46 @@ describe("a metric's Query it line", () => {
 
   it("opens SQL reading the metric's value alone, the grand total", async () => {
     surfaces.commands = [];
-    routed(<MetricQueryLinks metric={METRIC} actingRole="analyst" />);
+    routed(<MetricQueryLinks metric={METRIC} dimensions={DIMENSIONS} actingRole="analyst" />);
     await userEvent.click(screen.getByTestId("metric-query-sql"));
     expect(opened()).toEqual({
       to: "/sql",
       state: { sql: `SELECT value FROM metrics.${METRIC}`, autoRun: true },
     });
   });
+
+  it("offers the grain as an optional picker of the server's dimensions", async () => {
+    surfaces.commands = [QUERY_METRIC];
+    routed(<MetricQueryLinks metric={METRIC} dimensions={DIMENSIONS} actingRole="analyst" />);
+    const picker = screen.getByRole("textbox", { name: "Group by (optional)" });
+    expect(screen.getByText("Pick none for one total row")).toBeInTheDocument();
+    await userEvent.click(picker);
+    const offered = (await screen.findAllByRole("option", { hidden: true })).map(
+      (o) => o.textContent,
+    );
+    expect(offered).toEqual(DIMENSIONS);
+  });
+
+  it("draws no picker for a metric with no dimensions; its grand total still opens", async () => {
+    surfaces.commands = [];
+    routed(<MetricQueryLinks metric={METRIC} dimensions={[]} actingRole="analyst" />);
+    expect(screen.queryByRole("textbox", { name: "Group by (optional)" })).toBeNull();
+    await userEvent.click(screen.getByTestId("metric-query-sql"));
+    expect(opened()).toEqual(EXAMPLES.links.sql);
+  });
+
+  it.each(["cypher", "sql", "rest", "grpc", "jsonapi", "mcp"])(
+    "opens %s grouped by the dimensions picked",
+    async (surface) => {
+      surfaces.commands = [QUERY_METRIC];
+      surfaces.reader = READER;
+      routed(<MetricQueryLinks metric={METRIC} dimensions={DIMENSIONS} actingRole="analyst" />);
+      await userEvent.click(screen.getByRole("textbox", { name: "Group by (optional)" }));
+      for (const dim of EXAMPLES.grouped.dimensions) {
+        await userEvent.click(await screen.findByRole("option", { name: dim, hidden: true }));
+      }
+      await userEvent.click(screen.getByTestId(`metric-query-${surface}`));
+      expect(opened()).toEqual(EXAMPLES.grouped.links[surface]);
+    },
+  );
 });

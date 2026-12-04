@@ -25,6 +25,7 @@ interface Examples {
   mcp_ask: string;
   served: ServedCommand;
   links: Record<MetricSurface, QueryLink>;
+  grouped: { dimensions: string[]; links: Record<MetricSurface, QueryLink> };
 }
 
 const EXAMPLES = JSON.parse(
@@ -59,14 +60,31 @@ describe("a metric's query on each surface", () => {
     const built = Object.fromEntries(
       metricSurfaces(EXAMPLES.served, reader).map((s) => [
         s,
-        metricQueryLink(s, METRIC, EXAMPLES.served, reader, ASK),
+        metricQueryLink(s, METRIC, [], EXAMPLES.served, reader, ASK),
       ]),
     );
     expect(built).toEqual(EXAMPLES.links);
   });
 
+  it("is the grouped example the server compiles when a grain is picked (REQ-1319)", () => {
+    const built = Object.fromEntries(
+      metricSurfaces(EXAMPLES.served, reader).map((s) => [
+        s,
+        metricQueryLink(s, METRIC, EXAMPLES.grouped.dimensions, EXAMPLES.served, reader, ASK),
+      ]),
+    );
+    expect(built).toEqual(EXAMPLES.grouped.links);
+  });
+
   it("reads the metric's value alone in SQL, never a wildcard (REQ-2376)", () => {
-    expect(metricSql(METRIC)).toBe(`SELECT value FROM metrics.${METRIC}`);
+    expect(metricSql(METRIC, [])).toBe(`SELECT value FROM metrics.${METRIC}`);
+  });
+
+  it("groups the SQL read by every dimension picked", () => {
+    expect(metricSql(METRIC, ["dim_pet.species", "dim_pet.price"])).toBe(
+      `SELECT dim_pet.species, dim_pet.price, value FROM metrics.${METRIC} ` +
+        "GROUP BY dim_pet.species, dim_pet.price",
+    );
   });
 
   it("is not offered on GraphQL though provisa.query_metric is served there (REQ-2377)", () => {
@@ -103,7 +121,7 @@ describe("a metric's query on each surface", () => {
       ...EXAMPLES.served,
       names: { ...EXAMPLES.served.names, grpc: "served_grpc_name" },
     };
-    const link = metricQueryLink("grpc", METRIC, renamed, reader, ASK);
+    const link = metricQueryLink("grpc", METRIC, [], renamed, reader, ASK);
     expect(link.state).toMatchObject({
       grpcCommand: "served_grpc_name",
       grpcBody: { name: "served_grpc_name" },

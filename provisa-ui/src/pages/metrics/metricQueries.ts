@@ -22,6 +22,12 @@
 // command is excluded from it and its vocabulary holds no metric. OData is not offered: it serves
 // no aggregate ($apply is refused, api/odata/query.py).
 //
+// Beside the grand total, an optional grain (REQ-1319, amended 2026-12-04): the same query grouped
+// by dimensions the reader picks from the metric's dimensions as the server states them
+// (Metric.dimensions, compiler/metric_dimensions.py), on SQL SELECT <dims>, value FROM
+// metrics.<metric> GROUP BY <dims>, on the command surfaces provisa.query_metric's dimensions.
+// Choosing none is the grand total.
+//
 // REQ-2376 (amended 2026-12-03): each query names what it reaches -- the metric and the value --
 // and none reads a wildcard.
 
@@ -49,8 +55,8 @@ export const METRICS_SCHEMA = "metrics";
  *  GraphQL query is its SQL converted to GraphQL, which no conversion builds yet). */
 export type MetricSurface = Exclude<CommandSurface, "graphql">;
 
-/** provisa.query_metric as its call is written (core/system_commands.yaml): the grand total
- *  names the metric and no dimensions (a Cypher call binds them by position). */
+/** provisa.query_metric as its call is written (core/system_commands.yaml): the metric and its
+ *  dimensions, comma-separated (a Cypher call binds them by position). */
 const QUERY_METRIC_CALL: CommandCall = {
   name: QUERY_METRIC,
   kind: "query",
@@ -60,10 +66,13 @@ const QUERY_METRIC_CALL: CommandCall = {
   ],
 };
 
-/** The metric's SQL read: its grand total from its relation in the metrics schema, as
- *  compiler/metric_expand.py metric_semantic_sql writes it with no dimensions. */
-export function metricSql(metric: string): string {
-  return `SELECT value FROM ${METRICS_SCHEMA}.${metric}`;
+/** The metric's SQL read from its relation in the metrics schema, grouped by ``dimensions``
+ *  (each table.column, none for the grand total), as compiler/metric_expand.py
+ *  metric_semantic_sql writes it. */
+export function metricSql(metric: string, dimensions: readonly string[]): string {
+  if (dimensions.length === 0) return `SELECT value FROM ${METRICS_SCHEMA}.${metric}`;
+  const dims = dimensions.join(", ");
+  return `SELECT ${dims}, value FROM ${METRICS_SCHEMA}.${metric} GROUP BY ${dims}`;
 }
 
 const isMetricSurface = (s: CommandSurface): s is MetricSurface => s !== "graphql";
@@ -81,21 +90,25 @@ export function metricSurfaces(
   );
 }
 
-/** ``metric``'s grand total on ``surface``, as an Explore hand-off run at once. ``served`` is
- *  provisa.query_metric as the role is served it, needed on every surface but SQL and MCP;
- *  ``mcpAsk`` words the MCP chat's request. */
+/** ``metric`` on ``surface`` grouped by ``dimensions`` (none: its grand total), as an Explore
+ *  hand-off run at once. ``served`` is provisa.query_metric as the role is served it, needed on
+ *  every surface but SQL and MCP; ``mcpAsk`` words the MCP chat's request. */
 export function metricQueryLink(
   surface: MetricSurface,
   metric: string,
+  dimensions: readonly string[],
   served: ServedCommand | null,
   reader: MetaReader | null,
   mcpAsk: McpAsk,
 ): QueryLink {
   if (surface === "sql") {
-    return { to: "/sql", state: explorerHandoff("/sql", { sql: metricSql(metric) }, null) };
+    return {
+      to: "/sql",
+      state: explorerHandoff("/sql", { sql: metricSql(metric, dimensions) }, null),
+    };
   }
   if (surface === "mcp") {
-    const ask = mcpAsk(RUN_SQL_TOOL, JSON.stringify({ sql: metricSql(metric) }));
+    const ask = mcpAsk(RUN_SQL_TOOL, JSON.stringify({ sql: metricSql(metric, dimensions) }));
     return { to: "/explore", state: { mcpQuestion: ask } };
   }
   if (served === null) throw new Error(`${QUERY_METRIC} is not served on ${surface}`);
@@ -106,7 +119,7 @@ export function metricQueryLink(
     reader,
     {
       metric: { kind: "scalar", value: metric },
-      dimensions: { kind: "scalar", value: "" },
+      dimensions: { kind: "scalar", value: dimensions.join(",") },
     },
     mcpAsk,
   );

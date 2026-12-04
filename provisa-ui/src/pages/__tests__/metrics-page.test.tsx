@@ -109,6 +109,7 @@ const METRICS: Metric[] = [
     visibleTo: ["*"],
     fromFact: "orders",
     term: null,
+    dimensions: [],
   },
 ];
 
@@ -335,6 +336,7 @@ describe("MetricsPage filter", () => {
     visibleTo: ["*"],
     fromFact: null,
     term: null,
+    dimensions: [],
   } as Metric;
 
   it("finds each metric by every text its row shows", async () => {

@@ -831,6 +831,9 @@ export interface Metric {
   fromFact: string | null;
   // REQ-2243: the glossary term the metric names, by its name.
   term: string | null;
+  // REQ-1319: the dimensions it may be grouped by, as table.column, stated by the server once
+  // (compiler/metric_dimensions.py) and narrowed to the columns the caller is answered.
+  dimensions: string[];
 }
 
 // REQ-2243: a governed metric a dataset uses, as its reader may see it (no expression).

@@ -12,7 +12,7 @@
     "fieldMetrics": "Metrieken",
     "fieldMetricsPlaceholder": "Kies een of meer geregistreerde metrieken",
     "fieldDimensions": "Dimensies",
-    "fieldDimensionsPlaceholder": "Kolommen van de tabellen van de metrieken (inclusief één relatiestap verderop)",
+    "fieldDimensionsPlaceholder": "De dimensies waarop de gekozen metrics gegroepeerd kunnen worden",
     "fieldFilters": "Filters",
     "fieldFiltersHelp": "Eén SQL-conditie per regel; condities worden met AND gecombineerd.",
     "saveFailed": "Opslaan mislukt"
