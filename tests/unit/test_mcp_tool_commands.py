@@ -586,6 +586,7 @@ def changes(monkeypatch):
     bound in org ``acme``, and each change the command makes recorded instead of made."""
     from provisa.api import data_change_commands, graph_session
     from provisa.api.admin import environment_data_router, profiler_router, synthetic_router
+    from provisa.api.org_runtime import OrgRegistry
     from provisa.core.builtin_commands import declared
 
     functions = {}
@@ -635,6 +636,9 @@ def changes(monkeypatch):
         admin_db=None,
         roles=roles,
         contexts={r: SimpleNamespace(tables={}) for r in roles},
+        # client_text renders a command's message in the org's model names; ``acme`` has no
+        # model built, so its registry holds no runtime and the text is told unchanged.
+        org_registry=OrgRegistry(),
     )
     # the admin routes' own right checks read the app's roles
     monkeypatch.setattr("provisa.api.app.state", state)
