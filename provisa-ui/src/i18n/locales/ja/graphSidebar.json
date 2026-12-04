@@ -25,8 +25,6 @@
     "noHistory": "履歴はまだありません",
     "favorites": "お気に入り",
     "noFavorites": "お気に入りはまだありません。結果フレームの ★ をクリックしてください。",
-    "matchAllNodes": "MATCH (n) RETURN n LIMIT 25",
-    "matchAllRels": "MATCH p=()-->() RETURN p LIMIT 25",
     "firstPage": "最初のページ",
     "previousPage": "前のページ",
     "nextPage": "次のページ",

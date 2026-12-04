@@ -25,8 +25,6 @@
     "noHistory": "Nessuna cronologia",
     "favorites": "Preferiti",
     "noFavorites": "Ancora nessun preferito. Fare clic su ★ in un riquadro dei risultati.",
-    "matchAllNodes": "MATCH (n) RETURN n LIMIT 25",
-    "matchAllRels": "MATCH p=()-->() RETURN p LIMIT 25",
     "firstPage": "Prima pagina",
     "previousPage": "Pagina precedente",
     "nextPage": "Pagina successiva",

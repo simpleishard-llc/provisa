@@ -3717,8 +3717,6 @@
   "ja/graphSidebar.json::graphSidebar.history": "History",
   "ja/graphSidebar.json::graphSidebar.lastPage": "Last page",
   "ja/graphSidebar.json::graphSidebar.loading": "Loading…",
-  "ja/graphSidebar.json::graphSidebar.matchAllNodes": "MATCH (n) RETURN n LIMIT 25",
-  "ja/graphSidebar.json::graphSidebar.matchAllRels": "MATCH p=()-->() RETURN p LIMIT 25",
   "ja/graphSidebar.json::graphSidebar.maxNodes": "Max nodes",
   "ja/graphSidebar.json::graphSidebar.maxNodesHint": "The most nodes a query draws",
   "ja/graphSidebar.json::graphSidebar.needsParams": "Needs: {{params}}",
