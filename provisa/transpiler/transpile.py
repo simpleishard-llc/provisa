@@ -91,6 +91,7 @@ def _call_template(name: str, arity: int, ordered: bool) -> exp.Expr:
     ``ordered``: the call ends in an aggregate's ORDER BY, which the parser places where the
     function's node holds it (string_agg's round its value, not its delimiter)."""
     holes = ", ".join(_ARGUMENT.format(at) for at in range(arity))
+    # REQ-913: template -- the hole of an aggregate's ORDER BY in the call's form.
     order = f" ORDER BY {_ORDER_HOLE}" if ordered else ""
     # REQ-913: template -- a call's form with holes, parsed once per name, arity and order.
     return sqlglot.parse_one(f"{name}({holes}{order})", read="postgres")
@@ -924,10 +925,22 @@ def _to_char_read(said: str, tree: exp.Expr) -> exp.Expr:
     return to_char_tree(tree)
 
 
+def _json_parse_as_cast(said: str, tree: exp.Expr) -> exp.Expr:
+    """``tree`` with each JSON_PARSE(x) the statement says the cast it is on PostgreSQL,
+    ``CAST(x AS JSON)``, as PostgreSQL writes it: the json forms after read a cast to JSON
+    (fakes/read_sql names it so for every engine). Trino's json_parse is its own (REQ-913)."""
+    if "json_parse" not in said.lower():  # REQ-913: walk-test, decides only the walk
+        return tree
+    return tree.transform(
+        lambda n: exp.cast(n.this, "JSON") if isinstance(n, exp.ParseJSON) else n, copy=False
+    )
+
+
 def _duckdb_input_steps() -> tuple[Callable[[str, exp.Expr], exp.Expr], ...]:
     """A statement's steps for DuckDB before transpile's own, in order: each reads the text of
     what the one before wrote (REQ-913: walk-test). typed_calls_tree is before_tree's first."""
     return (
+        _json_parse_as_cast,
         lambda said, tree: pg_forms_type_io.readable(said, tree),  # REQ-2171
         lambda said, tree: pg_money.lowered_tree(said, tree, "duckdb"),  # REQ-2171
         lambda said, tree: pg_forms_enum.lowered(said, tree, "duckdb"),  # REQ-2171
