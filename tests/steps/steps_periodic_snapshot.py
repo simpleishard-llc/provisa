@@ -15,6 +15,7 @@ a window_id-addressable version whose as-of read reconstructs it — in BOTH sna
 
 from __future__ import annotations
 
+from tests.helpers import engine_plan, RendersTrees
 import asyncio
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -42,7 +43,7 @@ JAN_END = datetime(2026, 2, 1, tzinfo=UTC)  # the January monthly window closes 
 AFTER_JAN = datetime(2026, 2, 10, tzinfo=UTC)
 
 
-class _DuckEngine:
+class _DuckEngine(RendersTrees):
     dialect = "duckdb"
 
     def __init__(self, con):
@@ -53,7 +54,7 @@ class _DuckEngine:
     engine = SimpleNamespace(catalog_qualified=True)
 
     def engine_physical(self, sql):
-        return self.address_replicas(sql)
+        return sql
 
     def address_replicas(self, sql):
         return sql  # this stand-in's tables are all read where the statement names them
@@ -72,10 +73,9 @@ def _one_pipeline(monkeypatch):
     test_mv_governed_build's subject; this scenario's is the calendar's seal and the append."""
     from provisa.federation import query_residency
     from provisa.pgwire import _pipeline
-    from provisa.transpiler.router import Route
 
     async def _govern_and_route(sql, _role_id, **_kw):
-        return SimpleNamespace(route=Route.ENGINE, physical_sql=sql, exec_params=None, columns=None)
+        return engine_plan(sql)
 
     async def _resident(_state, _plan):
         return None

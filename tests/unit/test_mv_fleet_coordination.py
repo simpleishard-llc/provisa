@@ -25,7 +25,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tests.helpers import hold_registered_tables, build_through_a_stand_in_pipeline
+from tests.helpers import RendersTrees, hold_registered_tables, build_through_a_stand_in_pipeline
 from sqlalchemy import insert, select, update
 from provisa.core.schema_org import materialized_views as DEFINITIONS
 from provisa.core.schema_org import mv_build_state as MVT
@@ -229,7 +229,7 @@ async def test_renew_lease_extends_only_for_owner(store):
 # -- the refresh loop consults the shared row, not the per-instance registry -------------------
 
 
-class _FakeEngine:
+class _FakeEngine(RendersTrees):
     """Records SQL; answers the count/introspection probes refresh_mv issues."""
 
     # The engine it stands for names a catalog in its SQL (REQ-1730).

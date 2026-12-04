@@ -55,7 +55,8 @@ from provisa.core.ir_types import (
     to_ir,
     to_sqlalchemy,
 )
-from provisa.federation.replica_address import ReplicaRoute, ReplicaRoutes, address_replicas
+from provisa.federation.replica_address import ReplicaRoute, ReplicaRoutes
+from tests.helpers import addressed_sql as address_replicas
 from provisa.federation.residency import resolve_landing_args
 from provisa.pgwire.catalog_data import _PG_OID_ATTR_META, pg_type_rows
 from provisa.pgwire.catalog_pg17 import TYPES

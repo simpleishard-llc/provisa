@@ -21,7 +21,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tests.helpers import hold_registered_tables, build_through_a_stand_in_pipeline
+from tests.helpers import RendersTrees, hold_registered_tables, build_through_a_stand_in_pipeline
 
 import provisa.mv.refresh as refresh_mod
 from provisa.compiler.sql_gen import CompiledQuery
@@ -58,7 +58,7 @@ STEP3 = [(1, "west", 15, "2026-02-01"), (3, "north", 30, "2026-02-01")]  # id=2 
 TS = ["2026-01-01 00:00:00.000000", "2026-02-01 00:00:00.000000", "2026-03-01 00:00:00.000000"]
 
 
-class DuckEngine:
+class DuckEngine(RendersTrees):
     # The engine it stands for names a catalog in its SQL (REQ-1730).
     engine = SimpleNamespace(catalog_qualified=True)
 
@@ -69,7 +69,7 @@ class DuckEngine:
         self.con = con
 
     def engine_physical(self, sql):
-        return self.address_replicas(sql)
+        return sql
 
     def address_replicas(self, sql):
         return sql  # this stand-in's tables are all read where the statement names them

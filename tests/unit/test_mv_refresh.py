@@ -21,7 +21,7 @@ from types import SimpleNamespace
 import pytest
 
 from provisa.executor.result import QueryResult
-from tests.helpers import RegisteredNames, build_through_a_stand_in_pipeline
+from tests.helpers import engine_plan, RegisteredNames, build_through_a_stand_in_pipeline
 from provisa.mv.models import TableIdentity, JoinPattern, MVDefinition, MVStatus
 from provisa.mv.refresh import _build_refresh_sql, _target_ref, refresh_mv
 from provisa.mv.registry import MVRegistry
@@ -116,18 +116,12 @@ def pipeline(monkeypatch):
     as, planned to the engine."""
     from provisa.federation import query_residency
     from provisa.pgwire import _pipeline
-    from provisa.transpiler.router import Route
 
     calls = SimpleNamespace(routed=[])
 
     async def _govern_and_route(sql, role_id, **_kw):
         calls.routed.append((sql, role_id))
-        return SimpleNamespace(
-            route=Route.ENGINE,
-            physical_sql="SELECT id FROM governed",
-            exec_params=None,
-            columns=None,
-        )
+        return engine_plan("SELECT id FROM governed")
 
     async def _resident(_state, _plan):
         return None
@@ -201,7 +195,6 @@ class TestBuildRefreshSQL:
         from provisa.core import process_region
         from provisa.federation import query_residency
         from provisa.pgwire import _pipeline
-        from provisa.transpiler.router import Route
 
         platform = {
             "regions": [
@@ -217,9 +210,7 @@ class TestBuildRefreshSQL:
 
         async def _govern_and_route(sql, _role, *, session_vars, route_hint, building):
             resolved = _pipeline._resolve_session_settings(sql, session_vars, "postgres")
-            return SimpleNamespace(
-                route=Route.ENGINE, physical_sql=resolved, exec_params=None, columns=None
-            )
+            return engine_plan(resolved)
 
         async def _residency(*_a):
             return None

@@ -16,7 +16,7 @@ is addressed to it. A table is served from its replica when the engine cannot re
 place, or when the operator's setting says its reads come from the replica.
 
 ``replica_routes`` turns that decision into the published map a lowered statement is rewritten
-with (``replica_address.address_replicas``).
+with (``replica_address.addressed_replicas``).
 """
 
 # Requirements: REQ-826, REQ-1912, REQ-1141, REQ-030, REQ-238

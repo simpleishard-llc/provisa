@@ -37,16 +37,19 @@ class ColumnDerivation:  # REQ-862
     transform: str  # the projection expression that produces the output
 
 
-def resolve_column_lineage(sql: str, dialect: str | None = None) -> list[ColumnDerivation]:
+def resolve_column_lineage(
+    sql: str | exp.Expr, dialect: str | None = None
+) -> list[ColumnDerivation]:
     """Resolve per-output-column derivations for a SELECT statement.
 
     Returns one :class:`ColumnDerivation` per projected output column, each naming its
     upstream leaf source columns and the transform expression. ``SELECT *`` and columns
     the parser cannot resolve yield an empty ``sources`` tuple (still recorded, so the
     output column is never silently dropped from the lineage trace). Raises SqlglotError
-    only when the SQL itself cannot be parsed.
+    only when the SQL itself cannot be parsed. A statement given as a tree is read as it is
+    (REQ-913), never written and read again; ``dialect`` then writes each transform.
     """
-    expr = sqlglot.parse_one(sql, dialect=dialect)
+    expr = sql if isinstance(sql, exp.Expr) else sqlglot.parse_one(sql, dialect=dialect)
     selects = list(getattr(expr, "selects", []) or [])
     derivations: list[ColumnDerivation] = []
     for projection in selects:
@@ -57,7 +60,7 @@ def resolve_column_lineage(sql: str, dialect: str | None = None) -> list[ColumnD
         # upstream source column (sqlglot's lineage would otherwise leaf on the alias).
         if output and output != "*" and projection.find(exp.Column) is not None:
             try:
-                node = lineage(output, sql, schema={}, dialect=dialect)
+                node = lineage(output, expr.copy(), schema={}, dialect=dialect)
                 sources = tuple(
                     sorted({n.name for n in node.walk() if not n.downstream and n.name})
                 )

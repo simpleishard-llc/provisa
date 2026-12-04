@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+from tests.helpers import engine_plan, RendersTrees
 import pytest
 
 from provisa.mv.models import MVDefinition
@@ -50,7 +51,7 @@ def _view(semantic: str | None = "SELECT id, home FROM sales.orders") -> MVDefin
     )
 
 
-class _Engine:
+class _Engine(RendersTrees):
     dialect = "duckdb"
 
     def engine_physical(self, sql: str) -> str:
@@ -76,13 +77,7 @@ def pipeline(monkeypatch):
     async def _govern_and_route(sql, role_id, **kw):
         calls.routed.append((sql, role_id, kw))
         route = Route.ENGINE if kw.get("route_hint") == "engine" else calls.route
-        return SimpleNamespace(
-            route=route,
-            physical_sql="SELECT id, home FROM governed",
-            exec_params=None,
-            dialect="postgres",
-            columns=None,
-        )
+        return engine_plan("SELECT id, home FROM governed", route=route, dialect="postgres")
 
     async def _residency(_state, plan):
         calls.resident.append(plan.physical_sql)

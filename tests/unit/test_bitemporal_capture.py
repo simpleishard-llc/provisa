@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+from tests.helpers import RendersTrees
 import duckdb
 import pytest
 
@@ -86,7 +87,7 @@ def _mv(lateness: float = 0.0):
     return mv
 
 
-class _Engine:
+class _Engine(RendersTrees):
     def __init__(self, con):
         self.con = con
 

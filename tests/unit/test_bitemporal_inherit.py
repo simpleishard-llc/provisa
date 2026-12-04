@@ -39,7 +39,7 @@ from provisa.mv.bitemporal_tables import VersionedTable, version_read
 from provisa.mv.models import MVDefinition, MVStatus
 from provisa.mv.refresh import _target_ref, refresh_failure, refresh_mv
 from provisa.mv.registry import MVRegistry
-from tests.helpers import build_through_a_stand_in_pipeline, hold_registered_tables
+from tests.helpers import RendersTrees, build_through_a_stand_in_pipeline, hold_registered_tables
 from sqlglot import exp
 
 
@@ -153,7 +153,7 @@ def test_a_view_otherwise_inherits_nothing(sql, tables):
 # ── a stand-in engine over DuckDB ───────────────────────────────────────────────────────────
 
 
-class DuckEngine:
+class DuckEngine(RendersTrees):
     engine = SimpleNamespace(catalog_qualified=True)
     dialect = "duckdb"
     native_store = "duckdb"

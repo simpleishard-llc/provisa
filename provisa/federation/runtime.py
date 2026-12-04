@@ -218,21 +218,13 @@ class EngineRuntime:  # REQ-825, REQ-840
             )
         return routes
 
-    def address_replicas(self, pg_sql: str) -> str:
-        """``pg_sql`` with each replica-served table at its replica's address (REQ-1912), from the
-        routes published with the registry (``replica_routing.replica_routes``)."""
-        from provisa.federation.replica_address import address_replicas
-
-        routes = self._replica_routes()
-        return pg_sql if routes is None else address_replicas(pg_sql, routes)
-
     def read_address(
         self, catalog: str | None, schema: str, table: str
     ) -> tuple[str | None, str, str]:
         """Where the bound engine reads the table a statement names ``catalog.schema.table``
         (REQ-1912): its replica's address when it is served from its replica, the name itself
         when it is read live. The same published routes and the same refusals as
-        :meth:`address_replicas`, for a statement that is not a query (``ANALYZE``, a catalog
+        :meth:`physical_tree`, for a statement that is not a query (``ANALYZE``, a catalog
         listing of one table)."""
         from provisa.federation.replica_address import read_address
 
@@ -284,20 +276,27 @@ class EngineRuntime:  # REQ-825, REQ-840
 
         REQ-135: each view the statement names (under the org's derived catalog, as
         :meth:`read_ref` names one) is first answered as the query pipeline answers it
-        (``mv.view_read.answer_views``): a view has no address on any engine."""
-        from provisa.mv.view_read import answer_views, lowered_view_catalog
+        (``mv.view_read.answered_views``): a view has no address on any engine.
+
+        REQ-913: both are steps of the statement's tree, read once (the backend's
+        :meth:`statement`) where one applies, and rendered once with the physical tree."""
+        from provisa.mv.view_read import answered_views, lowered_view_catalog
 
         view_map = self._state.view_sql_map
-        # A lowered statement names a view only under the derived catalog, quoted (quoted_name):
-        # a statement that does not name it reads no view, and is not parsed for one.
-        if view_map and f'"{lowered_view_catalog(self._state)}".' in pg_sql:
-            pg_sql = answer_views(pg_sql, view_map, self._state)
+        # REQ-913: walk-test -- a lowered statement names a view only under the derived catalog,
+        # quoted (quoted_name): a statement that does not name it reads no view.
+        names_views = bool(view_map) and f'"{lowered_view_catalog(self._state)}".' in pg_sql
+        if not names_views and self.engine.catalog_qualified:
+            # REQ-2236: a statement built from registered tables, not compiled from a graph IR.
+            return self.transpile_physical(pg_sql, generated=False)
+        tree = self._backend.statement(pg_sql)
+        if names_views:
+            tree = answered_views(tree, view_map, self._state)
         if not self.engine.catalog_qualified:
-            from provisa.compiler.sql_rewrite import fold_catalog_into_schema
+            from provisa.compiler.naming import fold_catalogs
 
-            pg_sql = fold_catalog_into_schema(pg_sql)
-        # REQ-2236: a statement built from registered tables, not compiled from a graph IR.
-        return self.transpile_physical(pg_sql, generated=False)
+            fold_catalogs(tree)
+        return self.render(self.physical_tree(tree, generated=False))
 
     def connector_pushdown(self, source):
         """The bound engine's declared pushdown Capability for ``source`` — the same

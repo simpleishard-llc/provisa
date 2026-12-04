@@ -817,7 +817,7 @@ class NativeEngineBackend(EngineBackend):
                         table=address.table,
                         replace=outcome == "recreated",
                     )
-            except Exception as exc:  # allow-ble: any failure to reconcile IS this table's state — recorded, logged, and raised to every read that names it (replica_address.address_replicas); the other tables still reconcile
+            except Exception as exc:  # allow-ble: any failure to reconcile IS this table's state — recorded, logged, and raised to every read that names it (replica_address.addressed_replicas); the other tables still reconcile
                 self._unreconciled[(src.id, table_name)] = exc
                 _log.error(
                     "%s: the replica of %s.%s.%s could not be reconciled; reads of it are "

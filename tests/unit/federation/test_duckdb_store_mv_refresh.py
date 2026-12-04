@@ -20,7 +20,7 @@ import asyncio
 
 import pytest
 
-from tests.helpers import build_through_a_stand_in_pipeline
+from tests.helpers import RendersTrees, build_through_a_stand_in_pipeline
 
 from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
 from provisa.mv.bitemporal import MODE_DELTA, BitemporalSpec
@@ -29,7 +29,7 @@ from provisa.mv.refresh import apply_bitemporal_append, reclaim_removed_mvs, ref
 from provisa.mv.registry import MVRegistry
 
 
-class _Engine:
+class _Engine(RendersTrees):
     """The engine-terminal surface refresh uses, over a real DuckDB runtime."""
 
     dialect = "duckdb"
@@ -38,7 +38,7 @@ class _Engine:
         self.rt = rt
 
     def engine_physical(self, sql):
-        return self.address_replicas(sql)
+        return sql
 
     def address_replicas(self, sql):
         return sql  # this stand-in's tables are all read where the statement names them

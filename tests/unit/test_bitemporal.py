@@ -12,22 +12,33 @@ import pytest
 
 from datetime import datetime
 
+import sqlglot
+import sqlglot.expressions as exp
+
 from provisa.mv.bitemporal import (
     timestamp_node,
     MODE_DELTA,
     MODE_SNAPSHOT,
     BitemporalSpec,
-    append_sql,
+    append_trees,
     as_of_valid_predicate,
-    create_sql,
-    current_state_sql,
-    reconstruct_as_of_sql,
+    create_tree,
+    current_state,
+    reconstruct_as_of,
     system_columns_ddl,
 )
+from provisa.transpiler.transpile import written
 
-TARGET = '"mvcat"."tenant_mv"."mv_orders"'
+TARGET = exp.table_("mv_orders", db="tenant_mv", catalog="mvcat", quoted=True)
+TARGET_SQL = '"mvcat"."tenant_mv"."mv_orders"'
 COLS = ["id", "region", "amount"]
-SELECT = "SELECT id, region, amount FROM base"
+SELECT = sqlglot.parse_one("SELECT id, region, amount FROM base")
+NOW = timestamp_node(datetime(2026, 7, 20))
+
+
+def _appended(spec: BitemporalSpec, dialect: str = "duckdb") -> list[str]:
+    """The append statements over ``SELECT``, each written once in ``dialect`` (REQ-913)."""
+    return [written(s, dialect) for s in append_trees(TARGET, SELECT, spec, COLS, NOW)]
 
 
 def _snap() -> BitemporalSpec:
@@ -74,9 +85,7 @@ def test_system_columns_delta_adds_op():
 
 
 def _all_write_sql(spec: BitemporalSpec) -> list[str]:
-    return [create_sql(TARGET, SELECT, spec, "TIMESTAMP '2026-07-20 00:00:00'")] + append_sql(
-        TARGET, SELECT, spec, COLS, "TIMESTAMP '2026-07-20 00:00:00'", "duckdb"
-    )
+    return [written(create_tree(TARGET, SELECT, spec, NOW), "duckdb")] + _appended(spec)
 
 
 @pytest.mark.parametrize("spec", [_snap(), _delta()])
@@ -94,52 +103,53 @@ def test_maintenance_is_pure_append(spec):
 
 
 def test_snapshot_append_is_single_insert_of_whole_dataset():
-    stmts = append_sql(TARGET, SELECT, _snap(), COLS, "TIMESTAMP '2026-07-20 00:00:00'", "duckdb")
+    stmts = _appended(_snap())
     assert len(stmts) == 1
     sql = stmts[0]
-    assert sql.startswith(f"INSERT INTO {TARGET}")
+    assert sql.startswith(f"INSERT INTO {TARGET_SQL}")
     assert '"sys_recorded_at"' in sql
     assert "NOT EXISTS" not in sql  # snapshot does no diff at all
 
 
 def test_snapshot_reconstruct_picks_latest_batch():
-    sql = reconstruct_as_of_sql(TARGET, _snap(), COLS, ts_sql=None)
-    assert f'MAX("sys_recorded_at") FROM {TARGET}' in sql
+    sql = written(reconstruct_as_of(TARGET, _snap(), COLS, None), "duckdb")
+    assert f'MAX("sys_recorded_at") FROM {TARGET_SQL}' in sql
     assert "ROW_NUMBER" not in sql
 
 
 def test_snapshot_reconstruct_as_of_bounds_the_batch():
-    sql = reconstruct_as_of_sql(TARGET, _snap(), COLS, ts_sql="TIMESTAMP '2026-01-01 00:00:00'")
-    assert "WHERE \"sys_recorded_at\" <= TIMESTAMP '2026-01-01 00:00:00'" in sql
+    at = timestamp_node(datetime(2026, 1, 1))
+    sql = written(reconstruct_as_of(TARGET, _snap(), COLS, at), "duckdb")
+    assert "WHERE \"sys_recorded_at\" <= CAST('2026-01-01 00:00:00.000000' AS TIMESTAMP)" in sql
 
 
 # ── delta mode ────────────────────────────────────────────────────────────────
 
 
 def test_delta_append_is_upserts_then_tombstones():
-    stmts = append_sql(TARGET, SELECT, _delta(), COLS, "TIMESTAMP '2026-07-20 00:00:00'", "duckdb")
+    stmts = _appended(_delta())
     assert len(stmts) == 2
     upserts, tombstones = stmts
     assert "'upsert'" in upserts and "NOT EXISTS" in upserts
     assert "'delete'" in tombstones and "NOT EXISTS" in tombstones
     # both are appends
-    assert upserts.startswith(f"INSERT INTO {TARGET}")
-    assert tombstones.startswith(f"INSERT INTO {TARGET}")
+    assert upserts.startswith(f"INSERT INTO {TARGET_SQL}")
+    assert tombstones.startswith(f"INSERT INTO {TARGET_SQL}")
 
 
 def test_delta_uses_null_safe_equality_ansi():
-    stmts = append_sql(TARGET, SELECT, _delta(), COLS, "TIMESTAMP '2026-07-20 00:00:00'", "duckdb")
+    stmts = _appended(_delta())
     assert "IS NOT DISTINCT FROM" in stmts[0]
 
 
 def test_delta_uses_spaceship_on_mysql():
-    stmts = append_sql(TARGET, SELECT, _delta(), COLS, "TIMESTAMP '2026-07-20 00:00:00'", "mysql")
+    stmts = _appended(_delta(), "mysql")
     assert "<=>" in stmts[0]
     assert "IS NOT DISTINCT FROM" not in stmts[0]
 
 
 def test_delta_reconstruct_folds_latest_per_key_dropping_tombstones():
-    sql = reconstruct_as_of_sql(TARGET, _delta(), COLS, ts_sql=None)
+    sql = written(reconstruct_as_of(TARGET, _delta(), COLS, None), "duckdb")
     assert "ROW_NUMBER() OVER" in sql
     assert 'PARTITION BY "id"' in sql
     assert "_rn = 1" in sql
@@ -147,9 +157,7 @@ def test_delta_reconstruct_folds_latest_per_key_dropping_tombstones():
 
 
 def test_current_state_is_reconstruct_now():
-    assert current_state_sql(TARGET, _delta(), COLS) == reconstruct_as_of_sql(
-        TARGET, _delta(), COLS, ts_sql=None
-    )
+    assert current_state(TARGET, _delta(), COLS) == reconstruct_as_of(TARGET, _delta(), COLS, None)
 
 
 # ── valid time (business time supplied by the view) ──────────────────────────

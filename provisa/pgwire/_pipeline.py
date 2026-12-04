@@ -122,6 +122,12 @@ class _Plan:
     exec_sql: str | None = field(default=None)
     # the engine-specific: fully qualified SQL ready to run
     physical_sql: str | None = field(default=None)
+    # REQ-913: the physical statement as its tree (``EngineRuntime.physical_tree``), on an ENGINE
+    # plan: ``physical_sql`` is its render (or the EXPLAIN of it). A statement built over it (a
+    # view build's CREATE AS, INSERT, snapshot or delta, ``mv.governed_build``) embeds a copy and
+    # is written once by ``EngineRuntime.render``; the tree is kept with the governed statement,
+    # so it is never changed in place.
+    physical_tree: Any = field(default=None, repr=False)
     # REQ-1322: the metric expansion in SEMANTIC terms — the grouped aggregate over the registered
     # schema.table names, as the expansion stage produced it and before any physical lowering. This
     # is the only expansion form a user can paste back into an editor: physical_sql names source
@@ -573,7 +579,7 @@ async def _optimize_and_route(
     if decision.route == Route.ENGINE and not is_mutation:
         # REQ-2000: a live-only table the engine reads is read live for this statement -- its
         # part of it -- and handed to the engine; it has no replica.
-        _live, _live_inline = await _read_live_parts(exec_sql, governed_sql, ctx, state, table_ids)
+        _live, _live_inline = await _read_live_parts(exec_sql, governed_tree, ctx, state, table_ids)
         exec_sql = build_values_ctes_sql(exec_sql, _live_inline)
         if _live:
             exec_sql = rewrite_all_from_cache(exec_sql, _live)
@@ -608,11 +614,12 @@ def _view_answering(
 
 
 async def _read_live_parts(
-    exec_sql: str, governed_sql: str, ctx, state, table_ids: tuple[int, ...]
+    exec_sql: str, governed_tree: Any, ctx, state, table_ids: tuple[int, ...]
 ) -> tuple[dict, dict]:
     """The live-only tables an engine-answered statement reads, each read live for it
     (``federation.live_only``), by the name the statement gives it: the cache rewrites of those
-    landed, and the rows of those inlined (a TTL of 0, REQ-1986)."""
+    landed, and the rows of those inlined (a TTL of 0, REQ-1986). Each part is cut from the
+    governed statement's tree lowered to its physical names (REQ-913), never from its text."""
     from provisa.api.data.materialization import mat_live_part
     from provisa.compiler.naming import apply_sql_name
     from provisa.compiler.nf_extractor import find_api_table_names
@@ -621,9 +628,10 @@ async def _read_live_parts(
     tables = live_only_tables(state, table_ids)
     if not tables:
         return {}, {}
-    from provisa.compiler.sql_rewrite import rewrite_semantic_to_physical
+    from provisa.compiler.sql_rewrite import lowered_to_physical
 
-    physical = rewrite_semantic_to_physical(governed_sql, ctx)
+    # The governed tree is read and never changed (_optimize_and_route): it is lowered as a copy.
+    physical = lowered_to_physical(governed_tree.copy(), ctx)
     named = {apply_sql_name(tn): tn for tn in find_api_table_names(exec_sql)}
     rewrites: dict = {}
     inline: dict = {}
@@ -761,6 +769,21 @@ async def _kept_engine_form(
     form = await derive()
     memo["engine_form"] = (exec_sql, engine, zone, form)
     return form
+
+
+async def _kept_physical(
+    memo: dict[str, Any], exec_sql: str, state: Any, derive: Callable[[], Awaitable[Any]]
+) -> tuple[Any, str]:
+    """:func:`_kept_engine_form` of the routed statement's physical tree (``derive``) with its
+    render: the tree and its text, kept together (REQ-913). The text is written from a copy, so
+    the kept tree is the one the federation runtime produced."""
+    engine = state.federation_engine
+
+    async def _forms() -> tuple[Any, str]:
+        tree = await derive()
+        return tree, engine.render(tree.copy())
+
+    return await _kept_engine_form(memo, exec_sql, state, _forms)
 
 
 def _kept_span_attrs(
@@ -3462,9 +3485,9 @@ async def route_governed(
     # narrower mechanism for neo4j read performance: it caches individual rows by a trusted,
     # declared PK, never reconstructs a join. A single-source neo4j query now always falls through
     # to Route.ENGINE (materialize-then-join), unconditionally.
-    async def _engine_physical(_qualified: str) -> str:
-        """The routed catalog-physical statement in the engine's own SQL (see
-        :func:`_kept_engine_form`, which keeps it with the governed statement)."""
+    async def _engine_physical(_qualified: str) -> Any:
+        """The routed catalog-physical statement as the engine's physical tree (see
+        :func:`_kept_physical`, which keeps it and its render with the governed statement)."""
         from provisa.api.region_ops_views import table_catalogs as region_table_catalogs
         from provisa.federation.query_residency import other_region_read_catalogs
 
@@ -3576,8 +3599,8 @@ async def route_governed(
         from provisa.compiler.sql_rewrite import unalias_write_target
 
         _qualified = unalias_write_target(_qualified)
-        # REQ-2236: SQL a client wrote.
-        return state.federation_engine.transpile_physical(_qualified, generated=False)
+        # REQ-2236: SQL a client wrote. REQ-913: the physical statement as its tree.
+        return state.federation_engine.physical_tree(_qualified, generated=False)
 
     await _await_source_servers(decision, _sources, state)
     if decision.route == Route.ENGINE:
@@ -3613,7 +3636,7 @@ async def route_governed(
         _qualified = read_snapshots(_qualified, ctx, _travel)
 
         _routed_sql = _qualified
-        physical_sql = await _kept_engine_form(
+        physical_tree, physical_sql = await _kept_physical(
             governed.memo, _routed_sql, state, lambda: _engine_physical(_routed_sql)
         )
         _stages = None
@@ -3639,6 +3662,7 @@ async def route_governed(
             dialect=state.federation_engine.dialect,
             exec_params=exec_params,
             physical_sql=physical_sql,
+            physical_tree=physical_tree,
             semantic_sql=_metric_semantic_sql,  # REQ-1322
             materialize=deliver,  # REQ-1194/REQ-1195: sink delivery inherited by every transport
             auto_deliver=auto_deliver,  # REQ-1224: buffered-transport auto threshold (terminal decides)
@@ -3729,9 +3753,10 @@ async def route_governed(
         _routed_sql = _qualified
 
         async def _engine_landing() -> str:
-            return await _kept_engine_form(
+            _, landing = await _kept_physical(
                 governed.memo, _routed_sql, state, lambda: _engine_physical(_routed_sql)
             )
+            return landing
 
         _stages = None
         if explain is not None:
@@ -6823,10 +6848,10 @@ async def _route_compiled(
             reason="buffered-transport auto-delivery",
         )
 
-    async def _engine_form(_exec_sql: str) -> tuple[str, str]:
+    async def _engine_form(_exec_sql: str) -> tuple[str, Any, str]:
         """The routed catalog-physical statement as the engine runs it: the literal-predicate
-        carry and catalog fold applied, and that text in the engine's own SQL (see
-        :func:`_kept_engine_form`, which keeps both with the governed statement)."""
+        carry and catalog fold applied, and that text as the engine's physical tree with its
+        render (see :func:`_kept_engine_form`, which keeps them with the governed statement)."""
         from provisa.federation.query_residency import other_region_read_catalogs
 
         _known_cats = (
@@ -6878,11 +6903,13 @@ async def _route_compiled(
             from provisa.compiler.sql_rewrite import push_nf_into_subqueries
 
             _exec_sql = push_nf_into_subqueries(_exec_sql)
-        # REQ-2236: the compiled path's statement is Provisa's own, from a graph IR.
-        return _exec_sql, state.federation_engine.transpile_physical(_exec_sql, generated=True)
+        # REQ-2236: the compiled path's statement is Provisa's own, from a graph IR. REQ-913: the
+        # physical statement as its tree, written from a copy so the kept tree stays as produced.
+        _tree = state.federation_engine.physical_tree(_exec_sql, generated=True)
+        return _exec_sql, _tree, state.federation_engine.render(_tree.copy())
 
-    async def _engine_forms(_routed_sql: str) -> tuple[str, str]:
-        _engine_sql, _physical = await _kept_engine_form(
+    async def _engine_forms(_routed_sql: str) -> tuple[str, Any, str]:
+        _engine_sql, _tree, _physical = await _kept_engine_form(
             memo, _routed_sql, state, lambda: _engine_form(_routed_sql)
         )
         # REQ-041/402: RLS is added to the governed semantic SQL as a
@@ -6893,9 +6920,12 @@ async def _route_compiled(
         from provisa.core.request_context import session_vars_for
 
         _session_vars = session_vars_for(state.roles.get(role_id))  # REQ-1682
-        return _engine_sql, _resolve_session_settings(
-            _physical, _session_vars, state.federation_engine.dialect
-        )
+        # REQ-913: walk-test -- a statement naming no current_setting has no term to resolve;
+        # what is resolved is decided on the tree (resolve_settings), never on the text.
+        if "current_setting" not in _physical.lower():
+            return _engine_sql, _tree, _physical
+        _resolved = resolve_settings(_tree, _session_vars)  # a resolved copy of the kept tree
+        return _engine_sql, _resolved, state.federation_engine.render(_resolved.copy())
 
     # (Removed 2026-09-26, REQ-1864 reversal:) a single-source neo4j pattern previously
     # reverse-compiled governed_sql back to Cypher (best_effort_cypher_for_sql) and forced
@@ -6910,7 +6940,7 @@ async def _route_compiled(
 
         # REQ-2100: a code source's own statement the engine runs after all is landed for it.
         _exec_sql, exec_params = await land_direct_reads(_exec_sql, exec_params, state, _table_ids)
-        _exec_sql, physical_sql = await _engine_forms(_exec_sql)
+        _exec_sql, physical_tree, physical_sql = await _engine_forms(_exec_sql)
         _hints = _engine_session_hints(
             state, sources, session_props, _exec_sql, writes=_is_write, tree=_compiled_tree
         )
@@ -6932,6 +6962,7 @@ async def _route_compiled(
             exec_params=exec_params,
             exec_sql=_exec_sql,
             physical_sql=physical_sql,
+            physical_tree=physical_tree,
             session_hints=_hints,
             materialize=deliver,  # REQ-1194/REQ-1195: sink delivery inherited by every transport
             auto_deliver=auto_deliver,  # REQ-1224: buffered-transport auto threshold (terminal decides)
@@ -7019,7 +7050,7 @@ async def _route_compiled(
         _routed_sql = _exec_sql
 
         async def _engine_landing() -> str:
-            return (await _engine_forms(_routed_sql))[1]
+            return (await _engine_forms(_routed_sql))[2]
 
         _stages = None
         if explain is not None:

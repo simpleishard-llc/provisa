@@ -40,7 +40,7 @@ from provisa.federation.replica_address import (
 )
 from provisa.federation.replica_guard import ReplicaUnavailable
 from provisa.federation.runtime import EngineRuntime
-from tests.helpers import build_through_a_stand_in_pipeline
+from tests.helpers import engine_plan, build_through_a_stand_in_pipeline
 
 pytestmark = pytest.mark.unit
 
@@ -363,7 +363,6 @@ def _model(monkeypatch, *tables: tuple[str, str, str]) -> SimpleNamespace:
     from provisa.api.app import state
     from provisa.federation import query_residency, registry_view
     from provisa.pgwire import _pipeline
-    from provisa.transpiler.router import Route
 
     monkeypatch.setattr(
         state,
@@ -400,9 +399,7 @@ def _model(monkeypatch, *tables: tuple[str, str, str]) -> SimpleNamespace:
 
     async def _govern_and_route(sql, _role, **_kw):
         calls.routed.append(sql)
-        return SimpleNamespace(
-            route=Route.ENGINE, physical_sql="SELECT 1", exec_params=None, columns=None
-        )
+        return engine_plan("SELECT 1")
 
     async def _resident(_state, plan):
         calls.resident.append(plan.physical_sql)

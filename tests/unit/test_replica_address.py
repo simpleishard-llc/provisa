@@ -26,11 +26,11 @@ import pytest
 from provisa.federation import engine as engine_module
 from provisa.federation.backend import EngineBackend
 from provisa.federation.engine import _ENGINE_BUILDERS, build_engine
+from tests.helpers import addressed_sql as address_replicas
 from provisa.federation.replica_address import (
     AmbiguousReplica,
     ReplicaRoute,
     ReplicaRoutes,
-    address_replicas,
     export_view_address,
     engine_table_keys,
     is_replicas_schema,
