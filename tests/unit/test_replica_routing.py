@@ -25,6 +25,8 @@ values are best effort. These cases pin, for every value:
 
 from __future__ import annotations
 
+import sqlglot
+
 from types import SimpleNamespace
 
 import pytest
@@ -258,6 +260,7 @@ def _route(state: SimpleNamespace, table_ids, sources, hint=None):
         steward_hint=hint,
         operator_floor=operator_floor(state, table_ids),
         statement="SELECT 1",
+        tree=sqlglot.parse_one("SELECT 1", read="postgres"),
     )
 
 

@@ -27,6 +27,7 @@ import pytest
 
 from provisa.api.flight.catalog import CatalogColumn, CatalogTable
 from provisa.api import catalog_commands
+from provisa.api.errors import ApiError
 from provisa.api.mcp import tools
 from provisa.compiler.sql_types import JoinMeta, TableMeta
 from provisa.executor.result import QueryResult
@@ -168,8 +169,9 @@ async def test_list_tables(state):
 
 
 async def test_list_tables_unknown_schema(state):
-    with pytest.raises(ValueError):
+    with pytest.raises(ApiError) as refused:
         await catalog_commands.list_tables(state, "analyst", "nope")
+    assert (refused.value.status_code, refused.value.code) == (404, "schema.domain_not_found")
 
 
 async def test_describe_table(state):
@@ -211,8 +213,9 @@ async def test_describe_table_says_how_a_bitemporal_table_travels_in_time(state,
 
 
 async def test_describe_table_not_found(state):
-    with pytest.raises(ValueError):
+    with pytest.raises(ApiError) as refused:
         await catalog_commands.describe_table(state, "analyst", "sales", "ghost")
+    assert (refused.value.status_code, refused.value.code) == (404, "schema.table_not_found")
 
 
 # --- semantic name normalization -------------------------------------------
@@ -741,8 +744,9 @@ async def test_graphql_field_names_jsonapi_openapi_paths_use_the_raw_domain_id(s
 
 
 async def test_graphql_field_names_unknown_table_raises(state):
-    with pytest.raises(ValueError):
+    with pytest.raises(ApiError) as refused:
         await catalog_commands.graphql_field_names(state, "analyst", "sales", "ghost")
+    assert (refused.value.status_code, refused.value.code) == (404, "schema.table_not_found")
 
 
 async def test_graphql_field_names_not_in_any_compiled_schema_raises(state):
@@ -752,8 +756,9 @@ async def test_graphql_field_names_not_in_any_compiled_schema_raises(state):
         "provisa.api.admin._graphql_field_name.resolve_graphql_field_name",
         return_value=None,
     ):
-        with pytest.raises(ValueError):
+        with pytest.raises(ApiError) as refused:
             await catalog_commands.graphql_field_names(state, "analyst", "sales", "orders")
+    assert (refused.value.status_code, refused.value.code) == (404, "schema.table_not_in_graphql")
 
 
 # --- REQ-1848: Cypher field-name authority -----------------------------------
@@ -786,8 +791,9 @@ async def test_cypher_field_names_returns_the_compiled_label_maps_real_names(sta
 
 
 async def test_cypher_field_names_unknown_table_raises(state):
-    with pytest.raises(ValueError):
+    with pytest.raises(ApiError) as refused:
         await catalog_commands.cypher_field_names(state, "analyst", "sales", "ghost")
+    assert (refused.value.status_code, refused.value.code) == (404, "schema.table_not_found")
 
 
 async def test_cypher_field_names_not_in_compiled_graph_schema_raises(state):
@@ -795,8 +801,9 @@ async def test_cypher_field_names_not_in_compiled_graph_schema_raises(state):
 
     fake_label_map = SimpleNamespace(nodes={})
     with patch("provisa.api.rest.cypher_exec._build_label_map", return_value=fake_label_map):
-        with pytest.raises(ValueError):
+        with pytest.raises(ApiError) as refused:
             await catalog_commands.cypher_field_names(state, "analyst", "sales", "orders")
+    assert (refused.value.status_code, refused.value.code) == (404, "schema.table_not_in_cypher")
 
 
 # --- REQ-1852: full NL-pipeline generation for all Explore surfaces --------
@@ -850,8 +857,10 @@ async def test_generate_explore_queries_enforces_the_same_nl_rate_limit(state):
     state.config.nl = SimpleNamespace(rate_limit=5)
     state.rate_limiter = SimpleNamespace(allow=AsyncMock(return_value=(False, 12.0)))
 
-    with pytest.raises(ValueError, match="rate limit"):
+    with pytest.raises(ApiError, match="rate limit") as refused:
         await search_commands.generate_explore_queries(state, "analyst", "top orders by revenue")
+    assert (refused.value.status_code, refused.value.code) == (429, "commands.nl_rate_limited")
+    assert refused.value.headers == {"Retry-After": "12"}
 
     state.rate_limiter.allow.assert_called_once_with("rl:nl:analyst", 5, 60.0)
 

@@ -1016,8 +1016,9 @@ class GlossaryTermRetirement(BaseModel):  # REQ-2144
 class EntityGroundingConfig(BaseModel):  # REQ-2281
     """A column grounded to an entity's term, with its confirmed role: a table by its virtual name
     (alias, else table name, as a relationship names it), the column, the role, the key space (an
-    identifier's kind, an attribute's name) and an attribute's survivorship rule. ``term`` names a
-    narrower term (a kind of the entity's) the column grounds instead; unset, the entity's own."""
+    identifier's kind, an attribute's name), an attribute's survivorship rule and a delimited alias
+    column's separator. ``term`` names a narrower term (a kind of the entity's) the column grounds
+    instead; unset, the entity's own."""
 
     table: str
     column: str
@@ -1025,6 +1026,10 @@ class EntityGroundingConfig(BaseModel):  # REQ-2281
     key_space: str | None = None
     survivorship: str | None = None
     term: str | None = None
+    # REQ-2281 (amended 2026-12-03, column aliases): a delimited alias column's separator, the
+    # literal its text is split on. Only an alias grounding on a text column states one; confirming
+    # the role refuses it by name otherwise (provisa.entities.groundings.confirm_role).
+    separator: str | None = None
 
 
 class EntityColumnConfig(BaseModel):  # REQ-2281
@@ -1056,7 +1061,7 @@ class EntityBlockConfig(
     model_config = ConfigDict(extra="forbid")
 
     # REQ-2281 (amended 2026-12-03): resolved (matched from its groundings) or keyed (amendment
-    # cddda6318b, its own job: the store refuses it until its build path lands).
+    # cddda6318b: recognized by its authoritative source's key, a grounding with role "key").
     kind: Literal["resolved", "keyed"] = "resolved"
     groundings: list[EntityGroundingConfig] = Field(default_factory=list)
     canonical: list[EntityColumnConfig] = Field(default_factory=list)

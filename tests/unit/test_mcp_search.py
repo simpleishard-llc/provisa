@@ -18,6 +18,7 @@ import pytest
 from provisa.api.flight.catalog import CatalogColumn, CatalogTable
 from provisa.api.mcp import search as search_mod
 from provisa.api import search_commands
+from provisa.api.errors import ApiError
 from provisa.api.mcp import tools
 from tests.role_state import RoleState
 from tests.unit.mcp_described import metas_for, serve_whole
@@ -179,8 +180,12 @@ class TestSearchCatalogTool:
     async def test_blank_query_rejected(self, monkeypatch):
         state = _state()
         await self._prime(monkeypatch, state)
-        with pytest.raises(ValueError, match="search text"):
+        with pytest.raises(ApiError, match="query is required") as refused:
             await search_commands.search_catalog(state, "analyst", "   ", k=3)
+        assert (refused.value.status_code, refused.value.code) == (
+            400,
+            "commands.argument_required",
+        )
 
 
 async def _catalog_async():

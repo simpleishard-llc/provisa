@@ -17,7 +17,7 @@ Supports PG SQL → Trino, and PG SQL → any target dialect for direct executio
 
 import functools
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 import sqlglot
 from sqlglot.dialects.postgres import Postgres
@@ -36,6 +36,7 @@ from provisa.transpiler import (
     pg_syntax,
     zoned_instants,
 )
+from provisa.transpiler.bind_style import BindStyle, BoundStatement, bound_text
 from provisa.transpiler.metadata_server_forms import SERVER_FORM_RAISE
 from provisa.transpiler.native_json import resolve_native_json
 from provisa.transpiler.native_subtype import resolve_reads
@@ -192,12 +193,25 @@ def _trino_rewrites(tree: exp.Expr) -> exp.Expr:
     own reads (rewrite_instants_for_trino) read what they wrote, so they run on the tree before
     it is written."""
     tree = _rewrite_epoch_of_timestamp_for_trino(tree)
+    tree = _every_match_for_trino(tree)
     tree = _rewrite_json_build_object_for_trino(tree)
     tree = _rewrite_json_arrayagg_for_trino(tree)
     tree = _rewrite_empty_json_list_for_trino(tree)
     tree = _rewrite_regex_backreferences_for_trino(tree)
     tree = _rewrite_json_size_for_trino(tree)
     return _rewrite_to_json_for_trino(tree)
+
+
+def _every_match_for_trino(tree: exp.Expr) -> exp.Expr:
+    """``tree`` with the 'g' flag taken off each REGEXP_REPLACE a form wrote after the grid's
+    regexp_replace row read the statement's own (macaddr8_eq's, REQ-2167): Trino's three-argument
+    REGEXP_REPLACE replaces every match, and it has no fourth. The text path dropped it where it
+    read Trino's text back (REQ-913)."""
+    for node in tree.find_all(exp.RegexpReplace):
+        flag = node.args.get("modifiers")
+        if isinstance(flag, exp.Literal) and flag.is_string and flag.this == "g":
+            node.set("modifiers", None)
+    return tree
 
 
 #: openCypher's ArgumentError (NumberOutOfRange) for a range's zero step, as the engine raises it.
@@ -854,7 +868,7 @@ def transpile_to_duckdb(pg_sql: str, *, generated: bool) -> str:  # REQ-066, REQ
     return duckdb_sql
 
 
-class _DuckDBInput(Postgres):
+class DuckDBInput(Postgres):
     """PostgreSQL as a statement for DuckDB is read: to_char and to_hex as the calls they are
     (to_char.CallsKept, pg_functions' _HexKept), which DuckDB's forms of them read."""
 
@@ -877,7 +891,7 @@ def _duckdb_form(pg_sql: str, generated: bool) -> str:
     on each run, its plan kept or not. A refusal raises and is not kept."""
     # REQ-913: client-statement -- the statement as the engine is given it, read once; every step
     # after this reads and writes the tree.
-    tree = sqlglot.parse_one(pg_sql, read=_DuckDBInput)
+    tree = sqlglot.parse_one(pg_sql, read=DuckDBInput)
     said = pg_sql
     # REQ-2236: a literal PostgreSQL's input refuses raises its error before any form reads it.
     refuse_past_inputs(said, tree)
@@ -885,7 +899,7 @@ def _duckdb_form(pg_sql: str, generated: bool) -> str:
     for step in _duckdb_input_steps():
         before = hash(tree)
         tree = step(said, tree)
-        said = _said_again(tree, said, before)
+        said = said_again(tree, said, before)
     tree, identify = _lowered(
         tree,
         said,
@@ -2245,11 +2259,17 @@ def _statement(pg_sql: str | exp.Expr) -> tuple[exp.Expr, str]:
     return sqlglot.parse_one(pg_sql, read="postgres"), pg_sql
 
 
-def _said_again(tree: exp.Expr, said: str, before: int) -> str:
+def said_again(tree: exp.Expr, said: str, before: int) -> str:
     """``said``, or the text of ``tree`` where a step changed the tree since its hash was
     ``before``: the mention tests after it read what the steps before them wrote (REQ-913:
     walk-test)."""
     return said if hash(tree) == before else tree.sql(dialect="postgres")
+
+
+def _said_now(tree: exp.Expr, said: str, before: int) -> tuple[str, int]:
+    """:func:`_said_again`, and the hash of ``tree`` the next step's change is told by."""
+    now = hash(tree)
+    return (said if now == before else tree.sql(dialect="postgres")), now
 
 
 def transpile(
@@ -2311,17 +2331,61 @@ def transpile(
     return _written(tree, target_dialect, identify)
 
 
-def _written(tree: exp.Expr, target_dialect: str, identify: bool) -> str:
-    """``tree`` written in ``target_dialect``: the one place a statement becomes text (REQ-913)."""
-    from provisa.observability.stage_trace import trace_stage
+def transpile_bound(
+    pg_sql: str | exp.Expr,
+    target_dialect: str,
+    style: BindStyle,
+    values: Sequence[object],  # object-ok: the statement's bound values, of any bindable type
+    *,
+    wrap: Callable[[exp.Expr], exp.Expr] | None = None,
+    pgvector: bool = False,
+    quote_identifiers: bool = False,
+    column_types: ColumnTypes | None = None,
+    generated: bool,
+    engine_kind: str | None = None,
+    json_build_object: bool = False,
+) -> BoundStatement:  # REQ-913
+    """:func:`transpile` for a driver: the statement lowered as :func:`transpile` lowers it,
+    ``wrap`` (a :mod:`bind_style` tree wrapper the driver runs it in, or None for none) applied
+    to the lowered tree, and the one render writing each parameter in the driver's ``style``
+    with ``values`` (the ``$N`` values, ``$1`` first) in the order the driver binds them."""
+    tree, said = _statement(pg_sql)
+    tree, identify = _lowered(
+        tree,
+        said,
+        target_dialect,
+        pgvector=pgvector,
+        quote_identifiers=quote_identifiers,
+        column_types=column_types,
+        generated=generated,
+        engine_kind=engine_kind,
+        json_build_object=json_build_object,
+    )
+    if wrap is not None:
+        # The wrapper becomes the root, so a root a step lifted out of its parent is wrapped as
+        # its own copy, its parent left as it was.
+        tree = wrap(tree.copy() if tree.parent is not None else tree)
+    bound = bound_text(tree, target_dialect, identify, style, values)
+    _traced(target_dialect, bound.text)
+    return bound
 
+
+def _written(tree: exp.Expr, target_dialect: str, identify: bool) -> str:
+    """``tree`` written in ``target_dialect``: the one place a statement becomes text (REQ-913).
+    :func:`transpile_bound` writes it with a driver's bind style (``bind_style.bound_text``)."""
     # In place, the tree being this call's; a root a step lifted out of its parent keeps its copy,
     # for the generator reads a root's parent.
     result = tree.sql(dialect=target_dialect, identify=identify, copy=tree.parent is not None)
     if target_dialect == "trino":
         result = pg_forms_geometric.routines_head(tree) + result
-    trace_stage(f"transpile.{target_dialect}", result)
+    _traced(target_dialect, result)
     return result
+
+
+def _traced(target_dialect: str, result: str) -> None:
+    from provisa.observability.stage_trace import trace_stage
+
+    trace_stage(f"transpile.{target_dialect}", result)
 
 
 def _lowered(
@@ -2350,17 +2414,27 @@ def _lowered(
         refuse_past_range(said, tree)
     # REQ-2167: a call ClickHouse answers in DuckDB's form, held out of what follows.
     tree, ported = polyfill_ported.held_out(said, tree, target_dialect, generated=generated)
+    # From here each step's mention test reads what the steps before it wrote (REQ-913:
+    # walk-test), as each read the text the one before wrote before the steps read one tree: a
+    # fold writes a cast (numeric_in's to numeric), a form a call (macaddr8_eq's regexp_replace).
     tree = pg_forms_type_io.readable(said, tree, target_dialect)  # REQ-2171
+    said, before = _said_now(tree, said, before)
     tree = _within_group_unqualified(said, tree)
+    said, before = _said_now(tree, said, before)
     if target_dialect != "duckdb":  # DuckDB's form is pg_functions.typed_calls'
         tree = pg_functions.pg_xml.for_dialect(said, tree, target_dialect)  # REQ-2167
+        said, before = _said_now(tree, said, before)
         tree = _regexp_replace_by_name(said, tree)  # its flag is read below
+        said, before = _said_now(tree, said, before)
     if target_dialect != "postgres":
         # REQ-2171; on Trino a literal's decimal of its digits alone (pg_literals.TIGHT)
         room = TIGHT if target_dialect in ("trino", "presto", "athena") else ROOM
         tree = exact_inputs(said, tree, room)
+        said, before = _said_now(tree, said, before)
     tree = pg_money.lowered_tree(said, tree, target_dialect)
+    said, before = _said_now(tree, said, before)
     tree = pg_forms_enum.lowered(said, tree, target_dialect)
+    said, before = _said_now(tree, said, before)
     # REQ-1730: an identifier UNQUOTED in the source SQL (the common case for a raw/direct query —
     # governed GraphQL/Cypher-compiled queries already force `quoted=True`, see stage2.py's
     # `_expand_star`) stays unquoted through the transpile by default, which is harmless for every
@@ -2388,12 +2462,16 @@ def _lowered(
 
         tree = write_target_unaliased(tree)
     tree = _every_match_unflagged(said, tree, target_dialect)
+    said, before = _said_now(tree, said, before)
     tree = _like_escape_written(said, tree, target_dialect)
+    said, before = _said_now(tree, said, before)
     tree = _like_patterns_read(said, tree, target_dialect)
+    said, before = _said_now(tree, said, before)
     tree = _stamp_inputs_held(said, tree, target_dialect)
+    said, before = _said_now(tree, said, before)
     tree = _instants_as_utc(said, tree, target_dialect)
     # What the steps above wrote is what the mention tests below read (REQ-913: walk-test).
-    said = _said_again(tree, said, before)
+    said = said_again(tree, said, before)
     tree = _lower_universal_regex(said, tree, target_dialect)
     # REQ-913: walk-test, decides only the walk
     if target_dialect == "clickhouse" and generated and _JSON_BUILT.search(said):

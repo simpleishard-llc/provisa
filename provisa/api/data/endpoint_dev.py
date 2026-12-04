@@ -1287,10 +1287,15 @@ async def nl_to_sql_endpoint(  # REQ-354, REQ-355, REQ-356, REQ-357, REQ-358, RE
             error=str(last_error),
         )
 
+    from provisa.cypher.sql_to_cypher_helpers import UnresolvedRelationship
     from provisa.nl.runner import best_effort_cypher_for_sql
 
     assert last_sql is not None
-    cypher = best_effort_cypher_for_sql(last_sql, ctx, role_id, state)
+    try:
+        cypher = best_effort_cypher_for_sql(last_sql, ctx, role_id, state)
+    except UnresolvedRelationship as exc:
+        # REQ-464: a join no one relationship type resolves has no Cypher form; it says so by name.
+        return {"sql": last_sql, "cypher": None, "cypher_error": str(exc), "attempts": attempt}
 
     return {"sql": last_sql, "cypher": cypher, "attempts": attempt}
 

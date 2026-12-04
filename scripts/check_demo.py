@@ -18,11 +18,13 @@ Each check is the one the repo already has, run for this demo alone:
               demo has, has its words in every language, and the tour ends on a landing page
               and tests/unit/test_named_demo_columns.py's
   examples    each queries/*.graphql valid against the demo's tables and views, as
-              tests/unit/test_named_demo_example_queries.py builds their schema
+              tests/unit/test_named_demo_example_queries.py builds their schema, with the GraphQL
+              types of its entities (REQ-2281: each term's entity block, its hub, values and link
+              tables, once built)
   cypher      each Cypher statement the demo ships (a tour step's cypher, a queries/*.cypher file)
-              in the labels Cypher serves (Domain:Table, never the GraphQL type's S__Table) and
-              compiled to SQL against the demo's model, as tests/unit/test_named_demo_tour.py
-              builds its label map
+              in the labels Cypher serves (Domain:Table, never the GraphQL type's S__Table; an
+              entity's hub Entities:<Entity>) and compiled to SQL against the demo's model, as
+              tests/unit/test_named_demo_tour.py builds its label map
   card        demo.yaml as scripts/gen-site-demos.mjs reads it (published, title, description, a
               screenshot beside it), and the site page in step with it; and its video's tagline
   images      each image step's picture a PNG beside tour.yaml, as the tour serves it
@@ -208,6 +210,7 @@ _FEATURES = (
     ("a code export taking inputs (REQ-2100)", "0.1.0a496"),
     ("roles listing what they hold of their parents' rights (REQ-2155)", "0.1.0a497"),
     ("a setup scanning a document for terms, carried in its bundle (REQ-2201)", "0.1.0a499"),
+    ("a term declaring an entity, its entity block (REQ-2281)", "0.1.0a517"),
 )
 _INPUTS = re.compile(r"\binputs\b")
 
@@ -241,13 +244,20 @@ def _scans_for_terms(home: Path) -> bool:
     return bool(demo_scans(home))
 
 
-def _uses(home: Path) -> tuple[bool, bool, bool, bool]:
+def _declares_entities(home: Path) -> bool:
+    from tests.unit.test_named_demo_tour import declared_entities
+
+    return bool(declared_entities(yaml.safe_load((home / "config.yaml").read_text()) or {}))
+
+
+def _uses(home: Path) -> tuple[bool, bool, bool, bool, bool]:
     """Whether this demo uses each _FEATURES entry, in its order."""
     return (
         _uses_role_parents(home),
         _uses_export_inputs(home),
         _narrows_parents(home),
         _scans_for_terms(home),
+        _declares_entities(home),
     )
 
 

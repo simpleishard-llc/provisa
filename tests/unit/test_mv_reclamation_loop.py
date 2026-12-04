@@ -24,6 +24,7 @@ from provisa.mv.registry import MVRegistry
 class _RecordingEngine:
     # The engine it stands for names a catalog in its SQL (REQ-1730).
     engine = SimpleNamespace(catalog_qualified=True)
+    dialect = "trino"  # the SQL dialect it reads, as every engine terminal names it
 
     def __init__(self, tables):
         self._tables = list(tables)

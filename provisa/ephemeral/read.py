@@ -186,6 +186,9 @@ def overlay(model: Any, session: TempSession) -> Any:
                 type_name=_rel_relation(rel_type),
                 source_columns=("from_id",),
                 target_columns=("to_id",),
+                # Each end's __graph_id (``Label|key``) and the rel row's from_id/to_id: text.
+                source_types=(("text", "text"),),
+                target_types=(("text", "text"),),
                 identity_column=store.REL_ID,
                 attributes={
                     **{name: name for name, _ in columns if name != store.REL_ID},

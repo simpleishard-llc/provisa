@@ -778,7 +778,7 @@ def test_no_catalog_view_is_in_the_proto_or_a_cypher_label():
 )
 def test_the_admin_terminal_refuses_a_function_that_reads_the_server(sql):
     with pytest.raises(MetadataFunctionRefused):
-        refuse_server_reads(sql)
+        refuse_server_reads(sqlglot.parse_one(sql, read="postgres"))
 
 
 @pytest.mark.parametrize(
@@ -790,12 +790,12 @@ def test_the_admin_terminal_refuses_a_function_that_reads_the_server(sql):
     ],
 )
 def test_a_statement_that_only_holds_the_word_is_not_refused(sql):
-    refuse_server_reads(sql)
+    refuse_server_reads(sqlglot.parse_one(sql, read="postgres"))
 
 
 def test_no_form_calls_a_function_the_admin_terminal_refuses():
     for form in (*FORMS.values(), *RELATION_FORMS.values()):
-        refuse_server_reads(form.sql)
+        refuse_server_reads(sqlglot.parse_one(form.sql, read="postgres"))
 
 
 def test_every_function_with_a_form_reads_no_server():

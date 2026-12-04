@@ -24,15 +24,39 @@ column, as SQL clients read it.
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, Callable
 
+from provisa.api.errors import ApiError
 from provisa.api.mcp import tools
+
+
+def wildcard_schemas(state: Any, role: str) -> Callable[[str], bool]:
+    """Whether a listing or a search may reach a schema, by its semantic name (REQ-2376): a
+    listing is a wildcard, so it reaches only the domains selected in the domain filter and the
+    system domains (``wildcard_admits`` of the schema's raw domain id). A named table is an
+    explicit reference, governed by the role alone, so :func:`describe_table` asks nothing."""
+    from provisa.compiler.naming import domain_to_sql_name
+    from provisa.security.selected_domains import wildcard_admits
+
+    raw = {
+        domain_to_sql_name(meta.domain_id): meta.domain_id
+        for meta in state.contexts[role].tables.values()
+    }
+    return lambda schema: wildcard_admits(raw[schema])
+
+
+async def _listed(state: Any, role: str) -> list[Any]:
+    """The role's catalog as a listing reaches it: only the schemas :func:`wildcard_schemas`
+    admits."""
+    tables = await tools._catalog(state, role)
+    in_selection = wildcard_schemas(state, role)
+    return [t for t in tables if in_selection(t.domain_id)]
 
 
 async def list_schemas(state: Any, role: str) -> list[dict]:
     """schema id + description + table count."""
     tools.require_role(role, state)
-    tables = await tools._catalog(state, role)
+    tables = await _listed(state, role)
     descs = tools._domain_descriptions(state)
     counts: dict[str, int] = {}
     for t in tables:
@@ -47,6 +71,7 @@ async def list_tables(state: Any, role: str, schema: str) -> list[dict]:
     """table name + description + column count for one schema."""
     tools.require_role(role, state)
     tables = await tools._catalog(state, role)
+    in_selection = wildcard_schemas(state, role)
     out = [
         {
             "table": t.table_name,
@@ -54,11 +79,20 @@ async def list_tables(state: Any, role: str, schema: str) -> list[dict]:
             "column_count": len(t.columns),
         }
         for t in tables
-        if t.domain_id == schema
+        if t.domain_id == schema and in_selection(schema)
     ]
     if not out and schema not in {t.domain_id for t in tables}:
-        raise ValueError(f"Unknown schema {schema!r}")
+        # The caller named a schema it does not read: its error, answered by name on every surface.
+        raise ApiError(
+            404, "schema.domain_not_found", f"Domain {schema!r} not found", domain=schema
+        )
     return sorted(out, key=lambda r: r["table"])
+
+
+def _table_not_found(schema: str, table: str) -> ApiError:
+    """The caller named a table it does not read: its error, answered by name on every surface."""
+    ref = f"{schema}.{table}"
+    return ApiError(404, "schema.table_not_found", f"Table {ref!r} not found", table=ref)
 
 
 def _foreign_keys(state: Any, role: str, schema: str, table: str) -> list[dict]:
@@ -138,10 +172,10 @@ async def describe_table(state: Any, role: str, schema: str, table: str) -> dict
         None,
     )
     if match is None:
-        raise ValueError(f"Table not found: {schema}.{table}")
+        raise _table_not_found(schema, table)
     meta = tools._find_role_table(state.contexts[role], schema, table)
     if meta is None:
-        raise ValueError(f"Table not found: {schema}.{table}")
+        raise _table_not_found(schema, table)
     gov = _role_governance(state, role)
     return {
         "schema": schema,
@@ -209,13 +243,16 @@ async def graphql_field_names(state: Any, role: str, schema: str, table: str) ->
     ctx = state.contexts[role]
     meta = tools._find_role_table(ctx, schema, table)
     if meta is None:
-        raise ValueError(f"Table not found: {schema}.{table}")
+        raise _table_not_found(schema, table)
     table_field = resolve_graphql_field_name(
         domain_id=meta.domain_id, schema_name=meta.schema_name, table_name=meta.table_name
     )
     if table_field is None:
-        raise ValueError(
-            f"{schema}.{table} is not exposed in any role's compiled GraphQL schema right now"
+        raise ApiError(
+            404,
+            "schema.table_not_in_graphql",
+            f"{schema}.{table} is not exposed in any role's compiled GraphQL schema",
+            table=f"{schema}.{table}",
         )
     # REQ-1849: the gRPC method name is a deterministic transform of the same table_field the
     # GraphQL schema compiles — proto_gen.py builds it as `Query` + the GQL type name (PascalCase
@@ -255,7 +292,7 @@ async def cypher_field_names(state: Any, role: str, schema: str, table: str) -> 
     ctx = state.contexts[role]
     meta = tools._find_role_table(ctx, schema, table)
     if meta is None:
-        raise ValueError(f"Table not found: {schema}.{table}")
+        raise _table_not_found(schema, table)
     from provisa.nl.scope import label_map_within
     from provisa.security.selected_domains import current
 
@@ -263,8 +300,11 @@ async def cypher_field_names(state: Any, role: str, schema: str, table: str) -> 
     label_map = label_map_within(_build_label_map(ctx, role, state), current())
     node = label_map.nodes.get(meta.type_name)
     if node is None:
-        raise ValueError(
-            f"{schema}.{table} is not exposed in the compiled Cypher graph schema right now"
+        raise ApiError(
+            404,
+            "schema.table_not_in_cypher",
+            f"{schema}.{table} is not exposed in the compiled Cypher graph schema",
+            table=f"{schema}.{table}",
         )
 
     def _pattern(type_name: str) -> str:
@@ -307,8 +347,15 @@ def list_commands(state: Any, role: str) -> list[dict]:
 
     tools.require_role(role, state)
     # REQ-2168: listed where its MCP command binding offers it, by the SQL name run_sql calls it by.
+    from provisa.security.selected_domains import wildcard_admits
+
     offered = {c["command"] for c in list_visible_commands(state, role, "mcp")}
-    return [c for c in list_visible_commands(state, role, "sql") if c["command"] in offered]
+    # REQ-2376: a listing reaches only the commands of the domain filter's selection.
+    return [
+        c
+        for c in list_visible_commands(state, role, "sql")
+        if c["command"] in offered and wildcard_admits(c["domain"])
+    ]
 
 
 def _described_role(state: Any, role_id: str) -> dict:  # REQ-2082

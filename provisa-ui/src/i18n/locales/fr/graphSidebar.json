@@ -25,8 +25,6 @@
     "noHistory": "Aucun historique pour l'instant",
     "favorites": "Favoris",
     "noFavorites": "Aucun favori pour l'instant. Cliquez sur ★ dans un cadre de résultats.",
-    "matchAllNodes": "MATCH (n) RETURN n LIMIT 25",
-    "matchAllRels": "MATCH p=()-->() RETURN p LIMIT 25",
     "firstPage": "Première page",
     "previousPage": "Page précédente",
     "nextPage": "Page suivante",

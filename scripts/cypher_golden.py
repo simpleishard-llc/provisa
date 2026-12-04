@@ -146,7 +146,38 @@ def _ir_module() -> str:
 
 def load_blob(digest: str) -> Any:
     with (GOLDEN / "blobs" / f"{digest}.pkl").open("rb") as f:
-        return _Unpickler(f).load()
+        return _captured_pair_types(_Unpickler(f).load(), set())
+
+
+#: A junction pair's types, for a blob captured before a junction carried them (REQ-1586): every
+#: junction then joined its pairs uncast, as a pair of coercible types is joined now.
+_UNCAST_PAIR = ("captured", "captured")
+
+
+def _captured_pair_types(value: Any, seen: set[int]) -> Any:
+    """``value`` with each JunctionMapping pickled before ``source_types``/``target_types`` existed
+    given them, one uncast pair per junction column, so it compiles as it compiled when captured."""
+    import dataclasses
+
+    if id(value) in seen:
+        return value
+    seen.add(id(value))
+    if type(value).__name__ == "JunctionMapping" and "source_types" not in vars(value):
+        value.source_types = (_UNCAST_PAIR,) * len(value.source_columns)
+        value.target_types = (_UNCAST_PAIR,) * len(value.target_columns)
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        for f in dataclasses.fields(value):
+            _captured_pair_types(getattr(value, f.name, None), seen)
+    elif isinstance(value, dict):
+        for v in value.values():
+            _captured_pair_types(v, seen)
+    elif isinstance(value, (list, tuple, set, frozenset)):
+        for v in value:
+            _captured_pair_types(v, seen)
+    elif hasattr(value, "__dict__") and type(value).__module__.startswith("provisa"):
+        for v in vars(value).values():
+            _captured_pair_types(v, seen)
+    return value
 
 
 #: Every dialect a statement may be rendered in: one node shape can render alike in one and not in

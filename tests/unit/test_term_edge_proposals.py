@@ -11,19 +11,36 @@
 relationship between tables grounded to different approved terms proposes one term edge per pair
 of terms and type -- lookup VALID_VALUE_OF, hierarchical PART_OF (the parent the one side by
 cardinality), related RELATED_TO, identity none. A steward confirms a proposal; a proposed edge is
-read nowhere but the term edge list until then; every edge a person states is confirmed."""
+read nowhere but the term edge list until then; every edge a person states is confirmed. A steward
+may reject a proposal instead: it stays rejected (never proposed again), is read nowhere but the
+term's rejected list, and is restored from there to a proposal."""
 
 # Requirements: REQ-2281, REQ-2371
 
 from __future__ import annotations
 
 import pytest
+from sqlalchemy import insert, update
 
+from provisa.api.admin import glossary_router
+from provisa.api.errors import ApiError
 from provisa.core.repositories import glossary as glossary_repo
-from provisa.core.schema_org import glossary_term_edges
-from provisa.core.term_edge_proposals import CONFIRMED, PROPOSED, proposals, proposed_edge
+from provisa.core.schema_org import (
+    glossary_term_edges,
+    glossary_terms,
+    registered_tables,
+    relationships,
+)
+from provisa.core.term_edge_proposals import (
+    CONFIRMED,
+    PROPOSED,
+    REJECTED,
+    proposals,
+    proposed_edge,
+)
+from provisa.entities.edge_derivation import confirmed_term_edges
 from tests.unit.gate_identity import serve_every_column
-from tests.unit.test_glossary_class_grounding import _surface
+from tests.unit.test_glossary_class_grounding import _request, _surface, _with_json
 
 #: Tables 1 (orders), 2 (customers), 3 (statuses), 4 (regions); their class terms 10, 20, 30, 40.
 CLASS_TERMS = {1: 10, 2: 20, 3: 30, 4: 40}
@@ -89,7 +106,7 @@ def test_one_proposal_per_pair_of_approved_different_terms_and_type():
 
 def test_a_pair_already_holding_an_edge_of_the_type_gets_no_proposal():
     rels = [_rel(1, 2, "related"), _rel(1, 2, "hierarchical")]
-    held = [(20, 10, "RELATED_TO")]  # either direction, proposed or confirmed
+    held = [(20, 10, "RELATED_TO")]  # either direction, proposed, confirmed or rejected
     assert proposals(rels, CLASS_TERMS, APPROVED, held) == [(10, 20, "PART_OF")]
 
 
@@ -168,3 +185,121 @@ async def test_only_a_part_of_or_related_to_edge_may_relate_a_term_to_itself(
             assert await glossary_repo.edge_alias(conn, party, party, "PART_OF") == "SUBSIDIARY_OF"
             with pytest.raises(ValueError, match="cannot relate to itself"):
                 await glossary_repo.add_edge(conn, party, party, "KIND_OF")
+
+
+# -- rejected: kept, never proposed again, read only on the rejected list, restorable --------------
+
+
+async def _edge_route(route, term_id: int, to_term_id: int, rel_type: str) -> dict:
+    body = {"to_term_id": to_term_id, "rel_type": rel_type}
+    return await route(_with_json(_request(), body), term_id)
+
+
+@pytest.mark.asyncio
+async def test_a_rejected_proposal_stays_rejected_across_reads_and_is_restored(
+    control_plane, monkeypatch
+):
+    async with _surface(control_plane, monkeypatch) as (db, ids, notified):
+        async with db.acquire() as conn:
+            # customers -> accounts, related: party RELATED_TO ledger, once both are approved and
+            # each grounds its table as a class.
+            for term in ("party", "ledger"):
+                await conn.execute_core(
+                    update(glossary_terms)
+                    .where(glossary_terms.c.id == ids[term])
+                    .values(definition=f"The {term}.")
+                )
+                await glossary_repo.approve_term(conn, ids[term], by="s")
+            for table, term in (("customers", "party"), ("accounts", "ledger")):
+                await conn.execute_core(
+                    update(registered_tables)
+                    .where(registered_tables.c.id == ids[table])
+                    .values(class_term_id=ids[term])
+                )
+            await conn.execute_core(
+                insert(relationships).values(
+                    id="customers_accounts",
+                    source_table_id=ids["customers"],
+                    target_table_id=ids["accounts"],
+                    source_column="id",
+                    target_column="id",
+                    cardinality="many-to-one",
+                    relation_kind="related",
+                )
+            )
+        party, ledger = ids["party"], ids["ledger"]
+        term = await glossary_router.get_term(_request(), party)
+        assert [(e["term_id"], e["rel_type"], e["status"]) for e in term["edges_out"]] == [
+            (ledger, "RELATED_TO", PROPOSED)
+        ]
+        assert term["edges_rejected"] == []
+
+        assert await _edge_route(glossary_router.reject_edge, party, ledger, "RELATED_TO") == {
+            "ok": True
+        }
+        assert notified[-1] == "ontology edge rejected"
+        # Read again (each read proposes what the kinds propose): still rejected, not proposed.
+        for _ in range(2):
+            term = await glossary_router.get_term(_request(), party)
+            assert term["edges_out"] == []
+            [rejected] = term["edges_rejected"]
+            assert (rejected["term_id"], rejected["rel_type"], rejected["direction"]) == (
+                ledger,
+                "RELATED_TO",
+                "out",
+            )
+            other = await glossary_router.get_term(_request(), ledger)
+            assert other["edges_in"] == []
+            assert [(e["term_id"], e["direction"]) for e in other["edges_rejected"]] == [
+                (party, "in")
+            ]
+        async with db.acquire() as conn:
+            assert await glossary_repo.propose_term_edges(conn) == []
+            # Nothing proposed is left to reject or confirm.
+            assert not await glossary_repo.reject_edge(conn, party, ledger, "RELATED_TO")
+            assert not await glossary_repo.confirm_edge(conn, party, ledger, "RELATED_TO")
+        with pytest.raises(ApiError) as missing:
+            await _edge_route(glossary_router.reject_edge, party, ledger, "RELATED_TO")
+        assert (missing.value.status_code, missing.value.code) == (404, "glossary.edge_not_found")
+
+        # Restored, it is a proposal again, to confirm.
+        await _edge_route(glossary_router.restore_edge, party, ledger, "RELATED_TO")
+        assert notified[-1] == "ontology edge restored"
+        term = await glossary_router.get_term(_request(), party)
+        assert [(e["term_id"], e["status"]) for e in term["edges_out"]] == [(ledger, PROPOSED)]
+        assert term["edges_rejected"] == []
+        with pytest.raises(ApiError) as missing:
+            await _edge_route(glossary_router.restore_edge, party, ledger, "RELATED_TO")
+        assert missing.value.status_code == 404
+        await _edge_route(glossary_router.confirm_edge, party, ledger, "RELATED_TO")
+        async with db.acquire() as conn:
+            assert (party, ledger, "RELATED_TO") in await glossary_repo.term_edges(conn)
+
+
+@pytest.mark.asyncio
+async def test_a_rejected_edge_never_feeds_term_edges_or_entity_edges(control_plane, monkeypatch):
+    async with _surface(control_plane, monkeypatch) as (db, _ids, _notified):
+        async with db.acquire() as conn:
+            line = await _term(conn, "order line")
+            order = await _term(conn, "order")
+            await _propose(conn, line, order, "PART_OF")
+            assert await glossary_repo.reject_edge(conn, line, order, "PART_OF")
+            [row] = (
+                await conn.execute_core(
+                    glossary_term_edges.select().where(glossary_term_edges.c.from_term_id == line)
+                )
+            ).fetchall()
+            assert row.status == REJECTED
+            assert (line, order, "PART_OF") not in await glossary_repo.term_edges(conn)
+            assert all(
+                (e.from_term_id, e.to_term_id) != (line, order)
+                for e in await confirmed_term_edges(conn)
+            )
+            assert (await glossary_repo.get_term(conn, line))["edges_out"] == []
+            # A person stating the edge confirms it, as with a proposal.
+            await glossary_repo.add_edge(conn, line, order, "PART_OF")
+            assert (line, order, "PART_OF") in await glossary_repo.term_edges(conn)
+            assert any(
+                (e.from_term_id, e.to_term_id, e.rel_type) == (line, order, "PART_OF")
+                for e in await confirmed_term_edges(conn)
+            )

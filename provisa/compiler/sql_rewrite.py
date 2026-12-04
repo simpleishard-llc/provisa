@@ -132,12 +132,30 @@ def _sql_str_literal(val: str) -> str:
     return "VARCHAR " + sql_literal(val, "trino")
 
 
+def join_operand(value: exp.Expr, my_type: str, other_type: str) -> exp.Expr:
+    """One side of a join equality, ``value`` (of ``my_type``) compared with a value of
+    ``other_type``: CAST to their common type only when the two are not implicitly coercible.
+    The one rule every join of two columns takes: a foreign-key join and each pair of a junction's
+    joins (REQ-1586), on the GraphQL and the Cypher path alike."""
+    if _types_compatible(my_type, other_type):
+        return value
+    return exp.cast(value, _common_cast_type(my_type, other_type))
+
+
+def join_equality(
+    left: exp.Expr, left_type: str, right: exp.Expr, right_type: str
+) -> exp.EQ:  # REQ-1586
+    """``left = right``, each side cast by :func:`join_operand` against the other's type."""
+    return exp.EQ(
+        this=join_operand(left, left_type, right_type),
+        expression=join_operand(right, right_type, left_type),
+    )
+
+
 def _join_column_expr_for(alias: str | None, column: str, my_type: str, other_type: str) -> str:
     """Build a column expression, adding CAST only when types are incompatible."""
     col: exp.Expr = exp.column(column, table=alias, quoted=True)
-    if not _types_compatible(my_type, other_type):
-        col = exp.cast(col, _common_cast_type(my_type, other_type))
-    return col.sql(dialect="postgres")
+    return join_operand(col, my_type, other_type).sql(dialect="postgres")
 
 
 def _join_column_expr(alias: str, column: str, my_type: str, other_type: str) -> str:

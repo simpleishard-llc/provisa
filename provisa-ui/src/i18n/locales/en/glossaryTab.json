@@ -273,6 +273,12 @@
     "edgeAliasLabel": "Entity edge name",
     "edgeAliasFormat": "Use upper snake case, such as WORKS_FOR.",
     "edgeProposed": "Proposed",
-    "confirmEdge": "Confirm"
+    "confirmEdge": "Confirm",
+    "uncoveredLabel": "Table relationships between these terms that no term edge covers",
+    "uncoveredShort": "Uncovered",
+    "noTermEdge": "no term edge",
+    "rejectEdge": "Reject",
+    "rejectedEdges": "Rejected",
+    "restoreEdge": "Restore"
   }
 }

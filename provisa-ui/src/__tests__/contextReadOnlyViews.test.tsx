@@ -77,6 +77,7 @@ const METRICS: Metric[] = [
     visibleTo: null,
     fromFact: "orders",
     term: null,
+    dimensions: [],
   },
 ];
 vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({

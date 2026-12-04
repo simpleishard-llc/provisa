@@ -12,6 +12,7 @@
 // cannot reach comes back as a count, never named.
 
 import { requestFailed, serverMessage } from "../i18n/serverMessage";
+import { selectedDomainsQuery } from "./selectedDomains";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
 
@@ -55,8 +56,9 @@ export type EntitySurvivorship = (typeof ENTITY_SURVIVORSHIP)[number];
 /** REQ-2281 (amended 2026-12-01): the role of each grounding of an entity's term
  * (provisa/entities/model.py ROLES). Amended 2026-12-02: there is no surrogate role; a row is
  * located by its table's key, and integer key columns are never groundings. Amended 2026-12-03: an
- * alias column holds aliases of the name in the same row. */
-export const GROUNDING_ROLES = ["name", "identifier", "attribute", "alias"] as const;
+ * alias column holds aliases of the name in the same row; ``key``, the authoritative key, is its
+ * table's key as a keyed entity's identity (amendment cddda6318b). */
+export const GROUNDING_ROLES = ["name", "identifier", "attribute", "alias", "key"] as const;
 export type GroundingRole = (typeof GROUNDING_ROLES)[number];
 
 /** A confirmed grounding feeding an entity, in a domain the caller reaches. */
@@ -96,7 +98,7 @@ export interface TermGrounding {
   /** The column holds integers: no name, and an identifier only of a numeric kind. */
   integer: boolean;
   /** The column is its table's key, declared or inferred: it locates the table's rows, and an
-   * integer key column is never a grounding (REQ-2281 amended 2026-12-02). */
+   * integer key column is a grounding only as an authoritative key (REQ-2281 amended 2026-12-03). */
   key: boolean;
   /** Its confirmed role; null: none confirmed, so it feeds nothing. */
   role: GroundingRole | null;
@@ -188,6 +190,9 @@ export interface EntitySummary {
   block_size_limit: number;
   owner: string | null;
   created_at: string | null;
+  /** REQ-2281 (amended 2026-12-04): its class term's domains, which the navbar Domains filter
+   * narrows the Entities page by. */
+  domains: string[];
   sources: EntitySource[];
   hidden_sources: number;
   scan: EntityScan;
@@ -273,9 +278,11 @@ export const fetchEntityReferences = (name: string) =>
   );
 
 /** Make the entity of a term, confirming the roles of the groundings listed as its sources; refused
- * by name when the term then has no name or identifier grounding. */
+ * by name when the term then has no name or identifier grounding. A keyed entity (REQ-2281 amended
+ * 2026-12-03) needs none: its one authoritative key grounding is its identity. */
 export const createEntity = (body: {
   term_id: number;
+  kind: EntityKind;
   sources: ({ table_id: number; column_name: string } & GroundingRoleChoice)[];
 }) => call<{ name: string }>("createEntity", "/admin/entities", json(body));
 
@@ -387,16 +394,16 @@ export interface UnresolvableTable {
   columns: string[];
 }
 
-export const fetchUnresolvableTables = () =>
+export const fetchUnresolvableTables = (domains: ReadonlySet<string> | null) =>
   call<{ tables: UnresolvableTable[]; hidden_count: number }>(
     "fetchUnresolvableTables",
-    "/admin/entities/unresolvable",
+    `/admin/entities/unresolvable${selectedDomainsQuery(domains)}`,
   );
 
-export const fetchEntityVetoes = () =>
+export const fetchEntityVetoes = (domains: ReadonlySet<string> | null) =>
   call<{ vetoes: VetoedPair[]; hidden_count: number }>(
     "fetchEntityVetoes",
-    "/admin/entities/vetoes",
+    `/admin/entities/vetoes${selectedDomainsQuery(domains)}`,
   );
 
 /** REQ-2374: a block of an entity's rows past its block size limit, never compared: its key as
@@ -412,8 +419,8 @@ export interface OversizedBlock {
 
 /** REQ-2374 (Context Health): every entity's blocks past its limit in the domains the caller
  * reaches; the others are counted in ``hidden_count``. */
-export const fetchEntityBlocks = () =>
+export const fetchEntityBlocks = (domains: ReadonlySet<string> | null) =>
   call<{ blocks: OversizedBlock[]; hidden_count: number }>(
     "fetchEntityBlocks",
-    "/admin/entities/blocks",
+    `/admin/entities/blocks${selectedDomainsQuery(domains)}`,
   );

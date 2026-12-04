@@ -12,7 +12,7 @@
 // both follow.
 
 import { describe, expect, it } from "vitest";
-import { viewDomainsOf } from "../viewDomains";
+import { inViewDomains, viewDomainsOf } from "../viewDomains";
 
 describe("the navbar's narrowing", () => {
   const all = ["shelter", "pet_store", "sales"];
@@ -29,5 +29,25 @@ describe("the navbar's narrowing", () => {
 
   it("is none where domains are off", () => {
     expect(viewDomainsOf(all, new Set(["shelter"]), false)).toBeNull();
+  });
+});
+
+// REQ-2259 (amended 2026-12-04): what a Context page shows under the narrowing.
+describe("an item in view", () => {
+  const sales = new Set(["sales"]);
+
+  it("is every item with no narrowing", () => {
+    expect(inViewDomains(null, ["hr"])).toBe(true);
+  });
+
+  it("is an item of a selected domain, a pair spanning two counting when either is", () => {
+    expect(inViewDomains(sales, ["sales"])).toBe(true);
+    expect(inViewDomains(sales, ["hr", "sales"])).toBe(true);
+    expect(inViewDomains(sales, ["hr"])).toBe(false);
+  });
+
+  it("is an item of no domain, or the whole org's, under every narrowing", () => {
+    expect(inViewDomains(sales, [])).toBe(true);
+    expect(inViewDomains(sales, ["*"])).toBe(true);
   });
 });

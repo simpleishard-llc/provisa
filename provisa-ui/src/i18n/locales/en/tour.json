@@ -2125,6 +2125,18 @@
       "realcustomersGraph": {
         "title": "Account, record, ticket, document",
         "description": "Each billing account, the CRM record it is, the tickets raised against that record and the documents filed with them, as a graph."
+      },
+      "realcustomersEntity": {
+        "title": "The entity: customer",
+        "description": "<strong>customer</strong> is also an entity: its term's entity settings name the columns that ground it, each with its role. The CRM's customer name is its name; billing's customer_id is an attribute, carried with the record it belongs to."
+      },
+      "realcustomersByEntity": {
+        "title": "The question, asked by entity",
+        "description": "The same question, one row per customer: each CRM record linked to the customer its name resolved to. Northwind Traders and Northwind Traders Inc. are now one customer with two records."
+      },
+      "realcustomersEntityGraph": {
+        "title": "Records to customers",
+        "description": "Each CRM record and the customer it resolves to, as a graph: two records of one company meet at one customer node."
       }
     },
     "status": {

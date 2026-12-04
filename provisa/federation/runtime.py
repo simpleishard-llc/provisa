@@ -225,13 +225,29 @@ class EngineRuntime:  # REQ-825, REQ-840
 
         return await registered_table_key(self.engine, self._state, table)
 
+    async def read_key(self, table: "TableIdentity") -> tuple[str | None, str, str]:
+        """The engine name ``(catalog | None, schema, table)`` a statement reads the registered
+        ``table`` by: its registered address resolved from the registry, then the address seam —
+        its replica's address when it is served from its replica (REQ-1912). For a statement
+        built from registered tables rather than lowered by the query pipeline.
+
+        A view has no engine address (REQ-135): it is named as a lowered statement names it --
+        three parts, under the org's derived catalog, never folded -- and
+        :meth:`engine_physical` answers it with its definition."""
+        from provisa.compiler.view_expand import view_key
+        from provisa.core.models import DERIVED_SOURCE_ID
+
+        if table.source_id == DERIVED_SOURCE_ID and (
+            view_key(table.schema_name, table.table_name) in self._state.view_sql_map
+        ):
+            from provisa.mv.view_read import lowered_view_catalog
+
+            return (lowered_view_catalog(self._state), table.schema_name, table.table_name)
+        return self.read_address(*await self.registered_key(table))
+
     async def read_ref(self, table: "TableIdentity") -> str:
-        """The quoted engine name a statement reads the registered ``table`` by: its registered
-        address resolved from the registry, then the address seam — its replica's address when it
-        is served from its replica (REQ-1912). For a statement built from registered tables
-        rather than lowered by the query pipeline."""
-        address = self.read_address(*await self.registered_key(table))
-        return quoted_name(address)
+        """:meth:`read_key` as a quoted SQL reference."""
+        return quoted_name(await self.read_key(table))
 
     def engine_physical(self, pg_sql: str) -> str:
         """Catalog-physical (``"catalog"."schema"."table"``) PostgreSQL-dialect SQL as the bound
@@ -241,7 +257,18 @@ class EngineRuntime:  # REQ-825, REQ-840
         PostgreSQL has no cross-database queries, ``catalog_qualified=False``) addresses a
         source's table with the catalog folded into the schema name; every other engine keeps
         the three-part name. The one lowering for a caller that names registered tables itself
-        rather than through a compiled plan."""
+        rather than through a compiled plan.
+
+        REQ-135: each view the statement names (under the org's derived catalog, as
+        :meth:`read_ref` names one) is first answered as the query pipeline answers it
+        (``mv.view_read.answer_views``): a view has no address on any engine."""
+        from provisa.mv.view_read import answer_views, lowered_view_catalog
+
+        view_map = self._state.view_sql_map
+        # A lowered statement names a view only under the derived catalog, quoted (quoted_name):
+        # a statement that does not name it reads no view, and is not parsed for one.
+        if view_map and f'"{lowered_view_catalog(self._state)}".' in pg_sql:
+            pg_sql = answer_views(pg_sql, view_map, self._state)
         if not self.engine.catalog_qualified:
             from provisa.compiler.sql_rewrite import fold_catalog_into_schema
 

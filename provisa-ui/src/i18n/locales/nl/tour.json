@@ -2125,6 +2125,18 @@
       "realcustomersGraph": {
         "title": "Rekening, record, ticket, document",
         "description": "Elke factuurrekening, het CRM-record dat ze is, de tickets voor dat record en de documenten die erbij zijn opgeslagen, als graaf."
+      },
+      "realcustomersEntity": {
+        "title": "De entiteit: customer",
+        "description": "<strong>customer</strong> is ook een entiteit: de entiteitsinstellingen van de term noemen de kolommen die haar verankeren, elk met een rol. De klantnaam in het CRM is haar naam; customer_id uit facturatie is een attribuut, meegedragen met het record waartoe het hoort."
+      },
+      "realcustomersByEntity": {
+        "title": "De vraag, per entiteit gesteld",
+        "description": "Dezelfde vraag, één rij per klant: elk CRM-record gekoppeld aan de klant waartoe de naam is herleid. Northwind Traders en Northwind Traders Inc. zijn nu één klant met twee records."
+      },
+      "realcustomersEntityGraph": {
+        "title": "Van records naar klanten",
+        "description": "Elk CRM-record en de klant waartoe het wordt herleid, als graaf: twee records van één bedrijf komen samen in één klantknooppunt."
       }
     },
     "status": {

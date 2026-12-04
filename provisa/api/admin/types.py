@@ -2035,6 +2035,9 @@ class MetricType:  # REQ-1317: a governed, named aggregate definition (grain bou
     visible_to: list[str] | None = None
     from_fact: str | None = None  # REQ-1320: set when auto-registered from a fact measure
     term: str | None = None  # REQ-2243: the glossary term the metric names
+    # REQ-1319: the dimensions it may be grouped by, as table.column, stated by the server once
+    # (compiler/metric_dimensions.py) for every surface to read.
+    dimensions: list[str] = strawberry.field(default_factory=list)
 
 
 @strawberry.type

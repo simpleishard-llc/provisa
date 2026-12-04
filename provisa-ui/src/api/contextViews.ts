@@ -12,6 +12,7 @@
 // and columns the caller reads are named; the rest come back as a count.
 
 import { requestFailed, serverMessage } from "../i18n/serverMessage";
+import { selectedDomainsQuery } from "./selectedDomains";
 import type { ClassificationKind } from "./profiler";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
@@ -66,10 +67,10 @@ export interface AwaitingTable {
 
 /** REQ-2259 (Context Health): each table's latest profile run's detections no one has decided,
  * per table the caller reads; those on columns it does not read are counted in ``hidden``. */
-export const fetchClassificationAwaiting = () =>
+export const fetchClassificationAwaiting = (domains: ReadonlySet<string> | null) =>
   get<{ tables: AwaitingTable[]; hidden: number }>(
     "fetchClassificationAwaiting",
-    "/admin/context/classification/awaiting",
+    `/admin/context/classification/awaiting${selectedDomainsQuery(domains)}`,
   );
 
 /** REQ-2259, REQ-2145: a confirmed tag loss on a column the caller reads -- the tag the column
@@ -89,10 +90,10 @@ export interface TagLoss {
 /** REQ-2259 (Context Health): the tag losses confirmed since ``cutoff`` (the drift period's start),
  * newest first. ``count`` holds them all; those on columns the caller does not read are counted in
  * ``hidden`` and not listed. */
-export const fetchTagsLost = () =>
+export const fetchTagsLost = (domains: ReadonlySet<string> | null) =>
   get<{ cutoff: string; count: number; losses: TagLoss[]; hidden: number }>(
     "fetchTagsLost",
-    "/admin/context/tags/lost",
+    `/admin/context/tags/lost${selectedDomainsQuery(domains)}`,
   );
 
 /** REQ-2371 (amended 2026-12-03): what lists a relationship as suspicious -- a Cypher name whose
@@ -103,7 +104,8 @@ export type RelationshipCheck =
   | "lookup_key_repeats"
   | "lookup_key_missing"
   | "hierarchy_cycle"
-  | "two_parents";
+  | "two_parents"
+  | "one_to_one_repeats";
 
 /** One suspicious finding: the relationships it concerns, the Cypher name (the name check's) and
  * its kinds, how many offending values or cycles there are, and the first of them. */
@@ -116,10 +118,60 @@ export interface SuspiciousRelationship {
   kinds: string[];
 }
 
+/** REQ-2371 (amended 2026-12-03, kind checks run on demand and on a schedule): the latest
+ * scheduled run -- when it ran, each check's count of findings, and the checks it did not run. */
+export interface ScheduledRelationshipChecks {
+  ran_at: string;
+  counts: Record<RelationshipCheck, number>;
+  unread: number;
+}
+
 /** REQ-2371 (Context Health): the suspicious relationships; ``unread`` counts the data checks
- * not run over a table or column the caller does not read. */
-export const fetchSuspiciousRelationships = () =>
-  get<{ suspicious: SuspiciousRelationship[]; unread: number }>(
+ * not run over a table or column the caller does not read; ``scheduled`` is the latest scheduled
+ * run's counts, null before the first. */
+export const fetchSuspiciousRelationships = (domains: ReadonlySet<string> | null) =>
+  get<{
+    suspicious: SuspiciousRelationship[];
+    unread: number;
+    scheduled: ScheduledRelationshipChecks | null;
+  }>(
     "fetchSuspiciousRelationships",
-    "/admin/relationships/suspicious",
+    `/admin/relationships/suspicious${selectedDomainsQuery(domains)}`,
+  );
+
+/** A term edge as the consistency counts list it: its two terms by id and name, and its type. */
+export interface ConsistencyTermEdge {
+  from_term_id: number;
+  from_name: string;
+  to_term_id: number;
+  to_name: string;
+  rel_type: string;
+}
+
+/** A pair of terms with the uncovered table relationships between their groundings: counted at
+ * the most specific pair (``specific``) or summed for broader concepts. ``count`` holds them all;
+ * ``relationships`` lists those whose tables the caller reads. */
+export interface UncoveredPair {
+  terms: [number, number];
+  names: [string, string];
+  specific: boolean;
+  count: number;
+  relationships: string[];
+}
+
+/** REQ-2281 rules 7 and 8 (Context Health): the consistency counts between table relationships,
+ * the meaning graph and the instance graph. */
+export interface RelationshipConsistency {
+  uncovered: { count: number; pairs: UncoveredPair[] };
+  unstated: ConsistencyTermEdge[];
+  no_entity_edges: ConsistencyTermEdge[];
+  waiting: { count: number; relationships: string[] };
+  proposed: ConsistencyTermEdge[];
+  keyed: string[];
+}
+
+export const fetchRelationshipConsistency = (domains: ReadonlySet<string> | null) =>
+  get<RelationshipConsistency>(
+    "fetchRelationshipConsistency",
+    `/admin/relationships/consistency${selectedDomainsQuery(domains)}`,
   );

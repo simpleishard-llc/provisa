@@ -282,13 +282,10 @@ def read_snapshots(sql: str, ctx: Any, travel: Any) -> str:
         at = travel.at(node.alias or node.name)
         if at is None:
             continue
-        recorded = AsOf.from_key(at).recorded_sql
+        recorded = AsOf.from_key(at).recorded_node
         if recorded is None:
             continue  # a request's valid time alone: no snapshot is chosen by it
-        node.set(
-            "version",
-            exp.Version(this="TIMESTAMP", kind="AS OF", expression=sqlglot.parse_one(recorded)),
-        )
+        node.set("version", exp.Version(this="TIMESTAMP", kind="AS OF", expression=recorded))
         changed = True
     return tree.sql(dialect="postgres") if changed else sql
 

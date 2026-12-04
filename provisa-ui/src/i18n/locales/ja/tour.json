@@ -2125,6 +2125,18 @@
       "realcustomersGraph": {
         "title": "口座・レコード・チケット・ドキュメント",
         "description": "各請求口座、それにあたる CRM レコード、そのレコードに対するチケット、添付されたドキュメントをグラフで表示します。"
+      },
+      "realcustomersEntity": {
+        "title": "エンティティ：customer",
+        "description": "<strong>customer</strong> はエンティティでもあります。用語のエンティティ設定が、それを根拠づける列をそれぞれのロールとともに示します。CRM の顧客名がその名前で、請求の customer_id は属性として、属するレコードとともに保持されます。"
+      },
+      "realcustomersByEntity": {
+        "title": "エンティティで問う",
+        "description": "同じ問いを顧客ごとに 1 行で。各 CRM レコードは、名前が解決された顧客にリンクされます。Northwind Traders と Northwind Traders Inc. は、2 件のレコードを持つ 1 社の顧客になりました。"
+      },
+      "realcustomersEntityGraph": {
+        "title": "レコードから顧客へ",
+        "description": "各 CRM レコードと、それが解決される顧客をグラフで表示します。同じ会社の 2 件のレコードが 1 つの顧客ノードで合流します。"
       }
     },
     "status": {

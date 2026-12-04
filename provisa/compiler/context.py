@@ -324,10 +324,34 @@ def _build_junction_meta(  # REQ-1586
         for col in via_info.visible_columns
         if col["column_name"] not in keys
     )
+
+    def column_type(table_id: int, column: str) -> str:
+        info = table_lookup[table_id]
+        return _lookup_column_type(
+            si,
+            table_id,
+            column,
+            catalog=lowered_catalog(si.source_catalogs, info.source_id),
+            schema=info.schema_name,
+            table=info.table_name,
+        )
+
+    def pair_types(
+        junction_keys: tuple[str, ...], end_id: int, end_column: str
+    ) -> tuple[tuple[str, str], ...]:
+        # Positionally, as the joins pair them (sql_where.junction_hop); unequal lengths are a
+        # malformed declaration and are refused.
+        return tuple(
+            (column_type(via_id, v), column_type(end_id, e))
+            for v, e in zip(junction_keys, key_list(end_column), strict=True)
+        )
+
     return JunctionMeta(
         table=via_meta,
         source_columns=src_keys,
         target_columns=tgt_keys,
+        source_types=pair_types(src_keys, rel["source_table_id"], rel["source_column"]),
+        target_types=pair_types(tgt_keys, rel["target_table_id"], rel["target_column"]),
         type_column=type_column,
         type_value=rel.get("via_type_value") or None,
         attributes=attributes,

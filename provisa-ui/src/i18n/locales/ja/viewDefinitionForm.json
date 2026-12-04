@@ -12,7 +12,7 @@
     "fieldMetrics": "メトリクス",
     "fieldMetricsPlaceholder": "登録済みメトリクスを1つ以上選択",
     "fieldDimensions": "ディメンション",
-    "fieldDimensionsPlaceholder": "メトリクスのテーブルのカラム（リレーションシップ1ホップ先を含む）",
+    "fieldDimensionsPlaceholder": "選択したメトリクスをグループ化できるディメンション",
     "fieldFilters": "フィルター",
     "fieldFiltersHelp": "1行につきSQL条件を1つ。条件はANDで結合されます。",
     "saveFailed": "保存に失敗しました"

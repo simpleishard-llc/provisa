@@ -580,7 +580,9 @@
       "table_name_reserved": "שם הטבלה '{{table}}' שמור: פקודות של דומיין מוגשות תחת 'commands'. רשמו את הטבלה בשם או בכינוי אחר.",
       "domain_stewards_saved": "ה-Stewards של התחום '{{domain}}' נשמרו",
       "table_has_dependents": "הטבלה '{{name}}' עדיין נקראת או מוזכרת על ידי אובייקטים אחרים: יש להוציא אותם משימוש או לשנות אותם תחילה",
-      "file_types_differ": "התבנית {{glob}} תואמת קבצים מיותר מסוג אחד ({{types}}); כל הקבצים של טבלה אחת חייבים להיות מאותו סוג."
+      "file_types_differ": "התבנית {{glob}} תואמת קבצים מיותר מסוג אחד ({{types}}); כל הקבצים של טבלה אחת חייבים להיות מאותו סוג.",
+      "table_not_in_graphql": "{{table}} אינה חשופה בסכמת GraphQL המהודרת של אף תפקיד",
+      "table_not_in_cypher": "{{table}} אינה חשופה בסכמת הגרף Cypher המהודרת"
     },
     "secrets": {
       "env_reference_object_locked": "אובייקט זה שייך למפעיל: הוא קורא את סביבת השרת עצמו ואי אפשר לשנותו כאן. יש להוסיף אובייקט משלך במקומו.",
@@ -1019,6 +1021,21 @@
       "invalid": "כלל העמודה אינו תקין: {{reason}}",
       "not_found": "אין כלל עמודה {{rule}}",
       "tag_not_found": "התג {{tag}} לא נמצא"
+    },
+    "commands": {
+      "argument_required": "{{argument}} הוא שדה חובה",
+      "positive_integer_required": "{{argument}} חייב להיות מספר שלם חיובי",
+      "nl_rate_limited": "חריגה ממגבלת קצב שאילתות NL: נסו שוב בעוד {{seconds}} שניות",
+      "argument_not_one_of": "{{argument}} הוא אחד מהערכים {{choices}}, לא '{{value}}'"
+    },
+    "stats": {
+      "columns_not_in_result": "העמודה/ות {{columns}} אינן בתוצאה; בתוצאה יש {{available}}",
+      "columns_not_numeric": "העמודה/ות {{columns}} אינן מספריות",
+      "too_few_columns": "{{command}} דורש {{needed}} עמודות או יותר ב-{{argument}}; ניתנו {{given}}",
+      "too_few_rows": "{{command}} דורש {{needed}} שורות מלאות או יותר; בתוצאה יש {{rows}}",
+      "logistic_target_not_binary": "למטרה לוגיסטית יש שני ערכים; ל-'{{target}}' יש {{values}}",
+      "too_few_groups": "compare דורש שתי קבוצות או יותר של '{{group}}' עם ערך של '{{value}}'",
+      "group_too_small": "כל קבוצה דורשת 2 ערכים או יותר; ל-{{groups}} יש פחות"
     }
   }
 }

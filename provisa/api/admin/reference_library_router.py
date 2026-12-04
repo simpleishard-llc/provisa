@@ -36,9 +36,9 @@ import base64
 import binascii
 from collections.abc import Collection, Coroutine
 from dataclasses import asdict
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 
 from provisa.api.admin._guards import require_active_org_id
 from provisa.api.admin.capabilities import (
@@ -408,12 +408,23 @@ def reviews_due(cited: dict) -> int:  # REQ-2259, REQ-2208
 
 
 @router.get("/reviews-due")
-async def documents_reviews_due(request: Request) -> dict:  # REQ-2259, REQ-2208
+async def documents_reviews_due(
+    request: Request, domains: Annotated[list[str] | None, Query()] = None
+) -> dict:  # REQ-2259, REQ-2208
     """Context Health's documents card: each document the caller reads whose citations hold a
-    review item (:func:`reviews_due`), with how many, among the citations the caller reads."""
+    review item (:func:`reviews_due`), with how many, among the citations the caller reads.
+    REQ-2259 (amended 2026-12-04): only the documents of the navbar's selected ``domains``, a
+    whole-org (``*``) document under every selection."""
+    from provisa.api.admin.view_domains import in_view, selection
+
     scope = _read_scope(request)
+    selected = selection(domains)
     async with _pool().acquire() as conn:
-        readable = [d for d in await store.documents(conn) if _may_read(scope, d.domains)]
+        readable = [
+            d
+            for d in await store.documents(conn)
+            if _may_read(scope, d.domains) and in_view(selected, d.domains)
+        ]
     due = []
     for d in readable:
         count = reviews_due(await cited_by(d.id, request))

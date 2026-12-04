@@ -21,7 +21,8 @@
       "field": {
         "visibleTo": "Visibile a",
         "dependentViews": "Viste metriche dipendenti"
-      }
+      },
+      "noDimensions": "Nessuna"
     },
     "createTitle": "Nuova metrica",
     "editTitle": "Modifica metrica",
@@ -50,7 +51,10 @@
     "purposeAdd": "Definiscila una volta perché i consumatori non divergano reimplementando il calcolo. Una vista costruita da una metrica si rigenera a ogni modifica della metrica, così il numero resta lo stesso ovunque.",
     "purposeAria": "Informazioni sulle metriche",
     "detailPanel": "Dettagli della metrica",
-    "queryLink": "Interroga {{name}} in {{surface}}"
+    "queryLink": "Interroga {{name}} in {{surface}}",
+    "fieldDimensions": "Dimensioni",
+    "queryGrain": "Raggruppa per (facoltativo)",
+    "queryGrainHint": "Senza selezione si ottiene una riga di totale"
   },
   "sqlJoinCanvas": {
     "removeMetric": "Rimuovi metrica {{metricName}}",

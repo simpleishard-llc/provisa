@@ -14,6 +14,7 @@ both run on one source's connection would read the other's tables under its cred
 
 # Requirements: REQ-863, REQ-028
 
+import sqlglot
 from provisa.federation.colocation import colocation_key
 from provisa.transpiler.router import Route, decide_route
 
@@ -26,6 +27,7 @@ def _route(key_a: str, key_b: str):
         source_dsns={"a": key_a, "b": key_b},
         operator_floor={},
         statement="SELECT 1",
+        tree=sqlglot.parse_one("SELECT 1", read="postgres"),
     )
 
 

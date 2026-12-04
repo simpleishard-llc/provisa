@@ -77,6 +77,8 @@ def _through_inquiries(type_value: str | None) -> JoinMeta:
             table=_INQUIRIES,
             source_columns=("pet_id",),
             target_columns=("user_id",),
+            source_types=(("integer", "integer"),),
+            target_types=(("integer", "integer"),),
             type_column="status" if type_value else None,
             type_value=type_value,
             attributes=(("message", "message"),),

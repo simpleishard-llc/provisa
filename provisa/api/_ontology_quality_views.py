@@ -178,6 +178,7 @@ ONTOLOGY_QUALITY_VIEWS: dict[str, str] = {
     """,
     # The unresolved placeholders: each RELATED_TO edge, once per domain of either end, and each
     # in-service term whose only links are RELATED_TO.
+    # REQ-2281 rule 2: a proposed edge is not a placeholder.
     "ontology_placeholders": f"""
         CREATE OR REPLACE VIEW ontology_placeholders AS
         WITH RECURSIVE {_STEWARD_OF_CTE}
@@ -185,7 +186,7 @@ ONTOLOGY_QUALITY_VIEWS: dict[str, str] = {
             SELECT DISTINCT e.id AS edge_id, td.domain_id
             FROM glossary_term_edges e
             LEFT JOIN term_domain td ON td.term_id IN (e.from_term_id, e.to_term_id)
-            -- REQ-2281 rule 2: a proposed edge waits on the term edge list, not here.
+            -- A proposed edge waits on the term edge list, not here.
             WHERE e.rel_type = 'RELATED_TO' AND e.status = 'confirmed'
         )
         SELECT 'edge:' || CAST(e.id AS TEXT) || ':' || COALESCE(ed.domain_id, '') AS id,

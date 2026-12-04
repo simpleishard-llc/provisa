@@ -21,7 +21,8 @@
       "field": {
         "visibleTo": "גלוי עבור",
         "dependentViews": "Views תלויים של מדדים"
-      }
+      },
+      "noDimensions": "אין"
     },
     "createTitle": "מדד חדש",
     "editTitle": "עריכת מדד",
@@ -50,7 +51,10 @@
     "purposeAdd": "הגדרה אחת מונעת סטייה של צרכנים שמיישמים מחדש את החישוב. תצוגה הבנויה ממדד נוצרת מחדש בכל שינוי במדד, כך שהמספר נשאר זהה בכל מקום.",
     "purposeAria": "אודות מדדים",
     "detailPanel": "פרטי המדד",
-    "queryLink": "שאילתה על {{name}} ב-{{surface}}"
+    "queryLink": "שאילתה על {{name}} ב-{{surface}}",
+    "fieldDimensions": "ממדים",
+    "queryGrain": "קיבוץ לפי (אופציונלי)",
+    "queryGrainHint": "ללא בחירה מתקבלת שורת סך הכול אחת"
   },
   "sqlJoinCanvas": {
     "removeMetric": "הסרת המדד {{metricName}}",

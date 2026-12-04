@@ -16,6 +16,9 @@
 * A THIRD KIND, LOOKUP. A lookup is many-to-one onto the referenced table's key: a key value the
   referenced table holds more than once, or a referencing value it does not hold, has no single
   referenced row, and is listed (:data:`LOOKUP_KEY_REPEATS`, :data:`LOOKUP_KEY_MISSING`).
+* REQ-2281 rule 5 and 7: a one-to-one relationship is checked against the data as a lookup is:
+  a value either end holds more than once is listed (:data:`ONE_TO_ONE_REPEATS`); a one-to-one
+  lookup's referenced end is the lookup's own key check.
 * CARDINALITY GIVES THE HIERARCHY'S DIRECTION. Every hierarchy is acyclic: a cycle among the rows
   of one table's hierarchy is listed (:data:`HIERARCHY_CYCLE`). A many-to-one hierarchy is also
   single-parent: a parent key value its table holds more than once gives every child referencing
@@ -24,24 +27,28 @@
 
 The data checks are planned here as statements over the published tables (:func:`plan`), run
 through the governed pipeline as the asking role (``provisa.api.admin.relationship_checks_router``),
-and read back here (:func:`findings`). A relationship whose ends are a composite key or a
+and read back here (:func:`findings`). They run when Context Health is read, as its reader, and on
+the org's schedule (``provisa.scheduler.relationship_checks``), whose latest run is recorded here
+as counts and each finding's relationships (:func:`record_run`, :func:`latest_run`), never a
+value; a reader's domain selection narrows its counts (:func:`narrowed_counts`). A relationship whose ends are a composite key or a
 function is not checked against the data: no one value names a row of either end. A cycle can
 only close within one table's rows, so hierarchies between two tables are checked for two
 parents alone.
 """
 
-# Requirements: REQ-2371
+# Requirements: REQ-2371, REQ-2281
 
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 
 from provisa.core.models import Cardinality, RelationKind, hierarchy_parent_end
-from provisa.core.schema_org import relationships
+from provisa.core.schema_org import relationship_check_runs, relationships
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
@@ -51,6 +58,16 @@ LOOKUP_KEY_REPEATS = "lookup_key_repeats"
 LOOKUP_KEY_MISSING = "lookup_key_missing"
 HIERARCHY_CYCLE = "hierarchy_cycle"
 TWO_PARENTS = "two_parents"
+ONE_TO_ONE_REPEATS = "one_to_one_repeats"
+#: Every check, in the order a run's counts are given.
+CHECKS: tuple[str, ...] = (
+    NAME_KINDS_DISAGREE,
+    LOOKUP_KEY_REPEATS,
+    LOOKUP_KEY_MISSING,
+    HIERARCHY_CYCLE,
+    TWO_PARENTS,
+    ONE_TO_ONE_REPEATS,
+)
 
 #: How many offending values a listing names; it counts them all.
 SAMPLE = 10
@@ -146,8 +163,9 @@ def _single(column: str | None) -> bool:
 
 
 def plan(rel: Mapping[str, Any]) -> list[Check]:
-    """The data checks a relationship row's kind asks: none for identity and related, a lookup's
-    two, and a hierarchy's (see the module docstring)."""
+    """The data checks a relationship row asks: a one-to-one's uniqueness of each end, then its
+    kind's -- none for identity and related, a lookup's two, and a hierarchy's (see the module
+    docstring)."""
     kind = RelationKind(rel["relation_kind"])
     rel_id = rel["id"]
     junction = rel["via_table_id"] is not None
@@ -157,6 +175,20 @@ def plan(rel: Mapping[str, Any]) -> list[Check]:
         return []
     source = End(rel["source_table_id"], rel["source_column"])
     target = End(rel["target_table_id"], rel["target_column"])
+    one_to_one: list[Check] = []
+    if not junction and Cardinality(rel["cardinality"]) is Cardinality.one_to_one:
+        one_to_one.append(Check(rel_id, ONE_TO_ONE_REPEATS, (source,)))
+        if kind is not RelationKind.lookup:
+            # A lookup's referenced end is checked by its own key check below.
+            one_to_one.append(Check(rel_id, ONE_TO_ONE_REPEATS, (target,)))
+    return one_to_one + _kind_checks(rel, kind, junction, source, target)
+
+
+def _kind_checks(
+    rel: Mapping[str, Any], kind: RelationKind, junction: bool, source: End, target: End
+) -> list[Check]:
+    """The data checks ``rel``'s kind asks (see :func:`plan`)."""
+    rel_id = rel["id"]
     if kind is RelationKind.lookup and not junction:
         one, many = (
             (source, target)
@@ -203,7 +235,7 @@ def _q(name: str) -> str:
 def statement(check: Check, relations: Mapping[int, str], columns: Mapping[End, str]) -> str:
     """``check``'s statement, ``relations`` each table's quoted published name and ``columns``
     each end's published column name."""
-    if check.check in (LOOKUP_KEY_REPEATS, TWO_PARENTS):
+    if check.check in (LOOKUP_KEY_REPEATS, TWO_PARENTS, ONE_TO_ONE_REPEATS):
         (key,) = check.ends
         col = _q(columns[key])
         return (
@@ -302,7 +334,8 @@ def findings(check: Check, rows: list[tuple]) -> Suspicious | None:
 
 
 async def checked_relationships(conn: "Connection") -> list[dict]:
-    """Every relationship in service whose kind asks a data check: lookup and hierarchical."""
+    """Every relationship in service that asks a data check: a lookup, a hierarchy, or a
+    one-to-one of any kind."""
     rows = await conn.execute_core(
         select(
             relationships.c.id,
@@ -320,8 +353,73 @@ async def checked_relationships(conn: "Connection") -> list[dict]:
             relationships.c.retired.is_(False),
             relationships.c.relation_kind.in_(
                 [RelationKind.lookup.value, RelationKind.hierarchical.value]
-            ),
+            )
+            | (relationships.c.cardinality == Cardinality.one_to_one.value),
         )
         .order_by(relationships.c.id)
     )
     return [dict(r._mapping) for r in rows.fetchall()]
+
+
+# -- the scheduled run's record ---------------------------------------------------------------
+
+
+def counts(found: Iterable[Suspicious]) -> dict[str, int]:
+    """How many findings each check listed, every check named."""
+    out = dict.fromkeys(CHECKS, 0)
+    for f in found:
+        out[f.check] += 1
+    return out
+
+
+def relationships_by_check(found: Iterable[Suspicious]) -> dict[str, list[list[str]]]:
+    """Each check's findings, each by the relationships it concerns, every check named: what a
+    reader's domain selection narrows a run's counts by (:func:`narrowed_counts`)."""
+    out: dict[str, list[list[str]]] = {c: [] for c in CHECKS}
+    for f in found:
+        out[f.check].append(list(f.relationships))
+    return out
+
+
+def narrowed_counts(held: Mapping[str, list[list[str]]], viewed: frozenset[str]) -> dict[str, int]:
+    """REQ-2259 (amended 2026-12-04): how many of a run's findings (``held``,
+    :func:`relationships_by_check`) each check listed among the ``viewed`` relationships -- a
+    finding counts when one of its relationships is viewed, as a Context Health read limits its
+    own checks."""
+    return {c: sum(1 for rels in held[c] if any(r in viewed for r in rels)) for c in CHECKS}
+
+
+async def record_run(
+    conn: "Connection", ran_at: datetime, found: Iterable[Suspicious], unread: int
+) -> None:
+    """Record a scheduled run as the latest: its time, each check's count of findings and each
+    finding's relationships, and the checks not run for want of a read right."""
+    listed = list(found)
+    await conn.upsert(
+        relationship_check_runs,
+        {
+            "id": 1,
+            "ran_at": ran_at,
+            "counts": counts(listed),
+            "findings": relationships_by_check(listed),
+            "unread": unread,
+        },
+        index_elements=["id"],
+        update_columns=["ran_at", "counts", "findings", "unread"],
+    )
+
+
+async def latest_run(conn: "Connection") -> dict | None:
+    """The latest scheduled run (``ran_at``, ``counts``, ``findings``, ``unread``); None before
+    the first."""
+    row = (
+        await conn.execute_core(
+            select(
+                relationship_check_runs.c.ran_at,
+                relationship_check_runs.c.counts,
+                relationship_check_runs.c.findings,
+                relationship_check_runs.c.unread,
+            ).where(relationship_check_runs.c.id == 1)
+        )
+    ).fetchone()
+    return None if row is None else dict(row._mapping)

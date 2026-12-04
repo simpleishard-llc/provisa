@@ -71,7 +71,7 @@ def test_create_ddl_carries_the_declared_primary_key():
     assert ddl.startswith(
         'CREATE TABLE IF NOT EXISTS "_landing"."mat"."pet-store-sqlite__pet_store__pets" ('
     )
-    assert '"id" NUMBER(38,0), "name" VARCHAR, "meta" VARIANT' in ddl
+    assert '"id" DECIMAL(38, 0), "name" VARCHAR, "meta" VARIANT' in ddl
     assert 'CONSTRAINT "provisa_pk_pet_store_sqlite__pet_store__pets" PRIMARY KEY ("id")' in ddl
     assert "PRIMARY KEY" not in store.create_ddl(_PETS, _COLS)
 
@@ -122,8 +122,8 @@ def test_land_replace_deletes_then_inserts_with_json_parsed():
     assert len(cur.sql) == 1
     assert cur.sql[0] == (
         'INSERT OVERWRITE INTO "_landing"."mat"."pet-store-sqlite__pet_store__pets" '
-        '("id", "name", "meta") SELECT column1, column2, PARSE_JSON(column3) FROM VALUES '
-        "(%s, %s, %s), (%s, %s, %s)"
+        '("id", "name", "meta") SELECT column1, column2, PARSE_JSON(column3) FROM (VALUES '
+        "(%s, %s, %s), (%s, %s, %s))"
     )
     assert cur.params[0] == [1, "Rex", '{"k": "v"}', 2, "Tom", None]
     assert cur.many == []
@@ -298,9 +298,9 @@ def test_comment_statements_write_descriptions_to_replica_and_view_and_respect_e
     }
     stmts = store.comment_statements(targets, existing)
     assert stmts == [
-        'ALTER TABLE "_landing"."mat"."pet-store-sqlite__pet_store__pets" SET COMMENT = \'Pet inventory\'',
-        'ALTER TABLE "_landing"."mat"."pet-store-sqlite__pet_store__pets" MODIFY COLUMN "id" COMMENT \'Pet id\'',
-        'ALTER TABLE "_landing"."mat"."pet-store-sqlite__pet_store__pets" MODIFY COLUMN "name" COMMENT \'Pet name\'',
+        'ALTER TABLE "_landing"."mat"."pet-store-sqlite__pet_store__pets" SET COMMENT=\'Pet inventory\'',
+        'ALTER TABLE "_landing"."mat"."pet-store-sqlite__pet_store__pets" ALTER COLUMN "id" COMMENT \'Pet id\'',
+        'ALTER TABLE "_landing"."mat"."pet-store-sqlite__pet_store__pets" ALTER COLUMN "name" COMMENT \'Pet name\'',
         'ALTER VIEW "pet_store_sqlite"."pet_store"."pets" ALTER COLUMN "name" COMMENT \'Pet name\'',
     ]
     # an empty description never erases; a matching one is left alone
@@ -311,7 +311,7 @@ def test_comment_statements_write_descriptions_to_replica_and_view_and_respect_e
 def test_comment_statements_escape_quotes():
     targets = {"x": store.KeyTarget(_PETS, None, (), "Owner's pets", {})}
     # Snowflake reads a backslash as an escape, so its quote is written as \' (sql_literal).
-    assert store.comment_statements(targets, {})[0].endswith("SET COMMENT = 'Owner\\'s pets'")
+    assert store.comment_statements(targets, {})[0].endswith("SET COMMENT='Owner\\'s pets'")
 
 
 def test_model_tag_statements_set_reason_valued_tags_on_replica_and_view_and_withdraw_unassigned():
@@ -366,7 +366,9 @@ def test_merge_upserts_by_key_with_one_prepared_statement():
     rows = [{"id": 1, "name": "Rex", "meta": None}]
     store.merge_snowflake_native(cur, parts=_PETS, columns=_COLS, rows=rows, pk_columns=["id"])
     sql, params = cur.many[0]
-    assert sql.startswith('MERGE INTO "_landing"."mat"."pet-store-sqlite__pet_store__pets" t USING')
+    assert sql.startswith(
+        'MERGE INTO "_landing"."mat"."pet-store-sqlite__pet_store__pets" AS t USING'
+    )
     assert (
         'ON t."id" = s."id"' in sql and 'UPDATE SET t."name" = s."name", t."meta" = s."meta"' in sql
     )
@@ -416,7 +418,7 @@ def test_reconcile_metadata_keeps_going_past_a_refused_statement():
     ddl = [s for s in cur.sql if s.startswith("ALTER")]
     # 2 PRIMARY KEYs + b's comment succeed; a's refused column comment does not stop b
     assert applied == 3 and len(ddl) == 4
-    assert any("SET COMMENT = 'B table'" in s for s in ddl)
+    assert any("SET COMMENT='B table'" in s for s in ddl)
 
 
 def test_model_tag_statements_set_a_columns_grounded_term_and_unset_one_it_lost():

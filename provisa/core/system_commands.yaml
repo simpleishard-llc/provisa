@@ -19,7 +19,8 @@
 functions:
 - name: provisa.list_metrics
   description: 'The governed metrics the caller may read: name, description, ai_context (what it
-    means, for AI), datatype and from_fact. Never the expression: evaluate one with provisa.query_metric.'
+    means, for AI), datatype, from_fact and dimensions (what it may be grouped by, as table.column).
+    Never the expression: evaluate one with provisa.query_metric.'
   domain_id: meta
   kind: query
   impl_kind: builtin
@@ -337,9 +338,10 @@ functions:
     sparql:
       exclude: true
 - name: provisa.query_metric
-  description: 'One governed metric evaluated as the caller, grouped by dimensions (comma-separated
-    column names, empty for one grand-total row) and narrowed by filters (a SQL boolean condition,
-    null for none). One row per group: each dimension, then the metric.'
+  description: 'One governed metric evaluated as the caller, grouped by dimensions (comma-separated,
+    each table.column as provisa.list_metrics lists them or a column name, empty for one grand-total
+    row) and narrowed by filters (a SQL boolean condition, null for none). One row per group: each
+    dimension, then the metric.'
   domain_id: meta
   kind: query
   impl_kind: builtin
@@ -747,17 +749,18 @@ functions:
 #
 # settings is a JSON object of the admin SourceInput's fields by their GraphQL names, as the page
 # sends them (host, port, database, username, path, description, allowedDomains, cacheTtl, ...);
-# mappingJson and federationHintsJson are JSON objects. secrets is a JSON object naming, for each
-# secret field of the type, the organization secret that holds it ({"password": "PG_PASSWORD"}),
-# written as ${secret:NAME} where the type places it. A secret field given in settings is refused
-# by name: a credential is never a value in the call.
+# mappingJson and federationHintsJson are JSON objects. secrets is a JSON object giving, for each
+# secret field of the type, the reference the caller writes to it
+# ({"password": "${secret:PG_PASSWORD}"}, or ${env:NAME}), stored as typed where the type places
+# it; a value that is not exactly one reference is refused. A secret field given in settings is
+# refused by name: a credential is never a value in the call.
 - name: provisa.register_source
   description: 'Registers the source source_id of type type, as the caller, who needs
     source_registration, with the checks the Sources page''s save runs: a source the build would
     refuse is refused by name before anything is stored. settings is a JSON object of its
     settings by their admin input names (host, port, database, username, path, description,
     allowedDomains, mappingJson and federationHintsJson as objects, ...); secrets a JSON object
-    naming the organization secret behind each secret field ({"password": "PG_PASSWORD"}). A
+    giving each secret field as a secret reference ({"password": "${secret:PG_PASSWORD}"}). A
     secret given in settings is refused. One row: id, type, status, and the build''s message and
     code.'
   domain_id: meta

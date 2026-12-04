@@ -128,6 +128,10 @@ def semantic_sql_to_cypher(  # REQ-345, REQ-347, REQ-351, REQ-355
 
     Returns:
         Cypher string, or None if the SQL cannot be translated.
+
+    Raises:
+        UnresolvedRelationship: a join pair no one relationship type resolves (REQ-464). The
+            statement has no Cypher form, and the refusal names the pair for the caller to report.
     """
     from provisa.compiler.naming import domain_to_sql_name
 
@@ -833,8 +837,8 @@ def _build_label_to_rel(
     """Build label → many and (src_label, tgt_label) → rel_type lookups.
 
     A pair carrying two different relationship types maps to None: the ordered pair no longer
-    identifies one edge, so :func:`rel_pattern` emits an anonymous one rather than picking
-    whichever the iteration happened to reach last.
+    identifies one edge, so :func:`rel_pattern` refuses it (UnresolvedRelationship) rather than
+    picking whichever the iteration happened to reach last.
     """
     label_to_many: dict[str, bool] = {}
     src_tgt_to_rel: dict[tuple[str, str], str | None] = {}

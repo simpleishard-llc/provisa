@@ -386,7 +386,7 @@ export function EntrySync({ entryId }: { entryId: string }) {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    fetchReview(entryId).then(setReview, (e) => setProblem(errorText(e)));
+    fetchReview(entryId, null).then(setReview, (e) => setProblem(errorText(e)));
     fetchStandingChoices(entryId).then(setHeld, (e) => setStandingProblem(errorText(e)));
   }, [entryId]);
 
@@ -396,7 +396,7 @@ export function EntrySync({ entryId }: { entryId: string }) {
     try {
       await applyReview(entryId, [decision]);
       // The list read again: what was taken is gone from it, and a group may have shrunk.
-      setReview(await fetchReview(entryId));
+      setReview(await fetchReview(entryId, null));
     } catch (e) {
       setProblem(errorText(e));
     } finally {

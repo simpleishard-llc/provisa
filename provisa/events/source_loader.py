@@ -90,7 +90,8 @@ def _projection(table: Any, dialect_of: Callable[[], str | None]) -> str:
             f"{table.schema_name}.{table.table_name} has a natively nested or subtyped column "
             "and its source has no SQL dialect to read it in"
         )
-    return source_projection(own, dialect)
+    # The select list's nodes, written in the dialect the read is sent in.
+    return ", ".join(node.sql(dialect=dialect) for node in source_projection(own, dialect))
 
 
 _COMMITTED = "source_committed_at"  # federation/commit_time.SOURCE_COMMITTED_AT

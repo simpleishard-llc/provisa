@@ -181,6 +181,12 @@ class JunctionMapping:  # REQ-1586
     type_name: str
     source_columns: tuple[str, ...]
     target_columns: tuple[str, ...]
+    #: Each source pair's two data types, positionally with ``source_columns``: (the junction
+    #: column's, the source node's key column's). A pair whose types are not implicitly coercible
+    #: is joined with a CAST, as a foreign-key join is (sql_rewrite.join_equality).
+    source_types: tuple[tuple[str, str], ...]
+    #: Each target pair's two data types, positionally with ``target_columns``.
+    target_types: tuple[tuple[str, str], ...]
     type_column: str | None = None
     type_value: str | None = None
     attributes: dict[str, str] = field(default_factory=dict)
@@ -602,6 +608,8 @@ class CypherLabelMap:  # REQ-351, REQ-392, REQ-574
                                     via,
                                     source_columns=via.target_columns,
                                     target_columns=via.source_columns,
+                                    source_types=via.target_types,
+                                    target_types=via.source_types,
                                 ),
                             )
                         queue.append((rel.source_label, path + [rev], used_rel_keys | {key}))
@@ -1069,6 +1077,8 @@ def _junction_mapping(
         type_name=via.table.type_name,
         source_columns=via.source_columns,
         target_columns=via.target_columns,
+        source_types=via.source_types,
+        target_types=via.target_types,
         type_column=via.type_column,
         type_value=via.type_value,
         attributes=dict(via.attributes),
@@ -1148,6 +1158,33 @@ def _via_type_name(raw_table_name: str, domain_id: str | None) -> str:  # REQ-15
     return f"{domain_label}_{table_label}" if domain_label else table_label
 
 
+def _registered_type(all_column_types: dict, table_id: int, column: str) -> str:  # REQ-1586
+    """``column``'s registered data type in table ``table_id``; a column the registry does not
+    list is a relationship declared on a column that is not registered, and is refused."""
+    for meta in all_column_types.get(table_id, []):
+        if meta.column_name == column:
+            return meta.data_type
+    raise ValueError(f"table {table_id} registers no column {column!r} a junction pairs")
+
+
+def _pair_types(  # REQ-1586
+    all_column_types: dict,
+    via_id: int,
+    junction_keys: tuple[str, ...],
+    end_id: int,
+    end_column: str,
+) -> tuple[tuple[str, str], ...]:
+    """Each (junction column type, end key column type) pair, positionally as the joins pair them;
+    keys of unequal length are a malformed declaration and are refused."""
+    return tuple(
+        (
+            _registered_type(all_column_types, via_id, v),
+            _registered_type(all_column_types, end_id, e),
+        )
+        for v, e in zip(junction_keys, key_list(end_column), strict=True)
+    )
+
+
 def _junction_from_rel_dict(  # REQ-1586
     rel: dict,
     all_tables_by_id: dict[int, dict],
@@ -1179,6 +1216,12 @@ def _junction_from_rel_dict(  # REQ-1586
         type_name=_via_type_name(via_table["table_name"], via_domain_id),
         source_columns=src_keys,
         target_columns=tgt_keys,
+        source_types=_pair_types(
+            all_column_types, via_id, src_keys, rel["source_table_id"], rel["source_column"]
+        ),
+        target_types=_pair_types(
+            all_column_types, via_id, tgt_keys, rel["target_table_id"], rel["target_column"]
+        ),
         type_column=type_column,
         type_value=rel.get("via_type_value") or None,
         attributes={

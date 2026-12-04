@@ -33,11 +33,11 @@ from __future__ import annotations
 import json
 import logging
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel
 
@@ -249,9 +249,25 @@ async def answer_rows(  # REQ-2135, REQ-2165
 
 
 @router.api_route("/data/sparql", methods=["GET", "POST"])
-async def sparql_query(request: Request) -> Response:  # REQ-2135
+async def sparql_query(  # REQ-2135, REQ-2376
+    request: Request,
+    domains: Annotated[list[str] | None, Query()] = None,
+) -> Response:
     """Answer a SPARQL SELECT, ASK, CONSTRUCT or DESCRIBE over the semantic model, for the
-    caller's role."""
+    caller's role.
+
+    ``domains`` (repeated): the navbar domain filter's selection, which the explorer sends. Its
+    query's wildcards -- a triple pattern with an unbound predicate or class, a negated property
+    path -- reach only those domains and the system domains (REQ-2376); a class or predicate it
+    names is governed by the role alone. A request sending none is narrowed by nothing."""
+    from provisa.security.selected_domains import wildcards_within
+
+    with wildcards_within(None if domains is None else frozenset(domains)):
+        return await _sparql_answer(request)
+
+
+async def _sparql_answer(request: Request) -> Response:  # REQ-2135
+    """The answer to the SPARQL request ``request``, in the wildcard selection bound now."""
     from provisa.api.app import state
 
     query = await _query_text(request)
@@ -286,19 +302,41 @@ def _surface_of(state: Any, role_id: str) -> Any:
 
 async def sparql_table(query: str, request: Request) -> dict[str, Any] | Response:  # REQ-2070
     """A SPARQL SELECT detected on /data/query, answered as that endpoint answers SQL and Cypher:
-    ``{columns, rows}``, one row per solution and one column per projected variable, read as
-    /data/sparql reads it (the caller's role, its graph session, the one pipeline). A cell is the
-    plain value of its RDF term (:func:`plain_value`); an unbound variable's is null. ASK and
-    CONSTRUCT answer no rows and are refused by name: /data/sparql answers them."""
+    ``{columns, rows}`` (:func:`select_table`), read as /data/sparql reads it (the caller's role,
+    its graph session, the one pipeline)."""
     from provisa.api import graph_session
     from provisa.api.app import state
-    from provisa.sparql_query.results import rdf_term
 
     role_id = _resolve_role_id(request, state)
     surface = _surface_of(state, role_id)
     if isinstance(surface, Response):
         return surface
-    user_id, claims = graph_session.principal(state, request.state.identity)
+    principal = graph_session.principal(state, request.state.identity)
+    table = await select_table(query, request.headers, principal, surface, role_id, state)
+    if isinstance(table, Response):
+        return table
+    columns, rows = table
+    return {"columns": columns, "rows": rows}
+
+
+async def select_table(  # REQ-2070
+    query: str,
+    headers: Mapping[str, str],
+    principal: tuple[str, list[str]],
+    surface: Any,
+    role_id: str,
+    state: Any,
+) -> tuple[list[str], list[list[Any]]] | Response:
+    """A SPARQL SELECT as a table, the one answer /data/query and Arrow Flight give it: its
+    projected variables and one row per solution, read in ``principal``'s graph session (its user
+    id and claims, ``graph_session.principal``) under the role through the one pipeline, with
+    ``headers`` the request's response-cache opt-in headers (:func:`_solutions`). A cell is the
+    plain value of its RDF term (:func:`plain_value`); an unbound variable's is null. ASK and
+    CONSTRUCT answer no rows and are refused by name: /data/sparql answers them."""
+    from provisa.api import graph_session
+    from provisa.sparql_query.results import rdf_term
+
+    user_id, claims = principal
     async with graph_session.session_for(state, user_id, claims, writes=False):
         made = await compiled_query(query, surface, role_id, state)
         if isinstance(made, Response):
@@ -306,22 +344,19 @@ async def sparql_table(query: str, request: Request) -> dict[str, Any] | Respons
         compiled, read = made
         if compiled.form != "SELECT":
             said = (
-                f"A SPARQL {compiled.form} answers no rows; /data/query reads a SELECT, and "
+                f"A SPARQL {compiled.form} answers no rows; a table reads a SELECT, and "
                 "/data/sparql answers every form"
             )
             return cypher_error(400, "sparql.not_rows", said, reason=said)
-        answered = await _solutions(query, compiled, read, request, surface, role_id, state)
+        answered = await _solutions(query, compiled, read, headers, surface, role_id, state)
     if isinstance(answered, Response):
         return answered
     rows = answered[0]
     base = read.vocab.base
-    return {
-        "columns": compiled.variables,
-        "rows": [
-            [plain_value(rdf_term(row.get(v), base, read.terms)) for v in compiled.variables]
-            for row in rows
-        ],
-    }
+    return compiled.variables, [
+        [plain_value(rdf_term(row.get(v), base, read.terms)) for v in compiled.variables]
+        for row in rows
+    ]
 
 
 def plain_value(term: Any) -> Any:  # REQ-2070
@@ -340,16 +375,23 @@ def plain_value(term: Any) -> Any:  # REQ-2070
 
 
 async def _solutions(  # REQ-2135, REQ-2070
-    query: str, compiled: Any, read: Any, request: Request, surface: Any, role_id: str, state: Any
+    query: str,
+    compiled: Any,
+    read: Any,
+    headers: Mapping[str, str],
+    surface: Any,
+    role_id: str,
+    state: Any,
 ) -> tuple[list[dict], str, Any] | Response:
     """A compiled SELECT's or ASK's solutions, its physical SQL and its response-cache entry,
-    read through the one pipeline under the query's cache opt-in (REQ-544), or the refusal."""
+    read through the one pipeline under the query's cache opt-in (REQ-544) and the request's
+    ``headers``, or the refusal."""
     from provisa.compiler.directives import cache_hint_for, request_cache_hint
 
     # REQ-544: the query's `# @provisa cache` opt-in, its x-provisa-cache headers and its
     # Cache-Control header; two that disagree are refused (400), naming them.
     try:
-        cache_hint = request_cache_hint(cache_hint_for("sparql", query), request.headers)
+        cache_hint = request_cache_hint(cache_hint_for("sparql", query), headers)
     except ValueError as exc:
         return cypher_error(400, "sparql.refused", str(exc), reason=str(exc))
     rows: list[dict] = [compiled.empty_row] if compiled.empty_row is not None else []
@@ -403,7 +445,7 @@ async def _answered_query(  # REQ-2135
     if stats_enabled:
         query_stats.begin()
     t0 = time.perf_counter()
-    answered = await _solutions(query, compiled, read, request, surface, role_id, state)
+    answered = await _solutions(query, compiled, read, request.headers, surface, role_id, state)
     if isinstance(answered, Response):
         return answered
     rows, physical_sql, cache_entry = answered

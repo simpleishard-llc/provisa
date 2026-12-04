@@ -78,8 +78,12 @@ export interface DemoTourStepDef {
   table?: string;
   /** With `table`: its detail panel opened on a section, and in Columns on a tab, as
    *  `<section>[.<tab>]` (`columns.testing`: each column's fake); in Identity, on one field
-   *  (`identity.region`: the table's home region). */
+   *  (`identity.region`: the table's home region). With `entity`: its panel opened on a tab
+   *  (`sources`, `matching`, `references`). */
   open?: string;
+  /** REQ-2281: an entity of the demo, by name (its term's): its panel opened on the Entities page
+   *  from its deep link, its term, groundings and their roles, and what it resolved shown. */
+  entity?: string;
   /** With `table` and `open: quality`: one graph of the table's latest profile run, drawn in its
    *  View Profile Runs window (`terrain`, `relationsMap`, `jointCloud`, `driftStrata`). The tour
    *  opens the window and picks the graph itself, then explains the graph once it is drawn. */
@@ -304,6 +308,20 @@ function demoTourStep(
   };
   if (def.source !== undefined) {
     return { ...page, element: `[data-testid="sources-row-${def.source}"]` };
+  }
+  if (def.entity !== undefined) {
+    // The page opens the entity its deep link names (`?entity=<name>`), on the panel's tab the
+    // step names (`&section=<tab>`), read when it opens.
+    const query = new URLSearchParams({
+      entity: def.entity,
+      ...(def.open !== undefined ? { section: def.open } : {}),
+    });
+    return {
+      ...page,
+      route: `${def.route ?? ""}?${query.toString()}`,
+      element: `[data-testid="entity-detail-${def.entity}"]`,
+      waitMs: RESULT_WAIT_MS,
+    };
   }
   if (def.table !== undefined && def.open !== undefined) {
     // The table's detail panel, open on the section (and Columns tab) the step is about: what it

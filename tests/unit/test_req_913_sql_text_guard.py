@@ -257,3 +257,59 @@ def test_sql_beside_a_non_sql_target_is_still_found():
 )
 def test_the_marker_names_an_allowed_step_and_a_why(comment, step):
     assert scan.marker_step(comment) == step
+
+
+_TYPE_SPELLING_STAGE = """\
+def _decimal(precision, scale):
+    return f"decimal({min(precision, _MAX_PRECISION)},{scale})"
+
+
+def _spelled(params):
+    return f"timestamp({params[0]})"
+
+
+def _column(data_type, is_list):
+    return {"data_type": f"array({data_type})" if is_list else data_type}
+"""
+
+_TYPE_SHAPED_SQL_STAGE = """\
+def _cast(col, precision, scale):
+    return f"CAST({col} AS decimal({precision},{scale}))"
+
+
+def _array_of(inner_sql):
+    return f"array({inner_sql})"
+
+
+def _array_value(col):
+    return f"array({col})"
+
+
+def _trunc(col):
+    return f"date_trunc({col})"
+
+
+def _tainted(data_type):
+    data_type = f"SELECT {data_type}"
+    return f"array({data_type})"
+"""
+
+
+def test_a_data_type_spelling_is_not_sql_text():
+    """An f-string that spells only a data-type name with its parameters (``decimal(p,s)``,
+    ``timestamp(p)``, ``array(t)``) is a model type name, not an SQL statement."""
+    assert scan.scan_source("provisa/compiler/synthetic_stage.py", _TYPE_SPELLING_STAGE) == []
+
+
+def test_sql_built_like_a_type_spelling_is_still_found():
+    """A statement around a type spelling, a type-named call over SQL text or a value, and a
+    function call that is not a type name stay flagged."""
+    sites = scan.scan_source("provisa/compiler/synthetic_stage.py", _TYPE_SHAPED_SQL_STAGE)
+    assert [(s.scope, s.kind) for s in sites] == [
+        ("_cast", "fstring"),
+        ("_array_of", "fstring"),
+        ("_array_value", "fstring"),
+        ("_trunc", "fstring"),
+        ("_tainted", "fstring"),
+        ("_tainted", "fstring"),
+    ]

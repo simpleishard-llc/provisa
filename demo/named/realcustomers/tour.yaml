@@ -15,8 +15,9 @@
 #
 # The track: the scenario; the data ingested (three sources, the tables they become, the CRM's aka
 # column and the load timestamps tagged technical); the relationships, each with its kind; the
-# terms the tables mean; the question asked of the records, in SQL, GraphQL and Cypher, where the
-# same company is two or three rows; a recap; and "Where next?", the landing page below.
+# terms the tables mean; the customer entity resolved from them; the question asked of the records,
+# in SQL, GraphQL and Cypher, where the same company is two or three rows, and asked again by entity,
+# where it is one; a recap; and "Where next?", the landing page below.
 landing:
   route: /sql
   capability: query_development
@@ -69,6 +70,11 @@ steps:
 # Invoice, product and document.
 - key: realcustomersTermDocument
   term: document
+# The customer entity, its term's entity block: the columns that ground it, each with its role.
+- key: realcustomersEntity
+  route: /context/entities
+  capability: glossary_read
+  entity: customer
 # The question asked of the records: every CRM record with what billing and support hold for it.
 - key: realcustomersRecordsAnswer
   route: /sql
@@ -77,6 +83,19 @@ steps:
     SELECT r.customer_name, r.city, r.account_name, r.parent_account, r.unpaid_invoices, r.open_tickets
     FROM "crm"."view_customer_records" AS r
     ORDER BY r.city, r.customer_name
+# The same question by entity: each customer once, with the CRM records its name resolved.
+- key: realcustomersByEntity
+  sql: >-
+    SELECT h.display_name AS customer, COUNT(DISTINCT c.customer_id) AS crm_records,
+    COUNT(DISTINCT a.account_id) AS accounts,
+    COUNT(DISTINCT CASE WHEN t.status = 'open' THEN t.ticket_id END) AS open_tickets
+    FROM "entities"."customer" AS h
+    JOIN "crm"."crm_entity_links" AS l ON l.hub_key = h.hub_key AND l.source_ref = 'customers.customer_name'
+    JOIN "crm"."customers" AS c ON c.customer_name = l.raw_value
+    JOIN "billing"."accounts" AS a ON a.customer_id = c.customer_id
+    LEFT JOIN "support"."tickets" AS t ON t.customer_id = c.customer_id
+    GROUP BY h.hub_key, h.display_name
+    ORDER BY crm_records DESC, customer
 # The same in GraphQL: what each account is billed, by product, through the junction.
 - key: realcustomersGraphql
   route: /query
@@ -89,6 +108,11 @@ steps:
   cypher: >-
     MATCH (a:Billing:Accounts)-[r1:IS_CUSTOMER]->(c:Crm:Customers)<-[r2:RAISED_BY]-(t:Support:Tickets)<-[r3:FILED_WITH]-(d:Support:Documents)
     RETURN a, r1, c, r2, t, r3, d
+# Each CRM record to the customer it resolves to: the entity's node, one for the records it joins.
+- key: realcustomersEntityGraph
+  cypher: >-
+    MATCH (c:Crm:Customers)-[r:IS_CUSTOMER]->(h:Entities:Customer)
+    RETURN c, r, h
 # The recap.
 - key: realcustomersRecap
   route: /relationships

@@ -40,7 +40,9 @@ import sqlglot.expressions as exp
 from provisa.core import pg_range
 from provisa.core.pg_error import MARK, PostgresError
 from provisa.core.pg_range import MULTIRANGE_TYPES, RANGE_TYPES, Multirange, Range, RangeType
+from provisa.transpiler.form_templates import fill
 from provisa.transpiler.pg_literals import array_input, values_cast
+from provisa.transpiler.semantic_dialect import DialectForm
 from provisa.transpiler.polyfill import floats as number_rows
 from provisa.transpiler.polyfill import ranges as range_rows
 from provisa.transpiler.polyfill import texts as text_rows
@@ -692,8 +694,16 @@ class _Writer:
         return node.sql(dialect=self.dialect, identify=self.dialect in ("snowflake", "oracle"))
 
     def raw(self, template: str, **args: exp.Expr) -> exp.Expr:
-        """A dialect's own form, written as given, its arguments rendered for the dialect."""
-        return exp.Var(this=template.format(**{k: self.sql(v) for k, v in args.items()}))
+        """A dialect's own form, written as given. DuckDB's is its nodes, its arguments in its
+        holes: the DuckDB steps after this one read them (a literal BC in DuckDB's spelling,
+        pg_literals.duckdb_eras). Any other dialect's is a writer node holding its argument nodes:
+        each is written for the dialect where the statement is (REQ-913)."""
+        if self.dialect == "duckdb":
+            holed = template.format(**{k: f"__{k}" for k in args})
+            return fill(holed, dialect="duckdb", **args)
+        held = [exp.alias_(value, name) for name, value in args.items()]
+        identify = self.dialect in ("snowflake", "oracle")
+        return DialectForm(this=template, expressions=held, dialect=self.dialect, identify=identify)
 
     def bound_type(self, element: str) -> exp.DataType:
         written = _BOUND_TYPES.get(self.dialect, {}).get(element)

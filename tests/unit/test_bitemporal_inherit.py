@@ -32,14 +32,21 @@ from provisa.mv.bitemporal import (
     create_sql,
     declared_spec,
     request_as_of,
-    view_read_sql,
+    view_read,
 )
 from provisa.mv.bitemporal_inherit import inherited_spec
-from provisa.mv.bitemporal_tables import VersionedTable, version_read_sql
+from provisa.mv.bitemporal_tables import VersionedTable, version_read
 from provisa.mv.models import MVDefinition, MVStatus
 from provisa.mv.refresh import _target_ref, refresh_failure, refresh_mv
 from provisa.mv.registry import MVRegistry
 from tests.helpers import build_through_a_stand_in_pipeline, hold_registered_tables
+from sqlglot import exp
+
+
+def _read_sql(log: str, spec, as_of=None, dialect: str = "duckdb") -> str:
+    """The view read over ``log`` (a table reference), written for ``dialect``."""
+    return view_read(exp.to_table(log), spec, as_of).sql(dialect=dialect)
+
 
 pytestmark = pytest.mark.unit
 
@@ -195,7 +202,8 @@ class World:
             "business_date DATE, updated_at TIMESTAMP, amount INT)"
         )
         self.add(*_INITIAL)
-        latest = version_read_sql('"fin"."payments_log"', _VERSIONED, _PAYMENT_COLUMNS, None)
+        log = exp.table_("payments_log", db="fin", quoted=True)
+        latest = version_read(log, _VERSIONED, _PAYMENT_COLUMNS, None).sql(dialect="duckdb")
         self.con.execute(f"CREATE VIEW fin.payments AS {latest}")
         self.engine = DuckEngine(self.con)
         self.registry = MVRegistry()
@@ -243,7 +251,7 @@ class World:
     def read(self, as_of: str | None = None, as_recorded: str | None = None) -> set[tuple]:
         key = request_as_of(as_of, as_recorded)
         travel = AsOf.from_key(key) if key else None
-        sql = view_read_sql(self.target, self.mv.bitemporal, travel)
+        sql = _read_sql(self.target, self.mv.bitemporal, travel)
         return set(
             self.con.execute(
                 f"SELECT store, CAST(business_date AS VARCHAR), total FROM ({sql}) t"
@@ -426,7 +434,7 @@ async def test_an_inherited_views_as_of_reads_on_its_valid_time(history):
 async def test_an_inherited_views_range_answers_every_version_valid_within_it(history):
     key = request_as_of("2026-10-02/2026-10-04", None)
     assert key is not None
-    sql = view_read_sql(history.target, history.mv.bitemporal, AsOf.from_key(key))
+    sql = _read_sql(history.target, history.mv.bitemporal, AsOf.from_key(key))
     rows = history.con.execute(
         f"SELECT store, CAST(business_date AS VARCHAR), total FROM ({sql}) t "
         "ORDER BY business_date, recorded_at"
@@ -497,7 +505,7 @@ def declared():
 
     def read(as_of=None, as_recorded=None) -> set[tuple]:
         key = request_as_of(as_of, as_recorded)
-        sql = view_read_sql("log", spec, AsOf.from_key(key) if key else None)
+        sql = _read_sql("log", spec, AsOf.from_key(key) if key else None)
         return set(con.execute(f"SELECT trade_id, qty FROM ({sql}) t").fetchall())
 
     return read

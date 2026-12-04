@@ -25,8 +25,6 @@
     "noHistory": "暂无历史记录",
     "favorites": "收藏",
     "noFavorites": "暂无收藏。在结果框中点击 ★。",
-    "matchAllNodes": "MATCH (n) RETURN n LIMIT 25",
-    "matchAllRels": "MATCH p=()-->() RETURN p LIMIT 25",
     "firstPage": "第一页",
     "previousPage": "上一页",
     "nextPage": "下一页",

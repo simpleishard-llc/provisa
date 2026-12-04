@@ -1318,12 +1318,13 @@ ALTER TABLE glossary_term_edges ADD COLUMN IF NOT EXISTS alias TEXT;
 
 -- REQ-2281 rule 2 (amended 2026-12-03, THE KIND DECIDES THE TERM EDGE): a term edge is proposed by
 -- a table relationship's kind (core.term_edge_proposals) until a steward confirms it; every edge a
--- person states is confirmed, so an edge that predates the column is confirmed.
+-- person states is confirmed, so an edge that predates the column is confirmed. A steward may
+-- reject a proposal instead: the rejected row stays so the kind never proposes it again.
 ALTER TABLE glossary_term_edges ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'confirmed';
 DO $$ BEGIN
     ALTER TABLE glossary_term_edges DROP CONSTRAINT IF EXISTS glossary_term_edges_status_check;
     ALTER TABLE glossary_term_edges ADD CONSTRAINT glossary_term_edges_status_check
-        CHECK (status IN ('proposed', 'confirmed'));
+        CHECK (status IN ('proposed', 'confirmed', 'rejected'));
 END $$;
 
 -- REQ-1591: a term's DECLARED domains. A rooted term's domains are derived from its refs'
@@ -1455,7 +1456,7 @@ CREATE TABLE IF NOT EXISTS entity_groundings (
     column_name   TEXT NOT NULL,
     term_id       INTEGER NOT NULL REFERENCES glossary_terms(id) ON DELETE CASCADE,
     role          TEXT NOT NULL CONSTRAINT entity_groundings_role_check
-        CHECK (role IN ('name', 'identifier', 'surrogate', 'attribute', 'alias')),
+        CHECK (role IN ('name', 'identifier', 'surrogate', 'attribute', 'alias', 'key')),
     key_space     TEXT,
     survivorship  TEXT CHECK (survivorship IN ('most_complete', 'most_recent')),
     -- REQ-2281 (amended 2026-12-03): an alias column's separator, the literal its text is split
@@ -1466,7 +1467,7 @@ CREATE TABLE IF NOT EXISTS entity_groundings (
     tenant_id     UUID,
     PRIMARY KEY (table_id, column_name),
     CONSTRAINT entity_groundings_role_key_space
-        CHECK ((role = 'name' OR role = 'surrogate' OR role = 'alias') = (key_space IS NULL)),
+        CHECK ((role = 'name' OR role = 'surrogate' OR role = 'alias' OR role = 'key') = (key_space IS NULL)),
     CONSTRAINT entity_groundings_attribute_rule
         CHECK ((role = 'attribute') = (survivorship IS NOT NULL)),
     CONSTRAINT entity_groundings_alias_separator
@@ -1481,13 +1482,15 @@ ALTER TABLE entity_groundings DROP CONSTRAINT IF EXISTS entity_groundings_key_sp
 -- REQ-2281 (amended 2026-12-03, ALIASES FROM A COLUMN): a column grounded with the role alias holds
 -- aliases of the name in the same row, split on its grounding's separator where it states one. A
 -- plane laid out before the amendment has the narrower role and key space checks and no separator.
+-- Amended 2026-12-03 (keyed entities): the role key, a keyed entity's authoritative key, has no
+-- key space.
 ALTER TABLE entity_groundings ADD COLUMN IF NOT EXISTS separator TEXT;
 ALTER TABLE entity_groundings DROP CONSTRAINT IF EXISTS entity_groundings_role_check;
 ALTER TABLE entity_groundings ADD CONSTRAINT entity_groundings_role_check
-    CHECK (role IN ('name', 'identifier', 'surrogate', 'attribute', 'alias'));
+    CHECK (role IN ('name', 'identifier', 'surrogate', 'attribute', 'alias', 'key'));
 ALTER TABLE entity_groundings DROP CONSTRAINT IF EXISTS entity_groundings_role_key_space;
 ALTER TABLE entity_groundings ADD CONSTRAINT entity_groundings_role_key_space
-    CHECK ((role = 'name' OR role = 'surrogate' OR role = 'alias') = (key_space IS NULL));
+    CHECK ((role = 'name' OR role = 'surrogate' OR role = 'alias' OR role = 'key') = (key_space IS NULL));
 ALTER TABLE entity_groundings DROP CONSTRAINT IF EXISTS entity_groundings_alias_separator;
 ALTER TABLE entity_groundings ADD CONSTRAINT entity_groundings_alias_separator
     CHECK (separator IS NULL OR (role = 'alias' AND separator <> ''));
@@ -1919,6 +1922,30 @@ CREATE TABLE IF NOT EXISTS contract_type_checks (
                CHECK (outcome IN ('pass', 'fail')),
     failing    JSONB NOT NULL
 );
+
+-- REQ-2371 (amended 2026-12-03, kind checks run on demand and on a schedule): the latest scheduled
+-- run of the relationship kind checks: when it ran, how many findings each check listed
+-- (``counts``: check -> findings), and how many checks it did not run for want of a read right.
+-- Counts and relationship ids only, never a value.
+CREATE TABLE IF NOT EXISTS relationship_check_runs (
+    id      INTEGER PRIMARY KEY CHECK (id = 1),
+    ran_at  TIMESTAMPTZ NOT NULL,
+    counts  JSONB NOT NULL,
+    unread  INTEGER NOT NULL,
+    findings JSONB NOT NULL
+);
+-- REQ-2259 (amended 2026-12-04): ``findings`` -- each check's findings by the relationship ids each
+-- concerns (check -> [[relationship id]]), so a reader's domain selection narrows the counts. A run
+-- recorded before it has no findings to narrow by, so it is dropped and the next scheduled run
+-- records the latest; until then none has run.
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                   WHERE table_schema = current_schema()
+                     AND table_name = 'relationship_check_runs' AND column_name = 'findings') THEN
+        DELETE FROM relationship_check_runs;
+        ALTER TABLE relationship_check_runs ADD COLUMN IF NOT EXISTS findings JSONB NOT NULL;
+    END IF;
+END $$;
 
 -- Relationship Discovery Candidates (Phase R)
 CREATE TABLE IF NOT EXISTS relationship_candidates (

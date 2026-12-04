@@ -25,6 +25,7 @@ import types
 import pytest
 
 from provisa.api import catalog_commands
+from provisa.api.errors import ApiError
 from provisa.api.mcp import tools
 from provisa.compiler.sql_types import TableMeta
 from tests.role_state import RoleState
@@ -136,7 +137,7 @@ async def test_a_role_is_listed_only_the_schemas_and_tables_it_is_served(state):
         "orders"
     ]
     # The other role's schema is not a schema this role can name.
-    with pytest.raises(ValueError, match="Unknown schema"):
+    with pytest.raises(ApiError, match="Domain .* not found"):
         await catalog_commands.list_tables(state, "seller", "hr")
     assert [s["schema"] for s in await catalog_commands.list_schemas(state, "hr_reader")] == ["hr"]
     # A role served both sees both.
@@ -157,7 +158,7 @@ async def test_a_table_is_described_with_only_the_columns_the_role_is_served(sta
 
 
 async def test_a_table_the_role_is_not_served_is_not_found(state):
-    with pytest.raises(ValueError, match="Table not found"):
+    with pytest.raises(ApiError, match="Table .* not found"):
         await catalog_commands.describe_table(state, "seller", "hr", "staff")
 
 

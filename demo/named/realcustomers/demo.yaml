@@ -9,8 +9,7 @@
 #
 # The realcustomers demo's card on provisa.dev's live demos page (REQ-2006), generated from this file
 # by scripts/gen-site-demos.mjs. published: true once card.png, a screenshot of the demo in
-# Provisa, is beside it. Not yet published: the customer and document entities its setup builds are
-# made through the admin API (setup.yaml's build_entities.py) and a bundle does not carry them.
+# Provisa, is beside it. Not yet published: it has no card.png yet.
 title: Real customers
 description: >-
   CRM, billing and support each keep their own records of a customer, with duplicates and spelling
@@ -19,8 +18,9 @@ description: >-
 screenshot: card.png
 published: false
 # The oldest Provisa this demo's bundle runs on (REQ-2049): a puller running an older one is refused
-# by name. The first release carrying entities whose groundings have roles (REQ-2281, 2026-12-01).
-requires_provisa: 0.1.0a516
+# by name. The first release carrying entities declared on their terms in config.yaml (REQ-2281,
+# amended 2026-12-03), which check_demo.py's _FEATURES names.
+requires_provisa: 0.1.0a517
 # The demo's video: its tagline names what the demo shows Provisa being.
 video:
   tagline: "Records In, Customers Out"

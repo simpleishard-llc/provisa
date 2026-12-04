@@ -73,7 +73,7 @@ export function SqlPage() {
   const { roles: rolesData } = useRoles();
   const { domains: domainsData } = useDomains();
   const { tables: tablesData, refetch: refetchTables } = useTables();
-  const { relationships: relsData, refetch: refetchRelationships } = useRelationships();
+  const { refetch: refetchRelationships } = useRelationships();
   const { metrics } = useMetrics();
   const { registerTable } = useRegisterTable();
   const { updateTable } = useUpdateTable();
@@ -98,7 +98,6 @@ export function SqlPage() {
   // REQ-1318: pure semantic metric queries can save as a metric view.
   const [saveAsMetricView, setSaveAsMetricView] = useState(true);
   const tables = tablesData;
-  const existingRels = relsData;
   const [topTab, setTopTab] = useState<TopTab>("sql");
   // Set from a navigation hand-off (useNavPayload below), never read from location.state in
   // render: a handled payload is removed from the history entry.
@@ -1020,7 +1019,6 @@ export function SqlPage() {
         >
           <JoinCanvas
             tables={tables}
-            existingRels={existingRels}
             metrics={metrics}
             onGenerateSql={(generatedSql) => {
               setSqlText(generatedSql);

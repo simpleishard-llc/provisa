@@ -580,7 +580,9 @@
       "table_name_reserved": "Il nome di tabella '{{table}}' è riservato: i comandi di un dominio sono serviti sotto 'commands'. Registra la tabella con un altro nome o alias.",
       "domain_stewards_saved": "Steward del dominio '{{domain}}' salvati",
       "table_has_dependents": "La tabella '{{name}}' è ancora letta o referenziata da altri oggetti: ritirali o modificali prima",
-      "file_types_differ": "Il modello {{glob}} corrisponde a file di più tipi ({{types}}); i file di una tabella devono essere tutti dello stesso tipo."
+      "file_types_differ": "Il modello {{glob}} corrisponde a file di più tipi ({{types}}); i file di una tabella devono essere tutti dello stesso tipo.",
+      "table_not_in_graphql": "{{table}} non è esposta nello schema GraphQL compilato di alcun ruolo",
+      "table_not_in_cypher": "{{table}} non è esposta nello schema del grafo Cypher compilato"
     },
     "secrets": {
       "env_reference_object_locked": "Questo oggetto è dell'operatore: legge l'ambiente proprio del server e non può essere modificato qui. Aggiungine invece uno tuo.",
@@ -1019,6 +1021,21 @@
       "invalid": "La regola di colonna non è valida: {{reason}}",
       "not_found": "Nessuna regola di colonna {{rule}}",
       "tag_not_found": "Tag {{tag}} non trovato"
+    },
+    "commands": {
+      "argument_required": "{{argument}} è obbligatorio",
+      "positive_integer_required": "{{argument}} deve essere un intero positivo",
+      "nl_rate_limited": "Limite di query NL superato: riprova tra {{seconds}} s",
+      "argument_not_one_of": "{{argument}} è uno tra {{choices}}, non '{{value}}'"
+    },
+    "stats": {
+      "columns_not_in_result": "Le colonne {{columns}} non sono nel risultato; il risultato contiene {{available}}",
+      "columns_not_numeric": "Le colonne {{columns}} non sono numeriche",
+      "too_few_columns": "{{command}} richiede {{needed}} o più colonne in {{argument}}; fornite {{given}}",
+      "too_few_rows": "{{command}} richiede {{needed}} o più righe complete; il risultato ne contiene {{rows}}",
+      "logistic_target_not_binary": "Un target logistico ha due valori; '{{target}}' ne ha {{values}}",
+      "too_few_groups": "compare richiede due o più gruppi di '{{group}}' con un valore di '{{value}}'",
+      "group_too_small": "Ogni gruppo richiede 2 o più valori; {{groups}} ne ha meno"
     }
   }
 }

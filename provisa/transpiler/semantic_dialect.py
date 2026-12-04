@@ -33,7 +33,7 @@ from __future__ import annotations
 from sqlglot import exp
 from sqlglot.dialects.bigquery import BigQuery
 from sqlglot.dialects.clickhouse import ClickHouse
-from sqlglot.dialects.dialect import rename_func
+from sqlglot.dialects.dialect import Dialect, rename_func
 from sqlglot.dialects.postgres import Postgres
 from sqlglot.dialects.presto import Presto
 from sqlglot.dialects.spark import Spark
@@ -618,6 +618,23 @@ def _duckdb_strict_array_to_string(self: DuckDB.Generator, expression: exp.Array
 DuckDB.Generator.TRANSFORMS[exp.ArrayToString] = _duckdb_strict_array_to_string
 
 
+_duckdb_regexp_like = DuckDB.Generator.regexplike_sql
+
+
+def _duckdb_strict_regexp_like(self: DuckDB.Generator, expression: exp.RegexpLike) -> str:
+    """regexp_like is strict in its flags: NULL flags answer NULL (REQ-2236), where DuckDB's
+    REGEXP_MATCHES refuses NULL options. Any other flags are DuckDB's options, as sqlglot writes
+    them."""
+    flags = expression.args.get("flag")
+    constant = flags.this if isinstance(flags, exp.Cast) else flags
+    if isinstance(constant, exp.Null):
+        return self.sql(exp.cast(exp.null(), exp.DataType.Type.BOOLEAN))
+    return _duckdb_regexp_like(self, expression)
+
+
+DuckDB.Generator.TRANSFORMS[exp.RegexpLike] = _duckdb_strict_regexp_like
+
+
 def _duckdb_regexp_matches(self: DuckDB.Generator, expression: exp.RegexpCount) -> str:
     """regexp_count as the length of DuckDB's REGEXP_EXTRACT_ALL, which finds an empty match as
     PostgreSQL does: regexp_count('abc', '') is 4, where sqlglot's form answers 0 of the empty
@@ -670,3 +687,30 @@ def _duckdb_regexp_count(self: DuckDB.Generator, expression: exp.RegexpCount) ->
 
 
 DuckDB.Generator.TRANSFORMS[exp.RegexpCount] = _duckdb_regexp_count
+
+
+class DialectForm(exp.Expression):
+    """A dialect's own form SQLGlot cannot write (a JSON_TABLE, a regex pick, a stored value's
+    arithmetic): its text with ``{name}`` holes, each an argument node held under its alias, and
+    the dialect (and whether it quotes every identifier) its arguments are written in. The text is
+    written once, at emission (REQ-913: writer)."""
+
+    arg_types = {"this": True, "expressions": True, "dialect": True, "identify": True}
+
+
+def _dialect_form_sql(self: Generator, e: DialectForm) -> str:
+    """A :class:`DialectForm`, written: each hole its argument as the form's dialect writes it."""
+    dialect = Dialect.get_or_raise(e.args["dialect"])
+    written = {
+        held.alias: dialect.generate(held.this, identify=e.args["identify"])
+        for held in e.expressions
+    }
+    # REQ-913: writer -- a dialect form SQLGlot cannot write, written once at final emission
+    return e.this.format(**written)
+
+
+# Every dialect writes it: those loaded now, and (through the base generator's table, which a
+# dialect's own copies when it is defined) any loaded later.
+Generator.TRANSFORMS[DialectForm] = _dialect_form_sql
+for _dialect in Dialect.classes.values():
+    _dialect.generator_class.TRANSFORMS[DialectForm] = _dialect_form_sql

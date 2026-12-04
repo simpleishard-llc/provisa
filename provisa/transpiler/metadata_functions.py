@@ -30,13 +30,11 @@ never sent to the control plane to answer about itself."""
 
 from __future__ import annotations
 
-import re
 from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import cast
 
-import sqlglot
 import sqlglot.expressions as exp
 from provisa.transpiler.node_names import pg_type_name
 
@@ -1074,18 +1072,13 @@ class MetadataFunctionRefused(ValueError):
 _REFUSED_ON_THE_PLANE = frozenset(
     {*READS_THE_SERVER, *(name for name, _ in (*SCALAR_FORMS, *TABLE_FORMS))}
 )
-_NAMES_A_SERVER_READ = re.compile(
-    r"\b(" + "|".join(sorted(_REFUSED_ON_THE_PLANE)) + r")\b", re.IGNORECASE
-)
 
 
-def refuse_server_reads(sql: str) -> None:
-    """Raise :class:`MetadataFunctionRefused` for a statement on the control plane calling a
-    function that would read the server: the admin terminal's own check, whichever surface the
-    statement came from. A statement that merely holds the word, in a string, is not refused."""
-    if _NAMES_A_SERVER_READ.search(sql) is None:  # REQ-913: walk-test, decides only the walk
-        return
-    tree = sqlglot.parse_one(sql, read="postgres")
+def refuse_server_reads(tree: exp.Expr) -> None:
+    """Raise :class:`MetadataFunctionRefused` for a statement (``tree``) on the control plane
+    calling a function that would read the server: the admin terminal's own check, whichever
+    surface the statement came from. A statement that merely holds the word, in a string, is not
+    refused."""
     for call in tree.find_all(exp.Anonymous):
         if call.name.lower() in _REFUSED_ON_THE_PLANE:
             raise MetadataFunctionRefused(call.name.lower())

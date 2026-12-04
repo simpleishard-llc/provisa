@@ -1,10 +1,14 @@
 {
-  "about": "REQ-1319: a metric's Query it examples, one per surface, as the client builds them (provisa-ui/src/pages/metrics/__tests__/metricQueries.test.ts asserts metricQueryLink answers exactly these) and the server compiles them (tests/unit/test_metric_query_examples.py runs each through its surface's translator against the fixture model below). served is provisa.query_metric as /data/graph-schema lists it for the fixture role (served_commands). mcp_ask is the English commandQuery.mcpAsk.",
+  "about": "REQ-1319 (amended 2026-12-04): a metric's Query it examples, one per surface, each the metric's grand total opened at once with no arguments dialog, as the client builds them (provisa-ui/src/pages/metrics/__tests__/metricQueries.test.ts and MetricQueryLinks.test.tsx assert metricQueryLink answers exactly these) and the server compiles them (tests/unit/test_metric_query_examples.py runs each through its surface's translator against the fixture model below). served is provisa.query_metric as /data/graph-schema lists it for the fixture role (served_commands), its root fields domain-prefixed. grouped is the same query on each surface with the optional grain picked (REQ-1319, amended 2026-12-04, Query it offers an optional dimension picker): grouped by its dimensions, each table.column as the server lists them (compiler/metric_dimensions.py), expanding to grouped.expanded. GraphQL has no example: a metric's GraphQL query is its SQL converted to GraphQL (REQ-2377), which no conversion builds yet, so it is not offered. mcp_ask is the English commandQuery.mcpAsk.",
   "metric": {
     "name": "fact_pet_inquiries_id_count",
     "expression": "COUNT(fact_pet_inquiries.id)",
     "table": "fact_pet_inquiries",
-    "columns": ["id", "species", "inquired_on"]
+    "columns": [
+      "id",
+      "species",
+      "inquired_on"
+    ]
   },
   "role": "analyst",
   "mcp_ask": "Call the {{tool}} tool with these arguments: {{args}}",
@@ -13,137 +17,130 @@
     "domain_id": "meta",
     "impl_kind": "builtin",
     "graphql_root": "Query",
-    "graphql_field": "provisaQueryMetric",
+    "graphql_field": "m__provisaQueryMetric",
     "names": {
       "sql": "provisa.query_metric",
       "cypher": "provisa.query_metric",
-      "mcp": null,
-      "rest": "provisa.query_metric"
+      "mcp": "query_metric",
+      "rest": "provisa.query_metric",
+      "grpc": "provisa_query_metric"
     }
   },
-  "cases": [
-    {
-      "read": { "dimensions": [], "filters": null },
-      "expanded": "SELECT COUNT(fact_pet_inquiries.id) AS value FROM fact_pet_inquiries",
-      "links": {
-        "cypher": {
-          "to": "/graph",
-          "state": { "query": "CALL provisa.query_metric('fact_pet_inquiries_id_count', '')" }
-        },
-        "sql": {
-          "to": "/sql",
-          "state": { "sql": "SELECT value FROM metrics.fact_pet_inquiries_id_count", "autoRun": true }
-        },
-        "graphql": {
-          "to": "/query",
-          "state": {
-            "query": "query { provisaQueryMetric(metric: \"fact_pet_inquiries_id_count\", dimensions: \"\") }",
-            "autoRun": true
+  "expanded": "SELECT COUNT(fact_pet_inquiries.id) AS value FROM fact_pet_inquiries",
+  "links": {
+    "cypher": {
+      "to": "/graph",
+      "state": {
+        "query": "CALL provisa.query_metric('fact_pet_inquiries_id_count', '')"
+      }
+    },
+    "sql": {
+      "to": "/sql",
+      "state": {
+        "sql": "SELECT value FROM metrics.fact_pet_inquiries_id_count",
+        "autoRun": true
+      }
+    },
+    "rest": {
+      "to": "/openapi",
+      "state": {
+        "openApiUrl": "GET /data/rest/meta/commands/provisa.query_metric?metric=fact_pet_inquiries_id_count&dimensions=",
+        "autoRun": true
+      }
+    },
+    "grpc": {
+      "to": "/grpc",
+      "state": {
+        "grpcCommand": "provisa_query_metric",
+        "grpcBody": {
+          "name": "provisa_query_metric",
+          "args": {
+            "metric": "fact_pet_inquiries_id_count",
+            "dimensions": ""
           }
         },
-        "rest": {
-          "to": "/openapi",
-          "state": {
-            "openApiUrl": "GET /data/rest/meta/commands/provisa.query_metric?metric=fact_pet_inquiries_id_count&dimensions=",
-            "autoRun": true
-          }
-        },
-        "grpc": {
-          "to": "/grpc",
-          "state": {
-            "grpcCommand": "provisa_query_metric",
-            "grpcBody": {
-              "name": "provisa_query_metric",
-              "args": { "metric": "fact_pet_inquiries_id_count", "dimensions": "" }
-            },
-            "autoRun": true
-          }
-        },
-        "jsonapi": {
-          "to": "/jsonapi",
-          "state": {
-            "jsonapiCommand": "provisa.query_metric",
-            "jsonapiDomain": "meta",
-            "jsonapiWrite": false,
-            "autoRun": true,
-            "jsonapiArgs": { "metric": "fact_pet_inquiries_id_count", "dimensions": "" }
-          }
-        },
-        "mcp": {
-          "to": "/explore",
-          "state": {
-            "mcpQuestion": "Call the run_sql tool with these arguments: {\"sql\":\"SELECT value FROM metrics.fact_pet_inquiries_id_count\"}"
-          }
+        "autoRun": true
+      }
+    },
+    "jsonapi": {
+      "to": "/jsonapi",
+      "state": {
+        "jsonapiCommand": "provisa.query_metric",
+        "jsonapiDomain": "meta",
+        "jsonapiWrite": false,
+        "autoRun": true,
+        "jsonapiArgs": {
+          "metric": "fact_pet_inquiries_id_count",
+          "dimensions": ""
         }
       }
     },
-    {
-      "read": { "dimensions": ["species"], "filters": "species <> 'fish'" },
-      "expanded": "SELECT fact_pet_inquiries.species AS species, COUNT(fact_pet_inquiries.id) AS value FROM fact_pet_inquiries WHERE species <> 'fish' GROUP BY fact_pet_inquiries.species",
-      "links": {
-        "cypher": {
-          "to": "/graph",
-          "state": {
-            "query": "CALL provisa.query_metric('fact_pet_inquiries_id_count', 'species', 'species <> \\'fish\\'')"
-          }
-        },
-        "sql": {
-          "to": "/sql",
-          "state": {
-            "sql": "SELECT species, value FROM metrics.fact_pet_inquiries_id_count WHERE species <> 'fish' GROUP BY species",
-            "autoRun": true
-          }
-        },
-        "graphql": {
-          "to": "/query",
-          "state": {
-            "query": "query { provisaQueryMetric(metric: \"fact_pet_inquiries_id_count\", dimensions: \"species\", filters: \"species <> 'fish'\") }",
-            "autoRun": true
-          }
-        },
-        "rest": {
-          "to": "/openapi",
-          "state": {
-            "openApiUrl": "GET /data/rest/meta/commands/provisa.query_metric?metric=fact_pet_inquiries_id_count&dimensions=species&filters=species+%3C%3E+%27fish%27",
-            "autoRun": true
-          }
-        },
-        "grpc": {
-          "to": "/grpc",
-          "state": {
-            "grpcCommand": "provisa_query_metric",
-            "grpcBody": {
-              "name": "provisa_query_metric",
-              "args": {
-                "metric": "fact_pet_inquiries_id_count",
-                "dimensions": "species",
-                "filters": "species <> 'fish'"
-              }
-            },
-            "autoRun": true
-          }
-        },
-        "jsonapi": {
-          "to": "/jsonapi",
-          "state": {
-            "jsonapiCommand": "provisa.query_metric",
-            "jsonapiDomain": "meta",
-            "jsonapiWrite": false,
-            "autoRun": true,
-            "jsonapiArgs": {
+    "mcp": {
+      "to": "/explore",
+      "state": {
+        "mcpQuestion": "Call the run_sql tool with these arguments: {\"sql\":\"SELECT value FROM metrics.fact_pet_inquiries_id_count\"}"
+      }
+    }
+  },
+  "grouped": {
+    "dimensions": [
+      "fact_pet_inquiries.species"
+    ],
+    "expanded": "SELECT fact_pet_inquiries.species AS species, COUNT(fact_pet_inquiries.id) AS value FROM fact_pet_inquiries GROUP BY fact_pet_inquiries.species",
+    "links": {
+      "cypher": {
+        "to": "/graph",
+        "state": {
+          "query": "CALL provisa.query_metric('fact_pet_inquiries_id_count', 'fact_pet_inquiries.species')"
+        }
+      },
+      "sql": {
+        "to": "/sql",
+        "state": {
+          "sql": "SELECT fact_pet_inquiries.species, value FROM metrics.fact_pet_inquiries_id_count GROUP BY fact_pet_inquiries.species",
+          "autoRun": true
+        }
+      },
+      "rest": {
+        "to": "/openapi",
+        "state": {
+          "openApiUrl": "GET /data/rest/meta/commands/provisa.query_metric?metric=fact_pet_inquiries_id_count&dimensions=fact_pet_inquiries.species",
+          "autoRun": true
+        }
+      },
+      "grpc": {
+        "to": "/grpc",
+        "state": {
+          "grpcCommand": "provisa_query_metric",
+          "grpcBody": {
+            "name": "provisa_query_metric",
+            "args": {
               "metric": "fact_pet_inquiries_id_count",
-              "dimensions": "species",
-              "filters": "species <> 'fish'"
+              "dimensions": "fact_pet_inquiries.species"
             }
+          },
+          "autoRun": true
+        }
+      },
+      "jsonapi": {
+        "to": "/jsonapi",
+        "state": {
+          "jsonapiCommand": "provisa.query_metric",
+          "jsonapiDomain": "meta",
+          "jsonapiWrite": false,
+          "autoRun": true,
+          "jsonapiArgs": {
+            "metric": "fact_pet_inquiries_id_count",
+            "dimensions": "fact_pet_inquiries.species"
           }
-        },
-        "mcp": {
-          "to": "/explore",
-          "state": {
-            "mcpQuestion": "Call the run_sql tool with these arguments: {\"sql\":\"SELECT species, value FROM metrics.fact_pet_inquiries_id_count WHERE species <> 'fish' GROUP BY species\"}"
-          }
+        }
+      },
+      "mcp": {
+        "to": "/explore",
+        "state": {
+          "mcpQuestion": "Call the run_sql tool with these arguments: {\"sql\":\"SELECT fact_pet_inquiries.species, value FROM metrics.fact_pet_inquiries_id_count GROUP BY fact_pet_inquiries.species\"}"
         }
       }
     }
-  ]
+  }
 }

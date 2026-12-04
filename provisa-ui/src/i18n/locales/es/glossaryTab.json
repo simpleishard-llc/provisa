@@ -287,6 +287,12 @@
     "edgeAliasLabel": "Nombre de la arista de entidad",
     "edgeAliasFormat": "Use mayúsculas con guiones bajos, como WORKS_FOR.",
     "edgeProposed": "Propuesta",
-    "confirmEdge": "Confirmar"
+    "confirmEdge": "Confirmar",
+    "uncoveredLabel": "Relaciones de tabla entre estos términos que ninguna arista de término cubre",
+    "uncoveredShort": "Sin cubrir",
+    "noTermEdge": "sin arista de término",
+    "rejectEdge": "Rechazar",
+    "rejectedEdges": "Rechazadas",
+    "restoreEdge": "Restaurar"
   }
 }

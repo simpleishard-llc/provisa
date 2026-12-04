@@ -588,6 +588,7 @@ _CREATE_ONLY = {
         "id source_table_id target_table_id source_column target_column cardinality confidence "
         "reasoning status scope rejection_reason created_at"
     ),
+    "relationship_check_runs": "id ran_at counts unread",
     "relationships": "id source_table_id target_table_id source_column target_column cardinality",
     "replica_build_log": (
         "id source_id schema_name table_name started_at finished_at outcome method rows_copied "

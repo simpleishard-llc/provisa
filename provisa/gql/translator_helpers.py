@@ -21,6 +21,7 @@ from collections.abc import Callable
 
 import sqlglot.expressions as exp
 
+from provisa.compiler.sql_rewrite import join_equality
 from provisa.compiler.sql_types import fill_alias, key_list
 from provisa.gql.expr_ast import CypherExpr
 from provisa.gql.ir import MatchClause, PathPattern
@@ -354,10 +355,12 @@ def _make_junction_joins(  # REQ-1586
     )
     if is_bwd:
         src_keys, tgt_keys = via.target_columns, via.source_columns
+        src_types, tgt_types = via.target_types, via.source_types
         src_node_cols = key_list(rm.join_target_column)
         tgt_node_cols = key_list(rm.join_source_column)
     else:
         src_keys, tgt_keys = via.source_columns, via.target_columns
+        src_types, tgt_types = via.source_types, via.target_types
         src_node_cols = key_list(rm.join_source_column)
         tgt_node_cols = key_list(rm.join_target_column)
     # A composite end pairs its columns positionally, so the two lists must be the same length —
@@ -369,16 +372,22 @@ def _make_junction_joins(  # REQ-1586
             f"{len(tgt_node_cols)} node columns"
         )
 
+    # REQ-1586: each pair cast as a foreign-key join's columns are (join_equality), where its two
+    # types are not implicitly coercible: a keyed entity's integer key against its link row's text.
     src_cond: exp.Expression = _and_all(
         [
-            exp.EQ(
-                this=exp.Column(
+            join_equality(
+                exp.Column(
                     this=exp.Identifier(this=node_col, quoted=True),
                     table=exp.Identifier(this=src_table_ref),
                 ),
-                expression=via_column(via_alias, via_col),
+                node_type,
+                via_column(via_alias, via_col),
+                via_type,
             )
-            for node_col, via_col in zip(src_node_cols, src_keys, strict=True)
+            for node_col, via_col, (via_type, node_type) in zip(
+                src_node_cols, src_keys, src_types, strict=True
+            )
         ]
     )
     # An untyped hop's junction (type_value and type_values both unset) reads every row of it.
@@ -409,14 +418,18 @@ def _make_junction_joins(  # REQ-1586
         )
     tgt_cond = _and_all(
         [
-            exp.EQ(
-                this=via_column(via_alias, via_col),
-                expression=exp.Column(
+            join_equality(
+                via_column(via_alias, via_col),
+                via_type,
+                exp.Column(
                     this=exp.Identifier(this=node_col, quoted=True),
                     table=exp.Identifier(this=tgt_alias),
                 ),
+                node_type,
             )
-            for via_col, node_col in zip(tgt_keys, tgt_node_cols, strict=True)
+            for via_col, node_col, (via_type, node_type) in zip(
+                tgt_keys, tgt_node_cols, tgt_types, strict=True
+            )
         ]
     )
     return [

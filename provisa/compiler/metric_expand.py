@@ -48,6 +48,33 @@ _DIALECT = "postgres"
 # Bare SQL identifier — metric names are snake_case (Metric._valid_name) and dimension
 # names are semantic column names; anything else is rejected before SQL assembly.
 _IDENT_RE = re.compile(r"[A-Za-z_]\w*")
+# A dimension: a bare column name, table.column, or a role-playing dimension's
+# <fk>[.<fk>...].table.column, as the server's dimension list names it (REQ-1319,
+# compiler/metric_dimensions.py).
+_DIMENSION_RE = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*")
+
+
+def _dimension_node(name: str) -> exp.Expr:
+    """A validated dimension name as the column reference SQL writes it (``a.b.c.d.e`` past the
+    four parts a column holds is a dotted access on it)."""
+    parts = name.split(".")
+    column = exp.column(*reversed(parts[-4:]))
+    if len(parts) <= 4:
+        return column
+    return exp.Dot.build([exp.column(*reversed(parts[:4])), *map(exp.to_identifier, parts[4:])])
+
+
+def _dimension_parts(node: exp.Expr) -> list[str] | None:
+    """The dotted name parts of a column reference (``[path..., table, column]``), or None when
+    ``node`` is not one."""
+    if isinstance(node, exp.Column):
+        return [part.name for part in node.parts]
+    if isinstance(node, exp.Dot):
+        parts = [part.name if isinstance(part, exp.Identifier) else None for part in node.parts]
+        if any(p is None for p in parts):
+            return None
+        return [p for p in parts if p is not None]
+    return None
 
 
 def metric_semantic_sql(
@@ -57,14 +84,17 @@ def metric_semantic_sql(
 
     ``SELECT <dims>, value FROM metrics.<name> [WHERE <filters>] GROUP BY <dims>``
     (no dims → ``SELECT value FROM metrics.<name>``). Every identifier is validated
-    as a bare SQL identifier so callers (Bolt CALL args, NL resolution, Flight
+    as a bare SQL identifier (a dimension may be table.column or a role-playing dimension's
+    path.table.column) so callers (Bolt CALL args, NL resolution, Flight
     tickets) cannot inject SQL through names; ``filters`` is a raw boolean SQL
     string governed like any user predicate by the pipeline downstream.
     """
-    for ident in (name, *dimensions):
-        if not _IDENT_RE.fullmatch(ident):
+    if not _IDENT_RE.fullmatch(name):
+        raise ValueError(f"invalid metric identifier {name!r}")
+    for ident in dimensions:
+        if not _DIMENSION_RE.fullmatch(ident):
             raise ValueError(f"invalid metric identifier {ident!r}")
-    dims = [exp.column(dim) for dim in dimensions]
+    dims = [_dimension_node(dim) for dim in dimensions]
     query = exp.select(*dims, exp.column("value")).from_(exp.table_(name, db=METRICS_SCHEMA))
     if filters:
         # REQ-913: client-statement the caller's filter is the client's predicate, read once here.
@@ -170,8 +200,9 @@ class _JoinPlan:
         self._tables = tables
         self._rels = relationships
         self._by_id = _name_by_id(tables)
-        # table name → ON condition; the root has no join.
-        self.joins: dict[str, exp.Expr] = {}
+        # joined relation name (the table, or its per-path alias) → (table, ON condition); the
+        # root has no join.
+        self.joins: dict[str, tuple[str, exp.Expr]] = {}
 
     def _rel_between(self, a: str, b: str) -> tuple[str, str] | None:
         """A registered relationship between tables ``a`` and ``b`` (either direction).
@@ -196,7 +227,55 @@ class _JoinPlan:
                 f"{context}: no registered relationship joins {name!r} to {self.root!r}"
             )
         root_col, other_col = pair
-        self.joins[name] = _equals(self.root, root_col, name, other_col)
+        self.joins[name] = (name, _equals(self.root, root_col, name, other_col))
+
+    def resolve_qualified_dimension(
+        self, parts: Sequence[str], base_tables: list[str], *, context: str
+    ) -> exp.Column:
+        """Resolve a qualified dimension as the server's dimension list names it (REQ-1319,
+        compiler/metric_dimensions.py): ``table.column`` for a metric base table or a table its
+        base tables reach by exactly one path, or ``<fk>[.<fk>...].table.column`` for a role-playing
+        table, reached by more than one, along the path those foreign keys name. Each hop of the
+        path is joined, a role-playing table under its own alias per path. A table not reached
+        along many-to-one and one-to-one relationships, a role-playing table named without its
+        path, or a column the table does not have, is a hard error."""
+        from provisa.compiler.metric_dimensions import dimension_paths
+
+        *role, table, dim = parts
+        named = ".".join(parts)
+        if table not in self._tables:
+            raise ValueError(f"{context}: dimension {named}: unknown semantic table {table!r}")
+        if dim not in _table_columns(self._tables[table]):
+            raise ValueError(f"{context}: dimension {named}: {table!r} has no column {dim!r}")
+        if not role and table in base_tables:
+            return exp.column(dim, table=table)
+        paths = dimension_paths(base_tables, self._tables, self._rels)
+        to_table = [p for p in paths if p.table == table]
+        if not to_table:
+            raise ValueError(
+                f"{context}: dimension {named}: {table!r} is not reached from the metric's "
+                f"tables {sorted(base_tables)} along many-to-one or one-to-one relationships"
+            )
+        prefix = ".".join(parts[:-1])
+        chosen = [p for p in to_table if p.prefix == prefix]
+        if not chosen:
+            raise ValueError(
+                f"{context}: dimension {named}: {table!r} is reached by "
+                + (
+                    f"more than one path; name one: {sorted(p.prefix + '.' + dim for p in to_table)}"
+                    if to_table[0].role
+                    else f"one path; name it {table}.{dim}"
+                )
+            )
+        by_hops = {p.hops: p for p in paths}
+        path = chosen[0]
+        from_alias = path.hops[0][0]
+        for depth, (_, from_col, to_name, to_col) in enumerate(path.hops, start=1):
+            to_alias = by_hops[path.hops[:depth]].alias
+            if to_alias not in self.joins and to_alias != self.root:
+                self.joins[to_alias] = (to_name, _equals(from_alias, from_col, to_alias, to_col))
+            from_alias = to_alias
+        return exp.column(dim, table=path.alias)
 
     def resolve_dimension(self, dim: str, base_tables: list[str], *, context: str) -> exp.Column:
         """Resolve a dimension name to a qualified column, joining one hop if needed.
@@ -235,7 +314,7 @@ class _JoinPlan:
             )
         base, target, base_col, target_col = hops[0]
         if target not in self.joins and target != self.root:
-            self.joins[target] = _equals(base, base_col, target, target_col)
+            self.joins[target] = (target, _equals(base, base_col, target, target_col))
         return exp.column(dim, table=target)
 
     def build_select(
@@ -245,8 +324,9 @@ class _JoinPlan:
         where: exp.Expr | None,
     ) -> exp.Select:
         out = exp.select(*select_items).from_(exp.table_(self.root))
-        for name, on in self.joins.items():
-            out = out.join(exp.table_(name), on=on, join_type="inner")
+        for alias, (name, on) in self.joins.items():
+            relation = exp.table_(name, alias=alias if alias != name else None)
+            out = out.join(relation, on=on, join_type="inner")
         if where is not None:
             out = out.where(where)
         if group_items:
@@ -334,17 +414,31 @@ def expand_metric_query(  # REQ-1317
                 "dimension columns and 'value' explicitly"
             )
         col = proj.this if isinstance(proj, exp.Alias) else proj
-        if not isinstance(col, exp.Column):
+        parts = _dimension_parts(col)
+        if parts is None:
             raise ValueError(
                 f"metrics.{metric_name}: only plain column references are supported "
                 f"in the select list, got {proj.sql(dialect=_DIALECT)!r}"
             )
-        out_alias = proj.alias if isinstance(proj, exp.Alias) else col.name
-        if col.name in ("value", metric_name):
+        if len(parts) == 2 and parts[0] in relation_names:
+            parts = parts[1:]
+        # A role-playing dimension's column is named by its whole path, so two roles of one
+        # table never share an output name.
+        default_alias = ".".join(parts) if len(parts) > 2 else parts[-1]
+        out_alias = proj.alias if isinstance(proj, exp.Alias) else default_alias
+        if len(parts) == 1 and parts[0] in ("value", metric_name):
             select_items.append(exp.alias_(parsed_expr.copy(), out_alias))
+        elif len(parts) > 1:
+            # REQ-1319: a dimension named table.column or path.table.column, as the server's
+            # dimension list names it.
+            qualified = plan.resolve_qualified_dimension(
+                parts, base_tables, context=f"metrics.{metric_name}"
+            )
+            select_items.append(exp.alias_(qualified, out_alias))
+            group_items.append(qualified.copy())
         else:
             qualified = plan.resolve_dimension(
-                col.name, base_tables, context=f"metrics.{metric_name}"
+                parts[0], base_tables, context=f"metrics.{metric_name}"
             )
             select_items.append(exp.alias_(qualified, out_alias))
             group_items.append(qualified.copy())
@@ -355,9 +449,23 @@ def expand_metric_query(  # REQ-1317
         stripped = where.this.copy()
         # Strip qualifiers that address the virtual metrics relation; the columns
         # resolve against the real tables after expansion.
-        for c in stripped.find_all(exp.Column):
+        for c in list(stripped.find_all(exp.Column)):
             if c.table in relation_names:
                 c.set("table", None)
+        # REQ-1319: a qualified dimension in the filter resolves as it does in the select list,
+        # joining along its path (a role-playing dimension filters on the role it names).
+        for node in list(stripped.find_all(exp.Dot, exp.Column)):
+            if node.parent is not None and isinstance(node.parent, exp.Dot):
+                continue
+            parts = _dimension_parts(node)
+            if parts is not None and len(parts) > 1:
+                resolved = plan.resolve_qualified_dimension(
+                    parts, base_tables, context=f"metrics.{metric_name}"
+                )
+                if node is stripped:
+                    stripped = resolved
+                else:
+                    node.replace(resolved)
         cond = stripped
 
     out = plan.build_select(select_items, group_items, cond)

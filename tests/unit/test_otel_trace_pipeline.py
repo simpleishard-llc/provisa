@@ -27,6 +27,7 @@ import json
 from datetime import datetime
 
 import pytest
+import sqlglot
 
 from provisa.cache.store import NoopCacheStore
 
@@ -828,6 +829,7 @@ class TestNonEngineTerminalsAreReported:
             source_id="provisa-admin",
             dialect="postgres",
             span_attrs=self._ATTRS,
+            governed_tree=sqlglot.parse_one("SELECT 1 AS n", read="postgres"),
         )
         await _run_plan_terminal(plan, _State())
         target = next(

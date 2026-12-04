@@ -3,6 +3,8 @@
     "autoImputeOn": "L'inférence automatique des relations est activée. Cliquez pour la désactiver.",
     "autoImputeOff": "Imputer automatiquement les relations entre les nœuds visibles",
     "run": "Exécuter la requête (⌘↵)",
-    "clear": "Effacer la requête"
+    "clear": "Effacer la requête",
+    "placeholderCypher": "Choisissez un label dans la barre latérale ou saisissez une requête Cypher",
+    "placeholderSparql": "Choisissez une classe dans la barre latérale ou saisissez une requête SPARQL"
   }
 }

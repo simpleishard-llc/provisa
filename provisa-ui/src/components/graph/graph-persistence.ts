@@ -53,9 +53,11 @@ const LS_KEY: Record<GraphLanguage, string> = {
   cypher: "provisa.graph.state",
   sparql: "provisa.sparql.state",
 };
+/** The editor starts empty: a generated starting query would be a wildcard, which REQ-2376 forbids.
+ * The bar shows a placeholder hint instead (queryBar.placeholder). */
 export const DEFAULT_QUERY: Record<GraphLanguage, string> = {
-  cypher: "MATCH (n) RETURN n LIMIT 25",
-  sparql: "SELECT * WHERE {\n  ?s ?p ?o\n}\nLIMIT 25",
+  cypher: "",
+  sparql: "",
 };
 
 /** A setting's key in the browser, kept apart per language: Cypher's as it always was. */

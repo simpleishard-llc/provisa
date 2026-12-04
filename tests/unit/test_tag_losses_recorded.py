@@ -148,6 +148,50 @@ async def test_the_count_covers_this_period_only(control_plane, monkeypatch):
     }
 
 
+@pytest.mark.asyncio
+async def test_the_count_covers_the_navbar_selection_only(control_plane, monkeypatch):
+    """REQ-2259 (amended 2026-12-04): Context Health counts the losses on tables of the selected
+    domains; a loss whose table is gone has no domain to select it by, so only an unnarrowed read
+    counts it; clearing the selection counts everything the caller reads."""
+    async with _model(control_plane, monkeypatch) as (db, ids):
+        cutoff = period_cutoff(datetime.now(UTC))
+
+        async def _pool():
+            return db
+
+        monkeypatch.setattr(context_views_router, "_pool", _pool)
+        monkeypatch.setattr(
+            "provisa.api.admin.context_views_router._require_glossary_read", lambda request: None
+        )
+        gone = max(ids["customers"], ids["accounts"]) + 1000
+
+        def loss(table_id: int, ref: str) -> dict:
+            return {
+                "table_id": table_id,
+                "table_ref": ref,
+                "column_name": "home_address",
+                "tag_id": "pii",
+                "term_id": ids["address"],
+                "term_name": "home_address",
+                "confirmed_by": "bob",
+                "confirmed_at": cutoff + timedelta(days=1),
+            }
+
+        async with db.acquire() as conn:
+            await conn.execute_core(
+                insert(glossary_tag_losses).values(
+                    [loss(ids["customers"], "__derived__.s.customers"), loss(gone, "s.public.gone")]
+                )
+            )
+        sales = await context_views_router.tags_lost(cast(Any, _request()), domains=["sales"])
+        hr = await context_views_router.tags_lost(cast(Any, _request()), domains=["hr"])
+        cleared = await context_views_router.tags_lost(cast(Any, _request()), domains=None)
+    assert [r["tableRef"] for r in sales["losses"]] == ["__derived__.s.customers"]
+    assert (sales["count"], sales["hidden"]) == (1, 0)
+    assert (hr["count"], hr["losses"]) == (0, [])
+    assert cleared["count"] == 2
+
+
 def test_a_loss_on_an_unread_column_is_counted_not_named():
     at = datetime(2026, 11, 2, tzinfo=UTC)
 

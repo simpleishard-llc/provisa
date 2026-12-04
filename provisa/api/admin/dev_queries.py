@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import sqlglot
 from provisa.api.role_surface import role_surface
 
 import logging
@@ -156,6 +157,9 @@ def _decide_transpile(  # REQ-066, REQ-067, REQ-068, REQ-152, REQ-229, REQ-030
         source_dialects=state.source_dialects,
         steward_hint=steward_hint,
         statement=compiled.sql,
+        # REQ-913: client-statement -- the GraphQL compiler hands its statement as text
+        # (CompiledQuery.sql), read once here for the route's gates.
+        tree=sqlglot.parse_one(compiled.sql, read="postgres"),
         has_json_extract=has_json_extract,
         source_dsns=getattr(state, "source_dsns", None),
         operator_floor=operator_floor,

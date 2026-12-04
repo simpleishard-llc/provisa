@@ -23,6 +23,7 @@ from collections.abc import Mapping
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+import sqlglot.expressions as exp
 from graphql import (
     BooleanValueNode,
     EnumValueNode,
@@ -34,8 +35,6 @@ from graphql import (
     StringValueNode,
     VariableNode,
 )
-
-import sqlglot.expressions as exp
 
 from provisa.compiler.naming import compiled_operator, compiled_order_direction
 from provisa.compiler.params import ParamCollector
@@ -56,6 +55,7 @@ from provisa.compiler.sql_types import (
     StatementSources,
     key_list,
 )
+from provisa.compiler.sql_rewrite import join_equality, join_operand
 
 #: meta.registered_tables' virtual column: each registration's table name as queried, the value
 #: its table's _name_ holds (compiler.context._register_meta_synthetic_joins).
@@ -341,9 +341,16 @@ def junction_hop(  # REQ-1586
         return None
     sources.add_table(via.table)
     via_alias = f"{target_alias}_via"
+    # REQ-1586: each pair cast as a foreign-key join's columns are (join_equality), where its two
+    # types are not implicitly coercible: a keyed entity's integer key against its link row's text.
     to_target = [
-        exp.EQ(this=col(v, via_alias), expression=col(t, target_alias))
-        for v, t in zip(via.target_columns, key_list(join_meta.target_column), strict=True)
+        join_equality(col(v, via_alias), via_type, col(t, target_alias), key_type)
+        for v, t, (via_type, key_type) in zip(
+            via.target_columns,
+            key_list(join_meta.target_column),
+            via.target_types,
+            strict=True,
+        )
     ]
     type_filter = None
     if via.type_column:
@@ -355,9 +362,19 @@ def junction_hop(  # REQ-1586
         type_filter = exp.EQ(
             this=col(via.type_column, via_alias), expression=str_value(via.type_value)
         )
+    # Each pair's two sides, cast as join_equality casts them, so the grouped read keyed by the
+    # junction's side joins back to the source's side as the hop itself joined them.
     source_keys = tuple(
-        (col(v, via_alias), col(s, source_alias))
-        for v, s in zip(via.source_columns, key_list(join_meta.source_column), strict=True)
+        (
+            join_operand(col(v, via_alias), via_type, key_type),
+            join_operand(col(s, source_alias), key_type, via_type),
+        )
+        for v, s, (via_type, key_type) in zip(
+            via.source_columns,
+            key_list(join_meta.source_column),
+            via.source_types,
+            strict=True,
+        )
     )
     to_source = [exp.EQ(this=v.copy(), expression=s.copy()) for v, s in source_keys]
     return Hop(

@@ -287,6 +287,12 @@
     "edgeAliasLabel": "Nome da aresta de entidade",
     "edgeAliasFormat": "Use letras maiúsculas com sublinhados, como WORKS_FOR.",
     "edgeProposed": "Proposta",
-    "confirmEdge": "Confirmar"
+    "confirmEdge": "Confirmar",
+    "uncoveredLabel": "Relações de tabela entre estes termos que nenhuma aresta de termo cobre",
+    "uncoveredShort": "Não cobertas",
+    "noTermEdge": "sem aresta de termo",
+    "rejectEdge": "Rejeitar",
+    "rejectedEdges": "Rejeitadas",
+    "restoreEdge": "Restaurar"
   }
 }

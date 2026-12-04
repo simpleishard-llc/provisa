@@ -11,8 +11,10 @@
 // REQ-2259: the Glossary page -- the approved terms read like a book's glossary: each headword,
 // its other names, its plain-prose definition and its related terms as links within the page; a
 // name defined differently per domain is one entry with numbered senses labelled by domain.
-// REQ-2277: the standard header (title, filter, the domain filter) and the order as tabs, A–Z or
-// recently changed; the filter and the tab are in the URL.
+// REQ-2277: the standard header (title, filter) and the order as tabs, A–Z or recently changed; the
+// filter and the tab are in the URL. REQ-2259 (amended 2026-12-04): no domain filter of its own --
+// the navbar Domains filter narrows the book to the terms of the selected domains, and clearing it
+// shows every term the role reads.
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -28,7 +30,6 @@ import {
   Title,
   UnstyledButton,
 } from "@mantine/core";
-import { DataMultiSelect as MultiSelect } from "../../components/Select";
 import { BookA } from "lucide-react";
 import { ENTERPRISE_DOMAIN, fetchGlossaryEntries } from "../../api/glossary";
 import { PageTitle } from "../../components/PageTitle";
@@ -37,7 +38,6 @@ import { useUrlFilter, useUrlTab } from "../../components/list/useUrlFilter";
 import { EntityLink } from "../../components/EntityLink";
 import {
   buildEntries,
-  domainsOf,
   filterEntries,
   LETTERS,
   letterAnchor,
@@ -50,8 +50,8 @@ import {
 } from "./glossaryBook";
 import { ListPager } from "../../components/list/ListTable";
 import { LIST_PAGE_SIZE, useListPage } from "../../components/list/useListSortGroup";
-import { PageActions } from "../../components/PageActions";
-import { PageCommand } from "../../components/PageCommand";
+import { useDomainFilter } from "../../context/DomainFilterContext";
+import { useViewDomains } from "../../lib/viewDomains";
 
 const SORTS: readonly GlossarySort[] = ["name", "recent"];
 
@@ -67,7 +67,8 @@ export function GlossaryPage() {
   const [entries, setEntries] = useState<GlossaryEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useUrlFilter();
-  const [domains, setDomains] = useState<string[]>([]);
+  const within = useViewDomains();
+  const { ensureDomainChecked } = useDomainFilter();
   const [sort, setSort] = useUrlTab<GlossarySort>("sort", SORTS);
   // A place to scroll to once it is drawn: a related term the filters hid (they are cleared), or an
   // entry on another page of the book (that page is turned to).
@@ -81,10 +82,12 @@ export function GlossaryPage() {
   }, []);
 
   const shown = useMemo(
-    () => (entries === null ? [] : sortEntries(filterEntries(entries, search, domains), sort)),
-    [entries, search, domains, sort],
+    () =>
+      entries === null
+        ? []
+        : sortEntries(filterEntries(entries, search, within === null ? [] : [...within]), sort),
+    [entries, search, within, sort],
   );
-  const domainOptions = useMemo(() => (entries === null ? [] : domainsOf(entries)), [entries]);
   const lettersShown = useMemo(() => new Set(shown.map((e) => e.letter)), [shown]);
   // REQ-2367: the book draws one page of its entries; the letters and the count cover them all.
   const page = useListPage(shown, "glossary");
@@ -120,7 +123,12 @@ export function GlossaryPage() {
     if (reveal(find, senseAnchor(id))) return;
     pending.current = { find, anchor: senseAnchor(id) };
     setSearch("");
-    setDomains([]);
+    // A related term the navbar's narrowing hides is brought in by adding its domains to the view;
+    // a term the book does not hold (not approved, or not read) has none to add.
+    if (entries === null) throw new Error("a term link is drawn only from the loaded book");
+    const sense = entries.flatMap((e) => e.senses).find((s) => s.id === id);
+    if (sense === undefined) return;
+    for (const d of sense.domains) if (d !== ENTERPRISE_DOMAIN) ensureDomainChecked(d);
   };
 
   const header = (
@@ -133,26 +141,6 @@ export function GlossaryPage() {
         testId="glossary-search"
         remember={false}
       />
-      <PageActions>
-        <PageCommand
-          description={t("pageCommands.glossaryDomains")}
-          docs="ontology/#building-a-glossary-that-grounds"
-        >
-          <MultiSelect
-            aria-label={t("glossaryPage.domainFilter")}
-            placeholder={
-              domains.length === 0 ? t("glossaryPage.domainFilterPlaceholder") : undefined
-            }
-            data={domainOptions}
-            value={domains}
-            onChange={setDomains}
-            clearable
-            searchable
-            comboboxProps={{ withinPortal: true }}
-            data-testid="glossary-domain-filter"
-          />
-        </PageCommand>
-      </PageActions>
     </div>
   );
 

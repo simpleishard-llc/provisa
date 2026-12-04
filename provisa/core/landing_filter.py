@@ -71,6 +71,13 @@ def check(table_name: str, predicate: str, columns: list[str]) -> None:
         raise ValueError(f"table {table_name!r}: landing_filter names none of the table's columns")
 
 
+def predicate(table: Any) -> exp.Expr | None:
+    """``table``'s landing filter as a predicate tree, or None when it has none: the
+    administrator's rule, read once where it is applied."""
+    written = table.landing_filter
+    return None if written is None else _parsed(table.table_name, written)
+
+
 def where(table: Any, dialect_of: Callable[[], str | None]) -> str:
     """The ``" WHERE ..."`` that applies ``table``'s landing filter in the dialect ``dialect_of``
     gives, or ``""`` when it has none (the dialect is then not asked for)."""

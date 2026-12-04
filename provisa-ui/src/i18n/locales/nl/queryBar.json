@@ -3,6 +3,8 @@
     "autoImputeOn": "Relaties automatisch afleiden staat aan. Klik om uit te schakelen.",
     "autoImputeOff": "Relaties tussen zichtbare knopen automatisch afleiden",
     "run": "Query uitvoeren (⌘↵)",
-    "clear": "Query wissen"
+    "clear": "Query wissen",
+    "placeholderCypher": "Kies een label in de zijbalk of typ een Cypher-query",
+    "placeholderSparql": "Kies een klasse in de zijbalk of typ een SPARQL-query"
   }
 }
