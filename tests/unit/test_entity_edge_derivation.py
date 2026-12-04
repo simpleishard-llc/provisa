@@ -194,6 +194,33 @@ def test_a_row_with_only_a_foreign_key_to_a_tables_key_reaches_its_hub_row():
     assert referenced_end(SOURCES, "company", 1, "founded", {}) is None
 
 
+def test_a_keyed_entitys_authoritative_rows_state_edges_under_a_confirmed_term_edge():
+    # REQ-2281 (amended 2026-12-03, cddda6318b): a keyed entity's authoritative table (t6,
+    # grounded by its key alone) resolves each row to its hub row, as a name or identifier
+    # grounding does, so its relationships state edges under confirmed term edges both ways: its
+    # rows referencing a company's name, and another table's rows referencing its key.
+    inquiry = {**_src("inquiry", 6, "id", "key", 70)}
+    terms = {**ENTITY_TERMS, "inquiry": 70}
+    sources = [*SOURCES, inquiry]
+    about = _rel("inquiry_company", 6, "company", 1, "name")
+    edges = [TermEdge(70, COMPANY, "RELATED_TO", "ABOUT"), TermEdge(PERSON, 70, "RELATED_TO")]
+    [d] = derive([about], sources, edges, CLOSURES, terms)
+    assert (d.row_entity, d.end_entity, d.edge_type.name) == ("inquiry", "company", "ABOUT")
+    [row] = stating_rows([d])
+    assert (row["table_id"], row["from_entity"], row["to_entity"]) == (6, "inquiry", "company")
+    # A person's row referencing an inquiry by its key reaches the inquiry's hub row.
+    asked = _rel("asked", 2, "inquiry_id", 6, "id")
+    [d] = derive([asked], sources, edges, CLOSURES, terms)
+    assert (d.row_entity, d.end_entity, d.edge_type.name) == ("person", "inquiry", "RELATED_TO")
+    assert referenced_end(sources, "inquiry", 6, "id", {}) == EdgeEnd(
+        table_name="t6", column_name="id", role=KEY_END
+    )
+    state = relationship_state(about, sources, derive([about], sources, edges, CLOSURES, terms))
+    assert state is not None and state["state"] == CONFIRMED
+    # Without the confirmed term edge, no edges.
+    assert derive([about], sources, [], CLOSURES, terms) == []
+
+
 # -- rollup ---------------------------------------------------------------------------------------
 
 

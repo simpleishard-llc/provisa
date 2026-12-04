@@ -56,6 +56,8 @@ async def search_catalog(state: Any, role: str, nl_text: str, k: int = 5) -> lis
     # Hits carry semantic schema names (the index is built over the semantic catalog), so
     # normalize the role's allowed domains to the same semantic form before comparing.
     allowed = {d if d == "*" else domain_to_sql_name(d) for d in tools._role_domains(state, role)}
+    # REQ-2376: a search is a wildcard -- it reaches only the domain filter's selection.
+    in_selection = catalog_commands.wildcard_schemas(state, role)
     results: list[dict] = []
     seen: set[tuple[str, str]] = set()
     for h in hits:
@@ -71,6 +73,8 @@ async def search_catalog(state: Any, role: str, nl_text: str, k: int = 5) -> lis
             branch = await catalog_commands.describe_table(state, role, h.schema, h.table)
         except (ValueError, PermissionError):
             continue  # table vanished or not visible to this role — skip, don't fail the search
+        if not in_selection(h.schema):  # read only once found in the role's context
+            continue
         # The index covers every column; a hit on a column this role is not served would name
         # it in ``matched_on``.
         if h.column is not None and h.column not in {c["name"] for c in branch["columns"]}:
@@ -143,7 +147,7 @@ async def search_terms(state: Any, role: str, query: str, *, limit: int = 25) ->
     from provisa.core.env_authority import domains_within
     from provisa.core.repositories import glossary as glossary_repo
     from provisa.security.rights import domain_access_for_claims
-    from provisa.security.selected_domains import narrowed
+    from provisa.security.selected_domains import narrowed, wildcard_narrowed
 
     # REQ-1591: an agent reaches the vocabulary of the domains its ROLE reaches, by the same ANY
     # rule the admin list uses. The role name is the whole identity on this surface, so its
@@ -158,7 +162,8 @@ async def search_terms(state: Any, role: str, query: str, *, limit: int = 25) ->
             query.strip(),
             limit=limit,
             # REQ-2253: an AI-assisted call searches only the selected domains' vocabulary.
-            domains=narrowed(None if allowed is None else frozenset(allowed)),
+            # REQ-2376: a search is a wildcard, reaching only the domain filter's selection.
+            domains=wildcard_narrowed(narrowed(None if allowed is None else frozenset(allowed))),
         )
 
 

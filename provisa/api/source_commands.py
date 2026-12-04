@@ -28,10 +28,12 @@ The arguments map onto ``SourceInput``, the input those mutations take:
   objects; on an update each of their keys replaces the stored one, and a key given null is
   removed. ``id``, ``type`` and ``cdc`` are not settings: the id and type are arguments, and a
   source's CDC transport is set on the Sources page.
-- ``secrets``: a JSON object naming, for each secret field of the type (its descriptor's secret
-  fields, api/admin/source_types.py), the organization secret that holds it. The field is written
-  as the reference ``${secret:NAME}``, where the type's descriptor places it. A secret field given
-  in ``settings`` is refused by name: a credential is given only as a secret reference.
+- ``secrets``: a JSON object giving, for each secret field of the type (its descriptor's secret
+  fields, api/admin/source_types.py), the reference the caller writes to it: ``${secret:NAME}``
+  (an organization secret) or ``${env:NAME}``. Each is checked to be exactly one reference
+  (:func:`provisa.core.secret_references.one_reference`) and stored as typed, where the type's
+  descriptor places it; product code never builds one from a bare name. A secret field given in
+  ``settings`` is refused by name: a credential is given only as a secret reference.
 
 An update starts from the source as stored, as the page's form does, and changes only what the
 call names. Each answers one row: id, type, status (registered, updated or removed), and the
@@ -47,7 +49,11 @@ import json
 from types import SimpleNamespace
 from typing import Any, cast
 
+from provisa.api.engine_error_names import client_text
 from provisa.api.errors import ApiError
+
+#: The form a secret field's reference takes, as the refusals show it.
+_REFERENCE_FORM = '"${secret:NAME}"'
 
 #: The admin input's JSON-object fields, given in settings as objects.
 _JSON_OBJECT_FIELDS = ("mapping_json", "federation_hints_json")
@@ -140,22 +146,22 @@ def _refuse_literal_secrets(d: Any, settings: dict[str, Any]) -> None:
         if given:
             raise _refused(
                 "commands.source_literal_secret",
-                f"{name} is a secret of a {d.name} source: give the name of the organization "
-                f'secret that holds it in secrets ({{"{name}": "<secret name>"}}), never its '
-                "value",
+                f"{name} is a secret of a {d.name} source: give a reference to it in secrets "
+                f'({{"{name}": {_REFERENCE_FORM}}}), never its value',
                 field=name,
                 type=d.name,
             )
 
 
 def _placed_secrets(d: Any, secrets: dict[str, Any]) -> dict[tuple[str | None, str], str]:
-    """Each secret named, as the reference written where the type's descriptor places it."""
-    from provisa.core.secrets_store import validate_name
+    """Each secret field's reference, as the caller typed it, where the type's descriptor places
+    it."""
+    from provisa.core.secret_references import one_reference
 
     fields = _secret_fields(d)
     by_name = {name: at for (at, name) in fields}
     placed: dict[tuple[str | None, str], str] = {}
-    for name, secret in secrets.items():
+    for name, reference in secrets.items():
         if name not in by_name:
             raise _refused(
                 "commands.source_not_a_secret_field",
@@ -164,17 +170,18 @@ def _placed_secrets(d: Any, secrets: dict[str, Any]) -> dict[tuple[str | None, s
                 field=name,
                 type=d.name,
             )
-        if not isinstance(secret, str):
+        if not isinstance(reference, str):
             raise _refused(
-                "commands.source_secret_not_a_name",
-                f"secrets.{name} names an organization secret, a text",
+                "commands.source_secret_not_a_reference",
+                f"secrets.{name} is a secret reference, a text such as {_REFERENCE_FORM}",
                 field=name,
             )
         try:
-            validate_name(secret)
+            placed[(by_name[name], name)] = one_reference(reference)
         except ValueError as exc:
-            raise _refused("commands.source_secret_not_a_name", str(exc), field=name) from None
-        placed[(by_name[name], name)] = f"${{secret:{secret}}}"
+            raise _refused(
+                "commands.source_secret_not_a_reference", f"secrets.{name} is {exc}", field=name
+            ) from None
     return placed
 
 
@@ -303,7 +310,7 @@ def _answered(result: Any, source_id: str, source_type: str, status: str) -> lis
             "id": source_id,
             "type": source_type,
             "status": status,
-            "message": result.message,
+            "message": client_text(result.message),
             "code": result.code,
         }
     ]
