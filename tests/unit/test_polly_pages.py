@@ -379,3 +379,15 @@ def test_every_entity_control_is_named_in_its_pages_row(route):
     text = f"{row.what} {row.sets} {row.reads}"
     missing = sorted(i for i in _entity_page_ids(route) if i not in text)
     assert missing == [], f"{route} row does not name {missing}"
+
+
+def test_she_is_told_a_source_credential_is_a_secret_reference():
+    # api/source_commands.py: register_source/update_source take secrets, a JSON object of each
+    # secret field's reference (${secret:NAME} or ${env:NAME}); a secret in settings is refused.
+    from provisa.api import source_commands
+
+    page = polly_pages.PAGES["/commands"].what
+    assert source_commands._REFERENCE_FORM.strip('"') in page
+    assert "secrets argument is a JSON object giving each secret field" in page
+    assert "a secret field given in settings is refused" in page
+    assert "as an organization secret, never given as a value" not in page
