@@ -1082,23 +1082,13 @@ def catalogs_qualified(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # 
     return tree
 
 
-def strip_catalog(sql: str) -> exp.Expr:  # REQ-863
-    """``sql``'s tree with the catalog segment dropped from every table ref:
-    "cat"."schema"."table" → "schema"."table".
-
-    Structural, AST-only (REQ-913): used to lower a post-governance-optimized catalog-physical
-    query onto the DIRECT route, where a native driver addresses schema.table (no catalog). The
-    optimization stage still writes its statement as text (VALUES CTEs, cached reads), which is
-    read here. VALUES-CTE relations left by inlining carry no catalog and are untouched.
-    """
-    import sqlglot
-
-    return strip_catalog_tree(sqlglot.parse_one(sql, read="postgres"))
-
-
 def strip_catalog_tree(tree: exp.Expr) -> exp.Expr:  # REQ-863, REQ-913
-    """:func:`strip_catalog` on the statement's tree, in place; the statement returned is
-    ``tree``."""
+    """``tree`` with the catalog segment dropped from every table ref, in place:
+    "cat"."schema"."table" → "schema"."table"; the statement returned is ``tree``.
+
+    Used to lower a post-governance-optimized catalog-physical query onto the DIRECT route, where
+    a native driver addresses schema.table (no catalog). VALUES-CTE relations left by inlining
+    carry no catalog and are untouched."""
     for tbl in tree.find_all(exp.Table):
         if tbl.args.get("catalog") is not None:
             tbl.set("catalog", None)
@@ -1140,9 +1130,9 @@ def catalog_folded_into_schema(tree: exp.Expr) -> exp.Expr:  # REQ-1730, REQ-913
     (verified live: real PostgreSQL has no cross-database queries, so ``pg`` declares
     ``catalog_qualified=False``, FederationEngine's own doc has the reproduction) but where the
     catalog still carries REAL per-source disambiguating information a plain drop
-    (``strip_catalog``) would lose — two different sources whose registered tables happen to share
+    (``strip_catalog_tree``) would lose — two different sources whose registered tables happen to share
     a native ``schema_name`` (e.g. two elasticsearch-type sources both reporting "default") would
-    otherwise collide once the catalog segment vanished. ``strip_catalog`` stays safe for its own
+    otherwise collide once the catalog segment vanished. ``strip_catalog_tree`` stays safe for its own
     callers (the DIRECT route's single live-attached source, where the catalog is genuinely
     redundant, not disambiguating); this is for the ENGINE route on a catalog-INCAPABLE engine,
     where the information must be preserved, just relocated to the one addressable dimension left.
@@ -1188,7 +1178,7 @@ def strip_schema_tree(tree: exp.Expr) -> exp.Expr:  # REQ-1361, REQ-913
     """Drop the schema segment from every table ref of the statement ``tree``, in place:
     "schema"."table" → "table"; the statement returned is ``tree``.
 
-    Structural, mirroring strip_catalog: used to lower a DIRECT-routed mutation/query onto a
+    Structural, mirroring strip_catalog_tree: used to lower a DIRECT-routed mutation/query onto a
     FLAT_NAMESPACE_SOURCES driver (sqlite via the generic SQLAlchemy fallback), whose connection
     is already scoped to the one physical file -- the schema segment is unresolvable there."""
     for tbl in tree.find_all(exp.Table):

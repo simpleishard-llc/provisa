@@ -93,7 +93,7 @@ def _state(*, floored: bool, parameterized: bool = False) -> SimpleNamespace:
 
 
 async def _materialize(state) -> tuple[tuple, list[str]]:
-    from provisa.api.data.materialization import _materialize_api_to_engine_cache
+    from tests.sql_text import materialize_api_to_engine_cache as _materialize_api_to_engine_cache
 
     fetched: list[str] = []
 
@@ -114,7 +114,7 @@ async def test_a_table_on_its_replica_is_not_fetched_from_its_endpoint():
 
 
 def test_a_table_on_its_replica_leaves_the_api_stage_nothing_to_do():
-    from provisa.api.data.materialization import would_materialize_optimize
+    from tests.sql_text import would_materialize_optimize
 
     assert not would_materialize_optimize(_READ, _state(floored=True), table_ids=[BEER])
 

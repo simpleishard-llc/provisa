@@ -26,11 +26,7 @@ from __future__ import annotations
 import duckdb
 import pytest
 
-from provisa.compiler.nf_extractor import (
-    apply_dropped_tables,
-    drop_union_branches_for_table,
-    find_api_table_names,
-)
+from tests.sql_text import apply_dropped_tables, drop_union_branches_for_table, find_api_table_names
 from provisa.core.parameter_binding import ParameterRequired
 from provisa.cypher.parser import parse_cypher
 from provisa.gql.label_map import CypherLabelMap

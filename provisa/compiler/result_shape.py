@@ -32,7 +32,6 @@ import re
 from collections.abc import Callable
 from typing import Any, cast
 
-import sqlglot
 import sqlglot.expressions as exp
 from sqlglot.errors import SqlglotError
 
@@ -262,20 +261,10 @@ def _pg_function_name(node: exp.Func) -> tuple[str, int]:
     return head.group(1).lower(), 2
 
 
-def pg_named(sql: str) -> str:
-    """``sql`` with each unaliased result column of a computed value aliased by the name PostgreSQL
-    gives it: an engine names ``SELECT 1`` 1, where PostgreSQL names it ?column?. A column keeps the
-    name it has on every engine."""
-    tree = sqlglot.parse_one(sql, read="postgres")
-    if not isinstance(tree, exp.Query):
-        return sql
-    name_as_postgres(tree)
-    return tree.sql(dialect="postgres")
-
-
 def name_as_postgres(tree: exp.Query) -> None:
     """Alias, in place, each unaliased result column of a computed value of ``tree`` by the name
-    PostgreSQL gives it, so whatever the statement is rewritten or transpiled to, its columns keep
+    PostgreSQL gives it (an engine names ``SELECT 1`` 1, where PostgreSQL names it ?column?; a
+    column keeps the name it has on every engine), so whatever the statement is rewritten or transpiled to, its columns keep
     the names of the statement as written (REQ-2204: string_agg stays string_agg where an engine
     calls it listagg or group_concat)."""
     for select in list(tree.selects):

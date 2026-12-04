@@ -725,7 +725,11 @@ async def test_the_kept_engine_form_follows_the_optimized_text_and_the_engine(en
 
     async def _rewritten(exec_sql, governed_sql, gov_ctx, ctx, state, role_id, **kwargs):
         out = await _engine_route(exec_sql, governed_sql, gov_ctx, ctx, state, **kwargs)
-        return (exec_sql.replace("$1", "$1 AND 1 = 1"), out[1], True, *out[3:])
+        import sqlglot
+
+        # The optimize stage hands on a tree; the rewrite is stated as text here and read back.
+        rewritten = exec_sql.sql(dialect="postgres").replace("$1", "$1 AND 1 = 1")
+        return (sqlglot.parse_one(rewritten, read="postgres"), out[1], True, *out[3:])
 
     with patch.object(p.mod, "_optimize_and_route_cached", new=AsyncMock(side_effect=_rewritten)):
         rewritten = await p.mod._govern_and_route_compiled(

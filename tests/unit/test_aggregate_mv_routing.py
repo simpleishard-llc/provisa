@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from provisa.compiler.sql_types import CompilationContext
 from provisa.mv.models import MVDefinition, MVStatus
-from provisa.mv.view_reinject import reinject
+from tests.sql_text import reinject
 
 _VIEW_SQL = (
     'SELECT "region", COUNT(*) AS "n", SUM("amount") AS "total" '

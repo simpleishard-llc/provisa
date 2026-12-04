@@ -100,14 +100,19 @@ def _in(org: str, fn):
 def _answering(state):
     from provisa.pgwire._pipeline import _view_answering
 
-    return _view_answering(_SQL, _ctx(), state, is_mutation=False)
+    import sqlglot
+
+    hit = _view_answering(
+        sqlglot.parse_one(_SQL, read="postgres"), _ctx(), state, is_mutation=False
+    )
+    return None if hit is None else hit.tree.sql(dialect="postgres")
 
 
 def test_a_read_is_not_answered_from_another_orgs_view(state):
     _in("globex", lambda: state.mv_registry.register(_view("org_globex_mv_cache")))
     assert _in("acme", lambda: _answering(state)) is None
     hit = _in("globex", lambda: _answering(state))
-    assert hit is not None and '"org_globex_mv_cache"' in hit.sql
+    assert hit is not None and '"org_globex_mv_cache"' in hit
 
 
 def test_two_orgs_views_of_one_name_are_each_answered_from_its_own(state):
@@ -115,5 +120,5 @@ def test_two_orgs_views_of_one_name_are_each_answered_from_its_own(state):
     _in("globex", lambda: state.mv_registry.register(_view("org_globex_mv_cache")))
     acme = _in("acme", lambda: _answering(state))
     globex = _in("globex", lambda: _answering(state))
-    assert acme is not None and '"org_acme_mv_cache"' in acme.sql
-    assert globex is not None and '"org_globex_mv_cache"' in globex.sql
+    assert acme is not None and '"org_acme_mv_cache"' in acme
+    assert globex is not None and '"org_globex_mv_cache"' in globex

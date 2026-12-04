@@ -26,7 +26,7 @@ import sqlglot
 from provisa.compiler import stage2
 from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
-from provisa.compiler.nf_extractor import extract_nf_args
+from tests.sql_text import extract_nf_args
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.schema_gen import SchemaInput
 from provisa.compiler.stage2 import (

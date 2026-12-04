@@ -23,6 +23,8 @@ from provisa.mv.bitemporal_tables import versioned_table_rows
 from provisa.mv.registry import MVRegistry
 from sqlglot import exp
 
+from tests.sql_text import read_logs
+
 
 def _read_sql(log: str, spec, as_of=None, dialect: str = "duckdb") -> str:
     """The view read over ``log`` (a table reference), written for ``dialect``."""
@@ -229,11 +231,11 @@ async def test_a_read_under_as_of_reads_the_log_in_the_tables_place(con, engine)
     capture.register_logs(state, state.tables, 300)
     sql = 'SELECT p.amount FROM "pg"."fin"."payments" AS p WHERE p.amount > 0'
     # a plain read reads the table
-    assert capture.read_logs(sql, state, _ctx(), None) == sql
+    assert read_logs(sql, state, _ctx(), None) == sql
     assert not capture.reads_a_log([7], state, None)
     travel = request_as_of(None, "2026-10-04T23:00:00")
     assert capture.reads_a_log([7], state, travel)
-    read = capture.read_logs(sql, state, _ctx(), travel)
+    read = read_logs(sql, state, _ctx(), travel)
     # what governance put around the reference (its alias's predicate) still applies
     assert con.execute(read).fetchall() == [(100,)]
 

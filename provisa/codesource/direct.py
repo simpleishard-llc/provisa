@@ -39,11 +39,11 @@ from provisa.executor.result import QueryResult
 DIALECT = "duckdb"
 
 
-def direct_tables(state: Any, table_ids: Any, sql: str) -> list[dict]:
-    """The tables (``state.tables`` rows) of the statement ``sql`` reads DIRECT from their code:
+def direct_tables(state: Any, table_ids: Any, tree: Any) -> list[dict]:
+    """The tables (``state.tables`` rows) the statement ``tree`` (a sqlglot statement, read and
+    never changed: REQ-913) reads DIRECT from their code:
     every table it reads is one code source's, each read once and answered live (not floored,
     kept for good or given a landing TTL, ``attach.answered_live``). Empty for any other statement."""
-    import sqlglot
     from sqlglot import exp
 
     from provisa.codesource.attach import answered_live
@@ -59,7 +59,7 @@ def direct_tables(state: Any, table_ids: Any, sql: str) -> list[dict]:
         return []
     if not all(answered_live(state, t) for t in tables):
         return []
-    reads = Counter(t.name for t in sqlglot.parse_one(sql, read="postgres").find_all(exp.Table))
+    reads = Counter(t.name for t in tree.find_all(exp.Table))
     # Every relation it reads is one of these tables, and each is read once: a table read twice
     # may be read under two argument sets, which one row set cannot hold.
     if set(reads) != {t["table_name"] for t in tables} or any(v != 1 for v in reads.values()):
@@ -67,14 +67,15 @@ def direct_tables(state: Any, table_ids: Any, sql: str) -> list[dict]:
     return tables
 
 
-def parameters(state: Any, table_ids: Any, sql: str) -> set[str]:
-    """The parameter columns (``_nf_{name}``) of the tables ``sql`` reads DIRECT: their conditions
+def parameters(state: Any, table_ids: Any, tree: Any) -> set[str]:
+    """The parameter columns (``_nf_{name}``) of the tables the statement ``tree`` reads DIRECT:
+    their conditions
     stay in the statement, whose arguments they are."""
     from provisa.core.parameters import NF_PREFIX, is_parameter
 
     return {
         c["column_name"]
-        for t in direct_tables(state, table_ids, sql)
+        for t in direct_tables(state, table_ids, tree)
         for c in t["columns"]
         if is_parameter(c) and c["column_name"].startswith(NF_PREFIX)
     }
