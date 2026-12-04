@@ -2178,6 +2178,14 @@
         "title": "SQL で見る全グループ",
         "description": "同じグループを SQL で。各最終親会社と、それをグループの頂点として報告する法人の数です。"
       },
+      "gleifAliases": {
+        "title": "ソースごとの表記",
+        "description": "各行は、SEC、FEC、特許、保健、環境、エネルギー、運輸、財政の各データが表記する組織名の一つで、一致する GLEIF の LEI とスコアを伴います。GLEIF が正規のソースで、これらの表記はその別名です。スコアが 0.85 未満なら確かな一致はありません。"
+      },
+      "gleifRollup": {
+        "title": "政府データ全体での一つの親会社",
+        "description": "SEC、特許、FEC の記録が名指しする Alphabet Inc. のファミリー。各別名をその LEI に結び付け、最終親会社まで集約するので、Google LLC と Verily は Alphabet の下に数えられます。ライブで読み取ります。"
+      },
       "gleifExample": {
         "title": "GraphQL での回答",
         "description": "最大のグループをもう一度、グループのビューに対する GraphQL クエリで。"

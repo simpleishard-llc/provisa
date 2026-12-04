@@ -2179,6 +2179,14 @@
         "title": "Todas as famílias em SQL",
         "description": "As mesmas famílias em SQL: cada controladora final e quantas entidades a declaram como topo do seu grupo."
       },
+      "gleifAliases": {
+        "title": "Cada grafia das fontes",
+        "description": "Cada linha é um nome de organização tal como os dados da SEC, da FEC, de patentes, saúde, ambiente, energia, transportes ou finanças públicas o escrevem, com o LEI da GLEIF a que corresponde e uma pontuação. A GLEIF é a fonte canônica e estas grafias são os seus aliases; uma pontuação abaixo de 0,85 não é uma correspondência confiável."
+      },
+      "gleifRollup": {
+        "title": "Uma controladora nos dados do governo",
+        "description": "A família da Alphabet Inc. tal como os registros da SEC, de patentes e da FEC a nomeiam: cada alias ligado ao seu LEI e depois consolidado até a controladora final, de modo que a Google LLC e a Verily contam sob a Alphabet. Lido ao vivo."
+      },
       "gleifExample": {
         "title": "A resposta em GraphQL",
         "description": "As maiores famílias de novo, como consulta GraphQL sobre a view de famílias."

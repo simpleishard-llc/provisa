@@ -15,7 +15,8 @@
 # The track: the scenario and the source, read live; how the pieces fit (the entities, the
 # ownership edges and the PARENT_OF relationship that makes them a graph); the solution, asked of
 # Polly (each answer stored when the bundle is built, REQ-2012) and walked in Cypher over one
-# family, since the whole graph of about three million LEIs cannot be drawn; a recap.
+# family, since the whole graph of about three million LEIs cannot be drawn; one parent's mentions
+# across SEC, patents and FEC, each source's spelling an alias of a GLEIF entity; a recap.
 landing:
   route: /graph
   capability: query_development
@@ -61,6 +62,25 @@ steps:
     FROM "gleif"."view_families" AS f
     ORDER BY f.subsidiaries DESC
     LIMIT 20
+# One parent's mentions across the government's data: each source's spellings (aliases) of an entity
+# in Alphabet Inc.'s family, rolled up to the ultimate parent through organisation_parents.
+- key: gleifAliases
+  route: /tables
+  capability: table_registration
+  table: govdata.entity_org_bridge
+- key: gleifRollup
+  route: /sql
+  capability: query_development
+  sql: >-
+    SELECT o.ultimate_parent_name, a.source_schema,
+    COUNT(DISTINCT a.source_key) AS mentions, COUNT(DISTINCT a.lei) AS entities
+    FROM "gleif"."name_aliases" AS a
+    JOIN "gleif"."organisation_parents" AS o ON o.lei = a.lei
+    WHERE o.ultimate_parent_lei = '5493006MHB84DD0ZWV18'
+    AND a.source_schema IN ('sec', 'patents', 'fec')
+    AND a.match_score >= 0.85 AND a.match_confidence = 'high'
+    GROUP BY o.ultimate_parent_name, a.source_schema
+    ORDER BY mentions DESC
 - key: gleifExample
   route: /query
   capability: query_development

@@ -2178,6 +2178,14 @@
         "title": "用 SQL 查看所有集團",
         "description": "同樣的集團用 SQL 表示:每個最終母公司,以及有多少實體將其報告為本集團的頂端。"
       },
+      "gleifAliases": {
+        "title": "各來源的每種寫法",
+        "description": "每一行是 SEC、FEC、專利、衛生、環境、能源、運輸或財政數據中寫出的一個組織名稱，附帶它匹配的 GLEIF LEI 和一個分數。GLEIF 是規範來源，這些寫法是它的別名；分數低於 0.85 表示沒有可信的匹配。"
+      },
+      "gleifRollup": {
+        "title": "一間母公司貫穿政府數據",
+        "description": "SEC、專利和 FEC 記錄中提到的 Alphabet Inc. 家族：每個別名連接到它的 LEI，再匯總到最終母公司，因此 Google LLC 和 Verily 都計入 Alphabet。實時讀取。"
+      },
       "gleifExample": {
         "title": "用 GraphQL 給出答案",
         "description": "再次列出最大的集團,作為對集團檢視的 GraphQL 查詢。"

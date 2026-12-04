@@ -2179,6 +2179,14 @@
         "title": "Toutes les familles en SQL",
         "description": "Les mêmes familles en SQL : chaque mère ultime et le nombre d'entités qui la déclarent au sommet de leur groupe."
       },
+      "gleifAliases": {
+        "title": "Chaque graphie des sources",
+        "description": "Chaque ligne est un nom d'organisation tel que l'écrivent les données de la SEC, de la FEC, des brevets, de la santé, de l'environnement, de l'énergie, des transports ou des finances publiques, avec le LEI GLEIF auquel il correspond et un score. GLEIF est la source de référence et ces graphies sont ses alias ; un score inférieur à 0,85 n'est pas une correspondance fiable."
+      },
+      "gleifRollup": {
+        "title": "Une société mère dans les données publiques",
+        "description": "La famille d'Alphabet Inc. telle que la nomment les enregistrements de la SEC, des brevets et de la FEC : chaque alias relié à son LEI, puis remonté jusqu'à la société mère ultime, si bien que Google LLC et Verily comptent sous Alphabet. Lu en direct."
+      },
       "gleifExample": {
         "title": "La réponse en GraphQL",
         "description": "Les plus grandes familles à nouveau, en requête GraphQL sur la vue des familles."

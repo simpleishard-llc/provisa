@@ -12,7 +12,8 @@
 #
 #   govdata   GLEIF, the global Legal Entity Identifier system, from AskAmerica's ref schema: every
 #             LEI, its direct and ultimate parents, the multi-hop ownership chain, the roll-up of
-#             each organisation to its ultimate parent and the LEI-to-SEC-CIK bridge. Read live
+#             each organisation to its ultimate parent, the LEI-to-SEC-CIK bridge, the cross-source
+#             organisation crosswalk and each source's spellings of an entity (its aliases). Read live
 #             (REQ-2379): no cache_ttl, no landing filter, no replica and no refresh job; every
 #             query is federated against AskAmerica, so the source needs its API key at run time.
 auth:
@@ -169,6 +170,70 @@ tables:
   - {name: cik, data_type: varchar, description: 'Its SEC Central Index Key', visible_to: [data_steward, gleif_analyst]}
   - {name: legal_name, data_type: varchar, description: 'Its legal name', visible_to: [data_steward, gleif_analyst]}
   - {name: entity_status, data_type: varchar, description: 'ACTIVE or INACTIVE', visible_to: [data_steward, gleif_analyst]}
+- source_id: govdata
+  domain_id: gleif
+  schema: ref
+  table: canonical_org_entity
+  alias: org_crosswalk
+  enable_aggregates: true
+  enable_group_by: true
+  description: The organisation crosswalk -- one row a source's mention of an organisation, with the
+    key that source holds for it and how confidently the mention is tied, under the GLEIF LEI and the
+    SEC CIK the organisation resolves to
+  columns:
+  - {name: canonical_entity_id, data_type: varchar, description: 'The organisation''s id across the government''s data: its LEI where GLEIF has it, else its SEC CIK', visible_to: [data_steward, gleif_analyst]}
+  - {name: canonical_name, data_type: varchar, description: 'Its name: the GLEIF legal name where it has an LEI', visible_to: [data_steward, gleif_analyst]}
+  - {name: lei, data_type: varchar, description: 'Its LEI, where GLEIF resolves it', visible_to: [data_steward, gleif_analyst]}
+  - {name: sec_cik, data_type: varchar, description: 'Its SEC Central Index Key, matched on its EIN', visible_to: [data_steward, gleif_analyst]}
+  - {name: sec_reporting_person_cik, data_type: varchar, description: 'Its SEC CIK as an insider reporting person, where it files insider transactions', visible_to: [data_steward, gleif_analyst]}
+  - {name: sec_reporting_person_cik_confidence, data_type: varchar, description: 'high or low: how confidently the sec_reporting_person_cik key is tied to the organisation', visible_to: [data_steward, gleif_analyst]}
+  - {name: sec_manager_cik, data_type: varchar, description: 'Its SEC CIK as an institutional investment manager filing Form 13F', visible_to: [data_steward, gleif_analyst]}
+  - {name: sec_manager_cik_confidence, data_type: varchar, description: 'high or low: how confidently the sec_manager_cik key is tied to the organisation', visible_to: [data_steward, gleif_analyst]}
+  - {name: fec_committee_id, data_type: varchar, description: 'The FEC committee it is connected to', visible_to: [data_steward, gleif_analyst]}
+  - {name: fec_committee_id_confidence, data_type: varchar, description: 'high or low: how confidently the fec_committee_id key is tied to the organisation', visible_to: [data_steward, gleif_analyst]}
+  - {name: patents_assignee_id, data_type: varchar, description: 'Its USPTO patent assignee id; a company split across several ids has a row for each', visible_to: [data_steward, gleif_analyst]}
+  - {name: patents_assignee_id_confidence, data_type: varchar, description: 'high or low: how confidently the patents_assignee_id key is tied to the organisation', visible_to: [data_steward, gleif_analyst]}
+  - {name: patents_trademark_owner_id, data_type: varchar, description: 'Its USPTO trademark owner id', visible_to: [data_steward, gleif_analyst]}
+  - {name: patents_trademark_owner_id_confidence, data_type: varchar, description: 'high or low: how confidently the patents_trademark_owner_id key is tied to the organisation', visible_to: [data_steward, gleif_analyst]}
+  - {name: fda_sponsor_name, data_type: varchar, description: 'The FDA drug-approval sponsor name it appears under', visible_to: [data_steward, gleif_analyst]}
+  - {name: fda_sponsor_name_confidence, data_type: varchar, description: 'high or low: how confidently the fda_sponsor_name key is tied to the organisation', visible_to: [data_steward, gleif_analyst]}
+  - {name: cms_paying_entity_name, data_type: varchar, description: 'The paying-entity name it appears under in CMS Open Payments', visible_to: [data_steward, gleif_analyst]}
+  - {name: cms_paying_entity_name_confidence, data_type: varchar, description: 'high or low: how confidently the cms_paying_entity_name key is tied to the organisation', visible_to: [data_steward, gleif_analyst]}
+  - {name: ghg_parent_company_name, data_type: varchar, description: 'The parent-company name it appears under in EPA greenhouse-gas reporting', visible_to: [data_steward, gleif_analyst]}
+  - {name: ghg_parent_company_name_confidence, data_type: varchar, description: 'high or low: how confidently the ghg_parent_company_name key is tied to the organisation', visible_to: [data_steward, gleif_analyst]}
+  - {name: eia_utility_id, data_type: varchar, description: 'Its EIA utility id', visible_to: [data_steward, gleif_analyst]}
+  - {name: eia_utility_id_confidence, data_type: varchar, description: 'high or low: how confidently the eia_utility_id key is tied to the organisation', visible_to: [data_steward, gleif_analyst]}
+  - {name: fmcsa_dot_number, data_type: varchar, description: 'Its FMCSA USDOT number as a motor carrier', visible_to: [data_steward, gleif_analyst]}
+  - {name: fmcsa_dot_number_confidence, data_type: varchar, description: 'high or low: how confidently the fmcsa_dot_number key is tied to the organisation', visible_to: [data_steward, gleif_analyst]}
+  - {name: faa_registrant_name, data_type: varchar, description: 'The registrant name it appears under in the FAA aircraft registry', visible_to: [data_steward, gleif_analyst]}
+  - {name: faa_registrant_name_confidence, data_type: varchar, description: 'high or low: how confidently the faa_registrant_name key is tied to the organisation', visible_to: [data_steward, gleif_analyst]}
+  - {name: exempt_org_ein, data_type: varchar, description: 'Its EIN in the IRS exempt-organisation master file', visible_to: [data_steward, gleif_analyst]}
+  - {name: exempt_org_ein_confidence, data_type: varchar, description: 'high or low: how confidently the exempt_org_ein key is tied to the organisation', visible_to: [data_steward, gleif_analyst]}
+  - {name: sba_borrower_name, data_type: varchar, description: 'The borrower name it appears under in SBA loan approvals', visible_to: [data_steward, gleif_analyst]}
+  - {name: sba_borrower_name_confidence, data_type: varchar, description: 'high or low: how confidently the sba_borrower_name key is tied to the organisation', visible_to: [data_steward, gleif_analyst]}
+- source_id: govdata
+  domain_id: gleif
+  schema: ref
+  table: entity_org_bridge
+  alias: name_aliases
+  enable_aggregates: true
+  enable_group_by: true
+  description: The aliases of GLEIF's entities -- one row an organisation name as a government source
+    spells it, with its best LEI match and score; a score below 0.85 is no confident match
+  columns:
+  - {name: source_schema, data_type: varchar, description: 'The source the name comes from: sec, fec, patents, health, environment, energy, transport or fiscal', visible_to: [data_steward, gleif_analyst]}
+  - {name: source_table, data_type: varchar, description: 'The table in that source', visible_to: [data_steward, gleif_analyst]}
+  - {name: source_column, data_type: varchar, description: 'The column the name is read from', visible_to: [data_steward, gleif_analyst]}
+  - {name: source_key, data_type: varchar, description: 'The row''s key in that source, or the normalised name where the source has no key', visible_to: [data_steward, gleif_analyst]}
+  - {name: source_name_raw, data_type: varchar, description: 'The name as the source spells it: the alias', visible_to: [data_steward, gleif_analyst]}
+  - {name: source_name_normalized, data_type: varchar, description: 'The name lower-cased with punctuation and legal suffixes removed', visible_to: [data_steward, gleif_analyst]}
+  - {name: lei, data_type: varchar, description: 'The LEI it matches, for a match against GLEIF', visible_to: [data_steward, gleif_analyst]}
+  - {name: sec_cik, data_type: varchar, description: 'The SEC CIK it matches, for a match on its EIN', visible_to: [data_steward, gleif_analyst]}
+  - {name: gleif_legal_name, data_type: varchar, description: 'The legal name GLEIF registers for the matched LEI', visible_to: [data_steward, gleif_analyst]}
+  - {name: match_method, data_type: varchar, description: 'exact_ein, exact_normalized or fuzzy', visible_to: [data_steward, gleif_analyst]}
+  - {name: match_confidence, data_type: varchar, description: 'high, low, or ambiguous where the name fits more than one LEI', visible_to: [data_steward, gleif_analyst]}
+  - {name: match_score, data_type: double, description: '1.0 for an exact match, else the name similarity; below 0.85 is no confident match', visible_to: [data_steward, gleif_analyst]}
+  - {name: match_run_id, data_type: varchar, description: 'When the match was built', visible_to: [data_steward, gleif_analyst]}
 views:
 # The answer: each corporate family -- an ultimate parent and how many entities report it as the top
 # of their group.
@@ -224,3 +289,9 @@ relationships:
 - {id: entity-organisation, relation_kind: related, alias: KNOWN_AS, cardinality: one-to-many, source_table_id: entities, source_column: lei, target_table_id: organisation_parents, target_column: lei}
 - {id: entity-sec-filer, relation_kind: related, alias: FILES_AS, cardinality: one-to-many, source_table_id: entities, source_column: lei, target_table_id: sec_filers, target_column: lei}
 - {id: family-to-parent, relation_kind: related, alias: FAMILY_OF, cardinality: many-to-one, source_table_id: view_families, source_column: parent_lei, target_table_id: entities, target_column: lei}
+# The crosswalk and the aliases: GLEIF is the canonical source, and each source's spelling of an
+# organisation is an alias of its LEI, rolled up to the ultimate parent through organisation_parents.
+- {id: entity-crosswalk, relation_kind: related, alias: KEYED_IN, cardinality: one-to-many, source_table_id: entities, source_column: lei, target_table_id: org_crosswalk, target_column: lei}
+- {id: entity-aliases, relation_kind: related, alias: SPELLED_AS, cardinality: one-to-many, source_table_id: entities, source_column: lei, target_table_id: name_aliases, target_column: lei}
+- {id: organisation-crosswalk, relation_kind: related, alias: KEYED_IN, cardinality: one-to-many, source_table_id: organisation_parents, source_column: canonical_entity_id, target_table_id: org_crosswalk, target_column: canonical_entity_id}
+- {id: organisation-aliases, relation_kind: related, alias: SPELLED_AS, cardinality: one-to-many, source_table_id: organisation_parents, source_column: lei, target_table_id: name_aliases, target_column: lei}

@@ -2179,6 +2179,14 @@
         "title": "Tutte le famiglie in SQL",
         "description": "Le stesse famiglie in SQL: ogni capogruppo e quante entità la indicano come vertice del proprio gruppo."
       },
+      "gleifAliases": {
+        "title": "Ogni grafia delle fonti",
+        "description": "Ogni riga è un nome di organizzazione come lo scrivono i dati SEC, FEC, brevetti, sanità, ambiente, energia, trasporti o finanza pubblica, con il LEI GLEIF a cui corrisponde e un punteggio. GLEIF è la fonte canonica e queste grafie sono i suoi alias; un punteggio inferiore a 0,85 non è una corrispondenza affidabile."
+      },
+      "gleifRollup": {
+        "title": "Una capogruppo nei dati pubblici",
+        "description": "La famiglia di Alphabet Inc. come la nominano i record SEC, dei brevetti e FEC: ogni alias collegato al suo LEI e poi aggregato fino alla capogruppo ultima, così Google LLC e Verily contano sotto Alphabet. Letto in tempo reale."
+      },
       "gleifExample": {
         "title": "La risposta in GraphQL",
         "description": "Di nuovo le famiglie più grandi, come query GraphQL sulla vista delle famiglie."

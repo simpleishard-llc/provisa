@@ -2178,6 +2178,14 @@
         "title": "Alle concerns in SQL",
         "description": "Dezelfde concerns in SQL: elke uiteindelijke moeder en hoeveel entiteiten haar als top van hun groep opgeven."
       },
+      "gleifAliases": {
+        "title": "Elke schrijfwijze van de bronnen",
+        "description": "Elke rij is een organisatienaam zoals SEC-, FEC-, octrooi-, gezondheids-, milieu-, energie-, vervoers- of fiscale gegevens die schrijven, met de GLEIF-LEI waarmee hij overeenkomt en een score. GLEIF is de canonieke bron en deze schrijfwijzen zijn haar aliassen; een score onder 0,85 is geen betrouwbare overeenkomst."
+      },
+      "gleifRollup": {
+        "title": "Eén moeder in de overheidsgegevens",
+        "description": "De familie van Alphabet Inc. zoals SEC-, octrooi- en FEC-records die noemen: elke alias gekoppeld aan zijn LEI en daarna opgeteld tot de uiteindelijke moeder, zodat Google LLC en Verily onder Alphabet tellen. Live gelezen."
+      },
       "gleifExample": {
         "title": "Het antwoord in GraphQL",
         "description": "Nogmaals de grootste concerns, als GraphQL-query op de view van de concerns."

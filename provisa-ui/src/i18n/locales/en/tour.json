@@ -2178,6 +2178,14 @@
         "title": "Every family in SQL",
         "description": "The same families in SQL: each ultimate parent and how many entities report it as the top of their group."
       },
+      "gleifAliases": {
+        "title": "Every source's spelling",
+        "description": "Each row is one organisation name as SEC, FEC, patent, health, environment, energy, transport or fiscal data spells it, with the GLEIF LEI it matches and a score. GLEIF is the canonical source and these spellings are its aliases; a score below 0.85 is no confident match."
+      },
+      "gleifRollup": {
+        "title": "One parent across the government's data",
+        "description": "Alphabet Inc.'s family as SEC, patent and FEC records name it: each alias joined to its LEI, then rolled up to the ultimate parent, so Google LLC and Verily count under Alphabet. Read live."
+      },
       "gleifExample": {
         "title": "The answer in GraphQL",
         "description": "The largest families again, as a GraphQL query over the families view."

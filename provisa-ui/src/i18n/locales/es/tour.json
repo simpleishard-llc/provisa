@@ -2179,6 +2179,14 @@
         "title": "Todas las familias en SQL",
         "description": "Las mismas familias en SQL: cada matriz última y cuántas entidades la declaran como cima de su grupo."
       },
+      "gleifAliases": {
+        "title": "Cada grafía de las fuentes",
+        "description": "Cada fila es un nombre de organización tal como lo escriben los datos de la SEC, la FEC, patentes, salud, medio ambiente, energía, transporte o finanzas públicas, con el LEI de GLEIF con el que coincide y una puntuación. GLEIF es la fuente canónica y estas grafías son sus alias; una puntuación inferior a 0,85 no es una coincidencia fiable."
+      },
+      "gleifRollup": {
+        "title": "Una matriz en los datos del gobierno",
+        "description": "La familia de Alphabet Inc. tal como la nombran los registros de la SEC, de patentes y de la FEC: cada alias unido a su LEI y luego agregado a la matriz última, de modo que Google LLC y Verily cuentan bajo Alphabet. Leído en vivo."
+      },
       "gleifExample": {
         "title": "La respuesta en GraphQL",
         "description": "De nuevo las familias más grandes, como consulta GraphQL sobre la vista de familias."
