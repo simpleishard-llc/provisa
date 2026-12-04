@@ -67,7 +67,13 @@ from buenavista.postgres import (
 
 from provisa.core import request_deadline
 from provisa.core.egress import CountingWriter
-from provisa.core.pg_error import MARK, PostgresError, driver_sqlstate, from_engine
+from provisa.core.pg_error import (
+    MARK,
+    PostgresError,
+    driver_sqlstate,
+    from_engine,
+    postgres_error,
+)
 from provisa.core.limits import request_timeout_for  # REQ-1905: pgwire's own request timeout
 from provisa.core.session_time_zone import bind_zone, reset_zone
 from provisa.pgwire.session_zone import (
@@ -3295,9 +3301,12 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
         if refusal is None:
             # REQ-2087: the text the client is given -- model names, redacted. The session's org
             # names its tables; an error before a session has none. Severity, code and message,
-            # as PostgreSQL sends every error.
+            # as PostgreSQL sends every error. A driver's error is told in the driver's own text
+            # (REQ-2167): Exasol's under SQLAlchemy's empty websocket error, PostgreSQL's primary.
             org_id = cast(ProvisaSession, ctx.session).org_id if ctx is not None else None
-            said = str(_Said(str(exception), org_id))
+            driver = postgres_error(exception)
+            text = str(exception) if driver is None else str(driver)
+            said = str(_Said(text, org_id))
             self._send_pg_error("ERROR", _sqlstate_of(exception), said, _coded(exception))
         else:
             self._send_pg_error("ERROR", "0A000", str(refusal))
