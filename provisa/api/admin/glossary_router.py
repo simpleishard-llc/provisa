@@ -36,6 +36,7 @@ from provisa.api.admin.entities_router import _servable as _entity_model_servabl
 from provisa.api.admin.entities_router import _unservable as _entity_model_unservable
 from provisa.api.errors import ApiError
 from provisa.compiler.context import ModelNotServable
+from provisa.core import relationship_consistency
 from provisa.core.repositories import glossary as glossary_repo
 from provisa.entities.groundings import entity_of_term
 from provisa.discovery.analyzer import read_answer_list
@@ -43,6 +44,7 @@ from provisa.security.rights import Capability
 
 if TYPE_CHECKING:
     from provisa.api.admin.definition_context import BoundColumn
+    from provisa.api.admin.read_rights import DependentsReader
     from provisa.llm.client import Completion
     from datetime import date as _date
 
@@ -386,6 +388,8 @@ async def get_term(request: Request, term_id: int) -> dict:
         # REQ-2281 rule 2: the term edge list shows what the table relationships' kinds propose,
         # current with the model, for a steward to confirm.
         await glossary_repo.propose_term_edges(_conn)
+        # REQ-2281 rule 8: the uncovered counts beside it, read after the proposals are written.
+        model = await relationship_consistency.load_model(_conn)
         term = await glossary_repo.get_term(_conn, term_id)
         if term is None:
             raise ApiError(404, "glossary.term_not_found", f"term {term_id} not found")
@@ -409,7 +413,22 @@ async def get_term(request: Request, term_id: int) -> dict:
     # REQ-1159: and the command output columns of the commands it reads.
     term["command_refs"] = [r for r in term["command_refs"] if reader.command(r["command_name"])]
     term["table_count"] = sum(1 for t in grounds if reader.column(t["table_id"], None))
+    term["uncovered"] = _uncovered_rows(term_id, model, reader)
     return _with_class_refusal(term)
+
+
+def _uncovered_rows(
+    term_id: int, model: "relationship_consistency.Model", reader: "DependentsReader"
+) -> list[dict]:
+    """REQ-2281 rule 8: per other term, the live count of uncovered table relationships between
+    the two, rolled up from narrower terms, with the ones whose tables the caller reads."""
+    rc = relationship_consistency
+    tables = {str(r["id"]): (r["source_table_id"], r["target_table_id"]) for r in model.rels}
+    rows = []
+    for other, ids in rc.term_counts(term_id, model, rc.uncovered(model)).items():
+        shown = [i for i in ids if all(reader.column(t, None) for t in tables[i])]
+        rows.append({"term_id": other, "count": len(ids), "relationships": shown})
+    return rows
 
 
 def _name_taken(exc: "glossary_repo.TermNameTaken") -> ApiError:

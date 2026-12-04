@@ -267,3 +267,47 @@ async def test_the_control_plane_lists_names_disagreeing_and_plans_each_lookup_a
         Check("org-parent", checks.TWO_PARENTS, (End(orgs, "id"),)),
         Check("org-parent", checks.HIERARCHY_CYCLE, (End(orgs, "id"), End(orgs, "parent_id"))),
     ]
+
+
+def test_a_one_to_one_is_checked_for_repeats_on_each_end():
+    # REQ-2281 rules 5 and 7: any kind; a one-to-one lookup's referenced end is its key check.
+    assert checks.plan(_row("identity", "one-to-one")) == [
+        Check("r", checks.ONE_TO_ONE_REPEATS, (End(S, "fk"),)),
+        Check("r", checks.ONE_TO_ONE_REPEATS, (End(T, "key"),)),
+    ]
+    assert checks.plan(_row("lookup", "one-to-one")) == [
+        Check("r", checks.ONE_TO_ONE_REPEATS, (End(S, "fk"),)),
+        Check("r", checks.LOOKUP_KEY_REPEATS, (End(T, "key"),)),
+        Check("r", checks.LOOKUP_KEY_MISSING, (End(S, "fk"), End(T, "key"))),
+    ]
+    # A junction-backed relationship has no one-to-one ends of its own.
+    assert checks.plan(_row("related", "one-to-one", via_table_id=J)) == []
+    found = checks.findings(Check("r", checks.ONE_TO_ONE_REPEATS, (End(S, "fk"),)), [(7,)])
+    assert found is not None
+    assert (found.check, found.count, found.sample) == ("one_to_one_repeats", 1, (7,))
+    relations = {S: '"sales"."orders"'}
+    sql = checks.statement(
+        Check("r", checks.ONE_TO_ONE_REPEATS, (End(S, "fk"),)), relations, {End(S, "fk"): "fk"}
+    )
+    assert sql == (
+        'SELECT "fk" FROM "sales"."orders" WHERE "fk" IS NOT NULL '
+        'GROUP BY "fk" HAVING COUNT(*) > 1 ORDER BY "fk"'
+    )
+
+
+async def test_the_control_plane_plans_a_one_to_one_of_any_kind(plane):
+    async with plane.acquire() as conn:
+        await rel_repo.upsert(
+            conn,
+            Relationship(
+                id="team-org-one",
+                source_table_id="teams",
+                target_table_id="orgs",
+                source_column="parent_id",
+                target_column="id",
+                cardinality=Cardinality.one_to_one,
+                relation_kind=RelationKind.identity,
+            ),
+        )
+        planned = await checks.checked_relationships(conn)
+    assert [r["id"] for r in planned] == ["team-org-one"]
