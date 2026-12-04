@@ -22,6 +22,9 @@ import re
 
 import sqlglot
 
+from provisa.transpiler.polyfill.grid import Feature, Limitation
+from provisa.transpiler.polyfill.notation import Refusal
+
 log = logging.getLogger(__name__)
 
 _LIMIT_RE = re.compile(r"\bLIMIT\s+\d+", re.IGNORECASE)
@@ -116,3 +119,17 @@ def tree_replace(node: sqlglot.exp.Expression, other: sqlglot.exp.Expression) ->
 def unnamed_comment(sql: str) -> sqlglot.exp.Expression:
     # REQ-913: because we must (names no allowed step, so it is still a site)
     return sqlglot.parse_one(sql, read="postgres")
+
+
+def grid_message(name: str, dialect: str) -> Feature:
+    refused = Refusal("0A000", f"{name} of a NULL is refused on {dialect}")
+    held = Limitation(text=f"A NULL of {name} AS text: the call is refused.", refusal=refused)
+    return Feature(name, "family", f"{name} of a NULL: PostgreSQL's NULL.", read=held)
+
+
+def grid_record_sql(name: str) -> Feature:
+    return Feature(name, "family", "a summary", read=f"SELECT {name} FROM t")
+
+
+def docstring(function: object, name: str) -> None:
+    function.__doc__ = f"{name} over a window: NULL where DuckDB answers its default."
