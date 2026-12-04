@@ -20,8 +20,16 @@ from types import SimpleNamespace
 
 import duckdb
 import pytest
+import sqlglot
 
-from provisa.compiler.row_limit import ROLE, TABLE, RowLimit, binds, cut_warning, next_row_sql
+from provisa.compiler.row_limit import (
+    ROLE,
+    TABLE,
+    RowLimit,
+    binds_tree,
+    cut_warning,
+    next_row_sql,
+)
 from provisa.compiler.stage2 import GovernanceContext, apply_governance
 from provisa.core.statement_warnings import collecting
 from provisa.executor.result import QueryResult
@@ -41,7 +49,7 @@ from provisa.transpiler.router import Route
     ],
 )
 def test_a_ceiling_bounds_a_statement_unless_its_own_limit_is_within_it(sql, bound):
-    assert binds(sql, 10) is bound
+    assert binds_tree(sqlglot.parse_one(sql, read="postgres"), 10) is bound
 
 
 def _governed(sql: str, role: int | None, table: int | None = None) -> tuple[str, RowLimit | None]:

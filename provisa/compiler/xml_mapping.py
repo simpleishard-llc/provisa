@@ -127,8 +127,8 @@ def _refused(sqlstate: str, message: str) -> Exception:
 def _timestamp(value: datetime.datetime) -> str:
     written = value.isoformat()
     if value.microsecond:
-        head, zone = re.fullmatch(r"([^+-]*-\d\d-\d\dT[^+-]*)(.*)", written).groups()  # type: ignore[union-attr]
-        written = head.rstrip("0") + zone
+        head = value.replace(tzinfo=None).isoformat()
+        written = head.rstrip("0") + written[len(head) :]
     return written
 
 
@@ -411,10 +411,6 @@ _BY_NAME = (
 _SEARCH_PATH = ("pg_catalog", "public")
 
 
-def _quoted(name: str) -> str:
-    return '"' + name.replace('"', '""') + '"'
-
-
 def _relation(reads: Reads, named: Any) -> tuple[str, str]:
     """The relation a regclass argument names, as the role's catalog lists it."""
     if isinstance(named, int):
@@ -433,7 +429,9 @@ def _relation(reads: Reads, named: Any) -> tuple[str, str]:
 
 
 def _select(table: tuple[str, str]) -> str:
-    return f"SELECT * FROM {_quoted(table[0])}.{_quoted(table[1])}"
+    """``SELECT * FROM "<schema>"."<table>"``, built as a tree and written for the role's read."""
+    read = exp.select(exp.Star()).from_(exp.table_(table[1], db=table[0], quoted=True))
+    return read.sql(dialect="postgres")
 
 
 def _tables_of(reads: Reads, schema: str) -> list[str]:
@@ -472,12 +470,14 @@ _COMMANDS = frozenset(
 )  # fmt: skip
 
 
-def _read_only(query: str) -> None:
-    """Refuse what is not one read: PostgreSQL's SPI_execute(query, read_only = true)."""
+def _read_only(query: str) -> exp.Expr:
+    """The one read ``query`` is, refusing what is not one: PostgreSQL's SPI_execute(query,
+    read_only = true)."""
     if not query.strip():
         raise _refused("22000", "invalid query")
     words = query.split()
     try:
+        # REQ-913: client-statement -- the query argument the client wrote, read once here.
         statements = sqlglot.parse(query, read="postgres")
     except SqlglotError as exc:
         raise _refused("42601", f'syntax error at or near "{words[0]}"') from exc
@@ -496,12 +496,12 @@ def _read_only(query: str) -> None:
             raise _refused("42601", f'syntax error at or near "{words[0]}"')
         verb = " ".join(words[:2]) if first in ("CREATE", "DROP", "ALTER") else first
         raise _refused("0A000", f"{verb.upper()} is not allowed in a non-volatile function")
+    return tree
 
 
-def _named_as_postgresql(query: str, columns: list[Column]) -> list[Column]:
-    """The columns with PostgreSQL's name for an unnamed constant, which is ?column?: the
-    engine's is the constant's text, and here the name is in the document."""
-    tree = sqlglot.parse_one(query, read="postgres")
+def _named_as_postgresql(tree: exp.Expr, columns: list[Column]) -> list[Column]:
+    """The columns of the read ``tree`` with PostgreSQL's name for an unnamed constant, which is
+    ?column?: the engine's is the constant's text, and here the name is in the document."""
     selects = tree.selects if isinstance(tree, exp.Select) else []
     if len(selects) != len(columns):
         return columns
@@ -512,22 +512,28 @@ def _named_as_postgresql(query: str, columns: list[Column]) -> list[Column]:
 
 
 def _query_to_xml(reads: Reads, query: str, nulls: bool, forest: bool, namespace: str) -> str:
-    _read_only(query)
+    tree = _read_only(query)
     columns, rows = reads.rows(query)
-    named = _named_as_postgresql(query, columns)
+    named = _named_as_postgresql(tree, columns)
     return _read(named, rows, None, None, nulls, forest, namespace, True)
 
 
-def _query_to_xmlschema(reads: Reads, query: str, nulls: bool, forest: bool, namespace: str) -> str:
-    _read_only(query)
-    columns = _named_as_postgresql(query, reads.shape(query))
+def _query_schema(  # noqa: PLR0913 -- query_to_xmlschema's arguments and the query's tree
+    reads: Reads, query: str, tree: exp.Expr, nulls: bool, forest: bool, namespace: str
+) -> str:
+    columns = _named_as_postgresql(tree, reads.shape(query))
     return _table_schema(columns, None, nulls, forest, namespace, reads.database)
 
 
+def _query_to_xmlschema(reads: Reads, query: str, nulls: bool, forest: bool, namespace: str) -> str:
+    return _query_schema(reads, query, _read_only(query), nulls, forest, namespace)
+
+
 def _query_to_both(reads: Reads, query: str, nulls: bool, forest: bool, namespace: str) -> str:
-    schema = _query_to_xmlschema(reads, query, nulls, forest, namespace)
+    tree = _read_only(query)
+    schema = _query_schema(reads, query, tree, nulls, forest, namespace)
     columns, rows = reads.rows(query)
-    named = _named_as_postgresql(query, columns)
+    named = _named_as_postgresql(tree, columns)
     return _read(named, rows, None, schema, nulls, forest, namespace, True)
 
 
@@ -691,15 +697,32 @@ _NAMED = re.compile(
 
 
 @functools.lru_cache(maxsize=4096)
+def _statement(sql: str) -> exp.Expr | None:
+    """The client's statement ``sql`` as a tree, None when it does not parse (the pipeline's own
+    parse says what is wrong with it). Kept per text, so :func:`calls_one` and :func:`fold` read
+    it once; the tree is only walked here, and :func:`_replaced` transforms a copy."""
+    try:
+        # REQ-913: client-statement -- the client's statement, read once for the calls it makes.
+        return sqlglot.parse_one(sql, read="postgres")
+    except SqlglotError:
+        return None
+
+
+def _calling(sql: str) -> exp.Expr:
+    """The tree of a statement :func:`calls_one` said calls one of these functions."""
+    tree = _statement(sql)
+    assert tree is not None, "calls_one parsed this statement before it was answered"
+    return tree
+
+
+@functools.lru_cache(maxsize=4096)
 def calls_one(sql: str) -> bool:
     """Whether a statement calls one of these functions (a string may only name one)."""
+    # REQ-913: walk-test -- a function name absent from the text means no tree is read.
     if _NAMED.search(sql) is None:
         return False
-    try:
-        tree = sqlglot.parse_one(sql, read="postgres")
-    except SqlglotError:
-        return False
-    return any(_call_of(node) is not None for node in tree.walk())
+    tree = _statement(sql)
+    return tree is not None and any(_call_of(node) is not None for node in tree.walk())
 
 
 def _constant(node: exp.Expr, params: list[Any] | None) -> Any:  # noqa: PLR0911 -- one per node
@@ -777,7 +800,7 @@ def _replaced(tree: exp.Expr, answer: Callable[[exp.Anonymous], str | None]) -> 
 def fold(sql: str, reads: Reads, params: list[Any] | None) -> str:
     """``sql`` with each call of these functions replaced by its answer. A NULL argument answers
     NULL without a read: each of them is strict."""
-    tree = sqlglot.parse_one(sql, read="postgres")
+    tree = _calling(sql)
 
     def answer(call: exp.Anonymous) -> str | None:
         name = call.name.lower()
@@ -792,4 +815,4 @@ def fold(sql: str, reads: Reads, params: list[Any] | None) -> str:
 def undescribed(sql: str) -> str:
     """``sql`` with each call an xml value of no content, to describe it while a parameter it
     needs has no value yet."""
-    return _replaced(sqlglot.parse_one(sql, read="postgres"), lambda _call: None)
+    return _replaced(_calling(sql), lambda _call: None)

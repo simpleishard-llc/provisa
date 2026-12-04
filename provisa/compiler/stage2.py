@@ -17,7 +17,6 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.compiler.cte_utils import physical_tables
@@ -3065,14 +3064,6 @@ def apply_row_cap(
     """Inject or cap a query's LIMIT to ``cap`` (no-op when ``cap`` is None), in place; the
     statement returned is a new root where a subquery is put round it (:func:`_limit_ceiling`)."""
     return tree if cap is None else _limit_ceiling(tree, cap)
-
-
-def _apply_limit_ceiling(sql: str, ceiling: int) -> str:
-    """:func:`_limit_ceiling` on a statement given as text (a compiled statement); one already
-    within the ceiling is returned byte-identical."""
-    tree = sqlglot.parse_one(sql, read="postgres")
-    bounded = _limit_ceiling(tree.copy(), ceiling)
-    return sql if bounded == tree else bounded.sql(dialect="postgres")
 
 
 def _limit_ceiling(tree: exp.Expr, ceiling: int) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
