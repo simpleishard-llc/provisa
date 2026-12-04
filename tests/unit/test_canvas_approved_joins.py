@@ -37,7 +37,11 @@ def _ctx() -> CompilationContext:
     ctx = CompilationContext()
     ctx.tables = {"pets": pets, "pet_companions": companions, "vets": vets}
     via = JunctionMeta(
-        table=companions, source_columns=("pet_id",), target_columns=("companion_pet_id",)
+        table=companions,
+        source_columns=("pet_id",),
+        target_columns=("companion_pet_id",),
+        source_types=(("integer", "integer"),),
+        target_types=(("integer", "integer"),),
     )
     # config/provisa-install.yaml: three typed junctions over the same columns.
     ctx.joins = {

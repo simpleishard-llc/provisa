@@ -218,12 +218,13 @@ def test_a_link_table_is_served_once_for_every_entity_its_domain_feeds():
     assert sorted(t["domain_id"] for t in links) == ["billing", "crm"]
 
 
-def test_only_a_text_name_or_identifier_grounding_relates_its_table_to_the_hub():
-    # REQ-2281 (amended 2026-12-01): an attribute is carried, not matched; an identifier of
-    # another type than text joins no text raw value (amended 2026-12-02: there is no surrogate
-    # role). One relationship per table (its most decisive grounded column), so each case is its
-    # own table: 11 is grounded by an attribute only, 12 by a numeric identifier only, 13 by a
-    # text name only.
+def test_a_name_or_identifier_grounding_of_any_type_relates_its_table_to_the_hub():
+    # REQ-2281 (amended 2026-12-01): an attribute is carried, not matched (amended 2026-12-02:
+    # there is no surrogate role). A name or identifier of any data type relates its table: its
+    # link rows hold the value as text, and the junction join casts the column to text where its
+    # type is not (REQ-1586, sql_rewrite.join_equality). One relationship per table (its most
+    # decisive grounded column), so each case is its own table: 11 is grounded by an attribute
+    # only, 12 by a numeric identifier only, 13 by a text name only.
     def only(table_id, column, role, **kw):
         return {
             **DECLARED[0],
@@ -247,6 +248,7 @@ def test_only_a_text_name_or_identifier_grounding_relates_its_table_to_the_hub()
         (values_table("party", 3).id, "hub_key"),
         (7, "email"),
         (9, "email"),
+        (12, "ssn"),
         (13, "code"),
     ]
 
@@ -254,7 +256,7 @@ def test_only_a_text_name_or_identifier_grounding_relates_its_table_to_the_hub()
 def test_a_keyed_entitys_integer_key_relates_its_authoritative_table_to_the_hub():
     # REQ-2281 (amended 2026-12-03, cddda6318b): a keyed entity's authoritative key relates its
     # table to the hub through its domain's links whatever its type: its link rows hold the key
-    # as text, one per authoritative row. An integer identifier still relates nothing.
+    # as text, one per authoritative row.
     keyed = {
         **DECLARED[0],
         "entity": "inquiry",

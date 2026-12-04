@@ -81,7 +81,6 @@
 ["provisa/compiler/sql_where.py", "_compile_where", "concat", 3, "ast-graphql-compiler"],
 ["provisa/compiler/sql_where.py", "_compile_where", "fstring", 1, "ast-graphql-compiler"],
 ["provisa/compiler/sql_where.py", "join_exprs", "fstring", 1, "ast-graphql-compiler"],
-["provisa/compiler/sql_where.py", "junction_hop", "concat", 2, "ast-graphql-compiler"],
 ["provisa/compiler/sql_where.py", "junction_hop", "fstring", 1, "ast-graphql-compiler"],
 ["provisa/compiler/stage2.py", "_apply_limit_ceiling", "parse-text", 1, "ast-one-expression"],
 ["provisa/compiler/statement_contract.py", "_expand_reads", "parse-text", 1, "ast-one-expression"],

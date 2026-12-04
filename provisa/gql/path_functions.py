@@ -388,7 +388,11 @@ def _reversed(rel: RelationshipMapping) -> RelationshipMapping:
         via=None
         if via is None
         else dataclasses.replace(
-            via, source_columns=via.target_columns, target_columns=via.source_columns
+            via,
+            source_columns=via.target_columns,
+            target_columns=via.source_columns,
+            source_types=via.target_types,
+            target_types=via.source_types,
         ),
     )
 
