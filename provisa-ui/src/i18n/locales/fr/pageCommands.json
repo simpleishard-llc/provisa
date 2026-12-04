@@ -12,7 +12,6 @@
     "productMap": "Dessinez chaque produit de données, ses tables et les liens entre eux dans un seul graphe.",
     "addMetric": "Définissez une métrique : une mesure nommée que chaque requête calcule de la même façon.",
     "invite": "Invitez une personne par e-mail et choisissez les rôles qu’elle détient.",
-    "glossaryDomains": "Afficher uniquement les termes des domaines choisis.",
     "reviewsDue": "Afficher uniquement les documents dont la date de revue est dépassée.",
     "addDocument": "Ajoutez un document dont le texte peut être cité par le glossaire et les agents.",
     "addDomain": "Ajoutez un domaine : un groupe de tables avec ses propres propriétaires et droits.",
