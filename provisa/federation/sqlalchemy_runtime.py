@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import threading
 from collections.abc import Callable, Iterator, Sequence
 from decimal import Decimal
 from typing import Any
@@ -141,6 +142,11 @@ class SqlAlchemyFederationRuntime:  # REQ-825, REQ-840, REQ-905
         local_infile = make_url(url).get_backend_name() == "singlestoredb"
         self._sa = create_engine(url, connect_args={"local_infile": True} if local_infile else {})
         self._con = self._sa.raw_connection()  # a DBAPI connection (cursor) — cache terminal + run
+        # run() executes on the default executor's threads, and a DBAPI connection is not shared
+        # between threads (PyMySQL, psycopg2 and pyodbc declare threadsafety 1 or 2): two statements
+        # in flight on one PyMySQL connection put its replies out of sequence and it closes its
+        # socket, failing every later read with (0, '') (functions conformance run 47393476674).
+        self._con_lock = threading.Lock()
         self._catalog_qualified = catalog_qualified
 
     # -- source exposure -------------------------------------------------------
@@ -273,6 +279,10 @@ class SqlAlchemyFederationRuntime:  # REQ-825, REQ-840, REQ-905
         loop = asyncio.get_event_loop()
 
         def _run() -> QueryResult:
+            with self._con_lock:
+                return _on_held()
+
+        def _on_held() -> QueryResult:
             cur = open_cursor(self._con)
             try:
                 return _read(cur)

@@ -18,6 +18,7 @@ PostgreSQL (and MySQL) answer '$37.02' (functions conformance, J1388b)."""
 from __future__ import annotations
 
 import asyncio
+import threading
 from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any
@@ -103,6 +104,7 @@ _ExasolConnection.__module__ = "exasol.driver.websocket._connection"
 def test_the_runtime_reads_an_exasol_decimal_as_a_decimal():
     runtime = SqlAlchemyFederationRuntime.__new__(SqlAlchemyFederationRuntime)
     runtime._con = _ExasolConnection()  # pyright: ignore[reportAttributeAccessIssue]
+    runtime._con_lock = threading.Lock()  # pyright: ignore[reportAttributeAccessIssue]
     runtime._open_side_conn = lambda: None  # pyright: ignore[reportAttributeAccessIssue]
     result = asyncio.run(runtime.run("SELECT 1"))
     assert result.rows == [(Decimal("37.02"), 3, "37.02")]
