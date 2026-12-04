@@ -148,6 +148,7 @@ def test_each_kind_of_text_step_is_found(fixture_sites):
         ("rendered_read", "rendered-read"),
         ("tainted_regex", "regex-read"),
         ("unnamed_comment", "parse-text"),
+        ("grid_record_sql", "fstring"),
     }
 
 
@@ -160,6 +161,8 @@ def test_allowed_steps_and_non_sql_string_work_are_not_flagged(fixture_sites):
         "prose",
         "identifier",
         "tree_replace",
+        "grid_message",
+        "docstring",
         "<module>",
     ):
         assert quiet not in scopes, quiet
@@ -191,6 +194,34 @@ def test_a_removed_listed_site_fails_the_guard(found):
             f"{first[0]} {first[1]} {first[2]}: {found[first]} found, {found[first] + 1} listed",
         ]
     )
+
+
+def test_every_non_sql_scope_names_its_language_and_why():
+    for entry in scan.NON_SQL:
+        assert entry.language in {"SPARQL", "Cypher", "Mermaid"}, entry
+        assert len(entry.why.split()) >= 5, entry
+        assert entry.kinds is None or entry.kinds <= KINDS, entry
+
+
+def test_every_non_sql_scope_still_holds_its_text():
+    """An exclusion that leaves no site unflagged is stale: remove it with the text it covered."""
+    counts = scan.non_sql_counts(ROOT)
+    stale = [e for i, e in enumerate(scan.NON_SQL) if counts[i] == 0]
+    assert not stale, stale
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        # The client's SQL statement parsed beside the SPARQL text.
+        ("provisa/sparql/pushdown.py", "narrowed_query", "parse-text"),
+        # INSERT ... RETURNING beside the Cypher RETURN items.
+        ("provisa/cypher/merge_writer.py", "_merge_part", "fstring"),
+    ],
+)
+def test_sql_in_a_non_sql_scope_is_still_found(found, key):
+    """A NON_SQL entry narrowed by kind or target leaves the SQL in its scope flagged."""
+    assert found[key] >= 1, key
 
 
 @pytest.mark.parametrize(
