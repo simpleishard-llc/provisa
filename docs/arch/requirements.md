@@ -28527,3 +28527,15 @@ Maintainer 2026-12-04. A registered table can carry computed columns: each is a 
 **Code:** —
 
 **Tests:** —
+
+## 10. UI & Admin Surfaces
+
+### REQ-2379 · UI {#REQ-2379}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-04. A named demo, gleif, shows all of GLEIF (the global Legal Entity Identifier system) as a Cypher graph, asked through Polly. Its source is the existing govdata (AskAmerica) source type on its ref database, read live: no download, no landed replica and no refresh job, unlike the govdata demos that land their tables at build ([REQ-2031](#REQ-2031)); the tables stay federated against AskAmerica. Its tables are ref.current_gleif_entities (one node per LEI), ref.current_gleif_relationships and current_gleif_parents (PARENT_OF edges between LEIs), gleif_ownership_ancestry, org_entity_ultimate_parent and gleif_cik_mapping, with relationships registered so Cypher walks (parent)-[:PARENT_OF*]->(subsidiary). Its tour asks Polly (answers stored at bundle build, [REQ-2012](#REQ-2012)): how many entities and corporate families there are, which ultimate parents have the most subsidiaries, to draw one large family's ownership tree, and which entities share an ultimate parent; plus a Cypher step that renders one family of a few hundred nodes, since the whole graph (about three million LEIs) cannot be drawn.
+
+**Code:** —
+
+**Tests:** —
