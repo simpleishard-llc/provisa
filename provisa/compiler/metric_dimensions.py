@@ -13,16 +13,20 @@
 
 Every surface reads this one list (the admin metric API, ``provisa.list_metrics``, MCP, the SQL
 canvas and Query it): the attribute columns of each dimension the metric's fact reaches along a
-many-to-one relationship (fact to dimension, followed further many-to-one for a snowflake), plus
+many-to-one or one-to-one relationship (fact to dimension, followed further for a snowflake), plus
 the fact's own degenerate dimension columns. Never listed: the fact's key and measure columns, a
 dimension's key, and any table reached one-to-many, whose rows would repeat the fact's and inflate
 the metric. A metric with no fact (hand-authored) uses the tables its expression references, read
-from its parsed expression, the same way.
+from its parsed expression, the same way. A dimension table reached by more than one path (a
+role-playing dimension: order and ship dates both reaching a date dimension) is listed once per
+path, named by the path (amended 2026-12-04).
 
 Pure: callers pass the table registry (each table's ``id``, ``table_name`` and ``columns``, each
 column's ``column_name`` and ``is_primary_key``), the relationship registry and the metric
-registry. A dimension is named ``table.column`` by the semantic table and column names, the form
-``metrics.<name>`` expansion resolves (compiler/metric_expand.py).
+registry. A dimension is named ``table.column`` by the semantic table and column names, or for a
+role-playing table ``<fk>[.<fk>...].table.column`` by the foreign-key column of each hop of its
+path (``order_date.dim_date.year``), the forms ``metrics.<name>`` expansion resolves
+(compiler/metric_expand.py), joining along that path.
 """
 
 # Requirements: REQ-1319
@@ -30,6 +34,7 @@ registry. A dimension is named ``table.column`` by the semantic table and column
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from sqlglot import expressions as exp
@@ -39,55 +44,102 @@ if TYPE_CHECKING:
 
 MANY_TO_ONE = "many-to-one"
 ONE_TO_MANY = "one-to-many"
+ONE_TO_ONE = "one-to-one"
+
+# A hop along a dimension path: (from_table, from_column, to_table, to_column).
+Hop = tuple[str, str, str, str]
 
 
-def many_to_one_edges(
+@dataclass(frozen=True)
+class DimensionPath:  # REQ-1319
+    """One way the metric's base tables reach ``table``: the ``hops`` joined to get there and,
+    when ``table`` is reached by more than one path (a role-playing dimension), ``role``: the
+    foreign-key column of each hop, which names the path (``order_date.dim_date``)."""
+
+    table: str
+    hops: tuple[Hop, ...]
+    role: tuple[str, ...] | None
+
+    @property
+    def prefix(self) -> str:
+        """What a dimension on this path is named by, before its column: the table, or for a
+        role-playing dimension the path (``order_date.dim_date``)."""
+        return ".".join((*self.role, self.table)) if self.role else self.table
+
+    @property
+    def alias(self) -> str:
+        """The relation name the table is joined under along this path: the table itself, or for
+        a role-playing dimension one alias per path (``order_date__dim_date``)."""
+        return "__".join((*self.role, self.table)) if self.role else self.table
+
+
+def dimension_edges(
     relationships: Sequence[Mapping[str, Any]],
 ) -> list[tuple[int, int, str, str]]:
-    """Every relationship read in its many-to-one direction, as ``(from_id, to_id, from_column,
-    to_column)``: a many-to-one as declared, a one-to-many reversed. A one-to-one, a function
-    target and a junction (many-to-many through ``via_table``) are not many-to-one."""
+    """Every relationship read in a direction that never repeats the rows it starts from, as
+    ``(from_id, to_id, from_column, to_column)``: a many-to-one as declared, a one-to-many
+    reversed, a one-to-one both ways. A function target and a junction (many-to-many through
+    ``via_table``) are neither."""
     edges: list[tuple[int, int, str, str]] = []
     for rel in relationships:
         target = rel["target_table_id"]
         if target is None or rel.get("via_table_id") is not None:
             continue
         source = rel["source_table_id"]
+        forward = (source, target, rel["source_column"], rel["target_column"])
+        backward = (target, source, rel["target_column"], rel["source_column"])
         if rel["cardinality"] == MANY_TO_ONE:
-            edges.append((source, target, rel["source_column"], rel["target_column"]))
+            edges.append(forward)
         elif rel["cardinality"] == ONE_TO_MANY:
-            edges.append((target, source, rel["target_column"], rel["source_column"]))
+            edges.append(backward)
+        elif rel["cardinality"] == ONE_TO_ONE:
+            edges.extend((forward, backward))
     return edges
 
 
-def many_to_one_paths(
+def dimension_paths(
     roots: Sequence[str],
     tables: Mapping[str, Mapping[str, Any]],
     relationships: Sequence[Mapping[str, Any]],
-) -> dict[str, list[tuple[str, str, str, str]]]:
-    """Each table reached from ``roots`` along many-to-one relationships only, breadth first, with
-    the hops that reach it first: ``[(from_table, from_column, to_table, to_column), ...]``. The
-    roots themselves are not in the answer."""
+) -> list[DimensionPath]:
+    """Every path from ``roots`` along many-to-one and one-to-one relationships (``dimension_edges``),
+    shortest first, none revisiting a table or entering a root. A table reached by exactly one path
+    keeps its own name; a table reached by more than one is listed once per path, each named by
+    its path's foreign-key columns. Two paths that would carry the same name are a hard error."""
     by_id = {entry["id"]: name for name, entry in tables.items()}
     outgoing: dict[str, list[tuple[str, str, str]]] = {}
-    for from_id, to_id, from_col, to_col in many_to_one_edges(relationships):
+    for from_id, to_id, from_col, to_col in dimension_edges(relationships):
         if from_id in by_id and to_id in by_id:
             outgoing.setdefault(by_id[from_id], []).append((from_col, by_id[to_id], to_col))
-    paths: dict[str, list[tuple[str, str, str, str]]] = {}
-    frontier = [(root, []) for root in roots]
-    seen = set(roots)
+    root_set = set(roots)
+    found: list[tuple[str, tuple[Hop, ...]]] = []
+    frontier: list[tuple[str, tuple[Hop, ...]]] = [(root, ()) for root in roots]
     while frontier:
-        nxt: list[tuple[str, list[tuple[str, str, str, str]]]] = []
+        nxt: list[tuple[str, tuple[Hop, ...]]] = []
         for table, path in frontier:
+            visited = {hop[0] for hop in path} | {table}
             for from_col, target, to_col in outgoing.get(table, []):
-                if target in seen:
+                if target in root_set or target in visited:
                     continue
-                seen.add(target)
-                hops = [*path, (table, from_col, target, to_col)]
-                paths[target] = hops
+                hops = (*path, (table, from_col, target, to_col))
+                found.append((target, hops))
                 nxt.append((target, hops))
         frontier = nxt
-    return paths
+    counts: dict[str, int] = {}
+    for table, _ in found:
+        counts[table] = counts.get(table, 0) + 1
+    out: list[DimensionPath] = []
+    names: set[str] = set()
+    for table, hops in found:
+        role = tuple(hop[1] for hop in hops) if counts[table] > 1 else None
+        dim_path = DimensionPath(table, hops, role)
+        if dim_path.prefix in names:
+            raise ValueError(
+                f"dimension path {dim_path.prefix!r} names more than one path from {list(roots)}"
+            )
+        names.add(dim_path.prefix)
+        out.append(dim_path)
+    return out
 
 
 def _referenced_columns(metric: "Metric") -> set[tuple[str, str]]:
@@ -114,9 +166,12 @@ def metric_dimensions(
     relationships: Sequence[Mapping[str, Any]],
     metrics: Iterable["Metric"],
 ) -> list[str]:  # REQ-1319
-    """The dimensions ``metric`` may be grouped by, as ``table.column``: the base tables' own
-    degenerate columns, then each many-to-one-reached table's attribute columns, in reach order
-    and each table's column order. A base table the registry does not hold is a hard error."""
+    """The dimensions ``metric`` may be grouped by: the base tables' own degenerate columns, then
+    the attribute columns of each table reached along many-to-one and one-to-one relationships,
+    shortest path first and each table's column order. A table reached by one path is named
+    ``table.column``; a role-playing table, reached by more than one, once per path as
+    ``<fk>[.<fk>...].table.column`` (``order_date.dim_date.year``). A base table the registry does
+    not hold is a hard error."""
     registry = {t["table_name"]: t for t in tables}
     base = metric_base_tables(metric)
     for name in base:
@@ -143,7 +198,7 @@ def metric_dimensions(
 
     def attributes(name: str, excluded: set[tuple[str, str]]) -> list[str]:
         return [
-            f"{name}.{col['column_name']}"
+            col["column_name"]
             for col in registry[name]["columns"]
             if not col["is_primary_key"]
             and (name, col["column_name"]) not in join_columns
@@ -152,9 +207,9 @@ def metric_dimensions(
 
     out: list[str] = []
     for name in base:
-        out.extend(attributes(name, measures))
-    for name in many_to_one_paths(base, registry, relationships):
-        out.extend(attributes(name, set()))
+        out.extend(f"{name}.{column}" for column in attributes(name, measures))
+    for path in dimension_paths(base, registry, relationships):
+        out.extend(f"{path.prefix}.{column}" for column in attributes(path.table, set()))
     return out
 
 
@@ -168,7 +223,8 @@ def served_dimensions(
     ids = {t["table_name"]: t["id"] for t in tables}
     out: list[str] = []
     for dim in dimensions:
-        table, column = dim.split(".", 1)
+        # table.column, or path.table.column for a role-playing dimension: the last two parts.
+        table, column = dim.split(".")[-2:]
         if serves(ids[table], column):
             out.append(dim)
     return out

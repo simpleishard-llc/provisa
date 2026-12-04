@@ -63,6 +63,13 @@ describe("a metric's read view", () => {
     ]);
   });
 
+  it("lists a role-playing dimension once per path, readably (REQ-1319)", () => {
+    show({ ...revenue, dimensions: ["order_date.dim_date.year", "ship_date.dim_date.year"] });
+    expect(Object.fromEntries(fields("revenue"))["Dimensions"]).toBe(
+      "dim_date.year (order_date), dim_date.year (ship_date)",
+    );
+  });
+
   it("shows an empty value as a dash, and says what a missing fact or grant means", () => {
     show({
       ...revenue,

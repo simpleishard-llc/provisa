@@ -66,8 +66,19 @@ const QUERY_METRIC_CALL: CommandCall = {
   ],
 };
 
+/** A dimension as a reader reads it in a picker (REQ-1319, amended 2026-12-04): ``table.column``
+ *  as named, and a role-playing dimension, named by its path (``order_date.dim_date.year``), as its
+ *  table and column with the path's foreign keys beside them (``dim_date.year (order_date)``). The
+ *  value a query sends stays the name. */
+export function dimensionLabel(dimension: string): string {
+  const parts = dimension.split(".");
+  if (parts.length <= 2) return dimension;
+  const [table, column] = parts.slice(-2);
+  return `${table}.${column} (${parts.slice(0, -2).join(" → ")})`;
+}
+
 /** The metric's SQL read from its relation in the metrics schema, grouped by ``dimensions``
- *  (each table.column, none for the grand total), as compiler/metric_expand.py
+ *  (each table.column or a role-playing dimension's path.table.column, none for the grand total), as compiler/metric_expand.py
  *  metric_semantic_sql writes it. */
 export function metricSql(metric: string, dimensions: readonly string[]): string {
   if (dimensions.length === 0) return `SELECT value FROM ${METRICS_SCHEMA}.${metric}`;
