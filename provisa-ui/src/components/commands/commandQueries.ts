@@ -12,7 +12,8 @@
 // hand-off with its arguments filled in. SQL calls it in FROM by its SQL name, GraphQL by the field
 // the role's schema gives it, Cypher with a CALL of its Cypher name, REST at its command path (a
 // read a GET with each argument a query parameter, a write a POST with them as the body), and gRPC
-// with its call's name and arguments. A relation argument is the one value the argument takes on
+// by its GraphQL binding (the name CallCommand binds it by, served as its gRPC name) with its
+// arguments. A relation argument is the one value the argument takes on
 // every surface: a table reference, the text of a query, or rows (their JSON text where a surface
 // takes a string, the array itself where it takes JSON). JSON:API calls it at its command path too:
 // a read a GET with each argument a query parameter, a write a POST with them as the body's meta.
@@ -39,8 +40,15 @@ export interface ServedCommand {
    *  null when the role's GraphQL schema has no field for it (excluded from GraphQL). */
   graphql_root: string | null;
   graphql_field: string | null;
-  /** Its name in each language a call names it by; null where it is not offered (REQ-2168). */
-  names: { sql: string | null; cypher: string | null; rest: string | null; mcp: string | null };
+  /** Its name in each language a call names it by; null where it is not offered (REQ-2168).
+   *  gRPC's is the command's GraphQL binding, the name CallCommand binds it by. */
+  names: {
+    sql: string | null;
+    cypher: string | null;
+    rest: string | null;
+    mcp: string | null;
+    grpc: string | null;
+  };
 }
 
 /** The surfaces a command is called on, in the order a table's links are drawn. */
@@ -94,8 +102,8 @@ export function commandSurfaces(
     sql: served.names.sql !== null,
     graphql: field && reader !== null,
     rest: field && served.names.rest !== null,
-    // gRPC names a command by its GraphQL binding (grpc/proto_gen.py).
-    grpc: field,
+    // gRPC names a command by its GraphQL binding, served only for a command with a field.
+    grpc: served.names.grpc !== null,
     // The JSON:API command route is bound by the command's REST name (generator.py command_at).
     jsonapi: field && served.names.rest !== null,
     mcp: served.names.mcp !== null,
@@ -298,11 +306,9 @@ export function commandQueryLink(
       };
     }
     case "grpc": {
-      const body = {
-        name: call.name,
-        args: Object.fromEntries(args.map(([n, v]) => [n, jsonValue(v)])),
-      };
-      return { to: "/grpc", state: { grpcCommand: call.name, grpcBody: body, autoRun } };
+      const name = nameIn(served, "grpc");
+      const body = { name, args: Object.fromEntries(args.map(([n, v]) => [n, jsonValue(v)])) };
+      return { to: "/grpc", state: { grpcCommand: name, grpcBody: body, autoRun } };
     }
     case "mcp": {
       const ask = mcpAsk(
