@@ -1,0 +1,275 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 4b7e2a91-6c3d-4f58-9e10-d2a8c5f73b64
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""REQ-2281 (amended 2026-12-03, ENTITIES ARE DECLARED IN CONFIG): an entity as a configuration
+declares it (:class:`provisa.core.models.EntityConfig`), written into the store and read back.
+
+Writing goes through the functions the admin API calls -- :func:`groundings.move_grounding`,
+:func:`groundings.confirm_role`, :func:`store.create_entity`, :func:`store.update_entity`,
+:func:`store.add_alias`, :func:`store.add_negative_alias` -- so a configuration and a steward edit
+one model under the same refusals. A refusal is raised as a ``ValueError`` naming the entity, as
+every other configuration section's is.
+
+Reading is the inverse: what :func:`declare` writes, as the configuration states it -- a table by
+its virtual name, a term by its name, never a serial.
+"""
+
+# Requirements: REQ-2281, REQ-2374
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+from sqlalchemy import select
+
+from provisa.core.schema_org import entity_groundings, glossary_term_refs, glossary_terms
+from provisa.entities import groundings, store
+from provisa.entities.model import DEFAULT_BLOCK_SIZE_LIMIT, ENTITIES_DOMAIN_ID
+
+if TYPE_CHECKING:
+    from provisa.core.database import Connection
+    from provisa.core.models import EntityConfig, EntityGroundingConfig
+
+
+class EntityDeclarationRefused(ValueError):
+    """A configuration's entity the store refuses, named."""
+
+    def __init__(self, entity: str, reason: str) -> None:
+        super().__init__(f"entity {entity!r}: {reason}")
+        self.entity = entity
+
+
+async def _table(conn: "Connection", entity: str, name: str) -> dict:
+    from provisa.core.repositories import table as table_repo
+
+    try:
+        found = await table_repo.find_by_table_name(conn, name)
+    except ValueError as exc:
+        raise EntityDeclarationRefused(entity, str(exc)) from exc
+    if found is None:
+        raise EntityDeclarationRefused(entity, f"names table {name!r}, which no registration holds")
+    return found
+
+
+async def _term(conn: "Connection", entity: str, name: str, near: set[str]) -> int:
+    from provisa.core.repositories import glossary as glossary_repo
+
+    # REQ-1844: every term name in the catalog is lowercase. REQ-1591: a name is unique only within
+    # a domain, so the term is found from the grounded tables' domains and the Entities domain.
+    try:
+        term_id = await glossary_repo.resolve_reference(conn, name.strip().lower(), near=near)
+    except ValueError as exc:
+        raise EntityDeclarationRefused(entity, str(exc)) from exc
+    if term_id is None:
+        raise EntityDeclarationRefused(
+            entity, f"names term {name!r}, which does not exist in this config or the catalog"
+        )
+    return term_id
+
+
+async def _grounded_to(conn: "Connection", table_id: int, column: str) -> int | None:
+    row = (
+        await conn.execute_core(
+            select(glossary_term_refs.c.term_id).where(
+                (glossary_term_refs.c.table_id == table_id)
+                & (glossary_term_refs.c.column_name == column)
+            )
+        )
+    ).fetchone()
+    return None if row is None else row.term_id
+
+
+async def _ground(
+    conn: "Connection",
+    entity: str,
+    term_id: int,
+    grounding: "EntityGroundingConfig",
+    table: dict,
+    near: set[str],
+) -> None:
+    """The column grounded to its term (the entity's, or the narrower one it names), moving its
+    ref there as a steward's move does, and its role confirmed."""
+    target = (
+        term_id
+        if grounding.term is None
+        else await _term(conn, entity, grounding.term, near | {table["domain_id"]})
+    )
+    table_id = int(table["id"])
+    held = await _grounded_to(conn, table_id, grounding.column)
+    if held is None:
+        raise EntityDeclarationRefused(
+            entity,
+            f"column {grounding.column!r} of table {grounding.table!r} is grounded to no term",
+        )
+    if held != target:
+        await groundings.move_grounding(conn, table_id, grounding.column, target)
+    await groundings.confirm_role(
+        conn,
+        table_id,
+        grounding.column,
+        role=grounding.role,
+        key_space=grounding.key_space,
+        survivorship=grounding.survivorship,
+        by=None,
+    )
+
+
+async def _canonical(conn: "Connection", entity: str, decl: "EntityConfig") -> list[dict]:
+    out = []
+    for item in decl.canonical:
+        table = await _table(conn, entity, item.table)
+        out.append({"table_id": int(table["id"]), "column_name": item.column})
+    return out
+
+
+def _settings(decl: "EntityConfig") -> dict[str, Any]:
+    """What :func:`store.update_entity` sets from the declaration: every setting, an unset one
+    reset to the design's (no fuzzy matching, every equal name merging, the roles' blocking keys,
+    the design's block size limit)."""
+    return {
+        "normalization": decl.normalization or {},
+        "disclosure": decl.disclosure,
+        "survivorship": decl.survivorship,
+        "fuzzy_threshold": decl.fuzzy_threshold,
+        "no_fuzzy": decl.fuzzy_threshold is None,
+        "name_frequency_threshold": decl.name_frequency_threshold,
+        "no_name_frequency": decl.name_frequency_threshold is None,
+        "blocking_keys": decl.blocking_keys,
+        "default_blocking": decl.blocking_keys is None,
+        # REQ-2374: a declaration stating no limit takes the entity's design default, as the
+        # admin API's create does.
+        "block_size_limit": (
+            DEFAULT_BLOCK_SIZE_LIMIT if decl.block_size_limit is None else decl.block_size_limit
+        ),
+    }
+
+
+async def declare(conn: "Connection", decl: "EntityConfig") -> str:
+    """Make the store hold entity ``decl`` as declared: its groundings confirmed, the entity
+    created or updated, its canonical sources, closed setting and aliases set. Returns its name.
+    Within the caller's transaction."""
+    entity = decl.term.strip().lower()
+    tables = {g.table: await _table(conn, entity, g.table) for g in decl.groundings}
+    near = {ENTITIES_DOMAIN_ID} | {str(t["domain_id"]) for t in tables.values()}
+    term_id = await _term(conn, entity, decl.term, near)
+    settings = _settings(decl)
+    try:
+        held = await store.get_entity(conn, entity)
+        if held is not None:
+            # Before the groundings: an identifier kind is confirmed against the entity's rules.
+            await store.update_entity(conn, entity, **settings)
+        for grounding in decl.groundings:
+            await _ground(conn, entity, term_id, grounding, tables[grounding.table], near)
+        if held is None:
+            created = await store.create_entity(
+                conn,
+                term_id,
+                normalization=settings["normalization"],
+                disclosure=decl.disclosure,
+                survivorship=decl.survivorship,
+                fuzzy_threshold=decl.fuzzy_threshold,
+                name_frequency_threshold=decl.name_frequency_threshold,
+                blocking_keys=decl.blocking_keys,
+                block_size_limit=settings["block_size_limit"],
+                by=None,
+            )
+            if created != entity:
+                raise EntityDeclarationRefused(
+                    entity, f"its term {decl.term!r} is named {created!r}, the entity's name"
+                )
+        await store.update_entity(
+            conn, entity, canonical=await _canonical(conn, entity, decl), closed=decl.closed
+        )
+        for alias in decl.aliases:
+            await store.add_alias(conn, entity, alias.alias, canonical=alias.canonical, by=None)
+        for negative in decl.negative_aliases:
+            await store.add_negative_alias(
+                conn, entity, negative.alias, reason=negative.reason, by=None
+            )
+    except EntityDeclarationRefused:
+        raise
+    except ValueError as exc:
+        raise EntityDeclarationRefused(entity, str(exc)) from exc
+    return entity
+
+
+# -- reading back ----------------------------------------------------------------------------------
+
+
+async def _term_names(conn: "Connection") -> dict[int, str]:
+    rows = (await conn.execute_core(select(glossary_terms.c.id, glossary_terms.c.name))).fetchall()
+    return {r.id: r.name for r in rows}
+
+
+async def _confirmed(conn: "Connection", term_ids: list[int]) -> list[Any]:
+    return (
+        await conn.execute_core(
+            select(entity_groundings)
+            .where(entity_groundings.c.term_id.in_(term_ids))
+            .order_by(entity_groundings.c.table_id, entity_groundings.c.column_name)
+        )
+    ).fetchall()
+
+
+async def declared(conn: "Connection", name_of: dict[int, str]) -> list[dict[str, Any]]:
+    """Every entity in service as a configuration declares it, by term; ``name_of`` names each
+    registered table by its virtual name. A grounding of a narrower term is listed under the
+    entity it feeds, naming that term."""
+    from provisa.core.models import EntityConfig
+
+    terms = await _term_names(conn)
+    out: list[dict[str, Any]] = []
+    for entity in await store.list_entities(conn):
+        closure = await groundings.kind_of_closure(conn, entity["term_id"])
+        listed = await store.aliases(conn, entity["name"])
+        normalization = entity["normalization"]
+        decl = EntityConfig.model_validate(
+            dict(
+                term=entity["name"],
+                groundings=[
+                    {
+                        "table": name_of[g.table_id],
+                        "column": g.column_name,
+                        "role": g.role,
+                        "key_space": g.key_space,
+                        "survivorship": g.survivorship,
+                        "term": None if g.term_id == entity["term_id"] else terms[g.term_id],
+                    }
+                    # By what names each grounding, never its serial: the same model reads the same.
+                    for g in sorted(
+                        (g for g in await _confirmed(conn, closure) if g.table_id in name_of),
+                        key=lambda g: (name_of[g.table_id], g.column_name),
+                    )
+                ],
+                canonical=[
+                    {"table": name_of[int(c["table_id"])], "column": c["column_name"]}
+                    for c in entity["canonical"]
+                ],
+                # The stored shape of "the requirement's rules" ({"identifier": {}}) is stated as none.
+                normalization=normalization if any(normalization.values()) else None,
+                aliases=[
+                    {"alias": a["alias"], "canonical": a["canonical"]}
+                    for a in listed
+                    if not a["negative"]
+                ],
+                negative_aliases=[
+                    {"alias": a["alias"], "reason": a["reason"]} for a in listed if a["negative"]
+                ],
+                disclosure=entity["disclosure"],
+                survivorship=entity["survivorship"],
+                fuzzy_threshold=entity["fuzzy_threshold"],
+                name_frequency_threshold=entity["name_frequency_threshold"],
+                blocking_keys=entity["blocking_keys"],
+                block_size_limit=entity["block_size_limit"],
+                closed=bool(entity["closed"]),
+            )
+        )
+        out.append(decl.model_dump(exclude_defaults=True))
+    return out

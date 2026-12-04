@@ -74,6 +74,11 @@ INSTALL_HOST_MINIO_BUCKETS="provisa-otel provisa-results provisa-hive-s3"
 # uv builds the release's virtualenv and fetches its CPython 3.12 (provisa requires >=3.12,<3.13),
 # so the host needs no Python of its own. Pinned; downloaded from uv's GitHub releases.
 INSTALL_HOST_UV_VERSION="0.11.19"
+# The uv download is attempted this many times, waiting INSTALL_HOST_UV_RETRY_WAIT seconds after the
+# first failure and twice as long after each later one: one refusal from the GitHub API (an HTTP 403
+# rate limit, which curl does not retry) must not fail an install. The last failure stops it.
+INSTALL_HOST_UV_DOWNLOAD_ATTEMPTS=4
+INSTALL_HOST_UV_RETRY_WAIT=15
 INSTALL_HOST_SERVICE="provisa"
 INSTALL_HOST_USER="provisa"
 INSTALL_HOST_TRINO_CONTAINER="provisa-trino"
@@ -364,8 +369,11 @@ _github_api_curl() {
 
 download_release_asset() {
   # $1 repo (<owner>/<name>), $2 tag, $3 asset name, $4 destination file.
+  # Every request gives up on a connection not made in 30 s or a transfer under 1 KiB/s for 60 s;
+  # curl retries that, a dropped connection and a 5xx, and still fails when they persist.
   local release assets_url listing api_url="" page=1
-  release="$(_github_api_curl -fsSL --retry 3 -H 'Accept: application/vnd.github+json' \
+  release="$(_github_api_curl -fsSL --retry 3 --connect-timeout 30 --speed-limit 1024 --speed-time 60 \
+    -H 'Accept: application/vnd.github+json' \
     "https://api.github.com/repos/$1/releases/tags/$2")" || return 1
   assets_url="$(printf '%s\n' "$release" | tr ',' '\n' |
     sed -n -E 's/^[[:space:]]*"assets_url"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p')"
@@ -374,7 +382,8 @@ download_release_asset() {
     return 1
   fi
   while [ -z "$api_url" ]; do
-    listing="$(_github_api_curl -fsSL --retry 3 -H 'Accept: application/vnd.github+json' \
+    listing="$(_github_api_curl -fsSL --retry 3 --connect-timeout 30 --speed-limit 1024 --speed-time 60 \
+      -H 'Accept: application/vnd.github+json' \
       "${assets_url}?per_page=100&page=${page}")" || return 1
     case "$listing" in
       *'/releases/assets/'*) ;;
@@ -393,14 +402,15 @@ download_release_asset() {
     echo "release $2 of $1 has no asset $3" >&2
     return 1
   fi
-  _github_api_curl -fL --retry 3 --retry-delay 5 -H 'Accept: application/octet-stream' \
+  _github_api_curl -fL --retry 3 --retry-delay 5 --connect-timeout 30 --speed-limit 1024 --speed-time 60 \
+    -H 'Accept: application/octet-stream' \
     -o "$4" "$api_url"
 }
 
 list_release_assets() {
   # $1 repo, $2 tag. Prints the release's asset names.
   local json
-  json="$(curl -fsSL -H 'Accept: application/vnd.github+json' "$(release_api_url "$1" "$2")")" ||
+  json="$(_github_api_curl -fsSL -H 'Accept: application/vnd.github+json' "$(release_api_url "$1" "$2")")" ||
     die "could not read release $2 of $1 from the GitHub API"
   printf '%s\n' "$json" | grep -oE '"browser_download_url"[[:space:]]*:[[:space:]]*"[^"]+"' |
     sed -E 's#.*/([^/"]+)"$#\1#'
@@ -746,11 +756,18 @@ ensure_uv() {
     x86_64 | amd64) arch=x86_64 ;;
     aarch64 | arm64) arch=aarch64 ;;
   esac
-  local tmp
+  local tmp attempt=1 wait="$INSTALL_HOST_UV_RETRY_WAIT"
   tmp="$(mktemp -d)"
   info "downloading uv ${INSTALL_HOST_UV_VERSION}"
-  download_release_asset astral-sh/uv "$INSTALL_HOST_UV_VERSION" "uv-${arch}-unknown-linux-gnu.tar.gz" "$tmp/uv.tar.gz" ||
-    die "download of uv ${INSTALL_HOST_UV_VERSION} failed"
+  until download_release_asset astral-sh/uv "$INSTALL_HOST_UV_VERSION" \
+    "uv-${arch}-unknown-linux-gnu.tar.gz" "$tmp/uv.tar.gz"; do
+    [ "$attempt" -lt "$INSTALL_HOST_UV_DOWNLOAD_ATTEMPTS" ] ||
+      die "download of uv ${INSTALL_HOST_UV_VERSION} failed after ${attempt} attempts"
+    info "download of uv ${INSTALL_HOST_UV_VERSION} failed (attempt ${attempt} of ${INSTALL_HOST_UV_DOWNLOAD_ATTEMPTS}); retrying in ${wait}s"
+    sleep "$wait"
+    attempt=$((attempt + 1))
+    wait=$((wait * 2))
+  done
   tar -xzf "$tmp/uv.tar.gz" -C "$tmp"
   install -D -m 0755 "$tmp/uv-${arch}-unknown-linux-gnu/uv" "$uv"
   rm -rf "$tmp"

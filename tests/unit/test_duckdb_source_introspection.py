@@ -70,7 +70,7 @@ def test_backend_seams_answer_for_an_attach_source_and_decline_otherwise(sqlite_
     cols = backend.introspect_columns(None, sqlite_source, "main", "orders")
     assert set(cols) == {"id", "sku", "qty"}
     # An adapter-fetched source has no database to attach: no seam, the caller falls through.
-    api = SimpleNamespace(**{**vars(sqlite_source), "type": SourceType.openapi})
+    api = SimpleNamespace(**{**vars(sqlite_source), "type": SourceType.grpc_remote})
     assert backend.introspect_schemas(None, api) is None
 
 

@@ -47,7 +47,7 @@ class _UnreadableRuntime(_FakeRuntime):
 
 
 def _model():
-    cfg = SimpleNamespace(sources=[_src("api", "openapi")], tables=[])
+    cfg = SimpleNamespace(sources=[_src("api", "grpc_remote")], tables=[])
     registered = [
         _rtbl("api", "kept", [_rcol("id", "bigint", pk=True), _rcol("status", "text")]),
         _rtbl("api", "drifted", [_rcol("id", "bigint", pk=True), _rcol("added", "text")]),

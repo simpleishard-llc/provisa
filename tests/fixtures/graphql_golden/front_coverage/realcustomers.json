@@ -1,0 +1,7 @@
+[
+ {
+  "lowered": true,
+  "origin": "demo:realcustomers/1-billed-by-product.graphql",
+  "root_field": "b__viewBilledByProduct"
+ }
+]
