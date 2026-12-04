@@ -6319,6 +6319,8 @@
   "zh-HK/queryBar.json::queryBar.autoImputeOff": "Auto-impute relationships between visible nodes",
   "zh-HK/queryBar.json::queryBar.autoImputeOn": "Auto-impute relationships is on. Click to disable.",
   "zh-HK/queryBar.json::queryBar.clear": "Clear query",
+  "zh-HK/queryBar.json::queryBar.placeholderCypher": "Pick a label from the sidebar, or type a Cypher query",
+  "zh-HK/queryBar.json::queryBar.placeholderSparql": "Pick a class from the sidebar, or type a SPARQL query",
   "zh-HK/queryBar.json::queryBar.run": "Run query (⌘↵)",
   "zh-HK/queryPage.json::queryPage.dismissRedirect": "Dismiss redirect notice",
   "zh-HK/queryPage.json::queryPage.download": "Download",

@@ -3,6 +3,8 @@
     "autoImputeOn": "自动推断关系已开启。点击以关闭。",
     "autoImputeOff": "自动推断可见节点之间的关系",
     "run": "运行查询 (⌘↵)",
-    "clear": "清除查询"
+    "clear": "清除查询",
+    "placeholderCypher": "从侧边栏选择一个标签，或输入 Cypher 查询",
+    "placeholderSparql": "从侧边栏选择一个类，或输入 SPARQL 查询"
   }
 }
