@@ -5,9 +5,8 @@
       "identity": "Een identiteitsrelatie: ze voedt de entiteitsresolutie en levert geen randen op.",
       "lookup": "Een opzoekrelatie: ze voedt de attributen van de verwijzende entiteit en levert geen randen op.",
       "unresolved": "Niet beide uiteinden lossen op naar entiteiten, dus ze levert geen randen op.",
-      "own": "Van {{from}} naar {{to}}, onder haar eigen naam:",
-      "inverse": "invers",
-      "conflict": "Zijn eigen naam {{name}} benoemt ook randen tussen andere entiteiten, dus levert hij geen randen op totdat een van beide is hernoemd."
+      "confirmed": "Van {{from}} naar {{to}}, onder zijn bevestigde termrelatie:",
+      "unconfirmed": "De uiteinden worden opgelost naar {{from}} en {{to}}; het levert geen randen op totdat een steward de {{type}}-termrelatie tussen hun termen bevestigt."
     }
   }
 }

@@ -5,9 +5,8 @@
       "identity": "Eine Identitätsbeziehung: Sie speist die Entitätsauflösung und ergibt keine Kanten.",
       "lookup": "Eine Lookup-Beziehung: Sie speist die Attribute der referenzierenden Entität und ergibt keine Kanten.",
       "unresolved": "Ihre Enden werden nicht beide zu Entitäten aufgelöst, daher ergibt sie keine Kanten.",
-      "own": "Von {{from}} zu {{to}}, unter ihrem eigenen Namen:",
-      "inverse": "invers",
-      "conflict": "Sein eigener Name {{name}} benennt auch Kanten zwischen anderen Entitäten, daher liefert er keine Kanten, bis einer davon umbenannt wird."
+      "confirmed": "Von {{from}} zu {{to}}, unter seiner bestätigten Begriffskante:",
+      "unconfirmed": "Seine Enden lösen sich zu {{from}} und {{to}} auf; es ergibt keine Kanten, bis ein Steward die {{type}}-Begriffskante zwischen ihren Begriffen bestätigt."
     }
   }
 }

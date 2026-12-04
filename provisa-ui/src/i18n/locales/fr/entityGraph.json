@@ -5,9 +5,8 @@
       "identity": "Une relation d'identité : elle alimente la résolution des entités et ne produit aucune arête.",
       "lookup": "Une relation de recherche : elle alimente les attributs de l'entité qui la référence et ne produit aucune arête.",
       "unresolved": "Ses extrémités ne se résolvent pas toutes deux en entités : elle ne produit aucune arête.",
-      "own": "De {{from}} à {{to}}, sous son propre nom :",
-      "inverse": "inverse",
-      "conflict": "Son propre nom {{name}} nomme aussi des arêtes entre d'autres entités ; il ne produit donc aucune arête tant que l'une d'elles n'est pas renommée."
+      "confirmed": "De {{from}} à {{to}}, sous son arête de terme confirmée :",
+      "unconfirmed": "Ses extrémités se résolvent en {{from}} et {{to}} ; elle ne produit aucune arête tant qu'un steward n'a pas confirmé l'arête de terme {{type}} entre leurs termes."
     }
   }
 }

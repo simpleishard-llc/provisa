@@ -36,6 +36,7 @@ from provisa.entities.graph import (
     EdgeExclusion,
     EdgeSource,
     EdgeType,
+    Typing,
     edge_observation_select,
     find_cycle,
     typings,
@@ -53,20 +54,21 @@ from provisa.entities.served import (
 )
 from provisa.security.masking import MaskingRule, MaskType
 
-PARENT = EdgeType("PARENT_OF", "lei", "lei", "CHILD_OF", hierarchical=True, transitive=True)
-EMPLOYS = EdgeType("EMPLOYS", "company", "person", "EMPLOYED_BY")
-SUBSIDIARY = EdgeType("SUBSIDIARY_OF", "company", "company", "PARENT_COMPANY_OF")
+PARENT = EdgeType("PARENT_OF", "lei", "lei", hierarchical=True)
+EMPLOYS = EdgeType("EMPLOYS", "company", "person")
+SUBSIDIARY = EdgeType("SUBSIDIARY_OF", "company", "company")
 LEI = Entity(name="lei")
 COMPANY = Entity(name="company")
 ENTITIES = {"lei": LEI}
 
 
 # -- the type ---------------------------------------------------------------------------------
-# REQ-2281 rule 11 (amended 2026-12-03): the closed list of types and its rules are retired.
+# REQ-2281 rule 11 (amended 2026-12-03): the closed list of types and its rules are retired; the
+# amendment ENTITY EDGES ARE TERM EDGES WITH AN OPTIONAL ALIAS (06a9b8609d) retires inverse names.
 
 
-def test_a_type_is_served_to_cypher_under_its_own_name():
-    assert (PARENT.cypher_type, PARENT.inverse_cypher_type) == ("PARENT_OF", "CHILD_OF")
+def test_a_type_is_served_to_cypher_under_its_name():
+    assert PARENT.cypher_type == "PARENT_OF"
 
 
 # -- declarations --------------------------------------------------------------------------------
@@ -77,24 +79,16 @@ def test_a_declaration_of_one_type_states_it_from_its_from_column_to_its_to_colu
     assert (t.type.name, t.inverted, t.kinds) == ("PARENT_OF", False, None)
 
 
-def test_a_kind_columns_values_map_to_types_or_their_inverses():
+def test_a_kind_columns_values_map_to_types():
+    # A value mapped to an inverse name is retired with the inverse names (06a9b8609d).
     found = typings(
         edge_type=None,
         kind_column="kind",
-        kind_map={
-            "IS_DIRECTLY_CONSOLIDATED_BY": "CHILD_OF",
-            "IS_ULTIMATELY_CONSOLIDATED_BY": "CHILD_OF",
-            "CONSOLIDATES": "PARENT_OF",
-        },
+        kind_map={"CONSOLIDATES": "PARENT_OF", "OWNS": "PARENT_OF"},
         types=[PARENT],
     )
     assert [(t.type.name, t.inverted, t.kinds) for t in found] == [
-        ("PARENT_OF", False, ("CONSOLIDATES",)),
-        (
-            "PARENT_OF",
-            True,
-            ("IS_DIRECTLY_CONSOLIDATED_BY", "IS_ULTIMATELY_CONSOLIDATED_BY"),
-        ),
+        ("PARENT_OF", False, ("CONSOLIDATES", "OWNS")),
     ]
 
 
@@ -234,16 +228,10 @@ def _gleif(decl_id: int = 4, domain: str = "gleif") -> EdgeSource:
         end=EdgeEnd("level1", "lei", "identifier", "lei"),
         kind_column="kind",
         row_columns=("child",),
-        typings=tuple(
-            typings(
-                edge_type=None,
-                kind_column="kind",
-                kind_map={
-                    "IS_DIRECTLY_CONSOLIDATED_BY": "CHILD_OF",
-                    "IS_ULTIMATELY_CONSOLIDATED_BY": "CHILD_OF",
-                },
-                types=[PARENT],
-            )
+        # PARENT_OF read from the referenced end (the parent) to the row's (the child), for the
+        # rows whose kind says the child is consolidated by the parent.
+        typings=(
+            Typing(PARENT, True, ("IS_DIRECTLY_CONSOLIDATED_BY", "IS_ULTIMATELY_CONSOLIDATED_BY")),
         ),
     )
 
@@ -546,31 +534,27 @@ def test_a_mask_on_an_input_column_hides_the_source_row_whole():
 # -- the generated relationships ------------------------------------------------------------------
 
 
-def _decl_row(domain: str, **typing) -> dict:
+def _decl_row(domain: str, t: EdgeType = PARENT) -> dict:
+    """A stating relationship row (``edge_derivation.stating_rows``) of type ``t``."""
     return {
-        "id": 1,
+        "id": "1",
         "domain_id": domain,
-        "edge_type": None,
-        "kind_map": None,
-        **typing,
+        "edge_type": t.name,
+        "from_entity": t.from_entity,
+        "to_entity": t.to_entity,
     }
 
 
 def test_each_domain_and_type_it_states_generates_a_relationship_through_its_edge_table():
     entities = [{"name": "lei", "term_id": 5}]
-    decls = [
-        _decl_row("gleif", kind_map={"IS_DIRECTLY_CONSOLIDATED_BY": "CHILD_OF"}),
-        _decl_row("treasury", edge_type="PARENT_OF"),
-    ]
+    decls = [_decl_row("gleif"), _decl_row("treasury")]
     tables, rels = edge_build_rows(
-        entities, [PARENT], decls, naming_rules=[], role_ids=["r"], built=lambda t: True
+        entities, decls, naming_rules=[], role_ids=["r"], built=lambda t: True
     )
     assert sorted(t["table_name"] for t in tables) == [EDGE_TABLE, EDGE_TABLE]
     assert [(r["id"], r["via_table_id"], r["cypher_type"]) for r in rels] == [
-        ("entity-edge:PARENT_OF:gleif", edge_table_id("gleif"), "PARENT_OF"),
-        ("entity-edge:CHILD_OF:gleif", edge_table_id("gleif"), "CHILD_OF"),
-        ("entity-edge:PARENT_OF:treasury", edge_table_id("treasury"), "PARENT_OF"),
-        ("entity-edge:CHILD_OF:treasury", edge_table_id("treasury"), "CHILD_OF"),
+        ("entity-edge:PARENT_OF:lei:lei:gleif", edge_table_id("gleif"), "PARENT_OF"),
+        ("entity-edge:PARENT_OF:lei:lei:treasury", edge_table_id("treasury"), "PARENT_OF"),
     ]
     rel = rels[0]
     assert rel["source_table_id"] == rel["target_table_id"]
@@ -579,30 +563,32 @@ def test_each_domain_and_type_it_states_generates_a_relationship_through_its_edg
     assert rel["generated"] is True
 
 
-def test_a_type_and_its_inverse_are_one_type_read_two_ways():
-    # REQ-2371 (amended 2026-12-02): the inverse reads the type's own edges the other way round:
-    # from its to entity's hub to its from entity's, discriminated by the type's name, so the two
-    # names never hold different edges.
-    entities = [{"name": "company", "term_id": 5}, {"name": "person", "term_id": 6}]
-    tables, rels = edge_build_rows(
+def test_one_name_typing_two_pairs_of_entities_generates_one_relationship_each():
+    # REQ-2281 rule 3: RELATED_TO (or one alias) may type edges between several pairs of
+    # entities; each pair is its own relationship, from its from hub to its to hub. Inverse names
+    # are retired (06a9b8609d): Cypher walks the one name either way.
+    entities = [
+        {"name": "company", "term_id": 5},
+        {"name": "person", "term_id": 6},
+        {"name": "region", "term_id": 7},
+    ]
+    related = [
+        EdgeType("RELATED_TO", "company", "person"),
+        EdgeType("RELATED_TO", "company", "region"),
+    ]
+    _, rels = edge_build_rows(
         entities,
-        [EMPLOYS],
-        [_decl_row("hr", edge_type="EMPLOYED_BY")],
+        [_decl_row("hr", t) for t in related],
         naming_rules=[],
         role_ids=["r"],
         built=lambda t: True,
     )
-    by_type = {r["cypher_type"]: r for r in rels}
-    assert sorted(by_type) == ["EMPLOYED_BY", "EMPLOYS"]
-    company, person = hub_table("company", 5).id, hub_table("person", 6).id
-    forward, inverse = by_type["EMPLOYS"], by_type["EMPLOYED_BY"]
-    assert (forward["source_table_id"], forward["target_table_id"]) == (company, person)
-    assert (inverse["source_table_id"], inverse["target_table_id"]) == (person, company)
-    assert (forward["via_source_column"], forward["via_target_column"]) == ("from_key", "to_key")
-    assert (inverse["via_source_column"], inverse["via_target_column"]) == ("to_key", "from_key")
-    assert forward["via_type_value"] == inverse["via_type_value"] == "EMPLOYS"
-    assert forward["via_table_id"] == inverse["via_table_id"] == edge_table_id("hr")
-    assert forward["graphql_field"] != inverse["graphql_field"]
+    company = hub_table("company", 5).id
+    assert sorted((r["source_table_id"], r["target_table_id"]) for r in rels) == sorted(
+        [(company, hub_table("person", 6).id), (company, hub_table("region", 7).id)]
+    )
+    assert {(r["cypher_type"], r["via_type_value"]) for r in rels} == {("RELATED_TO", "RELATED_TO")}
+    assert len({r["id"] for r in rels}) == 2
 
 
 def _lei_label_map(rels: list[dict]):
@@ -667,36 +653,29 @@ def _cypher_sql(cypher: str, rels: list[dict]) -> str:
     return sql_ast.sql(dialect="trino")
 
 
-def test_cypher_matches_a_types_edges_by_its_name_and_by_its_inverse_the_other_way():
+def test_cypher_matches_a_types_edges_by_its_name_either_way():
     _, rels = edge_build_rows(
         [{"name": "lei", "term_id": 5}],
-        [PARENT],
-        [_decl_row("gleif", edge_type="PARENT_OF")],
+        [_decl_row("gleif")],
         naming_rules=[],
         role_ids=["r"],
         built=lambda t: True,
     )
-    by_name = _cypher_sql("MATCH (p:Lei)-[:PARENT_OF]->(c:Lei) RETURN p.hub_key, c.hub_key", rels)
-    by_inverse = _cypher_sql("MATCH (c:Lei)-[:CHILD_OF]->(p:Lei) RETURN p.hub_key, c.hub_key", rels)
-    for sql in (by_name, by_inverse):
+    forward = _cypher_sql("MATCH (p:Lei)-[:PARENT_OF]->(c:Lei) RETURN p.hub_key, c.hub_key", rels)
+    backward = _cypher_sql("MATCH (c:Lei)<-[:PARENT_OF]-(p:Lei) RETURN p.hub_key, c.hub_key", rels)
+    for sql in (forward, backward):
         assert "'PARENT_OF'" in sql, sql
-        assert "CHILD_OF'" not in sql, sql
-    # The parent p is the edge's from end both ways: PARENT_OF reads p from from_key; CHILD_OF,
-    # starting at the child c, reaches p through from_key too.
-    assert re.search(r"p\.\"?hub_key\"? = \S+\.\"?from_key", by_name) or re.search(
-        r"\S+\.\"?from_key\"? = p\.\"?hub_key", by_name
-    ), by_name
-    assert re.search(r"c\.\"?hub_key\"? = \S+\.\"?to_key", by_inverse) or re.search(
-        r"\S+\.\"?to_key\"? = c\.\"?hub_key", by_inverse
-    ), by_inverse
+        # The parent p is the edge's from end, whichever way the pattern is written.
+        assert re.search(r"p\.\"?hub_key\"? = \S+\.\"?from_key", sql) or re.search(
+            r"\S+\.\"?from_key\"? = p\.\"?hub_key", sql
+        ), sql
 
 
 def test_no_relationship_is_generated_until_its_hubs_and_edge_table_are_built():
     entities = [{"name": "lei", "term_id": 5}]
-    decls = [_decl_row("gleif", edge_type="PARENT_OF")]
+    decls = [_decl_row("gleif")]
     tables, rels = edge_build_rows(
         entities,
-        [PARENT],
         decls,
         naming_rules=[],
         role_ids=["r"],

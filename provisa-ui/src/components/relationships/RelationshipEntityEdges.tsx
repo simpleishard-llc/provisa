@@ -16,13 +16,13 @@ import { fetchRelationshipEdges, type RelationshipEdges } from "../../api/entity
 type Read = Awaited<ReturnType<typeof fetchRelationshipEdges>>;
 
 /**
- * REQ-2281 (amended 2026-12-01): what a relationship yields as entity edges, on its form. Edges
- * follow from its kind (REQ-2371): an identity feeds entity resolution and yields none; a lookup
- * feeds the referencing entity's attributes and yields none; a hierarchical or related
- * relationship whose ends resolve to entities is an edge under its own name and inverse (amended
- * 2026-12-02), or yields none while its own name also names edges between other entities. Rule 11
- * (amended 2026-12-03): the unification review it once linked to is retired. Read again whenever
- * the relationship (or its kind) is, so a changed kind shows what it re-derived.
+ * REQ-2281 (amended 2026-12-01): what a relationship yields as entity edges, on its form. Rules 2
+ * and 3 (amended 2026-12-03): an identity feeds entity resolution and yields none; a lookup feeds
+ * the referencing entity's attributes and yields none; a hierarchical or related relationship
+ * whose ends resolve to entities states edges under each confirmed term edge of the type its kind
+ * gives (PART_OF, RELATED_TO), served under its alias or type, and none until a steward confirms
+ * one. Read again whenever the relationship (or its kind) is, so a changed kind shows what it
+ * re-derived.
  */
 export function RelationshipEntityEdges({ id, kind }: { id: string; kind?: string }) {
   const { t } = useTranslation();
@@ -58,13 +58,20 @@ function describe(
   if (kind === "identity") return t("entityGraph.relationshipEdges.identity");
   if (kind === "lookup") return t("entityGraph.relationshipEdges.lookup");
   if (edges === null) return t("entityGraph.relationshipEdges.unresolved");
-  if (edges.state === "conflict")
-    return t("entityGraph.relationshipEdges.conflict", { name: edges.own_name });
-  const ends = { from: edges.row_entity, to: edges.end_entity };
+  if (edges.state === "unconfirmed")
+    return t("entityGraph.relationshipEdges.unconfirmed", {
+      from: edges.row_entity,
+      to: edges.end_entity,
+      type: edges.term_edge_type,
+    });
   return (
     <>
-      {t("entityGraph.relationshipEdges.own", ends)} <Code>{edges.edge_type}</Code> (
-      {t("entityGraph.relationshipEdges.inverse")} <Code>{edges.own_inverse}</Code>)
+      {edges.edges.map((e) => (
+        <span key={`${e.edge_type}:${e.from_entity}:${e.to_entity}`}>
+          {t("entityGraph.relationshipEdges.confirmed", { from: e.from_entity, to: e.to_entity })}{" "}
+          <Code>{e.edge_type}</Code>{" "}
+        </span>
+      ))}
     </>
   );
 }

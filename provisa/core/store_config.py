@@ -286,7 +286,10 @@ async def _glossary_terms(conn: "Connection", name_of: dict[int, str]) -> list[d
                 glossary_term_edges.c.to_term_id,
                 glossary_term_edges.c.rel_type,
                 glossary_term_edges.c.alias,
-            ).order_by(glossary_term_edges.c.id)
+            )
+            # REQ-2281 rule 2: a proposed edge is not configuration; the kinds propose it again.
+            .where(glossary_term_edges.c.status == "confirmed")
+            .order_by(glossary_term_edges.c.id)
         )
     ).fetchall():
         edges.setdefault(r.from_term_id, []).append(

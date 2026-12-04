@@ -72,6 +72,7 @@ const view = (shown: GlossaryTermDetail = term) => (
     navigateToTerm={vi.fn()}
     canEdit={false}
     onTagsChanged={vi.fn()}
+    onEdgesChanged={vi.fn()}
   />
 );
 

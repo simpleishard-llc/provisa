@@ -19,6 +19,7 @@ import type { ReactNode } from "react";
 import { Badge, Group, Stack, Table, Text } from "@mantine/core";
 import {
   addGlossaryEdge,
+  confirmGlossaryEdge,
   removeGlossaryEdge,
   retypeGlossaryEdge,
   type GlossaryTermDetail,
@@ -93,6 +94,7 @@ export function TermReadView({
   navigateToTerm,
   canEdit,
   onTagsChanged,
+  onEdgesChanged,
 }: {
   term: GlossaryTermDetail;
   relTypeOptions: Option[];
@@ -103,6 +105,8 @@ export function TermReadView({
   canEdit: boolean;
   /** A tag was put on the term or taken off; the term is read again. */
   onTagsChanged: () => void;
+  /** REQ-2281 rule 2: a proposed term edge was confirmed; the term is read again. */
+  onEdgesChanged: () => void;
 }) {
   const { t } = useTranslation();
   return (
@@ -317,6 +321,15 @@ export function TermReadView({
           retypeGlossaryEdge={retypeGlossaryEdge}
           removeGlossaryEdge={removeGlossaryEdge}
           addGlossaryEdge={addGlossaryEdge}
+          // REQ-2281 rule 2: a curator confirms a proposed edge from the read view.
+          confirmGlossaryEdge={
+            canEdit
+              ? async (from, to, rel) => {
+                  await confirmGlossaryEdge(from, to, rel);
+                  onEdgesChanged();
+                }
+              : undefined
+          }
         />
       </TermSection>
 

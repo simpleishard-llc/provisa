@@ -13,7 +13,17 @@
 // still holds, since the same toggle also gates whether the heading shows the pencil.
 
 import { useState } from "react";
-import { ActionIcon, Anchor, Button, Code, Group, Table, Text, TextInput } from "@mantine/core";
+import {
+  ActionIcon,
+  Anchor,
+  Badge,
+  Button,
+  Code,
+  Group,
+  Table,
+  Text,
+  TextInput,
+} from "@mantine/core";
 import { Select } from "../Select";
 import type { TFunction } from "i18next";
 import { ArrowLeftRight, Trash2 } from "lucide-react";
@@ -80,6 +90,9 @@ interface GlossaryRelationshipsProps {
     relType: GlossaryRelType,
     alias: string | null,
   ) => Promise<void>;
+  /** REQ-2281 rule 2 (amended 2026-12-03): confirm an edge a table relationship's kind proposed,
+   * its type as proposed. Given only to a curator; absent, a proposal is shown and not offered. */
+  confirmGlossaryEdge?: (fromId: number, toId: number, relType: GlossaryRelType) => Promise<void>;
   /** REQ-1387 (CHOOSING RELATED_TO OPENS THE ALTERNATIVES): what the new-term form a shape starts
    * needs, and who hears that a term was created. Absent where nothing is edited. */
   newTerm?: {
@@ -113,6 +126,7 @@ export function GlossaryRelationships({
   removeGlossaryEdge,
   addGlossaryEdge,
   setGlossaryEdgeAlias,
+  confirmGlossaryEdge,
   newTerm,
 }: GlossaryRelationshipsProps) {
   const [asked, setAsked] = useState<Asked | null>(null);
@@ -178,7 +192,9 @@ export function GlossaryRelationships({
             value={alias}
             placeholder={edge.rel_type}
             aria-label={t("glossaryTab.edgeAliasLabel")}
-            error={alias !== "" && !EDGE_ALIAS.test(alias) ? t("glossaryTab.edgeAliasFormat") : null}
+            error={
+              alias !== "" && !EDGE_ALIAS.test(alias) ? t("glossaryTab.edgeAliasFormat") : null
+            }
             onChange={(e) =>
               void setGlossaryEdgeAlias(
                 from,
@@ -201,6 +217,38 @@ export function GlossaryRelationships({
       </Table.Td>
     );
   };
+  // REQ-2281 rule 2: a proposed edge is marked, with a Confirm action for a curator; a confirmed
+  // edge shows nothing here.
+  const statusCell = (edge: GlossaryEdge, from: number, to: number, side: "out" | "in") => {
+    if (edge.status !== "proposed") return <Table.Td />;
+    return (
+      <Table.Td>
+        <Group gap={6} wrap="nowrap">
+          <Badge
+            size="sm"
+            variant="light"
+            color="yellow"
+            data-testid={`glossary-edge-${side}-proposed-${edge.term_id}-${edge.rel_type}`}
+          >
+            {t("glossaryTab.edgeProposed")}
+          </Badge>
+          {confirmGlossaryEdge && (
+            <Button
+              size="compact-xs"
+              variant="light"
+              onClick={() => void act(() => confirmGlossaryEdge(from, to, edge.rel_type))}
+              data-testid={`glossary-edge-${side}-confirm-${edge.term_id}-${edge.rel_type}`}
+            >
+              {t("glossaryTab.confirmEdge")}
+            </Button>
+          )}
+        </Group>
+      </Table.Td>
+    );
+  };
+  // A PART_OF or RELATED_TO edge from this term to itself (REQ-2281 rule 3) is listed once, as
+  // outgoing.
+  const edgesIn = detail.edges_in.filter((e) => e.term_id !== detail.id);
   const currentTermNode = (
     <Text size="sm" fw={500} data-testid="glossary-edge-add-current-term">
       {detail.name}
@@ -290,6 +338,7 @@ export function GlossaryRelationships({
                   {labelOf(edge.term_id, edge.name, edge.domains)}
                 </Anchor>
               </Table.Td>
+              {statusCell(edge, detail.id, edge.term_id, "out")}
               <Table.Td>
                 {canEdit && relEditMode && (
                   <ActionIcon
@@ -307,7 +356,7 @@ export function GlossaryRelationships({
               </Table.Td>
             </Table.Tr>
           ))}
-          {detail.edges_in.map((edge) => (
+          {edgesIn.map((edge) => (
             <Table.Tr
               key={`in:${edge.term_id}:${edge.rel_type}`}
               data-testid={`glossary-edge-in-${edge.term_id}-${edge.rel_type}`}
@@ -362,6 +411,7 @@ export function GlossaryRelationships({
               <Table.Td>
                 <Text size="sm">{labelOf(detail.id, detail.name, detail.domains)}</Text>
               </Table.Td>
+              {statusCell(edge, edge.term_id, detail.id, "in")}
               <Table.Td>
                 {canEdit && relEditMode && (
                   <ActionIcon
@@ -381,7 +431,7 @@ export function GlossaryRelationships({
           ))}
         </Table.Tbody>
       </Table>
-      {detail.edges_out.length === 0 && detail.edges_in.length === 0 && (
+      {detail.edges_out.length === 0 && edgesIn.length === 0 && (
         <Text size="xs" c="dimmed">
           {t("glossaryTab.noEdges")}
         </Text>

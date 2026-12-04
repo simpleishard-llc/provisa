@@ -70,6 +70,8 @@ GROUNDING_EDGES_CTES = """in_service AS (
             JOIN in_service sb ON sb.id = e.to_term_id
             WHERE e.rel_type IN ('KIND_OF', 'PART_OF', 'VALID_VALUE_OF', 'SYNONYM_OF')
               AND e.from_term_id <> e.to_term_id
+              -- REQ-2281 rule 2: a proposed edge conducts nothing until a steward confirms it.
+              AND e.status = 'confirmed'
             UNION ALL
             SELECT e.to_term_id, e.from_term_id, 0
             FROM glossary_term_edges e
@@ -221,6 +223,8 @@ ONTOLOGY_TABLE_VIEWS: dict[str, str] = {
         FROM glossary_term_edges e
         JOIN glossary_terms f ON f.id = e.from_term_id
         JOIN glossary_terms t ON t.id = e.to_term_id
+        -- REQ-2281 rule 2: a proposed edge is in the model only once a steward confirms it.
+        WHERE e.status = 'confirmed'
     """,
     # user_id is the only identity data in the glossary set. It is exposed and governed by the
     # ordinary column visibility rule rather than omitted — a governance query that cannot name

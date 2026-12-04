@@ -127,6 +127,7 @@ describe("a term's page", () => {
         navigateToTerm={vi.fn()}
         canEdit={false}
         onTagsChanged={vi.fn()}
+        onEdgesChanged={vi.fn()}
       />,
     );
     expect(screen.getByTestId("glossary-term-dag")).toBeInTheDocument();

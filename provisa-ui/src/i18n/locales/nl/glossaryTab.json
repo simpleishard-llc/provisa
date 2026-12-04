@@ -271,6 +271,8 @@
     "stewardshipColStatus": "Status",
     "stewardshipColApprove": "Goedkeuren om data te bereiken",
     "edgeAliasLabel": "Naam van de entiteitsrand",
-    "edgeAliasFormat": "Gebruik hoofdletters met underscores, zoals WORKS_FOR."
+    "edgeAliasFormat": "Gebruik hoofdletters met underscores, zoals WORKS_FOR.",
+    "edgeProposed": "Voorgesteld",
+    "confirmEdge": "Bevestigen"
   }
 }

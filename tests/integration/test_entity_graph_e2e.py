@@ -14,10 +14,11 @@ over a GLEIF-shaped reference domain registered as ordinary tables.
 * level 1: a table of legal entities whose ``lei`` and ``legal_name`` columns are grounded to the
   entity's term as an identifier (kind ``lei``) and a name (amended 2026-12-01);
 * level 2: a table of relationship records (child, parent, kind) whose ``child`` is grounded as an
-  identifier too, and whose registered relationship ``parent`` -> level 1's ``lei`` is an
-  association (amended 2026-12-01: edges follow from the relationship kind, REQ-2371). Its
-  alias ``child_of`` is its own type, ``CHILD_OF`` from child to parent, which every row states
-  (REQ-2281 rule 11, amended 2026-12-03: the relationship types list and its review are retired).
+  identifier too, and whose registered relationship ``parent`` -> level 1's ``lei`` is
+  hierarchical (REQ-2371). REQ-2281 rules 2 and 3 (amended 2026-12-03): a steward confirms the
+  PART_OF term edge from level 2's class term to level 1's (the parent is the one side) with the
+  alias ``CHILD_OF``; both class terms are kinds of lei, so the edge rolls up to the lei entity
+  and every row states ``CHILD_OF`` from child to parent.
 
 When the edges are built:
 
@@ -115,6 +116,8 @@ def _model() -> dict:
                 "target_column": "lei",
                 "cardinality": "many-to-one",
                 "alias": "child_of",
+                "relation_kind": "hierarchical",
+                "relation_kind_confirmed": True,
             }
         ],
         "roles": [
@@ -271,7 +274,8 @@ def _ground(
 @pytest.fixture(scope="module")
 def graph(server):
     """Entity lei, fed by level 1's LEI and name and level 2's child; level 2's parent
-    relationship, an association whose own type is CHILD_OF; hubs and edges built."""
+    relationship, hierarchical, under the confirmed PART_OF term edge level 2 -> level 1 aliased
+    CHILD_OF; hubs and edges built."""
     term = _steward(
         server,
         "POST",
@@ -303,6 +307,14 @@ def graph(server):
             (tables["level2"], "child", "identifier", "lei"),
         ],
         key_columns={(tables["level1"], "lei"), (tables["level2"], "child")},
+    )
+    # REQ-2281 rules 2 and 3: the term edge the hierarchical relationship's kind gives, confirmed
+    # by the steward stating it with its alias.
+    _steward(
+        server,
+        "POST",
+        f"/admin/glossary/terms/{class_term_ids['level2']}/edges",
+        {"to_term_id": class_term_ids["level1"], "rel_type": "PART_OF", "alias": "CHILD_OF"},
     )
     assert _steward(server, "POST", "/admin/entities", {"term_id": term["id"]}) == {"name": "lei"}
     assert _steward(server, "POST", "/admin/entities/lei/refresh")["scan"]["state"] == "built"

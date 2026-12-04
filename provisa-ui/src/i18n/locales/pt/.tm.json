@@ -2637,11 +2637,8 @@
   "pt/entitlements.json::entitlements.roleOrigin.default_assignment": "Default assignment",
   "pt/entitlements.json::entitlements.roleOrigin.idp": "Identity provider",
   "pt/entitlements.json::entitlements.roleOrigin.provisa": "Assigned in Provisa",
-  "pt/entityGraph.json::entityGraph.relationshipEdges.conflict": "Its own name {{name}} also names edges between other entities, so it yields no edges until one of them is renamed.",
   "pt/entityGraph.json::entityGraph.relationshipEdges.identity": "An identity relationship: it feeds entity resolution and yields no edges.",
-  "pt/entityGraph.json::entityGraph.relationshipEdges.inverse": "inverse",
   "pt/entityGraph.json::entityGraph.relationshipEdges.lookup": "A lookup relationship: it feeds the referencing entity's attributes and yields no edges.",
-  "pt/entityGraph.json::entityGraph.relationshipEdges.own": "From {{from}} to {{to}}, under its own name:",
   "pt/entityGraph.json::entityGraph.relationshipEdges.title": "Entity edges",
   "pt/entityGraph.json::entityGraph.relationshipEdges.unresolved": "Its ends do not both resolve to entities, so it yields no edges.",
   "pt/entityTextScan.json::entityTextScan.budgetHelp": "Texts scanned afresh per cycle.",
@@ -11964,5 +11961,9 @@
   "pt/termEntity.json::termEntity.kind_resolved": "Resolved entity",
   "pt/termEntity.json::termEntity.kind_keyed": "Keyed entity",
   "pt/termEntity.json::termEntity.openMap": "Open the entity map",
-  "pt/entitiesPage.json::entitiesPage.tab.map": "Map"
+  "pt/entitiesPage.json::entitiesPage.tab.map": "Map",
+  "pt/entityGraph.json::entityGraph.relationshipEdges.confirmed": "From {{from}} to {{to}}, under its confirmed term edge:",
+  "pt/entityGraph.json::entityGraph.relationshipEdges.unconfirmed": "Its ends resolve to {{from}} and {{to}}; it yields no edges until a steward confirms the {{type}} term edge between their terms.",
+  "pt/glossaryTab.json::glossaryTab.edgeProposed": "Proposed",
+  "pt/glossaryTab.json::glossaryTab.confirmEdge": "Confirm"
 }

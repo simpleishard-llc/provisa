@@ -40,6 +40,8 @@ from datetime import UTC, date, datetime
 
 from sqlalchemy import and_, delete as _delete, func, insert, or_, select, update
 
+from provisa.core.term_edge_proposals import CONFIRMED, PROPOSED, proposals
+
 from provisa.core.glossary import (
     GROUNDED,
     NOT_GROUNDED,
@@ -76,6 +78,11 @@ from provisa.core.schema_org import (
     table_columns,
     tag_assignments,
 )
+
+#: REQ-2281 rule 2 (amended 2026-12-03): a term edge states its relationship once a steward
+#: confirmed it; a proposed edge (a table relationship's kind proposed it) is shown on the term
+#: edge list for confirming and is read nowhere else.
+_CONFIRMED = glossary_term_edges.c.status == CONFIRMED
 
 log = logging.getLogger(__name__)
 
@@ -1143,7 +1150,7 @@ async def _load_graph(conn: "Connection") -> _TermGraph:
                 glossary_term_edges.c.from_term_id,
                 glossary_term_edges.c.to_term_id,
                 glossary_term_edges.c.rel_type,
-            )
+            ).where(_CONFIRMED)
         )
     ).fetchall()
     expert_rows = (
@@ -1350,7 +1357,7 @@ async def list_terms(
     related_rows = (
         await conn.execute_core(
             select(glossary_term_edges.c.from_term_id, glossary_term_edges.c.to_term_id).where(
-                glossary_term_edges.c.rel_type == "RELATED_TO"
+                (glossary_term_edges.c.rel_type == "RELATED_TO") & _CONFIRMED
             )
         )
     ).fetchall()
@@ -1457,6 +1464,7 @@ async def get_term(conn: "Connection", term_id: int) -> dict | None:
                 glossary_term_edges.c.to_term_id.label("term_id"),
                 glossary_term_edges.c.rel_type,
                 glossary_term_edges.c.alias,  # REQ-2281 rule 3
+                glossary_term_edges.c.status,  # REQ-2281 rule 2: proposed or confirmed
                 other.c.name,
             )
             .join(other, glossary_term_edges.c.to_term_id == other.c.id)
@@ -1469,6 +1477,7 @@ async def get_term(conn: "Connection", term_id: int) -> dict | None:
                 glossary_term_edges.c.from_term_id.label("term_id"),
                 glossary_term_edges.c.rel_type,
                 glossary_term_edges.c.alias,  # REQ-2281 rule 3
+                glossary_term_edges.c.status,  # REQ-2281 rule 2: proposed or confirmed
                 other.c.name,
             )
             .join(other, glossary_term_edges.c.from_term_id == other.c.id)
@@ -2306,13 +2315,14 @@ async def command_column_terms(conn: "Connection", command_name: str) -> dict[st
 
 
 async def term_edges(conn: "Connection") -> list[tuple[int, int, str]]:  # REQ-2135
-    """Every edge between terms: (from term id, to term id, relationship type)."""
+    """Every confirmed edge between terms: (from term id, to term id, relationship type). A
+    proposed edge (REQ-2281 rule 2) states nothing until a steward confirms it."""
     rows = await conn.execute_core(
         select(
             glossary_term_edges.c.from_term_id,
             glossary_term_edges.c.to_term_id,
             glossary_term_edges.c.rel_type,
-        )
+        ).where(_CONFIRMED)
     )
     return [(r.from_term_id, r.to_term_id, r.rel_type) for r in rows.fetchall()]
 
@@ -2324,13 +2334,16 @@ async def add_edge(
     rel_type: str,
     alias: str | None = None,
 ) -> None:
-    """Add (or restate) the edge; ``alias`` is its optional entity edge name (REQ-2281 rule 3)."""
+    """Add (or restate) the edge, confirmed: a person stating an edge confirms it, a proposed one
+    included (REQ-2281 rule 2). ``alias`` is its optional entity edge name (REQ-2281 rule 3). Only
+    a PART_OF or RELATED_TO edge may relate a term to itself: a hierarchy or relation within one
+    concept (a subsidiary of a party), which entity edges are read from (REQ-2281 rule 3)."""
     if rel_type not in TERM_EDGE_TYPES:
         raise ValueError(f"rel_type must be one of {TERM_EDGE_TYPES}")
     refused = edge_alias_refusal(rel_type, alias)
     if refused is not None:
         raise ValueError(refused)
-    if from_term_id == to_term_id:
+    if from_term_id == to_term_id and rel_type not in ALIASED_EDGE_TYPES:
         raise ValueError("a term cannot relate to itself")
     for tid in (from_term_id, to_term_id):
         exists = (
@@ -2345,9 +2358,10 @@ async def add_edge(
             "to_term_id": to_term_id,
             "rel_type": rel_type,
             "alias": alias,
+            "status": CONFIRMED,
         },
         index_elements=["from_term_id", "to_term_id", "rel_type"],
-        update_columns=["alias"],
+        update_columns=["alias", "status"],
     )
     await _touch(conn, from_term_id, to_term_id)
 
@@ -2392,6 +2406,82 @@ async def set_edge_alias(
         return False
     await _touch(conn, from_term_id, to_term_id)
     return True
+
+
+async def confirm_edge(
+    conn: "Connection", from_term_id: int, to_term_id: int, rel_type: str
+) -> bool:
+    """REQ-2281 rule 2 (amended 2026-12-03): a steward confirms a proposed term edge, its type as
+    the table relationship's kind proposed it. False when there is no such proposed edge."""
+    result = await conn.execute_core(
+        update(glossary_term_edges)
+        .where(
+            _edge_where(from_term_id, to_term_id, rel_type)
+            & (glossary_term_edges.c.status == PROPOSED)
+        )
+        .values(status=CONFIRMED)
+    )
+    if (result.rowcount or 0) == 0:
+        return False
+    await _touch(conn, from_term_id, to_term_id)
+    return True
+
+
+async def propose_term_edges(conn: "Connection") -> list[tuple[int, int, str]]:
+    """REQ-2281 rule 2 (amended 2026-12-03): write the term edges the table relationships' kinds
+    propose (:func:`provisa.core.term_edge_proposals.proposals`) that no edge states yet, as
+    proposed, and return them. Current with the model: run whenever the term edges are read for
+    a steward, so a new relationship, kind, class term or approval shows its proposal."""
+    rels = [
+        dict(r._mapping)
+        for r in (
+            await conn.execute_core(
+                select(
+                    relationships.c.source_table_id,
+                    relationships.c.target_table_id,
+                    relationships.c.cardinality,
+                    relationships.c.relation_kind,
+                    relationships.c.via_table_id,
+                ).where(relationships.c.retired.is_(False))
+            )
+        ).fetchall()
+    ]
+    class_terms = {
+        r.id: r.class_term_id
+        for r in (
+            await conn.execute_core(
+                select(registered_tables.c.id, registered_tables.c.class_term_id).where(
+                    registered_tables.c.class_term_id.is_not(None)
+                )
+            )
+        ).fetchall()
+    }
+    approved = {
+        r.id
+        for r in (await conn.execute_core(select(glossary_terms))).fetchall()
+        if term_status(r._mapping) == "approved"
+    }
+    existing = [
+        (r.from_term_id, r.to_term_id, r.rel_type)
+        for r in (
+            await conn.execute_core(
+                select(
+                    glossary_term_edges.c.from_term_id,
+                    glossary_term_edges.c.to_term_id,
+                    glossary_term_edges.c.rel_type,
+                )
+            )
+        ).fetchall()
+    ]
+    found = proposals(rels, class_terms, approved, existing)
+    for a, b, rel_type in found:
+        await conn.upsert(
+            glossary_term_edges,
+            {"from_term_id": a, "to_term_id": b, "rel_type": rel_type, "status": PROPOSED},
+            index_elements=["from_term_id", "to_term_id", "rel_type"],
+            update_columns=[],
+        )
+    return found
 
 
 async def retype_edge(
@@ -2530,7 +2620,7 @@ async def export_graph(conn: "Connection") -> dict:
                     glossary_term_edges.c.from_term_id,
                     glossary_term_edges.c.to_term_id,
                     glossary_term_edges.c.rel_type,
-                )
+                ).where(_CONFIRMED)
             )
         ).fetchall()
     ]
@@ -3072,7 +3162,9 @@ async def related_terms_for_tables(
         return []
     edge_rows = (
         await conn.execute_core(
-            select(glossary_term_edges.c.from_term_id, glossary_term_edges.c.to_term_id)
+            select(glossary_term_edges.c.from_term_id, glossary_term_edges.c.to_term_id).where(
+                _CONFIRMED
+            )
         )
     ).fetchall()
     adjacency: dict[int, set[int]] = {}

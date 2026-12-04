@@ -980,6 +980,7 @@ export function GlossaryTab() {
                           navigateToTerm={navigateToTerm}
                           canEdit={canCurate}
                           onTagsChanged={() => void loadDetail(detail.id, true)}
+                          onEdgesChanged={() => void loadDetail(detail.id, true)}
                         />
                       )}
                     </TermDetailTabs>
