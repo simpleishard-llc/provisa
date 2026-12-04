@@ -60,7 +60,13 @@ const SERVED: ServedCommand = {
   impl_kind: "python",
   graphql_root: "Query",
   graphql_field: "derived__enrichGrpcSet",
-  names: { sql: "enrich_grpc_set", cypher: "enrich_grpc_set", rest: "enrich_grpc_set", mcp: null },
+  names: {
+    sql: "enrich_grpc_set",
+    cypher: "enrich_grpc_set",
+    rest: "enrich_grpc_set",
+    mcp: null,
+    grpc: "derived_enrich_grpc_set",
+  },
 };
 
 const input: ActionArg = { name: "input", type: "String", argKind: "result_set" };
@@ -105,7 +111,7 @@ describe("the surfaces a command is offered on", () => {
       ...SERVED,
       graphql_root: null,
       graphql_field: null,
-      names: { ...SERVED.names, rest: null, mcp: "enrich_grpc_set" },
+      names: { ...SERVED.names, rest: null, mcp: "enrich_grpc_set", grpc: null },
     };
     expect(commandSurfaces(served, reader)).toEqual(["cypher", "sql", "mcp"]);
   });
@@ -204,12 +210,12 @@ describe("a command's call on each surface", () => {
     });
   });
 
-  it("gRPC: the command's call with its arguments, rows as a JSON array", () => {
+  it("gRPC: the command's call by its GraphQL binding, rows as a JSON array", () => {
     expect(commandQueryLink("grpc", ENRICH, SERVED, reader, values(asRows), ASK)).toEqual({
       to: "/grpc",
       state: {
-        grpcCommand: "enrich_grpc_set",
-        grpcBody: { name: "enrich_grpc_set", args: { input: ROWS, factor: 1.5 } },
+        grpcCommand: "derived_enrich_grpc_set",
+        grpcBody: { name: "derived_enrich_grpc_set", args: { input: ROWS, factor: 1.5 } },
         autoRun: true,
       },
     });
@@ -223,7 +229,13 @@ describe("a SQL expression function, which answers one value (REQ-2168)", () => 
     impl_kind: "sql_expression",
     graphql_root: null,
     graphql_field: null,
-    names: { sql: "apoc_convert_to_float", cypher: "apoc.convert.toFloat", rest: null, mcp: null },
+    names: {
+      sql: "apoc_convert_to_float",
+      cypher: "apoc.convert.toFloat",
+      rest: null,
+      mcp: null,
+      grpc: null,
+    },
   };
   const call: CommandCall = {
     name: "apoc_convert_to_float",
@@ -283,7 +295,13 @@ describe("a command that writes", () => {
     impl_kind: "python",
     graphql_root: "Mutation",
     graphql_field: "sales__refundOrder",
-    names: { sql: "refund_order", cypher: "refund_order", rest: "refund_order", mcp: null },
+    names: {
+      sql: "refund_order",
+      cypher: "refund_order",
+      rest: "refund_order",
+      mcp: null,
+      grpc: "refund_order",
+    },
   };
   const given = { order_id: { kind: "scalar", value: 7 } } as Record<string, ArgValue>;
 
@@ -369,7 +387,7 @@ describe("SQL: each scalar argument a literal of its declared type", () => {
       impl_kind: "python",
       graphql_root: "Query",
       graphql_field: "geo__greet",
-      names: { sql: "greet", cypher: "greet", rest: "greet", mcp: null },
+      names: { sql: "greet", cypher: "greet", rest: "greet", mcp: null, grpc: "greet" },
     };
     const given: Record<string, ArgValue> = {
       lat1: { kind: "scalar", value: 1 },

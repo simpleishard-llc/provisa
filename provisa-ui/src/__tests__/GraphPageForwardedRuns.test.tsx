@@ -94,7 +94,13 @@ const SERVED: ServedCommand = {
   impl_kind: "python",
   graphql_root: "Mutation",
   graphql_field: "sales__refundOrder",
-  names: { sql: "refund_order", cypher: "refund_order", rest: "refund_order", mcp: null },
+  names: {
+    sql: "refund_order",
+    cypher: "refund_order",
+    rest: "refund_order",
+    mcp: null,
+    grpc: "refund_order",
+  },
 };
 const callOf = (kind: CommandCall["kind"]): CommandCall => ({
   name: "refund_order",
