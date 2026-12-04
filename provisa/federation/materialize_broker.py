@@ -40,13 +40,37 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from provisa.core import engine_memory
+import sqlglot.expressions as exp
 
+from provisa.core import engine_memory
 from provisa.core.host_lock import lock_fd, unlock_fd
 
 log = logging.getLogger(__name__)
 
 _MAT_STORE_ALIAS = "mat_store"
+
+
+def _duck(node: exp.Expr) -> str:
+    """``node`` written for DuckDB, where the store executes it (REQ-913)."""
+    return node.sql("duckdb", normalize_functions=False)
+
+
+def _store_table(schema: str, table: str) -> exp.Table:
+    """``mat_store."schema"."table"``: a table of the attached store."""
+    return exp.table_(
+        exp.to_identifier(table, quoted=True),
+        db=exp.to_identifier(schema, quoted=True),
+        catalog=exp.to_identifier(_MAT_STORE_ALIAS),
+    )
+
+
+def _store_schema(schema: str) -> exp.Table:
+    """``mat_store."schema"``: a schema of the attached store, as a CREATE SCHEMA names it."""
+    return exp.table_(
+        exp.to_identifier(schema, quoted=True), db=exp.to_identifier(_MAT_STORE_ALIAS)
+    )
+
+
 _LOCK_SUFFIX = ".lock"
 _LOCK_POLL_S = 0.005
 
@@ -101,7 +125,9 @@ class _MemoryStore:
 
         self.db = engine_memory.connect(_MEMORY_PATH)
         engine_memory.log_limit(self.db, "in-memory store")
-        self.db.execute(f"ATTACH '{_MEMORY_PATH}' AS {_MAT_STORE_ALIAS}")
+        from provisa.federation.duckdb_quoting import attach
+
+        self.db.execute(attach(_MEMORY_PATH, _MAT_STORE_ALIAS))
 
 
 _memory_store: _MemoryStore | None = None
@@ -223,13 +249,15 @@ def _with_store(
         if org is not None:
             require_room(org)
     lock_path = db_path + _LOCK_SUFFIX
-    mode = ", READ_ONLY" if read_only else ""
+    from provisa.federation.duckdb_quoting import attach, attach_option
+
+    modes = [attach_option("TYPE", "duckdb")] + ([attach_option("READ_ONLY")] if read_only else [])
     with open(lock_path, "a+") as lockfile:
         _lock_exclusive(lockfile.fileno(), lock_path)
         try:
             cap, host = _take_host()
             try:
-                host.execute(f"ATTACH '{db_path}' AS {_MAT_STORE_ALIAS} (TYPE duckdb{mode})")
+                host.execute(attach(db_path, _MAT_STORE_ALIAS, *modes))
                 # A cursor is its own connection onto the database: what the operation registers
                 # goes with it, and DETACH checkpoints the store, leaving the file whole on disk
                 # for whichever process takes the lock next. Any failure closes the database, so
@@ -577,11 +605,11 @@ class _SyncedStore:
         """Create the empty build table ``build`` for the replica ``table``, dropping one a dead
         build left. Refuses when a view stands at the replica's name."""
         from provisa.federation.replica_guard import require_duckdb_replica_table
+        from provisa.federation.sql_nodes import drop_table
         from provisa.federation.store_connection import (
             _create_ddl,
             _duckdb_dialect,
             _ensure_schema,
-            _qualified,
         )
 
         def _do(con: Any) -> None:
@@ -589,7 +617,7 @@ class _SyncedStore:
             require_duckdb_replica_table(
                 con, _MAT_STORE_ALIAS, schema, table, action="build the replica at"
             )
-            con.execute(f"DROP TABLE IF EXISTS {_qualified(_MAT_STORE_ALIAS, schema, build)}")
+            con.execute(_duck(drop_table(_store_table(schema, build))))
             con.execute(_create_ddl(_MAT_STORE_ALIAS, schema, build, columns))
 
         self._run(_do, unseen=True)
@@ -598,17 +626,16 @@ class _SyncedStore:
         """Append one Arrow record batch to the build table, read in place by the store."""
         import pyarrow as pa  # noqa: PLC0415
 
-        from provisa.federation.store_connection import _qualified
+        from provisa.federation.sql_nodes import insert_select
 
-        collist = ", ".join(f'"{n}"' for n in names)
+        copy = insert_select(
+            _store_table(schema, build), names, exp.table_("_replica_batch", quoted=True)
+        )
 
         def _do(con: Any) -> None:
             con.register("_replica_batch", pa.Table.from_batches([batch]))
             try:
-                con.execute(
-                    f"INSERT INTO {_qualified(_MAT_STORE_ALIAS, schema, build)} ({collist}) "
-                    f'SELECT {collist} FROM "_replica_batch"'
-                )
+                con.execute(_duck(copy))
             finally:
                 con.unregister("_replica_batch")
 
@@ -616,15 +643,19 @@ class _SyncedStore:
 
     def replica_swap(self, schema: str, table: str, build: str) -> None:
         """Replace the replica with the build table: drop and rename in one transaction."""
-        from provisa.federation.store_connection import _qualified
+        from provisa.federation.sql_nodes import drop_table
+
+        rename = exp.Alter(
+            this=_store_table(schema, build),
+            kind="TABLE",
+            actions=[exp.AlterRename(this=exp.table_(exp.to_identifier(table, quoted=True)))],
+        )
 
         def _do(con: Any) -> None:
             con.execute("BEGIN")
             try:
-                con.execute(f"DROP TABLE IF EXISTS {_qualified(_MAT_STORE_ALIAS, schema, table)}")
-                con.execute(
-                    f'ALTER TABLE {_qualified(_MAT_STORE_ALIAS, schema, build)} RENAME TO "{table}"'
-                )
+                con.execute(_duck(drop_table(_store_table(schema, table))))
+                con.execute(_duck(rename))
                 con.execute("COMMIT")
             except BaseException:
                 con.execute("ROLLBACK")
@@ -642,10 +673,10 @@ class _SyncedStore:
         import duckdb
 
         from provisa.federation.replica_indexes import DuplicateKey
-        from provisa.federation.store_connection import _qualified
+        from provisa.federation.sql_nodes import columns as column_nodes
 
-        replica = _qualified(_MAT_STORE_ALIAS, schema, table)
-        cols = ", ".join('"' + c.replace('"', '""') + '"' for c in columns)
+        replica = _store_table(schema, table)
+        keys = column_nodes(columns)
 
         def _do(con: Any) -> None:
             if primary:
@@ -666,11 +697,19 @@ class _SyncedStore:
                         [_MAT_STORE_ALIAS, schema, table],
                     ).fetchall()
                     for index, _sql in standing:
-                        escaped = index.replace('"', '""')
-                        schema_part = schema.replace('"', '""')
-                        con.execute(f'DROP INDEX {_MAT_STORE_ALIAS}."{schema_part}"."{escaped}"')
+                        dropped = exp.Drop(tables=[_store_table(schema, index)], kind="INDEX")
+                        con.execute(_duck(dropped))
+                    add_key = exp.Alter(
+                        this=replica.copy(),
+                        kind="TABLE",
+                        actions=[
+                            exp.AddConstraint(
+                                expressions=[exp.PrimaryKey(expressions=[k.copy() for k in keys])]
+                            )
+                        ],
+                    )
                     try:
-                        con.execute(f"ALTER TABLE {replica} ADD PRIMARY KEY ({cols})")
+                        con.execute(_duck(add_key))
                     except duckdb.ConstraintException as exc:
                         raise DuplicateKey(columns, str(exc).splitlines()[0]) from exc
                     finally:
@@ -680,20 +719,25 @@ class _SyncedStore:
                             for _index, sql in standing:
                                 con.execute(sql)
                 return
-            con.execute(f'CREATE INDEX IF NOT EXISTS "{name}" ON {replica} ({cols})')
+            index = exp.Create(
+                this=exp.Index(
+                    this=exp.to_identifier(name, quoted=True),
+                    table=replica.copy(),
+                    params=exp.IndexParameters(columns=[k.copy() for k in keys]),
+                ),
+                kind="INDEX",
+                exists=True,
+            )
+            con.execute(_duck(index))
 
         self._run(_do, unseen=True)
 
     def replica_abort(self, schema: str, build: str) -> None:
         """Discard the build table."""
-        from provisa.federation.store_connection import _qualified
+        from provisa.federation.sql_nodes import drop_table
 
-        self._run(
-            lambda con: con.execute(
-                f"DROP TABLE IF EXISTS {_qualified(_MAT_STORE_ALIAS, schema, build)}"
-            ),
-            unseen=True,
-        )
+        dropped = _duck(drop_table(_store_table(schema, build)))
+        self._run(lambda con: con.execute(dropped), unseen=True)
 
     def table_columns(self, schema: str, table: str) -> list[str] | None:
         """The store table's column names in ordinal order, or ``None`` when it does not exist."""
@@ -739,7 +783,6 @@ class _SyncedStore:
         never between the listing and a count. A build table (``BUILD_TABLE_PREFIX``) is a build
         in progress, not a table anything reads, and is left out."""
         from provisa.federation.replica_target import BUILD_TABLE_PREFIX
-        from provisa.federation.store_connection import _qualified
 
         def _counts(con: Any) -> dict[str, int]:
             names = [
@@ -754,7 +797,9 @@ class _SyncedStore:
             return {
                 name: int(
                     con.execute(
-                        f"SELECT count(*) FROM {_qualified(_MAT_STORE_ALIAS, schema, name)}"
+                        _duck(
+                            exp.select(exp.Count(this=exp.Star())).from_(_store_table(schema, name))
+                        )
                     ).fetchone()[0]
                 )
                 for name in names
@@ -794,12 +839,11 @@ class _SyncedStore:
                 con.execute("CREATE TEMP TABLE _mv_fresh AS SELECT * FROM _mv_fresh_src")
             finally:
                 con.unregister("_mv_fresh_src")
-            con.execute(f'CREATE SCHEMA IF NOT EXISTS {_MAT_STORE_ALIAS}."{schema}"')
+            con.execute(_duck(exp.Create(this=_store_schema(schema), kind="SCHEMA", exists=True)))
             for stmt in plan(_table_columns(con, schema, table)):
                 con.execute(stmt)
-            row = engine_memory.first_row(
-                con.execute(f'SELECT COUNT(*) FROM {_MAT_STORE_ALIAS}."{schema}"."{table}"')
-            )
+            count = exp.select(exp.Count(this=exp.Star())).from_(_store_table(schema, table))
+            row = engine_memory.first_row(con.execute(_duck(count)))
             assert row is not None  # COUNT(*) always yields a row
             return int(row[0])
 
@@ -811,7 +855,7 @@ class _SyncedStore:
         into its own connection before a query that references it, and re-copies only once
         ``canary()`` no longer matches (some process wrote the store since)."""
         return self._run(
-            lambda con: zoned_times_as_text(con, f'{_MAT_STORE_ALIAS}."{schema}"."{table}"'),
+            lambda con: zoned_times_as_text(con, _store_table(schema, table)),
             read_only=True,
             canary=True,
         )
@@ -826,7 +870,7 @@ class _SyncedStore:
 ZONED_TIME_TYPE = b"provisa.duckdb_type"
 
 
-def zoned_times_as_text(con: Any, relation: str) -> Any:
+def zoned_times_as_text(con: Any, relation: exp.Table) -> Any:
     """``SELECT *`` of ``relation`` as Arrow, a time with its offset (TIMETZ, or a list of them)
     sent as its text and its field marked with its type (:data:`ZONED_TIME_TYPE`): Arrow has no
     time with a zone, and DuckDB hands one over as a time64, its wall clock without its offset
@@ -835,20 +879,27 @@ def zoned_times_as_text(con: Any, relation: str) -> Any:
 
     zoned = {
         name: kind
-        for name, kind, *_ in con.execute(f"DESCRIBE {relation}").fetchall()
+        for name, kind, *_ in con.execute(_duck(exp.Describe(this=relation.copy()))).fetchall()
         if kind in ("TIME WITH TIME ZONE", "TIME WITH TIME ZONE[]")
     }
     if not zoned:
-        return con.sql(f"SELECT * FROM {relation}").to_arrow_table()
-
-    def quoted(name: str) -> str:
-        return '"' + name.replace('"', '""') + '"'
-
-    as_text = ", ".join(
-        f"CAST({quoted(n)} AS {'VARCHAR[]' if k.endswith('[]') else 'VARCHAR'}) AS {quoted(n)}"
+        return con.sql(_duck(exp.select(exp.Star()).from_(relation.copy()))).to_arrow_table()
+    as_text = [
+        exp.alias_(
+            exp.cast(
+                exp.column(n, quoted=True),
+                exp.DataType.build(
+                    "VARCHAR[]" if k.endswith("[]") else "VARCHAR", dialect="duckdb"
+                ),
+            ),
+            n,
+            quoted=True,
+        )
         for n, k in zoned.items()
-    )
-    table = con.sql(f"SELECT * REPLACE ({as_text}) FROM {relation}").to_arrow_table()
+    ]
+    # SELECT * REPLACE (...) is SQLGlot's star with replacements.
+    query = exp.select(exp.Star(replace=as_text)).from_(relation.copy())
+    table = con.sql(_duck(query)).to_arrow_table()
     fields = [
         f.with_metadata({ZONED_TIME_TYPE: zoned[f.name].encode()}) if f.name in zoned else f
         for f in table.schema
@@ -935,16 +986,35 @@ def copy_schema(
         ]
 
         def _into(target: Any) -> None:
-            target.execute(f"ATTACH '{src_path}' AS copy_source (TYPE duckdb, READ_ONLY)")
+            from provisa.federation.duckdb_quoting import attach, attach_option
+
+            target.execute(
+                attach(
+                    src_path,
+                    "copy_source",
+                    attach_option("TYPE", "duckdb"),
+                    attach_option("READ_ONLY"),
+                )
+            )
             try:
-                target.execute(f'CREATE SCHEMA IF NOT EXISTS {_MAT_STORE_ALIAS}."{dst_schema}"')
+                target.execute(
+                    _duck(exp.Create(this=_store_schema(dst_schema), kind="SCHEMA", exists=True))
+                )
                 for name in names:
                     # Only the tables ``renamed`` names take another name; the rest keep theirs.
-                    copy = (renamed or {}).get(name, name)
-                    target.execute(
-                        f'CREATE OR REPLACE TABLE {_MAT_STORE_ALIAS}."{dst_schema}"."{copy}" AS '
-                        f'SELECT * FROM copy_source."{src_schema}"."{name}"'
+                    copy: str = renamed[name] if renamed and name in renamed else name
+                    source = exp.table_(
+                        exp.to_identifier(name, quoted=True),
+                        db=exp.to_identifier(src_schema, quoted=True),
+                        catalog=exp.to_identifier("copy_source"),
                     )
+                    created = exp.Create(
+                        this=_store_table(dst_schema, copy),
+                        kind="TABLE",
+                        replace=True,
+                        expression=exp.select(exp.Star()).from_(source),
+                    )
+                    target.execute(_duck(created))
             finally:
                 target.execute("DETACH copy_source")
 

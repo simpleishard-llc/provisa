@@ -37,6 +37,8 @@ import sqlglot.expressions as exp
 from provisa.core import request_deadline
 from provisa.federation.data_replicator import TargetCaps, TargetLoad, TargetWrite
 from provisa.federation.pg_quoting import pg_create_schema, pg_table
+from provisa.federation.sql_nodes import columns as column_nodes
+from provisa.transpiler.form_templates import fill
 from provisa.federation.sql_nodes import drop_table
 from provisa.federation.sql_nodes import schema as schema_node
 
@@ -577,14 +579,20 @@ class SqlAlchemyStoreTarget:
         names = [name for name, _ in self._columns]
         data = [tuple(_driver_value(row.get(name)) for name in names) for row in coerced]
         if self.load_method == LOAD_ODBC_ARRAY:
-            quote = self._sa.dialect.identifier_preparer.quote_identifier
+            from provisa.core.source_registry import engine_dialect
+            from provisa.federation.sql_nodes import placeholders
+            from provisa.federation.sql_nodes import table as table_node
+
+            dialect = engine_dialect(self._sa.dialect.name)
+            if dialect is None:
+                raise ValueError(f"the store {self._sa.dialect.name!r} has no SQLGlot dialect")
+            values = exp.Values(expressions=[placeholders(len(names))])
+            target = schema_node(table_node(self._schema, self._build), names)
             cursor = raw.cursor()
             try:
                 cursor.fast_executemany = True
                 cursor.executemany(
-                    f"INSERT INTO {quote(self._schema)}.{quote(self._build)} "
-                    f"({', '.join(quote(name) for name in names)}) "
-                    f"VALUES ({', '.join('?' * len(names))})",
+                    exp.Insert(this=target, expression=values).sql(dialect),
                     data,
                 )
             finally:
@@ -905,16 +913,24 @@ def _pg_swap(
     cur.execute(
         "SELECT pg_cancel_backend(pid) FROM pg_stat_activity "
         "WHERE pid <> pg_backend_pid() AND position(%s in query) > 0",
-        (f"/* {_INDEX_BUILD_MARK}{schema}.{table} */",),
+        (_index_build_mark(schema, table),),
     )
     cur.execute(_pg_drop(schema, table))
-    cur.execute(f"ALTER TABLE {_q(schema)}.{_q(build)} RENAME TO {_q(table)}")
+    renamed = exp.AlterRename(this=exp.table_(exp.to_identifier(table, quoted=True)))
+    cur.execute(
+        exp.Alter(this=pg_table(schema, build), kind="TABLE", actions=[renamed]).sql("postgres")
+    )
     _pg_index_vectors(cur, schema, table, vectors)
 
 
 #: The comment an index build's statement carries, naming its replica: what a swap of that
 #: replica finds the build by (``_pg_swap``).
 _INDEX_BUILD_MARK = "provisa replica index: "
+
+
+def _index_build_mark(schema: str, table: str) -> str:
+    """The comment an index build of ``schema.table`` carries."""
+    return f"{_INDEX_BUILD_MARK}{schema}.{table}"
 
 
 class PostgresIndexer:
@@ -939,17 +955,29 @@ class PostgresIndexer:
 
         from provisa.federation.replica_indexes import DuplicateKey, IndexBuildAbandoned
 
-        replica = f"{_q(self._schema)}.{_q(self._table)}"
-        index = f"{_q(self._schema)}.{_q(spec.name)}"
-        cols = ", ".join(_q(c) for c in spec.columns)
-        mark = f"/* {_INDEX_BUILD_MARK}{self._schema}.{self._table} */"
+        replica = pg_table(self._schema, self._table)
+        drop_index = exp.Drop(
+            tables=[pg_table(self._schema, spec.name)], kind="INDEX", exists=True, concurrently=True
+        ).sql("postgres")
+        build = exp.Create(
+            this=exp.Index(
+                this=exp.to_identifier(spec.name, quoted=True),
+                table=replica.copy(),
+                params=exp.IndexParameters(columns=column_nodes(spec.columns)),
+            ),
+            kind="INDEX",
+            unique=spec.primary,
+            concurrently=True,
+        )
+        # The comment names the replica, for a swap of it to find this build by (_pg_swap).
+        build.add_comments([_index_build_mark(self._schema, self._table)])
         with psycopg.connect(self._dsn, autocommit=True) as con:
             cur: Any = con.cursor()
             if (
                 spec.primary
                 and cur.execute(
                     "SELECT 1 FROM pg_constraint WHERE conrelid = %s::regclass AND contype = 'p'",
-                    (replica,),
+                    (replica.sql("postgres"),),
                 ).fetchone()
             ):
                 return
@@ -962,25 +990,33 @@ class PostgresIndexer:
             if valid is not None and valid[0] and not spec.primary:
                 return
             if valid is not None:
-                cur.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {index}")
-            unique = "UNIQUE " if spec.primary else ""
+                cur.execute(drop_index)
             try:
-                cur.execute(
-                    f"{mark} CREATE {unique}INDEX CONCURRENTLY {_q(spec.name)} "
-                    f"ON {replica} ({cols})"
-                )
+                cur.execute(build.sql("postgres"))
             except psycopg.errors.UniqueViolation as exc:
-                cur.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {index}")
+                cur.execute(drop_index)
                 raise DuplicateKey(spec.columns, str(exc).splitlines()[0]) from exc
             except psycopg.errors.QueryCanceled as exc:
                 # A landing's swap of this replica cancelled it (_pg_swap); what it left is on a
                 # table that is gone.
                 raise IndexBuildAbandoned(spec.name) from exc
             if spec.primary:
+                key = _q(spec.name)
+                # REQ-913: writer, SQLGlot cannot parse PRIMARY KEY USING INDEX; names quoted here.
                 cur.execute(
-                    f"ALTER TABLE {replica} ADD CONSTRAINT {_q(spec.name)} "
-                    f"PRIMARY KEY USING INDEX {_q(spec.name)}"
+                    f"ALTER TABLE {replica.sql('postgres')} ADD CONSTRAINT {key} "
+                    f"PRIMARY KEY USING INDEX {key}"
                 )
+
+
+#: The server's content hash of a build table (``pg_statement_copy``): its row count and the two
+#: halves of each row's md5 summed, a form authored once as PostgreSQL.
+_CONTENT_HASH = (
+    "SELECT count(*), "
+    "coalesce(sum(('x' || substr(h, 1, 16))::bit(64)::bigint::numeric), 0), "
+    "coalesce(sum(('x' || substr(h, 17, 16))::bit(64)::bigint::numeric), 0) "
+    "FROM (SELECT md5(ROW(__cols)::text) AS h FROM __t) AS hashed"
+)
 
 
 def pg_statement_copy(
@@ -1033,12 +1069,12 @@ def pg_statement_copy(
             f"INSERT INTO {target} ({names}) SELECT {selected} FROM {source_relation}{where}"
         )
         copied = cur.rowcount
-        cur.execute(
-            "SELECT count(*), "
-            "coalesce(sum(('x' || substr(h, 1, 16))::bit(64)::bigint::numeric), 0), "
-            "coalesce(sum(('x' || substr(h, 17, 16))::bit(64)::bigint::numeric), 0) "
-            f"FROM (SELECT md5(ROW({names})::text) AS h FROM {target}) hashed"
+        hashed = fill(
+            _CONTENT_HASH,
+            cols=column_nodes([name for name, _ in columns]),
+            t=pg_table(schema, build),
         )
+        cur.execute(hashed.sql("postgres"))
         count, low, high = cur.fetchone()
         content_hash = f"pg:{count:x}:{low}:{high}"
         if content_hash == prior_hash:

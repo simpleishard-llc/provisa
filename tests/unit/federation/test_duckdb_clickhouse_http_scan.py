@@ -112,7 +112,7 @@ def test_string_param_is_escaped_for_clickhouse():
         )
         or ""
     )
-    assert "\"region\" = 'a\\'b\\\\c'" in ch
+    assert "\"region\" = 'a''b\\\\c'" in ch  # a quote doubled, a backslash escaped
 
 
 def test_not_pushed_or_datetime_or_outer_preserved_side():

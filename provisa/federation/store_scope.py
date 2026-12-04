@@ -29,10 +29,45 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 
+import sqlglot.expressions as exp
+
 from provisa.core.environments import PROD, org_schema
 from provisa.federation.replica_address import SYNTHETIC_INFIX
 
 log = logging.getLogger(__name__)
+
+
+def _named(*parts: str | None) -> exp.Table:
+    """The quoted schema (``parts`` its catalog and name) or table (catalog, schema, name); a
+    ``None`` catalog is omitted."""
+    *rest, name = parts
+    named = [exp.to_identifier(p, quoted=p != "mat_store") for p in rest if p is not None]
+    db = named[-1] if named else None
+    catalog = named[0] if len(named) == 2 else None
+    return exp.Table(this=exp.to_identifier(name, quoted=True), db=db, catalog=catalog)
+
+
+def _drop_schema(schema: str, catalog: str | None = None) -> exp.Drop:
+    """``DROP SCHEMA IF EXISTS [catalog.]"schema" CASCADE``."""
+    return exp.Drop(tables=[_named(catalog, schema)], kind="SCHEMA", exists=True, cascade=True)
+
+
+def _drop_table(schema: str, table: str, catalog: str | None = None) -> exp.Drop:
+    """``DROP TABLE IF EXISTS [catalog.]"schema"."table"``."""
+    return exp.Drop(tables=[_named(catalog, schema, table)], kind="TABLE", exists=True)
+
+
+def _store_dialect(dsn: str) -> str:
+    """The SQLGlot dialect of the store at ``dsn`` (``source_registry.engine_dialect``)."""
+    from sqlalchemy.engine import make_url
+
+    from provisa.core.source_registry import engine_dialect
+
+    backend = make_url(dsn).get_backend_name()
+    dialect = engine_dialect(backend)
+    if dialect is None:
+        raise ValueError(f"the materialization store {backend!r} has no SQLGlot dialect")
+    return dialect
 
 
 async def drop_env_store(dsn: str, org_id: str, env: str) -> str | None:
@@ -63,15 +98,16 @@ async def drop_env_store(dsn: str, org_id: str, env: str) -> str | None:
 
     # REQ-615: and the schema of any session's temporary tables a stopped process left behind.
     temp_prefix = org_schema(org_id, env) + TEMP_INFIX
+    dialect = _store_dialect(dsn)
     async with store_connection(dsn) as conn:
-        await conn.execute_core(text(f'DROP SCHEMA IF EXISTS "{export}" CASCADE'))
-        await conn.execute_core(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
+        await conn.execute_core(text(_drop_schema(export).sql(dialect)))
+        await conn.execute_core(text(_drop_schema(schema).sql(dialect)))
         names = (
             await conn.execute_core(text("SELECT schema_name FROM information_schema.schemata"))
         ).fetchall()
         for (name,) in names:
             if name.startswith((synthetic_prefix, temp_prefix)):
-                await conn.execute_core(text(f'DROP SCHEMA IF EXISTS "{name}" CASCADE'))
+                await conn.execute_core(text(_drop_schema(name).sql(dialect)))
     log.info("Environment %r dropped its replicas schema %s", env, schema)
     return schema
 
@@ -86,7 +122,7 @@ async def drop_synthetic_schema(dsn: str, schema: str) -> None:
     if SYNTHETIC_INFIX not in schema or not is_replicas_schema(schema):
         raise ValueError(f"{schema!r} is not a synthetic dataset's schema")
     async with store_connection(dsn) as conn:
-        await conn.execute_core(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
+        await conn.execute_core(text(_drop_schema(schema).sql(_store_dialect(dsn))))
     log.info("Dropped synthetic dataset schema %s", schema)
 
 
@@ -100,9 +136,8 @@ async def drop_synthetic_table(dsn: str, schema: str, table: str) -> None:
 
     if SYNTHETIC_INFIX not in schema or not is_replicas_schema(schema):
         raise ValueError(f"{schema!r} is not a synthetic dataset's schema")
-    quoted = '"' + table.replace('"', '""') + '"'
     async with store_connection(dsn) as conn:
-        await conn.execute_core(text(f'DROP TABLE IF EXISTS "{schema}".{quoted}'))
+        await conn.execute_core(text(_drop_table(schema, table).sql(_store_dialect(dsn))))
     log.info("Dropped %s from synthetic dataset schema %s", table, schema)
 
 
@@ -115,11 +150,11 @@ def _embedded_duckdb_file(dsn: str) -> str | None:
     return url.database if url.get_backend_name() == "duckdb" else None
 
 
-async def _drop_in_store(dsn: str, statement: Callable[[str], str]) -> None:
-    """Run ``statement(catalog)`` -- the statement, its names prefixed with ``catalog`` -- in the
-    store at ``dsn``: an embedded DuckDB file through its broker, as every other writer of it --
-    opened beside the broker, the file was held while another session's statement attached it --
-    any other store on a connection of its own."""
+async def _drop_in_store(dsn: str, statement: Callable[[str | None], exp.Expr]) -> None:
+    """Run ``statement(catalog)`` -- the statement, its names in ``catalog`` when one is given --
+    in the store at ``dsn``: an embedded DuckDB file through its broker, as every other writer of
+    it -- opened beside the broker, the file was held while another session's statement attached
+    it -- any other store on a connection of its own."""
     import asyncio
 
     from sqlalchemy import text
@@ -128,12 +163,13 @@ async def _drop_in_store(dsn: str, statement: Callable[[str], str]) -> None:
     if path is not None:
         from provisa.federation.materialize_broker import get_broker
 
-        await asyncio.to_thread(get_broker(path).execute, statement("mat_store."))
+        written = statement("mat_store").sql("duckdb")
+        await asyncio.to_thread(get_broker(path).execute, written)
         return
     from provisa.federation.store_writer import store_connection
 
     async with store_connection(dsn) as conn:
-        await conn.execute_core(text(statement("")))
+        await conn.execute_core(text(statement(None).sql(_store_dialect(dsn))))
 
 
 def _temp_schema_checked(schema: str) -> None:
@@ -146,11 +182,10 @@ def _temp_schema_checked(schema: str) -> None:
 async def drop_temp_schema(dsn: str, schema: str) -> None:
     """Remove the schema of one session's temporary tables from the store at ``dsn`` (REQ-615)."""
     _temp_schema_checked(schema)
-    await _drop_in_store(dsn, lambda catalog: f'DROP SCHEMA IF EXISTS {catalog}"{schema}" CASCADE')
+    await _drop_in_store(dsn, lambda catalog: _drop_schema(schema, catalog))
 
 
 async def drop_temp_table(dsn: str, schema: str, table: str) -> None:
     """Remove one temporary table from its session's schema in the store at ``dsn`` (REQ-615)."""
     _temp_schema_checked(schema)
-    quoted = '"' + table.replace('"', '""') + '"'
-    await _drop_in_store(dsn, lambda catalog: f'DROP TABLE IF EXISTS {catalog}"{schema}".{quoted}')
+    await _drop_in_store(dsn, lambda catalog: _drop_table(schema, table, catalog))
