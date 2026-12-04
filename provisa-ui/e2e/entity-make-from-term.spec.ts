@@ -17,7 +17,8 @@
 // an integer key column is offered no role (there is no surrogate role) and starts as not a source,
 // and a foreign key is shown read-only as referencing the entity through its relationship. Amended
 // 2026-12-03: an alias text column shows its separator, and an alias array column shows that it is
-// read as a list.
+// read as a list. Amended 2026-12-03 (keyed entities): an integer key column is offered only the
+// authoritative key, and a term whose one grounding is its table's key is made a keyed entity.
 
 import { test, expect, type Page } from "./coverage";
 
@@ -210,6 +211,51 @@ for (const width of [1280, 1900]) {
     await expect(page.getByTestId("term-entity-hidden")).toBeVisible();
     await expect(page.getByTestId("term-entity-submit")).toBeVisible();
     await testInfo.attach(`make-entity-${width}.png`, {
+      body: await page.screenshot({ fullPage: false }),
+      contentType: "image/png",
+    });
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    expect(overflow, "page wider than the window").toBeLessThanOrEqual(0);
+  });
+}
+
+/** REQ-2281 (amended 2026-12-03): the pet store's inquiry, which has no name: one grounding, its
+ * table's integer key. */
+const INQUIRY_GROUNDINGS = (termId: number) => ({
+  ...GROUNDINGS(termId),
+  hidden_groundings: 0,
+  groundings: [
+    {
+      ...GROUNDINGS(termId).groundings[2],
+      term_name: "inquiry",
+      domain_id: "pet-store",
+      table_name: "inquiries",
+      data_type: "bigint",
+    },
+  ],
+});
+
+for (const width of [1280, 1900]) {
+  test(`Make an entity offers a key the authoritative key at ${width}px`, async ({
+    page,
+  }, testInfo) => {
+    await termsAre(page, null);
+    await page.route(/\/admin\/entities\/terms\/\d+\/groundings$/, (route) => {
+      const termId = Number(route.request().url().split("/").at(-2));
+      return route.fulfill({ json: INQUIRY_GROUNDINGS(termId) });
+    });
+    await page.setViewportSize({ width, height: 900 });
+    await openFirstTerm(page);
+    await page.getByTestId("term-make-entity").click();
+    const role = page.getByTestId("term-entity-role-1.id");
+    await expect(role).toHaveValue("Not a source");
+    await role.click();
+    await page.getByRole("option", { name: "Authoritative key" }).click();
+    await expect(role).toHaveValue("Authoritative key");
+    await expect(page.getByTestId("term-entity-kind-1.id")).toHaveCount(0);
+    await testInfo.attach(`make-keyed-entity-${width}.png`, {
       body: await page.screenshot({ fullPage: false }),
       contentType: "image/png",
     });

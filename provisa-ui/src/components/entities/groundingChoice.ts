@@ -12,7 +12,7 @@
 // identifier's kind, an attribute's name; a name and an alias take none), an attribute's
 // survivorship rule and an alias text column's separator (amended 2026-12-03) -- as
 // GroundingRolesFields edits it and the server takes it. Amended 2026-12-02: there is no surrogate
-// role, and an integer key column is never a grounding.
+// role, and an integer key column is a grounding only as an authoritative key (amended 2026-12-03).
 
 import {
   GROUNDING_ROLES,

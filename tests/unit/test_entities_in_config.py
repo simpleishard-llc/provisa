@@ -287,10 +287,12 @@ KEYED: dict[str, Any] = {
     "groundings": [{"table": "inquiries", "column": "id", "role": "key"}],
     "canonical": [{"table": "inquiries", "column": "id"}],
 }
+#: The inquiries table's Class term, which holds its key (REQ-2141): a key follows its table's
+#: class and is never moved to another term.
 INQUIRY: dict[str, Any] = {
-    "name": "customer inquiry",
+    "name": "inquiry",
     "definition": "A prospective adopter's question",
-    "domains": ["entities"],
+    "domains": ["sales"],
 }
 
 
@@ -309,7 +311,7 @@ async def test_a_keyed_entity_is_declared_by_its_authoritative_key_alone(
     async with _store(control_plane, monkeypatch) as conn:
         raw = _keyed_raw(KEYED)
         await _apply(conn, raw)
-        entity = await store.get_entity(conn, "customer inquiry")
+        entity = await store.get_entity(conn, "inquiry")
         assert entity is not None
         assert entity["kind"] == "keyed"
         assert await _grounded(conn) == {("inquiries", "id", "key", None, None)}
@@ -335,7 +337,7 @@ async def test_a_keyed_entity_declaring_no_canonical_source_takes_its_authoritat
 ):
     async with _store(control_plane, monkeypatch) as conn:
         await _apply(conn, _keyed_raw({"kind": "keyed", "groundings": KEYED["groundings"]}))
-        entity = await store.get_entity(conn, "customer inquiry")
+        entity = await store.get_entity(conn, "inquiry")
         assert entity is not None
         assert [c["column_name"] for c in entity["canonical"]] == ["id"]
 
@@ -343,23 +345,25 @@ async def test_a_keyed_entity_declaring_no_canonical_source_takes_its_authoritat
 @pytest.mark.parametrize(
     ("block", "named"),
     [
-        # An authoritative key is its table's key, nothing else.
+        # An authoritative key has no key space.
         (
             {
                 "kind": "keyed",
-                "groundings": [{"table": "inquiries", "column": "subject", "role": "key"}],
+                "groundings": [
+                    {"table": "inquiries", "column": "id", "role": "key", "key_space": "inquiry"}
+                ],
             },
-            "entity 'customer inquiry': Column 'subject' is not its table's key",
+            "entity 'inquiry': A name, an alias and an authoritative key have no key space",
         ),
         # A resolved entity takes no authoritative key.
         (
             {"groundings": KEYED["groundings"]},
-            "entity 'customer inquiry': Term 'customer inquiry' has no text grounding",
+            "entity 'inquiry': Term 'inquiry' has no text grounding",
         ),
         # A keyed entity's one canonical source is its authoritative key.
         (
             {**KEYED, "canonical": [{"table": "inquiries", "column": "subject"}]},
-            "entity 'customer inquiry': Entity 'customer inquiry' is keyed",
+            "entity 'inquiry': Entity 'inquiry' is keyed",
         ),
     ],
 )
