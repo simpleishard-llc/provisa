@@ -530,15 +530,9 @@ def requirements(path: str, body: dict[str, Any], source: Tree) -> set[str]:
         )
     elif kind == "glossary_terms":
         needs.update(edge["to"] for edge in body.get("edges") or [])
-        # REQ-2281 (amended 2026-12-03): its entity block's canonical sources' tables, and the
-        # terms whose entities its edge types point at.
+        # REQ-2281 (amended 2026-12-03): its entity block's canonical sources' tables.
         for block in body.get("entity") or []:
             needs.update(c["table"] for c in block.get("canonical") or [])
-            needs.update(
-                kind_path(KIND_DIRS["glossary_terms"], et["to_entity"])
-                for et in block.get("edge_types") or []
-                if et.get("to_entity") is not None
-            )
     elif kind == "metrics":
         needs.update(_metric_tables(body.get("expression"), source))
         if body.get("term") is not None:  # REQ-2243: the term the metric names

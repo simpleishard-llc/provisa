@@ -971,6 +971,9 @@ class GlossaryTermEdgeConfig(BaseModel):  # REQ-1641
 
     to: str
     rel_type: str = "KIND_OF"
+    #: REQ-2281 rule 3 (amended 2026-12-03): a PART_OF or RELATED_TO edge's optional entity edge
+    #: name, upper snake case.
+    alias: str | None = None
 
     @field_validator("rel_type")
     @classmethod
@@ -980,6 +983,15 @@ class GlossaryTermEdgeConfig(BaseModel):  # REQ-1641
         if v not in TERM_EDGE_TYPES:
             raise ValueError(f"rel_type must be one of {TERM_EDGE_TYPES}")
         return v
+
+    @model_validator(mode="after")
+    def _alias_fits(self) -> "GlossaryTermEdgeConfig":
+        from provisa.core.glossary import edge_alias_refusal
+
+        refused = edge_alias_refusal(self.rel_type, self.alias)
+        if refused is not None:
+            raise ValueError(refused)
+        return self
 
 
 class GlossaryTermDeprecation(BaseModel):  # REQ-2144

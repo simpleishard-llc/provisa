@@ -593,10 +593,6 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
     known_sources = {_name_of(p)[0] for p in tree if table_of(p) == "sources"}
     known_domains = {_domain_id_of(p) for p in tree if table_of(p) == "domains"}
     known_commands = {_name_of(p)[0] for p in tree if table_of(p) == COMMANDS_DIR}
-    # REQ-2281 (amended 2026-12-03): an entity is its term's entity block, named as its term is.
-    known_entities = {
-        _name_of(p)[0] for p in tree if table_of(p) == "glossary_terms" and tree[p].get("entity")
-    }
 
     def resolve_table(path: str, inside: str, what: str) -> int:
         if path not in table_id:
@@ -710,7 +706,6 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
             for rel in nested["relationships"]:
                 target = rel.pop("target", None)
                 via = rel.pop("via", None)
-                edge_decision = rel.pop("entity_edge_decision", None)  # REQ-2281
                 rows["relationships"].append(
                     {
                         **rel,
@@ -723,10 +718,6 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
                         ),
                     }
                 )
-                if edge_decision is not None:  # REQ-2281: entity edge-type decision for this rel
-                    rows["entity_relationship_edges"].append(
-                        {**edge_decision, "relationship_id": rel["id"]}
-                    )
             table_rules = policies(
                 nested["row_policies"], path, _rule_owner(path, None, None, None), table_id=tid
             )
@@ -778,7 +769,7 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
             gid = term_id[path]
             rows["glossary_terms"].append({**own, "id": gid})
             for block in nested["entity"]:  # REQ-2281 (amended 2026-12-03): the term's entity
-                block_own, block_nested = _split(block, "aliases", "edge_types")
+                block_own, block_nested = _split(block, "aliases")
                 # The entity's name is its term's, which a rename of the term may not change.
                 name = block_own.pop("name")
                 if name != _name_of(path)[0]:
@@ -795,20 +786,13 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
                 rows["entities"].append({**block_own, "name": name, "term_id": gid})
                 for alias in block_nested["aliases"]:
                     rows["entity_aliases"].append({**alias, "entity": name})
-                for et in block_nested["edge_types"]:  # REQ-2281: entity relationship types
-                    to_entity = et.get("to_entity")
-                    if to_entity not in known_entities:
-                        problems.append(
-                            f"{path!r} declares edge type {et.get('name')!r} whose to_entity "
-                            f"{to_entity!r} is not in this tree"
-                        )
-                    rows["entity_edge_types"].append({**et, "from_entity": name})
             for edge in nested["edges"]:
                 rows["glossary_term_edges"].append(
                     {
                         "from_term_id": gid,
                         "to_term_id": resolve_term(edge["to"], path),
                         "rel_type": edge["rel_type"],
+                        "alias": edge.get("alias"),  # REQ-2281 rule 3: absent when unset
                     }
                 )
             for expert in nested["experts"]:

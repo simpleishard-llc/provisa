@@ -999,6 +999,8 @@ glossary_term_edges = Table(
         "to_term_id", Integer, ForeignKey("glossary_terms.id", ondelete="CASCADE"), nullable=False
     ),
     Column("rel_type", Text, nullable=False),
+    # REQ-2281 rule 3 (amended 2026-12-03): the optional name its entity edges are served under.
+    Column("alias", Text),
     Column("tenant_id", Uuid),
     UniqueConstraint("from_term_id", "to_term_id", "rel_type"),
     CheckConstraint(
@@ -1281,84 +1283,12 @@ entity_text_edges = Table(
     ),
 )
 
-# REQ-2281 (amended 2026-11-30): the closed list of entity relationship types (schema.sql).
-entity_edge_types = Table(
-    "entity_edge_types",
-    metadata,
-    Column("name", Text, primary_key=True),
-    Column("from_entity", Text, ForeignKey("entities.name"), nullable=False),
-    Column("to_entity", Text, ForeignKey("entities.name"), nullable=False),
-    Column("inverse_name", Text, nullable=False, unique=True),
-    Column("hierarchical", Boolean, nullable=False, server_default=false()),
-    Column("transitive", Boolean, nullable=False, server_default=false()),
-    Column("description", Text),
-    Column("created_by", Text),
-    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
-    Column("tenant_id", Uuid),
-    CheckConstraint("inverse_name <> name", name="entity_edge_types_inverse_differs"),
-)
-
-# REQ-2281 (amended 2026-12-01, edges follow from the relationship kind, REQ-2371): the decision
-# on an association relationship's entity edges -- accepted, applied by its hybrid score (auto),
-# rejected, or the model's scored guess waiting for review (proposed) (schema.sql).
-entity_relationship_edges = Table(
-    "entity_relationship_edges",
-    metadata,
-    Column(
-        "relationship_id",
-        Text,
-        ForeignKey("relationships.id", ondelete="CASCADE"),
-        primary_key=True,
-    ),
-    Column("state", Text, nullable=False),
-    Column("edge_type", Text),
-    Column("guess", Text),
-    Column("guess_confidence", Float),
-    Column("guess_error", Text),
-    Column("options", JSON(none_as_null=True)),
-    Column("signals", JSON(none_as_null=True)),
-    Column("score", Float),
-    Column("auto_undone", Boolean, nullable=False, server_default=false()),
-    Column("reason", Text),
-    Column("decided_by", Text),
-    Column("decided_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
-    Column("tenant_id", Uuid),
-    CheckConstraint(
-        "state IN ('proposed', 'auto', 'accepted', 'rejected')",
-        name="entity_relationship_edges_state_check",
-    ),
-    CheckConstraint(
-        "(state = 'auto' OR state = 'accepted') = (edge_type IS NOT NULL)",
-        name="entity_relationship_edges_typed",
-    ),
-)
-
-# REQ-2281 (amended 2026-12-01): every decision on a relationship's entity edges, in order
-# (schema.sql).
-entity_relationship_edge_log = Table(
-    "entity_relationship_edge_log",
-    metadata,
-    Column("id", Integer, primary_key=True, autoincrement=True),
-    Column("relationship_id", Text, nullable=False),
-    Column("action", Text, nullable=False),
-    Column("edge_type", Text),
-    Column("score", Float),
-    Column("reason", Text),
-    Column("acted_by", Text),
-    Column("acted_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
-    Column("tenant_id", Uuid),
-    CheckConstraint(
-        "action IN ('auto', 'accept', 'reject', 'reopen', 'undo')",
-        name="entity_relationship_edge_log_action_check",
-    ),
-)
-
 # REQ-2281 EXCLUSION of an edge, reversible, never hard-deleted (schema.sql).
 entity_edge_exclusions = Table(
     "entity_edge_exclusions",
     metadata,
     Column("id", Integer, primary_key=True, autoincrement=True),
-    Column("edge_type", Text, ForeignKey("entity_edge_types.name"), nullable=False),
+    Column("edge_type", Text, nullable=False),
     Column("from_key", Text, nullable=False),
     Column("to_key", Text, nullable=False),
     Column("domain_id", Text),

@@ -171,6 +171,10 @@ tables:
   schema: org_default
   table: _term_edges
   columns:
+  - name: alias
+    data_type: text
+    visible_to:
+    - viewer
   - name: from_term
     data_type: text
     visible_to:
@@ -273,6 +277,10 @@ tables:
     - viewer
   - name: deprecated
     data_type: boolean
+    visible_to:
+    - viewer
+  - name: entity_kind
+    data_type: text
     visible_to:
     - viewer
   - name: export_excluded

@@ -36,7 +36,6 @@ from provisa.entities.graph import (
     EdgeExclusion,
     EdgeSource,
     EdgeType,
-    check_type,
     edge_observation_select,
     find_cycle,
     typings,
@@ -62,63 +61,12 @@ COMPANY = Entity(name="company")
 ENTITIES = {"lei": LEI}
 
 
-# -- the type rules ------------------------------------------------------------------------------
-
-
-def _refusal(new, listed=(), entities=("lei", "company", "person")) -> str:
-    with pytest.raises(EntityRefused) as caught:
-        check_type(new, list(listed), list(entities))
-    return caught.value.code
-
-
-def test_a_type_joins_the_list_when_its_rules_hold():
-    check_type(PARENT, [EMPLOYS], ["lei", "company", "person"])
-
-
-def test_a_type_name_and_its_inverse_are_upper_snake_case():
-    # REQ-2371 (amended 2026-12-02): names follow the Cypher convention for relationship types.
-    for name, inverse in (
-        ("ParentOf", "CHILD_OF"),
-        ("PARENT_OF", "Child"),
-        ("parent_of", "CHILD_OF"),
-        ("PARENT_OF", "child_of"),
-        ("PARENT OF", "CHILD_OF"),
-        ("_PARENT_OF", "CHILD_OF"),
-        ("PARENT_OF", "1CHILD"),
-    ):
-        assert _refusal(EdgeType(name, "lei", "lei", inverse)) == "entity.edge_type_bad_name"
-    check_type(EdgeType("HAS_SUBSIDIARY_2", "lei", "lei", "SUBSIDIARY_OF"), [], ["lei"])
+# -- the type ---------------------------------------------------------------------------------
+# REQ-2281 rule 11 (amended 2026-12-03): the closed list of types and its rules are retired.
 
 
 def test_a_type_is_served_to_cypher_under_its_own_name():
     assert (PARENT.cypher_type, PARENT.inverse_cypher_type) == ("PARENT_OF", "CHILD_OF")
-
-
-def test_a_type_needs_an_inverse_name_of_its_own():
-    assert _refusal(EdgeType("PEER_OF", "lei", "lei", "PEER_OF")) == "entity.edge_type_inverse_same"
-
-
-def test_a_type_names_entities_that_exist():
-    assert _refusal(EdgeType("OWNS", "lei", "asset", "OWNED_BY")) == "entity.not_found"
-
-
-def test_a_hierarchical_or_transitive_type_relates_an_entity_to_itself():
-    for flags in ({"hierarchical": True}, {"transitive": True}):
-        new = EdgeType("EMPLOYS", "company", "person", "EMPLOYED_BY", **flags)
-        assert _refusal(new) == "entity.edge_type_not_self"
-
-
-def test_a_name_or_inverse_name_already_on_the_list_is_refused():
-    assert _refusal(EdgeType("CHILD_OF", "lei", "lei", "X_OF"), [PARENT]) == (
-        "entity.edge_type_name_taken"
-    )
-    assert _refusal(EdgeType("X_OF", "lei", "lei", "PARENT_OF"), [PARENT]) == (
-        "entity.edge_type_name_taken"
-    )
-
-
-def test_a_name_an_entitys_hub_relationship_is_served_under_is_refused():
-    assert _refusal(EdgeType("IS_LEI", "lei", "lei", "LEI_OF")) == "entity.edge_type_name_taken"
 
 
 # -- declarations --------------------------------------------------------------------------------
@@ -755,16 +703,3 @@ def test_no_relationship_is_generated_until_its_hubs_and_edge_table_are_built():
         built=lambda t: t.table_name == EDGE_TABLE,
     )
     assert len(tables) == 1 and rels == []
-
-
-def test_a_decision_without_options_stores_them_as_sql_null():
-    # REQ-2281 (amended 2026-12-01): a relationship's edge decision with no guess yet scored binds
-    # its absent options and signals as SQL NULL, never the JSON value null.
-    from sqlalchemy.dialects import postgresql
-
-    from provisa.core.schema_org import entity_relationship_edges
-
-    dialect = postgresql.psycopg.dialect()
-    for column in (entity_relationship_edges.c.options, entity_relationship_edges.c.signals):
-        bind = column.type.dialect_impl(dialect).bind_processor(dialect)
-        assert (None if bind is None else bind(None)) is None

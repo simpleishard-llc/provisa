@@ -13,13 +13,16 @@
 // still holds, since the same toggle also gates whether the heading shows the pencil.
 
 import { useState } from "react";
-import { ActionIcon, Anchor, Button, Group, Table, Text } from "@mantine/core";
+import { ActionIcon, Anchor, Button, Code, Group, Table, Text, TextInput } from "@mantine/core";
 import { Select } from "../Select";
 import type { TFunction } from "i18next";
 import { ArrowLeftRight, Trash2 } from "lucide-react";
 import {
   addGlossaryEdge as postEdge,
+  ALIASED_EDGE_TYPES,
+  EDGE_ALIAS,
   shapeEdges,
+  type GlossaryEdge,
   type GlossaryRelType,
   type GlossaryTermDetail,
   type ResolveShape,
@@ -69,6 +72,14 @@ interface GlossaryRelationshipsProps {
     relType: GlossaryRelType,
     name?: string,
   ) => Promise<void>;
+  /** REQ-2281 rule 3 (amended 2026-12-03): name a PART_OF or RELATED_TO edge's entity edges (null
+   * serves them under the type). Absent where nothing is edited. */
+  setGlossaryEdgeAlias?: (
+    fromId: number,
+    toId: number,
+    relType: GlossaryRelType,
+    alias: string | null,
+  ) => Promise<void>;
   /** REQ-1387 (CHOOSING RELATED_TO OPENS THE ALTERNATIVES): what the new-term form a shape starts
    * needs, and who hears that a term was created. Absent where nothing is edited. */
   newTerm?: {
@@ -101,6 +112,7 @@ export function GlossaryRelationships({
   retypeGlossaryEdge,
   removeGlossaryEdge,
   addGlossaryEdge,
+  setGlossaryEdgeAlias,
   newTerm,
 }: GlossaryRelationshipsProps) {
   const [asked, setAsked] = useState<Asked | null>(null);
@@ -150,6 +162,44 @@ export function GlossaryRelationships({
     const run = () => act(() => retypeGlossaryEdge(from.id, to.id, rel, next));
     if (next === "RELATED_TO") setAsked({ from, to, anyway: run });
     else void run();
+  };
+  // REQ-2281 rule 3: a PART_OF or RELATED_TO edge's alias, the name its entity edges are served
+  // under; typed in place while editing, shown beside the type otherwise.
+  const aliasCell = (edge: GlossaryEdge, from: number, to: number, side: "out" | "in") => {
+    if (!ALIASED_EDGE_TYPES.includes(edge.rel_type)) return <Table.Td />;
+    const alias = edge.alias ?? "";
+    const testId = `glossary-edge-${side}-alias-${edge.term_id}`;
+    if (canEdit && relEditMode && setGlossaryEdgeAlias)
+      return (
+        <Table.Td>
+          <TextInput
+            size="xs"
+            w={170}
+            value={alias}
+            placeholder={edge.rel_type}
+            aria-label={t("glossaryTab.edgeAliasLabel")}
+            error={alias !== "" && !EDGE_ALIAS.test(alias) ? t("glossaryTab.edgeAliasFormat") : null}
+            onChange={(e) =>
+              void setGlossaryEdgeAlias(
+                from,
+                to,
+                edge.rel_type,
+                e.currentTarget.value === "" ? null : e.currentTarget.value,
+              )
+            }
+            data-testid={testId}
+          />
+        </Table.Td>
+      );
+    return (
+      <Table.Td>
+        {alias !== "" && (
+          <Code title={t("glossaryTab.edgeAliasLabel")} data-testid={testId}>
+            {alias}
+          </Code>
+        )}
+      </Table.Td>
+    );
   };
   const currentTermNode = (
     <Text size="sm" fw={500} data-testid="glossary-edge-add-current-term">
@@ -224,6 +274,7 @@ export function GlossaryRelationships({
                   </Text>
                 )}
               </Table.Td>
+              {aliasCell(edge, detail.id, edge.term_id, "out")}
               <Table.Td>
                 <Anchor
                   component="a"
@@ -307,6 +358,7 @@ export function GlossaryRelationships({
                   </Text>
                 )}
               </Table.Td>
+              {aliasCell(edge, edge.term_id, detail.id, "in")}
               <Table.Td>
                 <Text size="sm">{labelOf(detail.id, detail.name, detail.domains)}</Text>
               </Table.Td>

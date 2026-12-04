@@ -8,7 +8,8 @@
     "hideInheriting_other": "Ocultar as {{count}} funções que herdam de {{role}}",
     "inheritsFrom": "Admitida porque herda de {{role}}",
     "noRole": "Nenhuma função",
-    "alsoAdmits_one": "Also admits {{count}} role through inheritance",
-    "alsoAdmits_other": "Also admits {{count}} roles through inheritance"
+    "alsoAdmits_one": "Também admite {{count}} função por herança",
+    "alsoAdmits_many": "Também admite {{count}} de funções por herança",
+    "alsoAdmits_other": "Também admite {{count}} funções por herança"
   }
 }

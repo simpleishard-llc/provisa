@@ -158,7 +158,6 @@ KINDS: dict[str, Kind] = {
     "glossary_term": Kind("glossary_terms", "id"),
     "entity": Kind("entities", "name"),  # REQ-2281
     "entity_exclusion": Kind("entity_exclusions", "id"),  # REQ-2281
-    "entity_edge_type": Kind("entity_edge_types", "name"),  # REQ-2281
     "entity_edge_exclusion": Kind("entity_edge_exclusions", "id"),  # REQ-2281
     "tag": Kind("tags", "id"),
     "tag_assignment": Kind("tag_assignments", "id"),
@@ -381,15 +380,9 @@ REFERENCES: tuple[Reference, ...] = (
     _part("entity_groundings", "term_id", "glossary_term"),
     _part("entity_groundings", "table_id", "table"),
     # REQ-2281: an entity's aliases go with it. Its exclusions (reversible history, never
-    # hard-deleted) and the edge types naming it as an end have no cascade, so they block it.
+    # hard-deleted) have no cascade, so they block it.
     _part("entity_aliases", "entity", "entity"),
     _dep("entity_exclusions", "entity", "entity", "entity_exclusion", "id"),
-    _dep("entity_edge_types", "from_entity", "entity", "entity_edge_type", "name"),
-    _dep("entity_edge_types", "to_entity", "entity", "entity_edge_type", "name"),
-    # REQ-2281: an edge exclusion is history that names its edge type (no cascade): it blocks it.
-    _dep("entity_edge_exclusions", "edge_type", "entity_edge_type", "entity_edge_exclusion", "id"),
-    # REQ-2281: a relationship's entity-edge decision goes with the relationship.
-    _part("entity_relationship_edges", "relationship_id", "relationship"),
     # REQ-2243: a metric names a term only for its meaning, so it outlives the term: deleting the
     # term leaves the metric unnamed (ON DELETE SET NULL) and nothing blocks.
     _link("metrics", "term_id", "glossary_term"),

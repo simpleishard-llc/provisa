@@ -22,6 +22,8 @@ import {
   removeGlossaryEdge,
   removeGlossaryExpert,
   retypeGlossaryEdge,
+  setGlossaryEdgeAlias,
+  ALIASED_EDGE_TYPES,
   ungroundCommandColumn,
   ungroundTermTable,
   updateGlossaryTerm,
@@ -170,16 +172,45 @@ export function changes(term: GlossaryTermDetail, tables: number[], draft: TermD
   const now = edges(draft.edgesOut, draft.edgesIn);
   const gone = [...was].filter(([k]) => !now.has(k)).map(([, e]) => e);
   const added = [...now].filter(([k]) => !was.has(k)).map(([, e]) => e);
+  // REQ-2281 rule 3: each edge's alias, as stored and as drafted, by its key.
+  const aliases = (outgoing: GlossaryEdge[], incoming: GlossaryEdge[]) =>
+    new Map([
+      ...outgoing.map((e) => [edgeKey(term.id, e.term_id, e.rel_type), e.alias ?? null] as const),
+      ...incoming.map((e) => [edgeKey(e.term_id, term.id, e.rel_type), e.alias ?? null] as const),
+    ]);
+  const wasAlias = aliases(term.edges_out, term.edges_in);
+  const nowAlias = aliases(draft.edgesOut, draft.edgesIn);
+  // The alias the server holds once the edges are added, retyped and removed: a kept edge's own;
+  // a retyped edge's old one while its new type takes one (the server carries it); an added
+  // edge's drafted one.
+  const stored = new Map(
+    [...now.keys()].filter((k) => was.has(k)).map((k) => [k, wasAlias.get(k) ?? null] as const),
+  );
   // An edge between the same two terms whose type changed is retyped, not removed and re-added.
   for (const [from, to, rel] of gone) {
     const i = added.findIndex(([f, t]) => f === from && t === to);
     if (i >= 0) {
       const next = added.splice(i, 1)[0][2];
+      const carried = ALIASED_EDGE_TYPES.includes(next)
+        ? (wasAlias.get(edgeKey(from, to, rel)) ?? null)
+        : null;
+      stored.set(edgeKey(from, to, next), carried);
       out.push({ field: "relationships", run: () => retypeGlossaryEdge(from, to, rel, next) });
     } else out.push({ field: "relationships", run: () => removeGlossaryEdge(from, to, rel) });
   }
-  for (const [from, to, rel] of added)
-    out.push({ field: "relationships", run: () => addGlossaryEdge(from, to, rel) });
+  for (const [from, to, rel] of added) {
+    const alias = nowAlias.get(edgeKey(from, to, rel)) ?? null;
+    stored.set(edgeKey(from, to, rel), alias);
+    out.push({ field: "relationships", run: () => addGlossaryEdge(from, to, rel, alias) });
+  }
+  for (const [key, [from, to, rel]] of now) {
+    const alias = nowAlias.get(key) ?? null;
+    if (alias !== (stored.get(key) ?? null))
+      out.push({
+        field: "relationships",
+        run: () => setGlossaryEdgeAlias(from, to, rel, alias),
+      });
+  }
 
   for (const e of term.experts)
     if (!draft.experts.some((d) => d.user_id === e.user_id && d.kind === e.kind))

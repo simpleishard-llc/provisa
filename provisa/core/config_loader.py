@@ -1408,7 +1408,7 @@ async def _load_after_tables(  # REQ-1919
                     f"glossary term {gt.name!r} has an edge to {edge.to!r}, "
                     "which does not exist in this config or the catalog"
                 )
-            await glossary_repo.add_edge(conn, from_id, target_id, edge.rel_type)
+            await glossary_repo.add_edge(conn, from_id, target_id, edge.rel_type, edge.alias)
 
     # 10.6 Class terms (REQ-2141): resolved by name, like the edges above, once every term the
     # config declares or derives exists and every table has its columns (a class needs a key).
@@ -2374,18 +2374,16 @@ async def reset_model(conn: "Connection") -> None:  # REQ-1919
     # REQ-1591: taken before the tables go — a term's domains are derived from its refs.
     refs_before = await glossary_repo.before_ref_removal(conn)
     # REQ-2281 (amended 2026-12-03): entities are declared in a configuration, and a steward's
-    # exclusions and edge types are an admin's; they go first, ahead of the terms they name.
+    # exclusions are an admin's; they go first, ahead of the terms they name.
     from provisa.core.schema_org import (
         entities,
         entity_column_rules,
-        entity_edge_types,
         entity_exclusions,
         entity_groundings,
     )
 
     for entity_table in (
         entity_exclusions,
-        entity_edge_types,
         entity_column_rules,
         entity_groundings,
         entities,  # its aliases go with it (ON DELETE CASCADE)

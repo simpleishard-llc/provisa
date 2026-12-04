@@ -118,9 +118,16 @@ def _readable(allowed: frozenset[str] | None, domain_id: str) -> bool:
 
 
 def _type_row(t: "EdgeType") -> dict:
-    from provisa.api.admin.entity_graph_router import _type_row as row
-
-    return row(t)
+    return {
+        "name": t.name,
+        "from_entity": t.from_entity,
+        "to_entity": t.to_entity,
+        "inverse_name": t.inverse_name,
+        "hierarchical": t.hierarchical,
+        "transitive": t.transitive,
+        "description": t.description,
+        "cypher_type": t.cypher_type,
+    }
 
 
 def _relationship_types(types: "list[EdgeType]", entity: str) -> list[dict]:

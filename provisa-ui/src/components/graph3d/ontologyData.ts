@@ -280,7 +280,7 @@ function termSelection(s: QueryScope): Selection {
   if (s.layers.has("ontology")) {
     rels.edgesOut = {
       sel: {
-        fields: ["id", "from_term_id", "to_term_id", "rel_type"],
+        fields: ["id", "from_term_id", "to_term_id", "rel_type", "alias"],
         rels: { targetTerm: { sel: end } },
       },
       where: edgeWhere("target_term"),
@@ -289,7 +289,7 @@ function termSelection(s: QueryScope): Selection {
     if (depth > 0)
       rels.edgesIn = {
         sel: {
-          fields: ["id", "from_term_id", "to_term_id", "rel_type"],
+          fields: ["id", "from_term_id", "to_term_id", "rel_type", "alias"],
           rels: { sourceTerm: { sel: end } },
         },
         where: edgeWhere("source_term"),
@@ -578,6 +578,7 @@ export function termEdges(terms: TermRow[]): TermEdgeRow[] {
         fromTermId: e.fromTermId,
         toTermId: e.toTermId,
         relType: e.relType,
+        alias: e.alias ?? null,
       });
   return [...out.values()];
 }
@@ -726,6 +727,9 @@ export interface TermEdgeRow {
   fromTermId: number;
   toTermId: number;
   relType: string;
+  /** REQ-2281 rule 3 (amended 2026-12-03): a PART_OF or RELATED_TO edge's optional entity edge
+   * name, which the entity map labels it by. */
+  alias?: string | null;
 }
 
 /** A term's standing: its status, set by people (REQ-1387). The graph names a term by its title
@@ -759,11 +763,20 @@ function builder() {
     kind: GraphEdge["kind"],
     label?: string,
     layers?: LayerId[],
+    alias?: string | null,
   ) => {
     const id = `${kind}:${a}>${b}${label ? `:${label}` : ""}`;
     const seen = out.get(id);
     if (!seen)
-      out.set(id, { id, a, b, kind, ...(label ? { label } : {}), ...(layers ? { layers } : {}) });
+      out.set(id, {
+        id,
+        a,
+        b,
+        kind,
+        ...(label ? { label } : {}),
+        ...(layers ? { layers } : {}),
+        ...(alias ? { alias } : {}),
+      });
     else widen(seen, layers);
   };
   const graph = (): GraphData => ({ nodes: [...nodes.values()], edges: [...out.values()] });
@@ -818,7 +831,7 @@ function termEdgesDrawn(b: Builder, edges: TermEdgeRow[]) {
   for (const e of edges) {
     const a = termNode(e.fromTermId);
     const z = termNode(e.toTermId);
-    if (b.nodes.has(a) && b.nodes.has(z)) b.edge(a, z, "term_edge", e.relType);
+    if (b.nodes.has(a) && b.nodes.has(z)) b.edge(a, z, "term_edge", e.relType, undefined, e.alias);
   }
 }
 

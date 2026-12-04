@@ -269,6 +269,8 @@
     "stewardshipFilter": "筛选术语",
     "stewardshipColTerm": "术语",
     "stewardshipColStatus": "状态",
-    "stewardshipColApprove": "批准后可到达数据"
+    "stewardshipColApprove": "批准后可到达数据",
+    "edgeAliasLabel": "实体边名称",
+    "edgeAliasFormat": "请使用大写字母加下划线，例如 WORKS_FOR。"
   }
 }

@@ -87,6 +87,24 @@ describe("the entity map", () => {
     );
   });
 
+  // REQ-2281 rule 3 (amended 2026-12-03): a link between two entities is named by its alias when
+  // one is set; its type still decides that it is drawn, and the ontology's diagram keeps the type.
+  it("names a link between two entities by its alias, the ontology by its type", () => {
+    const aliased: GraphData = {
+      ...DATA,
+      edges: DATA.edges.map((e) => (e.id === "e1" ? { ...e, alias: "DEALS_WITH" } : e)),
+    };
+    const d = laneDiagram(aliased, aliased, new Set(), true);
+    const between = [...d.links, ...d.arcs]
+      .filter((k) => d.lane.get(k.from) === "entity" && d.lane.get(k.to) === "entity")
+      .map((k) => k.label)
+      .sort();
+    expect(between).toEqual(["DEALS_WITH", "PART_OF"]);
+    const ontology = laneDiagram(aliased, aliased, new Set());
+    expect([...ontology.links, ...ontology.arcs].map((k) => k.label)).toContain("RELATED_TO");
+    expect([...ontology.links, ...ontology.arcs].map((k) => k.label)).not.toContain("DEALS_WITH");
+  });
+
   it("brings an entity's terms, their columns and those columns' tables forward", () => {
     const reached = connectedTo(flipped(), "term:1").nodes;
     expect(reached.has("term:3")).toBe(true);

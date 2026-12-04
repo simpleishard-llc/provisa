@@ -125,11 +125,15 @@ export function laneDiagram(
   const arcs: LaneLink[] = [];
   const edgeId = (e: Omit<GraphEdge, "id">) =>
     `${e.kind}:${e.a}>${e.b}${e.kind === "term_edge" && e.label ? `:${e.label}` : ""}`;
-  const add = (e: Omit<GraphEdge, "id">, from: string, to: string) => {
+  // REQ-2281 rule 3 (amended 2026-12-03): on the entity map a link between two entities is named
+  // by its alias when one is set; its type still decides whether it is drawn.
+  const named = (e: Pick<GraphEdge, "label" | "alias">): string | undefined =>
+    entities && e.alias ? e.alias : e.label;
+  const add = (e: Omit<GraphEdge, "id">, from: string, to: string, label = e.label) => {
     // Term links of two types between two terms are two lines (graphModel's rule).
     const id = edgeId(e);
     edges.push({ ...e, id });
-    links.push({ id, from, to, ...(e.kind === "term_edge" && e.label ? { label: e.label } : {}) });
+    links.push({ id, from, to, ...(e.kind === "term_edge" && label ? { label } : {}) });
   };
 
   // Between the terms drawn, every link the filters keep, each type its own: a rank edge sets the
@@ -150,10 +154,11 @@ export function laneDiagram(
       // entities; links among the other terms are the ontology's.
       continue;
     } else if (edgeClass(e) === "rank")
-      add({ a: e.a, b: e.b, kind: e.kind, label: e.label }, e.b, e.a);
+      add({ a: e.a, b: e.b, kind: e.kind, label: e.label }, e.b, e.a, named(e));
     else {
       edges.push({ a: e.a, b: e.b, kind: e.kind, label: e.label, id });
-      arcs.push({ id, from: e.a, to: e.b, ...(e.label ? { label: e.label } : {}) });
+      const name = named(e);
+      arcs.push({ id, from: e.a, to: e.b, ...(name ? { label: name } : {}) });
     }
   }
 
