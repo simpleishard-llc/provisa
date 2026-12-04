@@ -122,6 +122,15 @@
     "linkCount_one": "{{count}} 件のリンク",
     "linkCount_other": "{{count}} 件のリンク",
     "hiddenReferences": "読み取れないドメインの参照：{{count}}",
+    "rungCount": "{{rung}}: {{count}}",
+    "rung": {
+      "locator": "行ロケーター {{space}}",
+      "identifier": "識別子 {{space}}",
+      "key": "権威キー {{space}}",
+      "name": "名前一致",
+      "probabilistic": "確率的一致",
+      "unresolved": "未解決"
+    },
     "edgesTitle": "エッジ",
     "edgesIntro": "このエンティティのエッジを示す登録済みリレーションシップ。エッジはリレーションシップの種類から決まります。リレーションシップページで変更してください。",
     "noEdges": "このエンティティのエッジを示すリレーションシップはありません。",

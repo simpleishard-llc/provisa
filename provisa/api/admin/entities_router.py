@@ -719,7 +719,13 @@ async def entity_references(request: Request, name: str) -> dict:
             domain: {
                 table: {
                     column: [
-                        {"raw_value": link.raw_value, "hub_key": link.hub_key, "score": link.score}
+                        {
+                            "raw_value": link.raw_value,
+                            "hub_key": link.hub_key,
+                            "score": link.score,
+                            "rung": link.rung,
+                            "rung_key_space": link.rung_key_space,
+                        }
                         for link in found
                     ]
                     for column, found in by_column.items()

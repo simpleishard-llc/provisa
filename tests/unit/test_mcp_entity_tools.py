@@ -293,7 +293,7 @@ async def test_resolve_entity_refuses_a_caller_outside_the_entities_domain():
 
 
 def _link_row(entity, hub_key, table, raw, *, role="name", match="exact"):
-    """A link-table row (``build.LINK_COLUMNS``): 13 columns."""
+    """A link-table row (``build.LINK_COLUMNS``): 15 columns."""
     return (
         entity,
         hub_key,
@@ -307,6 +307,8 @@ def _link_row(entity, hub_key, table, raw, *, role="name", match="exact"):
         "row",
         1.0,
         match,
+        "mention" if match == "mention" else "name",
+        None,
         "2026-12-01 00:00:00",
     )
 
@@ -349,7 +351,10 @@ async def _references(allowed, disclosure: str = "count"):
             ),
             (
                 "gleif.gleif_entity_links",
-                [("level1", "lei", "A1", _A1, 1.0), ("level1", "lei", "a1 ", _A1, 1.0)],
+                [
+                    ("level1", "lei", "A1", _A1, 1.0, "identifier", "lei"),
+                    ("level1", "lei", "a1 ", _A1, 1.0, "name", None),
+                ],
             ),
         ]
     )
@@ -381,7 +386,16 @@ async def test_entity_references_groups_the_readable_links_and_counts_the_rest()
     assert answer["references"] == {
         "gleif": {
             "level1": {
-                "lei": [{"raw_value": "A1", "score": 1.0}, {"raw_value": "a1 ", "score": 1.0}]
+                # REQ-2281 (amended 2026-12-04): each with the rung that resolved it.
+                "lei": [
+                    {
+                        "raw_value": "A1",
+                        "score": 1.0,
+                        "rung": "identifier",
+                        "rung_key_space": "lei",
+                    },
+                    {"raw_value": "a1 ", "score": 1.0, "rung": "name", "rung_key_space": None},
+                ]
             }
         }
     }
