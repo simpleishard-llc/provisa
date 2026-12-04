@@ -6,7 +6,7 @@
 
 """The native engine's registry walk attaches only sources it reads LIVE in place (REQ-947/951).
 
-A FETCH/DIRECT source (openapi, graphql_remote, the dq sources) is read from its replica or the API
+A FETCH/DIRECT source (grpc_remote, sparql, the dq sources) is read from its replica or the API
 cache, never attached. The walk must decide that up front from the connector's declared reach, not
 attempt an attach the connector has no face for and swallow the KeyError as "table not queryable"
 for every such table at startup.
@@ -79,13 +79,13 @@ def test_the_walk_skips_fetch_sources_and_attaches_live_ones():
 
     config = SimpleNamespace(
         sources=[
-            _source("petstore-api", "openapi"),  # FETCH: read from its replica, never attached
-            _source("graphql-demo", "graphql_remote"),  # FETCH
+            _source("orders-grpc", "grpc_remote"),  # FETCH: read from its replica, never attached
+            _source("kg-sparql", "sparql"),  # FETCH
             _source("pg", "postgresql"),  # the engine attaches this live
         ],
         tables=[
-            _table("petstore-api", "list_pets"),
-            _table("graphql-demo", "widgets"),
+            _table("orders-grpc", "list_orders"),
+            _table("kg-sparql", "widgets"),
             _table("pg", "orders"),
         ],
     )
@@ -94,8 +94,8 @@ def test_the_walk_skips_fetch_sources_and_attaches_live_ones():
         runtime_sources={},
         tables=[],
         source_catalogs={
-            "petstore-api": "petstore_api",
-            "graphql-demo": "graphql_demo",
+            "orders-grpc": "orders_grpc",
+            "kg-sparql": "kg_sparql",
             "pg": "pg",
         },
     )
@@ -107,7 +107,7 @@ def test_the_walk_skips_fetch_sources_and_attaches_live_ones():
     assert complete is True
     # The skipped FETCH tables are not recorded as refused — they are simply not attached here.
     assert not any(  # noqa: SLF001
-        key[1:] == ("petstore-api", "api", "list_pets")
+        key[1:] == ("orders-grpc", "api", "list_orders")
         for walk in backend._walks.values()  # noqa: SLF001
         for key in walk.refused
     )
