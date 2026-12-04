@@ -70,6 +70,8 @@ SECTION_RIGHTS: dict[str, tuple[str, ...]] = {
     "rls_rules": (_C.MASKING_CONFIG.value,),
     # REQ-2278: a hide rule exercises column_grant and a mask rule masking_config.
     "column_rules": (_C.MASKING_CONFIG.value, _C.COLUMN_GRANT.value),
+    # REQ-2281 (amended 2026-12-03): an entity is a glossary term made an entity.
+    "entities": (_C.GLOSSARY_RW.value,),
     "functions": (_C.TABLE_REGISTRATION.value,),
     "webhooks": (_C.TABLE_REGISTRATION.value,),
     "scheduled_triggers": (_C.QUERY_DEVELOPMENT.value,),  # REQ-1327

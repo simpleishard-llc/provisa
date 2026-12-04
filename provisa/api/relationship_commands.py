@@ -30,8 +30,8 @@ The arguments map onto ``RelationshipInput``, the input those mutations take:
   composite key comma-separated, REQ-1586);
 - ``target_function``: instead of a target table, the code resolver function a computed
   relationship calls (``targetFunctionName``);
-- ``kind``: identity or association (REQ-2371). Given, it confirms the kind; null takes the
-  suggested kind on a create and keeps the stored kind on an update;
+- ``kind``: identity, lookup, hierarchical or related (REQ-2371). Given, it confirms the kind;
+  null takes the suggested kind on a create and keeps the stored kind on an update;
 - ``settings``: a JSON object of ``RelationshipInput``'s other fields by their GraphQL names
   (``cardinality``, ``alias``, ``graphqlAlias``, ``materialize``, ``refreshInterval``,
   ``functionArg``, ``disableCypher``, ``sameEntity``, ``viaTable``, ``parameters``, ``owners``,

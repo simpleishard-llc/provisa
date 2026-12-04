@@ -18,8 +18,8 @@ One server over the harness's PostgreSQL database and a SQLite file the test wri
   page creates it; ``provisa.update_relationship`` changes it and ``provisa.remove_relationship``
   removes it;
 - a role the commands are not granted to is refused on SQL and Cypher, and nothing is stored;
-- a relationship the build refuses (a kind that is neither identity nor association, a name
-  another relationship holds) is refused by name before it is stored.
+- a relationship the build refuses (a kind that is not identity, lookup, hierarchical or related,
+  a name another relationship holds) is refused by name before it is stored.
 
 Lands on the TEST instance only: one real server over a database the harness creates."""
 
@@ -245,7 +245,7 @@ def test_a_relationship_created_by_command_reads_back_as_one_created_on_the_page
                 "graphqlAlias": None,
                 "disableCypher": False,
                 "sameEntity": False,
-                "relationKind": "association",
+                "relationKind": "related",
                 "viaTable": "",
                 "viaSourceColumn": "",
                 "viaTargetColumn": "",
@@ -259,17 +259,17 @@ def test_a_relationship_created_by_command_reads_back_as_one_created_on_the_page
     assert by_page["success"], by_page
 
     [row] = _rows(
-        _sql(server, _create("rel_sql", sql_schema, "sql_sightings", "association", "SEEN_SQL"))
+        _sql(server, _create("rel_sql", sql_schema, "sql_sightings", "related", "SEEN_SQL"))
     )
     assert (row["id"], row["name"], row["kind"], row["status"]) == (
         "sql_sightings",
         "SEEN_SQL",
-        "association",
+        "related",
         "created",
     )
     in_cypher = _cypher(
         server,
-        _create("rel_cypher", cypher_schema, "cypher_sightings", "association", "SEEN_CYPHER"),
+        _create("rel_cypher", cypher_schema, "cypher_sightings", "related", "SEEN_CYPHER"),
     )
     assert in_cypher.status_code == 200, in_cypher.text
 
@@ -339,7 +339,7 @@ def test_update_changes_the_relationship_and_remove_removes_it(server, birds):
 
 def test_a_role_not_granted_the_commands_is_refused_on_sql_and_cypher(server, birds):
     schema = _tables(server, "rel_reader", birds)
-    call = _create("rel_reader", schema, "reader_sightings", "association", "SEEN_READER")
+    call = _create("rel_reader", schema, "reader_sightings", "related", "SEEN_READER")
     in_sql = _sql(server, call, role="reader")
     assert in_sql.status_code != 200, in_sql.text
     in_cypher = _cypher(server, call, role="reader")

@@ -103,7 +103,7 @@ def rels(monkeypatch):
         ):
             # an update keeps the stored values the next surface starts from, and a kind given
             # none: the suggested kind on a create, the stored kind on an update
-            prior = stored.get(input.id, {"values": {}, "kind": "association"})
+            prior = stored.get(input.id, {"values": {}, "kind": "related"})
             kind = prior["kind"] if input.relation_kind is None else input.relation_kind
             stored[input.id] = {"values": prior["values"], "name": input.alias, "kind": kind}
 
@@ -240,7 +240,7 @@ def _page_input(**over):
         "graphql_alias": None,
         "disable_cypher": False,
         "same_entity": False,
-        "relation_kind": "association",
+        "relation_kind": "related",
         "via_table": "",
         "via_source_column": "",
         "via_target_column": "",
@@ -284,11 +284,11 @@ def _held(rels) -> None:
     rels.stored["bird_sightings"] = {
         "values": copy.deepcopy(_STORED_VALUES),
         "name": "SEEN",
-        "kind": "association",
+        "kind": "related",
     }
 
 
-def _row(status: str, name: str | None = "SEEN", kind: str | None = "association") -> dict:
+def _row(status: str, name: str | None = "SEEN", kind: str | None = "related") -> dict:
     return {
         "id": "bird_sightings",
         "name": name,
@@ -305,7 +305,7 @@ _CREATE = (
     "bird_id",
     "birds.main.birds",
     "id",
-    "association",
+    "related",
     json.dumps(_SETTINGS),
 )
 
@@ -620,7 +620,7 @@ class TestStoredAsThePageSendsIt:
             "graphql_alias": None,
             "disable_cypher": False,
             "same_entity": False,
-            "relation_kind": "association",
+            "relation_kind": "related",
             "relation_kind_confirmed": False,
             "via_source_column": None,
             "via_target_column": None,
@@ -665,7 +665,7 @@ class TestStoredAsThePageSendsIt:
         monkeypatch.setattr("provisa.core.repositories.relationship.get", get)
 
         held = await relationship_commands._stored(None, "bird_sightings")
-        assert held == {"values": _STORED_VALUES, "name": "SEEN", "kind": "association"}
+        assert held == {"values": _STORED_VALUES, "name": "SEEN", "kind": "related"}
         assert relationship_commands._relationship_input(held["values"]) == _page_input(
             relation_kind=None
         )

@@ -26,7 +26,7 @@ serial -- is replaced by the REQ-1385 fragment naming what was tagged. Nothing d
 an integer that means something only in the schema it was read from.
 """
 
-# Requirements: REQ-1385, REQ-1489, REQ-1491, REQ-1524, REQ-1526
+# Requirements: REQ-1385, REQ-1489, REQ-1491, REQ-1524, REQ-1526, REQ-2281
 
 from __future__ import annotations
 
@@ -68,6 +68,9 @@ KIND_DIRS: dict[str, str] = {
     "data_products": "data-products",  # REQ-1526
     "erd_layouts": "erd-layouts",  # REQ-2189
     "column_rules": "column-rules",  # REQ-2278
+    # REQ-2281 (amended 2026-12-03): an entity's file. Not ``entities``: that is the Entities
+    # domain's id, whose directory holds its domain file and its hubs' tables.
+    "entities": "entity-models",
 }
 
 #: REQ-2278: what a column rule is keyed on, as the second segment of its path names it.
@@ -275,11 +278,24 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
     meta_links = await _rows(conn, org.table_meta_links, schema)
     assignments = await _rows(conn, org.tag_assignments, schema)
     terms = await _rows(conn, org.glossary_terms, schema)
+    # REQ-2281: a column's confirmed role in its term's entity, written in its table's file beside
+    # the term it grounds, as its glossary ref is.
+    entity_groundings = await _rows(conn, org.entity_groundings, schema)
+    # REQ-2281: an entity's declared relationship types, carried with it as children of the
+    # from_entity's file; and a relationship's accepted/auto edge-type decision, carried inline on
+    # the relationship entry; and a column's formatting rules, carried on the column entry.
+    entity_edge_types_rows = await _rows(conn, org.entity_edge_types, schema)
+    entity_rel_edges = await _rows(conn, org.entity_relationship_edges, schema)
+    entity_col_rules = await _rows(conn, org.entity_column_rules, schema)
 
     rel_names = {r["id"]: (r["alias"] or r["id"]) for r in relationships}
     rel_owner = {r["id"]: r["source_table_id"] for r in relationships}
     tagged = _assignments_for(assignments, rel_names, rel_owner, {r["id"]: r for r in rls})
     term_paths = {t["id"]: kind_path(KIND_DIRS["glossary_terms"], t["name"]) for t in terms}
+    # REQ-2281: lookups for the three remaining carried entity tables.
+    edge_types_by_entity = _by(entity_edge_types_rows, "from_entity")
+    rel_edges_by_rel_id = {r["relationship_id"]: r for r in entity_rel_edges}
+    col_rules_by_key = {(r["table_name"], r["column_name"]): r["rules"] for r in entity_col_rules}
 
     tree: dict[str, dict[str, Any]] = {}
     rls_by_domain = _by([r for r in rls if r["table_id"] is None], "domain_id")
@@ -307,11 +323,13 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
     rels_by_table = _by(relationships, "source_table_id")
     links_by_table = _by(meta_links, "source_table_id")
     refs_by_table = _by(term_refs, "table_id")
+    groundings_by_table = _by(entity_groundings, "table_id")
     rls_by_table = _by(rls, "table_id")
     grants_by_table = _by(write_grants, "table_id")
     tagged_by_table = _by(tagged, "owner_table_id")
     for row in tables:
         table_id = row["id"]
+        table_name_val = row["table_name"]
         own_rels = rels_by_table.get(table_id, [])
         for rel in own_rels:
             # A relationship whose target is a FUNCTION has no target table, and gets no "target"
@@ -322,6 +340,15 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
             # target is one: the serial that named it means nothing in another environment.
             if rel["via_table_id"] is not None:
                 rel["via"] = paths[rel["via_table_id"]]
+            # REQ-2281: the accepted/auto entity edge-type decision for this relationship, if any,
+            # carried inline so it round-trips with the relationship it annotates.
+            if rel["id"] in rel_edges_by_rel_id:
+                er = rel_edges_by_rel_id[rel["id"]]
+                rel["entity_edge_decision"] = {
+                    k: v
+                    for k, v in er.items()
+                    if k not in {"relationship_id", "tenant_id"} and v is not None
+                }
         own_links = [
             {"target": paths[m["target_table_id"]]} for m in links_by_table.get(table_id, [])
         ]
@@ -329,6 +356,18 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
             {"column_name": r["column_name"], "term": term_paths[r["term_id"]]}
             for r in refs_by_table.get(table_id, [])
         ]
+        own_groundings = [
+            {**{k: v for k, v in g.items() if k != "term_id"}, "term": term_paths[g["term_id"]]}
+            for g in groundings_by_table.get(table_id, [])
+        ]
+        # REQ-2281: entity column rules for this table's columns, carried inline on each column
+        # entry. Only columns that have rules are modified; a column with no rules is unchanged.
+        own_cols = []
+        for col in columns_by_table.get(table_id, []):
+            rules = col_rules_by_key.get((table_name_val, col["column_name"]))
+            if rules:
+                col = {**col, "entity_rules": rules}
+            own_cols.append(col)
         # REQ-2141: a proposal is marked, so a deploy keeps it a proposal (derived, not declared)
         # REQ-2130: the table's class_term_id, written as the term's path -- the serial means
         # nothing in another environment.
@@ -345,7 +384,7 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
             columns=Child(
                 "column_name",
                 "table_id",
-                columns_by_table.get(table_id, []),
+                own_cols,
                 table="table_columns",
             ),
             # SORTED AND ADDRESSED BY ``id``, not by alias: alias is nullable, and a null sort key
@@ -373,6 +412,9 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
                 table="table_write_grants",
             ),
             glossary=Child("column_name", "table_id", own_refs, table="glossary_term_refs"),
+            groundings=Child(  # REQ-2281
+                "column_name", "table_id", own_groundings, table="entity_groundings"
+            ),
             # REQ-2130: at most one -- a list only because every child is.
             class_term=Child("term", "table_id", own_class),
             meta_links=Child("target", "source_table_id", own_links, table="table_meta_links"),
@@ -620,6 +662,32 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
 
     for row in await _rows(conn, org.column_rules, schema):  # REQ-2278
         tree[column_rule_path(row)] = entity("column_rules", row)
+
+    # REQ-2281 (amended 2026-12-03): each entity's file, naming its term by the term's path and its
+    # canonical sources' tables by theirs, with its aliases and edge types.
+    aliases_by_entity = _by(await _rows(conn, org.entity_aliases, schema), "entity")
+    for row in await _rows(conn, org.entities, schema):
+        own = {k: v for k, v in row.items() if k != "term_id"}
+        own["term"] = term_paths[row["term_id"]]
+        own["canonical"] = [
+            {"table": paths[int(c["table_id"])], "column_name": c["column_name"]}
+            for c in row["canonical"] or []
+        ]
+        tree[kind_path(KIND_DIRS["entities"], row["name"])] = entity(
+            "entities",
+            own,
+            aliases=Child(
+                "alias", "entity", aliases_by_entity.get(row["name"], []), table="entity_aliases"
+            ),
+            # REQ-2281: the relationship types this entity is the FROM end of, carried in the
+            # entity's file; ``from_entity`` is implicit from the file, so it is dropped.
+            edge_types=Child(
+                "name",
+                "from_entity",
+                edge_types_by_entity.get(row["name"], []),
+                table="entity_edge_types",
+            ),
+        )
 
     rules = await _rows(conn, org.naming_rules, schema)
     if rules:

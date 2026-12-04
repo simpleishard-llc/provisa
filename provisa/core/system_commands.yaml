@@ -975,7 +975,7 @@ functions:
 # A relationship is named by name, its id. source_table and target_table are table addresses
 # source_id.schema.table; source_column and target_column their join columns (a composite key
 # comma-separated); target_function, in place of a target table, the code resolver function a
-# computed relationship calls; kind identity or association (null: the suggested kind on a
+# computed relationship calls; kind identity, lookup, hierarchical or related (null: the suggested kind on a
 # create, the stored kind on an update). settings is a JSON object of the admin RelationshipInput's
 # other fields by their GraphQL names, as the page sends them: cardinality, alias, graphqlAlias,
 # materialize, refreshInterval, functionArg, disableCypher, sameEntity, viaTable, viaSourceColumn,
@@ -988,7 +988,7 @@ functions:
     target_function, as the caller, who needs create_relationship, with the checks the
     Relationships page''s save runs: a relationship the build would refuse (a name another
     relationship holds, a table that is not registered, ...) is refused by name before anything is
-    stored. kind is identity or association; settings a JSON object of the input''s other fields
+    stored. kind is identity, lookup, hierarchical or related; settings a JSON object of the input''s other fields
     ({"cardinality": "many-to-one", "alias": "WORKS_FOR", ...}). One row: id, name (its Cypher
     type), kind, status, and the build''s message and code.'
   domain_id: meta
