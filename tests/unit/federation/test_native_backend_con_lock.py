@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: 16a2e71b-d17b-4549-9b2e-dd6f21b1350b
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -27,7 +28,7 @@ from typing import Any
 
 import pytest
 
-from provisa.federation.engine import build_engine
+from provisa.federation.engine import build_sqlalchemy_engine
 from provisa.federation.sqlalchemy_backend import SqlAlchemyBackend
 from provisa.federation.sqlalchemy_runtime import SqlAlchemyFederationRuntime
 from tests.unit.federation.test_sqlalchemy_runtime_mysql import _MySqlConnection
@@ -35,7 +36,7 @@ from tests.unit.federation.test_sqlalchemy_runtime_mysql import _MySqlConnection
 
 class _Backend(SqlAlchemyBackend):
     def __init__(self, runtime: SqlAlchemyFederationRuntime) -> None:
-        super().__init__(engine=build_engine("mysql"))
+        super().__init__(engine=build_sqlalchemy_engine(url="sqlite://"))
         self._rt = runtime
 
     def _new_runtime(self) -> SqlAlchemyFederationRuntime:
