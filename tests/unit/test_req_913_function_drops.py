@@ -170,16 +170,40 @@ def test_range_subdiff_of_a_year_bc_on_duckdb(
 # rounds the value cast to numeric, which round's grid row then writes for the target.
 
 
-@pytest.mark.parametrize("dialect", ["exasol", "mysql"])
-def test_money_times_a_float_rounds_a_numeric(dialect: str):
+def test_money_times_a_float_rounds_a_numeric():
     written = transpile(
         _money("cash_mul_flt8\"('12.34'::money, 0.5::double precision)"),
-        dialect,
+        "mysql",
         generated=False,
-        engine_kind=dialect,
+        engine_kind="mysql",
     )
     assert "AS DOUBLE) / 2 AS DECIMAL), 0) AS DECIMAL(38, 0))" in written, written
     assert "AS DOUBLE) AS DECIMAL), 0) AS DECIMAL(38, 0)) END" in written, written
+
+
+# -- money and a float on Exasol ------------------------------------------------------------------
+# Exasol's DECIMAL holds 36 digits at most: round's grid row writes the rounded numeric as a
+# DECIMAL(38, 0), which Exasol refuses (J1388b). The cents double is rounded as it is, as on
+# ClickHouse: Exasol's ROUND of a DOUBLE is a whole DOUBLE, exact up to money's int8 cents.
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        "cash_mul_flt4\"('12.34'::money, 0.5::real)",
+        "cash_mul_flt8\"('12.34'::money, 0.5::double precision)",
+        "cash_div_flt4\"('12.34'::money, 2::real)",
+        "cash_div_flt8\"('12.34'::money, 2::double precision)",
+        "flt4_mul_cash\"(0.5::real, '12.34'::money)",
+        "flt8_mul_cash\"(0.5::double precision, '12.34'::money)",
+    ],
+)
+def test_money_and_a_float_rounds_the_double_on_exasol(call: str):
+    written = transpile(_money(call), "exasol", generated=False, engine_kind="exasol")
+    assert "DECIMAL(38" not in written, written
+    assert "AS DECIMAL)" not in written, written
+    assert " / 2, 0) ELSE ROUND(" in written, written
+    assert written.endswith(" AS DECIMAL(21, 4)) AS v"), written
 
 
 # -- money divided by a float on ClickHouse ---------------------------------------------------------
