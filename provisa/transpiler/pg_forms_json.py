@@ -682,7 +682,8 @@ def _built(node: exp.Func, args: list[exp.Expr], name: str, inner: Callable) -> 
     if is_array:
         if len(written) == 1 and isinstance(written[0], exp.Variadic):
             return exp.Anonymous(this="to_json", expressions=[written[0].this])
-        return exp.Anonymous(this="json_array", expressions=written)
+        # REQ-913: the node DuckDB's parser reads JSON_ARRAY(...) as, which the steps after read.
+        return exp.JSONArray(expressions=written)
     if any(isinstance(a, exp.Variadic) for a in written):
         raise NoForm(name)
     if len(written) % 2:
@@ -728,7 +729,8 @@ def _aggregate(node: exp.Func, name: str, args: list[exp.Expr], inner: Callable)
     filtered = isinstance(node.parent, exp.Filter)
 
     def rows(member: exp.Expr) -> exp.Expr:
-        listed = exp.Anonymous(this="list", expressions=[member])
+        # REQ-913: list(...) as DuckDB's parser reads it, which the steps after read.
+        listed = exp.ArrayAgg(this=member)
         return _under_filter(node, listed, inner)
 
     def member(value: exp.Expr) -> exp.Expr:
@@ -1002,9 +1004,8 @@ def _call(node: exp.Func, dialect: str, inner: Callable[[exp.Expr], exp.Expr]) -
     if name == "jsonb_build_array":
         if dialect not in _OF[_D]:
             raise NoForm(name)
-        return exp.Anonymous(
-            this="json_array", expressions=[a.transform(inner) for a in node.expressions]
-        )
+        # REQ-913: the node DuckDB's parser reads JSON_ARRAY(...) as, which the steps after read.
+        return exp.JSONArray(expressions=[a.transform(inner) for a in node.expressions])
     if name in ("jsonb_extract_path", "jsonb_extract_path_text"):
         if not all(isinstance(a, exp.Literal) for a in node.expressions[1:]):
             raise NoForm(name)

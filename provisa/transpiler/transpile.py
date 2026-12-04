@@ -80,13 +80,20 @@ SUPPORTED_DIALECTS: set[str] = {
 _ARGUMENT = "provisa_arg_{}_"
 
 
+#: The hole of an aggregate's ORDER BY in a call's template (:func:`_call_template`).
+_ORDER_HOLE = "provisa_order_"
+
+
 @functools.cache
-def _call_template(name: str, arity: int) -> exp.Expr:
+def _call_template(name: str, arity: int, ordered: bool) -> exp.Expr:
     """A call of ``name`` of ``arity`` holes, read once by PostgreSQL's parser: a function it reads
-    by syntax of its own (Parser.FUNCTION_PARSERS: trim, substring, overlay ...)."""
+    by syntax of its own (Parser.FUNCTION_PARSERS: trim, substring, overlay, string_agg ...).
+    ``ordered``: the call ends in an aggregate's ORDER BY, which the parser places where the
+    function's node holds it (string_agg's round its value, not its delimiter)."""
     holes = ", ".join(_ARGUMENT.format(at) for at in range(arity))
-    # REQ-913: template -- a call's form with holes, parsed once per name and arity.
-    return sqlglot.parse_one(f"{name}({holes})", read="postgres")
+    order = f" ORDER BY {_ORDER_HOLE}" if ordered else ""
+    # REQ-913: template -- a call's form with holes, parsed once per name, arity and order.
+    return sqlglot.parse_one(f"{name}({holes}{order})", read="postgres")
 
 
 def _called(name: str, args: list[exp.Expr]) -> exp.Expr:
@@ -101,8 +108,18 @@ def _called(name: str, args: list[exp.Expr]) -> exp.Expr:
             part = exp.var(part.name.upper())
         return exp.Extract(this=part, expression=value)
     if upper in Postgres.Parser.FUNCTION_PARSERS:
+        # An aggregate's ORDER BY is read as part of the last argument of an Anonymous call
+        # (pg_catalog."string_agg"(v, d ORDER BY o)): the template places it as the parser does.
+        order = args[-1] if args and isinstance(args[-1], exp.Order) else None
+        if order is not None:
+            args = [*args[:-1], order.this]
         holes = {_ARGUMENT.format(at): arg for at, arg in enumerate(args)}
-        return _grafted(_call_template(name, len(args)), **holes)
+        called = _grafted(_call_template(name, len(args), order is not None), **holes)
+        if order is not None:
+            placed = called.find(exp.Order)
+            assert placed is not None, name  # the template was read with its ORDER BY
+            placed.set("expressions", [o.copy() for o in order.expressions])
+        return called
     return exp.func(name, *args, dialect="postgres")
 
 
@@ -1486,7 +1503,10 @@ def _rewrite_json_agg_for_duckdb(tree: exp.Expr) -> exp.Expr:
                     pair.set("expression", json_member(pair.expression))
         elif isinstance(node, exp.JSONArray):
             node.set("expressions", [json_member(e) for e in node.expressions])
-        elif isinstance(node, exp.Anonymous) and node.name.upper() == "JSON_GROUP_OBJECT":
+        elif isinstance(node, exp.JSONObjectAgg) or (
+            # REQ-913: json_object_agg as PostgreSQL's parser reads it, or as DuckDB's call
+            isinstance(node, exp.Anonymous) and node.name.upper() == "JSON_GROUP_OBJECT"
+        ):
             value = node.expressions[1]
             if isinstance(value, exp.Order):  # value ORDER BY ...: the member is the value
                 value.set("this", json_member(value.this))
