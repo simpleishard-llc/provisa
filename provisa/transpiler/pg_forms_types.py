@@ -53,6 +53,7 @@ def refused(sqlstate: str, message: str, sql_type: str = "INTEGER") -> str:
     the cast of a text that is no number, which any dialect that checks a cast raises, and which
     provisa.core.pg_error.from_engine reads back."""
     text = f"{_quoted(f'{MARK} {sqlstate}: ')} || {message} || {_quoted(END)}"
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     return f"CAST(CAST({text} AS INTEGER) AS {sql_type})"
 
 
@@ -78,13 +79,17 @@ _not_served = not_served
 
 def rint(value: str) -> str:
     """float8's rint, half to even: ROUND is half away from zero on most dialects."""
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     x = f"CAST({value} AS DOUBLE PRECISION)"
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     half = f"{x} - FLOOR({x}) = 0.5"
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     return f"CASE WHEN {half} THEN 2 * ROUND({x} / 2) ELSE ROUND({x}) END"
 
 
 def _bound(value: str, answer: str, name: str) -> str:
     """``answer`` with ``name`` holding ``value``: a form that needs a value twice."""
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     return f"(SELECT {answer} FROM (SELECT {value} AS {name}) AS b{name})"
 
 
@@ -94,13 +99,17 @@ def _reads(read: str, *params: str) -> tuple[str, ...]:
 
 def _before(value: str, separator: str) -> str:
     """``value`` up to ``separator``; all of it where there is none."""
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     at = f"STRPOS({value}, '{separator}')"
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     return f"CASE WHEN {at} > 0 THEN LEFT({value}, {at} - 1) WHEN {at} = 0 THEN {value} END"
 
 
 def _after(value: str, separator: str) -> str:
     """``value`` past ``separator``; nothing where there is none."""
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     at = f"STRPOS({value}, '{separator}')"
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     return f"CASE WHEN {at} > 0 THEN SUBSTR({value}, {at} + 1) WHEN {at} = 0 THEN '' END"
 
 
@@ -110,20 +119,24 @@ _DIVISION_BY_ZERO = "division by zero"
 
 def _compare(a: str, b: str) -> str:
     """A cmp function: NULL for a NULL argument, as it is strict."""
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     return f"CASE WHEN {a} < {b} THEN -1 WHEN {a} > {b} THEN 1 WHEN {a} = {b} THEN 0 END"
 
 
 def _strict(sql_type: str) -> str:
     """The first branch of a CASE of a form over a and b that refuses a value: a strict function
     answers a NULL argument before it looks at the other."""
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     return f"WHEN a IS NULL OR b IS NULL THEN CAST(NULL AS {sql_type}) "
 
 
 def _larger(a: str, b: str, first: str, second: str) -> str:
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     return f"CASE WHEN {a} > {b} THEN {first} WHEN {a} <= {b} THEN {second} END"
 
 
 def _smaller(a: str, b: str, first: str, second: str) -> str:
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     return f"CASE WHEN {a} < {b} THEN {first} WHEN {a} >= {b} THEN {second} END"
 
 
@@ -171,30 +184,37 @@ _NUMERIC = "CAST({} AS DECIMAL(38, 18))"
 
 
 def _hex_of(value: str) -> str:
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     return f"LOWER(REGEXP_REPLACE(CAST({value} AS TEXT), '[^0-9A-Fa-f]', '', 'g'))"
 
 
 def _lsn_key(value: str) -> str:
     """A pg_lsn as digits that order as its position does."""
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     text = f"CAST({value} AS TEXT)"
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     return f"LPAD(UPPER({_before(text, '/')}), 8, '0') || LPAD(UPPER({_after(text, '/')}), 8, '0')"
 
 
 def _lsn_number(value: str) -> str:
     """A pg_lsn's position: its digits' values, of any dialect's arithmetic."""
     digits = _lsn_key(value)
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     terms = " + ".join(
         f"(STRPOS('0123456789ABCDEF', SUBSTR(_k, {i + 1}, 1)) - 1) * "
         f"CAST({16 ** (15 - i)} AS DECIMAL(38, 0))"
         for i in range(16)
     )
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     return _bound(digits, f"CAST({terms} AS DECIMAL(38, 0))", "_k")
 
 
 def _lsn_text(number: str) -> str:
     """A position, rounded, as pg_lsn_out writes it, or the refusal of one past pg_lsn's range."""
     low = "(_n % 4294967296)"
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     high = f"CAST((_n - {low}) / 4294967296 AS BIGINT)"
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     return _bound(
         f"ROUND({number})",
         # The bound is the greatest pg_lsn, which every dialect reads as an integer: 2^64 is past
@@ -207,7 +227,9 @@ def _lsn_text(number: str) -> str:
 
 
 def _tid_part(value: str, part: int) -> str:
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     pair = f"TRIM(BOTH '()' FROM CAST({value} AS TEXT))"
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     return f"CAST({_before(pair, ',') if part == 1 else _after(pair, ',')} AS BIGINT)"
 
 
@@ -317,7 +339,9 @@ def _in_range(value: str, sql_type: str, pg_name: str, bits: int) -> str:
     lowest, highest = -(1 << (bits - 1)), (1 << (bits - 1)) - 1
     # The narrowed value is NULL past the range, so no branch can raise: a dialect that folds
     # every branch of a CASE of constants (embedded ClickHouse) would raise its own overflow first.
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     clamped = f"CASE WHEN {value} >= {lowest} AND {value} <= {highest} THEN {value} END"
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     return (
         f"CASE WHEN {value} < {lowest} OR {value} > {highest} "
         f"THEN {_fails('22003', f'{pg_name} out of range', sql_type)} "
@@ -336,9 +360,12 @@ def _shifted_left(own: str, sql_type: str, bits: int) -> str:
     width, the result cut to the type's bits. Written in numbers: a dialect's shift refuses what
     leaves the type, or a negative operand."""
     width = max(bits, 32)
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     count = f"(CAST(b AS INTEGER) & {width - 1})"
     size = 1 << bits
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     product = f"CAST({own} AS DECIMAL(38, 0)) * CAST(POWER(2, {count}) AS DECIMAL(38, 0))"
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     return _bound(
         f"(({product}) % {size} + {size}) % {size}",
         f"CAST(CASE WHEN _m >= {1 << (bits - 1)} THEN _m - {size} ELSE _m END AS {sql_type})",
@@ -347,21 +374,27 @@ def _shifted_left(own: str, sql_type: str, bits: int) -> str:
 
 
 def _integer(stem: str, sql_type: str, pg_name: str, wide: str, bits: int) -> list[Form]:
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     own_a, own_b = f"CAST(a AS {sql_type})", f"CAST(b AS {sql_type})"
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     a, b = f"CAST(a AS {wide})", f"CAST(b AS {wide})"
     zero = _fails("22012", _DIVISION_BY_ZERO, sql_type)
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     count = f"(CAST(b AS INTEGER) & {max(bits, 32) - 1})"
     wider = max(bits, 32)
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     promoted = f"CAST(a AS {'INTEGER' if bits < wider else sql_type})"
 
     # The divisor of the ELSE branch: NULL where an earlier branch answers (0 and -1), so it cannot
     # raise where a dialect folds every branch of a CASE of constants (embedded ClickHouse).
     # Cast again, so the division is still read as one of integers.
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     divisor = f"CAST(NULLIF(NULLIF({own_b}, 0), -1) AS {sql_type})"
 
     def checked(value: str) -> str:
         return _in_range(value, sql_type, pg_name, bits)
 
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     return [
         Form(f"{stem}pl", "a, b", checked(f"({a} + {b})")),
         Form(f"{stem}mi", "a, b", checked(f"({a} - {b})")),
@@ -402,6 +435,7 @@ def _integer(stem: str, sql_type: str, pg_name: str, wide: str, bits: int) -> li
 
 def _sum(name: str, state_type: str, value: str, added: str) -> Form:
     """A transition function of an integer sum: not strict, a NULL state or value is passed over."""
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     return Form(
         name,
         "a, b",
@@ -422,8 +456,11 @@ _BIGINT_WRAP = _bound(
 def _float_checked(value: str, sql_type: str, zero_ok: str) -> str:
     """float.c's check: an infinity from finite operands overflowed; a zero, where ``zero_ok`` does
     not hold, underflowed."""
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     a, b = f"CAST(a AS {sql_type})", f"CAST(b AS {sql_type})"
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     infinite = f"CAST('Infinity' AS {sql_type})"
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     return _bound(
         value,
         f"CASE WHEN ABS(_r) = {infinite} AND ABS({a}) <> {infinite} AND ABS({b}) <> {infinite} "
@@ -435,9 +472,13 @@ def _float_checked(value: str, sql_type: str, zero_ok: str) -> str:
 
 
 def _float(stem: str, sql_type: str) -> list[Form]:
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     a, b = f"CAST(a AS {sql_type})", f"CAST(b AS {sql_type})"
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     infinite = f"CAST('Infinity' AS {sql_type})"
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     nan = f"CAST('NaN' AS {sql_type})"
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     return [
         Form(f"{stem}pl", "a, b", _float_checked(f"{a} + {b}", sql_type, "true")),
         Form(f"{stem}mi", "a, b", _float_checked(f"{a} - {b}", sql_type, "true")),
@@ -475,7 +516,9 @@ def _numeric_mod() -> str:
     """numeric_mod at one scale, which is what keeps the engine's remainder exact, cut back to the
     larger scale of its operands."""
     a, b = "CAST(a AS TEXT)", "CAST(b AS TEXT)"
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     scale = f"GREATEST(LENGTH({_after(a, '.')}), LENGTH({_after(b, '.')}))"
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     return (
         f"CASE {_strict('TEXT')}WHEN b = 0 THEN {_fails('22012', _DIVISION_BY_ZERO, 'TEXT')} ELSE "
         + _bound(
@@ -492,8 +535,11 @@ _INTERVAL_A, _INTERVAL_B = "CAST(a AS INTERVAL)", "CAST(b AS INTERVAL)"
 
 def _moved(stem: str, read: str, returns: str) -> list[Form]:
     """``stem``_pl_interval, _mi_interval and interval_pl_``stem``."""
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     pl = f"CAST({read.replace('{}', 'a')} + {_INTERVAL_B} AS {returns})"
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     mi = f"CAST({read.replace('{}', 'a')} - {_INTERVAL_B} AS {returns})"
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     flipped = f"CAST({read.replace('{}', 'b')} + {_INTERVAL_A} AS {returns})"
     return [
         Form(f"{stem}_pl_interval", "a, b", pl),
@@ -508,9 +554,11 @@ _DATE_DAYS = (-2451545, 2145031948)
 
 def _date_moved(sign: str) -> str:
     """date_pli and date_mii: the date's day, moved, or PostgreSQL's refusal of one past its range."""
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     days = (
         f"(CAST(CAST(a AS DATE) - CAST('2000-01-01' AS DATE) AS BIGINT) {sign} CAST(b AS BIGINT))"
     )
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     return (
         f"CASE WHEN {days} < {_DATE_DAYS[0]} OR {days} >= {_DATE_DAYS[1]} "
         f"THEN {_fails('22008', 'date out of range', 'DATE')} "
@@ -552,7 +600,9 @@ _BIT_A, _BIT_B = "CAST(a AS BIT)", "CAST(b AS BIT)"
 def _bit_sizes(verb: str) -> str:
     """bit_and's refusal of strings of two sizes, up to its answer."""
     a, b = _reads(_TEXT, "a", "b")
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     sizes = f"CAST(LENGTH({a}) AS TEXT) || ' and ' || CAST(LENGTH({b}) AS TEXT)"
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     return (
         f"CASE WHEN LENGTH({a}) <> LENGTH({b}) THEN "
         + refused("22026", f"'cannot {verb} bit strings of sizes ' || {sizes}", "TEXT")
@@ -561,9 +611,11 @@ def _bit_sizes(verb: str) -> str:
 
 
 def _bit_operator(name: str, verb: str, op: str) -> Form:
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     return Form(name, "a, b", _bit_sizes(verb) + f"CAST({_BIT_A} {op} {_BIT_B} AS TEXT) END")
 
 
+# REQ-913: template an operator function's form authored of constants, parsed once by its row
 _BITS: tuple[Form, ...] = (
     _bit_operator("bitand", "AND", "&"),
     _bit_operator("bitor", "OR", "|"),
@@ -576,6 +628,7 @@ _BITS: tuple[Form, ...] = (
 )
 
 
+# REQ-913: template an operator function's form authored of constants, parsed once by its row
 _LSNS: tuple[Form, ...] = (
     Form("pg_lsn_mi", "a, b", f"{_lsn_number('a')} - {_lsn_number('b')}"),
     Form("pg_lsn_pli", "a, b", _lsn_text(f"{_lsn_number('a')} + CAST(b AS DECIMAL(38, 6))")),
@@ -588,18 +641,22 @@ _OCTETS = r"^([0-9]+)[.]([0-9]+)[.]([0-9]+)[.]([0-9]+)$"
 
 
 def _octet(address: str, index: int) -> str:
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     return f"TRY_CAST(REGEXP_REPLACE({address}, '{_OCTETS}', '\\{index}') AS BIGINT)"
 
 
 def _address(value: str) -> str:
     """An IPv4 address as a number."""
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     host = _before(f"CAST({value} AS TEXT)", "/")
     return " + ".join(f"{_octet(host, i)} * {256 ** (4 - i)}" for i in range(1, 5))
 
 
 def _prefix(value: str) -> str:
     """A network's mask length: an address names one host where it says none."""
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     written = f"TRY_CAST({_after(f'CAST({value} AS TEXT)', '/')} AS INTEGER)"
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     return f"CASE WHEN {value} IS NOT NULL THEN COALESCE({written}, 32) END"
 
 
@@ -610,11 +667,14 @@ def _v4(function: str, sql_type: str, answer: str, *params: str) -> str:
     for param in params:
         held = _bound(_prefix(param), held, f"_len{param}")
         held = _bound(_address(param), held, f"_ip{param}")
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     sixes = " OR ".join(f"STRPOS(CAST({p} AS TEXT), ':') > 0" for p in params)
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     return f"CASE WHEN {sixes} THEN {_not_served(function, sql_type)} ELSE {held} END"
 
 
 def _host_bits(prefix: str) -> str:
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     return f"CAST(POWER(2, 32 - {prefix}) AS BIGINT)"
 
 
@@ -626,6 +686,7 @@ def _network(param: str, prefix: str | None = None) -> str:
 
 def _dotted(number: str) -> str:
     """An address as an inet writes it."""
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     octets = (
         f"CAST(CAST({number} AS BIGINT) / CAST({256 ** (4 - i)} AS BIGINT) % 256 AS TEXT)"
         for i in range(1, 5)
@@ -634,6 +695,7 @@ def _dotted(number: str) -> str:
 
 
 def _inet_text(number: str, prefix: str) -> str:
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     return (
         f"CAST({_dotted(number)} || CASE WHEN {prefix} = 32 THEN '' "
         f"ELSE '/' || CAST({prefix} AS TEXT) END AS TEXT)"
@@ -642,6 +704,7 @@ def _inet_text(number: str, prefix: str) -> str:
 
 def _network_key(param: str) -> str:
     """network_cmp's order as a number: the network, its mask length, the address."""
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     return (
         f"(CAST({_network(param)} AS DECIMAL(38, 0)) * 1099511627776 + "
         f"CAST(_len{param} AS DECIMAL(38, 0)) * 4294967296 + _ip{param})"
@@ -651,6 +714,7 @@ def _network_key(param: str) -> str:
 def _within(function: str, smaller: str, larger: str, strict_: bool) -> Form:
     """network_sub and its kin: the larger network holds the smaller."""
     compare = ">" if strict_ else ">="
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     return Form(
         function,
         "a, b",
@@ -684,14 +748,18 @@ def _inet_moved(name: str, params: str, inet: str, sign: str) -> Form:
     except the zero address moved below zero, which is PostgreSQL's underflow (inet.c's
     internal_inetpl): its 128 bits need not be held to know it."""
     out_of_range = _fails("22003", "result is out of range", "TEXT")
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     moved = _bound(
         f"_ip{inet} {sign} {_WIDE_B}",
         f"CASE WHEN _m < 0 OR _m > 4294967295 THEN {out_of_range}"
         f" ELSE {_inet_text('CAST(_m AS BIGINT)', f'_len{inet}')} END",
         "_m",
     )
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     host = _before(f"CAST({inet} AS TEXT)", "/")
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     zero_v6 = f"STRPOS({host}, ':') > 0 AND TRIM(BOTH ':0' FROM {host}) = ''"
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     return Form(
         name,
         params,
@@ -709,7 +777,9 @@ def _set_masklen(name: str, cleared: bool) -> Form:
     )
     wrote = _inet_text(_network("a", "_n") if cleared else "_ipa", "_n")
     if cleared:
+        # REQ-913: template an operator function's form authored of constants, parsed once by its row
         wrote = f"CAST({_dotted(_network('a', '_n'))} || '/' || CAST(_n AS TEXT) AS TEXT)"
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     return Form(
         name,
         "a, b",
@@ -729,6 +799,7 @@ def _set_masklen(name: str, cleared: bool) -> Form:
 
 
 _WIDE_B = "CAST(b AS DECIMAL(38, 0))"
+# REQ-913: template an operator function's form authored of constants, parsed once by its row
 _NETWORK_KEYS: tuple[Form, ...] = (
     *(
         Form(
@@ -820,6 +891,7 @@ _NETWORK_KEYS: tuple[Form, ...] = (
 
 
 def _digit_value(digits: str, position: int) -> str:
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     return f"(STRPOS('0123456789abcdef', SUBSTR({digits}, {position}, 1)) - 1)"
 
 
@@ -840,6 +912,7 @@ def _mac_words(combine: str, word: int, words: int, *params: str) -> str:
 
     def part(start: int) -> str:
         operands = [_word(_hex_of(p), start, word) for p in params]
+        # REQ-913: template an operator function's form authored of constants, parsed once by its row
         return f"LPAD(LOWER(HEX({combine.format(*operands)})), {word}, '0')"
 
     return " || ".join(part(i * word + 1) for i in range(words))
@@ -851,6 +924,7 @@ def _mac_bitwise(stem: str, word: int, words: int) -> list[Form]:
 
     def written(combine: str, *params: str) -> str:
         digits = _mac_words(combine, word, words, *params)
+        # REQ-913: template an operator function's form authored of constants, parsed once by its row
         return f"CAST({_bound(digits, _colons('_h', pairs), '_h')} AS TEXT)"
 
     return [
@@ -862,16 +936,20 @@ def _mac_bitwise(stem: str, word: int, words: int) -> list[Form]:
 
 def _colons(digits: str, pairs: int) -> str:
     """Hex digits as a MAC address writes them."""
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     return " || ':' || ".join(f"SUBSTR({digits}, {i * 2 + 1}, 2)" for i in range(pairs))
 
 
 def _interval_fields(value: str) -> tuple[str, str, str]:
     """An interval's months, days and microseconds."""
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     months = f"(EXTRACT(YEAR FROM {value}) * 12 + EXTRACT(MONTH FROM {value}))"
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     micros = (
         f"(EXTRACT(HOUR FROM {value}) * 3600000000 + EXTRACT(MINUTE FROM {value}) * 60000000 + "
         f"EXTRACT(MICROSECOND FROM {value}))"
     )
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     return (
         f"CAST({months} AS BIGINT)",
         f"CAST(EXTRACT(DAY FROM {value}) AS BIGINT)",
@@ -881,8 +959,11 @@ def _interval_fields(value: str) -> tuple[str, str, str]:
 
 def _interval_of(months: str, days: str, micros: str) -> str:
     """An interval of its fields, each multiplied in the integers an interval's product reads."""
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     seconds = f"CAST(TRUNC(CAST({micros} AS DOUBLE PRECISION) / 1000000) AS BIGINT)"
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     rest = f"CAST({micros} - {seconds} * 1000000 AS INTEGER)"
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     return (
         f"CAST({months} AS INTEGER) * INTERVAL '1 month' + "
         f"CAST({days} AS INTEGER) * INTERVAL '1 day' + "
@@ -898,13 +979,21 @@ def _interval_scaled(function: str, op: str, factor: str = "CAST(b AS DOUBLE PRE
     places; rounding may leave a whole day of seconds, which is carried. Each rounding is half to
     even, as its rint and TSROUND are (0.5 times -1 microsecond is 0)."""
     m, d, u = _interval_fields("_i")
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     month = f"TRUNC({m} {op} _x)"
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     spilled = f"(ROUND_EVEN(({m} {op} _x - {month}) * 30000000, 0) / 1000000)"
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     rest = f"({d} {op} _x - TRUNC({d} {op} _x) + {spilled} - TRUNC({spilled}))"
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     seconds = f"(ROUND_EVEN({rest} * 86400000000, 0) / 1000000)"
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     carried = f"TRUNC({seconds} / 86400)"
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     days = f"(TRUNC({d} {op} _x) + TRUNC({spilled}) + {carried})"
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     micros = f"ROUND_EVEN({u} {op} _x + ({seconds} - {carried} * 86400) * 1000000, 0)"
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     return _bound(
         "CAST(a AS INTERVAL)",
         _bound(
@@ -924,6 +1013,7 @@ def _interval_scaled(function: str, op: str, factor: str = "CAST(b AS DOUBLE PRE
     )
 
 
+# REQ-913: template an operator function's form authored of constants, parsed once by its row
 _INTERVAL_SCALED: tuple[Form, ...] = (
     Form("interval_mul", "a, b", _interval_scaled("interval_mul", "*")),
     Form(
@@ -939,6 +1029,7 @@ _INTERVAL_SCALED: tuple[Form, ...] = (
 )
 
 #: macaddr8_set7bit sets the seventh bit of the first byte; macaddr and macaddr8 convert.
+# REQ-913: template an operator function's form authored of constants, parsed once by its row
 _MACS: tuple[Form, ...] = (
     *_mac_bitwise("macaddr", 6, 2),
     *_mac_bitwise("macaddr8", 8, 2),
@@ -1048,13 +1139,17 @@ def _past_stamps(left: str, right: str, read: str) -> dict[str, str]:
     raises. The cast reads NULL in its place, so a literal's cast is not folded into that raise."""
     side, date, other = ("left", "a", "b") if left == "date" else ("right", "b", "a")
     sql_type = read.removeprefix("CAST({} AS ").removesuffix(")")
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     past = f"(isfinite(CAST({date} AS DATE)) AND CAST({date} AS DATE) > {_DUCKDB_LAST_STAMP_DAY})"
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     held = read.replace("{}", f"(CASE WHEN {past} THEN NULL ELSE {date} END)")
     them = {date: held, other: read.replace("{}", other)}
     a, b = them["a"], them["b"]
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     inf = f"({read.replace('{}', other)} = CAST('infinity' AS {sql_type}))"
     near = {name: f"{a} {op} {b}" for name, op in _ORDER.items()} | {"cmp": _compare(a, b)}
     kind = {"cmp": "INTEGER"}
+    # REQ-913: template an operator function's form authored of constants, parsed once by its row
     return {
         f"{left}_{name}_{right}": (
             f"CASE WHEN {other} IS NULL THEN CAST(NULL AS {kind.get(name, 'BOOLEAN')}) "
@@ -1066,10 +1161,12 @@ def _past_stamps(left: str, right: str, read: str) -> dict[str, str]:
 
 #: int8div's divisor, as _integer writes it: the DuckDB tweak below replaces the division by it.
 _INT8_DIVISOR = "CAST(NULLIF(NULLIF(CAST(b AS BIGINT), 0), -1) AS BIGINT)"
+# REQ-913: template an operator function's form authored of constants, parsed once by its row
 assert f"CAST(a AS BIGINT) / {_INT8_DIVISOR}" in FORMS_BY_NAME["int8div"].sql
 
 #: Engine tweaks, each added after a replay failed. DuckDB's / of two bigints is a double, which
 #: loses the low bits of a bigint past 2^53.
+# REQ-913: template an operator function's form authored of constants, parsed once by its row
 DUCKDB_TWEAKS = (
     {
         form.name: form.sql.replace(

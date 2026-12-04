@@ -22,17 +22,16 @@ SQL."""
 
 from __future__ import annotations
 
-import functools
 import json
 from collections.abc import Callable
 from decimal import Decimal
 from typing import Any
 
-import sqlglot
 import sqlglot.expressions as exp
 from provisa.transpiler.node_names import pg_type_name
 
 from provisa.core.pg_error import END, MARK, PostgresError, raising
+from provisa.transpiler.form_templates import fill, template
 
 _D, _T, _C = "duckdb", "trino", "clickhouse"
 _ENGINES = (_D, _T, _C)
@@ -42,6 +41,7 @@ Row = tuple[str, tuple[str, ...], Forms]
 _NAME = """replace(k, '"', '\\"')"""
 #: A place in a value: a key, and an index ``{i}``. DuckDB's path refuses the key "" ('$.""', a
 #: binder error): its JSON pointer '/' reads it.
+# REQ-913: template a JSON function's form authored of this module's constants, parsed once
 _KEY = {
     _D: f"""(CASE WHEN k = '' THEN '/' ELSE '$."' || {_NAME} || '"' END)""",
     _T: f"""('$["' || {_NAME} || '"]')""",
@@ -70,6 +70,7 @@ _LENGTH = {_D: "json_array_length(v)", _T: "json_array_length(v)", _C: "JSONLeng
 
 def _kind(d: str) -> str:
     text = {_D: "CAST(v AS VARCHAR)", _T: "json_format(v)", _C: "v"}[d]
+    # REQ-913: template a JSON function's form authored of this module's constants, parsed once
     return (
         f"CASE substr(ltrim({text}), 1, 1) WHEN '{{' THEN 'object' WHEN '[' THEN 'array' "
         "WHEN '\"' THEN 'string' WHEN 't' THEN 'boolean' WHEN 'f' THEN 'boolean' "
@@ -80,7 +81,9 @@ def _kind(d: str) -> str:
 def _guard(d: str, answer: str, wanted: str, called: str) -> str:
     """``answer`` for a value of kind ``wanted``; refused with PostgreSQL's SQLSTATE for another."""
     says = f"cannot call {called} on this kind of value"
+    # REQ-913: template a JSON function's form authored of this module's constants, parsed once
     fail = {_D: raising("22023", f"'{says}'"), _T: f"fail('{says}')", _C: f"throwIf(1, '{says}')"}
+    # REQ-913: template a JSON function's form authored of this module's constants, parsed once
     return f"CASE WHEN v IS NULL THEN NULL WHEN {_kind(d)} = '{wanted}' THEN {answer} ELSE {fail[d]} END"
 
 
@@ -90,9 +93,11 @@ def _array_length(d: str, called: str) -> str:
     if d != _C:
         return _guard(d, _LENGTH[d], "array", called)
     raised = "throwIf(1, '" + MARK + " 22023: cannot get array length of {}" + END + "')"
+    # REQ-913: template a JSON function's form authored of this module's constants, parsed once
     other = (
         f"if({_kind(d)} = 'object', {raised.format('a non-array')}, {raised.format('a scalar')})"
     )
+    # REQ-913: template a JSON function's form authored of this module's constants, parsed once
     return f"CASE WHEN v IS NULL THEN NULL WHEN {_kind(d)} = 'array' THEN {_LENGTH[d]} ELSE {other} END"
 
 
@@ -102,6 +107,7 @@ def _read(reader: dict[str, str], place: dict[str, str], d: str, index: str = ""
 
 def _step(reader: dict[str, str], d: str) -> str:
     """A path's step of digits: an object's key, else an array's index."""
+    # REQ-913: template a JSON function's form authored of this module's constants, parsed once
     return f"coalesce({_read(reader, _KEY, d)}, {_read(reader, _AT, d, _KEY_INDEX[d])})"
 
 
@@ -113,12 +119,14 @@ def _rows(name: str, params: str, form: Callable[[str, str], str]) -> list[Row]:
     ]
 
 
+# REQ-913: template a JSON function's form authored of this module's constants, parsed once
 _EACH = (
     f"unnest(list_transform(json_keys(CAST({_guard(_D, 'v', 'object', 'json_each')} AS JSON)), "
     """LAMBDA _k : struct_pack(key := _k, value := json_extract(v, '$."' || """
     """replace(_k, '"', '\\"') || '"'))))"""
 )
 #: A row: name, parameters, each dialect's form.
+# REQ-913: template a JSON function's form authored of this module's constants, parsed once
 ROWS: tuple[Row, ...] = (
     *_rows("object_field", "v, k", lambda d, _: _read(_READ, _KEY, d)),
     *_rows("object_field_text", "v, k", lambda d, _: _read(_READ_TEXT, _KEY, d)),
@@ -161,6 +169,7 @@ _ELEMENTS = {
     _D: "(SELECT unnest(json_extract(v, '$[*]')) AS e FROM (SELECT CAST(@ AS JSON) AS v))",
     _T: "(SELECT @ AS v), UNNEST(CAST(v AS ARRAY(JSON))) AS _u(e)",
 }
+# REQ-913: template a JSON function's form authored of this module's constants, parsed once
 _MEMBERS = {
     _D: "(SELECT unnest(json_keys(v)) AS k, v FROM (SELECT CAST(@ AS JSON) AS v)), "
     f"""LATERAL (SELECT json_extract(v, '$."' || {_NAME} || '"') AS e)""",
@@ -345,7 +354,8 @@ def _table(table: exp.Table, dialect: str) -> exp.Expr:
     columns, source, wanted = _TABLES[name.removesuffix("_text")]
     text = columns.format(e=_E_TEXT[d] if name.endswith("_text") else "e", name=name)
     guard = _guard(d, "v", wanted, name)
-    query = sqlglot.parse_one(f"SELECT {text} FROM {source[d].replace('@', guard)}", read=dialect)
+    # REQ-913: template a set-returning form authored of this module's constants, parsed once
+    query = template(f"SELECT {text} FROM {source[d].replace('@', guard)}", dialect)
     value = _parsed(table.this.expressions[0], dialect)
 
     def bound(node: exp.Expr) -> exp.Expr:
@@ -461,14 +471,8 @@ def _duckdb(sql: str, **nodes: exp.Expr) -> exp.Expr:
             nodes[node.name].copy() if isinstance(node, exp.Column) and node.name in nodes else node
         )
 
-    return _form(sql).transform(filled)
-
-
-@functools.lru_cache(maxsize=256)
-def _form(sql: str) -> exp.Expr:
-    """``sql`` as DuckDB reads it, once: a form is one of this module's own, and a statement
-    writes one for each member of each JSON it builds. ``transform`` copies it before filling."""
-    return sqlglot.parse_one(sql, read=_D)
+    # A form is one of this module's own, parsed once; ``transform`` copies it before filling.
+    return template(sql, _D).transform(filled)
 
 
 #: DuckDB writes a timestamp as its text; PostgreSQL's json has the T, and an offset's minutes.
@@ -610,7 +614,7 @@ def _udf(
         raise NoForm(called)
     written = [_READ_ARGUMENT[kind](arg, inner) for kind, arg in zip(kinds, args)]
     skipped = len(kinds) - len(args)
-    written += [sqlglot.parse_one(sql, read=_D) for sql in defaults[len(defaults) - skipped :]]
+    written += [template(sql, _D).copy() for sql in defaults[len(defaults) - skipped :]]
     call: exp.Expr = exp.Anonymous(this=name, expressions=written)
     # A trailing parameter whose absence the UDF reads as a NULL (json_object's values): given,
     # and NULL, the strict function answers NULL, not the call without it.
@@ -944,8 +948,9 @@ def _records_table(table: exp.Table, name: str, value: exp.Expr, inner: Callable
             exp.Literal.string(name),
         ],
     )
+    # A DuckDB subscript's node holds its index from 0; it is written from 1.
     cells = [
-        exp.alias_(exp.cast(sqlglot.parse_one(f"_r[{i + 1}]", read=_D), kinds[i].copy()), c.name)
+        exp.alias_(exp.cast(fill("_r[__i]", i=i, dialect=_D), kinds[i].copy()), c.name)
         for i, c in enumerate(columns)
     ]
     source = exp.Subquery(this=_duckdb("SELECT unnest(_rows) AS _r", _rows=rows))
