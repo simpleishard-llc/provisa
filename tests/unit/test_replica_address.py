@@ -274,7 +274,7 @@ def _runtime(routes: ReplicaRoutes | None, engine_name: str = "trino"):
 
     engine = SimpleNamespace(name=engine_name, native_store=None, catalog_qualified=True)
     engine.backend = _Backend(engine)  # type: ignore[arg-type]
-    return EngineRuntime(engine, SimpleNamespace(replica_routes=routes))  # type: ignore[arg-type]
+    return EngineRuntime(engine, SimpleNamespace(replica_routes=routes, view_sql_map={}))  # type: ignore[arg-type]
 
 
 def test_the_transpile_seam_addresses_replicas_before_the_dialect_transpile():
