@@ -201,6 +201,17 @@ beforeEach(() => {
       },
     ],
     unread: 1,
+    scheduled: {
+      ran_at: "2026-12-03T04:00:00Z",
+      counts: {
+        name_kinds_disagree: 1,
+        lookup_key_repeats: 2,
+        lookup_key_missing: 1,
+        hierarchy_cycle: 0,
+        two_parents: 0,
+      },
+      unread: 0,
+    },
   });
   api.fetchEntityVetoes.mockResolvedValue({
     vetoes: [
@@ -627,6 +638,28 @@ describe("Context Health's suspicious relationships (REQ-2371)", () => {
     expect(missing).toHaveTextContent("X1; X2 and 10 more");
     expect(screen.getByTestId("health-relationships-unread")).toHaveTextContent(
       "1 check over data you cannot read was not run",
+    );
+  });
+
+  it("counts the findings of the latest scheduled run (amended 2026-12-03)", async () => {
+    auth.capabilities = ["glossary_read", "table_registration"];
+    render(<ContextHealthPage />);
+    expect(await count("health-relationships-scheduled")).toHaveTextContent("4");
+    expect(screen.getByTestId("health-relationships")).toHaveTextContent(
+      "Findings at the scheduled run of",
+    );
+  });
+
+  it("says when no scheduled run has happened yet", async () => {
+    auth.capabilities = ["glossary_read", "table_registration"];
+    api.fetchSuspiciousRelationships.mockResolvedValueOnce({
+      suspicious: [],
+      unread: 0,
+      scheduled: null,
+    });
+    render(<ContextHealthPage />);
+    expect(await count("health-relationships-scheduled-none")).toHaveTextContent(
+      "The scheduled checks have not run yet",
     );
   });
 

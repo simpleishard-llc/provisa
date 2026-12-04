@@ -422,6 +422,22 @@ DECLARED: list[Setting] = [
         min=5,
         unit="seconds",
     ),
+    # REQ-2371 (amended 2026-12-03, kind checks run on demand and on a schedule): how often each
+    # org's relationship kind checks run on its scheduler. The requirement states no cadence; the
+    # checks read whole tables, so once a day keeps them off the query load while a steward's
+    # reading of Context Health runs them at once.
+    Setting(
+        key="relationships.check_interval",
+        card="limits",
+        type="int",
+        effect="restart",  # read when each org's scheduler jobs are registered
+        req="REQ-2371",
+        env="PROVISA_RELATIONSHIP_CHECK_INTERVAL",
+        config_path=("relationships", "check_interval"),
+        default=86400,
+        min=300,
+        unit="seconds",
+    ),
     Setting(
         key="codesource.worker_idle_timeout",
         card="limits",

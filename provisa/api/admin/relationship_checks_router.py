@@ -13,7 +13,8 @@
 ``GET /admin/relationships/suspicious`` lists each Cypher name whose relationships disagree on
 kind, and runs each lookup's and hierarchy's data checks (:mod:`provisa.core.relationship_checks`)
 through the governed pipeline as the caller's role, so a check reads only what the caller reads.
-A check over a table or column the caller does not read is not run, and counted. Gated on
+A check over a table or column the caller does not read is not run, and counted. It also gives the
+latest scheduled run's counts (``provisa.scheduler.relationship_checks``). Gated on
 ``table_registration``, the right a relationship's kind is changed with.
 """
 
@@ -31,7 +32,7 @@ from provisa.security.rights import Capability
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
-    from provisa.core.relationship_checks import Check, End
+    from provisa.core.relationship_checks import Check, End, Suspicious
 
 router = APIRouter(prefix="/admin/relationships", tags=["admin", "relationships"])
 
@@ -61,16 +62,12 @@ async def _rows(sql: str, role: str) -> list[tuple]:
     return (await profiler._execute(await _govern_and_route(sql, role)))[1]
 
 
-@router.get("/suspicious")
-async def suspicious(request: Request) -> dict:
-    """The suspicious relationships: names disagreeing on kind, and what each lookup's and
-    hierarchy's data checks find, with the number of checks not run for want of a read right."""
-    from provisa.api.app import state
+async def run_checks(state: Any, role: str) -> tuple[list["Suspicious"], int]:
+    """Every check, as ``role`` reads: the names disagreeing on kind, and what each lookup's and
+    hierarchy's data checks find through the governed pipeline; with the number of data checks not
+    run for want of a read right. Context Health's read and the scheduled run both run this."""
     from provisa.core import relationship_checks as checks
 
-    _require_right(request, Capability.TABLE_REGISTRATION.value)
-    require_active_org_id(request)
-    role = request.state.role
     assert state.model_db is not None
     async with state.model_db.acquire() as conn:
         _conn = cast("Connection", conn)
@@ -85,4 +82,23 @@ async def suspicious(request: Request) -> dict:
         finding = checks.findings(check, await _rows(checks.statement(check, *published), role))
         if finding is not None:
             found.append(finding)
-    return {"suspicious": [f.as_dict() for f in found], "unread": unread}
+    return found, unread
+
+
+@router.get("/suspicious")
+async def suspicious(request: Request) -> dict:
+    """The suspicious relationships: names disagreeing on kind, and what each lookup's and
+    hierarchy's data checks find, with the number of checks not run for want of a read right; and
+    the latest scheduled run's counts (``scheduled``, None before the first)."""
+    from provisa.api.app import state
+    from provisa.core import relationship_checks as checks
+
+    _require_right(request, Capability.TABLE_REGISTRATION.value)
+    require_active_org_id(request)
+    found, unread = await run_checks(state, request.state.role)
+    assert state.model_db is not None
+    async with state.model_db.acquire() as conn:
+        scheduled = await checks.latest_run(cast("Connection", conn))
+    if scheduled is not None:
+        scheduled = {**scheduled, "ran_at": scheduled["ran_at"].isoformat()}
+    return {"suspicious": [f.as_dict() for f in found], "unread": unread, "scheduled": scheduled}

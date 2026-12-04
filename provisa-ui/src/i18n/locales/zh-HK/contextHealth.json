@@ -47,6 +47,8 @@
     "relationshipsMore": "以及另外 {{count}} 個",
     "relationshipsUnread_one": "針對您無法讀取的資料的 {{count}} 項檢查未執行",
     "relationshipsUnread_other": "針對您無法讀取的資料的 {{count}} 項檢查未執行",
+    "relationshipsScheduled": "{{when}} 排程運行的發現",
+    "relationshipsScheduledNone": "排程檢查尚未運行",
     "unresolvableTitle": "沒有鍵的實體表",
     "unresolvableCount": "無法定位其列的表",
     "unresolvableTable": "{{domain}} 中的 {{entity}}：{{table}}（{{columns}}）沒有鍵",

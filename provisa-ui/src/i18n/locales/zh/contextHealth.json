@@ -47,6 +47,8 @@
     "relationshipsMore": "以及另外 {{count}} 个",
     "relationshipsUnread_one": "针对您无法读取的数据的 {{count}} 项检查未运行",
     "relationshipsUnread_other": "针对您无法读取的数据的 {{count}} 项检查未运行",
+    "relationshipsScheduled": "{{when}} 计划运行的发现",
+    "relationshipsScheduledNone": "计划检查尚未运行",
     "unresolvableTitle": "没有键的实体表",
     "unresolvableCount": "无法定位其行的表",
     "unresolvableTable": "{{domain}} 中的 {{entity}}：{{table}}（{{columns}}）没有键",

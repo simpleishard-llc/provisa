@@ -47,6 +47,8 @@
     "relationshipsMore": "en nog {{count}}",
     "relationshipsUnread_one": "{{count}} controle over gegevens die u niet kunt lezen is niet uitgevoerd",
     "relationshipsUnread_other": "{{count}} controles over gegevens die u niet kunt lezen zijn niet uitgevoerd",
+    "relationshipsScheduled": "Bevindingen bij de geplande uitvoering van {{when}}",
+    "relationshipsScheduledNone": "De geplande controles zijn nog niet uitgevoerd",
     "unresolvableTitle": "Entiteitstabellen zonder sleutel",
     "unresolvableCount": "Tabellen waarvan de rijen niet te lokaliseren zijn",
     "unresolvableTable": "{{entity}} in {{domain}}: {{table}} ({{columns}}) heeft geen sleutel",

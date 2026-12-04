@@ -27,6 +27,7 @@ import {
   fetchSuspiciousRelationships,
   fetchTagsLost,
   type AwaitingTable,
+  type ScheduledRelationshipChecks,
   type SuspiciousRelationship,
   type TagLoss,
 } from "../../api/contextViews";
@@ -610,6 +611,28 @@ function SuspiciousRow({ item, index }: { item: SuspiciousRelationship; index: n
   );
 }
 
+/** REQ-2371 (amended 2026-12-03, kind checks run on demand and on a schedule): the findings the
+ * latest scheduled run counted, every check together, or that none has run yet. */
+function ScheduledChecksRow({ scheduled }: { scheduled: ScheduledRelationshipChecks | null }) {
+  const { t, i18n } = useTranslation();
+  if (scheduled === null)
+    return (
+      <Text size="xs" c="dimmed" data-testid="health-relationships-scheduled-none">
+        {t("contextHealth.relationshipsScheduledNone")}
+      </Text>
+    );
+  const when = new Date(scheduled.ran_at).toLocaleString(i18n.language);
+  const total = Object.values(scheduled.counts).reduce((sum, n) => sum + n, 0);
+  return (
+    <Group justify="space-between" wrap="nowrap" gap="sm">
+      <Text size="sm">{t("contextHealth.relationshipsScheduled", { when })}</Text>
+      <Text size="sm" fw={600} data-testid="health-relationships-scheduled">
+        {total}
+      </Text>
+    </Group>
+  );
+}
+
 /** REQ-2371 (amended 2026-12-03): the suspicious relationships -- a Cypher name whose
  * relationships disagree on kind, a lookup whose keys do not hold, a cycle in a hierarchy, a child
  * with two parents in a many-to-one hierarchy -- each linking to its relationships; the data checks
@@ -620,7 +643,7 @@ export function SuspiciousRelationshipsCard() {
   return (
     <HealthCard title={t("contextHealth.relationshipsTitle")} testId="health-relationships">
       <Body read={read} testId="health-relationships">
-        {({ suspicious, unread }) => (
+        {({ suspicious, unread, scheduled }) => (
           <Stack gap={4}>
             <Group justify="space-between" wrap="nowrap" gap="sm">
               <Text size="sm">{t("contextHealth.relationshipsCount")}</Text>
@@ -628,6 +651,7 @@ export function SuspiciousRelationshipsCard() {
                 {suspicious.length}
               </Text>
             </Group>
+            <ScheduledChecksRow scheduled={scheduled} />
             {suspicious.map((item, i) => (
               <SuspiciousRow key={i} item={item} index={i} />
             ))}
