@@ -380,7 +380,7 @@ async def _resolve(resolution: Resolution, store: EntityStore) -> None:
                 break
         else:
             raise resolution.not_converged()
-        statements = resolution.next_pass()
+        statements = resolution.next_stage()
     for sql in resolution.finish():
         await store.run(sql)
 
