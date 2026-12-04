@@ -195,11 +195,9 @@ class PgBackend(NativeEngineBackend):
         """Postgres physical SQL, then collapse JSON_OBJECT colon syntax into flat json_build_object so
         nested-relationship queries survive pg_duckdb's transparent DuckDB execution path (REQ-902).
         json_build_object is valid in plain Postgres too, so this is unconditional for the pg engine."""
-        from provisa.transpiler.transpile import rewrite_json_object_to_build_object, transpile
+        from provisa.transpiler.transpile import transpile
 
-        return rewrite_json_object_to_build_object(
-            transpile(pg_sql, self.dialect, generated=generated)
-        )
+        return transpile(pg_sql, self.dialect, generated=generated, json_build_object=True)
 
     def _new_runtime(self) -> Any:
         dsn = self.engine.default_materialize_store()

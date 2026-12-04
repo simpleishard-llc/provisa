@@ -38,6 +38,7 @@ from typing import cast
 
 import sqlglot
 import sqlglot.expressions as exp
+from provisa.transpiler.node_names import pg_type_name
 
 from provisa.core.ir_types import SUBTYPES
 from provisa.pgwire.catalog_pg17 import FUNCTION_RETURNS, RELATION_CLASS, TYPES
@@ -1038,7 +1039,7 @@ def _argument(value: exp.Expr, reads_as: str = "") -> exp.Expr:
                 to=exp.DataType.build(reads_as, dialect="postgres", udt=True),
             )
         )
-    if isinstance(value, exp.Cast) and value.to.sql(dialect="postgres").lower() == "pg_node_tree":
+    if isinstance(value, exp.Cast) and pg_type_name(value.to, sized=True) == "pg_node_tree":
         value = value.this  # the cast names pg_get_expr's argument type; a catalog keeps text
     return value if isinstance(value, _ATOMIC) else exp.Paren(this=value)
 
@@ -1097,9 +1098,7 @@ def _flattened(array: exp.Array) -> Iterator[exp.Expr]:
 
 def _object_identifier(value: exp.Expr) -> bool:
     """Whether ``value`` is cast to an object identifier type (regproc, regprocedure, ...)."""
-    return isinstance(value, exp.Cast) and value.to.sql(dialect="postgres").lower().startswith(
-        "reg"
-    )
+    return isinstance(value, exp.Cast) and pg_type_name(value.to, sized=True).startswith("reg")
 
 
 #: The names a binding of arguments goes by.
@@ -1281,7 +1280,7 @@ def _column_size(value: exp.Expr) -> exp.Expr:
             return exp.Literal.number(4 if abs(int(value.this)) <= _INT4_MAX else 8)
         return unknown
     if isinstance(value, exp.Cast):
-        said = value.to.sql(dialect="postgres").lower()
+        said = pg_type_name(value.to, sized=True)
         width = _FIXED_WIDTHS.get(said)
         if width is not None:
             return exp.Case(

@@ -12,6 +12,8 @@
 
 from __future__ import annotations
 
+import dataclasses
+
 import os
 from unittest.mock import MagicMock, AsyncMock
 
@@ -75,8 +77,14 @@ TABLE_IDS = {"orders": 1, "products": 2, "big_table": 3, "customers": 4, "missin
 
 
 def _make_compiled(sql: str, root_field: str = "orders") -> CompiledQuery:
-    return CompiledQuery(
-        sql=sql,
+    """A compiled query of ``sql`` as the compiler hands one over, its statement tree with it
+    (REQ-913: rewrite_hot_joins rewrites the tree)."""
+    import sqlglot
+
+    from provisa.compiler.sql_gen import compiled_statement
+
+    return compiled_statement(
+        sqlglot.parse_one(sql, read="postgres"),
         params=[],
         root_field=root_field,
         columns=[ColumnRef(alias="t0", column="id", field_name="id", nested_in=None)],
@@ -257,7 +265,7 @@ class TestHotJoinRewriting:
         )
         compiled = _make_compiled(sql)
         result = rewrite_hot_joins(compiled, mgr)
-        assert result.sql == sql
+        assert result.sql == compiled.sql
         assert "WITH" not in result.sql.upper()
 
     def test_multiple_hot_joins_all_rewritten(self):
@@ -301,14 +309,7 @@ class TestHotJoinRewriting:
             'LEFT JOIN "public"."customers" "t1" ON "t0"."customer_id" = "t1"."id" '
             'WHERE "t0"."region" = $1'
         )
-        compiled = CompiledQuery(
-            sql=sql,
-            params=["us-east"],
-            root_field="orders",
-            columns=[],
-            sources={"test-pg"},
-            table_ids=frozenset({TABLE_IDS["orders"], TABLE_IDS["customers"]}),
-        )
+        compiled = dataclasses.replace(_make_compiled(sql), params=["us-east"])
         result = rewrite_hot_joins(compiled, mgr)
         assert result.params == ["us-east"]
 

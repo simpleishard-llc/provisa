@@ -25,6 +25,7 @@ import contextvars
 from typing import Any
 
 import sqlglot.expressions as exp
+from provisa.transpiler.node_names import pg_type_name
 
 from provisa.core.pg_range import MULTIRANGE_TYPES, RANGE_TYPES
 from provisa.pgwire.catalog_pg17 import TYPES
@@ -114,7 +115,7 @@ def _arg_type(arg: exp.Expr, literal: str | None, numbers: bool) -> str | None:
     if isinstance(arg, exp.Cast):
         to = arg.to
         if isinstance(to, exp.ObjectIdentifier) or to.this == exp.DataType.Type.USERDEFINED:
-            spelled = to.sql(dialect="postgres").lower().removeprefix("pg_catalog.")
+            spelled = pg_type_name(to, sized=True).removeprefix("pg_catalog.")
             return {"varbit": "bit varying", "_cstring": "cstring[]"}.get(spelled, spelled)
         if to.this == exp.DataType.Type.ARRAY:
             element = _PG_NAMES.get(to.expressions[0].this) if to.expressions else None

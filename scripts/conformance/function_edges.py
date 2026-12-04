@@ -476,8 +476,8 @@ def grid_bounds(statement: str, engine: str) -> tuple[Limitation, ...]:
         return ()
     # pg_catalog."f"(...) as the translator reads it: the function unqualified, read again.
     try:
-        unqualified = transpile._catalog_functions_unqualified(statement)
-        node = sqlglot.parse_one(unqualified, read="postgres").expressions[0].unalias()
+        tree = sqlglot.parse_one(statement, read="postgres")
+        node = transpile._catalog_functions_unqualified(statement, tree).expressions[0].unalias()
     except ParseError:
         # The translator reads no grid row of a call sqlglot cannot read unqualified
         # (json_object(text[]), normalize(text, text), date_add of three arguments): the grid

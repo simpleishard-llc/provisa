@@ -402,6 +402,7 @@ async def _optimize_and_route(
     ctx,
     state,
     *,
+    governed_tree: Any,
     table_ids: tuple[int, ...],
     views_read: tuple[int, ...],
     nf_args=None,
@@ -416,7 +417,8 @@ async def _optimize_and_route(
     set — shared by both governed-SQL entrypoints so routing observes the optimized source set,
     not the pre-optimization one. ``exec_sql`` is the caller's already-lowered SQL (catalog-
     qualified semantic, or compiled catalog-physical); ``governed_sql`` is the pre-optimization
-    governed semantic used for source extraction. Returns the optimized exec SQL, the route
+    governed semantic used for source extraction, and ``governed_tree`` that statement itself, read
+    and never changed (REQ-913). Returns the optimized exec SQL, the route
     decision, and whether optimization changed the SQL. A statement that reads no source is the
     engine's: no source is not one source (the one_source gate).
 
@@ -497,9 +499,9 @@ async def _optimize_and_route(
     if _view is not None:
         opt_labels.append(f"materialized view: {_view.mv.id} ({_view.match})")
     if optimized:
-        sources = reduce_sources_for_routing(governed_sql, gov_ctx, ctx, _inlined)
+        sources = reduce_sources_for_routing(governed_tree, gov_ctx, ctx, _inlined)
     else:
-        sources = extract_sources(governed_sql, gov_ctx, ctx)
+        sources = extract_sources(governed_tree, gov_ctx, ctx)
     # REQ-1491, REQ-1942: a source this environment holds unbound is reached through no
     # connection, on any route. Refused here, before routing: the reroute below hands a source
     # with no pool to the engine, and the org's environments share that engine, which still holds
@@ -525,6 +527,7 @@ async def _optimize_and_route(
         source_types=state.source_types,
         source_dialects=state.source_dialects,
         statement=governed_sql,
+        tree=governed_tree,
         has_json_extract=has_json_extract,
         source_dsns=getattr(state, "source_dsns", None),
         is_mutation=is_mutation,
@@ -759,13 +762,13 @@ async def _kept_engine_form(
 
 def _kept_span_attrs(
     memo: dict[str, Any],
-    semantic_sql: str,
+    semantic_sql: Any,
     role_id: str,
     query_text: str,
     audit: PendingAudit | None,
 ) -> dict[str, str] | None:
     """``_plan_span_attrs`` for a governed statement: its inputs are the statement's own governed
-    text, role and request text, so the table/domain attributes are parsed out once and kept in
+    tree (or its text, REQ-913), role and request text, so the table/domain attributes are parsed out once and kept in
     its ``memo``. Each plan gets its own dict."""
     if audit is None:
         return None
@@ -776,38 +779,33 @@ def _kept_span_attrs(
     return dict(attrs) if attrs is not None else None
 
 
-def _kept_refs_view(memo: dict[str, Any], governed_sql: str, view_map: dict, gov: Any) -> bool:
-    """Whether the governed statement names a ``__derived__`` view of this view map, under any
-    name the reader's governance ``gov`` reads the view by."""
+def _kept_refs_view(memo: dict[str, Any], governed: Any, view_map: dict, gov: Any) -> bool:
+    """Whether the governed statement (its tree, read and never changed: REQ-913) names a
+    ``__derived__`` view of this view map, under any name the reader's governance ``gov`` reads
+    the view by."""
     kept = memo.get("refs_view")
     if kept is not None and kept[0] is view_map:
         return kept[1]
-    import sqlglot
     import sqlglot.expressions as exp
 
     from provisa.compiler.view_expand import view_of
     from provisa.mv.view_read import view_names
 
     names = view_names(view_map, gov.table_map)
-    refs = any(
-        view_of(t, view_map, names) is not None
-        for t in sqlglot.parse_one(governed_sql, read="postgres").find_all(exp.Table)
-    )
+    refs = any(view_of(t, view_map, names) is not None for t in governed.find_all(exp.Table))
     memo["refs_view"] = (view_map, refs)
     return refs
 
 
-def _kept_probe_bounds(memo: dict[str, Any], governed_sql: str) -> bool:
-    """Whether a buffered DIRECT read of this statement can be bounded at threshold+1 rows
-    (REQ-1224): a query. Anything else keeps the engine route the threshold has always used."""
+def _kept_probe_bounds(memo: dict[str, Any], governed: Any) -> bool:
+    """Whether a buffered DIRECT read of this statement (its tree: REQ-913) can be bounded at
+    threshold+1 rows (REQ-1224): a query. Anything else keeps the engine route the threshold has
+    always used."""
     bounds = memo.get("probe_bounds")
     if bounds is None:
-        import sqlglot
         import sqlglot.expressions as exp
 
-        bounds = isinstance(
-            sqlglot.parse_one(governed_sql, read="postgres"), (exp.Select, exp.Union)
-        )
+        bounds = isinstance(governed, (exp.Select, exp.Union))
         memo["probe_bounds"] = bounds
     return bounds
 
@@ -940,6 +938,7 @@ async def _optimize_and_route_cached(
     state,
     role_id: str,
     *,
+    governed_tree: Any,
     table_ids: tuple[int, ...],
     views_read: tuple[int, ...],
     nf_args=None,
@@ -985,6 +984,7 @@ async def _optimize_and_route_cached(
             gov_ctx,
             ctx,
             state,
+            governed_tree=governed_tree,
             table_ids=table_ids,
             views_read=views_read,
             nf_args=nf_args,
@@ -1023,6 +1023,7 @@ async def _optimize_and_route_cached(
         gov_ctx,
         ctx,
         state,
+        governed_tree=governed_tree,
         table_ids=table_ids,
         views_read=views_read,
         nf_args=nf_args,
@@ -1258,7 +1259,7 @@ async def _localize_inline_commands(tree, role_id: str, state) -> bool:
 
 
 def _plan_span_attrs(
-    semantic_sql: str, role_id: str, query_text: str, audit: PendingAudit | None
+    semantic_sql: Any, role_id: str, query_text: str, audit: PendingAudit | None
 ) -> dict[str, str] | None:
     """The OTel attributes for a governed ENGINE plan, or None when no principal is acting.
 
@@ -1835,6 +1836,9 @@ class _Governed:
     # REQ-2099: the registered views it reads through their expansion (view_read.expanded_views).
     views_read: tuple[int, ...]
     governed_semantic: str
+    # REQ-913: the governed statement itself, of which ``governed_semantic`` is the text: read by
+    # the stages after governance, each on a copy of its own (a kept statement serves many).
+    tree: Any
     # The schema generation it was governed under; a rebuild since then makes it stale.
     schema_generation: tuple[Any, Any]
     # Governed-provenance: minted by govern_statement, verified by route_governed.
@@ -1929,9 +1933,10 @@ async def govern_statement(
 
     from provisa.api.app import state
     from provisa.compiler.params import extract_params_comment, extract_relationship_guard_comment
-    from provisa.compiler.stage2 import apply_governance
+    from provisa.compiler.stage2 import govern, governed_tree
     from provisa.compiler.sql_validator import (
         READ,
+        as_postgres,
         client_table_function,
         validate_sql,
         view_command,
@@ -2095,17 +2100,26 @@ async def govern_statement(
     # REQ-2099: the views read through their expansion, whose references the statement no longer
     # holds (a relationship whose source is one feeds the code table it joins). None without views.
     _views_read: tuple[int, ...] = ()
+    # REQ-913: the client's statement, parsed once as written (prepare_front_end), is the tree
+    # validated and governed, unless a view it reads was expanded into its text below.
+    _expanded = False
     _view_map = getattr(state, "view_sql_map", None)
+    from provisa.mv.view_read import expanded_views, semantic_statement
+
+    from provisa.compiler.stage2 import unmark_views
+
     if _view_map:
-        from provisa.mv.view_read import expanded_views, semantic_statement
-
-        from provisa.compiler.stage2 import unmark_views
-
         # REQ-039: governance reads each view body as marked; every other use reads it unmarked.
         _marked_sql, _validated_sql = semantic_statement(normalized_sql, _view_map, state, gov_ctx)
+        _expanded = _marked_sql != normalized_sql or _validated_sql != normalized_sql
+    if _expanded:
+        from provisa.compiler.view_expand import parse_marked
+
         _views_read = expanded_views(_marked_sql, gov_ctx.table_map)
         normalized_sql = unmark_views(_marked_sql)
-        _parsed_input = await _off_loop(lambda: sqlglot.parse_one(normalized_sql, read="postgres"))
+        # The statement with its views expanded into its text (the ast-view-expand job makes the
+        # expansion a tree step), read by the view expansion's own reader.
+        _parsed_input = await _off_loop(parse_marked, normalized_sql)
     await _guard_complexity(sql, role_id, _parsed_input, gov_ctx, ctx, state)
 
     # REQ-2190: a client's join on oids is no registered relationship; row scope and column rules
@@ -2140,7 +2154,7 @@ async def govern_statement(
     _view_commands = view_commands(state)
     if state.compiled_query_cache.get(_cq_key) is None:
         violations = validate_sql(
-            _validated_sql,
+            _validated_sql if _expanded else _parsed_input,
             ctx,
             gov_ctx,
             role,
@@ -2158,7 +2172,11 @@ async def govern_statement(
                 # Read as validate_sql reads it: ``explode`` is no unnest (client_table_function).
                 from provisa.compiler.view_expand import parse_marked
 
-                parsed_tree = await _off_loop(lambda: parse_marked(_validated_sql, read=READ))
+                parsed_tree = (
+                    await _off_loop(lambda: parse_marked(_validated_sql, read=READ))
+                    if _expanded
+                    else _parsed_input  # read, never changed
+                )
                 _statement_ctes = (
                     {c.alias for c in parsed_tree.find_all(exp.CTE)} if _table_functions else set()
                 )
@@ -2204,6 +2222,9 @@ async def govern_statement(
 
         state.compiled_query_cache.put(_cq_key, CompiledOutcome())
 
+    # REQ-913: read as written for validation; from here on as PostgreSQL reads it.
+    _parsed_input = as_postgres(_parsed_input)
+
     from provisa.audit.pipeline import resolve_table_ids
 
     _table_ids = tuple(resolve_table_ids(_parsed_input, gov_ctx))  # REQ-1897
@@ -2228,9 +2249,24 @@ async def govern_statement(
     _registry = await vector_registry(state) if _similarity.mentions(normalized_sql) else None
     if _registry is not None:
         gov_ctx.embedding_dims = {m.id: m.dimensions for m in _registry.list_enabled()}
-    governed_semantic = await _off_loop(
-        apply_governance, _marked_sql, gov_ctx, _session_vars, embedded_params or None
-    )
+    # REQ-913: the governed statement is a tree from here to emission; its text, written once
+    # below, is what keys, records and reports it.
+    if _expanded:
+        governed_statement = await _off_loop(
+            governed_tree, _marked_sql, gov_ctx, _session_vars, embedded_params or None
+        )
+    else:
+        from provisa.observability.stage_trace import trace_stage as _trace_in
+
+        _trace_in("govern.in", normalized_sql)
+        governed_statement = await _off_loop(
+            govern, _parsed_input.copy(), gov_ctx, _session_vars, embedded_params or None
+        )
+    governed_semantic = governed_statement.sql(dialect="postgres")
+    from provisa.observability.stage_trace import trace_stage
+
+    trace_stage("govern.out", governed_semantic)
+    _governed_text = governed_semantic  # what the tree is written as, before the text stages
     # REQ-039, REQ-1942: a write as admitted, before what it reads was moved over the governed
     # relation -- what a Reversible environment keeps it by (route_governed).
     _admitted_write = gov_ctx.admitted_write
@@ -2295,7 +2331,17 @@ async def govern_statement(
     # SETs the variable on a direct Postgres connection, so a native current_setting there raises
     # "unrecognized configuration parameter"; the literal is the one mechanism every route shares.
     # A missing var becomes NULL, the documented deny-by-default (_resolve_session_settings).
-    governed_semantic = _resolve_session_settings(governed_semantic, _session_vars, "postgres")
+    if governed_semantic is not _governed_text:
+        # REQ-913: a stage above that still reads and writes text (bitemporal versions, stored
+        # views, similarity and embed() folding, column transforms) rewrote the statement; its tree
+        # is read again from what it wrote.
+        governed_statement = await _off_loop(
+            lambda: sqlglot.parse_one(governed_semantic, read="postgres")
+        )
+    if "current_setting" in governed_semantic.lower():  # REQ-913: walk-test, spares the walk
+        # REQ-2167: on the tree, a current_setting a string literal holds is its text.
+        governed_statement = resolve_settings(governed_statement, _session_vars)
+        governed_semantic = governed_statement.sql(dialect="postgres")
     if _staging:
         from provisa.api.data.action_exec import admit_command
         from provisa.codesource import columns_stage
@@ -2322,6 +2368,7 @@ async def govern_statement(
         table_ids=_table_ids,
         views_read=_views_read,
         governed_semantic=governed_semantic,
+        tree=governed_statement,
         schema_generation=(state.schema_boot_id, state.schema_version),
         stamp=_mint_stamp(),
         memo=_memo,
@@ -2447,6 +2494,7 @@ async def _two_step_plan(
     read_governed = dataclasses.replace(
         governed,
         governed_semantic=select.sql(dialect="postgres"),
+        tree=select,
         parsed=two.read_query(governed.parsed),
         memo={},
     )
@@ -2570,10 +2618,12 @@ async def _run_staged(plan: "_Plan", state: Any) -> QueryResult:  # REQ-2131
         given = None
         if params:
             statement, given = own_params(statement, params)
+        read_tree = sqlglot.parse_one(statement, read="postgres")
         governed = dataclasses.replace(
             run.governed,
             governed_semantic=statement,
-            parsed=sqlglot.parse_one(statement, read="postgres"),
+            tree=read_tree,
+            parsed=read_tree.copy(),
             comment_params=None,
             memo=memo,
         )
@@ -2863,9 +2913,9 @@ def _carried_merge(governed: "_Governed", written_table_id: int | None, state: A
     sources = {m.table_id: m.source_id for m in governed.ctx.tables.values()}
     if state.source_dialects.get(sources.get(written_table_id)) != "postgres":
         return governed
+    carried = _carry_by_source(statement)
     return dataclasses.replace(
-        governed,
-        governed_semantic=_carry_by_source(statement).sql(dialect="postgres"),
+        governed, governed_semantic=carried.sql(dialect="postgres"), tree=carried
     )
 
 
@@ -2930,6 +2980,7 @@ async def _run_two_step(plan: "_Plan", state: Any) -> QueryResult:  # REQ-2001
         write_governed = dataclasses.replace(
             two.governed,
             governed_semantic=statement.sql(dialect="postgres"),
+            tree=statement,
             comment_params=None,
             memo={},
         )
@@ -2948,6 +2999,7 @@ async def _run_two_step(plan: "_Plan", state: Any) -> QueryResult:  # REQ-2001
         write_governed = dataclasses.replace(
             two.governed,
             governed_semantic=statement.sql(dialect="postgres"),
+            tree=statement,
             comment_params=None,
             memo={},
         )
@@ -2995,7 +3047,7 @@ async def route_governed(
     from provisa.audit.pipeline import begin_audit
     from provisa.transpiler.router import Route
     from provisa.federation.typed_transpile import direct_column_types
-    from provisa.transpiler.transpile import direct_physical, transpile
+    from provisa.transpiler.transpile import transpile
 
     if not stamp_is_valid(governed.stamp):
         raise PermissionError(
@@ -3042,7 +3094,7 @@ async def route_governed(
     # lowering the GQL/Cypher path uses (_govern_and_route_compiled). It normalizes the refs
     # first: an UNQUOTED semantic ref like `pet_store.inquiries` is invisible to the literal-match
     # rename, so it is parsed, qualified and quoted before it is lowered.
-    from provisa.compiler.sql_rewrite import lower_to_catalog_physical
+    from provisa.compiler.sql_rewrite import lower_to_catalog_physical, lowered_to_catalog_physical
 
     # REQ-031: an UPDATE/DELETE/INSERT/MERGE always routes DIRECT — the engine terminal takes no
     # writes. decide_route only applies that rule when told; the raw-SQL surfaces (pgwire, /data/sql)
@@ -3106,7 +3158,12 @@ async def route_governed(
 
         read_sql = read_tree.sql(dialect="postgres")
         read_governed = dataclasses.replace(
-            governed, sql=read_sql, governed_semantic=read_sql, parsed=read_tree, memo={}
+            governed,
+            sql=read_sql,
+            governed_semantic=read_sql,
+            tree=read_tree.copy(),
+            parsed=read_tree,
+            memo={},
         )
         return await route_governed(read_governed, params=params, as_of=as_of)
 
@@ -3120,7 +3177,7 @@ async def route_governed(
         return await _code_write_plan(
             governed,
             _written_table_id,
-            tree=sqlglot.parse_one(governed.governed_semantic, read="postgres"),
+            tree=governed.tree.copy(),
             params=params,
             audit=_audit,
             state=state,
@@ -3136,6 +3193,7 @@ async def route_governed(
             write_governed = dataclasses.replace(
                 governed,
                 governed_semantic=statement.sql(dialect="postgres"),
+                tree=statement,
                 comment_params=None,
                 memo={},
             )
@@ -3224,7 +3282,7 @@ async def route_governed(
                 cache_hint=_cache_hint,
                 hit=_hit,
                 audit=_audit,
-                span_attrs=_kept_span_attrs(governed.memo, governed_semantic, role_id, sql, _audit),
+                span_attrs=_kept_span_attrs(governed.memo, governed.tree, role_id, sql, _audit),
                 sources=governed.memo.get("sources", frozenset()),
                 semantic_sql=_metric_semantic_sql,
                 as_of=as_of,
@@ -3254,7 +3312,9 @@ async def route_governed(
     # call (see _off_loop's own docstring).
     _physical_sql = await _kept_lowering(
         governed.memo,
-        lambda: lower_to_catalog_physical(governed_semantic, ctx),
+        # REQ-913: lowered on a copy of the governed tree, written once for the stages below that
+        # still read text.
+        lambda: lowered_to_catalog_physical(governed.tree.copy(), ctx).sql(dialect="postgres"),
     )
     # REQ-1986: the one step that binds the statement's parameters -- each read's calls, by
     # equality, IN, OR or a join on the parameter; every other condition on one refused.
@@ -3286,6 +3346,7 @@ async def route_governed(
         ctx,
         state,
         role_id,
+        governed_tree=governed.tree,
         table_ids=_table_ids,
         views_read=_views_read,
         has_json_extract="->>" in governed_semantic,
@@ -3322,7 +3383,7 @@ async def route_governed(
     # goes to the engine, where its rows are put in (see _govern_and_route_compiled).
     _view_map = getattr(state, "view_sql_map", None)
     if _view_map and decision.route != Route.ENGINE:
-        if _kept_refs_view(governed.memo, governed_semantic, _view_map, gov_ctx):
+        if _kept_refs_view(governed.memo, governed.tree, _view_map, gov_ctx):
             from provisa.transpiler.router import RouteDecision
 
             decision = RouteDecision(
@@ -3368,7 +3429,7 @@ async def route_governed(
         auto_deliver is not None
         and not _is_mutation
         and _direct_terminal_serves(decision, state)
-        and _kept_probe_bounds(governed.memo, governed_semantic)
+        and _kept_probe_bounds(governed.memo, governed.tree)
     )
     if auto_deliver is not None and decision.route != Route.ENGINE and not _probe_direct:
         from provisa.transpiler.router import RouteDecision
@@ -3587,7 +3648,7 @@ async def route_governed(
             semantic_sql=_metric_semantic_sql,  # REQ-1322
             materialize=deliver,  # REQ-1194/REQ-1195: sink delivery inherited by every transport
             auto_deliver=auto_deliver,  # REQ-1224: buffered-transport auto threshold (terminal decides)
-            span_attrs=_kept_span_attrs(governed.memo, governed_semantic, role_id, sql, _audit),
+            span_attrs=_kept_span_attrs(governed.memo, governed.tree, role_id, sql, _audit),
             audit=_audit,  # REQ-074/REQ-1386: finalized at the terminal
             stamp=_mint_stamp(),  # governed-provenance: minted at the top of the pipeline
             # REQ-1517: the plan reports how it was built (sources, route reason, optimizations).
@@ -3620,7 +3681,7 @@ async def route_governed(
         from provisa.compiler.sql_rewrite import (
             FLAT_NAMESPACE_SOURCES,
             UPPER_FOLDING_SOURCES,
-            strip_schema,
+            strip_schema_tree,
         )
 
         _direct_sid = decision.source_id
@@ -3646,27 +3707,27 @@ async def route_governed(
 
                 _physical = strip_catalog(_qualified)
             else:
-                from provisa.compiler.sql_rewrite import rewrite_semantic_to_physical
+                from provisa.compiler.sql_rewrite import lowered_to_physical
 
-                _physical = rewrite_semantic_to_physical(governed_semantic, ctx)
+                _physical = lowered_to_physical(governed.tree.copy(), ctx)
             if _flat:
-                _physical = strip_schema(_physical)
+                _physical = strip_schema_tree(_physical)
             if _cap is not None:
                 from provisa.compiler.stage2 import apply_row_cap
 
                 _physical = apply_row_cap(_physical, _cap)
-            _direct = direct_physical(
-                transpile(
-                    _physical,
-                    dialect,
-                    pgvector=_similarity.mentions(_physical)
-                    and state.source_pools.vector_capability(_direct_sid) == "pgvector",
-                    quote_identifiers=_quoted,
-                    # REQ-2236: Db2 and SAP HANA write by their operands' registered types.
-                    column_types=direct_column_types(state, _direct_sid, dialect),
-                    generated=False,  # REQ-2236: SQL a client wrote
-                ),
+            # REQ-913: the statement written once, in the source's dialect.
+            _direct = transpile(
+                _physical,
                 dialect,
+                pgvector=_similarity.mentions(governed_semantic)
+                and state.source_pools.vector_capability(_direct_sid) == "pgvector",
+                quote_identifiers=_quoted,
+                # REQ-2236: Db2 and SAP HANA write by their operands' registered types.
+                column_types=direct_column_types(state, _direct_sid, dialect),
+                generated=False,  # REQ-2236: SQL a client wrote
+                # As a source of PostgreSQL's dialect is sent it (direct_physical).
+                json_build_object=dialect == "postgres",
             )
             if not _optimized:
                 governed.memo[_direct_key] = _direct
@@ -3703,7 +3764,7 @@ async def route_governed(
             engine_landing=_engine_landing if _probe_direct else None,
             # REQ-1425: every route carries the plan's span attributes, so the ops queries report
             # covers pushed-down single-source statements identically to federated ones.
-            span_attrs=_kept_span_attrs(governed.memo, governed_semantic, role_id, sql, _audit),
+            span_attrs=_kept_span_attrs(governed.memo, governed.tree, role_id, sql, _audit),
             audit=_audit,  # REQ-074/REQ-1386: finalized at the terminal
             stamp=_mint_stamp(),  # governed-provenance: minted at the top of the pipeline
             # REQ-1517: the plan reports how it was built (sources, route reason, optimizations).
@@ -5920,7 +5981,15 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
         _governed = _slot.cached()
         if _governed is None:
             _governed = await _govern_compiled(
-                sql, role_id, state, _session_vars, exec_params, sdl_joins=sdl_joins, as_of=as_of
+                sql,
+                role_id,
+                state,
+                _session_vars,
+                exec_params,
+                sdl_joins=sdl_joins,
+                as_of=as_of,
+                # REQ-913: the compiler's tree of this statement, when it built one.
+                tree=api_compiled.tree_of(sql) if api_compiled is not None else None,
             )
             # A write is not kept: its admission checks (view writes, unbound branch writes) run
             # per call.
@@ -5940,14 +6009,17 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
     _views_read = _governed.views_read
     _travel = _governed.travel
     # REQ-203: the approval hook is asked per call, after governance, on every compiled surface.
-    approved_sql = await _approval_stage(
-        governed_sql, role_id, state, _table_ids, columns, _compiled_tree
+    approved = await _approval_stage(
+        _governed.governed_tree, role_id, state, _table_ids, columns, _compiled_tree
     )
     # What is kept with the governed plan (its lowering, its DIRECT form, its key bounds) was
-    # derived from the governed text; a filter the hook added makes another statement, derived
-    # afresh for this call.
-    _memo = _governed.memo if approved_sql == governed_sql else {}
-    governed_sql = approved_sql
+    # derived from the governed statement; a filter the hook added makes another statement,
+    # derived afresh for this call.
+    _governed_tree = _governed.governed_tree
+    _memo = _governed.memo
+    if approved is not None:
+        _governed_tree, _memo = approved, {}
+        governed_sql = approved.sql(dialect="postgres")
     # REQ-1910: request entry on the compiled path (GraphQL over Flight, Cypher, gRPC, MCP, REST).
     await resolve_trace_scope(state, role_id, hint=cache_hint.debug_trace)
     _audit = begin_audit(sql, role_id, _compiled_tree, gov_ctx, state.model_stamp)
@@ -6030,6 +6102,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
             ctx=state.contexts[role_id],
             gov_ctx=gov_ctx,
             governed_sql=governed_sql,
+            governed_tree=_governed_tree,
             compiled_tree=_compiled_tree,
             table_ids=_table_ids,
             views_read=_views_read,
@@ -6080,19 +6153,20 @@ def _prepare_compiled_stage(compiled: Any, role_id: str, state: Any) -> Any:  # 
 
 
 async def _approval_stage(
-    governed_sql: str,
+    governed: Any,
     role_id: str,
     state: Any,
     table_ids: tuple[int, ...],
     columns: list[str] | None,
     tree: Any,
-) -> str:  # REQ-203, REQ-204
+) -> Any:  # REQ-203, REQ-204, REQ-913
     """The ABAC approval hook, after governance and before routing: it may deny the read, or add
-    a filter ANDed into the governed statement. Asked only where it is configured for one of the
-    statement's tables or sources (REQ-204)."""
+    a filter ANDed into the governed statement ``governed`` (a tree, never changed). Asked only
+    where it is configured for one of the statement's tables or sources (REQ-204). The governed
+    statement with the hook's filter, or None when the hook adds none."""
     hook = getattr(state, "approval_hook", None)
     if hook is None:
-        return governed_sql
+        return None
     from provisa.auth.approval_hook import ApprovalRequest, should_check
     from provisa.compiler.rls import _inject_where
     from provisa.core.request_context import session_vars_for
@@ -6106,7 +6180,7 @@ async def _approval_stage(
         table_hooks=getattr(state, "table_approval_hooks", {}),
         source_hooks=getattr(state, "source_approval_hooks", {}),
     ):
-        return governed_sql
+        return None
     import sqlglot.expressions as _exp
 
     if columns is None:
@@ -6126,8 +6200,8 @@ async def _approval_stage(
     if not resp.approved:
         raise ApprovalDenied(str(resp.reason))
     if resp.additional_filter:
-        return _inject_where(governed_sql, resp.additional_filter)
-    return governed_sql
+        return _inject_where(governed.copy(), resp.additional_filter)
+    return None
 
 
 class ApprovalDenied(PermissionError):  # REQ-203
@@ -6171,6 +6245,9 @@ class _GovernedCompiled:
     # REQ-2099: the registered views it reads through their expansion (as _Governed.views_read).
     views_read: tuple[int, ...]
     governed_sql: str
+    # REQ-913: the governed statement itself, of which ``governed_sql`` is the text (as
+    # _Governed.tree).
+    governed_tree: Any
     # When it reads each relation that keeps versions (as _Governed.travel).
     travel: Any
     # Facts derived from this governed statement, kept with it (as _Governed.memo).
@@ -6186,18 +6263,31 @@ async def _govern_compiled(
     *,
     sdl_joins: bool,
     as_of: str | None = None,
+    tree: Any | None = None,
 ) -> _GovernedCompiled:
     """The value-independent half of the compiled stage: parse, metric expansion, write admission,
-    validation, governance. ``sdl_joins``: see :func:`_govern_and_route_compiled`."""
+    validation, governance. ``sdl_joins``: see :func:`_govern_and_route_compiled`.
+
+    ``tree``: the statement as the GraphQL compiler built it (``CompiledQuery.tree_of(sql)``,
+    REQ-913), governed in place of a parse of ``sql``; None for a statement that arrives as
+    text (Cypher, SPARQL, a surface's own SQL), which is read once here."""
     import sqlglot as _sg
 
     from provisa.audit.pipeline import resolve_table_ids
-    from provisa.compiler.stage2 import apply_governance
+    from provisa.compiler.sql_validator import READ, as_postgres
+    from provisa.compiler.stage2 import govern, governed_tree
 
-    # REQ-1882: sqlglot tokenization off-loaded — see _off_loop's own docstring. This is the
-    # Flight SQL / gRPC compiled path's own parse, the same class of blocking call the raw-SQL
-    # path's prepare_front_end/_govern_and_route_planned already off-load above.
-    _compiled_tree = await _off_loop(lambda: _sg.parse_one(sql, read="postgres"))
+    if tree is not None:
+        # REQ-913: the compiler's own tree, never parsed back from its text. Governed on a copy:
+        # the compiled query (and its tree) is kept and served again, and governance rewrites
+        # the statement in place (as_postgres, metric expansion).
+        _compiled_tree = tree.copy()
+    else:
+        # REQ-1882: sqlglot tokenization off-loaded — see _off_loop's own docstring. This is the
+        # compiled path's own parse of a statement handed over as text, the same class of
+        # blocking call the raw-SQL path's prepare_front_end/_govern_and_route_planned already
+        # off-load above. REQ-913: read once, as written (the reading validation judges).
+        _compiled_tree = await _off_loop(lambda: _sg.parse_one(sql, read=READ))
     # Nothing is defined through a query protocol: the compiled path's statements (Flight, gRPC,
     # Cypher, GraphQL, REST) meet the same refusal the raw-SQL path's do, at the same point —
     # parsed, not yet governed (provisa/compiler/definitions.py).
@@ -6256,7 +6346,7 @@ async def _govern_compiled(
     _lifted, _travel = lift_statement(sql, state, lambda: gov_ctx, ctx, as_of)
     if _lifted != sql:
         sql = _lifted
-        _compiled_tree = await _off_loop(lambda: _sg.parse_one(sql, read="postgres"))
+        _compiled_tree = await _off_loop(lambda: _sg.parse_one(sql, read=READ))
     # REQ-2219: the first governance rule (see govern_statement).
     from provisa.compiler.entitlement_rule import entitlement_violations
 
@@ -6279,6 +6369,7 @@ async def _govern_compiled(
     _views: dict[str, str] = {}
     # REQ-2099: as on the raw path -- the views read through their expansion; none without views.
     _views_read: tuple[int, ...] = ()
+    _views_expanded = False  # REQ-913: a view expanded into its text, as on the raw path
     _view_map = getattr(state, "view_sql_map", None)
     if _view_map:
         from provisa.mv.view_read import expanded_views, semantic_statement, views_read
@@ -6290,9 +6381,14 @@ async def _govern_compiled(
         _views = views_read(sql, _view_map, view_names(_view_map, gov_ctx.table_map))
         # REQ-039: governance reads each view body as marked; every other use reads it unmarked.
         _marked_sql, _validated_sql = semantic_statement(sql, _view_map, state, gov_ctx)
-        _views_read = expanded_views(_marked_sql, gov_ctx.table_map)
-        sql = unmark_views(_marked_sql)
-        _compiled_tree = await _off_loop(lambda: _sg.parse_one(sql, read="postgres"))
+        _views_expanded = _marked_sql != sql or _validated_sql != sql
+        if _views_expanded:
+            from provisa.compiler.view_expand import parse_marked
+
+            _views_read = expanded_views(_marked_sql, gov_ctx.table_map)
+            sql = unmark_views(_marked_sql)
+            # Read by the view expansion's own reader (see govern_statement).
+            _compiled_tree = await _off_loop(parse_marked, sql)
     await _guard_complexity(sql, role_id, _compiled_tree, gov_ctx, ctx, state)
     # The V-rules every statement meets (a masked column in a filter, a hidden column, tables
     # related outside the approved relationships, …), on the compiled path too. The relationship
@@ -6304,7 +6400,7 @@ async def _govern_compiled(
     _role = require_role(state.roles, role_id)
     _reader_bypass = relationship_guard_bypassed(_role, state, statement_opts_out=False)
     violations = validate_sql(
-        _validated_sql,
+        _validated_sql if _views_expanded else _compiled_tree,
         ctx,
         gov_ctx,
         _role,
@@ -6337,6 +6433,8 @@ async def _govern_compiled(
         await write_denial(sql, role_id, _compiled_tree, gov_ctx, state)  # REQ-1386
         raise GovernanceRefused(violations)
 
+    # REQ-913: read as written for validation; from here on as PostgreSQL reads it.
+    _compiled_tree = as_postgres(_compiled_tree)
     _table_ids = tuple(resolve_table_ids(_compiled_tree, gov_ctx))  # REQ-1897
 
     # REQ-430: a similar search's registered models' dimensions, as on the raw path above.
@@ -6347,9 +6445,17 @@ async def _govern_compiled(
         gov_ctx.embedding_dims = {m.id: m.dimensions for m in _registry.list_enabled()}
     # REQ-863 pipeline order: governance → post-governance optimization → routing.
     # REQ-1882: off-loaded, same rationale as the raw-SQL path's own apply_governance call above.
-    governed_sql = await _off_loop(
-        apply_governance, _marked_sql, gov_ctx, session_vars, exec_params
-    )
+    # REQ-913: the governed statement is a tree from here to emission, as on the raw path.
+    if _views_expanded:
+        governed_statement = await _off_loop(
+            governed_tree, _marked_sql, gov_ctx, session_vars, exec_params
+        )
+    else:
+        governed_statement = await _off_loop(
+            govern, _compiled_tree.copy(), gov_ctx, session_vars, exec_params
+        )
+    governed_sql = governed_statement.sql(dialect="postgres")
+    _governed_text = governed_sql
     # REQ-2109: the versions read is applied to the governed statement, as on the raw-SQL stage:
     # its reads of the recorded time are Provisa's own, not judged against the caller's grants.
     from provisa.mv.bitemporal_tables import read_versions
@@ -6360,11 +6466,23 @@ async def _govern_compiled(
     from provisa.mv.view_read import read_stored_views
 
     governed_sql = await read_stored_views(governed_sql, state, gov_ctx)
+    if governed_sql is not _governed_text:
+        # REQ-913: a stage above still reads and writes text; its tree is read from what it wrote.
+        governed_statement = await _off_loop(lambda: _sg.parse_one(governed_sql, read="postgres"))
     # REQ-1682: session-variable predicates resolve to the request's literals on every route (see
     # the raw path above for why the direct Postgres route cannot keep native current_setting).
-    governed_sql = _resolve_session_settings(governed_sql, session_vars, "postgres")
+    if "current_setting" in governed_sql.lower():  # REQ-913: walk-test, spares the walk
+        governed_statement = resolve_settings(governed_statement, session_vars)
+        governed_sql = governed_statement.sql(dialect="postgres")
     return _GovernedCompiled(
-        sql, _compiled_tree, gov_ctx, _table_ids, _views_read, governed_sql, travel=_travel
+        sql,
+        _compiled_tree,
+        gov_ctx,
+        _table_ids,
+        _views_read,
+        governed_sql,
+        governed_statement,
+        travel=_travel,
     )
 
 
@@ -6405,6 +6523,7 @@ async def _route_compiled(
     ctx: Any,
     gov_ctx: Any,
     governed_sql: str,
+    governed_tree: Any,
     compiled_tree: Any,
     table_ids: tuple[int, ...],
     views_read: tuple[int, ...],
@@ -6434,14 +6553,16 @@ async def _route_compiled(
 
     REQ-074/REQ-1386: ``audit`` is the record the compiled surfaces (GQL, Cypher, Flight, gRPC)
     open like the raw-SQL path — the terminal finalizes it. REQ-544 (amended 2026-09-30):
-    ``cache_hint`` is the response-cache opt-in the REQUEST carried, handed through unchanged."""
+    ``cache_hint`` is the response-cache opt-in the REQUEST carried, handed through unchanged.
+    ``governed_tree`` is the governed statement itself (REQ-913), of which ``governed_sql`` is the
+    text: each stage below reads a copy of its own."""
     from provisa.compiler.sql_rewrite import (
-        lower_to_catalog_physical,
-        rewrite_semantic_to_physical,
+        lowered_to_catalog_physical,
+        lowered_to_physical,
     )
     from provisa.transpiler.router import Route
     from provisa.federation.typed_transpile import direct_column_types
-    from provisa.transpiler.transpile import direct_physical, transpile
+    from provisa.transpiler.transpile import transpile
 
     _compiled_tree = compiled_tree
     _table_ids = table_ids
@@ -6514,6 +6635,7 @@ async def _route_compiled(
                 ctx=ctx,
                 gov_ctx=gov_ctx,
                 governed_sql=governed_step,
+                governed_tree=statement.copy(),
                 compiled_tree=statement,
                 table_ids=table_ids,
                 views_read=views_read,
@@ -6562,7 +6684,11 @@ async def _route_compiled(
     # tables. This MUST complete before extract_sources/decide_route so routing observes the
     # reduced source set (a query whose second source is fully inlined collapses to DIRECT).
     # REQ-1882: off-loaded, same rationale as the raw-SQL path's rewrite call above.
-    _exec_sql = await _kept_lowering(memo, lambda: lower_to_catalog_physical(governed_sql, ctx))
+    _exec_sql = await _kept_lowering(
+        memo,
+        # REQ-913: lowered on a copy of the governed tree, written once for the text stages below.
+        lambda: lowered_to_catalog_physical(governed_tree.copy(), ctx).sql(dialect="postgres"),
+    )
     _view_map = getattr(state, "view_sql_map", None)
     if _view_map:
         from provisa.compiler.view_expand import expand_view_refs
@@ -6634,6 +6760,7 @@ async def _route_compiled(
         ctx,
         state,
         role_id,
+        governed_tree=governed_tree,
         table_ids=_table_ids,
         views_read=views_read,
         nf_args=_nf_args,
@@ -6669,7 +6796,7 @@ async def _route_compiled(
     # here; no source's driver knows it, and its rows are put in at optimization. It goes to the
     # engine, as on _govern_and_route (the raw-SQL/pgwire path).
     if _view_map and decision.route != Route.ENGINE:
-        if _kept_refs_view(memo, governed_sql, _view_map, gov_ctx):
+        if _kept_refs_view(memo, governed_tree, _view_map, gov_ctx):
             from provisa.transpiler.router import RouteDecision
 
             decision = RouteDecision(
@@ -6696,7 +6823,7 @@ async def _route_compiled(
     _probe_direct = (
         auto_deliver is not None
         and _direct_terminal_serves(decision, state)
-        and _kept_probe_bounds(memo, governed_sql)
+        and _kept_probe_bounds(memo, governed_tree)
     )
     if auto_deliver is not None and decision.route != Route.ENGINE and not _probe_direct:
         from provisa.transpiler.router import RouteDecision
@@ -6820,7 +6947,7 @@ async def _route_compiled(
             session_hints=_hints,
             materialize=deliver,  # REQ-1194/REQ-1195: sink delivery inherited by every transport
             auto_deliver=auto_deliver,  # REQ-1224: buffered-transport auto threshold (terminal decides)
-            span_attrs=_kept_span_attrs(memo, governed_sql, role_id, sql, _audit),
+            span_attrs=_kept_span_attrs(memo, governed_tree, role_id, sql, _audit),
             audit=_audit,  # REQ-074/REQ-1386: finalized at the terminal
             stamp=_mint_stamp(),  # governed-provenance: minted at the top of the pipeline
             # REQ-1517: the plan reports how it was built (sources, route reason, optimizations).
@@ -6847,7 +6974,7 @@ async def _route_compiled(
         from provisa.compiler.sql_rewrite import (
             FLAT_NAMESPACE_SOURCES,
             UPPER_FOLDING_SOURCES,
-            strip_schema,
+            strip_schema_tree,
         )
 
         _direct_sid = decision.source_id
@@ -6870,29 +6997,31 @@ async def _route_compiled(
             if _optimized:
                 from provisa.compiler.sql_rewrite import strip_catalog
 
-                physical_sql = strip_catalog(_exec_sql)
+                physical = strip_catalog(_exec_sql)
             else:
-                physical_sql = rewrite_semantic_to_physical(governed_sql, ctx)
+                physical = lowered_to_physical(governed_tree.copy(), ctx)
             if _flat:
-                physical_sql = strip_schema(physical_sql)
+                strip_schema_tree(physical)
             if _cap is not None:
                 from provisa.compiler.stage2 import apply_row_cap
 
-                physical_sql = apply_row_cap(physical_sql, _cap)
+                physical = apply_row_cap(physical, _cap)
+            # The physical statement as the plan reports it, written before the dialect's
+            # transpile takes the tree.
+            physical_sql = physical.sql(dialect="postgres")
             _direct = (
-                direct_physical(
-                    transpile(
-                        physical_sql,
-                        dialect,
-                        pgvector=_similarity.mentions(physical_sql)
-                        and state.source_pools.vector_capability(_direct_sid) == "pgvector",
-                        quote_identifiers=_quoted,
-                        # REQ-2236: Db2 and SAP HANA write by their operands' registered types.
-                        column_types=direct_column_types(state, _direct_sid, dialect),
-                        # REQ-2236: the compiled path's statement is Provisa's own, from a graph IR.
-                        generated=True,
-                    ),
+                transpile(
+                    physical,
                     dialect,
+                    pgvector=_similarity.mentions(physical_sql)
+                    and state.source_pools.vector_capability(_direct_sid) == "pgvector",
+                    quote_identifiers=_quoted,
+                    # REQ-2236: Db2 and SAP HANA write by their operands' registered types.
+                    column_types=direct_column_types(state, _direct_sid, dialect),
+                    # REQ-2236: the compiled path's statement is Provisa's own, from a graph IR.
+                    generated=True,
+                    # As a source of PostgreSQL's dialect is sent it (direct_physical).
+                    json_build_object=dialect == "postgres",
                 ),
                 physical_sql,
             )
@@ -6922,7 +7051,7 @@ async def _route_compiled(
             auto_deliver=auto_deliver,  # REQ-1224: probed at the terminal
             engine_landing=_engine_landing if _probe_direct else None,
             # REQ-1425: every route carries the plan's span attributes (see _govern_and_route).
-            span_attrs=_kept_span_attrs(memo, governed_sql, role_id, sql, _audit),
+            span_attrs=_kept_span_attrs(memo, governed_tree, role_id, sql, _audit),
             audit=_audit,  # REQ-074/REQ-1386: finalized at the terminal
             stamp=_mint_stamp(),  # governed-provenance: minted at the top of the pipeline
             # REQ-1517: the plan reports how it was built (sources, route reason, optimizations).

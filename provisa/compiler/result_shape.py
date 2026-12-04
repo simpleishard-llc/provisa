@@ -37,6 +37,7 @@ import sqlglot.expressions as exp
 from sqlglot.errors import SqlglotError
 
 from provisa.core.ir_types import base_type
+from provisa.transpiler.node_names import pg_type_name
 from provisa.transpiler.pg_money import money_type, statement_columns
 
 # Dialects a registered type string may be spelled in: the registry stores what the bound engine or
@@ -186,11 +187,11 @@ def _pg_column_name(node: exp.Expr) -> str:
 
 def _cast_type_name(target: exp.DataType) -> str:
     """The last part of a cast's type name, as FigureColname names a cast: pg_catalog.regclass is
-    regclass."""
+    regclass, and bit(3) is bit."""
     kind = target.args.get("kind")
     if isinstance(kind, exp.Dot):
         return kind.expression.name.lower()
-    return _PG_TYPNAME.get(target.this, target.sql(dialect="postgres").lower())
+    return _PG_TYPNAME.get(target.this, pg_type_name(target))
 
 
 def _figured(node: exp.Expr) -> tuple[str, int]:

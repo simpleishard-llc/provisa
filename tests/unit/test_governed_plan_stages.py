@@ -232,18 +232,20 @@ def pipeline(monkeypatch):
     monkeypatch.setattr(app_mod, "state", state, raising=False)
     monkeypatch.setattr("provisa.audit.pipeline.write_audit", AsyncMock(return_value=None))
     calls = {"context": 0, "govern": 0}
-    real_build, real_apply = stage2.build_governance_context, stage2.apply_governance
+    # REQ-913: every governing path (the pipeline's tree stages, governed_tree, apply_governance)
+    # governs through stage2.govern, so it is the one counted.
+    real_build, real_govern = stage2.build_governance_context, stage2.govern
 
     def _build(*args, **kwargs):
         calls["context"] += 1
         return real_build(*args, **kwargs)
 
-    def _apply(*args, **kwargs):
+    def _govern(*args, **kwargs):
         calls["govern"] += 1
-        return real_apply(*args, **kwargs)
+        return real_govern(*args, **kwargs)
 
     monkeypatch.setattr(stage2, "build_governance_context", _build)
-    monkeypatch.setattr(stage2, "apply_governance", _apply)
+    monkeypatch.setattr(stage2, "govern", _govern)
     with patch.object(_pipeline, "_optimize_and_route", new=AsyncMock(side_effect=_route)):
         yield SimpleNamespace(state=state, calls=calls, mod=_pipeline)
 

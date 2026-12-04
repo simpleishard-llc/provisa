@@ -52,7 +52,6 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 
-import sqlglot
 from sqlglot import exp
 from sqlglot.dialects.trino import Trino
 from sqlglot.tokens import TokenType
@@ -2308,12 +2307,9 @@ def _form(e: Engine, row: Row) -> str:
     return f"CASE WHEN {nulls} THEN CAST(NULL AS {sql_type}) ELSE {typed} END"
 
 
-_CALLED = re.compile(rf"\b({_ROUTINE}\w+)\s*\(", re.IGNORECASE)
-
-
-def _defined(sql: str) -> str:
-    """A Trino statement calling a form's routines, with each defined at its head (WITH FUNCTION),
-    each after the routines it calls."""
+def routines_head(tree: exp.Expr) -> str:
+    """The routine definitions a Trino statement calling a form's routines is written after (WITH
+    FUNCTION ...), each after the routines it calls; '' where it calls none."""
     if not ROUTINES:  # a routine is written as the forms are
         forms(TRINO)
     order: list[str] = []
@@ -2324,11 +2320,14 @@ def _defined(sql: str) -> str:
                 define(callee)
             order.append(name)
 
-    for name in sorted({n.lower() for n in _CALLED.findall(sql)} & ROUTINES.keys()):
+    called = {n.name.lower() for n in tree.find_all(exp.Anonymous)}
+    for name in sorted(called & ROUTINES.keys()):
         define(name)
     if not order:
-        return sql
-    return "WITH " + ", ".join(ROUTINES[name][0] for name in order) + " " + sql
+        return ""
+    # REQ-913: writer -- a Trino routine definition, which SQLGlot cannot parse or write, is
+    # written once at emission ahead of the statement.
+    return "WITH " + ", ".join(ROUTINES[name][0] for name in order) + " "
 
 
 #: What begins the statement after its routine definitions: nothing a routine's RETURN writes
@@ -2462,7 +2461,7 @@ def _read_from(node: exp.Expr, fields: dict[str, exp.Expr]) -> exp.Expr:
     return node
 
 
-def _pipelined(sql: str) -> str:
+def _pipelined(tree: exp.Expr) -> exp.Expr:
     """A DuckDB statement with each run of names a pipeline. DuckDB 2.0 keeps a list lambda's body
     twice, the bound argument and its bind data's copy (1.5 moved it), so a body nested n lambdas
     deep is held 2^n times: poly_contain's form, a name inside a name thirteen deep, bound in 3.7GB
@@ -2470,9 +2469,9 @@ def _pipelined(sql: str) -> str:
     evaluates -- is one stage to a name, each stage's lambda over the list the stage before
     answered, beside it rather than inside: the names so far ride in a struct, read by field. Each
     value is computed once, in the run's order, where it was before."""
-    tree = sqlglot.parse_one(sql, read="duckdb")
+    taken = [i.name for i in tree.find_all(exp.Identifier)]
     prefix = "_run"
-    while prefix in sql:
+    while any(prefix in name for name in taken):
         prefix += "_"
     stages = itertools.count(1)
 
@@ -2486,6 +2485,9 @@ def _pipelined(sql: str) -> str:
             ]
         )
 
+    # Its own walker, not Expression.transform: a run is read across a chain of nodes (a name
+    # whose body is the next name), each rewritten after the ones it holds, which a pre-order
+    # transform of one node at a time does not give.
     def rewritten(node: exp.Expr) -> exp.Expr:
         named = _named(node)
         if named is None:
@@ -2547,10 +2549,23 @@ def _pipelined(sql: str) -> str:
             expressions=[exp.Literal.number(0)],
         )
 
-    return rewritten(tree).sql(dialect="duckdb")
+    return rewritten(tree)
 
 
-def planned(sql: str, dialect: str) -> str:
+def _holds_a_shape_form(tree: exp.Expr) -> bool:
+    """Whether ``tree`` holds a shape's form: a reading of a shape's coordinates, or width_bucket's
+    check of a number's letters."""
+    return any(
+        node.is_string and (_COORDINATE in node.this or node.this == _NOT_FINITE)
+        for node in tree.find_all(exp.Literal)
+    )
+
+
+#: What a ClickHouse statement holding a shape's form is planned with (:func:`planned`).
+_CLICKHOUSE_PLAN = (("allow_experimental_analyzer", 0), ("precise_float_parsing", 1))
+
+
+def planned(tree: exp.Expr, dialect: str) -> exp.Expr:
     """A statement holding a shape's form, as its engine plans it in seconds. Trino's analysis of a
     lambda grows with how deep it is nested, minutes for a helper inside a helper: each helper is a
     routine the statement defines. A ClickHouse one is planned by its old analyzer: the new one takes
@@ -2558,20 +2573,24 @@ def planned(sql: str, dialect: str) -> str:
     1.3s), with the same answers. A DuckDB one has each run of names a pipeline (:func:`_pipelined`):
     its deepest forms bound in gigabytes. A form is known by its reading of a shape's coordinates,
     or width_bucket's by its check of a number's letters."""
-    if dialect == "trino":
-        return _defined(sql)
-    if _COORDINATE not in sql and f"'{_NOT_FINITE}'" not in sql:
-        return sql
+    if dialect == "trino" or not _holds_a_shape_form(tree):
+        return tree  # Trino's routines are written ahead of the statement (routines_head)
     if dialect == "duckdb":
-        return _pipelined(sql)
-    if dialect != "clickhouse" or "SETTINGS" in sql.upper():
-        return sql
+        return _pipelined(tree)
+    if dialect != "clickhouse" or tree.args.get("settings"):
+        return tree
+    if "settings" not in tree.arg_types:
+        raise ValueError(f"a shape's form on ClickHouse in a {tree.key} statement")
     # A shape's text is read into doubles by toFloat64, which reads '0.3' a unit off its nearest
     # double unless the precise parser reads it: float8in's double is the nearest.
-    return (
-        f"{sql.rstrip().rstrip(';')} SETTINGS allow_experimental_analyzer = 0, "
-        "precise_float_parsing = 1"
+    tree.set(
+        "settings",
+        [
+            exp.EQ(this=exp.column(name), expression=exp.Literal.number(value))
+            for name, value in _CLICKHOUSE_PLAN
+        ],
     )
+    return tree
 
 
 def bounding_box(e: Engine, param: str) -> str:

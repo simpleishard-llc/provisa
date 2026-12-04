@@ -43,6 +43,7 @@ from dataclasses import dataclass
 
 import sqlglot
 import sqlglot.expressions as exp
+from provisa.transpiler.node_names import pg_call_name
 
 from provisa.transpiler.interval_input import (
     DAY_US as _DAY_US,
@@ -1904,8 +1905,7 @@ def _reading_call(node: exp.Expr) -> str | None:
             return parent.name.lower()
         if isinstance(parent, exp.Func) and not isinstance(parent, (exp.Binary, exp.Unary)):
             if not isinstance(parent, exp.Cast):
-                written = parent.sql(dialect="postgres").split("(", 1)[0]
-                return written.rsplit(".", 1)[-1].strip('"').lower()
+                return pg_call_name(parent)
         parent = parent.parent
     return None
 

@@ -19,6 +19,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
+import sqlglot
 
 from provisa.api.errors import ApiError
 from provisa.federation import replica_routing
@@ -356,5 +357,12 @@ async def test_an_unavailable_table_is_refused_as_that_before_the_api_stage(monk
     state = SimpleNamespace(replica_routes=routes)
     with pytest.raises(TableNotAvailable, match="'pet_by_id' is not available in a Test"):
         await _pipeline._optimize_and_route(
-            "SELECT 1", "SELECT 1", None, None, state, table_ids=(3,), views_read=()
+            "SELECT 1",
+            "SELECT 1",
+            None,
+            None,
+            state,
+            governed_tree=sqlglot.parse_one("SELECT 1", read="postgres"),
+            table_ids=(3,),
+            views_read=(),
         )

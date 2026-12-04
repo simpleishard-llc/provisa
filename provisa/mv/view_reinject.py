@@ -220,7 +220,7 @@ def _covered(
 
 def _rewrite_join(
     select: exp.Select, root: exp.Table, joins: list[_Join], prefixes: dict[str, str],
-    covered: list[int], stored: str,
+    covered: list[int], stored: exp.Table,
 ) -> str | None:  # fmt: skip
     """``select`` reading the view at ``stored`` (under the root's alias) for the covered
     tables, or None when a column of one is read unqualified or through ``*``."""
@@ -257,7 +257,7 @@ def _rewrite_join(
         column.replace(exp.column(name, table=alias, quoted=True))
     for i in sorted(covered, reverse=True):
         joins[i].node.pop()
-    view = sqlglot.parse_one(stored, into=exp.Table, read="postgres")
+    view = stored
     view.set("alias", exp.TableAlias(this=exp.to_identifier(alias, quoted=True)))
     root.replace(view)
     return select.sql(dialect="postgres")
@@ -409,7 +409,7 @@ def reinject(
         if best is None:
             return None
         mv, prefixes, covered = best
-        rewritten = _rewrite_join(tree, root, joins, prefixes, covered, mv.stored_ref())
+        rewritten = _rewrite_join(tree, root, joins, prefixes, covered, mv.stored_table())
         if rewritten is None:
             return None
         match = "full" if len(covered) == len(joins) else "partial"

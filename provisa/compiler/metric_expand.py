@@ -29,6 +29,7 @@ hard, named error — never a silent passthrough.
 
 from __future__ import annotations
 
+import functools
 import re
 from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence
 
@@ -63,17 +64,27 @@ def metric_semantic_sql(
     for ident in (name, *dimensions):
         if not _IDENT_RE.fullmatch(ident):
             raise ValueError(f"invalid metric identifier {ident!r}")
-    where = f" WHERE {filters}" if filters else ""
-    if not dimensions:
-        return f"SELECT value FROM {METRICS_SCHEMA}.{name}{where}"
-    dims = ", ".join(dimensions)
-    return f"SELECT {dims}, value FROM {METRICS_SCHEMA}.{name}{where} GROUP BY {dims}"
+    dims = [exp.column(dim) for dim in dimensions]
+    query = exp.select(*dims, exp.column("value")).from_(exp.table_(name, db=METRICS_SCHEMA))
+    if filters:
+        # REQ-913: client-statement the caller's filter is the client's predicate, read once here.
+        query = query.where(sqlglot.parse_one(filters, read=_DIALECT))
+    if dims:
+        query = query.group_by(*(dim.copy() for dim in dims))
+    return query.sql(dialect=_DIALECT)
+
+
+@functools.lru_cache(maxsize=1024)
+def _parsed_definition(expression: str) -> Expr:
+    # REQ-913: admin-rule a metric's expression is the administrator's, read once and kept by its text.
+    return sqlglot.parse_one(expression, read=_DIALECT)
 
 
 def _parse_expression(metric_name: str, expression: str) -> Expr:
-    """Parse a metric's aggregate expression; a malformed definition is a hard error."""
+    """A metric's aggregate expression, parsed once per definition (REQ-913) and copied for the
+    caller, whose nodes are its own; a malformed definition is a hard error."""
     try:
-        return sqlglot.parse_one(expression, read=_DIALECT)
+        return _parsed_definition(expression).copy()
     except Exception as exc:
         raise ValueError(
             f"metric {metric_name!r}: unparseable expression {expression!r}: {exc}"
@@ -159,8 +170,8 @@ class _JoinPlan:
         self._tables = tables
         self._rels = relationships
         self._by_id = _name_by_id(tables)
-        # table name → ON condition SQL; the root has no join.
-        self.joins: dict[str, str] = {}
+        # table name → ON condition; the root has no join.
+        self.joins: dict[str, exp.Expr] = {}
 
     def _rel_between(self, a: str, b: str) -> tuple[str, str] | None:
         """A registered relationship between tables ``a`` and ``b`` (either direction).
@@ -185,9 +196,9 @@ class _JoinPlan:
                 f"{context}: no registered relationship joins {name!r} to {self.root!r}"
             )
         root_col, other_col = pair
-        self.joins[name] = f"{self.root}.{root_col} = {name}.{other_col}"
+        self.joins[name] = _equals(self.root, root_col, name, other_col)
 
-    def resolve_dimension(self, dim: str, base_tables: list[str], *, context: str) -> str:
+    def resolve_dimension(self, dim: str, base_tables: list[str], *, context: str) -> exp.Column:
         """Resolve a dimension name to a qualified column, joining one hop if needed.
 
         A dimension is valid when it is a column of a metric base table, or a column of
@@ -199,7 +210,7 @@ class _JoinPlan:
                 f"{context}: dimension {dim!r} is ambiguous across tables {sorted(direct)}"
             )
         if direct:
-            return f"{direct[0]}.{dim}"
+            return exp.column(dim, table=direct[0])
 
         hops: list[tuple[str, str, str, str]] = []  # (base, target, base_col, target_col)
         for base in base_tables:
@@ -224,23 +235,30 @@ class _JoinPlan:
             )
         base, target, base_col, target_col = hops[0]
         if target not in self.joins and target != self.root:
-            self.joins[target] = f"{base}.{base_col} = {target}.{target_col}"
-        return f"{target}.{dim}"
+            self.joins[target] = _equals(base, base_col, target, target_col)
+        return exp.column(dim, table=target)
 
     def build_select(
         self,
-        select_items: list[str],
-        group_items: list[str],
-        where_sql: str | None,
+        select_items: list[exp.Expr],
+        group_items: list[exp.Expr],
+        where: exp.Expr | None,
     ) -> exp.Select:
-        out = exp.select(*select_items).from_(self.root)
+        out = exp.select(*select_items).from_(exp.table_(self.root))
         for name, on in self.joins.items():
-            out = out.join(name, on=on, join_type="inner")
-        if where_sql:
-            out = out.where(where_sql)
+            out = out.join(exp.table_(name), on=on, join_type="inner")
+        if where is not None:
+            out = out.where(where)
         if group_items:
             out = out.group_by(*group_items)
         return out
+
+
+def _equals(left: str, left_col: str, right: str, right_col: str) -> exp.EQ:
+    """``left.left_col = right.right_col``."""
+    return exp.EQ(
+        this=exp.column(left_col, table=left), expression=exp.column(right_col, table=right)
+    )
 
 
 def _metric_base_tables(
@@ -307,8 +325,8 @@ def expand_metric_query(  # REQ-1317
 
     relation_names = {metric_name, src.alias} - {""}
 
-    select_items: list[str] = []
-    group_items: list[str] = []
+    select_items: list[exp.Expr] = []
+    group_items: list[exp.Expr] = []
     for proj in tree.expressions:
         if isinstance(proj, exp.Star):
             raise ValueError(
@@ -323,26 +341,26 @@ def expand_metric_query(  # REQ-1317
             )
         out_alias = proj.alias if isinstance(proj, exp.Alias) else col.name
         if col.name in ("value", metric_name):
-            select_items.append(f"{parsed_expr.sql(dialect=_DIALECT)} AS {out_alias}")
+            select_items.append(exp.alias_(parsed_expr.copy(), out_alias))
         else:
             qualified = plan.resolve_dimension(
                 col.name, base_tables, context=f"metrics.{metric_name}"
             )
-            select_items.append(f"{qualified} AS {out_alias}")
-            group_items.append(qualified)
+            select_items.append(exp.alias_(qualified, out_alias))
+            group_items.append(qualified.copy())
 
-    where_sql: str | None = None
+    cond: exp.Expr | None = None
     where = tree.args.get("where")
     if where is not None:
-        cond = where.this.copy()
+        stripped = where.this.copy()
         # Strip qualifiers that address the virtual metrics relation; the columns
         # resolve against the real tables after expansion.
-        for c in cond.find_all(exp.Column):
+        for c in stripped.find_all(exp.Column):
             if c.table in relation_names:
                 c.set("table", None)
-        where_sql = cond.sql(dialect=_DIALECT)
+        cond = stripped
 
-    out = plan.build_select(select_items, group_items, where_sql)
+    out = plan.build_select(select_items, group_items, cond)
     limit = tree.args.get("limit")
     if limit is not None:
         out.set("limit", limit.copy())
@@ -376,29 +394,25 @@ def generate_view_metrics_sql(  # REQ-1318
     for extra in base_tables[1:]:
         plan.require_table(extra, context="view_metrics")
 
-    select_items: list[str] = []
-    group_items: list[str] = []
+    select_items: list[exp.Expr] = []
+    group_items: list[exp.Expr] = []
     for dim in spec.dimensions:
         qualified = plan.resolve_dimension(dim, base_tables, context="view_metrics")
-        select_items.append(f"{qualified} AS {dim}")
-        group_items.append(qualified)
+        select_items.append(exp.alias_(qualified, dim))
+        group_items.append(qualified.copy())
     for name, parsed in named:
-        select_items.append(f"{parsed.sql(dialect=_DIALECT)} AS {name}")
+        select_items.append(exp.alias_(parsed, name))
 
-    where_sql: str | None = None
-    if spec.filters:
-        conds = []
-        for f in spec.filters:
-            try:
-                conds.append(sqlglot.parse_one(f, read=_DIALECT))
-            except Exception as exc:
-                raise ValueError(f"view_metrics: unparseable filter {f!r}: {exc}") from exc
-        combined: Expr = conds[0]
-        for c in conds[1:]:
-            combined = exp.and_(combined, c)
-        where_sql = combined.sql(dialect=_DIALECT)
+    combined: Expr | None = None
+    for f in spec.filters or ():
+        try:
+            # REQ-913: admin-rule a view's filter is the administrator's, read once where the view is compiled.
+            cond = sqlglot.parse_one(f, read=_DIALECT)
+        except Exception as exc:
+            raise ValueError(f"view_metrics: unparseable filter {f!r}: {exc}") from exc
+        combined = cond if combined is None else exp.and_(combined, cond)
 
-    return plan.build_select(select_items, group_items, where_sql).sql(dialect=_DIALECT)
+    return plan.build_select(select_items, group_items, combined).sql(dialect=_DIALECT)
 
 
 def expand_metric_calls_in_sql(  # REQ-1318
@@ -411,6 +425,7 @@ def expand_metric_calls_in_sql(  # REQ-1318
     no ``metric()`` call is returned untouched. Unknown metric name is a hard ValueError.
     """
     try:
+        # REQ-913: admin-rule free-hand view SQL is the administrator's, read once where the view is compiled.
         tree = sqlglot.parse_one(sql, read=_DIALECT)
     except Exception as exc:
         raise ValueError(f"view_sql: SQL parse error: {exc}") from exc

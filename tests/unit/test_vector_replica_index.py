@@ -228,8 +228,15 @@ def _rows(n: int) -> list[list[float] | None]:
     return [[float(i % 7), float(i % 5) + 1.0, float(i % 3)] for i in range(n)]
 
 
+def _lower_sql(sql: str, dialect: str, *, pgvector: bool = False) -> str:
+    """``sql`` (in ``dialect``) lowered and written back in ``dialect``: ``lower`` takes and returns
+    the statement's tree (REQ-913)."""
+    tree = sqlglot.parse_one(sql, read=dialect)
+    return lower(tree, dialect, pgvector=pgvector).sql(dialect=dialect)
+
+
 def _duckdb_search(runtime, sql: str):
-    duck = lower(sqlglot.transpile(sql, read="postgres", write="duckdb")[0], "duckdb")
+    duck = _lower_sql(sqlglot.transpile(sql, read="postgres", write="duckdb")[0], "duckdb")
     duck = runtime._refresh_store_relations(duck.replace("$1", "?"))
     return duck, ["[1, 2, 0]"] * duck.count("?")
 
@@ -303,14 +310,14 @@ def test_a_search_in_a_join_reads_the_index_of_the_replica_its_column_belongs_to
 
 def test_the_distance_is_written_in_each_engine_s_indexed_form():
     sql = "SELECT 1 FROM t ORDER BY provisa_cosine_distance(\"vec\", $1, 'mini', 3) LIMIT 3"
-    assert 'ARRAY_COSINE_DISTANCE(CAST("vec" AS REAL[3]), CAST($1 AS REAL[3]))' in lower(
+    assert 'ARRAY_COSINE_DISTANCE(CAST("vec" AS REAL[3]), CAST($1 AS REAL[3]))' in _lower_sql(
         sqlglot.transpile(sql, read="postgres", write="duckdb")[0], "duckdb"
     )
     # The cast a replica's index is built on.
-    assert 'CAST("vec" AS VECTOR(3)) OPERATOR(<=>) CAST($1 AS VECTOR(3))' in lower(
+    assert 'CAST("vec" AS VECTOR(3)) OPERATOR(<=>) CAST($1 AS VECTOR(3))' in _lower_sql(
         sql, "postgres", pgvector=True
     )
-    trino = lower(sqlglot.transpile(sql, read="postgres", write="trino")[0], "trino")
+    trino = _lower_sql(sqlglot.transpile(sql, read="postgres", write="trino")[0], "trino")
     assert "(1 - COSINE_SIMILARITY(" in trino
 
 
@@ -398,5 +405,5 @@ def test_an_embedding_on_a_duckdb_replica_serves_cosine_similarity():
         'SELECT "d"."id" FROM "docs" AS "d" '
         "ORDER BY cosine_similarity(\"d\".\"vec\", '[0.1, 0.9, 0.0]', 'mini', 3) DESC LIMIT 2"
     )
-    lowered = lower(search, "duckdb", pgvector=False)
+    lowered = _lower_sql(search, "duckdb", pgvector=False)
     assert [r[0] for r in con.execute(lowered).fetchall()] == [2, 1]

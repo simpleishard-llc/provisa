@@ -25,6 +25,7 @@ from typing import Any
 import duckdb
 import psycopg2
 import pytest
+import sqlglot
 
 from provisa.core.pg_error import PostgresError, from_engine
 from provisa.pgwire.cast_types import result_casts
@@ -141,8 +142,9 @@ def test_a_function_is_read_row_by_row():
     assert [row[0] for row in rows] == [b"\x00\x00\x00\x01", b"\xff\xff\xff\xf9", None]
 
 
-def test_a_statement_that_calls_none_of_them_is_not_parsed():
-    assert readable("SELECT ¿ FROM t") == "SELECT ¿ FROM t"
+def test_a_statement_that_calls_none_of_them_is_not_walked():
+    tree = sqlglot.parse_one("SELECT x FROM t", read="postgres")
+    assert readable("SELECT x FROM t", tree) is tree
 
 
 def test_a_call_keeps_the_name_of_its_column():

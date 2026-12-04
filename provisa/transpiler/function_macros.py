@@ -44,6 +44,7 @@ from dataclasses import replace
 
 import sqlglot
 import sqlglot.expressions as exp
+from provisa.transpiler.node_names import pg_type_name
 
 from provisa.core.pg_error import MARK, PostgresError
 from provisa.core.pg_range import (
@@ -311,7 +312,7 @@ def said_type(node: exp.Expr) -> str | None:
     if isinstance(node, exp.Column):
         said = values_cast(node)
         return None if said is None else said_type(said)
-    return node.to.sql(dialect="postgres").lower() if isinstance(node, exp.Cast) else None
+    return pg_type_name(node.to, sized=True) if isinstance(node, exp.Cast) else None
 
 
 #: The rows of a type whose NULL answers NULL, whatever digits the function would give a value.
@@ -468,7 +469,7 @@ def _thrown(node: exp.Expr) -> exp.Expr:
         return exp.Cast(this=exp.Array(expressions=[]), to=node.to)
     if not isinstance(text, exp.Cast) or not text.is_type(*exp.DataType.INTEGER_TYPES):
         return node
-    if MARK not in text.this.sql():
+    if not any(lit.is_string and MARK in lit.this for lit in text.this.find_all(exp.Literal)):
         return node
     return exp.Cast(
         this=exp.Anonymous(this="throwIf", expressions=[exp.Literal.number(1), text.this]),
@@ -1177,7 +1178,7 @@ def _range_as_written(value: exp.Expr) -> exp.Expr:
     node = value.unnest()
     if not isinstance(node, exp.Cast):
         return value
-    literal, said = node.this.unnest(), node.to.sql(dialect="postgres").lower()
+    literal, said = node.this.unnest(), pg_type_name(node.to, sized=True)
     if isinstance(literal, exp.Null):
         return literal
     if not isinstance(literal, exp.Literal) or not literal.is_string:

@@ -217,9 +217,41 @@ def read_statement(ref: str, columns: list[str]) -> str:
 
 
 def _refuse_session_statement(tree: exp.Expr) -> None:
-    text = tree.sql(dialect="postgres").lower()
-    if any(setting in text for setting in _PRINCIPAL_SETTINGS):
+    """Refuse a statement setting or resetting a principal setting: by the setting a SET names,
+    not by a value or another setting's name that says "role"."""
+    if any(name in _PRINCIPAL_SETTINGS for name in _settings_named(tree)):
         raise CallTokenRefused("a minted session cannot change the role its token is bound to")
+
+
+#: The words SET and RESET take before the setting: its scope.
+_SCOPE_WORDS = frozenset({"session", "local"})
+
+
+def _settings_named(tree: exp.Expr) -> list[str]:
+    """The settings a session statement sets or resets, lowercase (``role``, ``provisa.role``,
+    ``session authorization``); none for one that only reads (SHOW) or ends a transaction."""
+    if isinstance(tree, exp.Set):
+        named = []
+        for item in tree.expressions:
+            assignment = item.this if isinstance(item, exp.SetItem) else None
+            if isinstance(assignment, exp.EQ):
+                setting = assignment.this
+                parts = setting.parts if isinstance(setting, exp.Column) else [setting]
+                named.append(".".join(p.name for p in parts).lower())
+        return named
+    if not isinstance(tree, exp.Command) or tree.name.upper() not in ("SET", "RESET"):
+        return []
+    # REQ-913: client-utility SQLGlot reads SET ROLE, SET SESSION AUTHORIZATION and RESET only as
+    # a Command whose words follow the keyword; they are the client's statement, read once here.
+    said = tree.expression  # SET's words as a string, RESET's as a string literal
+    if said is None:
+        return []  # a bare RESET names no setting; PostgreSQL refuses its syntax
+    words = (said.name if isinstance(said, exp.Expr) else said).lower().split()
+    while words and words[0] in _SCOPE_WORDS and len(words) > 1:
+        words = words[1:]
+    if words[:1] == ["authorization"]:
+        return ["session authorization"]
+    return [words[0].strip('"')] if words else []
 
 
 def _cte_references(tree: exp.Expr) -> set[int]:

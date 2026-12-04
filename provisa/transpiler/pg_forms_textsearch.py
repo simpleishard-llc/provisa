@@ -27,6 +27,7 @@ from dataclasses import dataclass
 
 import sqlglot
 import sqlglot.expressions as exp
+from provisa.transpiler.node_names import pg_type_name
 
 from provisa.core import pg_tsearch
 from provisa.core import pg_tsearch_parse as parse
@@ -1063,7 +1064,7 @@ def _split_config(args: list[exp.Expr], arity: int, name: str) -> tuple[str, lis
 
 def _said(value: exp.Expr) -> str | None:
     node = value.unnest()
-    return node.to.sql("postgres").lower() if isinstance(node, exp.Cast) else None
+    return pg_type_name(node.to, sized=True) if isinstance(node, exp.Cast) else None
 
 
 def _text_of(value: exp.Expr, name: str) -> str:
@@ -1100,7 +1101,7 @@ def _told_text(value: exp.Expr) -> bool:
     node = _column_cast(value.unnest())
     if isinstance(node, (exp.DPipe, exp.Concat, exp.Lower, exp.Upper)):
         return True
-    said = node.to.sql("postgres").lower().split("(")[0] if isinstance(node, exp.Cast) else None
+    said = pg_type_name(node.to) if isinstance(node, exp.Cast) else None
     return said in _TEXTS
 
 
@@ -1542,7 +1543,7 @@ def _operand(value: exp.Expr) -> str | None:
         )
     node = _column_cast(node)
     if isinstance(node, exp.Cast):
-        said = node.to.sql("postgres").lower().split("(")[0]
+        said = pg_type_name(node.to)
         return said if said in (_VECTOR, _QUERY) else _TEXT if said in _TEXTS else None
     if isinstance(node, exp.Literal) and node.is_string:
         return _UNKNOWN

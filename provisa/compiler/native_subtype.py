@@ -174,13 +174,22 @@ def mark_subtype_operations(sql: str, subtype_columns: SubtypeColumns) -> str:
     lowered = sql.lower()
     if not any(table in lowered for (_schema, table) in subtype_columns):
         return sql
-    from provisa.compiler.sql_rewrite import _scope_tables
-
     tree = sqlglot.parse_one(sql, read="postgres")
-    if not any(
+    return (
+        tree.sql(dialect="postgres") if mark_subtype_operations_tree(tree, subtype_columns) else sql
+    )
+
+
+def mark_subtype_operations_tree(
+    tree: exp.Expr, subtype_columns: SubtypeColumns
+) -> bool:  # REQ-913
+    """:func:`mark_subtype_operations` on the statement's tree, in place; whether it changed."""
+    if not subtype_columns or not any(
         (t.db.lower(), t.name.lower()) in subtype_columns for t in tree.find_all(exp.Table) if t.db
     ):
-        return sql
+        return False
+    from provisa.compiler.sql_rewrite import _scope_tables
+
     scopes: dict[int, dict[str, tuple[str, str]]] = {}
     changed = _mark_sorted_projections(tree, scopes, subtype_columns)
     for col in list(tree.find_all(exp.Column)):
@@ -195,7 +204,7 @@ def mark_subtype_operations(sql: str, subtype_columns: SubtypeColumns) -> str:
             continue
         col.replace(subtype_marker(col.copy(), subtype))
         changed = True
-    return tree.sql(dialect="postgres") if changed else sql
+    return changed
 
 
 def mark_subtype_reads(sql: str, read_columns: SubtypeColumns) -> str:
@@ -207,13 +216,18 @@ def mark_subtype_reads(sql: str, read_columns: SubtypeColumns) -> str:
     lowered = sql.lower()
     if not any(table in lowered for (_schema, table) in read_columns):
         return sql
-    from provisa.compiler.sql_rewrite import _scope_tables
-
     tree = sqlglot.parse_one(sql, read="postgres")
-    if not any(
+    return tree.sql(dialect="postgres") if mark_subtype_reads_tree(tree, read_columns) else sql
+
+
+def mark_subtype_reads_tree(tree: exp.Expr, read_columns: SubtypeColumns) -> bool:  # REQ-913
+    """:func:`mark_subtype_reads` on the statement's tree, in place; whether it changed."""
+    if not read_columns or not any(
         (t.db.lower(), t.name.lower()) in read_columns for t in tree.find_all(exp.Table) if t.db
     ):
-        return sql
+        return False
+    from provisa.compiler.sql_rewrite import _scope_tables
+
     scopes: dict[int, dict[str, tuple[str, str]]] = {}
     changed = False
     for col in list(tree.find_all(exp.Column)):
@@ -231,7 +245,13 @@ def mark_subtype_reads(sql: str, read_columns: SubtypeColumns) -> str:
         read = read_marker(col.copy(), subtype)
         col.replace(read if aliased else exp.alias_(read, col.name, quoted=True))
         changed = True
-    return tree.sql(dialect="postgres") if changed else sql
+    return changed
 
 
-__all__ = ["SubtypeColumns", "mark_subtype_operations", "mark_subtype_reads"]
+__all__ = [
+    "SubtypeColumns",
+    "mark_subtype_operations",
+    "mark_subtype_operations_tree",
+    "mark_subtype_reads",
+    "mark_subtype_reads_tree",
+]

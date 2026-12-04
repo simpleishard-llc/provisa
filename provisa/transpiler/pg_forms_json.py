@@ -30,6 +30,7 @@ from typing import Any
 
 import sqlglot
 import sqlglot.expressions as exp
+from provisa.transpiler.node_names import pg_type_name
 
 from provisa.core.pg_error import END, MARK, PostgresError, raising
 
@@ -528,7 +529,7 @@ def _text(value: exp.Expr, inner: Callable[[exp.Expr], exp.Expr]) -> exp.Expr:
 def _jsonpath(value: exp.Expr, inner: Callable[[exp.Expr], exp.Expr]) -> exp.Expr:
     """A jsonpath argument: its text, a cast to the type DuckDB has not removed."""
     node = value.unnest()
-    said = isinstance(node, exp.Cast) and node.to.sql(dialect="postgres").lower() == "jsonpath"
+    said = isinstance(node, exp.Cast) and pg_type_name(node.to, sized=True) == "jsonpath"
     return _text(node.this if said else value, inner)
 
 
@@ -681,7 +682,8 @@ def _built(node: exp.Func, args: list[exp.Expr], name: str, inner: Callable) -> 
     if is_array:
         if len(written) == 1 and isinstance(written[0], exp.Variadic):
             return exp.Anonymous(this="to_json", expressions=[written[0].this])
-        return exp.Anonymous(this="json_array", expressions=written)
+        # REQ-913: the node DuckDB's parser reads JSON_ARRAY(...) as, which the steps after read.
+        return exp.JSONArray(expressions=written)
     if any(isinstance(a, exp.Variadic) for a in written):
         raise NoForm(name)
     if len(written) % 2:
@@ -727,7 +729,8 @@ def _aggregate(node: exp.Func, name: str, args: list[exp.Expr], inner: Callable)
     filtered = isinstance(node.parent, exp.Filter)
 
     def rows(member: exp.Expr) -> exp.Expr:
-        listed = exp.Anonymous(this="list", expressions=[member])
+        # REQ-913: list(...) as DuckDB's parser reads it, which the steps after read.
+        listed = exp.ArrayAgg(this=member)
         return _under_filter(node, listed, inner)
 
     def member(value: exp.Expr) -> exp.Expr:
@@ -813,7 +816,7 @@ def _named_fields(value: exp.Expr) -> None:
     names them, f1, f2, ..., and so each row within it: DuckDB's row has no names, and its JSON
     keys are empty."""
     node = value.unnest()
-    cast = isinstance(node, exp.Cast) and node.to.sql(dialect="postgres").lower() == "record"
+    cast = isinstance(node, exp.Cast) and pg_type_name(node.to, sized=True) == "record"
     row = node.this if cast else node
     if not (isinstance(row, exp.Anonymous) and row.name.lower() == "row" and row.expressions):
         return
@@ -933,7 +936,7 @@ def _records_table(table: exp.Table, name: str, value: exp.Expr, inner: Callable
         raise NoForm(name)
     kinds = [c.args["kind"] for c in columns]
     names = exp.Array(expressions=[exp.Literal.string(c.name) for c in columns])
-    spoken = [k.sql(dialect="postgres").lower() for k in kinds]
+    spoken = [pg_type_name(k, sized=True) for k in kinds]
     rows = exp.Anonymous(
         this="provisa_json_records",
         expressions=[
@@ -954,7 +957,7 @@ def _records_table(table: exp.Table, name: str, value: exp.Expr, inner: Callable
 
 def _is_null_record(value: exp.Expr) -> bool:
     node = value.unnest()
-    said = node.to.sql(dialect="postgres").lower() if isinstance(node, exp.Cast) else ""
+    said = pg_type_name(node.to, sized=True) if isinstance(node, exp.Cast) else ""
     return said == "record" and isinstance(node.this, exp.Null)
 
 
@@ -1001,9 +1004,8 @@ def _call(node: exp.Func, dialect: str, inner: Callable[[exp.Expr], exp.Expr]) -
     if name == "jsonb_build_array":
         if dialect not in _OF[_D]:
             raise NoForm(name)
-        return exp.Anonymous(
-            this="json_array", expressions=[a.transform(inner) for a in node.expressions]
-        )
+        # REQ-913: the node DuckDB's parser reads JSON_ARRAY(...) as, which the steps after read.
+        return exp.JSONArray(expressions=[a.transform(inner) for a in node.expressions])
     if name in ("jsonb_extract_path", "jsonb_extract_path_text"):
         if not all(isinstance(a, exp.Literal) for a in node.expressions[1:]):
             raise NoForm(name)

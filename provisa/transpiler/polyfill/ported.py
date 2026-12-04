@@ -66,7 +66,6 @@ PORTED: tuple[tuple[str, tuple[str, ...]], ...] = (
 
 #: The placeholder a carried call's place is held by, until the statement is written.
 _PLACEHOLDER = "provisa_ported_"
-_PLACED = re.compile(rf"\b{_PLACEHOLDER}(\d+)\(\)", re.IGNORECASE)
 
 
 @functools.cache
@@ -158,9 +157,8 @@ def duckdb_form(call: exp.Expr, *, generated: bool) -> exp.Expr | None:
     from provisa.transpiler.transpile import transpile
 
     try:
-        written = transpile(
-            f"SELECT {call.sql(dialect='postgres')} AS v", "duckdb", generated=generated
-        )
+        written = transpile(exp.select(exp.alias_(call.copy(), "v")), "duckdb", generated=generated)
+        # DuckDB's own reading of what it is sent: its typed nodes, which ClickHouse's are written from.
         tree = sqlglot.parse_one(written, read="duckdb")
     except (FunctionRefused, SqlglotError, ValueError):
         return None
@@ -182,7 +180,7 @@ _INTEGERS = {
 }
 
 
-def _past_its_integer(form: exp.Expr) -> str | None:
+def _past_its_integer(form: exp.Expr) -> exp.Expr | None:
     """PostgreSQL's 22003 of a number cast to an integer it does not fit, which it raises as it
     reads the statement, wherever the cast stands: ClickHouse's raise of it, or None where the
     form holds no such cast. ClickHouse's CAST would wrap the number instead."""
@@ -194,7 +192,8 @@ def _past_its_integer(form: exp.Expr) -> str | None:
         if named is None or value.is_string or not value.is_int:
             continue
         if not -named[1] <= int(value.this) < named[1]:
-            return f"throwIf(1, '{MARK} 22003: {named[0]} out of range{END}')"
+            message = exp.Literal.string(f"{MARK} 22003: {named[0]} out of range{END}")
+            return exp.Anonymous(this="throwIf", expressions=[exp.Literal.number(1), message])
     return None
 
 
@@ -212,8 +211,8 @@ def _adapted(node: exp.Expr) -> exp.Expr:
     return node
 
 
-def clickhouse_text(form: exp.Expr) -> str:
-    """``form`` written in ClickHouse's SQL, with what ClickHouse would read otherwise said for it
+def clickhouse_form(form: exp.Expr) -> exp.Expr:
+    """``form`` as ClickHouse is given it, with what ClickHouse would read otherwise said for it
     (transpile.clickhouse_semantics)."""
     from provisa.transpiler.pg_money import exact_on_clickhouse
     from provisa.transpiler.transpile import clickhouse_semantics
@@ -228,34 +227,37 @@ def clickhouse_text(form: exp.Expr) -> str:
     said = tree.selects[0]
     if not isinstance(said, (exp.Func, exp.Column, exp.Literal, exp.Paren)):
         said = exp.Paren(this=said)
-    return said.sql(dialect=_CLICKHOUSE)
+    return said.pop()
 
 
 @dataclass
 class HeldOut:
     """The carried calls of one statement, by placeholder number."""
 
-    forms: dict[int, str] = field(default_factory=dict)
+    forms: dict[int, exp.Expr] = field(default_factory=dict)
 
-    def restored(self, written: str) -> str:
-        """``written`` with each placeholder replaced by its call's ClickHouse form."""
+    def restored(self, tree: exp.Expr) -> exp.Expr:
+        """``tree`` with each placeholder replaced by its call's ClickHouse form, in place."""
         if not self.forms:
-            return written
-        return _PLACED.sub(lambda m: self.forms[int(m.group(1))], written)
+            return tree
+        for node in list(tree.find_all(exp.Anonymous)):
+            name = node.name.lower()
+            if name.startswith(_PLACEHOLDER) and not node.expressions:
+                node.replace(self.forms[int(name.removeprefix(_PLACEHOLDER))].copy())
+        return tree
 
 
-def held_out(pg_sql: str, dialect: str, *, generated: bool) -> tuple[str, HeldOut]:
-    """``pg_sql`` with each outermost call of a carried overload replaced by a placeholder, and
-    the forms that replace them once the statement is written. Unchanged on any dialect but
-    ClickHouse, and where no carried overload is called. ``generated``: the statement's origin
-    (``transpiler.transpile``)."""
+def held_out(
+    said: str, tree: exp.Expr, dialect: str, *, generated: bool
+) -> tuple[exp.Expr, HeldOut]:
+    """``tree`` (``said`` its text) with each outermost call of a carried overload replaced by a
+    placeholder, and the forms that replace them once every step has read the statement. Unchanged
+    on any dialect but ClickHouse, and where no carried overload is called. ``generated``: the
+    statement's origin (``transpiler.transpile``)."""
     held = HeldOut()
-    if dialect != _CLICKHOUSE or not _MENTIONED.search(pg_sql):
-        return pg_sql, held
-    try:
-        tree = sqlglot.parse_one(pg_sql, read="postgres")
-    except SqlglotError:
-        return pg_sql, held
+    # REQ-913: walk-test, decides only the walk
+    if dialect != _CLICKHOUSE or not _MENTIONED.search(said):
+        return tree, held
     numbers = itertools.count()
 
     def carried(node: exp.Expr) -> exp.Expr:
@@ -272,16 +274,14 @@ def held_out(pg_sql: str, dialect: str, *, generated: bool) -> tuple[str, HeldOu
         if form is None:
             return node
         number = next(numbers)
-        held.forms[number] = clickhouse_text(form)
+        held.forms[number] = clickhouse_form(form)
         placeholder = exp.Anonymous(this=f"{_PLACEHOLDER}{number}", expressions=[])
         if isinstance(node.parent, exp.Select) and node.arg_key == "expressions":
             return exp.alias_(placeholder, target.name or "v")
         return placeholder
 
     rewritten = tree.transform(carried)
-    if not held.forms:
-        return pg_sql, held
-    return rewritten.sql(dialect="postgres"), held
+    return (rewritten, held) if held.forms else (tree, held)
 
 
 def carried(node: exp.Expr, dialect: str, *, generated: bool) -> exp.Expr | None:
