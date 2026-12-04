@@ -1926,13 +1926,26 @@ CREATE TABLE IF NOT EXISTS contract_type_checks (
 -- REQ-2371 (amended 2026-12-03, kind checks run on demand and on a schedule): the latest scheduled
 -- run of the relationship kind checks: when it ran, how many findings each check listed
 -- (``counts``: check -> findings), and how many checks it did not run for want of a read right.
--- Counts only, never a value.
+-- Counts and relationship ids only, never a value.
 CREATE TABLE IF NOT EXISTS relationship_check_runs (
     id      INTEGER PRIMARY KEY CHECK (id = 1),
     ran_at  TIMESTAMPTZ NOT NULL,
     counts  JSONB NOT NULL,
-    unread  INTEGER NOT NULL
+    unread  INTEGER NOT NULL,
+    findings JSONB NOT NULL
 );
+-- REQ-2259 (amended 2026-12-04): ``findings`` -- each check's findings by the relationship ids each
+-- concerns (check -> [[relationship id]]), so a reader's domain selection narrows the counts. A run
+-- recorded before it has no findings to narrow by, so it is dropped and the next scheduled run
+-- records the latest; until then none has run.
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                   WHERE table_schema = current_schema()
+                     AND table_name = 'relationship_check_runs' AND column_name = 'findings') THEN
+        DELETE FROM relationship_check_runs;
+        ALTER TABLE relationship_check_runs ADD COLUMN IF NOT EXISTS findings JSONB NOT NULL;
+    END IF;
+END $$;
 
 -- Relationship Discovery Candidates (Phase R)
 CREATE TABLE IF NOT EXISTS relationship_candidates (

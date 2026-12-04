@@ -861,6 +861,33 @@ describe("Context Health under the navbar Domains filter", () => {
     }
   });
 
+  it("counts the scheduled run's findings in the selected domains, and all once cleared", async () => {
+    const scheduledCounts = (total: number) => ({
+      ran_at: "2026-12-03T04:00:00Z",
+      counts: {
+        name_kinds_disagree: 0,
+        lookup_key_repeats: total,
+        lookup_key_missing: 0,
+        hierarchy_cycle: 0,
+        two_parents: 0,
+        one_to_one_repeats: 0,
+      },
+      unread: 0,
+    });
+    api.fetchSuspiciousRelationships.mockImplementation(async (within) => ({
+      suspicious: [],
+      unread: 0,
+      scheduled: scheduledCounts(within === null ? 5 : 2),
+    }));
+    navDomains.set(["crm", "sales"], ["sales"]);
+    render(<ContextHealthPage />);
+    expect(await count("health-relationships-scheduled")).toHaveTextContent("2");
+    act(() => navDomains.set(["crm", "sales"], []));
+    await waitFor(() =>
+      expect(screen.getByTestId("health-relationships-scheduled")).toHaveTextContent("5"),
+    );
+  });
+
   it("counts everything the role reads once the filter is cleared", async () => {
     navDomains.set(["crm", "sales"], ["sales"]);
     render(<ContextHealthPage />);

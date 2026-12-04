@@ -14,7 +14,8 @@
 kind, and runs each lookup's and hierarchy's data checks (:mod:`provisa.core.relationship_checks`)
 through the governed pipeline as the caller's role, so a check reads only what the caller reads.
 A check over a table or column the caller does not read is not run, and counted. It also gives the
-latest scheduled run's counts (``provisa.scheduler.relationship_checks``). Gated on
+latest scheduled run's counts (``provisa.scheduler.relationship_checks``), narrowed by the stored
+relationships of each finding. Gated on
 ``table_registration``, the right a relationship's kind is changed with.
 
 ``GET /admin/relationships/consistency`` (REQ-2281 rules 7 and 8): the uncovered table
@@ -145,7 +146,8 @@ async def suspicious(
     """The suspicious relationships: names disagreeing on kind, and what each lookup's and
     hierarchy's data checks find, with the number of checks not run for want of a read right; and
     the latest scheduled run's counts (``scheduled``, None before the first). Only those of the
-    navbar's selected ``domains``."""
+    navbar's selected ``domains``: the scheduled counts are of the findings concerning a
+    relationship in them."""
     from provisa.api.app import state
     from provisa.core import relationship_checks as checks
 
@@ -156,9 +158,18 @@ async def suspicious(
         viewed = await _viewed_relationships(cast("Connection", conn), selection(domains))
     found, unread = await run_checks(state, request.state.role, viewed)
     async with state.model_db.acquire() as conn:
-        scheduled = await checks.latest_run(cast("Connection", conn))
-    if scheduled is not None:
-        scheduled = {**scheduled, "ran_at": scheduled["ran_at"].isoformat()}
+        latest = await checks.latest_run(cast("Connection", conn))
+    scheduled = None
+    if latest is not None:
+        scheduled = {
+            "ran_at": latest["ran_at"].isoformat(),
+            "counts": (
+                latest["counts"]
+                if viewed is None
+                else checks.narrowed_counts(latest["findings"], viewed)
+            ),
+            "unread": latest["unread"],
+        }
     return {"suspicious": [f.as_dict() for f in found], "unread": unread, "scheduled": scheduled}
 
 

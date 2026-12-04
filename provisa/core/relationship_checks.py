@@ -29,7 +29,8 @@ The data checks are planned here as statements over the published tables (:func:
 through the governed pipeline as the asking role (``provisa.api.admin.relationship_checks_router``),
 and read back here (:func:`findings`). They run when Context Health is read, as its reader, and on
 the org's schedule (``provisa.scheduler.relationship_checks``), whose latest run is recorded here
-as counts alone (:func:`record_run`, :func:`latest_run`), never a value. A relationship whose ends are a composite key or a
+as counts and each finding's relationships (:func:`record_run`, :func:`latest_run`), never a
+value; a reader's domain selection narrows its counts (:func:`narrowed_counts`). A relationship whose ends are a composite key or a
 function is not checked against the data: no one value names a row of either end. A cycle can
 only close within one table's rows, so hierarchies between two tables are checked for two
 parents alone.
@@ -371,26 +372,52 @@ def counts(found: Iterable[Suspicious]) -> dict[str, int]:
     return out
 
 
+def relationships_by_check(found: Iterable[Suspicious]) -> dict[str, list[list[str]]]:
+    """Each check's findings, each by the relationships it concerns, every check named: what a
+    reader's domain selection narrows a run's counts by (:func:`narrowed_counts`)."""
+    out: dict[str, list[list[str]]] = {c: [] for c in CHECKS}
+    for f in found:
+        out[f.check].append(list(f.relationships))
+    return out
+
+
+def narrowed_counts(held: Mapping[str, list[list[str]]], viewed: frozenset[str]) -> dict[str, int]:
+    """REQ-2259 (amended 2026-12-04): how many of a run's findings (``held``,
+    :func:`relationships_by_check`) each check listed among the ``viewed`` relationships -- a
+    finding counts when one of its relationships is viewed, as a Context Health read limits its
+    own checks."""
+    return {c: sum(1 for rels in held[c] if any(r in viewed for r in rels)) for c in CHECKS}
+
+
 async def record_run(
     conn: "Connection", ran_at: datetime, found: Iterable[Suspicious], unread: int
 ) -> None:
-    """Record a scheduled run as the latest: its time, each check's count of findings and the
-    checks not run for want of a read right."""
+    """Record a scheduled run as the latest: its time, each check's count of findings and each
+    finding's relationships, and the checks not run for want of a read right."""
+    listed = list(found)
     await conn.upsert(
         relationship_check_runs,
-        {"id": 1, "ran_at": ran_at, "counts": counts(found), "unread": unread},
+        {
+            "id": 1,
+            "ran_at": ran_at,
+            "counts": counts(listed),
+            "findings": relationships_by_check(listed),
+            "unread": unread,
+        },
         index_elements=["id"],
-        update_columns=["ran_at", "counts", "unread"],
+        update_columns=["ran_at", "counts", "findings", "unread"],
     )
 
 
 async def latest_run(conn: "Connection") -> dict | None:
-    """The latest scheduled run (``ran_at``, ``counts``, ``unread``); None before the first."""
+    """The latest scheduled run (``ran_at``, ``counts``, ``findings``, ``unread``); None before
+    the first."""
     row = (
         await conn.execute_core(
             select(
                 relationship_check_runs.c.ran_at,
                 relationship_check_runs.c.counts,
+                relationship_check_runs.c.findings,
                 relationship_check_runs.c.unread,
             ).where(relationship_check_runs.c.id == 1)
         )
