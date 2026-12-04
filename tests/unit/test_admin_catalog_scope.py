@@ -462,6 +462,40 @@ async def test_view_governance_does_not_widen_what_is_listed():
     assert await _tables(_caller("auditor")) == await _tables(_caller("analyst"))
 
 
+async def test_lists_column_true_for_uncompiled_tables_only_to_governance_callers():
+    """REQ-1958: a governance caller (view_governance) sees uncompiled tables in relationship and
+    read-rights checks immediately; a non-governance caller does not (REQ-2152)."""
+    from provisa.api.admin.catalog_scope import CatalogScope
+
+    compiled = frozenset({1, 2, 3})
+    uncompiled_id = 5
+
+    governance_scope = CatalogScope(
+        whole=False,
+        reach=None,
+        served={},
+        governance=True,
+        role="registrar_all",
+        compiled=compiled,
+    )
+    non_governance_scope = CatalogScope(
+        whole=False,
+        reach=None,
+        served={},
+        governance=False,
+        role="registrar",
+        compiled=compiled,
+    )
+
+    # Governance caller sees an uncompiled table's column.
+    assert governance_scope.lists_column(uncompiled_id, "bird_id") is True
+    # Non-governance caller does not.
+    assert non_governance_scope.lists_column(uncompiled_id, "bird_id") is False
+    # Neither sees a compiled table they are not served.
+    assert governance_scope.lists_column(1, "id") is False
+    assert non_governance_scope.lists_column(1, "id") is False
+
+
 # --- relationships --------------------------------------------------------------------------------
 
 
