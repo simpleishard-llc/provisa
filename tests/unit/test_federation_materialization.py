@@ -170,11 +170,11 @@ def test_only_a_singlestore_store_lands_by_pipeline():
 
 
 def test_reactive_set_is_engine_relative():
-    api = _src("api", SourceType.openapi, base_url="http://x")
+    api = _src("api", SourceType.grpc_remote, base_url="http://x")
     pg = _src("pg", SourceType.postgresql)
     mongo = _src("m", SourceType.mongodb)
     sources = [api, pg, mongo]
-    # On Trino: pg + mongo are VIRTUAL (both have connectors); only api (openapi, PG-cache LAND) is
+    # On Trino: pg + mongo are VIRTUAL (both have connectors); only api (grpc_remote, PG-cache LAND) is
     # MATERIALIZED → reactive. The reactive set is engine-relative to the engine's connector reach.
     assert reactive_sources(build_trino_engine(), sources) == {"api"}
 
@@ -182,7 +182,7 @@ def test_reactive_set_is_engine_relative():
 def test_reactive_set_excludes_scannable_and_unreachable():
     csv = _src("c", SourceType.csv, path="/c.csv")
     pg = _src("pg", SourceType.postgresql)
-    api = _src("api", SourceType.openapi, base_url="http://x")
+    api = _src("api", SourceType.grpc_remote, base_url="http://x")
     # On DuckDB: csv SCANs, pg VIRTUAL → neither reactive; api MATERIALIZED → reactive.
     assert reactive_sources(build_duckdb_engine(), [csv, pg, api]) == {"api"}
 

@@ -132,7 +132,9 @@ def _state(*, ready=True):
     )
     config = SimpleNamespace(
         sources=[
-            SimpleNamespace(id="api", type=SimpleNamespace(value="openapi"), change_signal="ttl")
+            SimpleNamespace(
+                id="api", type=SimpleNamespace(value="grpc_remote"), change_signal="ttl"
+            )
         ],
         tables=[
             SimpleNamespace(
@@ -252,7 +254,7 @@ async def test_a_runner_that_cannot_be_registered_leaves_the_event_loop_wired(mo
 async def test_registers_source_node_and_runtime_jobs():
     sched = _Sched()
     n = await wire_event_loop(sched, state=_state(), log=_LOG)
-    assert n == 1  # the one MATERIALIZED source table (openapi) → a source node
+    assert n == 1  # the one MATERIALIZED source table (grpc_remote) → a source node
     # the org the boot serves names its jobs (REQ-1266: it is bound, like every other org)
     assert "events:tick:org_default" in sched.jobs and "events:reaper:org_default" in sched.jobs
 
