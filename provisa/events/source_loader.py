@@ -308,7 +308,10 @@ class SourceRowLoader:
                 # whatever the engine: an engine's attach of the table cannot see its xmin.
                 dialect = state.source_dialects[source.id] or None
                 relation = direct_relation(table, dialect)
-                projection = f"{_projection(table, lambda: dialect)}, {source_expression(source)}"
+                committed_at = source_expression(source).sql(
+                    dialect=dialect, normalize_functions=False
+                )
+                projection = f"{_projection(table, lambda: dialect)}, {committed_at}"
                 sql = f"SELECT {projection} FROM {relation}{landing_where(table, lambda: dialect)}"
                 return DirectTableSource(
                     lambda: open_direct_stream(pools, source.id, sql, []), columns

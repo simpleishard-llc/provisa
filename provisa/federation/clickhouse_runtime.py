@@ -51,7 +51,12 @@ from urllib.parse import unquote, urlparse
 
 from provisa.core import request_deadline
 from provisa.core.session_time_zone import clickhouse_spelling, told_as
+import sqlglot.expressions as exp
+
 from provisa.federation.clickhouse_quoting import bind_table, ch_ident, ch_lit
+from provisa.federation.clickhouse_store import drop_table_ddl, system_rows
+from provisa.federation.sql_nodes import insert_select, select_all
+from provisa.federation.sql_nodes import table as table_node
 from provisa.federation.land_guard import LandGuard
 from provisa.executor.drivers.clickhouse import result_names
 from provisa.executor.result import QueryResult, ResultStream
@@ -86,7 +91,10 @@ def _parameter_type(value: Any) -> str:
     if isinstance(value, Decimal):
         exponent = value.as_tuple().exponent
         scale = -exponent if isinstance(exponent, int) and exponent < 0 else 0
-        return f"Decimal(38, {scale})"
+        params = [exp.DataTypeParam(this=exp.Literal.number(n)) for n in (38, scale)]
+        return exp.DataType(this=exp.DataType.Type.DECIMAL, expressions=params, nullable=False).sql(
+            "clickhouse"
+        )
     if isinstance(value, _dt.datetime):  # before date: a datetime is a date
         return "DateTime64(6)"
     if isinstance(value, _dt.date):
@@ -209,7 +217,7 @@ class _ServerBackend:
 
         killer = clickhouse_connect.get_client(**self._conn_args)
         try:
-            killer.command(f"KILL QUERY WHERE query_id = '{query_id}' ASYNC")
+            killer.command(_kill_query(query_id))
         finally:
             killer.close()
 
@@ -340,7 +348,7 @@ class _NativeBackend:
 
         killer = Client(**self._conn_args)
         try:
-            killer.execute(f"KILL QUERY WHERE query_id = '{query_id}' ASYNC")
+            killer.execute(_kill_query(query_id))
         finally:
             killer.disconnect()
 
@@ -382,9 +390,10 @@ class _NativeBackend:
             native_column(batch.column(i).to_pylist(), ir_type)
             for i, (_, ir_type) in enumerate(columns)
         ]
-        self._client.execute(
-            f"INSERT INTO {ch_ident(database, table)} ({names}) VALUES", data, columnar=True
-        )
+        # REQ-913: writer, the native driver's columnar insert is a VALUES with no rows, which
+        # SQLGlot cannot write; names are ch_ident.
+        insert = "INSERT INTO " + ch_ident(database, table) + " (" + names + ") VALUES"
+        self._client.execute(insert, data, columnar=True)
 
     def close(self) -> None:
         self._client.disconnect()
@@ -426,7 +435,8 @@ class _EmbeddedBackend:
         # chdb reads results in a named format; ArrowStream round-trips through pyarrow losslessly.
         self._session = session.Session(path) if path else session.Session()
         # Read before a statement is parsed, so a setting of the session, not of the statement.
-        self._session.query(f"SET max_query_size = {MAX_QUERY_SIZE}")
+        size = exp.SetItem(this=exp.column("max_query_size").eq(exp.Literal.number(MAX_QUERY_SIZE)))
+        self._session.query(exp.Set(expressions=[size]).sql("clickhouse"))
 
     # chdb binds {pN:Type} values as the server's typed query parameters (Session.query params).
     # It passes each value's text to the server as given, and the server reads parameter text in
@@ -483,16 +493,35 @@ class _EmbeddedBackend:
         import pyarrow as pa
 
         _replica_batch = pa.Table.from_batches([batch])
-        names = ", ".join(ch_ident(name) for name, _ in columns)
+        batch_reader = exp.Table(
+            this=exp.Anonymous(this="Python", expressions=[exp.column("_replica_batch")])
+        )
+        insert = insert_select(table_node(database, table), [n for n, _ in columns], batch_reader)
         with _engine_text():
-            self._session.query(
-                f"INSERT INTO {ch_ident(database, table)} ({names}) "
-                f"SELECT {names} FROM Python(_replica_batch)"
-            )
+            self._session.query(insert.sql("clickhouse", normalize_functions=False))
         del _replica_batch
 
     def close(self) -> None:
         self._session.close()
+
+
+def _kill_query(query_id: str) -> str:
+    """``KILL QUERY WHERE query_id = 'id' ASYNC``."""
+    # REQ-913: writer, SQLGlot cannot parse KILL QUERY WHERE; the id is a ch_lit literal.
+    return "KILL QUERY WHERE query_id = " + ch_lit(query_id) + " ASYNC"
+
+
+def _create_database(name: str) -> str:
+    """``CREATE DATABASE IF NOT EXISTS "name"``, written for ClickHouse."""
+    return exp.Create(this=table_node(name), kind="DATABASE", exists=True).sql("clickhouse")
+
+
+def _create_view(schema: str, name: str, source: exp.Table) -> str:
+    """``CREATE VIEW IF NOT EXISTS "schema"."name" AS SELECT * FROM source``."""
+    view = exp.Create(
+        this=table_node(schema, name), kind="VIEW", exists=True, expression=select_all(source)
+    )
+    return view.sql("clickhouse")
 
 
 class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
@@ -500,7 +529,7 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         self._backend = backend
         self._engine = build_clickhouse_engine()
         self._staging = "_provisa_attach"  # database holding engine-backed tables before the view
-        self._backend.command(f"CREATE DATABASE IF NOT EXISTS {ch_ident(self._staging)}")
+        self._backend.command(_create_database(self._staging))
         # One store connection, so one write on it at a time (two lands interleaving on it was a
         # confirmed regression). A lock serializes it, and each write runs on the thread that asked
         # for it — a read-triggered land stays on its request's thread (REQ-1882), where a
@@ -509,7 +538,7 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         # What attach_source made for each source, by source id: its live views, its staged
         # engine tables and the databases its relational engine mounted (drop_source).
         self._made_lock = threading.Lock()
-        self._made: dict[str, set[tuple[str, str]]] = {}
+        self._made: dict[str, set[tuple[str, tuple[str, ...]]]] = {}
 
     # -- backend selection (REQ-912) -------------------------------------------
 
@@ -614,8 +643,7 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         # attach_ddl branch below; creating it here (no ENGINE) would prevent the ENGINE from
         # being set by the subsequent CREATE DATABASE IF NOT EXISTS (which would be a no-op).
         if not details.get("is_code_source"):
-            self._backend.command(f"CREATE DATABASE IF NOT EXISTS {ch_ident(schema)}")
-        phys = ch_ident(schema, source.table_name)
+            self._backend.command(_create_database(schema))
         if "attach_ddl" in details:  # relational DATABASE engine (postgresql/mysql)
             if details.get("is_code_source"):
                 # REQ-2267: create the DATABASE at the live-view-schema path directly so
@@ -626,14 +654,14 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
                 db_ident = ch_ident(schema)
                 for stmt in details["attach_ddl"]:
                     self._backend.command(stmt.replace(ch_ident(details["local_schema"]), db_ident))
-                self._made_for(source.id, ("database", db_ident))
+                self._made_for(source.id, ("database", (schema,)))
                 return
             for stmt in details["attach_ddl"]:
                 self._backend.command(stmt)
-            self._made_for(source.id, ("database", ch_ident(details["local_schema"])))
-            remote = ch_ident(details["local_schema"], source.table_name)
-            self._backend.command(f"CREATE VIEW IF NOT EXISTS {phys} AS SELECT * FROM {remote}")
-            self._made_for(source.id, ("view", phys))
+            self._made_for(source.id, ("database", (details["local_schema"],)))
+            remote = table_node(details["local_schema"], source.table_name)
+            self._backend.command(_create_view(schema, source.table_name, remote))
+            self._made_for(source.id, ("view", (schema, source.table_name)))
             return
         # per-table TABLE engine (file S3/URL/File, or MongoDB)
         clause = bind_table(details["engine_clause"], source.table_name)
@@ -650,11 +678,12 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
             )
         else:  # file engine — ClickHouse infers the columns
             self._backend.command(f"CREATE TABLE IF NOT EXISTS {staged} ENGINE = {clause}")
-        self._made_for(source.id, ("table", staged))
-        self._backend.command(f"CREATE VIEW IF NOT EXISTS {phys} AS SELECT * FROM {staged}")
-        self._made_for(source.id, ("view", phys))
+        self._made_for(source.id, ("table", (self._staging, f"{schema}__{source.table_name}")))
+        staged_node = table_node(self._staging, f"{schema}__{source.table_name}")
+        self._backend.command(_create_view(schema, source.table_name, staged_node))
+        self._made_for(source.id, ("view", (schema, source.table_name)))
 
-    def _made_for(self, source_id: str, made: tuple[str, str]) -> None:
+    def _made_for(self, source_id: str, made: tuple[str, tuple[str, ...]]) -> None:
         with self._made_lock:
             self._made.setdefault(source_id, set()).add(made)
 
@@ -665,10 +694,10 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         databases its relational engine mounted."""
         with self._made_lock:
             made = self._made.pop(source_id, set())
-        order = {"view": "DROP VIEW", "table": "DROP TABLE", "database": "DROP DATABASE"}
-        for kind, statement in order.items():
-            for name in sorted(n for k, n in made if k == kind):
-                self._backend.command(f"{statement} IF EXISTS {name}")
+        for kind in ("view", "table", "database"):
+            for parts in sorted(n for k, n in made if k == kind):
+                gone = exp.Drop(tables=[table_node(*parts)], kind=kind.upper(), exists=True)
+                self._backend.command(gone.sql("clickhouse"))
 
     def detach_source(self, source: Any) -> None:
         """Remove the live view of ``source``'s table. Called when the table's reads move to its
@@ -676,12 +705,12 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         from provisa.compiler.naming import live_view_schema
 
         schema = live_view_schema(source.catalog, source.schema_name)
-        rows, _ = self._backend.query(
-            "SELECT engine FROM system.tables WHERE database = "
-            f"{ch_lit(schema)} AND name = {ch_lit(source.table_name)}"
+        rows = system_rows(
+            self._backend, "tables", "engine", database=schema, name=source.table_name
         )
         if rows and rows[0][0] == "View":  # only what a live attach created is dropped
-            self._backend.command(f"DROP VIEW {ch_ident(schema, source.table_name)}")
+            dropped = exp.Drop(tables=[table_node(schema, source.table_name)], kind="VIEW")
+            self._backend.command(dropped.sql("clickhouse"))
 
     def drop_attached(self, prefixes: Iterable[str]) -> list[str]:
         """Drop what this engine keeps for the catalog names starting with any of ``prefixes``
@@ -695,13 +724,12 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         dropped: list[str] = []
         rows, _ = self._backend.query("SELECT name FROM system.databases")
         for name in sorted(r[0] for r in rows if r[0].startswith(owned)):
-            self._backend.command(f"DROP DATABASE IF EXISTS {ch_ident(name)}")
+            gone = exp.Drop(tables=[table_node(name)], kind="DATABASE", exists=True)
+            self._backend.command(gone.sql("clickhouse"))
             dropped.append(name)
-        rows, _ = self._backend.query(
-            f"SELECT name FROM system.tables WHERE database = {ch_lit(self._staging)}"
-        )
+        rows = system_rows(self._backend, "tables", "name", database=self._staging)
         for name in sorted(r[0] for r in rows if r[0].startswith(catalogs)):
-            self._backend.command(f"DROP TABLE IF EXISTS {ch_ident(self._staging, name)}")
+            self._backend.command(drop_table_ddl((self._staging, name)))
             dropped.append(f"{self._staging}.{name}")
         return dropped
 
@@ -734,11 +762,7 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         listing (``system.tables``). Absent is False; a listing that cannot be read raises."""
 
         def _run() -> bool:
-            rows, _ = self._backend.query(
-                f"SELECT 1 FROM system.tables WHERE database = {ch_lit(schema)} "
-                f"AND name = {ch_lit(table)}"
-            )
-            return bool(rows)
+            return bool(system_rows(self._backend, "tables", "1", database=schema, name=table))
 
         return await self._land_guard.run(_run)
 

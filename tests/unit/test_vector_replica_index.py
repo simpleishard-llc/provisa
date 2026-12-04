@@ -162,7 +162,7 @@ def test_the_swap_indexes_each_vector_through_its_cast_at_its_length_for_cosine_
     _pg_swap(cur, _REPLICAS, "src__public__docs", "build__x", ["vec"])
     replica = f'"{_REPLICAS}"."src__public__docs"'
     (index,) = [s for s in cur.statements if s.startswith("CREATE INDEX")]
-    assert index.endswith(f'ON {replica} USING hnsw ((CAST("vec" AS vector(3))) vector_cosine_ops)')
+    assert index.endswith(f'ON {replica} USING hnsw((CAST("vec" AS VECTOR(3))) vector_cosine_ops)')
 
 
 def test_a_replica_with_no_vector_has_nothing_to_index():

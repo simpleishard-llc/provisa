@@ -280,7 +280,7 @@ async def replace_filtered_rows(
             table,
             full,
             pk_columns,
-            where_sql=sqlglot.transpile(predicate, read="postgres", write="duckdb")[0],
+            where=sqlglot.parse_one(predicate, read="postgres"),
             spool_path=spool_path,
             filter_hash=digest,
             filter_sql=predicate,
