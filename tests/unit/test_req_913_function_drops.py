@@ -19,6 +19,8 @@ main wrote, which answered as the baseline records."""
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import duckdb
 import pytest
 
@@ -178,3 +180,30 @@ def test_money_times_a_float_rounds_a_numeric(dialect: str):
     )
     assert "AS DOUBLE) / 2 AS DECIMAL), 0) AS DECIMAL(38, 0))" in written, written
     assert "AS DOUBLE) AS DECIMAL), 0) AS DECIMAL(38, 0)) END" in written, written
+
+
+# -- money divided by a float on ClickHouse ---------------------------------------------------------
+# ClickHouse evaluates every branch whatever the guard says: the rint of the cents of money's least
+# divided by a half (-1.8e19, outside int8) rounds the double as it is, where a cast of it to a
+# Decimal raised CH407 in place of PostgreSQL's 22003 (Conformance (functions) run 47365655667).
+# The statement written is the one 7318940e3f wrote, which raised 22003 as PostgreSQL does.
+
+_CLICKHOUSE_WRITTEN = Path(__file__).parents[1] / "fixtures" / "req_913_clickhouse_cash_div"
+
+
+@pytest.mark.parametrize(
+    ("name", "call"),
+    [
+        ("cash_div_flt4", "cash_div_flt4\"('-92233720368547758.08'::money, 0.5::real)"),
+        (
+            "cash_div_flt8",
+            "cash_div_flt8\"('-92233720368547758.08'::money, 0.5::double precision)",
+        ),
+    ],
+)
+def test_money_divided_by_a_float_rounds_the_double_on_clickhouse(name: str, call: str):
+    written = transpile(
+        f"{_money(call)} LIMIT 1001", "clickhouse", generated=False, engine_kind="clickhouse"
+    )
+    assert written == (_CLICKHOUSE_WRITTEN / f"{name}.sql").read_text().rstrip("\n")
+    assert "AS Nullable(Decimal))" not in written

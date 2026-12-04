@@ -369,16 +369,25 @@ def _rint(value: exp.Expr, dialect: str) -> exp.Expr:
     )
     doubled = exp.Mul(
         this=exp.Literal.number(2),
-        expression=_numeric_round(exp.Div(this=value.copy(), expression=exp.Literal.number(2))),
+        expression=_numeric_round(
+            exp.Div(this=value.copy(), expression=exp.Literal.number(2)), dialect
+        ),
     )
-    return _case(half, doubled, _numeric_round(value))
+    return _case(half, doubled, _numeric_round(value, dialect))
 
 
-def _numeric_round(value: exp.Expr) -> exp.Expr:
+def _numeric_round(value: exp.Expr, dialect: str) -> exp.Expr:
     """ROUND(``value``, 0) of a double as PostgreSQL has it: round(numeric, integer) of the value
     cast to numeric, for PostgreSQL has no round(double precision, integer). The statement is
     PostgreSQL's until the target's forms read it (round's grid row), as its text said when the
-    steps read text (REQ-913)."""
+    steps read text (REQ-913).
+
+    On ClickHouse the double is rounded as it is: round takes a Float64 there, and ClickHouse
+    evaluates every branch whatever the guard says, so the cast of the cents of money's least
+    divided by a half (-1.8e19, refused by _rounded's guard) to its Decimal raised CH407 where
+    PostgreSQL raises 22003 (run 47365655667)."""
+    if dialect == "clickhouse":
+        return exp.Round(this=value, decimals=exp.Literal.number(0))
     return exp.Round(
         this=exp.Cast(this=value, to=exp.DataType.build("DECIMAL")),
         decimals=exp.Literal.number(0),
