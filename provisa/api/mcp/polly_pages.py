@@ -163,8 +163,11 @@ PAGES: dict[str, PollyPage] = {
         "and Use default roles returns it to the roles it ships granted to. The model edits are "
         "system commands too: provisa.register_source, provisa.update_source and "
         "provisa.remove_source register, change and remove a source as the caller (who needs "
-        "source_registration), with the Sources page's checks; a credential is named in their "
-        "secrets argument as an organization secret, never given as a value; "
+        "source_registration), with the Sources page's checks; a credential is never given as a "
+        "value: their secrets argument is a JSON object giving each secret field of the type as "
+        "a secret reference, ${secret:NAME} (an organization secret) or ${env:NAME} "
+        '({"password": "${secret:PG_PASSWORD}"}), and a secret field given in settings is '
+        "refused; "
         "provisa.register_table, provisa.update_table and provisa.remove_table register, change "
         "and remove a table as the caller (who needs table_registration), with the Register "
         "Table form's checks: columns is a JSON list of its columns (name, visibleTo, "
