@@ -30,24 +30,31 @@ _OVERFLOW = refused(_NUMERIC_OUT_OF_RANGE, "'value out of range: overflow'", "DO
 
 
 def _inf(value: str) -> str:
+    # REQ-913: template an aggregate support form authored at import from constants, parsed once by its row
     return f"(abs({value}) = {_INFINITY})"
 
 
 def _array_size(state: str) -> str:
+    # REQ-913: template an aggregate support form authored at import from constants, parsed once by its row
     return f"COALESCE(array_length({state}, 1), 0)"
 
 
 def _wrong_size(state: str, size: int) -> str:
+    # REQ-913: template an aggregate support form authored at import from constants, parsed once by its row
     nulls = " OR ".join(f"{state}[{at}] IS NULL" for at in range(1, size + 1))
+    # REQ-913: template an aggregate support form authored at import from constants, parsed once by its row
     return f"{_array_size(state)} <> {size} OR {nulls}"
 
 
 def _strict(params: str, sql_type: str, *whens: str) -> str:
+    # REQ-913: template an aggregate support form authored at import from constants, parsed once by its row
     nulls = " OR ".join(f"{p} IS NULL" for p in params.split(", "))
+    # REQ-913: template an aggregate support form authored at import from constants, parsed once by its row
     return f"CASE WHEN {nulls} THEN CAST(NULL AS {sql_type}) {' '.join(whens)} END"
 
 
 def _floats(*values: str) -> str:
+    # REQ-913: template an aggregate support form authored at import from constants, parsed once by its row
     return f"CAST(ARRAY[{', '.join(values)}] AS {_FLOATS})"
 
 
@@ -56,24 +63,31 @@ def _bad_state(function: str, size: int, *states: str) -> str:
     message = refused(
         _INTERNAL_ERROR, f"'{function}: expected {size}-element float8 array'", "DOUBLE PRECISION"
     )
+    # REQ-913: template an aggregate support form authored at import from constants, parsed once by its row
     bad = " OR ".join(_wrong_size(state, size) for state in states)
+    # REQ-913: template an aggregate support form authored at import from constants, parsed once by its row
     return f"WHEN {bad} THEN {_floats(message)}"
 
 
 def _bad_average(*states: str) -> str:
     message = refused(_INTERNAL_ERROR, "'expected 2-element int8 array'", "BIGINT")
+    # REQ-913: template an aggregate support form authored at import from constants, parsed once by its row
     bad = " OR ".join(_wrong_size(state, 2) for state in states)
+    # REQ-913: template an aggregate support form authored at import from constants, parsed once by its row
     return f"WHEN {bad} THEN CAST(ARRAY[{message}] AS {_INTEGERS})"
 
 
 def _average_step(name: str, sign: str) -> Form:
     """int2_avg_accum and its kin: the state is a count and a sum, of bigints."""
+    # REQ-913: template an aggregate support form authored at import from constants, parsed once by its row
     step = f"CAST(ARRAY[a[1] {sign} 1, a[2] {sign} CAST(b AS BIGINT)] AS {_INTEGERS})"
+    # REQ-913: template an aggregate support form authored at import from constants, parsed once by its row
     return Form(name, "a, b", _strict("a, b", _INTEGERS, _bad_average("a"), f"ELSE {step}"))
 
 
 def _plus(a: str, b: str) -> str:
     """float8_pl, which raises what only its operands' being finite can overflow."""
+    # REQ-913: template an aggregate support form authored at import from constants, parsed once by its row
     return (
         f"CASE WHEN {_inf(f'({a}) + ({b})')} AND NOT {_inf(a)} AND NOT {_inf(b)} "
         f"THEN {_OVERFLOW} ELSE ({a}) + ({b}) END"
@@ -86,13 +100,17 @@ def _accum(name: str) -> Form:
     sx = "(a[2] + b)"
     square = f"(b * {n} - {sx})"
     sxx = f"(a[3] + {square} * {square} / ({n} * a[1]))"
+    # REQ-913: template an aggregate support form authored at import from constants, parsed once by its row
     after_first = (
         f"CASE WHEN {_inf(sx)} OR {_inf(sxx)} THEN "
         f"CASE WHEN NOT {_inf('a[2]')} AND NOT {_inf('b')} THEN {_OVERFLOW} ELSE {_NAN} END "
         f"ELSE {sxx} END"
     )
+    # REQ-913: template an aggregate support form authored at import from constants, parsed once by its row
     first = f"CASE WHEN isnan(b) OR {_inf('b')} THEN {_NAN} ELSE a[3] END"
+    # REQ-913: template an aggregate support form authored at import from constants, parsed once by its row
     state = _floats(n, sx, f"CASE WHEN a[1] > 0 THEN {after_first} ELSE {first} END")
+    # REQ-913: template an aggregate support form authored at import from constants, parsed once by its row
     return Form(name, "a, b", _strict("a, b", _FLOATS, _bad_state(name, 3, "a"), f"ELSE {state}"))
 
 
@@ -101,6 +119,7 @@ def _sxx_of_two(s1: str, s2: str, x1: str, x2: str, n: str) -> str:
 
 
 def _checked(value: str, one: str, other: str) -> str:
+    # REQ-913: template an aggregate support form authored at import from constants, parsed once by its row
     return (
         f"CASE WHEN {_inf(value)} AND NOT {_inf(one)} AND NOT {_inf(other)} "
         f"THEN {_OVERFLOW} ELSE {value} END"
@@ -112,6 +131,7 @@ def _combine() -> Form:
     n = "(a[1] + b[1])"
     tmp = "a[2] / a[1] - b[2] / b[1]"
     sxx = _checked(_sxx_of_two("a[3]", "b[3]", tmp, tmp, n), "a[3]", "b[3]")
+    # REQ-913: template an aggregate support form authored at import from constants, parsed once by its row
     return Form(
         "float8_combine",
         "a, b",
@@ -138,8 +158,11 @@ def _regression_accum() -> Form:
     sxx = f"(a[3] + {tmp_x} * {tmp_x} * {scale})"
     syy = f"(a[5] + {tmp_y} * {tmp_y} * {scale})"
     sxy = f"(a[6] + {tmp_x} * {tmp_y} * {scale})"
+    # REQ-913: template an aggregate support form authored at import from constants, parsed once by its row
     x_finite = f"NOT {_inf('a[2]')} AND NOT {_inf('c')}"
+    # REQ-913: template an aggregate support form authored at import from constants, parsed once by its row
     y_finite = f"NOT {_inf('a[4]')} AND NOT {_inf('b')}"
+    # REQ-913: template an aggregate support form authored at import from constants, parsed once by its row
     overflowed = (
         f"(({_inf(sx)} OR {_inf(sxx)}) AND {x_finite}) "
         f"OR (({_inf(sy)} OR {_inf(syy)}) AND {y_finite}) "
@@ -148,10 +171,13 @@ def _regression_accum() -> Form:
 
     def after_first(value: str) -> str:
         """A later row: an infinity past the checks reads as NaN."""
+        # REQ-913: template an aggregate support form authored at import from constants, parsed once by its row
         return f"CASE WHEN {_inf(value)} THEN {_NAN} ELSE {value} END"
 
     def of_rows(value: str, kept: str, *inputs: str) -> str:
+        # REQ-913: template an aggregate support form authored at import from constants, parsed once by its row
         bad = " OR ".join(f"isnan({i}) OR {_inf(i)}" for i in inputs)
+        # REQ-913: template an aggregate support form authored at import from constants, parsed once by its row
         return (
             f"CASE WHEN a[1] > 0 THEN {after_first(value)} WHEN {bad} THEN {_NAN} ELSE {kept} END"
         )
@@ -164,6 +190,7 @@ def _regression_accum() -> Form:
         of_rows(syy, "a[5]", "b"),
         of_rows(sxy, "a[6]", "b", "c"),
     )
+    # REQ-913: template an aggregate support form authored at import from constants, parsed once by its row
     return Form(
         name,
         "a, b, c",
@@ -182,6 +209,7 @@ def _regression_combine() -> Form:
     n = "(a[1] + b[1])"
     tmp_x = "a[2] / a[1] - b[2] / b[1]"
     tmp_y = "a[4] / a[1] - b[4] / b[1]"
+    # REQ-913: template an aggregate support form authored at import from constants, parsed once by its row
     return Form(
         "float8_regr_combine",
         "a, b",
@@ -210,7 +238,9 @@ def _no_aggregate(name: str, message: str, result: str) -> Form:
     element = result.removesuffix("[]")
     raised = refused(_INTERNAL_ERROR, f"'{message}'", element)
     if element != result:
+        # REQ-913: template an aggregate support form authored at import from constants, parsed once by its row
         raised = f"CAST(ARRAY[{raised}] AS {result})"
+    # REQ-913: template an aggregate support form authored at import from constants, parsed once by its row
     return Form(name, "a, b", _strict("a, b", result, f"ELSE {raised}"))
 
 
@@ -245,6 +275,7 @@ STATE_FUNCTIONS: tuple[Form, ...] = (
 
 def _root(value: str) -> str:
     """C's sqrt, which is NaN below zero where an engine's may raise."""
+    # REQ-913: template an aggregate support form authored at import from constants, parsed once by its row
     return f"CASE WHEN {value} < 0 THEN {_NAN} ELSE sqrt({value}) END"
 
 
@@ -254,6 +285,7 @@ def _final(name: str, size: int, answer: str, *nulls: str) -> Form:
     message = refused(
         _INTERNAL_ERROR, f"'{name}: expected {size}-element float8 array'", "DOUBLE PRECISION"
     )
+    # REQ-913: template an aggregate support form authored at import from constants, parsed once by its row
     whens = (
         f"WHEN {_wrong_size('a', size)} THEN {message}",
         *(f"WHEN {null}" for null in nulls),
@@ -269,6 +301,7 @@ _NO_ROWS = f"{_N} < 1 {_NONE}"
 _VERTICAL = f"{_SXX} = 0 {_NONE}"
 
 #: float8_avg and its kin (float.c): the final functions of avg, var, stddev, covar, corr, regr_*.
+# REQ-913: template an aggregate support form authored at import from constants, parsed once by its row
 FINAL_FUNCTIONS: tuple[Form, ...] = (
     _final("float8_avg", 3, f"{_SX} / {_N}", f"{_N} = 0 {_NONE}"),
     _final("float8_var_pop", 3, f"{_SXX} / {_N}", f"{_N} = 0 {_NONE}"),

@@ -25,7 +25,6 @@ import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
-import sqlglot
 import sqlglot.expressions as exp
 from provisa.transpiler.node_names import pg_type_name
 
@@ -224,6 +223,7 @@ ENGINES = ((_D, DUCKDB), (_T, TRINO), (_C, CLICKHOUSE))
 
 _ENTRY = r"'(?:[^']|'')*'(?::[0-9]+[A-C]?(?:,[0-9]+[A-C]?)*)?"
 #: tsvectorout's form, and nothing else: a text of another shape is no stored value.
+# REQ-913: template a text search form authored of this module's constants, parsed once by its row
 _FORM = rf"\A(?:{_ENTRY}(?: {_ENTRY})*)?\z"
 _LEXEME = r"\A'((?:[^']|'')*)'"
 _MARKS = r":([0-9A-C,]+)\z"
@@ -236,6 +236,7 @@ def _tokens(e: Engine, value: str = "v") -> str:
 def _lexeme_of(e: Engine, token: str) -> str:
     """A token's lexeme as stored: tsvectorout doubles a quote and a backslash."""
     inner = e.find.format(token, e.text(_LEXEME))
+    # REQ-913: template a text search form authored of this module's constants, parsed once by its row
     return f"replace(replace({inner}, '''''', ''''), {e.text(chr(92) * 2)}, {e.text(chr(92))})"
 
 
@@ -249,13 +250,17 @@ def _head_of(e: Engine, token: str) -> str:
 
 def _read(e: Engine, function: str, answer: str, *values: str, listed: bool = False) -> str:
     """``answer``, of a NULL for a NULL, once each value is in tsvectorout's form."""
+    # REQ-913: template a text search form authored of this module's constants, parsed once by its row
     wrong = " OR ".join(f"NOT {e.matches.format(v, e.text(_FORM))}" for v in values)
     message = e.text(f"{MARK} 0A000: {function} {REFUSED} {END}")
+    # REQ-913: template a text search form authored of this module's constants, parsed once by its row
     guard = e.fails.format(f"coalesce({wrong}, false)", message)
     written = (e.guarded_list if listed else e.guarded).format(guard, answer)
     if listed and not e.nullable_lists:
         return written
+    # REQ-913: template a text search form authored of this module's constants, parsed once by its row
     nulls = " OR ".join(f"{v} IS NULL" for v in values)
+    # REQ-913: template a text search form authored of this module's constants, parsed once by its row
     return f"CASE WHEN {nulls} THEN NULL ELSE {written} END"
 
 
@@ -273,6 +278,7 @@ def _reweighted(e: Engine, marks: str, weight: str) -> str:
 def _setweight(e: Engine, weight: str, wanted: str | None = None) -> str:
     marks = _marks_of(e, "_t")
     whom = "true" if wanted is None else e.has.format(wanted, _lexeme_of(e, "_t"))
+    # REQ-913: template a text search form authored of this module's constants, parsed once by its row
     written = (
         f"CASE WHEN {marks} <> '' AND {whom} "
         f"THEN {_head_of(e, '_t')} || ':' || {_reweighted(e, marks, weight)} ELSE _t END"
@@ -283,6 +289,7 @@ def _setweight(e: Engine, weight: str, wanted: str | None = None) -> str:
 def _kept_marks(e: Engine, weights: str) -> str:
     """A token's marks of the weights ``weights``, a list of letters."""
     weight = "right(_m, 1)"
+    # REQ-913: template a text search form authored of this module's constants, parsed once by its row
     letter = f"CASE WHEN {weight} IN ('A', 'B', 'C') THEN {weight} ELSE 'D' END"
     return e.join.format(
         e.keep.format(
@@ -300,12 +307,16 @@ def _filtered(e: Engine, weights: str) -> str:
 
 def _letter(mark: str) -> str:
     """A mark's weight."""
+    # REQ-913: template a text search form authored of this module's constants, parsed once by its row
     last = f"right({mark}, 1)"
+    # REQ-913: template a text search form authored of this module's constants, parsed once by its row
     return f"CASE WHEN {last} IN ('A', 'B', 'C') THEN {last} ELSE 'D' END"
 
 
 def _rank_of(mark: str) -> str:
+    # REQ-913: template a text search form authored of this module's constants, parsed once by its row
     last = f"right({mark}, 1)"
+    # REQ-913: template a text search form authored of this module's constants, parsed once by its row
     return f"CASE {last} WHEN 'A' THEN 3 WHEN 'B' THEN 2 WHEN 'C' THEN 1 ELSE 0 END"
 
 
@@ -318,12 +329,14 @@ def _split_marks(e: Engine, marks: str) -> str:
 
 
 def _count(e: Engine, marks: str) -> str:
+    # REQ-913: template a text search form authored of this module's constants, parsed once by its row
     return f"CASE WHEN {marks} = '' THEN 0 ELSE {e.size.format(_split_marks(e, marks))} END"
 
 
 def _matching(e: Engine) -> str:
     """The tokens of ``v`` of the lexeme ``x``, or of its prefix where ``p``."""
     lexeme = _lexeme_of(e, "_t")
+    # REQ-913: template a text search form authored of this module's constants, parsed once by its row
     return e.keep.format(
         _tokens(e), "_t", f"({lexeme} = x OR (p AND {e.starts.format(lexeme, 'x')}))"
     )
@@ -332,6 +345,7 @@ def _matching(e: Engine) -> str:
 def _of_weight(e: Engine, marks: str) -> str:
     """Whether ``marks`` hold a weight of ``w``, every one where ``w`` is empty."""
     held = e.keep.format(_split_marks(e, marks), "_m", e.within.format(_letter("_m"), "w"))
+    # REQ-913: template a text search form authored of this module's constants, parsed once by its row
     return f"(w = '' OR {marks} = '' OR {e.size.format(held)} > 0)"
 
 
@@ -343,6 +357,7 @@ def _term(e: Engine) -> str:
 def _positions(e: Engine) -> str:
     """The positions of the term, each of a weight of ``w``."""
     marked = e.keep.format(_matching(e), "_t", f"{_marks_of(e, '_t')} <> ''")
+    # REQ-913: template a text search form authored of this module's constants, parsed once by its row
     weighted = e.keep.format(
         _split_marks(e, _marks_of(e, "_t")),
         "_m",
@@ -367,6 +382,7 @@ def _size_of(e: Engine, value: str) -> str:
         _tokens(e, value), "_t", f"{e.bytes.format(lexeme)} * 100000 + {_count(e, marks)}"
     )
     added = f"(_s + {e.quotient.format('_x', '100000')})"
+    # REQ-913: template a text search form authored of this module's constants, parsed once by its row
     body = (
         f"CASE WHEN _x % 100000 = 0 THEN {added} "
         f"ELSE {added} + {added} % 2 + 2 + 2 * (_x % 100000) END"
@@ -376,6 +392,7 @@ def _size_of(e: Engine, value: str) -> str:
 
 
 def _sign(less: str) -> str:
+    # REQ-913: template a text search form authored of this module's constants, parsed once by its row
     return f"CASE WHEN {less} THEN -1 ELSE 1 END"
 
 
@@ -384,9 +401,11 @@ def _marks_compare(e: Engine) -> str:
     size_p, size_q = e.size.format("_p"), e.size.format("_q")
     differs = e.keep.format(e.upto.format(size_p), "_k", "_p[_k] <> _q[_k]")
     heavier = f"{_rank_of('_p[_j]')} > {_rank_of('_q[_j]')}"
+    # REQ-913: template a text search form authored of this module's constants, parsed once by its row
     last = (
         f"CASE WHEN {left} <> {right} THEN {_sign(f'{left} > {right}')} ELSE {_sign(heavier)} END"
     )
+    # REQ-913: template a text search form authored of this module's constants, parsed once by its row
     return (
         f"CASE WHEN {size_p} <> {size_q} THEN {_sign(f'{size_p} > {size_q}')} "
         f"ELSE {e.let.format('_j', f'{differs}[1]', last)} END"
@@ -397,14 +416,17 @@ def _lexeme_difference(e: Engine, a: str, b: str) -> str:
     """tsCompareString of two lexemes that differ: memcmp's answer on the server, the difference of
     the first bytes that differ, or a length's sign where one is the other's start. Past ASCII a
     character's first byte need not be the one that differs, so that is refused by name."""
+    # REQ-913: template a text search form authored of this module's constants, parsed once by its row
     shorter = f"least({e.chars.format(a)}, {e.chars.format(b)})"
     at = e.keep.format(
         e.upto.format(shorter), "_k", f"{e.char.format(a, '_k')} <> {e.char.format(b, '_k')}"
     )
     first = (e.code.format(e.char.format(a, "_c")), e.code.format(e.char.format(b, "_c")))
     message = e.text(f"{MARK} 0A000: tsvector_cmp {REFUSED} {END}")
+    # REQ-913: template a text search form authored of this module's constants, parsed once by its row
     wide = e.fails.format(f"{first[0]} > 127 OR {first[1]} > 127", message)
     apart = e.guarded.format(wide, f"{first[0]} - {first[1]}")
+    # REQ-913: template a text search form authored of this module's constants, parsed once by its row
     return (
         f"CASE WHEN {e.size.format(at)} = 0 THEN {_sign(f'{e.chars.format(a)} < {e.chars.format(b)}')} "
         f"ELSE {e.let.format('_c', f'{at}[1]', apart)} END"
@@ -420,6 +442,7 @@ def _entry_compare(e: Engine, raw: bool) -> str:
         "_p", _split_marks(e, ma), e.let.format("_q", _split_marks(e, mb), _marks_compare(e))
     )
     has_marks = f"{ma} <> ''"
+    # REQ-913: template a text search form authored of this module's constants, parsed once by its row
     return (
         f"CASE WHEN ({ma} = '') <> ({mb} = '') THEN {_sign(has_marks)} "
         f"WHEN {la} <> {lb} THEN {_lexeme_difference(e, la, lb) if raw else _sign(f'{la} < {lb}')} "
@@ -431,6 +454,7 @@ def _compare(e: Engine, raw: bool) -> str:
     size_a, size_b = e.size.format("_a"), e.size.format("_b")
     differs = e.keep.format(e.upto.format(size_a), "_k", "_a[_k] <> _b[_k]")
     entries = e.let.format("_i", f"{differs}[1]", _entry_compare(e, raw))
+    # REQ-913: template a text search form authored of this module's constants, parsed once by its row
     body = (
         f"CASE WHEN _sa <> _sb THEN {_sign('_sa < _sb')} "
         f"WHEN {size_a} <> {size_b} THEN {_sign(f'{size_a} < {size_b}')} "
@@ -442,13 +466,16 @@ def _compare(e: Engine, raw: bool) -> str:
 
 def _quoted(e: Engine, lexeme: str) -> str:
     """tsvectorout's quoting of a lexeme."""
+    # REQ-913: template a text search form authored of this module's constants, parsed once by its row
     backslash = f"replace({lexeme}, {e.text(chr(92))}, {e.text(chr(92) * 2)})"
+    # REQ-913: template a text search form authored of this module's constants, parsed once by its row
     return f"'''' || replace({backslash}, '''', '''''') || ''''"
 
 
 def _marks_in(e: Engine, tokens: str) -> str:
     """The marks of the token of lexeme ``_l``."""
     found = e.keep.format(tokens, "_t", f"{_lexeme_of(e, '_t')} = _l")
+    # REQ-913: template a text search form authored of this module's constants, parsed once by its row
     return f"coalesce({e.first.format(e.map.format(found, '_t', _marks_of(e, '_t')))}, '')"
 
 
@@ -458,12 +485,15 @@ def _concat(e: Engine) -> str:
     held = e.flatten.format(
         e.map.format("_a", "_t", e.map.format(digits, "_d", e.number.format("_d")))
     )
+    # REQ-913: template a text search form authored of this module's constants, parsed once by its row
     moved = e.digits.format(f"least({_position(e, '_m')} + _x, 16383)")
+    # REQ-913: template a text search form authored of this module's constants, parsed once by its row
     each = f"{moved} || CASE WHEN {_rank_of('_m')} > 0 THEN right(_m, 1) ELSE '' END"
     shifted = e.join.format(e.map.format(_split_marks(e, "_y"), "_m", each), "','")
     merged = (
         "CASE WHEN _u <> '' AND _w <> '' THEN _u || ',' || _w WHEN _u <> '' THEN _u ELSE _w END"
     )
+    # REQ-913: template a text search form authored of this module's constants, parsed once by its row
     apart = f"(_k = 1 OR {_position(e, '_z[_k]')} <> {_position(e, '_z[_k - 1]')})"
     once = e.join.format(
         e.map.format(
@@ -471,16 +501,19 @@ def _concat(e: Engine) -> str:
         ),
         "','",
     )
+    # REQ-913: template a text search form authored of this module's constants, parsed once by its row
     written = (
         f"{_quoted(e, '_l')} || CASE WHEN _u = '' AND _w = '' THEN '' ELSE ':' || "
         f"{e.let.format('_z', _split_marks(e, merged), once)} END"
     )
+    # REQ-913: template a text search form authored of this module's constants, parsed once by its row
     second = e.let.format("_w", f"CASE WHEN _y = '' THEN '' ELSE {shifted} END", written)
     body = e.let.format("_y", _marks_in(e, "_b"), e.let.format("_u", _marks_in(e, "_a"), second))
     lexemes = e.map.format(e.concat.format("_a", "_b"), "_t", _lexeme_of(e, "_t"))
     joined = e.join.format(
         e.map.format(e.sort.format(e.distinct.format(lexemes)), "_l", body), "' '"
     )
+    # REQ-913: template a text search form authored of this module's constants, parsed once by its row
     last = f"CASE WHEN {e.size.format(held)} = 0 THEN 0 ELSE {e.largest.format(held)} END"
     return e.let.format(
         "_a", _tokens(e, "a"), e.let.format("_b", _tokens(e, "b"), e.let.format("_x", last, joined))
@@ -502,6 +535,7 @@ def _lexeme_list(e: Engine) -> str:
     )
     marks = e.map.format("x", "_e", "CASE WHEN _e IS NULL THEN 1 WHEN _e = '' THEN 2 ELSE 0 END")
     first = e.first.format(e.keep.format(marks, "_m", "_m > 0"))
+    # REQ-913: template a text search form authored of this module's constants, parsed once by its row
     guard = " + ".join(
         e.fails.format(f"coalesce(_f = {mark}, false)", e.text(f"{MARK} {state}: {said} {END}"))
         for mark, state, said in _LEXEME_ERRORS
@@ -526,6 +560,7 @@ def _weight_of(mark: str) -> str:
 
 def _entry_marks(e: Engine) -> str:
     """A token's marks: POSNULL, a single position of weight D, for one with none."""
+    # REQ-913: template a text search form authored of this module's constants, parsed once by its row
     return f"{_split_marks(e, f"CASE WHEN {_marks_of(e, '_t')} = '' THEN '0' ELSE {_marks_of(e, '_t')} END")}"
 
 
@@ -558,6 +593,7 @@ def _rank_or(d: str, e: Engine) -> str:
     """calc_rank_or over the query's terms ``x``, sorted and unique, ``p`` their prefix flags."""
     real, double = _REAL[d].format, _DOUBLE[d].format
     lexeme = _lexeme_of(e, "_t")
+    # REQ-913: template a text search form authored of this module's constants, parsed once by its row
     of_term = e.keep.format(
         _tokens(e),
         "_t",
@@ -581,12 +617,17 @@ def _rank_and(d: str, e: Engine) -> str:
         found = e.keep.format(_tokens(e), "_t", f"{_lexeme_of(e, '_t')} = x[{which}]")
         return e.flatten.format(e.map.format(found, "_t", _entry_marks(e)))
 
+    # REQ-913: template a text search form authored of this module's constants, parsed once by its row
     held = f"abs({_position(e, '_l')} - {_position(e, '_q')})"
+    # REQ-913: template a text search form authored of this module's constants, parsed once by its row
     dist = f"CASE WHEN {held} = 0 THEN 16383 ELSE {held} END"
+    # REQ-913: template a text search form authored of this module's constants, parsed once by its row
     near = real(f"1.0 / (1.005 + 0.05 * exp({double(real('_d'))} / 1.5 - 2))")
+    # REQ-913: template a text search form authored of this module's constants, parsed once by its row
     apart = real(f"CASE WHEN _d > 100 THEN 1e-30 ELSE {near} END")
     first, second = real(f"w[{_weight_of('_l')}]"), real(f"w[{_weight_of('_q')}]")
     weigh = real(f"{real(f'{first} * {second}')} * {apart}")
+    # REQ-913: template a text search form authored of this module's constants, parsed once by its row
     each = e.let.format(
         "_d",
         dist,
@@ -605,24 +646,29 @@ def _rank_and(d: str, e: Engine) -> str:
         e.let.format("_ls", marks_of("_n"), e.flatten.format(below)),
     )
     items = e.keep.format(e.flatten.format(terms), "_c", "_c >= 0")
+    # REQ-913: template a text search form authored of this module's constants, parsed once by its row
     step = real(
         f"CASE WHEN _s < 0 THEN {double('_x')} ELSE 1.0 - (1.0 - {double('_s')}) * (1.0 - {double('_x')}) END"
     )
     total = e.fold.format(items, "_s", "_x", step, real("-1"))
+    # REQ-913: template a text search form authored of this module's constants, parsed once by its row
     ranked = e.let.format("_e", total, f"CASE WHEN _e < 0 THEN {real('1e-20')} ELSE _e END")
     # calc_rank's 0 for a vector of no lexemes, before calc_rank_and's floor
+    # REQ-913: template a text search form authored of this module's constants, parsed once by its row
     return f"CASE WHEN {e.size.format(_tokens(e))} = 0 THEN {real('0')} ELSE {ranked} END"
 
 
 def _occurrences(e: Engine) -> str:
     """Every position of the terms ``x``, of the weights ``y``, as its mark."""
     lexeme = _lexeme_of(e, "_t")
+    # REQ-913: template a text search form authored of this module's constants, parsed once by its row
     of_term = e.keep.format(
         _tokens(e),
         "_t",
         f"({lexeme} = x[_n] OR (p[_n] AND {e.starts.format(lexeme, 'x[_n]')})) "
         f"AND {_marks_of(e, '_t')} <> ''",
     )
+    # REQ-913: template a text search form authored of this module's constants, parsed once by its row
     marks = e.keep.format(
         _split_marks(e, _marks_of(e, "_t")),
         "_m",
@@ -646,6 +692,7 @@ def _rank_cd_or(d: str, e: Engine) -> str:
 
 def _word_count(e: Engine) -> str:
     """cnt_length: each lexeme's positions, one for a lexeme with none."""
+    # REQ-913: template a text search form authored of this module's constants, parsed once by its row
     return e.fold.format(
         e.map.format(
             _tokens(e),
@@ -705,9 +752,11 @@ def _rows() -> tuple[Row, ...]:
         real, double = _REAL[d].format, _DOUBLE[d].format
         count = _word_count(e)
         lexemes_held = e.size.format(_tokens(e))
+        # REQ-913: template a text search form authored of this module's constants, parsed once by its row
         ln = lambda n: f"ln({n})"  # noqa: E731
         by = lambda divisor: real(f"{double('r')} / {double(divisor)}")  # noqa: E731
         for suffix, log_two in (("rank", f" / {ln('2.0')}"), ("cd", "")):
+            # REQ-913: template a text search form authored of this module's constants, parsed once by its row
             add(
                 d,
                 f"ts_norm_{suffix}_1",
@@ -715,18 +764,21 @@ def _rows() -> tuple[Row, ...]:
                 f"CASE WHEN {lexemes_held} > 0 THEN {by(f'{ln(double(f"{count} + 1"))}{log_two}')} "
                 "ELSE r END",
             )
+            # REQ-913: template a text search form authored of this module's constants, parsed once by its row
             add(
                 d,
                 f"ts_norm_{suffix}_2",
                 "r, v",
                 f"CASE WHEN {count} > 0 THEN {by(count)} ELSE r END",
             )
+            # REQ-913: template a text search form authored of this module's constants, parsed once by its row
             add(
                 d,
                 f"ts_norm_{suffix}_8",
                 "r, v",
                 f"CASE WHEN {lexemes_held} > 0 THEN {by(lexemes_held)} ELSE r END",
             )
+            # REQ-913: template a text search form authored of this module's constants, parsed once by its row
             add(
                 d,
                 f"ts_norm_{suffix}_16",
@@ -768,7 +820,12 @@ _FOLDED = frozenset(
     get_current_ts_config
     """.split()
 )
-_ORDERED = {"tsvector_lt": "<", "tsvector_le": "<=", "tsvector_gt": ">", "tsvector_ge": ">="}
+_ORDERED: dict[str, type[exp.Binary]] = {
+    "tsvector_lt": exp.LT,
+    "tsvector_le": exp.LTE,
+    "tsvector_gt": exp.GT,
+    "tsvector_ge": exp.GTE,
+}
 _SEARCHES = frozenset({"ts_match_vq", "ts_match_qv"})
 NAMES = (
     _FOLDED
@@ -914,10 +971,10 @@ def _items(text: str, name: str) -> list[str | None]:
     text = text.strip()
     if not (text.startswith("{") and text.endswith("}")) or "{" in text[1:] or "\\" in text:
         raise NoForm(name)
-    body = text[1:-1]
-    if not body.strip():
+    listed = text[1:-1]
+    if not listed.strip():
         return []
-    found = re.findall(r'\s*(?:"([^"]*)"|([^,"]*?))\s*(?:,|$)', body)
+    found = re.findall(r'\s*(?:"([^"]*)"|([^,"]*?))\s*(?:,|$)', listed)
     if found[-1] == ("", ""):
         found.pop()
     return [
@@ -1327,6 +1384,7 @@ def _debug_rows(args: list[exp.Expr]) -> list[tuple[str | None, ...]]:
 
 def _stat_rows(args: list[exp.Expr]) -> list[tuple[str | None, ...]]:
     """ts_stat of a statement that is one constant vector: anything else runs on no engine here."""
+    # REQ-913: client-statement ts_stat's argument, the client's own query text, read once here
     found = re.fullmatch(
         r"\s*SELECT\s+'((?:[^']|'')*)'::tsvector\s*", _text_of(args[0], "ts_stat"), re.I
     )
@@ -1351,22 +1409,27 @@ def _rows_of(name: str, args: list[exp.Expr]) -> list[tuple[str | None, ...]]:
     return {"ts_parse": _parser_rows, "ts_debug": _debug_rows, "ts_stat": _stat_rows}[name](args)
 
 
-def _row_select(columns: tuple[str, ...], row: tuple[str | None, ...]) -> str:
-    def literal(value: str | None) -> str:
-        return "CAST(NULL AS VARCHAR)" if value is None else exp.Literal.string(value).sql()
+def _row_select(columns: tuple[str, ...], row: tuple[str | None, ...]) -> exp.Select:
+    def literal(value: str | None) -> exp.Expr:
+        if value is None:
+            return exp.cast(exp.null(), exp.DataType.build("VARCHAR"))
+        return exp.Literal.string(value)
 
-    return "SELECT " + ", ".join(f"{literal(v)} AS {c}" for c, v in zip(columns, row))
+    return exp.select(*(exp.alias_(literal(v), c) for c, v in zip(columns, row)))
 
 
 def _rows_query(columns: tuple[str, ...], rows: Sequence[tuple[str | None, ...]]) -> exp.Query:
     """Rows of constants, as every engine reads them."""
     if not rows:
         empty = _row_select(columns, tuple(None for _ in columns))
-        written = f"SELECT * FROM ({empty}) AS _r WHERE 1 = 0"
-    else:
-        written = " UNION ALL ".join(_row_select(columns, row) for row in rows)
-    query = sqlglot.parse_one(written)
-    assert isinstance(query, exp.Query)
+        return (
+            exp.select(exp.Star())
+            .from_(exp.Subquery(this=empty, alias=exp.TableAlias(this=exp.to_identifier("_r"))))
+            .where(exp.EQ(this=exp.Literal.number(1), expression=exp.Literal.number(0)))
+        )
+    query: exp.Query = _row_select(columns, rows[0])
+    for row in rows[1:]:
+        query = exp.Union(this=query, expression=_row_select(columns, row), distinct=False)
     return query
 
 
@@ -1516,9 +1579,7 @@ def _on_vector(name: str, args: list[exp.Expr]) -> exp.Expr:
         written.append(_vector(args[1]))
     if name in _ORDERED:
         row = exp.Anonymous(this="tsvector_order", expressions=written)
-        ordering = sqlglot.parse_one(f"x {_ORDERED[name]} 0", read="postgres")
-        ordering.this.replace(row)
-        return ordering
+        return _ORDERED[name](this=row, expression=exp.Literal.number(0))
     return exp.Anonymous(this=called, expressions=written)
 
 

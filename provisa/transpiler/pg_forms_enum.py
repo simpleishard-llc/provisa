@@ -40,6 +40,7 @@ from sqlglot.optimizer.scope import Scope, traverse_scope
 
 from provisa.core.pg_enum import SourceEnum, SourceEnums, named, of_oid
 from provisa.core.pg_error import PostgresError
+from provisa.transpiler.form_templates import template
 
 TYPED_VALUE = "pg_typed_value"
 TYPED_ARRAY = "pg_typed_array"
@@ -84,12 +85,15 @@ def _ordered(dialect: str, keep: str) -> str:
     neither order when a place is NULL."""
     a, b = _PLACE[dialect].format("a"), _PLACE[dialect].format("b")
     other = {">=": "<", "<=": ">"}[keep]
+    # REQ-913: template an enum row's form authored at import from constants, parsed once by its row
     return f"CASE WHEN {a} {keep} {b} THEN a WHEN {a} {other} {b} THEN b END"
 
 
 def _range(dialect: str) -> str:
     """enum_range: from ``a``, or the first label, to ``b``, or the last; empty past each other."""
+    # REQ-913: template an enum row's form authored at import from constants, parsed once by its row
     first = f"coalesce({_PLACE[dialect].format('a')}, 1)"
+    # REQ-913: template an enum row's form authored at import from constants, parsed once by its row
     last = f"coalesce({_PLACE[dialect].format('b')}, {_COUNT[dialect]})"
     return _SLICE[dialect].format(first=first, last=last)
 
@@ -250,6 +254,7 @@ def _enum_call(call: exp.Anonymous, said: _Statement) -> exp.Expr | None:
 
 def with_source_enums(sql: str, enums: SourceEnums, table_type: TableType = _no_table) -> str:
     """``sql`` with each enum function of a source's enum written over its labels and its type."""
+    # REQ-913: walk-test a read of the statement's text that decides only whether it is parsed
     if not isinstance(enums, Mapping) or not enums or _CALLS_AN_ENUM.search(sql) is None:
         return sql
     try:
@@ -306,9 +311,7 @@ def _written_for_postgres(call: exp.Anonymous) -> exp.Expr:
     """A marker or a form, as the source that holds the type reads it."""
     if call.name.lower() == SOURCE_CAST:
         value, shown = call.expressions
-        cast = sqlglot.parse_one(f"CAST(NULL AS {shown.this})", read="postgres")
-        cast.this.replace(value.copy())
-        return cast
+        return exp.cast(value.copy(), exp.DataType.build(shown.this, dialect="postgres", udt=True))
     params, form = _POSTGRES_FORMS[call.name.lower()]
     values = dict(zip(params, call.expressions))
 
@@ -317,7 +320,7 @@ def _written_for_postgres(call: exp.Anonymous) -> exp.Expr:
             return values[node.name].copy()
         return node
 
-    return sqlglot.parse_one(form, read="postgres").transform(bound)
+    return template(form).transform(bound)  # parsed once; transform writes a copy
 
 
 def _settled_for_the_source(tree: exp.Expr, dialect: str) -> bool:
@@ -343,6 +346,7 @@ def _settled_for_the_source(tree: exp.Expr, dialect: str) -> bool:
 
 
 _TABLES = "pg_get_publication_tables"
+# REQ-913: walk-test a pattern of call names, read only to decide whether lowered walks the tree
 _ANSWERED_BY_ITS_SHAPE = re.compile(
     rf"\b(lastval|nextval|currval|setval|pg_notify|{_TABLES}|regexp_replace|pg_typed_(value|array)"
     rf"|pg_enum_\w+|{SOURCE_CAST})\b",
