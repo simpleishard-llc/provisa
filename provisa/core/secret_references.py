@@ -299,6 +299,22 @@ async def references(
 #: A ``${secret:NAME}`` reference, as stored text holds one.
 _SECRET_REFERENCE = re.compile(r"\$\{secret:([^}#]+)(?:#[^}]*)?\}")
 
+#: Exactly one reference as an operator types it: ``${secret:NAME}`` or ``${env:NAME}``, NAME an
+#: identifier (secrets_store.NAME).
+_ONE_REFERENCE = re.compile(r"\$\{(?:secret|env):[A-Za-z_][A-Za-z0-9_]*\}")
+
+
+def one_reference(text: str) -> str:
+    """``text``, unchanged, when it is exactly one ``${secret:NAME}`` or ``${env:NAME}``
+    reference; a ValueError naming the form otherwise. A reference is taken as typed, never
+    built from a bare name. The refusal does not repeat ``text``: it may be a credential."""
+    if not _ONE_REFERENCE.fullmatch(text):
+        raise ValueError(
+            "not a secret reference: write it as ${secret:NAME} (an organization secret) "
+            "or ${env:NAME} (a variable)"
+        )
+    return text
+
 
 async def _names_in_tables(conn: "Connection", scoped: "list[tuple[SATable, Any]]") -> set[str]:
     """Every org secret a stored value of each ``(table, where)`` names, encrypted columns

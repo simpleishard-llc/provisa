@@ -131,7 +131,7 @@ def test_a_transaction_scopes_its_search_path_in_its_begin_and_executes_nothing(
     tree = ast.parse((_PROVISA / "core" / "database.py").read_text())
     (cls,) = [n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Connection"]
     (transaction,) = [
-        fn for fn in cls.body if isinstance(fn, ast.FunctionDef) and fn.name == "transaction"
+        fn for fn in cls.body if isinstance(fn, ast.AsyncFunctionDef) and fn.name == "transaction"
     ]
     assert "_scope_transactions" in _calls(transaction)
     assert not _calls(transaction) & _EXECUTES

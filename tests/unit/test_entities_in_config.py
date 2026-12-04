@@ -280,6 +280,81 @@ async def test_a_declaration_the_store_refuses_is_refused_by_name(
             await _apply(conn, _raw({**ENTITY, **change}))
 
 
+#: REQ-2281 (amended 2026-12-03, column aliases): a delimited alias column, its text split on the
+#: separator the grounding states.
+DELIMITED: dict[str, Any] = {
+    "table": "customers",
+    "column": "nicknames",
+    "role": "alias",
+    "separator": ";",
+}
+
+
+def _alias_raw(*groundings: dict[str, Any]) -> dict[str, Any]:
+    """A configuration whose ``party`` entity is the customers' full name plus ``groundings``, the
+    customers table holding a varchar ``nicknames`` and a text array ``handles`` column."""
+    raw = _raw({"groundings": [ENTITY["groundings"][2], *groundings]})
+    [customers] = [t for t in raw["tables"] if t["table"] == "customers"]
+    customers["columns"] += [
+        {"name": "nicknames", "data_type": "varchar", "visible_to": ["r"]},
+        {"name": "handles", "data_type": "text[]", "visible_to": ["r"]},
+    ]
+    return raw
+
+
+async def _separators(conn) -> dict[str, str | None]:
+    rows = (
+        await conn.execute_core(
+            select(entity_groundings.c.column_name, entity_groundings.c.separator)
+        )
+    ).fetchall()
+    return {r.column_name: r.separator for r in rows}
+
+
+async def test_a_delimited_alias_grounding_carries_its_separator_and_is_written_back(
+    control_plane, monkeypatch
+):
+    from provisa.core.store_config import store_model, with_store_model
+
+    async with _store(control_plane, monkeypatch) as conn:
+        raw = _alias_raw(DELIMITED)
+        await _apply(conn, raw)
+        assert await _separators(conn) == {"full_name": None, "nicknames": ";"}
+        model = await store_model(conn)
+        [block] = _blocks(model)
+        assert DELIMITED in block["groundings"]
+        await _apply(conn, with_store_model(raw, model))
+        assert await _separators(conn) == {"full_name": None, "nicknames": ";"}
+
+
+@pytest.mark.parametrize(
+    ("grounding", "named"),
+    [
+        # A separator is the delimited alias kind's alone: never on another role ...
+        (
+            {"table": "customers", "column": "nicknames", "role": "name", "separator": ";"},
+            "entity 'party': Only an alias column states a separator",
+        ),
+        # ... nor on a text array alias, whose elements are its aliases already ...
+        (
+            {"table": "customers", "column": "handles", "role": "alias", "separator": ";"},
+            "entity 'party': Column 'handles' holds arrays of text",
+        ),
+        # ... and an empty one splits nothing.
+        (
+            {**DELIMITED, "separator": ""},
+            "entity 'party': A separator is the text an alias column's values are split on",
+        ),
+    ],
+)
+async def test_a_separator_outside_the_delimited_alias_kind_is_refused_by_name(
+    control_plane, monkeypatch, grounding, named
+):
+    async with _store(control_plane, monkeypatch) as conn:
+        with pytest.raises(ValueError, match=named):
+            await _apply(conn, _alias_raw(grounding))
+
+
 #: REQ-2281 (amended 2026-12-03, AN ENTITY MAY BE KEYED BY ITS AUTHORITATIVE SOURCE): an inquiry has
 #: no name; its table's key is the entity's identity.
 KEYED: dict[str, Any] = {
@@ -528,3 +603,29 @@ async def test_an_environment_tree_carries_the_entity_and_a_deploy_writes_it_bac
     async with _store(control_plane, monkeypatch) as conn:
         assert await _grounded(conn) == held
         assert _blocks(await store_model(conn)) == written
+
+
+async def test_an_environment_tree_carries_a_delimited_alias_separator_and_a_deploy_writes_it_back(
+    control_plane, monkeypatch
+):
+    from sqlalchemy import delete
+
+    from provisa.core.env_deploy import deploy_tree
+    from provisa.core.env_project import project
+    from provisa.core.schema_org import entities, entity_aliases
+
+    async with _store(control_plane, monkeypatch) as conn:
+        await _apply(conn, _alias_raw(DELIMITED))
+        tree = await project(conn, "org_default")
+    grounded = {g["column_name"]: g for g in tree["sales/tables/customers.yaml"]["groundings"]}
+    assert (grounded["nicknames"]["role"], grounded["nicknames"]["separator"]) == ("alias", ";")
+    assert grounded["full_name"].get("separator") is None
+
+    db = control_plane.org()
+    async with db.acquire() as conn:
+        await conn.execute_core(delete(entity_aliases))
+        await conn.execute_core(delete(entity_groundings))
+        await conn.execute_core(delete(entities))
+    await deploy_tree(db, "default", None, tree, ref="test")
+    async with _store(control_plane, monkeypatch) as conn:
+        assert await _separators(conn) == {"full_name": None, "nicknames": ";"}
