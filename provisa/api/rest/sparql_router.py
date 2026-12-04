@@ -35,9 +35,9 @@ import logging
 import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel
 
@@ -249,9 +249,25 @@ async def answer_rows(  # REQ-2135, REQ-2165
 
 
 @router.api_route("/data/sparql", methods=["GET", "POST"])
-async def sparql_query(request: Request) -> Response:  # REQ-2135
+async def sparql_query(  # REQ-2135, REQ-2376
+    request: Request,
+    domains: Annotated[list[str] | None, Query()] = None,
+) -> Response:
     """Answer a SPARQL SELECT, ASK, CONSTRUCT or DESCRIBE over the semantic model, for the
-    caller's role."""
+    caller's role.
+
+    ``domains`` (repeated): the navbar domain filter's selection, which the explorer sends. Its
+    query's wildcards -- a triple pattern with an unbound predicate or class, a negated property
+    path -- reach only those domains and the system domains (REQ-2376); a class or predicate it
+    names is governed by the role alone. A request sending none is narrowed by nothing."""
+    from provisa.security.selected_domains import wildcards_within
+
+    with wildcards_within(None if domains is None else frozenset(domains)):
+        return await _sparql_answer(request)
+
+
+async def _sparql_answer(request: Request) -> Response:  # REQ-2135
+    """The answer to the SPARQL request ``request``, in the wildcard selection bound now."""
     from provisa.api.app import state
     from provisa.api.role_surface import role_surface
 

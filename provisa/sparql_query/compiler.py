@@ -845,22 +845,30 @@ def _inverse(path: PathExpr) -> PathExpr:
     return RepeatPath(_inverse(path.body), path.min, path.max)
 
 
-def _ends(path: PathExpr, vocab: Vocabulary) -> tuple[set[str], set[str]]:
+def _ends(path: PathExpr, vocab: Vocabulary, lm: Any) -> tuple[set[str], set[str]]:
     """The labels a path can start and end at."""
     if isinstance(path, EdgeStep | NegatedEdges):
         every = [ep for eps in vocab.edges.values() for ep in eps]
         if isinstance(path, EdgeStep):
             eps = [ep for ep in every if ep.rel_type == path.rel_type]
         else:
-            eps = [ep for ep in every if ep.rel_type not in path.rel_types]
+            # REQ-2376: every type but some is a wildcard -- each edge's ends within the domains
+            # the domain filter selects (path_expr reads the same relationships).
+            eps = [
+                ep
+                for ep in every
+                if ep.rel_type not in path.rel_types
+                and lm.wildcard_reaches(ep.source)
+                and lm.wildcard_reaches(ep.target)
+            ]
         starts, ends = {ep.source for ep in eps}, {ep.target for ep in eps}
         return (ends, starts) if path.inverse else (starts, ends)
     if isinstance(path, SeqPath):
-        return _ends(path.parts[0], vocab)[0], _ends(path.parts[-1], vocab)[1]
+        return _ends(path.parts[0], vocab, lm)[0], _ends(path.parts[-1], vocab, lm)[1]
     if isinstance(path, AltPath):
-        pairs = [_ends(o, vocab) for o in path.options]
+        pairs = [_ends(o, vocab, lm) for o in path.options]
         return set().union(*(a for a, _ in pairs)), set().union(*(b for _, b in pairs))
-    starts, ends = _ends(path.body, vocab)
+    starts, ends = _ends(path.body, vocab, lm)
     if path.min == 0:
         return starts | ends, starts | ends
     return starts, ends
@@ -960,7 +968,7 @@ class _Lowering:
             sv = self._subject_node(s, named, keys)
             if isinstance(p, Path):
                 path = _path_expr(p, self.vocab)
-                starts, ends = _ends(path, self.vocab)
+                starts, ends = _ends(path, self.vocab, self._lm)
                 allow(sv, starts)
                 allow(self._subject_node(o, named, keys), ends)
                 continue
@@ -1000,8 +1008,13 @@ class _Lowering:
             allow(var, labels)
         graphs = self._graphs_of(group, named, keys)
         # A subject nothing constrains names no class, so it is no request for one whose subjects
-        # the role cannot name.
-        everything = {label for label in self.vocab.classes_of if self._node(label).key_readable}
+        # the role cannot name. REQ-2376: nor is it a reference to any -- an unbound predicate or
+        # class is a wildcard, reaching only the domains the domain filter selects.
+        everything = {
+            label
+            for label in self.vocab.classes_of
+            if self._node(label).key_readable and self._lm.wildcard_reaches(label)
+        }
         # REQ-2135 (amended 2026-11-23): a node of a named graph is a session node of it; a node
         # of the default graph is a model row or a session node of no named graph.
         session_labels = session.labels if session is not None else frozenset()
@@ -1391,10 +1404,13 @@ class _Lowering:
         if value_only:
             return out
         out[:0] = [(Predicate(RDF_TYPE, constant=c), None) for c in self.vocab.classes_of[label]]
+        # REQ-2376: the edge a variable predicate stands for is a hop no predicate names -- its
+        # target within the domains the domain filter selects. An object a class or predicate
+        # names (``object_label``, above) is governed by the role alone.
         out += [
             (Predicate(iri, rel_type=ep.rel_type), ep.target)
             for iri, ep in self.vocab.edges_of.get(label, [])
-            if self._node(ep.target).key_readable
+            if self._node(ep.target).key_readable and self._lm.wildcard_reaches(ep.target)
         ]
         return out
 

@@ -450,7 +450,7 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
             Accept: SPARQL_ACCEPT,
           };
           if (roleHeaderValue) hdrs["X-Provisa-Role"] = roleHeaderValue;
-          const res = await fetch("/data/sparql", {
+          const res = await fetch(`/data/sparql${selectedDomainsQuery(viewDomains)}`, {
             method: "POST",
             headers: hdrs,
             body: query,

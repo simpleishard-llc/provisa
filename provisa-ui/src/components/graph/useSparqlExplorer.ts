@@ -12,6 +12,8 @@
 // with the viewer's edits, and what expanding a node merges into a frame.
 
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { selectedDomainsQuery } from "../../api/selectedDomains";
+import { useViewDomains } from "../../lib/viewDomains";
 import type { FrameData, SparqlDescribed } from "./graph-model";
 import { settingKey, useLocalStorage } from "./graph-persistence";
 import {
@@ -43,6 +45,9 @@ export function useSparqlExplorer({
   framesRef: RefObject<FrameData[]>;
   changeFrame: (id: string, change: (frame: FrameData) => Partial<FrameData>) => void;
 }) {
+  // REQ-2376: the navbar filter's selection (null for none); a query's wildcards reach only its
+  // domains and the system domains.
+  const domains = useViewDomains();
   // The role's vocabulary (read again when the role changes).
   const [vocabulary, setVocabulary] = useState<SparqlVocabulary | null>(null);
   const [vocabularyError, setVocabularyError] = useState<string | null>(null);
@@ -106,11 +111,15 @@ export function useSparqlExplorer({
         Accept: "application/n-triples",
       };
       if (roleHeader) headers["X-Provisa-Role"] = roleHeader;
-      const res = await fetch("/data/sparql", { method: "POST", headers, body: query });
+      const res = await fetch(`/data/sparql${selectedDomainsQuery(domains)}`, {
+        method: "POST",
+        headers,
+        body: query,
+      });
       if (!res.ok) throw new Error(await refusalText(res));
       return parseNTriples(await res.text(), framePrefixes);
     },
-    [roleHeader, framePrefixes],
+    [roleHeader, domains, framePrefixes],
   );
 
   const mergeIntoFrame = useCallback(
