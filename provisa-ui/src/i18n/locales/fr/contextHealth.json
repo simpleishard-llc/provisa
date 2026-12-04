@@ -54,6 +54,20 @@
     "relationshipsUnread_many": "{{count}} contrôles portant sur des données que vous ne pouvez pas lire n'ont pas été exécutés",
     "unresolvableTitle": "Tables d'entités sans clé",
     "unresolvableCount": "Tables dont les lignes ne peuvent pas être localisées",
-    "unresolvableTable": "{{entity}} dans {{domain}} : {{table}} ({{columns}}) n'a pas de clé"
+    "unresolvableTable": "{{entity}} dans {{domain}} : {{table}} ({{columns}}) n'a pas de clé",
+    "relationshipsCheck_one_to_one_repeats": "Valeurs un-à-un présentes plusieurs fois : {{count}}",
+    "relationshipsUncovered": "Relations de table qu'aucune arête de terme ne couvre",
+    "relationshipsPair": "{{from}} – {{to}}",
+    "relationshipsPairRolledUp": "{{from}} – {{to}}, avec les termes plus spécifiques",
+    "relationshipsUnstated": "Arêtes de terme qu'aucune relation de table n'établit",
+    "relationshipsNoEntityEdges": "Arêtes de terme entre entités sans arêtes d'entité",
+    "relationshipsWaiting": "Relations de table en attente d'approbation du terme",
+    "relationshipsProposed": "Arêtes de terme proposées à confirmer",
+    "relationshipsKeyed": "Entités par clé, jamais suspectes",
+    "relationshipsScheduled": "Constats de l'exécution planifiée du {{when}}",
+    "relationshipsScheduledNone": "Les vérifications planifiées n'ont pas encore été exécutées",
+    "entitiesTitle": "Entités",
+    "entitiesResolved": "Résolues entre sources",
+    "entitiesKeyed": "À clé d'une source de référence"
   }
 }

@@ -12,7 +12,7 @@
     "fieldMetrics": "Métricas",
     "fieldMetricsPlaceholder": "Escolha uma ou mais métricas registradas",
     "fieldDimensions": "Dimensões",
-    "fieldDimensionsPlaceholder": "Colunas das tabelas das métricas (incluído um salto de relacionamento de distância)",
+    "fieldDimensionsPlaceholder": "As dimensões pelas quais as métricas escolhidas podem ser agrupadas",
     "fieldFilters": "Filtros",
     "fieldFiltersHelp": "Uma condição SQL por linha; as condições são combinadas com AND.",
     "saveFailed": "Falha ao salvar"

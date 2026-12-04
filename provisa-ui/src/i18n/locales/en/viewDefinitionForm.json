@@ -12,7 +12,7 @@
     "fieldMetrics": "Metrics",
     "fieldMetricsPlaceholder": "Pick one or more registered metrics",
     "fieldDimensions": "Dimensions",
-    "fieldDimensionsPlaceholder": "Columns of the metrics' tables (one relationship hop away included)",
+    "fieldDimensionsPlaceholder": "The dimensions the chosen metrics may be grouped by",
     "fieldFilters": "Filters",
     "fieldFiltersHelp": "One SQL condition per line; conditions are ANDed.",
     "saveFailed": "Save failed"

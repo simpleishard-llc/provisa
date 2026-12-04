@@ -2125,6 +2125,18 @@
       "realcustomersGraph": {
         "title": "Konto, Datensatz, Ticket, Dokument",
         "description": "Jedes Abrechnungskonto, der CRM-Datensatz, der es ist, die Tickets zu diesem Datensatz und die dazu abgelegten Dokumente, als Graph."
+      },
+      "realcustomersEntity": {
+        "title": "Die Entität: customer",
+        "description": "<strong>customer</strong> ist auch eine Entität: die Entitätseinstellungen seines Begriffs nennen die Spalten, die ihn verankern, jede mit ihrer Rolle. Der Kundenname im CRM ist sein Name; customer_id der Abrechnung ist ein Attribut, mitgeführt mit dem Datensatz, zu dem es gehört."
+      },
+      "realcustomersByEntity": {
+        "title": "Die Frage, nach Entität gestellt",
+        "description": "Dieselbe Frage, eine Zeile pro Kunde: jeder CRM-Datensatz verknüpft mit dem Kunden, zu dem sein Name aufgelöst wurde. Northwind Traders und Northwind Traders Inc. sind jetzt ein Kunde mit zwei Datensätzen."
+      },
+      "realcustomersEntityGraph": {
+        "title": "Datensätze zu Kunden",
+        "description": "Jeder CRM-Datensatz und der Kunde, zu dem er aufgelöst wird, als Graph: zwei Datensätze einer Firma treffen sich an einem Kundenknoten."
       }
     },
     "status": {

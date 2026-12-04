@@ -13,8 +13,9 @@ RELATED_TO term edges between two entities' terms, stated by the table relations
 and groundings meet.
 
 WHICH RELATIONSHIPS. A hierarchical or related relationship (REQ-2371, confirmed or suggested) from
-a column to a column whose source table holds a name or identifier grounding of an entity (each of
-its rows resolves to a hub row) and whose referenced column is a name or identifier grounding of
+a column to a column whose source table holds a name or identifier grounding of an entity, or is a
+keyed entity's authoritative source (each of its rows resolves to a hub row; amendment cddda6318b),
+and whose referenced column is a name or identifier grounding of
 an entity, or the key of a table holding one (the value it holds resolves to a hub row: amended
 2026-12-02, a row is located by its table's key and there is no surrogate role). An identity
 relationship feeds resolution and a lookup feeds attributes; neither yields an edge. A
@@ -53,7 +54,7 @@ from provisa.core.models import EDGE_KINDS, Cardinality, RelationKind, hierarchy
 from provisa.core.schema_org import registered_tables, relationships
 from provisa.core.term_edge_proposals import KIND_TERM_EDGE
 from provisa.entities.graph import KEY_END, EdgeEnd, EdgeType
-from provisa.entities.model import MATCHED_ROLES
+from provisa.entities.model import KEY_ROLE, MATCHED_ROLES
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
@@ -107,6 +108,12 @@ def referenced_end(
     return None
 
 
+#: REQ-2281: the roles whose grounding resolves each row of its table to a hub row: a name or an
+#: identifier, matched; or a keyed entity's authoritative key (amended 2026-12-03, cddda6318b),
+#: one hub row per authoritative row.
+ROW_ROLES: frozenset[str] = MATCHED_ROLES | {KEY_ROLE}
+
+
 def row_key_columns(sources: Iterable[Mapping[str, Any]], entity: str, table_id: int) -> tuple:
     """The key columns locating ``entity``'s rows of table ``table_id`` (its source rows)."""
     keys = {
@@ -158,13 +165,14 @@ def _ends(
     rel: Mapping[str, Any], sources: Iterable[Mapping[str, Any]]
 ) -> tuple[dict[str, set[int]], dict[str, set[int]]]:
     """The entities each end resolves to, each with the terms its groundings there ground: the
-    row's (a name or identifier grounding in its source table) and the referenced value's (the
-    referenced column's own grounding, or the key of a table grounding the entity)."""
+    row's (a name or identifier grounding in its source table, or its authoritative key:
+    :data:`ROW_ROLES`) and the referenced value's (the referenced column's own grounding, or the
+    key of a table grounding the entity)."""
     listed = list(sources)
     rows: dict[str, set[int]] = {}
     ends: dict[str, set[int]] = {}
     for s in listed:
-        if s["table_id"] == rel["table_id"] and s["role"] in MATCHED_ROLES:
+        if s["table_id"] == rel["table_id"] and s["role"] in ROW_ROLES:
             rows.setdefault(s["entity"], set()).add(s["term_id"])
         if s["table_id"] == rel["target_table_id"] and (
             referenced_end(listed, s["entity"], s["table_id"], rel["target_column"], {}) is not None

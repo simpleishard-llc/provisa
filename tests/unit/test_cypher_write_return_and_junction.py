@@ -67,6 +67,8 @@ def _junction(rel_type: str, source: str, target: str, table: str) -> Relationsh
             type_name=table,
             source_columns=("from_id",),
             target_columns=("to_id",),
+            source_types=(("integer", "integer"),),
+            target_types=(("integer", "integer"),),
             attributes={"since": "since"},
         ),
     )

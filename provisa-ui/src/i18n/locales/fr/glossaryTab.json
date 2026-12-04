@@ -287,6 +287,12 @@
     "edgeAliasLabel": "Nom de l'arête d'entité",
     "edgeAliasFormat": "Utilisez des majuscules séparées par des traits de soulignement, comme WORKS_FOR.",
     "edgeProposed": "Proposée",
-    "confirmEdge": "Confirmer"
+    "confirmEdge": "Confirmer",
+    "uncoveredLabel": "Relations de table entre ces termes qu'aucune arête de terme ne couvre",
+    "uncoveredShort": "Non couvertes",
+    "noTermEdge": "aucune arête de terme",
+    "rejectEdge": "Rejeter",
+    "rejectedEdges": "Rejetées",
+    "restoreEdge": "Restaurer"
   }
 }

@@ -21,7 +21,8 @@
       "field": {
         "visibleTo": "किन्हें दिखेगा",
         "dependentViews": "आश्रित मेट्रिक व्यू"
-      }
+      },
+      "noDimensions": "कोई नहीं"
     },
     "createTitle": "नया मेट्रिक",
     "editTitle": "मेट्रिक संपादित करें",
@@ -50,7 +51,10 @@
     "purposeAdd": "एक बार परिभाषित करें, ताकि उपभोक्ता गणित को दोबारा लिखकर भटक न जाएँ। मीट्रिक से बना व्यू मीट्रिक बदलते ही पुनः बनता है, इसलिए संख्या हर जगह एक-सी रहती है।",
     "purposeAria": "मीट्रिक के बारे में",
     "detailPanel": "मेट्रिक का विवरण",
-    "queryLink": "{{surface}} में {{name}} क्वेरी करें"
+    "queryLink": "{{surface}} में {{name}} क्वेरी करें",
+    "fieldDimensions": "आयाम",
+    "queryGrain": "इसके अनुसार समूह बनाएँ (वैकल्पिक)",
+    "queryGrainHint": "कुछ न चुनने पर एक कुल पंक्ति मिलती है"
   },
   "sqlJoinCanvas": {
     "removeMetric": "मेट्रिक {{metricName}} हटाएँ",

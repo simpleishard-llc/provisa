@@ -150,6 +150,7 @@ const salesMetric: Metric = {
   visibleTo: ["admin"],
   fromFact: "orders",
   term: null,
+  dimensions: [],
 };
 const reportingMetric: Metric = {
   name: "shipment_count",
@@ -160,6 +161,7 @@ const reportingMetric: Metric = {
   visibleTo: ["admin"],
   fromFact: "shipments",
   term: null,
+  dimensions: [],
 };
 const handAuthoredMetric: Metric = {
   name: "constant_one",
@@ -170,6 +172,7 @@ const handAuthoredMetric: Metric = {
   visibleTo: ["admin"],
   fromFact: null,
   term: null,
+  dimensions: [],
 };
 
 vi.mock("../../hooks/useAdminQueries", async (importOriginal) => ({

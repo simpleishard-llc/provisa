@@ -28,9 +28,10 @@ vi.mock("../context/AuthContext", () => ({
     loading: false,
   }),
 }));
-vi.mock("../context/DomainFilterContext", () => ({
-  useDomainFilter: () => ({ checkedDomains: new Set<string>() }),
-}));
+const filter: { domains?: string[]; checkedDomains: Set<string>; domainsEnabled?: boolean } = {
+  checkedDomains: new Set<string>(),
+};
+vi.mock("../context/DomainFilterContext", () => ({ useDomainFilter: () => filter }));
 vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../hooks/useAdminQueries")>()),
   useRelationships: () => ({ relationships: [], refetch: vi.fn() }),
@@ -178,11 +179,7 @@ const GRAPH_SCHEMA = {
 const CONSTRUCT = "CONSTRUCT { ?s ?p ?o } WHERE { ?s ?p ?o } LIMIT 5";
 function Run() {
   const navigate = useNavigate();
-  return (
-    <button onClick={() => navigate("/sparql", { state: { query: CONSTRUCT } })}>
-      run
-    </button>
-  );
+  return <button onClick={() => navigate("/sparql", { state: { query: CONSTRUCT } })}>run</button>;
 }
 
 function page() {
@@ -199,6 +196,9 @@ function page() {
 describe("the SPARQL tab", () => {
   beforeEach(() => {
     localStorage.clear();
+    filter.domains = undefined;
+    filter.checkedDomains = new Set<string>();
+    filter.domainsEnabled = undefined;
     // The tab's state outlives a page, as it does a navigation.
     Object.assign(graphStateOf("sparql"), {
       frames: [],
@@ -313,9 +313,11 @@ describe("the SPARQL tab", () => {
       ].join("\n"),
     );
     await waitFor(() => expect(framesSeen.some((f) => f.status === "done")).toBe(true));
-    // The query in the bar is left as it was.
-    const bar = document.querySelector(".gf-header-query-collapsed") as HTMLElement;
-    expect(bar.textContent).toBe(DEFAULT_QUERY.sparql.replace(/\s*\n\s*/g, " "));
+    // The query in the bar is left as it was: empty, showing its hint.
+    expect(graphStateOf("sparql").currentQuery).toBe(DEFAULT_QUERY.sparql);
+    expect(screen.getByTestId("graph-query-placeholder")).toHaveTextContent(
+      "Pick a class from the sidebar, or type a SPARQL query",
+    );
   });
 
   it("runs a property pill as its own query, the triples using it with a limit", async () => {
@@ -333,7 +335,7 @@ describe("the SPARQL tab", () => {
     const bar = document.querySelector(".gf-header-query-collapsed") as HTMLElement;
     await waitFor(() =>
       expect(bar.textContent).toBe(
-        `PREFIX sales: <${BASE}/vocab/sales/> ${DEFAULT_QUERY.sparql.replace(/\s*\n\s*/g, " ")}`,
+        `PREFIX sales: <${BASE}/vocab/sales/> `,
       ),
     );
     expect(posted()).toHaveLength(0);
@@ -361,6 +363,23 @@ describe("the SPARQL tab", () => {
       expect(JSON.stringify(await readBulk("provisa.sparql.state"))).toContain("CONSTRUCT"),
     );
     expect(await readBulk("provisa.graph.state")).toBeNull();
+  });
+
+  it("sends the domain filter's selection with a query, one domains= each (REQ-2376)", async () => {
+    filter.domains = ["finance", "sales"];
+    filter.checkedDomains = new Set(["sales"]);
+    filter.domainsEnabled = true;
+    page();
+    await screen.findByTestId("sparql-vocabulary");
+    act(() => screen.getByText("run").click());
+    await waitFor(() =>
+      expect(sent.some((s) => s.url.startsWith("/data/sparql?") && s.init?.method === "POST")).toBe(
+        true,
+      ),
+    );
+    const post = sent.find((s) => s.url.startsWith("/data/sparql?") && s.init?.method === "POST");
+    expect(post?.url).toBe("/data/sparql?domains=sales");
+    expect(post?.init?.body).toBe(CONSTRUCT);
   });
 
   const lastFrame = () => framesSeen.at(-1)!;

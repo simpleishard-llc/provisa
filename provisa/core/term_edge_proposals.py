@@ -22,8 +22,10 @@ term) proposes one term edge whose type follows from the relationship's kind alo
 * identity proposes none (it resolves).
 
 However many table relationships state it, a pair of terms has one term edge of a type: a pair
-already holding an edge of that type (either direction, proposed or confirmed) gets no new
-proposal. A steward confirms a proposal and never picks its type.
+already holding an edge of that type (either direction, proposed, confirmed or rejected) gets no
+new proposal. A steward confirms a proposal and never picks its type, or rejects it: a rejected
+edge stays, so the pair and type are never proposed again, and is read nowhere but the term's
+rejected list, from which a steward restores it to a proposal.
 """
 
 # Requirements: REQ-2281, REQ-2371
@@ -42,10 +44,11 @@ KIND_TERM_EDGE: dict[RelationKind, str] = {
     RelationKind.related: "RELATED_TO",
 }
 
-#: A term edge's state (REQ-2281 rule 2): proposed by a table relationship's kind, or confirmed by
-#: a steward (every edge a person states is confirmed).
-PROPOSED, CONFIRMED = "proposed", "confirmed"
-TERM_EDGE_STATUSES = (PROPOSED, CONFIRMED)
+#: A term edge's state (REQ-2281 rule 2): proposed by a table relationship's kind, confirmed by a
+#: steward (every edge a person states is confirmed), or rejected by a steward -- kept so the kind
+#: never proposes it again, and read nowhere but the rejected list.
+PROPOSED, CONFIRMED, REJECTED = "proposed", "confirmed", "rejected"
+TERM_EDGE_STATUSES = (PROPOSED, CONFIRMED, REJECTED)
 
 
 def _one_end(cardinality: str, *, junction: bool) -> str:
@@ -89,7 +92,7 @@ def proposals(
 ) -> list[tuple[int, int, str]]:
     """The term edges ``rels`` propose that no edge states yet, sorted. ``class_terms``: each
     table's class term (table id -> term id); ``approved``: the approved terms; ``existing``: every
-    term edge, proposed or confirmed, as (from, to, type)."""
+    term edge, proposed, confirmed or rejected, as (from, to, type)."""
     held = {(min(a, b), max(a, b), t) for a, b, t in existing}
     out: dict[tuple[int, int, str], tuple[int, int, str]] = {}
     for rel in rels:

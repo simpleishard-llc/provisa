@@ -14,6 +14,9 @@
 // refreshes and removes on the same page, and sets how the library is searched. A document added
 // here exists at once and is indexed in the background, so the list reads itself again while any
 // document is indexing.
+// REQ-2259 (amended 2026-12-04): no domain filter of its own -- the navbar Domains filter narrows
+// the list to the documents related to a selected domain (its document domains, REQ-2282), a
+// whole-org (*) document under every domain; clearing it shows every document the role reads.
 
 import React, { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -38,10 +41,14 @@ import { SplitPane } from "../../components/list/SplitPane";
 import { useRememberedDetail } from "../../components/list/useDetailParam";
 import {
   detailListOf,
+  domainNarrowing,
   filterNarrowing,
   searchNarrowing,
   shownBy,
 } from "../../components/list/leftOut";
+import { WHOLE_ORG } from "../../components/admin/referenceScope";
+import { useDomainFilter } from "../../context/DomainFilterContext";
+import { useViewDomains } from "../../lib/viewDomains";
 import { useUrlFilter } from "../../components/list/useUrlFilter";
 import { useListSortGroup, type ListColumn } from "../../components/list/useListSortGroup";
 import { PageLoading } from "../../components/PageLoading";
@@ -84,7 +91,13 @@ export function LibraryPage() {
   // REQ-2277 rule 9: a document is open only while the list -- the reviews-due narrowing, and the
   // search (REQ-2143: the web-search syntax, over every text a row shows) -- shows its row. While
   // the documents with reviews due are read, the narrowed list is still loading.
+  const within = useViewDomains();
+  const { ensureDomainChecked } = useDomainFilter();
   const listNarrowings = [
+    // A whole-org document is related to every domain: no narrowing hides it.
+    domainNarrowing<LibraryDocument>(t, within, ensureDomainChecked, (d) =>
+      d.domains.includes(WHOLE_ORG) ? [] : d.domains,
+    ),
     filterNarrowing<LibraryDocument>(
       t,
       reviewsDueOnly,
@@ -124,7 +137,7 @@ export function LibraryPage() {
   useEffect(() => {
     if (!reviewsDueOnly) return;
     let live = true;
-    fetchReviewsDue().then(
+    fetchReviewsDue(null).then(
       (r) => live && setDue(new Set(r.documents.map((d) => d.id))),
       (e: unknown) => live && setError(e instanceof Error ? e.message : String(e)),
     );

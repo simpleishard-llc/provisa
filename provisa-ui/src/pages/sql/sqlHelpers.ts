@@ -8,7 +8,7 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import type { Metric, ListedTable, Relationship } from "../../types/admin";
+import type { ListedTable } from "../../types/admin";
 
 export type SampleMode = "first" | "last" | "random";
 
@@ -108,29 +108,6 @@ export function groupModelingTables(tables: ListedTable[]): {
     facts: tables.filter((t) => t.modelingRole === "fact"),
     dimensions: tables.filter((t) => t.modelingRole === "dimension"),
   };
-}
-
-/**
- * v1 valid-dimension set for a metric: all columns of tables whose name appears
- * as a `table.column` reference in the metric expression, plus columns of tables
- * one relationship hop away from those tables.
- */
-export function metricDimensionTables(
-  metric: Metric,
-  tables: ListedTable[],
-  existingRels: Relationship[],
-): ListedTable[] {
-  const byName = new Map(tables.map((t) => [t.tableName, t]));
-  const referenced = new Set<string>();
-  for (const m of metric.expression.matchAll(/\b(\w+)\.(\w+)\b/g)) {
-    if (byName.has(m[1])) referenced.add(m[1]);
-  }
-  const oneHop = new Set<string>(referenced);
-  for (const rel of existingRels) {
-    if (referenced.has(rel.sourceTableName)) oneHop.add(rel.targetTableName);
-    if (referenced.has(rel.targetTableName)) oneHop.add(rel.sourceTableName);
-  }
-  return [...oneHop].filter((n) => byName.has(n)).map((n) => byName.get(n)!);
 }
 
 /**

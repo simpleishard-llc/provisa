@@ -44,6 +44,8 @@ _KNOWS = RelationshipMapping(
         type_name="knows",
         source_columns=("from_id",),
         target_columns=("to_id",),
+        source_types=(("integer", "integer"),),
+        target_types=(("integer", "integer"),),
         attributes={"from": "from"},
     ),
 )

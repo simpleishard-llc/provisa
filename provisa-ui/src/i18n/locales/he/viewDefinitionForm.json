@@ -12,7 +12,7 @@
     "fieldMetrics": "מדדים",
     "fieldMetricsPlaceholder": "בחרו מדד רשום אחד או יותר",
     "fieldDimensions": "ממדים",
-    "fieldDimensionsPlaceholder": "עמודות של טבלאות המדדים (כולל מרחק של קשר אחד)",
+    "fieldDimensionsPlaceholder": "הממדים שלפיהם ניתן לקבץ את המדדים שנבחרו",
     "fieldFilters": "מסננים",
     "fieldFiltersHelp": "תנאי SQL אחד בכל שורה; התנאים מחוברים ב-AND.",
     "saveFailed": "השמירה נכשלה"

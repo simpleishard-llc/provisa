@@ -580,7 +580,9 @@
       "table_name_reserved": "De tabelnaam '{{table}}' is gereserveerd: de commando's van een domein worden onder 'commands' aangeboden. Registreer de tabel onder een andere naam of alias.",
       "domain_stewards_saved": "Stewards van domein '{{domain}}' opgeslagen",
       "table_has_dependents": "Tabel '{{name}}' wordt nog gelezen of genoemd door andere objecten: trek ze eerst in of wijzig ze",
-      "file_types_differ": "Het patroon {{glob}} komt overeen met bestanden van meer dan één type ({{types}}); de bestanden van één tabel moeten allemaal van hetzelfde type zijn."
+      "file_types_differ": "Het patroon {{glob}} komt overeen met bestanden van meer dan één type ({{types}}); de bestanden van één tabel moeten allemaal van hetzelfde type zijn.",
+      "table_not_in_graphql": "{{table}} is in het gecompileerde GraphQL-schema van geen enkele rol beschikbaar",
+      "table_not_in_cypher": "{{table}} is niet beschikbaar in het gecompileerde Cypher-grafenschema"
     },
     "secrets": {
       "env_reference_object_locked": "Dit object is van de beheerder: het leest de eigen omgeving van de server en kan hier niet worden gewijzigd. Voeg in plaats daarvan een eigen object toe.",
@@ -1019,6 +1021,21 @@
       "invalid": "De kolomregel is ongeldig: {{reason}}",
       "not_found": "Geen kolomregel {{rule}}",
       "tag_not_found": "Tag {{tag}} niet gevonden"
+    },
+    "commands": {
+      "argument_required": "{{argument}} is vereist",
+      "positive_integer_required": "{{argument}} moet een positief geheel getal zijn",
+      "nl_rate_limited": "Limiet voor NL-query's overschreden: probeer het over {{seconds}} s opnieuw",
+      "argument_not_one_of": "{{argument}} is een van {{choices}}, niet '{{value}}'"
+    },
+    "stats": {
+      "columns_not_in_result": "Kolom(men) {{columns}} staan niet in het resultaat; het resultaat heeft {{available}}",
+      "columns_not_numeric": "Kolom(men) {{columns}} zijn niet numeriek",
+      "too_few_columns": "{{command}} heeft {{needed}} of meer kolommen nodig in {{argument}}; {{given}} opgegeven",
+      "too_few_rows": "{{command}} heeft {{needed}} of meer volledige rijen nodig; het resultaat heeft {{rows}}",
+      "logistic_target_not_binary": "Een logistisch doel heeft twee waarden; '{{target}}' heeft er {{values}}",
+      "too_few_groups": "compare heeft twee of meer groepen van '{{group}}' met een waarde van '{{value}}' nodig",
+      "group_too_small": "Elke groep heeft 2 of meer waarden nodig; {{groups}} heeft er minder"
     }
   }
 }

@@ -77,6 +77,8 @@ def _junction(
             type_name=table,
             source_columns=("from_id",),
             target_columns=("to_id",),
+            source_types=(("integer", "integer"),),
+            target_types=(("integer", "integer"),),
             attributes=attributes,
         ),
     )

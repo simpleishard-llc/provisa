@@ -580,7 +580,9 @@
       "table_name_reserved": "表名 '{{table}}' 为保留名称：域的命令在 'commands' 下提供。请使用其他名称或别名注册该表。",
       "domain_stewards_saved": "已保存域 '{{domain}}' 的数据管家",
       "table_has_dependents": "表 '{{name}}' 仍被其他对象读取或引用：请先停用或修改这些对象",
-      "file_types_differ": "模式 {{glob}} 匹配了多种类型的文件（{{types}}）；同一张表的文件必须为同一种类型。"
+      "file_types_differ": "模式 {{glob}} 匹配了多种类型的文件（{{types}}）；同一张表的文件必须为同一种类型。",
+      "table_not_in_graphql": "{{table}} 未在任何角色的已编译 GraphQL 架构中公开",
+      "table_not_in_cypher": "{{table}} 未在已编译的 Cypher 图架构中公开"
     },
     "secrets": {
       "env_reference_object_locked": "此对象属于运营方：它读取服务器自身的环境，无法在此更改。请改为添加您自己的对象。",
@@ -1019,6 +1021,21 @@
       "invalid": "列规则无效：{{reason}}",
       "not_found": "没有列规则 {{rule}}",
       "tag_not_found": "未找到标签 {{tag}}"
+    },
+    "commands": {
+      "argument_required": "{{argument}} 为必填项",
+      "positive_integer_required": "{{argument}} 必须是正整数",
+      "nl_rate_limited": "已超出 NL 查询速率限制：请在 {{seconds}} 秒后重试",
+      "argument_not_one_of": "{{argument}} 取值为 {{choices}} 之一，而不是 '{{value}}'"
+    },
+    "stats": {
+      "columns_not_in_result": "列 {{columns}} 不在结果中；结果包含 {{available}}",
+      "columns_not_numeric": "列 {{columns}} 不是数值类型",
+      "too_few_columns": "{{command}} 需要在 {{argument}} 中提供 {{needed}} 个或更多列；已提供 {{given}} 个",
+      "too_few_rows": "{{command}} 需要 {{needed}} 行或更多完整行；结果有 {{rows}} 行",
+      "logistic_target_not_binary": "逻辑回归目标有两个值；'{{target}}' 有 {{values}} 个",
+      "too_few_groups": "compare 需要两个或更多带有 '{{value}}' 值的 '{{group}}' 分组",
+      "group_too_small": "每个分组需要 2 个或更多值；{{groups}} 不足"
     }
   }
 }

@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+import sqlglot.expressions as exp
 from graphql import (
     BooleanValueNode,
     EnumValueNode,
@@ -47,6 +48,8 @@ from provisa.compiler.sql_types import (
 )
 from provisa.compiler.sql_rewrite import (
     _join_column_expr,
+    join_equality,
+    join_operand,
     _q,
     _sql_str_literal,
     _table_ref,
@@ -430,11 +433,23 @@ def junction_hop(  # REQ-1586
         return None
     sources.add_table(via.table)
     via_alias = f"{target_alias}_via"
-    va, ta, sa = _q(via_alias), _q(target_alias), _q(source_alias)
-    to_target = [
-        f"{va}.{_q(v)} = {ta}.{_q(t)}"
-        for v, t in zip(via.target_columns, key_list(join_meta.target_column), strict=True)
-    ]
+    va, ta = _q(via_alias), _q(target_alias)
+    target_keys = key_list(join_meta.target_column)
+    # REQ-1586: each pair cast as a foreign-key join's columns are (join_equality), where its two
+    # types are not implicitly coercible: a keyed entity's integer key against its link row's text.
+    to_target = exp.and_(
+        *[
+            join_equality(
+                exp.column(v, table=via_alias, quoted=True),
+                via_type,
+                exp.column(t, table=target_alias, quoted=True),
+                key_type,
+            )
+            for v, t, (via_type, key_type) in zip(
+                via.target_columns, target_keys, via.target_types, strict=True
+            )
+        ]
+    )
     type_filter = None
     if via.type_column:
         if via.type_value is None:
@@ -443,17 +458,29 @@ def junction_hop(  # REQ-1586
                 "but the relationship names no type value"
             )
         type_filter = f"{va}.{_q(via.type_column)} = {_sql_str_literal(via.type_value)}"
-    source_keys = tuple(
-        (f"{va}.{_q(v)}", f"{sa}.{_q(s)}")
-        for v, s in zip(via.source_columns, key_list(join_meta.source_column), strict=True)
-    )
-    to_source = [f"{v} = {s}" for v, s in source_keys]
+    # Each pair's two sides, cast as join_equality casts them, so the grouped read keyed by the
+    # junction's side joins back to the source's side as the hop itself joined them.
+    source_nodes = [
+        (
+            join_operand(exp.column(v, table=via_alias, quoted=True), via_type, key_type),
+            join_operand(exp.column(s, table=source_alias, quoted=True), key_type, via_type),
+        )
+        for v, s, (via_type, key_type) in zip(
+            via.source_columns,
+            key_list(join_meta.source_column),
+            via.source_types,
+            strict=True,
+        )
+    ]
+    to_source = exp.and_(*[exp.EQ(this=v, expression=s) for v, s in source_nodes])
     return JunctionHop(
         via_ref=f"{_table_ref(via.table, use_catalog)} {va}",
-        to_target=" AND ".join(to_target),
-        to_source=" AND ".join(to_source),
-        joined=f"{ta}.{_q(key_list(join_meta.target_column)[0])} IS NOT NULL",
-        source_keys=source_keys,
+        to_target=to_target.sql(dialect="postgres"),
+        to_source=to_source.sql(dialect="postgres"),
+        joined=f"{ta}.{_q(target_keys[0])} IS NOT NULL",
+        source_keys=tuple(
+            (v.sql(dialect="postgres"), s.sql(dialect="postgres")) for v, s in source_nodes
+        ),
         type_filter=type_filter,
     )
 

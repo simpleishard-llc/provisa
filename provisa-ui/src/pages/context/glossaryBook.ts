@@ -103,15 +103,6 @@ export function buildEntries(data: GlossaryEntries): GlossaryEntry[] {
   return [...entries.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** The domains the entries' senses name, for the domain filter; the enterprise scope is in every
- * domain, so it is no choice of its own. */
-export function domainsOf(entries: GlossaryEntry[]): string[] {
-  const all = new Set<string>();
-  for (const e of entries) for (const s of e.senses) for (const d of s.domains) all.add(d);
-  all.delete(ENTERPRISE_DOMAIN);
-  return [...all].sort();
-}
-
 function senseInDomains(sense: GlossarySense, chosen: Set<string>): boolean {
   return sense.domains.some((d) => d === ENTERPRISE_DOMAIN || chosen.has(d));
 }

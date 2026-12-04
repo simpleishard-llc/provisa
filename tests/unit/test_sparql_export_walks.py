@@ -139,6 +139,8 @@ def _model() -> CypherLabelMap:
                 type_name="TermEdge",
                 source_columns=("from_term_id",),
                 target_columns=("to_term_id",),
+                source_types=(("integer", "integer"),),
+                target_types=(("integer", "integer"),),
                 type_column="rel_type",
                 type_value=t,
             ),
@@ -175,6 +177,8 @@ def _model() -> CypherLabelMap:
             type_name=name,
             source_columns=(src,),
             target_columns=(dst,),
+            source_types=(("integer", "integer"),),
+            target_types=(("integer", "integer"),),
         )
 
     # The single hops the view's meta elements are reached by, as the seed serves them

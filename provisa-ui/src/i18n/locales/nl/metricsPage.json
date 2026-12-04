@@ -21,7 +21,8 @@
       "field": {
         "visibleTo": "Zichtbaar voor",
         "dependentViews": "Afhankelijke metric-views"
-      }
+      },
+      "noDimensions": "Geen"
     },
     "createTitle": "Nieuwe metric",
     "editTitle": "Metric bewerken",
@@ -50,7 +51,10 @@
     "purposeAdd": "Eén definitie voorkomt dat consumenten afwijken door het rekenwerk opnieuw te implementeren. Een view die op een metriek is gebouwd wordt opnieuw gegenereerd zodra de metriek verandert, dus het getal blijft overal gelijk.",
     "purposeAria": "Over metrieken",
     "detailPanel": "Details van de metric",
-    "queryLink": "{{name}} opvragen in {{surface}}"
+    "queryLink": "{{name}} opvragen in {{surface}}",
+    "fieldDimensions": "Dimensies",
+    "queryGrain": "Groeperen op (optioneel)",
+    "queryGrainHint": "Kies niets voor één totaalrij"
   },
   "sqlJoinCanvas": {
     "removeMetric": "Metric {{metricName}} verwijderen",

@@ -82,6 +82,8 @@ def rels(monkeypatch):
         admin_db=None,
         roles=roles,
         contexts={r: SimpleNamespace(tables={}) for r in roles},
+        # AppState.org_registry: no org model built, so client_text renames nothing.
+        org_registry={},
     )
     monkeypatch.setattr("provisa.api.app.state", state)
     monkeypatch.setattr("provisa.audit.pipeline.enqueue_audit", lambda *a, **k: None)

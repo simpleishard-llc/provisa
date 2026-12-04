@@ -478,7 +478,8 @@ async def test_the_last_name_or_identifier_grounding_cannot_be_removed_while_an_
 async def test_a_role_is_checked_and_there_is_no_surrogate_role(control_plane):
     # REQ-2281 (amended 2026-12-02, supersedes the surrogate grounding role): the roles are name,
     # identifier and attribute. The surrogate role is refused by name, and an integer key column
-    # is never a grounding, whatever the role; an identifier names its kind, normalized.
+    # is never a grounding in any of them (amended 2026-12-03: only as a keyed entity's
+    # authoritative key, test_entities_keyed_store); an identifier names its kind, normalized.
     async with _conn(control_plane) as conn:
         term_id = await _term(conn, "party")
         table_id = await _table(

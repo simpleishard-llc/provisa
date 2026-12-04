@@ -580,7 +580,9 @@
       "table_name_reserved": "तालिका का नाम '{{table}}' आरक्षित है: डोमेन के कमांड 'commands' के अंतर्गत परोसे जाते हैं। तालिका को किसी अन्य नाम या उपनाम से पंजीकृत करें।",
       "domain_stewards_saved": "डोमेन '{{domain}}' के स्टीवर्ड सहेजे गए",
       "table_has_dependents": "तालिका '{{name}}' को अभी भी अन्य ऑब्जेक्ट पढ़ते हैं या संदर्भित करते हैं: पहले उन्हें सेवानिवृत्त करें या बदलें",
-      "file_types_differ": "पैटर्न {{glob}} एक से अधिक प्रकार की फ़ाइलों से मेल खाता है ({{types}}); एक तालिका की सभी फ़ाइलें एक ही प्रकार की होनी चाहिए।"
+      "file_types_differ": "पैटर्न {{glob}} एक से अधिक प्रकार की फ़ाइलों से मेल खाता है ({{types}}); एक तालिका की सभी फ़ाइलें एक ही प्रकार की होनी चाहिए।",
+      "table_not_in_graphql": "{{table}} किसी भी रोल के कंपाइल किए गए GraphQL स्कीमा में उपलब्ध नहीं है",
+      "table_not_in_cypher": "{{table}} कंपाइल किए गए Cypher ग्राफ़ स्कीमा में उपलब्ध नहीं है"
     },
     "secrets": {
       "env_reference_object_locked": "यह ऑब्जेक्ट ऑपरेटर का है: यह सर्वर के अपने एनवायरनमेंट को पढ़ता है और इसे यहाँ बदला नहीं जा सकता। इसके बजाय अपना ऑब्जेक्ट जोड़ें।",
@@ -1019,6 +1021,21 @@
       "invalid": "कॉलम नियम मान्य नहीं है: {{reason}}",
       "not_found": "कोई कॉलम नियम {{rule}} नहीं",
       "tag_not_found": "टैग {{tag}} नहीं मिला"
+    },
+    "commands": {
+      "argument_required": "{{argument}} आवश्यक है",
+      "positive_integer_required": "{{argument}} एक धनात्मक पूर्णांक होना चाहिए",
+      "nl_rate_limited": "NL क्वेरी दर सीमा पार हो गई: {{seconds}} सेकंड बाद फिर से प्रयास करें",
+      "argument_not_one_of": "{{argument}} इनमें से एक है: {{choices}}, '{{value}}' नहीं"
+    },
+    "stats": {
+      "columns_not_in_result": "कॉलम {{columns}} परिणाम में नहीं हैं; परिणाम में {{available}} हैं",
+      "columns_not_numeric": "कॉलम {{columns}} संख्यात्मक नहीं हैं",
+      "too_few_columns": "{{command}} को {{argument}} में {{needed}} या अधिक कॉलम चाहिए; {{given}} दिए गए",
+      "too_few_rows": "{{command}} को {{needed}} या अधिक पूर्ण पंक्तियाँ चाहिए; परिणाम में {{rows}} हैं",
+      "logistic_target_not_binary": "लॉजिस्टिक लक्ष्य के दो मान होते हैं; '{{target}}' के {{values}} हैं",
+      "too_few_groups": "compare को '{{value}}' के मान वाले '{{group}}' के दो या अधिक समूह चाहिए",
+      "group_too_small": "हर समूह को 2 या अधिक मान चाहिए; {{groups}} में कम हैं"
     }
   }
 }

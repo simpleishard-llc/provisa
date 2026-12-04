@@ -3,6 +3,8 @@
     "autoImputeOn": "La inferencia automática de relaciones está activada. Haga clic para desactivarla.",
     "autoImputeOff": "Imputar automáticamente relaciones entre nodos visibles",
     "run": "Ejecutar consulta (⌘↵)",
-    "clear": "Borrar consulta"
+    "clear": "Borrar consulta",
+    "placeholderCypher": "Elija una etiqueta en la barra lateral o escriba una consulta Cypher",
+    "placeholderSparql": "Elija una clase en la barra lateral o escriba una consulta SPARQL"
   }
 }

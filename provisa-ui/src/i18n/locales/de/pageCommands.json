@@ -12,7 +12,6 @@
     "productMap": "Zeichnen Sie jedes Datenprodukt, seine Tabellen und die Verbindungen zwischen ihnen als einen Graphen.",
     "addMetric": "Definieren Sie eine Metrik: eine benannte Kennzahl, die jede Abfrage gleich berechnet.",
     "invite": "Laden Sie eine Person per E-Mail ein und wählen Sie die Rollen, die sie erhält.",
-    "glossaryDomains": "Nur die Begriffe der gewählten Domänen anzeigen.",
     "reviewsDue": "Nur die Dokumente anzeigen, deren Prüfdatum überschritten ist.",
     "addDocument": "Fügen Sie ein Dokument hinzu, dessen Text das Glossar und Agenten zitieren können.",
     "addDomain": "Fügen Sie eine Domäne hinzu: eine Gruppe von Tabellen mit eigenen Eigentümern und Rechten.",

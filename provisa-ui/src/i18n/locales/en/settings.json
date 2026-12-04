@@ -51,6 +51,10 @@
       "auto_track_fk": {
         "label": "Auto-track foreign keys",
         "help": "Whether registering a table also registers its foreign keys as relationships."
+      },
+      "check_interval": {
+        "label": "Relationship check interval",
+        "help": "How often each organization's relationship checks run on a schedule: names whose relationships disagree on kind, lookup keys repeated or missing, cycles in a hierarchy, and a child with two parents. Context Health shows the latest scheduled run's counts; reading Context Health also runs the checks at once, as the reader."
       }
     },
     "grpc": {

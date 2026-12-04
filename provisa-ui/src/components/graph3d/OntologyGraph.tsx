@@ -41,6 +41,7 @@ import {
   type SnippetPreset,
 } from "./ontologyPresets";
 import { useOntology, type Read } from "./useOntology";
+import { useFocusCatalog } from "./useFocusCatalog";
 import { useInView } from "./useInView";
 import "../../pages/tables/profile3d/profile3d.css";
 import "./graph3d.css";
@@ -135,11 +136,15 @@ function WholeOntology({
   // A term's or a product's graph reads its focus until the reader asks for the rest of the model.
   const [rest, setRest] = useState(false);
   const { read, drawn, query } = useOntology(home && !rest ? home : preset, true);
+  // The Focus filter is offered where the page's search does not focus the graph.
+  const catalog = useFocusCatalog(search === undefined);
+  if (catalog.error)
+    return <ReadState read={{ all: null, error: catalog.error, done: true }} testId="graph3d" />;
   if (read.error || read.all === null) return <ReadState read={read} testId="graph3d" />;
   return (
     <GraphExplorer
       data={drawn}
-      query={query(read.all)}
+      query={{ ...query(read.all), catalog: catalog.options }}
       scope={scopeOf(home ?? preset)}
       preset="ontology"
       focus={home?.focus ?? null}
@@ -343,6 +348,9 @@ export function EntityMap({ focus }: { focus: string | null }) {
   // REQ-1723: the navbar's checked domains bound the map, as they do the ontology's.
   const within = useViewDomains();
   const { read, drawn, query } = useOntology(WHOLE, true);
+  const catalog = useFocusCatalog(true);
+  if (catalog.error)
+    return <ReadState read={{ all: null, error: catalog.error, done: true }} testId="entity-map" />;
   if (read.error || read.all === null) return <ReadState read={read} testId="entity-map" />;
   const focused =
     focus === null
@@ -358,7 +366,7 @@ export function EntityMap({ focus }: { focus: string | null }) {
         // A new focus is a new opening: the graph opens on it.
         key={focused ?? ""}
         data={drawn}
-        query={query(read.all)}
+        query={{ ...query(read.all), catalog: catalog.options }}
         scope={scopeOf(WHOLE)}
         preset="ontology"
         focus={focused}

@@ -787,12 +787,25 @@ class Query:  # REQ-021, REQ-042
         (REQ-1317); fact-derived metrics carry ``from_fact`` (REQ-1320). Every caller sees the
         metrics its acting role is granted (``visible_to``; a meta-role by any member), the
         right that saves one included (REQ-2152)."""
+        from provisa.compiler.metric_dimensions import metric_dimensions, served_dimensions
+        from provisa.core.models import Metric
         from provisa.core.repositories import metric as metric_repo
+        from provisa.core.repositories import relationship as relationship_repo
+        from provisa.core.repositories import table as table_repo
 
         pool = await _get_pool()
         async with pool.acquire() as conn:
             rows = await metric_repo.list_all(cast("Connection", conn))
+            tables = await table_repo.list_all(cast("Connection", conn))
+            relationships = await relationship_repo.list_all(cast("Connection", conn))
+        # REQ-1319: each metric's dimensions, from the model, against every registered metric
+        # (a fact's sibling measures are never a dimension).
+        models = {
+            r["name"]: Metric(name=r["name"], expression=r["expression"], from_fact=r["from_fact"])
+            for r in rows
+        }
         rows = [r for r in rows if _sees_metric(info, r)]
+        scope = catalog_scope(info)
         return [
             MetricType(
                 name=r["name"],
@@ -800,9 +813,15 @@ class Query:  # REQ-021, REQ-042
                 datatype=r["datatype"],
                 description=r["description"],
                 ai_context=r["ai_context"],
-                visible_to=list(r["visible_to"]) if catalog_scope(info).governance else None,
+                visible_to=list(r["visible_to"]) if scope.governance else None,
                 from_fact=r["from_fact"],
                 term=r["term"],  # REQ-2243
+                # REQ-1958: named only by the columns the caller is answered.
+                dimensions=served_dimensions(
+                    metric_dimensions(models[r["name"]], tables, relationships, models.values()),
+                    tables,
+                    scope.lists_column,
+                ),
             )
             for r in rows
         ]

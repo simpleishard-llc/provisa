@@ -72,6 +72,7 @@ import { LayoutToggle } from "./LayoutToggle";
 import { kindKey, shownKinds } from "./nodeLook";
 import { OpenAsQuery, type CypherOf } from "./OpenAsQuery";
 import type { QueryLanguage, ViewCypher } from "./useOntology";
+import { focusOptions, type FocusOption } from "./useFocusCatalog";
 import { termNode } from "./ontologyData";
 import { erdHref, nodeHref } from "./nodeHref";
 import { LayersMenu, TermsMenu } from "./OntologyMenus";
@@ -181,6 +182,10 @@ export function GraphExplorer({
     overview?: boolean;
     /** Told the tables expanded: the page reads a table's columns beyond those it read. */
     onExpanded?: (tables: ReadonlySet<string>) => void;
+    /** Every term and product the role may read within the navbar's domains (useFocusCatalog):
+     * the Focus filter offers them, not only those read for the neighbourhood drawn; null while
+     * it is being read. */
+    catalog?: FocusOption[] | null;
   };
   /** REQ-1723: the navbar's checked domains (useViewDomains), null for no narrowing. The graph
    * holds only what is in them; its own domain filter chooses among them, narrowing further and
@@ -564,19 +569,18 @@ export function GraphExplorer({
         : layoutGraph(folded, layout, attraction),
     [folded, layout, attraction, flat, over],
   );
-  // What can be focused: the terms and products read, and -- the focus being the query's own, so
-  // what is read narrows to its neighbourhood -- those the controls choose from (query.all).
+  // What can be focused: every term and product the role may read (query.catalog), with the terms
+  // and products read -- the focus being the query's own, so what is read narrows to its
+  // neighbourhood -- and those the controls choose from (query.all).
   const queryAll = query?.all;
+  const catalog = query?.catalog;
   const focusable = useMemo(
     () =>
-      [
-        ...new Map(
-          (queryAll === undefined ? data.nodes : [...queryAll.nodes, ...data.nodes])
-            .filter((n) => n.type === "product" || n.type === "term")
-            .map((n) => [n.id, { value: n.id, label: n.label }]),
-        ).values(),
-      ].sort((a, b) => a.label.localeCompare(b.label)),
-    [data, queryAll],
+      focusOptions(
+        catalog,
+        queryAll === undefined ? data.nodes : [...queryAll.nodes, ...data.nodes],
+      ),
+    [data, queryAll, catalog],
   );
 
   // A preset chooses its layers and its edge types afresh.

@@ -273,6 +273,12 @@
     "edgeAliasLabel": "Name der Entitätskante",
     "edgeAliasFormat": "Verwenden Sie Großbuchstaben mit Unterstrichen, etwa WORKS_FOR.",
     "edgeProposed": "Vorgeschlagen",
-    "confirmEdge": "Bestätigen"
+    "confirmEdge": "Bestätigen",
+    "uncoveredLabel": "Tabellenbeziehungen zwischen diesen Begriffen, die keine Begriffskante abdeckt",
+    "uncoveredShort": "Nicht abgedeckt",
+    "noTermEdge": "keine Begriffskante",
+    "rejectEdge": "Ablehnen",
+    "rejectedEdges": "Abgelehnt",
+    "restoreEdge": "Wiederherstellen"
   }
 }

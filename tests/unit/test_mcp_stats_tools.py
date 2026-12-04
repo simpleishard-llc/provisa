@@ -27,6 +27,7 @@ import pytest
 from scipy import stats as sps
 
 from provisa.api import stats_commands
+from provisa.api.errors import ApiError
 from provisa.api.mcp import stats, tool_commands
 
 # --- the math, against known answers --------------------------------------------------------------
@@ -98,8 +99,12 @@ def test_logistic_regression_matches_an_unpenalised_fit_and_its_auc():
 
 def test_a_logistic_target_has_two_values():
     df = pd.DataFrame({"y": ["a", "b", "c", "a", "b", "c"], "x": [1.0, 2, 3, 4, 5, 6]})
-    with pytest.raises(ValueError, match="two values"):
+    with pytest.raises(ApiError, match="two values") as refused:
         stats.regress(df, "y", ["x"], "logistic")
+    assert (refused.value.status_code, refused.value.code) == (
+        400,
+        "stats.logistic_target_not_binary",
+    )
 
 
 def _summary(name, values):
@@ -134,8 +139,9 @@ def test_three_groups_are_compared_by_one_way_anova():
 
 
 def test_a_group_of_one_is_refused_by_name():
-    with pytest.raises(ValueError, match="solo"):
+    with pytest.raises(ApiError, match="solo") as refused:
         stats.compare([_summary("solo", [1.0]), _summary("b", [1.0, 2.0, 3.0])], "v", "g")
+    assert (refused.value.status_code, refused.value.code) == (400, "stats.group_too_small")
 
 
 def test_a_linear_series_is_forecast_along_its_line_with_intervals():
@@ -281,12 +287,13 @@ async def test_a_result_within_the_cap_is_not_truncated(pipeline):
 
 
 async def test_a_column_not_in_the_result_is_refused_by_name(pipeline):
-    with pytest.raises(ValueError, match="'nope'"):
+    with pytest.raises(ApiError, match="'nope'") as refused:
         await stats_commands.correlate(
             {"sql": "SELECT * FROM sales", "columns": "amount,nope", "method": "pearson"},
             _STATE,
             "analyst",
         )
+    assert (refused.value.status_code, refused.value.code) == (400, "stats.columns_not_in_result")
 
 
 async def test_sql_the_pipeline_refuses_fails_as_run_sql_fails(pipeline):

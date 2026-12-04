@@ -21,7 +21,8 @@
       "field": {
         "visibleTo": "Visível para",
         "dependentViews": "Exibições de métricas dependentes"
-      }
+      },
+      "noDimensions": "Nenhuma"
     },
     "createTitle": "Nova métrica",
     "editTitle": "Editar métrica",
@@ -50,7 +51,10 @@
     "purposeAdd": "Defina uma vez para que os consumidores não divirjam reimplementando a aritmética. Uma visão construída a partir de uma métrica é regerada sempre que a métrica muda, então o número permanece o mesmo em toda parte.",
     "purposeAria": "Sobre as métricas",
     "detailPanel": "Detalhes da métrica",
-    "queryLink": "Consultar {{name}} em {{surface}}"
+    "queryLink": "Consultar {{name}} em {{surface}}",
+    "fieldDimensions": "Dimensões",
+    "queryGrain": "Agrupar por (opcional)",
+    "queryGrainHint": "Sem seleção, uma única linha de total"
   },
   "sqlJoinCanvas": {
     "removeMetric": "Remover métrica {{metricName}}",

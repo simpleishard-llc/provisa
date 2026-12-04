@@ -12,6 +12,7 @@
 // as base64 in the JSON body, as every admin upload does.
 
 import { requestFailed, serverMessage } from "../i18n/serverMessage";
+import { selectedDomainsQuery } from "./selectedDomains";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
 const BASE = `${API_BASE}/admin/reference-library/documents`;
@@ -212,8 +213,15 @@ export interface DocumentReviewsDue {
   reviews: number;
 }
 
-export async function fetchReviewsDue(): Promise<{ documents: DocumentReviewsDue[] }> {
-  return ok(await fetch(`${API_BASE}/admin/reference-library/reviews-due`), "Reviews due");
+/** REQ-2259 (amended 2026-12-04): the documents of the navbar's selection (null: every one the
+ * caller reads). */
+export async function fetchReviewsDue(
+  domains: ReadonlySet<string> | null,
+): Promise<{ documents: DocumentReviewsDue[] }> {
+  return ok(
+    await fetch(`${API_BASE}/admin/reference-library/reviews-due${selectedDomainsQuery(domains)}`),
+    "Reviews due",
+  );
 }
 
 /** A library document, or a section of it, a glossary term cites (REQ-2208, REQ-2179): a passage a

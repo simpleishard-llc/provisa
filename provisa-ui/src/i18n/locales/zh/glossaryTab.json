@@ -273,6 +273,12 @@
     "edgeAliasLabel": "实体边名称",
     "edgeAliasFormat": "请使用大写字母加下划线，例如 WORKS_FOR。",
     "edgeProposed": "已提议",
-    "confirmEdge": "确认"
+    "confirmEdge": "确认",
+    "uncoveredLabel": "这些术语之间没有术语边覆盖的表关系",
+    "uncoveredShort": "未覆盖",
+    "noTermEdge": "无术语边",
+    "rejectEdge": "拒绝",
+    "rejectedEdges": "已拒绝",
+    "restoreEdge": "恢复"
   }
 }

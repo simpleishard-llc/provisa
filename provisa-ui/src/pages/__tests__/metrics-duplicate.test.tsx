@@ -31,6 +31,7 @@ const METRICS: Metric[] = [
     visibleTo: ["*"],
     fromFact: "orders",
     term: null,
+    dimensions: [],
   },
 ];
 

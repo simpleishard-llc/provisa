@@ -104,7 +104,7 @@ def _build_hub(con, entity: str, found: list[tuple[str, str]]) -> list[tuple]:
                 con.execute(sql)
             if int(moved) == 0:
                 break
-        statements = resolution.next_pass()
+        statements = resolution.next_stage()
     for sql in transpiled(resolution.finish(), "duckdb"):
         con.execute(sql)
     return con.execute(

@@ -3,6 +3,8 @@
     "autoImputeOn": "L'inferenza automatica delle relazioni è attiva. Fare clic per disattivarla.",
     "autoImputeOff": "Imputa automaticamente le relazioni tra i nodi visibili",
     "run": "Esegui query (⌘↵)",
-    "clear": "Cancella query"
+    "clear": "Cancella query",
+    "placeholderCypher": "Scegli un'etichetta dalla barra laterale o digita una query Cypher",
+    "placeholderSparql": "Scegli una classe dalla barra laterale o digita una query SPARQL"
   }
 }

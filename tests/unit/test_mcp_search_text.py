@@ -382,6 +382,46 @@ class TestCallerColumns:
         assert sent == []
 
 
+class TestWildcardSelection:
+    """REQ-2376: a search is a wildcard. Under the domain filter's selection it reaches only the
+    selected domains (and the system domains); a table named in ``tables`` is an explicit
+    reference, governed by the role alone; with no selection nothing is narrowed."""
+
+    async def test_a_selection_without_the_domain_searches_none_of_it(self, runtime):
+        from provisa.security.selected_domains import wildcards_within
+        from provisa.vector.text_runtime import searchable
+
+        state, _, _ = runtime
+        with wildcards_within(frozenset({"crm"})):
+            columns, skipped = await searchable(state, "analyst")
+        assert columns == [] and skipped == []
+
+    async def test_a_selection_with_the_domain_searches_it(self, runtime):
+        from provisa.security.selected_domains import wildcards_within
+        from provisa.vector.text_runtime import searchable
+
+        state, _, _ = runtime
+        with wildcards_within(frozenset({"sales"})):
+            columns, _ = await searchable(state, "analyst")
+        assert [c.column.table for c in columns] == ["notes"]
+
+    async def test_no_selection_searches_every_domain(self, runtime):
+        from provisa.vector.text_runtime import searchable
+
+        state, _, _ = runtime
+        columns, _ = await searchable(state, "analyst")
+        assert [c.column.table for c in columns] == ["notes"]
+
+    async def test_a_named_table_is_searched_outside_the_selection(self, runtime):
+        from provisa.security.selected_domains import wildcards_within
+        from provisa.vector.text_runtime import searchable
+
+        state, _, _ = runtime
+        with wildcards_within(frozenset({"crm"})):
+            columns, _ = await searchable(state, "analyst", tables=frozenset({"sales.notes"}))
+        assert [c.column.table for c in columns] == ["notes"]
+
+
 # -- the built-in table function, in SQL and through the MCP tool ---------------------------------
 
 

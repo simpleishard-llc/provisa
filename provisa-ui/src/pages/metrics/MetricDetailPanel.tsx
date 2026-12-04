@@ -20,6 +20,7 @@ import { DetailFields } from "../../components/detail/DetailFields";
 import { TagControl } from "../../components/TagControl";
 import { EntityLink } from "../../components/EntityLink";
 import { MetricQueryLinks } from "./MetricQueryLinks";
+import { dimensionLabel } from "./metricQueries";
 
 interface MetricDetailPanelProps {
   /** REQ-2259: the Context group's Metrics page -- no Edit, Duplicate or Delete, no tag edits,
@@ -105,7 +106,7 @@ export function MetricDetailPanel({
       {!readOnly && (
         <MetricActions m={m} onEdit={onEdit} onDuplicate={onDuplicate} onDelete={onDelete} />
       )}
-      <MetricQueryLinks metric={m.name} actingRole={actingRole} />
+      <MetricQueryLinks metric={m.name} dimensions={m.dimensions} actingRole={actingRole} />
       {/* Every value of the metric, under its form's labels. */}
       <DetailFields
         testId={`metric-read-${m.name}`}
@@ -141,6 +142,22 @@ export function MetricDetailPanel({
           {
             label: t("metricsPage.builderFact"),
             value: m.fromFact ?? t("metricsPage.detail.handAuthored"),
+          },
+          // REQ-1319: what it can be grouped by, the server's list, before it is queried.
+          {
+            label: t("metricsPage.fieldDimensions"),
+            value: (
+              <Text
+                component="span"
+                size="sm"
+                ff="monospace"
+                data-testid={`metric-dimensions-${m.name}`}
+              >
+                {m.dimensions.length
+                  ? m.dimensions.map(dimensionLabel).join(", ")
+                  : t("metricsPage.detail.noDimensions")}
+              </Text>
+            ),
           },
           // REQ-1958: null is "not shown to you" (no view_governance), not "granted to everyone".
           {

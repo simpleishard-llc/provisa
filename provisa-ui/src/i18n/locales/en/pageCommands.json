@@ -12,7 +12,6 @@
     "productMap": "Draw every data product, its tables and the links between them as one graph.",
     "addMetric": "Define a metric: a named measure every query computes the same way.",
     "invite": "Invite a person by email and choose the roles they hold.",
-    "glossaryDomains": "Show only the terms of the domains you pick.",
     "reviewsDue": "Show only the documents whose review date has passed.",
     "addDocument": "Add a document whose text the glossary and agents can cite.",
     "addDomain": "Add a domain: a group of tables with its own owners and rights.",

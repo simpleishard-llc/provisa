@@ -15,6 +15,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Badge, Group, Text, UnstyledButton } from "@mantine/core";
+import { EntityLink } from "./EntityLink";
 import { allInheritingRoles, type RoleNode } from "./restrictedToRoles";
 
 export function RestrictedToInherited({
@@ -47,7 +48,10 @@ export function RestrictedToInherited({
         <Group gap={4} wrap="wrap" mt={4} data-testid={`${testId}-list`}>
           {inherited.map((role) => (
             <Badge key={role} size="xs" variant="outline" color="gray" ff="monospace">
-              {role}
+              {/* REQ-2277 rule 6: each inherited role's name links to its role. */}
+              <EntityLink kind="role" id={role}>
+                {role}
+              </EntityLink>
             </Badge>
           ))}
         </Group>
