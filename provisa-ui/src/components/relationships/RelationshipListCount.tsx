@@ -37,6 +37,9 @@ export function RelationshipListCount({
           variant="subtle"
           size="compact-sm"
           fw={600}
+          // Flush with the plain counts beside it: no padding or height of its own.
+          px={0}
+          h="auto"
           onClick={() => setOpened((o) => !o)}
           data-testid={testId}
         >

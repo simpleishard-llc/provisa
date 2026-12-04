@@ -86,8 +86,10 @@ for (const width of [1280, 1900]) {
       String(counts.keyed.length),
     );
     await card.scrollIntoViewIfNeeded();
+    const shot = testInfo.outputPath(`context-health-consistency-${width}.png`);
+    await card.screenshot({ path: shot });
     await testInfo.attach(`context-health-consistency-${width}.png`, {
-      body: await page.screenshot({ fullPage: true }),
+      path: shot,
       contentType: "image/png",
     });
     const overflow = await page.evaluate(
