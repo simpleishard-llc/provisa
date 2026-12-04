@@ -45,6 +45,7 @@ ONTOLOGY_BASE_TABLE: dict[str, str | None] = {
 #: term graph starts from, so grounding has one definition in SQL: ``in_service`` (the terms a
 #: chain passes through), ``rooted`` (in-service terms holding a column or a whole table) and
 #: ``conducting_edges`` (a, b, hop). Read after ``WITH RECURSIVE``; it ends with a comma.
+#: REQ-2281 rule 2: only confirmed edges conduct.
 GROUNDING_EDGES_CTES = """in_service AS (
             SELECT id FROM glossary_terms
             WHERE retired = FALSE AND deprecated = FALSE AND deprecation_asserted = FALSE
@@ -70,7 +71,7 @@ GROUNDING_EDGES_CTES = """in_service AS (
             JOIN in_service sb ON sb.id = e.to_term_id
             WHERE e.rel_type IN ('KIND_OF', 'PART_OF', 'VALID_VALUE_OF', 'SYNONYM_OF')
               AND e.from_term_id <> e.to_term_id
-              -- REQ-2281 rule 2: a proposed edge conducts nothing until a steward confirms it.
+              -- A proposed edge conducts nothing until a steward confirms it.
               AND e.status = 'confirmed'
             UNION ALL
             SELECT e.to_term_id, e.from_term_id, 0
@@ -128,6 +129,7 @@ ONTOLOGY_TABLE_VIEWS: dict[str, str] = {
     # retired and export_excluded are COLUMNS, never predicates — ontology is an internal surface and
     # withholding is the export's job; a view that filtered them would disagree with the admin
     # surface it mirrors.
+    # entity_kind: REQ-2281 (amended 2026-12-03, AN ENTITY IS A PROPERTY OF ITS TERM).
     "_terms": f"""
         CREATE OR REPLACE VIEW _terms_ontology AS
         WITH RECURSIVE {GROUNDING_EDGES_CTES}        grounded AS (
@@ -195,8 +197,8 @@ ONTOLOGY_TABLE_VIEWS: dict[str, str] = {
                     THEN TRUE ELSE FALSE END AS is_class,
                CASE WHEN EXISTS (SELECT 1 FROM glossary_term_refs r WHERE r.term_id = t.id)
                     THEN TRUE ELSE FALSE END AS is_property,
-               -- REQ-2281 (amended 2026-12-03, AN ENTITY IS A PROPERTY OF ITS TERM): the kind in
-               -- the term's entity block (resolved or keyed); NULL for a term that is no entity.
+               -- The kind in the term's entity block (resolved or keyed); NULL for a term
+               -- that is no entity.
                (SELECT e.kind FROM entities e
                 WHERE e.term_id = t.id AND NOT e.retired) AS entity_kind
         FROM glossary_terms t
@@ -211,6 +213,7 @@ ONTOLOGY_TABLE_VIEWS: dict[str, str] = {
         FROM glossary_term_refs r
         JOIN registered_tables rt ON rt.id = r.table_id
     """,
+    # REQ-2281 rule 2 (confirmed edges only) and rule 3 (alias appended last).
     "_term_edges": """
         CREATE OR REPLACE VIEW _term_edges_ontology AS
         SELECT e.id, e.from_term_id, e.to_term_id, e.rel_type,
@@ -218,12 +221,12 @@ ONTOLOGY_TABLE_VIEWS: dict[str, str] = {
                e.tenant_id,
                (SELECT MAX(x.term_domains) FROM _domains_ontology x WHERE x.term_id = e.from_term_id) AS from_term_domains,
                (SELECT MAX(x.term_domains) FROM _domains_ontology x WHERE x.term_id = e.to_term_id) AS to_term_domains,
-               -- REQ-2281 rule 3: last, so CREATE OR REPLACE VIEW only appends a column.
+               -- Last, so CREATE OR REPLACE VIEW only appends a column.
                e.alias
         FROM glossary_term_edges e
         JOIN glossary_terms f ON f.id = e.from_term_id
         JOIN glossary_terms t ON t.id = e.to_term_id
-        -- REQ-2281 rule 2: a proposed edge is in the model only once a steward confirms it.
+        -- A proposed edge is in the model only once a steward confirms it.
         WHERE e.status = 'confirmed'
     """,
     # user_id is the only identity data in the glossary set. It is exposed and governed by the
