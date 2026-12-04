@@ -3316,6 +3316,8 @@
   "zh-HK/glossaryTab.json::glossaryTab.readOnly": "Read-only",
   "zh-HK/glossaryTab.json::glossaryTab.readOnlyHint": "You can read the ontology but not curate it. Curating terms, definitions and relationships needs the glossary_rw capability.",
   "zh-HK/glossaryTab.json::glossaryTab.refsTitle": "Grounded in columns",
+  "zh-HK/glossaryTab.json::glossaryTab.rejectEdge": "Reject",
+  "zh-HK/glossaryTab.json::glossaryTab.rejectedEdges": "Rejected",
   "zh-HK/glossaryTab.json::glossaryTab.relTest_KIND_OF": "Every X is a Y.",
   "zh-HK/glossaryTab.json::glossaryTab.relTest_PART_OF": "A Y has an X.",
   "zh-HK/glossaryTab.json::glossaryTab.relTest_RELATED_TO": "Distinct topics that go together, neither a kind, part or value of the other. Does not ground.",
@@ -3349,6 +3351,7 @@
   "zh-HK/glossaryTab.json::glossaryTab.removeExpert": "Remove expert",
   "zh-HK/glossaryTab.json::glossaryTab.rename": "Rename",
   "zh-HK/glossaryTab.json::glossaryTab.replacedBy": "Replaced by",
+  "zh-HK/glossaryTab.json::glossaryTab.restoreEdge": "Restore",
   "zh-HK/glossaryTab.json::glossaryTab.retire": "Retire",
   "zh-HK/glossaryTab.json::glossaryTab.retireDone": "Term retired.",
   "zh-HK/glossaryTab.json::glossaryTab.retireHint": "Take this term out of service. Its columns and tables move to a successor, and agents, search and catalogs no longer offer it.",
@@ -3720,8 +3723,6 @@
   "zh-HK/graphSidebar.json::graphSidebar.history": "History",
   "zh-HK/graphSidebar.json::graphSidebar.lastPage": "Last page",
   "zh-HK/graphSidebar.json::graphSidebar.loading": "Loading…",
-  "zh-HK/graphSidebar.json::graphSidebar.matchAllNodes": "MATCH (n) RETURN n LIMIT 25",
-  "zh-HK/graphSidebar.json::graphSidebar.matchAllRels": "MATCH p=()-->() RETURN p LIMIT 25",
   "zh-HK/graphSidebar.json::graphSidebar.maxNodes": "Max nodes",
   "zh-HK/graphSidebar.json::graphSidebar.maxNodesHint": "The most nodes a query draws",
   "zh-HK/graphSidebar.json::graphSidebar.needsParams": "Needs: {{params}}",
@@ -11970,8 +11971,5 @@
   "zh-HK/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "zh-HK/yourData.json::yourData.rest": "REST",
   "zh-HK/yourData.json::yourData.sql": "SQL",
-  "zh-HK/yourData.json::yourData.title": "Your data",
-  "zh-HK/glossaryTab.json::glossaryTab.rejectEdge": "Reject",
-  "zh-HK/glossaryTab.json::glossaryTab.rejectedEdges": "Rejected",
-  "zh-HK/glossaryTab.json::glossaryTab.restoreEdge": "Restore"
+  "zh-HK/yourData.json::yourData.title": "Your data"
 }

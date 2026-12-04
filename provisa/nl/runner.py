@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from provisa.api.jsonapi.naming import physical_rel_name
 from provisa.api.role_surface import role_surface
+from provisa.cypher.named_references import named_or_refused
 from provisa.grpc.proto_gen import _to_proto_type_name
 from provisa.nl.job import BranchResult, InMemoryJobStore, NlTarget, RedisJobStore
 from provisa.nl.loop import (
@@ -1156,7 +1157,10 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
                 if chain_cypher is None:
                     # Strict is exact or refused: the query's IR has no Cypher form.
                     return target, None, "the question's query has no Cypher form"
-                return target, chain_cypher, None
+                # REQ-2376: a generated query names every label and type; the SQL's Cypher form
+                # with a wildcard (a join no relationship type resolves) is refused, by name.
+                named, refused = named_or_refused(chain_cypher)
+                return target, named, refused
             if target == "sql":
                 # REQ-1319: a metric-shaped question resolves to the governed semantic
                 # form (metric + matched dimension columns) instead of asking the model

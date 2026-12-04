@@ -3316,6 +3316,8 @@
   "hi/glossaryTab.json::glossaryTab.readOnly": "Read-only",
   "hi/glossaryTab.json::glossaryTab.readOnlyHint": "You can read the ontology but not curate it. Curating terms, definitions and relationships needs the glossary_rw capability.",
   "hi/glossaryTab.json::glossaryTab.refsTitle": "Grounded in columns",
+  "hi/glossaryTab.json::glossaryTab.rejectEdge": "Reject",
+  "hi/glossaryTab.json::glossaryTab.rejectedEdges": "Rejected",
   "hi/glossaryTab.json::glossaryTab.relTest_KIND_OF": "Every X is a Y.",
   "hi/glossaryTab.json::glossaryTab.relTest_PART_OF": "A Y has an X.",
   "hi/glossaryTab.json::glossaryTab.relTest_RELATED_TO": "Distinct topics that go together, neither a kind, part or value of the other. Does not ground.",
@@ -3349,6 +3351,7 @@
   "hi/glossaryTab.json::glossaryTab.removeExpert": "Remove expert",
   "hi/glossaryTab.json::glossaryTab.rename": "Rename",
   "hi/glossaryTab.json::glossaryTab.replacedBy": "Replaced by",
+  "hi/glossaryTab.json::glossaryTab.restoreEdge": "Restore",
   "hi/glossaryTab.json::glossaryTab.retire": "Retire",
   "hi/glossaryTab.json::glossaryTab.retireDone": "Term retired.",
   "hi/glossaryTab.json::glossaryTab.retireHint": "Take this term out of service. Its columns and tables move to a successor, and agents, search and catalogs no longer offer it.",
@@ -3720,8 +3723,6 @@
   "hi/graphSidebar.json::graphSidebar.history": "History",
   "hi/graphSidebar.json::graphSidebar.lastPage": "Last page",
   "hi/graphSidebar.json::graphSidebar.loading": "Loading…",
-  "hi/graphSidebar.json::graphSidebar.matchAllNodes": "MATCH (n) RETURN n LIMIT 25",
-  "hi/graphSidebar.json::graphSidebar.matchAllRels": "MATCH p=()-->() RETURN p LIMIT 25",
   "hi/graphSidebar.json::graphSidebar.maxNodes": "Max nodes",
   "hi/graphSidebar.json::graphSidebar.maxNodesHint": "The most nodes a query draws",
   "hi/graphSidebar.json::graphSidebar.needsParams": "Needs: {{params}}",
@@ -11970,8 +11971,5 @@
   "hi/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "hi/yourData.json::yourData.rest": "REST",
   "hi/yourData.json::yourData.sql": "SQL",
-  "hi/yourData.json::yourData.title": "Your data",
-  "hi/glossaryTab.json::glossaryTab.rejectEdge": "Reject",
-  "hi/glossaryTab.json::glossaryTab.rejectedEdges": "Rejected",
-  "hi/glossaryTab.json::glossaryTab.restoreEdge": "Restore"
+  "hi/yourData.json::yourData.title": "Your data"
 }
