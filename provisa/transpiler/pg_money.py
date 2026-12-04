@@ -369,12 +369,20 @@ def _rint(value: exp.Expr, dialect: str) -> exp.Expr:
     )
     doubled = exp.Mul(
         this=exp.Literal.number(2),
-        expression=exp.Round(
-            this=exp.Div(this=value.copy(), expression=exp.Literal.number(2)),
-            decimals=exp.Literal.number(0),
-        ),
+        expression=_numeric_round(exp.Div(this=value.copy(), expression=exp.Literal.number(2))),
     )
-    return _case(half, doubled, exp.Round(this=value, decimals=exp.Literal.number(0)))
+    return _case(half, doubled, _numeric_round(value))
+
+
+def _numeric_round(value: exp.Expr) -> exp.Expr:
+    """ROUND(``value``, 0) of a double as PostgreSQL has it: round(numeric, integer) of the value
+    cast to numeric, for PostgreSQL has no round(double precision, integer). The statement is
+    PostgreSQL's until the target's forms read it (round's grid row), as its text said when the
+    steps read text (REQ-913)."""
+    return exp.Round(
+        this=exp.Cast(this=value, to=exp.DataType.build("DECIMAL")),
+        decimals=exp.Literal.number(0),
+    )
 
 
 def _rounded(cents: exp.Expr, dialect: str) -> exp.Expr:
@@ -578,9 +586,11 @@ def _base_of_text(value: exp.Expr) -> exp.Expr:
     """A value in a source's text form (``-$1,234.56``), or its number, as the base."""
     stripped: exp.Expr = _as(value, "VARCHAR")
     for symbol in ("$", ","):
-        stripped = exp.Anonymous(
-            this="REPLACE",
-            expressions=[stripped, exp.Literal.string(symbol), exp.Literal.string("")],
+        # REQ-913: the node the parser builds for replace(), which each dialect's checks know.
+        stripped = exp.Replace(
+            this=stripped,
+            expression=exp.Literal.string(symbol),
+            replacement=exp.Literal.string(""),
         )
     return exp.Cast(this=stripped, to=_base())
 

@@ -192,12 +192,25 @@ def _trino_rewrites(tree: exp.Expr) -> exp.Expr:
     own reads (rewrite_instants_for_trino) read what they wrote, so they run on the tree before
     it is written."""
     tree = _rewrite_epoch_of_timestamp_for_trino(tree)
+    tree = _every_match_for_trino(tree)
     tree = _rewrite_json_build_object_for_trino(tree)
     tree = _rewrite_json_arrayagg_for_trino(tree)
     tree = _rewrite_empty_json_list_for_trino(tree)
     tree = _rewrite_regex_backreferences_for_trino(tree)
     tree = _rewrite_json_size_for_trino(tree)
     return _rewrite_to_json_for_trino(tree)
+
+
+def _every_match_for_trino(tree: exp.Expr) -> exp.Expr:
+    """``tree`` with the 'g' flag taken off each REGEXP_REPLACE a form wrote after the grid's
+    regexp_replace row read the statement's own (macaddr8_eq's, REQ-2167): Trino's three-argument
+    REGEXP_REPLACE replaces every match, and it has no fourth. The text path dropped it where it
+    read Trino's text back (REQ-913)."""
+    for node in tree.find_all(exp.RegexpReplace):
+        flag = node.args.get("modifiers")
+        if isinstance(flag, exp.Literal) and flag.is_string and flag.this == "g":
+            node.set("modifiers", None)
+    return tree
 
 
 #: openCypher's ArgumentError (NumberOutOfRange) for a range's zero step, as the engine raises it.
@@ -2252,6 +2265,12 @@ def _said_again(tree: exp.Expr, said: str, before: int) -> str:
     return said if hash(tree) == before else tree.sql(dialect="postgres")
 
 
+def _said_now(tree: exp.Expr, said: str, before: int) -> tuple[str, int]:
+    """:func:`_said_again`, and the hash of ``tree`` the next step's change is told by."""
+    now = hash(tree)
+    return (said if now == before else tree.sql(dialect="postgres")), now
+
+
 def transpile(
     pg_sql: str | exp.Expr,
     target_dialect: str,
@@ -2350,17 +2369,27 @@ def _lowered(
         refuse_past_range(said, tree)
     # REQ-2167: a call ClickHouse answers in DuckDB's form, held out of what follows.
     tree, ported = polyfill_ported.held_out(said, tree, target_dialect, generated=generated)
+    # From here each step's mention test reads what the steps before it wrote (REQ-913:
+    # walk-test), as each read the text the one before wrote before the steps read one tree: a
+    # fold writes a cast (numeric_in's to numeric), a form a call (macaddr8_eq's regexp_replace).
     tree = pg_forms_type_io.readable(said, tree, target_dialect)  # REQ-2171
+    said, before = _said_now(tree, said, before)
     tree = _within_group_unqualified(said, tree)
+    said, before = _said_now(tree, said, before)
     if target_dialect != "duckdb":  # DuckDB's form is pg_functions.typed_calls'
         tree = pg_functions.pg_xml.for_dialect(said, tree, target_dialect)  # REQ-2167
+        said, before = _said_now(tree, said, before)
         tree = _regexp_replace_by_name(said, tree)  # its flag is read below
+        said, before = _said_now(tree, said, before)
     if target_dialect != "postgres":
         # REQ-2171; on Trino a literal's decimal of its digits alone (pg_literals.TIGHT)
         room = TIGHT if target_dialect in ("trino", "presto", "athena") else ROOM
         tree = exact_inputs(said, tree, room)
+        said, before = _said_now(tree, said, before)
     tree = pg_money.lowered_tree(said, tree, target_dialect)
+    said, before = _said_now(tree, said, before)
     tree = pg_forms_enum.lowered(said, tree, target_dialect)
+    said, before = _said_now(tree, said, before)
     # REQ-1730: an identifier UNQUOTED in the source SQL (the common case for a raw/direct query —
     # governed GraphQL/Cypher-compiled queries already force `quoted=True`, see stage2.py's
     # `_expand_star`) stays unquoted through the transpile by default, which is harmless for every
@@ -2388,9 +2417,13 @@ def _lowered(
 
         tree = write_target_unaliased(tree)
     tree = _every_match_unflagged(said, tree, target_dialect)
+    said, before = _said_now(tree, said, before)
     tree = _like_escape_written(said, tree, target_dialect)
+    said, before = _said_now(tree, said, before)
     tree = _like_patterns_read(said, tree, target_dialect)
+    said, before = _said_now(tree, said, before)
     tree = _stamp_inputs_held(said, tree, target_dialect)
+    said, before = _said_now(tree, said, before)
     tree = _instants_as_utc(said, tree, target_dialect)
     # What the steps above wrote is what the mention tests below read (REQ-913: walk-test).
     said = _said_again(tree, said, before)
