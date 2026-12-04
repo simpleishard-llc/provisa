@@ -62,6 +62,9 @@ from provisa.compiler.sql_types import (
 from provisa.compiler.sql_rewrite import _q  # noqa: F401 — re-exported; mutation_gen imports it
 from provisa.compiler.sql_where import (
     RelationshipConditions,
+    _compile_where,
+    _order_items,
+    junction_hop,
     where_names_relationship,
     native_arg_conditions,
     native_args,
@@ -82,10 +85,8 @@ from provisa.compiler.sql_selection import (
     col,
     emit_json_columns,
     grouped_read,
-    hop_nodes,
     join_sides,
     left_join,
-    order_items,
     param,
     relation,
     select,
@@ -93,7 +94,6 @@ from provisa.compiler.sql_selection import (
     str_value,
     subquery,
     table_node,
-    where_node,
     distinct_on,
 )
 
@@ -196,7 +196,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
 
             src_expr, tgt_expr = join_sides(join_meta, root_alias, join_alias, ctx, table.table_id)
             # REQ-1586: a junction-backed relationship reaches its rows through its junction.
-            hop = hop_nodes(join_meta, root_alias, join_alias, use_catalog, sources)
+            hop = junction_hop(join_meta, root_alias, join_alias, use_catalog, sources)
             joined = (
                 hop.joined
                 if hop is not None
@@ -405,7 +405,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
     if "where" in args:
         _vvals = ctx.virtual_columns.get(table.table_id)
         where_parts.append(
-            where_node(
+            _compile_where(
                 args["where"],
                 collector,
                 root_alias,
@@ -416,7 +416,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                 ctx.aggregate_columns,
             )
         )
-    where_parts += [sql_text(c) for c in native_arg_conditions(api_args)]
+    where_parts += native_arg_conditions(api_args)
     where = all_of(where_parts) if where_parts else None
 
     # ORDER BY -- a similar search first: the rows most like the query lead (REQ-430).
@@ -425,7 +425,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
         order_by_val = args["order_by"]
         if isinstance(order_by_val, dict):
             order_by_val = [order_by_val]
-        order += order_items(order_by_val, root_alias, table.table_id, ctx.exposed_to_physical)
+        order += _order_items(order_by_val, root_alias, table.table_id, ctx.exposed_to_physical)
 
     if has_lateral_ops_joins:
         # A lateral join repeats each root row once per joined row: the root rows are chosen
@@ -633,7 +633,7 @@ def _compile_connection_field(  # REQ-218
     if "where" in args:
         _conn_vvals = ctx.virtual_columns.get(table.table_id)
         where_parts.append(
-            where_node(
+            _compile_where(
                 args["where"],
                 collector,
                 None,
@@ -657,7 +657,7 @@ def _compile_connection_field(  # REQ-218
         order_by_val = args["order_by"]
         if isinstance(order_by_val, dict):
             order_by_val = [order_by_val]
-        order = order_items(
+        order = _order_items(
             order_by_val, None, table.table_id, ctx.exposed_to_physical, reverse=is_backward
         )
     else:

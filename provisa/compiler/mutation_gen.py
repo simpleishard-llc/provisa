@@ -167,7 +167,7 @@ def _mutation_where(
         table.table_id,
         ctx.exposed_to_physical,
         column_types=ctx.aggregate_columns,
-    )
+    ).sql(dialect="postgres")
 
 
 def compile_upsert(  # REQ-212, REQ-036

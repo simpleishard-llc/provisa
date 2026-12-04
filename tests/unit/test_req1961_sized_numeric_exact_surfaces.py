@@ -223,14 +223,15 @@ def test_a_having_on_the_max_of_a_sized_numeric_binds_a_decimal():
     from provisa.compiler.params import ParamCollector
 
     collector = ParamCollector()
-    sql = _compile_having(
+    having = _compile_having(
         {"max": {"amount": {"gt": "9.75"}}, "sum": {"amount": {"gt": 20.5}}},
         collector,
         1,
         {},
         {"amount": "numeric(18,2)"},
     )
-    assert sql == 'MAX("amount") > $1 AND SUM("amount") > $2'
+    assert having is not None
+    assert having.sql(dialect="postgres") == 'MAX("amount") > $1 AND SUM("amount") > $2'
     assert collector.params == [Decimal("9.75"), 20.5]
 
 

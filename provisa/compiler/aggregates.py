@@ -19,12 +19,15 @@ nested-JSON builders from sql_selection (_ssel); leaf deps imported directly.
 
 from __future__ import annotations
 
+import sqlglot.expressions as exp
 from graphql import FieldNode  # noqa: F401
 
 from provisa.compiler import names_table
 from provisa.compiler import sql_where as _sw
 from provisa.compiler import sql_selection as _ssel
 from provisa.compiler.params import ParamCollector  # noqa: F401
+from provisa.compiler.sql_nodes import all_of
+from provisa.compiler.sql_nodes import col as _col
 from provisa.compiler.sql_rewrite import (
     _join_column_expr,
     _q,
@@ -336,46 +339,48 @@ def _nodes_column(
     return sql, column, read_as, sources
 
 
+#: Each aggregate function a HAVING compares, as its node.
+_HAVING_FUNCS: dict[str, type[exp.AggFunc]] = {
+    "sum": exp.Sum,
+    "avg": exp.Avg,
+    "stddev": exp.Stddev,
+    "variance": exp.Variance,
+    "min": exp.Min,
+    "max": exp.Max,
+}
+
+
 def _compile_having(
     having_obj: dict,
     collector: ParamCollector,
     table_id: int | None,
     exposed_to_physical: dict,
     column_types: dict[str, str] | None = None,
-) -> str:
-    """Compile a HavingExp input object to a SQL HAVING clause fragment. ``column_types`` is the
-    table's registered type by physical column: a min or max of a sized numeric is compared as
-    the number it is (REQ-1961).
+) -> exp.Expr | None:  # REQ-913
+    """Compile a HavingExp input object to a HAVING condition, None for none. ``column_types`` is the table's
+    registered type by physical column: a min or max of a sized numeric is compared as the number
+    it is (REQ-1961).
 
     Maps aggregate function expressions:
       count: {gt: 3}         → COUNT(*) > $N
       sum: {amount: {gte: 1000}} → SUM("amount") >= $N
     """
-    _SQL_FUNC = {
-        "sum": "SUM",
-        "avg": "AVG",
-        "stddev": "STDDEV",
-        "variance": "VARIANCE",
-        "min": "MIN",
-        "max": "MAX",
-    }
-    parts: list[str] = []
+    parts: list[exp.Expr] = []
     for key, value in having_obj.items():
         if key == "count":
-            parts.extend(_sw._compile_column_filter("COUNT(*)", value, collector))
-        elif key in _SQL_FUNC and isinstance(value, dict):
-            sql_func = _SQL_FUNC[key]
+            parts.extend(_sw._compile_column_filter(exp.Count(this=exp.Star()), value, collector))
+        elif key in _HAVING_FUNCS and isinstance(value, dict):
             for col_name, col_filter in value.items():
                 phys = (
                     exposed_to_physical.get((table_id, col_name), col_name)
                     if table_id is not None
                     else col_name
                 )
-                expr = f"{sql_func}({_q(phys)})"
+                aggregate = _HAVING_FUNCS[key](this=_col(phys))
                 # MIN/MAX are the column's type; SUM/AVG/STDDEV/VARIANCE compare as a Float.
                 kept = (column_types or {}).get(phys) if key in ("min", "max") else None
-                parts.extend(_sw._compile_column_filter(expr, col_filter, collector, kept))
-    return " AND ".join(parts) if parts else "TRUE"
+                parts.extend(_sw._compile_column_filter(aggregate, col_filter, collector, kept))
+    return all_of(parts) if parts else None
 
 
 _ORDER_FUNCS = {
@@ -502,7 +507,7 @@ def _compile_group_by_field(  # REQ-196, REQ-197, REQ-213
             table.table_id,
             ctx.exposed_to_physical,
             column_types=ctx.aggregate_columns,
-        )
+        ).sql(dialect="postgres")
         filter_sql = f" FILTER (WHERE {filter_where_sql})"
 
     select_parts: list[str] = []
@@ -588,7 +593,7 @@ def _compile_group_by_field(  # REQ-196, REQ-197, REQ-213
     _vvals = ctx.virtual_columns.get(table.table_id)
     # REQ-1986, REQ-1991: the table's parameters, as on its base field.
     api_args = _sw.native_args(args, _GROUP_BY_ARGS, ctx.parameter_names.get(table.table_id, {}))
-    nf_conditions = _sw.native_arg_conditions(api_args)
+    nf_conditions = [c.sql(dialect="postgres") for c in _sw.native_arg_conditions(api_args)]
     if "where" in args:
         # After the aggregate filter's: its values are bound first, as its FILTER is written first.
         where_sql = _sw._compile_where(
@@ -599,7 +604,7 @@ def _compile_group_by_field(  # REQ-196, REQ-197, REQ-213
             table.table_id,
             ctx.exposed_to_physical,
             column_types=ctx.aggregate_columns,
-        )
+        ).sql(dialect="postgres")
         sql += f" WHERE {where_sql}"
     if nf_conditions:
         sql += f" {'AND' if 'where' in args else 'WHERE'} {' AND '.join(nf_conditions)}"
@@ -609,15 +614,15 @@ def _compile_group_by_field(  # REQ-196, REQ-197, REQ-213
 
     # REQ-655: HAVING clause
     if "having" in args:
-        having_sql = _compile_having(
+        having = _compile_having(
             args["having"],
             collector,
             table.table_id,
             ctx.exposed_to_physical,
             dict(ctx.aggregate_columns.get(table.table_id, [])),
         )
-        if having_sql and having_sql != "TRUE":
-            sql += f" HAVING {having_sql}"
+        if having is not None:
+            sql += f" HAVING {having.sql(dialect='postgres')}"
 
     if "order_by" in args:
         order_by_val = args["order_by"]
@@ -750,11 +755,11 @@ def _compile_aggregate_field(  # REQ-196, REQ-197, REQ-198, REQ-199
                 table.table_id,
                 ctx.exposed_to_physical,
                 column_types=ctx.aggregate_columns,
-            )
+            ).sql(dialect="postgres")
         )
     # REQ-1986, REQ-1991: the table's parameters, as on its base field.
     api_args = _sw.native_args(args, _AGGREGATE_ARGS, ctx.parameter_names.get(table.table_id, {}))
-    where_parts += _sw.native_arg_conditions(api_args)
+    where_parts += [c.sql(dialect="postgres") for c in _sw.native_arg_conditions(api_args)]
     if where_parts:
         sql += f" WHERE {' AND '.join(where_parts)}"
 
