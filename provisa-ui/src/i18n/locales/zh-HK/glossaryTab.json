@@ -273,6 +273,9 @@
     "edgeAliasLabel": "實體邊名稱",
     "edgeAliasFormat": "請使用大寫字母加底線，例如 WORKS_FOR。",
     "edgeProposed": "已提議",
-    "confirmEdge": "確認"
+    "confirmEdge": "確認",
+    "uncoveredLabel": "這些術語之間沒有術語邊覆蓋的表關係",
+    "uncoveredShort": "未覆蓋",
+    "noTermEdge": "無術語邊"
   }
 }

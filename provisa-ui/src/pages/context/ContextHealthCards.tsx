@@ -13,7 +13,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Alert, Card, Group, Loader, Stack, Text, Title } from "@mantine/core";
+import { Alert, Card, Code, Divider, Group, Loader, Stack, Text, Title } from "@mantine/core";
 import { EntityLink, EntityPageLink } from "../../components/EntityLink";
 import { fetchOntologyDrift, listGlossaryTerms, type OntologyDrift } from "../../api/glossary";
 import {
@@ -24,12 +24,16 @@ import {
 } from "../../components/admin/termListFilters";
 import {
   fetchClassificationAwaiting,
+  fetchRelationshipConsistency,
   fetchSuspiciousRelationships,
   fetchTagsLost,
   type AwaitingTable,
+  type ConsistencyTermEdge,
+  type RelationshipConsistency,
   type SuspiciousRelationship,
   type TagLoss,
 } from "../../api/contextViews";
+import { RelationshipListCount } from "../../components/relationships/RelationshipListCount";
 import {
   fetchEntityBlocks,
   fetchEntityVetoes,
@@ -608,17 +612,157 @@ function SuspiciousRow({ item, index }: { item: SuspiciousRelationship; index: n
   );
 }
 
+/** A term edge the consistency counts list: its two terms linked, its type between them. */
+function TermEdgeRow({ edge, testId }: { edge: ConsistencyTermEdge; testId: string }) {
+  return (
+    <Text size="xs" data-testid={testId}>
+      <EntityLink kind="term" id={edge.from_term_id}>
+        {edge.from_name}
+      </EntityLink>{" "}
+      <Code>{edge.rel_type}</Code>{" "}
+      <EntityLink kind="term" id={edge.to_term_id}>
+        {edge.to_name}
+      </EntityLink>
+    </Text>
+  );
+}
+
+/** A counted signal of the consistency section: its label and its number, unlinked. */
+function CountLine({ label, count, testId }: { label: string; count: number; testId: string }) {
+  return (
+    <Group justify="space-between" wrap="nowrap" gap="sm">
+      <Text size="sm">{label}</Text>
+      <Text size="sm" fw={600} data-testid={testId}>
+        {count}
+      </Text>
+    </Group>
+  );
+}
+
+function TermEdgeList({
+  label,
+  edges,
+  testId,
+}: {
+  label: string;
+  edges: ConsistencyTermEdge[];
+  testId: string;
+}) {
+  return (
+    <Stack gap={2}>
+      <CountLine label={label} count={edges.length} testId={`${testId}-total`} />
+      {edges.map((edge, i) => (
+        <TermEdgeRow key={i} edge={edge} testId={`${testId}-${i}`} />
+      ))}
+    </Stack>
+  );
+}
+
+/** REQ-2281 rules 7 and 8: the uncovered table relationships per pair of terms, counted at the
+ * most specific pair and summed for broader concepts, each count opening its list; the term edges
+ * no table relationship states; the term edges between entities with no entity edges; what waits
+ * on approval; and the keyed entities, counted as keyed. */
+function ConsistencySection({ c }: { c: RelationshipConsistency }) {
+  const { t } = useTranslation();
+  const T = "health-consistency";
+  const listed = [
+    ...new Set(c.uncovered.pairs.filter((p) => p.specific).flatMap((p) => p.relationships)),
+  ];
+  return (
+    <Stack gap={6} data-testid={T}>
+      <Divider />
+      <Stack gap={2}>
+        <Group justify="space-between" wrap="nowrap" gap="sm">
+          <Text size="sm">{t("contextHealth.relationshipsUncovered")}</Text>
+          <RelationshipListCount
+            count={c.uncovered.count}
+            relationships={listed.sort()}
+            testId={`${T}-uncovered-total`}
+          />
+        </Group>
+        {c.uncovered.pairs.map((p) => {
+          const key = `${p.terms[0]}-${p.terms[1]}`;
+          return (
+            <Group key={key} justify="space-between" wrap="nowrap" gap="sm" pl="sm">
+              <Text size="xs" truncate="end" data-testid={`${T}-pair-${key}`}>
+                {t(
+                  p.specific
+                    ? "contextHealth.relationshipsPair"
+                    : "contextHealth.relationshipsPairRolledUp",
+                  {
+                    from: p.names[0],
+                    to: p.names[1],
+                  },
+                )}
+              </Text>
+              <RelationshipListCount
+                count={p.count}
+                relationships={p.relationships}
+                testId={`${T}-pair-${key}-count`}
+              />
+            </Group>
+          );
+        })}
+      </Stack>
+      <TermEdgeList
+        label={t("contextHealth.relationshipsUnstated")}
+        edges={c.unstated}
+        testId={`${T}-unstated`}
+      />
+      <TermEdgeList
+        label={t("contextHealth.relationshipsNoEntityEdges")}
+        edges={c.no_entity_edges}
+        testId={`${T}-no-entity-edges`}
+      />
+      <Group justify="space-between" wrap="nowrap" gap="sm">
+        <Text size="sm">{t("contextHealth.relationshipsWaiting")}</Text>
+        <RelationshipListCount
+          count={c.waiting.count}
+          relationships={c.waiting.relationships}
+          testId={`${T}-waiting`}
+        />
+      </Group>
+      <TermEdgeList
+        label={t("contextHealth.relationshipsProposed")}
+        edges={c.proposed}
+        testId={`${T}-proposed`}
+      />
+      <Stack gap={2}>
+        <CountLine
+          label={t("contextHealth.relationshipsKeyed")}
+          count={c.keyed.length}
+          testId={`${T}-keyed-total`}
+        />
+        {c.keyed.length > 0 && (
+          <Text size="xs" c="dimmed" data-testid={`${T}-keyed`}>
+            {c.keyed.join(", ")}
+          </Text>
+        )}
+      </Stack>
+    </Stack>
+  );
+}
+
+async function relationshipHealth() {
+  const [checks, consistency] = await Promise.all([
+    fetchSuspiciousRelationships(),
+    fetchRelationshipConsistency(),
+  ]);
+  return { ...checks, consistency };
+}
+
 /** REQ-2371 (amended 2026-12-03): the suspicious relationships -- a Cypher name whose
  * relationships disagree on kind, a lookup whose keys do not hold, a cycle in a hierarchy, a child
- * with two parents in a many-to-one hierarchy -- each linking to its relationships; the data checks
- * over what the viewer does not read are counted. */
+ * with two parents in a many-to-one hierarchy, a one-to-one whose values repeat -- each linking to
+ * its relationships; the data checks over what the viewer does not read are counted. REQ-2281
+ * rules 7 and 8: then the consistency counts (:func:`ConsistencySection`). */
 export function SuspiciousRelationshipsCard() {
   const { t } = useTranslation();
-  const read = useRead(fetchSuspiciousRelationships);
+  const read = useRead(relationshipHealth);
   return (
     <HealthCard title={t("contextHealth.relationshipsTitle")} testId="health-relationships">
       <Body read={read} testId="health-relationships">
-        {({ suspicious, unread }) => (
+        {({ suspicious, unread, consistency }) => (
           <Stack gap={4}>
             <Group justify="space-between" wrap="nowrap" gap="sm">
               <Text size="sm">{t("contextHealth.relationshipsCount")}</Text>
@@ -634,6 +778,7 @@ export function SuspiciousRelationshipsCard() {
                 {t("contextHealth.relationshipsUnread", { count: unread })}
               </Text>
             )}
+            <ConsistencySection c={consistency} />
           </Stack>
         )}
       </Body>

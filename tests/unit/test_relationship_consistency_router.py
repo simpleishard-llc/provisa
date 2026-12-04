@@ -135,8 +135,13 @@ async def test_the_term_edge_list_counts_each_pair_and_lists_what_its_caller_rea
     term = await glossary_router.get_term(_REQUEST, ids["Customer"])
     # The proposals the kinds make are proposed, not confirmed: both stay uncovered.
     assert sorted(term["uncovered"], key=lambda r: r["term_id"]) == [
-        {"term_id": ids["Order"], "count": 1, "relationships": ["order-customer"]},
-        {"term_id": ids["Payee"], "count": 1, "relationships": []},
+        {
+            "term_id": ids["Order"],
+            "name": "Order",
+            "count": 1,
+            "relationships": ["order-customer"],
+        },
+        {"term_id": ids["Payee"], "name": "Payee", "count": 1, "relationships": []},
     ]
 
 

@@ -34,6 +34,7 @@ const api = vi.hoisted(() => ({
   fetchUnresolvableTables: vi.fn(),
   fetchEntityBlocks: vi.fn(),
   fetchSuspiciousRelationships: vi.fn(),
+  fetchRelationshipConsistency: vi.fn(),
 }));
 vi.mock("../../../api/glossary", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/glossary")>()),
@@ -46,6 +47,7 @@ vi.mock("../../../api/contextViews", async (importOriginal) => ({
   fetchClassificationAwaiting: api.fetchClassificationAwaiting,
   fetchTagsLost: api.fetchTagsLost,
   fetchSuspiciousRelationships: api.fetchSuspiciousRelationships,
+  fetchRelationshipConsistency: api.fetchRelationshipConsistency,
 }));
 vi.mock("../../../api/entities", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/entities")>()),
@@ -199,6 +201,63 @@ beforeEach(() => {
       },
     ],
     unread: 1,
+  });
+  api.fetchRelationshipConsistency.mockResolvedValue({
+    uncovered: {
+      count: 3,
+      pairs: [
+        {
+          terms: [1, 4],
+          names: ["Party", "Order"],
+          specific: false,
+          count: 3,
+          relationships: ["o-c", "o-s"],
+        },
+        {
+          terms: [2, 4],
+          names: ["Customer", "Order"],
+          specific: true,
+          count: 1,
+          relationships: ["o-c"],
+        },
+        {
+          terms: [3, 4],
+          names: ["Supplier", "Order"],
+          specific: true,
+          count: 2,
+          relationships: ["o-s"],
+        },
+      ],
+    },
+    unstated: [
+      {
+        from_term_id: 5,
+        from_name: "Invoice",
+        to_term_id: 4,
+        to_name: "Order",
+        rel_type: "PART_OF",
+      },
+    ],
+    no_entity_edges: [
+      {
+        from_term_id: 5,
+        from_name: "Invoice",
+        to_term_id: 2,
+        to_name: "Customer",
+        rel_type: "RELATED_TO",
+      },
+    ],
+    waiting: { count: 2, relationships: ["o-d"] },
+    proposed: [
+      {
+        from_term_id: 4,
+        from_name: "Order",
+        to_term_id: 2,
+        to_name: "Customer",
+        rel_type: "RELATED_TO",
+      },
+    ],
+    keyed: ["Ticket"],
   });
   api.fetchEntityVetoes.mockResolvedValue({
     vetoes: [
@@ -618,6 +677,43 @@ describe("Context Health's suspicious relationships (REQ-2371)", () => {
     expect(screen.getByTestId("health-relationships-unread")).toHaveTextContent(
       "1 check over data you cannot read was not run",
     );
+  });
+
+  it("shows the REQ-2281 consistency counts, each relationship count opening its list", async () => {
+    auth.capabilities = ["glossary_read", "table_registration"];
+    render(<ContextHealthPage />);
+    const total = await count("health-consistency-uncovered-total");
+    expect(total).toHaveTextContent("3");
+    // Counted at the most specific pair and summed for the broader concept.
+    expect(screen.getByTestId("health-consistency-pair-2-4")).toHaveTextContent("Customer – Order");
+    expect(screen.getByTestId("health-consistency-pair-2-4-count")).toHaveTextContent("1");
+    expect(screen.getByTestId("health-consistency-pair-1-4")).toHaveTextContent(
+      "Party – Order, with narrower terms",
+    );
+    expect(screen.getByTestId("health-consistency-pair-1-4-count")).toHaveTextContent("3");
+    // The count opens its list: the ones the viewer reads linked, the rest counted.
+    fireEvent.click(screen.getByTestId("health-consistency-pair-1-4-count"));
+    expect(await screen.findByTestId("health-consistency-pair-1-4-count-o-s")).toHaveTextContent(
+      "o-s",
+    );
+    expect(screen.getByTestId("health-consistency-pair-1-4-count-hidden")).toHaveTextContent(
+      "1 more you cannot read",
+    );
+    expect(screen.getByTestId("health-consistency-unstated-total")).toHaveTextContent("1");
+    expect(screen.getByTestId("health-consistency-unstated-0")).toHaveTextContent(
+      "Invoice PART_OF Order",
+    );
+    expect(screen.getByTestId("health-consistency-no-entity-edges-total")).toHaveTextContent("1");
+    expect(screen.getByTestId("health-consistency-no-entity-edges-0")).toHaveTextContent(
+      "Invoice RELATED_TO Customer",
+    );
+    expect(screen.getByTestId("health-consistency-waiting")).toHaveTextContent("2");
+    expect(screen.getByTestId("health-consistency-proposed-total")).toHaveTextContent("1");
+    expect(screen.getByTestId("health-consistency-proposed-0")).toHaveTextContent(
+      "Order RELATED_TO Customer",
+    );
+    expect(screen.getByTestId("health-consistency-keyed-total")).toHaveTextContent("1");
+    expect(screen.getByTestId("health-consistency-keyed")).toHaveTextContent("Ticket");
   });
 
   it("is not drawn for a viewer without table_registration", async () => {

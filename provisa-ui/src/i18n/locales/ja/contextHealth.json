@@ -49,6 +49,15 @@
     "relationshipsUnread_other": "読み取れないデータに対する {{count}} 件のチェックは実行されませんでした",
     "unresolvableTitle": "キーのないエンティティテーブル",
     "unresolvableCount": "行を特定できないテーブル",
-    "unresolvableTable": "{{domain}} の {{entity}}: {{table}} ({{columns}}) にキーがありません"
+    "unresolvableTable": "{{domain}} の {{entity}}: {{table}} ({{columns}}) にキーがありません",
+    "relationshipsCheck_one_to_one_repeats": "複数回出現する 1 対 1 の値: {{count}}",
+    "relationshipsUncovered": "用語エッジでカバーされていないテーブルリレーションシップ",
+    "relationshipsPair": "{{from}} – {{to}}",
+    "relationshipsPairRolledUp": "{{from}} – {{to}}（下位の用語を含む）",
+    "relationshipsUnstated": "テーブルリレーションシップで裏付けられていない用語エッジ",
+    "relationshipsNoEntityEdges": "エンティティエッジのないエンティティ間の用語エッジ",
+    "relationshipsWaiting": "用語の承認待ちのテーブルリレーションシップ",
+    "relationshipsProposed": "確認待ちの提案された用語エッジ",
+    "relationshipsKeyed": "キー型エンティティ（疑わしいとはみなしません）"
   }
 }

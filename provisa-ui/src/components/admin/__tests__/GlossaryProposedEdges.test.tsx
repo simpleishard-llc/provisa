@@ -39,6 +39,7 @@ const detail = (edges_out: GlossaryEdge[], edges_in: GlossaryEdge[] = []) =>
     domains: ["sales"],
     edges_out,
     edges_in,
+    uncovered: [],
   }) as unknown as GlossaryTermDetail;
 
 const view = (

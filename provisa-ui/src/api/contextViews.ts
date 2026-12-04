@@ -103,7 +103,8 @@ export type RelationshipCheck =
   | "lookup_key_repeats"
   | "lookup_key_missing"
   | "hierarchy_cycle"
-  | "two_parents";
+  | "two_parents"
+  | "one_to_one_repeats";
 
 /** One suspicious finding: the relationships it concerns, the Cypher name (the name check's) and
  * its kinds, how many offending values or cycles there are, and the first of them. */
@@ -123,3 +124,37 @@ export const fetchSuspiciousRelationships = () =>
     "fetchSuspiciousRelationships",
     "/admin/relationships/suspicious",
   );
+
+/** A term edge as the consistency counts list it: its two terms by id and name, and its type. */
+export interface ConsistencyTermEdge {
+  from_term_id: number;
+  from_name: string;
+  to_term_id: number;
+  to_name: string;
+  rel_type: string;
+}
+
+/** A pair of terms with the uncovered table relationships between their groundings: counted at
+ * the most specific pair (``specific``) or summed for broader concepts. ``count`` holds them all;
+ * ``relationships`` lists those whose tables the caller reads. */
+export interface UncoveredPair {
+  terms: [number, number];
+  names: [string, string];
+  specific: boolean;
+  count: number;
+  relationships: string[];
+}
+
+/** REQ-2281 rules 7 and 8 (Context Health): the consistency counts between table relationships,
+ * the meaning graph and the instance graph. */
+export interface RelationshipConsistency {
+  uncovered: { count: number; pairs: UncoveredPair[] };
+  unstated: ConsistencyTermEdge[];
+  no_entity_edges: ConsistencyTermEdge[];
+  waiting: { count: number; relationships: string[] };
+  proposed: ConsistencyTermEdge[];
+  keyed: string[];
+}
+
+export const fetchRelationshipConsistency = () =>
+  get<RelationshipConsistency>("fetchRelationshipConsistency", "/admin/relationships/consistency");

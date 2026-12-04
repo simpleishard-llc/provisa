@@ -390,6 +390,7 @@ async def get_term(request: Request, term_id: int) -> dict:
         await glossary_repo.propose_term_edges(_conn)
         # REQ-2281 rule 8: the uncovered counts beside it, read after the proposals are written.
         model = await relationship_consistency.load_model(_conn)
+        names = await relationship_consistency.term_names(_conn)
         term = await glossary_repo.get_term(_conn, term_id)
         if term is None:
             raise ApiError(404, "glossary.term_not_found", f"term {term_id} not found")
@@ -413,12 +414,15 @@ async def get_term(request: Request, term_id: int) -> dict:
     # REQ-1159: and the command output columns of the commands it reads.
     term["command_refs"] = [r for r in term["command_refs"] if reader.command(r["command_name"])]
     term["table_count"] = sum(1 for t in grounds if reader.column(t["table_id"], None))
-    term["uncovered"] = _uncovered_rows(term_id, model, reader)
+    term["uncovered"] = _uncovered_rows(term_id, model, names, reader)
     return _with_class_refusal(term)
 
 
 def _uncovered_rows(
-    term_id: int, model: "relationship_consistency.Model", reader: "DependentsReader"
+    term_id: int,
+    model: "relationship_consistency.Model",
+    names: dict[int, str],
+    reader: "DependentsReader",
 ) -> list[dict]:
     """REQ-2281 rule 8: per other term, the live count of uncovered table relationships between
     the two, rolled up from narrower terms, with the ones whose tables the caller reads."""
@@ -427,7 +431,9 @@ def _uncovered_rows(
     rows = []
     for other, ids in rc.term_counts(term_id, model, rc.uncovered(model)).items():
         shown = [i for i in ids if all(reader.column(t, None) for t in tables[i])]
-        rows.append({"term_id": other, "count": len(ids), "relationships": shown})
+        rows.append(
+            {"term_id": other, "name": names[other], "count": len(ids), "relationships": shown}
+        )
     return rows
 
 

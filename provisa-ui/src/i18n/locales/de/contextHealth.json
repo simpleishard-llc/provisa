@@ -49,6 +49,15 @@
     "relationshipsUnread_other": "{{count}} Prüfungen über Daten, die Sie nicht lesen können, wurden nicht ausgeführt",
     "unresolvableTitle": "Entitätstabellen ohne Schlüssel",
     "unresolvableCount": "Tabellen, deren Zeilen nicht lokalisiert werden können",
-    "unresolvableTable": "{{entity}} in {{domain}}: {{table}} ({{columns}}) hat keinen Schlüssel"
+    "unresolvableTable": "{{entity}} in {{domain}}: {{table}} ({{columns}}) hat keinen Schlüssel",
+    "relationshipsCheck_one_to_one_repeats": "1:1-Werte, die mehrfach vorkommen: {{count}}",
+    "relationshipsUncovered": "Tabellenbeziehungen ohne abdeckende Begriffskante",
+    "relationshipsPair": "{{from}} – {{to}}",
+    "relationshipsPairRolledUp": "{{from}} – {{to}}, mit engeren Begriffen",
+    "relationshipsUnstated": "Begriffskanten ohne Tabellenbeziehung",
+    "relationshipsNoEntityEdges": "Begriffskanten zwischen Entitäten ohne Entitätskanten",
+    "relationshipsWaiting": "Tabellenbeziehungen, die auf Begriffsfreigabe warten",
+    "relationshipsProposed": "Vorgeschlagene Begriffskanten zum Bestätigen",
+    "relationshipsKeyed": "Schlüsselbasierte Entitäten, nie verdächtig"
   }
 }

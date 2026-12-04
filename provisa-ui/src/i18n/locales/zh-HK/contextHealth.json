@@ -49,6 +49,15 @@
     "relationshipsUnread_other": "針對您無法讀取的資料的 {{count}} 項檢查未執行",
     "unresolvableTitle": "沒有鍵的實體表",
     "unresolvableCount": "無法定位其列的表",
-    "unresolvableTable": "{{domain}} 中的 {{entity}}：{{table}}（{{columns}}）沒有鍵"
+    "unresolvableTable": "{{domain}} 中的 {{entity}}：{{table}}（{{columns}}）沒有鍵",
+    "relationshipsCheck_one_to_one_repeats": "重複出現的一對一值：{{count}}",
+    "relationshipsUncovered": "沒有術語邊覆蓋的表關係",
+    "relationshipsPair": "{{from}} – {{to}}",
+    "relationshipsPairRolledUp": "{{from}} – {{to}}（含更具體的術語）",
+    "relationshipsUnstated": "沒有表關係陳述的術語邊",
+    "relationshipsNoEntityEdges": "實體之間沒有實體邊的術語邊",
+    "relationshipsWaiting": "等待術語批准的表關係",
+    "relationshipsProposed": "待確認的已提議術語邊",
+    "relationshipsKeyed": "按鍵識別的實體，從不視為可疑"
   }
 }

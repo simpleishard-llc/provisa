@@ -49,6 +49,15 @@
     "relationshipsUnread_other": "{{count}} checks over data you cannot read were not run",
     "unresolvableTitle": "Entity tables without a key",
     "unresolvableCount": "Tables whose rows cannot be located",
-    "unresolvableTable": "{{entity}} in {{domain}}: {{table}} ({{columns}}) has no key"
+    "unresolvableTable": "{{entity}} in {{domain}}: {{table}} ({{columns}}) has no key",
+    "relationshipsCheck_one_to_one_repeats": "One-to-one values held more than once: {{count}}",
+    "relationshipsUncovered": "Table relationships no term edge covers",
+    "relationshipsPair": "{{from}} – {{to}}",
+    "relationshipsPairRolledUp": "{{from}} – {{to}}, with narrower terms",
+    "relationshipsUnstated": "Term edges no table relationship states",
+    "relationshipsNoEntityEdges": "Term edges between entities with no entity edges",
+    "relationshipsWaiting": "Table relationships waiting on term approval",
+    "relationshipsProposed": "Proposed term edges to confirm",
+    "relationshipsKeyed": "Keyed entities, never suspicious"
   }
 }

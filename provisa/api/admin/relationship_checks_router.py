@@ -142,15 +142,6 @@ async def _entity_inputs(conn: "Connection") -> tuple[dict[int, str], set[tuple[
     return kinds, stated
 
 
-async def _term_names(conn: "Connection") -> dict[int, str]:
-    from sqlalchemy import select
-
-    from provisa.core.schema_org import glossary_terms
-
-    rows = await conn.execute_core(select(glossary_terms.c.id, glossary_terms.c.name))
-    return {r.id: r.name for r in rows.fetchall()}
-
-
 @router.get("/consistency")
 async def consistency(request: Request) -> dict:
     """REQ-2281 rules 7 and 8: the consistency counts (see the module docstring)."""
@@ -164,7 +155,7 @@ async def consistency(request: Request) -> dict:
         _conn = cast("Connection", conn)
         model = await rc.load_model(_conn)
         kinds, stated = await _entity_inputs(_conn)
-        names = await _term_names(_conn)
+        names = await rc.term_names(_conn)
     readable = _readable_ids(request, model)
     specific = rc.uncovered(model)
     rolled = rc.rolled_up(specific, model.closure(up=True))

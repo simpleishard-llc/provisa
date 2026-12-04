@@ -114,12 +114,24 @@ export interface GlossaryExpert {
   kind: GlossaryExpertKind;
 }
 
+/** One row of a term's uncovered counts (REQ-2281 rule 8). */
+export interface UncoveredWith {
+  term_id: number;
+  name: string;
+  count: number;
+  relationships: string[];
+}
+
 export interface GlossaryTermDetail extends GlossaryTermSummary {
   refs: GlossaryRef[];
   /** REQ-1159 (amended 2026-11-25): the commands' output columns the term is the meaning of. */
   command_refs: CommandColumnRef[];
   edges_out: GlossaryEdge[];
   edges_in: GlossaryEdge[];
+  /** REQ-2281 rule 8: per other term, the live count of table relationships between the two that
+   * no term edge covers, rolled up from narrower terms; ``relationships`` lists those whose tables
+   * the caller reads. */
+  uncovered: UncoveredWith[];
   experts: GlossaryExpert[];
   // REQ-2145: the tags on the term (pii), which every column it holds carries.
   tags: { tag_id: string; reason: string | null }[];

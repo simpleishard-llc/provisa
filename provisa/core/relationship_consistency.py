@@ -301,3 +301,13 @@ async def load_model(conn: "Connection") -> Model:
         ).fetchall()
     ]
     return Model(rels, class_terms, await term_statuses(conn), edges)
+
+
+async def term_names(conn: "Connection") -> dict[int, str]:
+    """Every term's name, by id."""
+    from sqlalchemy import select
+
+    from provisa.core.schema_org import glossary_terms
+
+    rows = await conn.execute_core(select(glossary_terms.c.id, glossary_terms.c.name))
+    return {r.id: r.name for r in rows.fetchall()}

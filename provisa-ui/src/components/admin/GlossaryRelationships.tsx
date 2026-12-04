@@ -38,6 +38,7 @@ import {
   type ResolveShape,
 } from "../../api/glossary";
 import { RelatedToDialog, ShapeTermForm, type PairTerm } from "./RelatedToDialog";
+import { RelationshipListCount } from "../relationships/RelationshipListCount";
 import { GroundingGuideLink, RelTypeOptionView } from "./relTypeGuide";
 import { detailHref } from "../list/useDetailParam";
 import { termLabel, type TermOption } from "./termLabel";
@@ -246,6 +247,30 @@ export function GlossaryRelationships({
       </Table.Td>
     );
   };
+  // REQ-2281 rule 8: per pair of terms, the live count of uncovered table relationships, rolled up
+  // from narrower terms, opening its list.
+  const uncoveredWith = new Map(detail.uncovered.map((u) => [u.term_id, u]));
+  const uncoveredCell = (termId: number, testId: string) => {
+    const u = uncoveredWith.get(termId);
+    return (
+      <Table.Td>
+        {u && (
+          <Group gap={4} wrap="nowrap" title={t("glossaryTab.uncoveredLabel")}>
+            <Text size="xs" c="dimmed">
+              {t("glossaryTab.uncoveredShort")}
+            </Text>
+            <RelationshipListCount
+              count={u.count}
+              relationships={u.relationships}
+              testId={testId}
+            />
+          </Group>
+        )}
+      </Table.Td>
+    );
+  };
+  const edgeTerms = new Set([...detail.edges_out, ...detail.edges_in].map((e) => e.term_id));
+  const uncoveredOnly = detail.uncovered.filter((u) => !edgeTerms.has(u.term_id));
   // A PART_OF or RELATED_TO edge from this term to itself (REQ-2281 rule 3) is listed once, as
   // outgoing.
   const edgesIn = detail.edges_in.filter((e) => e.term_id !== detail.id);
@@ -339,6 +364,10 @@ export function GlossaryRelationships({
                 </Anchor>
               </Table.Td>
               {statusCell(edge, detail.id, edge.term_id, "out")}
+              {uncoveredCell(
+                edge.term_id,
+                `glossary-edge-out-uncovered-${edge.term_id}-${edge.rel_type}`,
+              )}
               <Table.Td>
                 {canEdit && relEditMode && (
                   <ActionIcon
@@ -412,6 +441,10 @@ export function GlossaryRelationships({
                 <Text size="sm">{labelOf(detail.id, detail.name, detail.domains)}</Text>
               </Table.Td>
               {statusCell(edge, edge.term_id, detail.id, "in")}
+              {uncoveredCell(
+                edge.term_id,
+                `glossary-edge-in-uncovered-${edge.term_id}-${edge.rel_type}`,
+              )}
               <Table.Td>
                 {canEdit && relEditMode && (
                   <ActionIcon
@@ -429,9 +462,45 @@ export function GlossaryRelationships({
               </Table.Td>
             </Table.Tr>
           ))}
+          {/* REQ-2281 rule 8: a term this one has uncovered table relationships with and no term
+              edge to yet. */}
+          {uncoveredOnly.map((u) => (
+            <Table.Tr
+              key={`uncovered:${u.term_id}`}
+              data-testid={`glossary-uncovered-${u.term_id}`}
+            >
+              <Table.Td style={{ width: 180, whiteSpace: "nowrap" }}>
+                <Text size="sm">{labelOf(detail.id, detail.name, detail.domains)}</Text>
+              </Table.Td>
+              <Table.Td>
+                <Text size="sm" c="dimmed" w={190}>
+                  {t("glossaryTab.noTermEdge")}
+                </Text>
+              </Table.Td>
+              <Table.Td />
+              <Table.Td>
+                <Anchor
+                  component="a"
+                  href={detailHref("ontology", u.term_id)}
+                  size="sm"
+                  onClick={(e) => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                    e.preventDefault();
+                    navigateToTerm(u.term_id);
+                  }}
+                  data-testid={`glossary-uncovered-link-${u.term_id}`}
+                >
+                  {u.name}
+                </Anchor>
+              </Table.Td>
+              <Table.Td />
+              {uncoveredCell(u.term_id, `glossary-uncovered-count-${u.term_id}`)}
+              <Table.Td />
+            </Table.Tr>
+          ))}
         </Table.Tbody>
       </Table>
-      {detail.edges_out.length === 0 && edgesIn.length === 0 && (
+      {detail.edges_out.length === 0 && edgesIn.length === 0 && uncoveredOnly.length === 0 && (
         <Text size="xs" c="dimmed">
           {t("glossaryTab.noEdges")}
         </Text>
