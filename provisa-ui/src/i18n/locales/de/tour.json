@@ -2137,6 +2137,54 @@
       "realcustomersEntityGraph": {
         "title": "Datensätze zu Kunden",
         "description": "Jeder CRM-Datensatz und der Kunde, zu dem er aufgelöst wird, als Graph: zwei Datensätze einer Firma treffen sich an einem Kundenknoten."
+      },
+      "gleifScenario": {
+        "title": "Wem gehört wer",
+        "description": "GLEIF, das globale System der Legal Entity Identifier, vergibt jeder juristischen Person einen LEI und verzeichnet, welche Einheit welche konsolidiert. Diese Demo liest alles live aus den Regierungsdaten von AskAmerica: Nichts wird in Provisa kopiert."
+      },
+      "gleifEntities": {
+        "title": "Ein Knoten pro LEI",
+        "description": "Jede bei GLEIF registrierte juristische Person, rund dreieinhalb Millionen, ist hier eine Zeile und im Graphen ein Knoten."
+      },
+      "gleifParents": {
+        "title": "Die Eigentumskanten",
+        "description": "Jede Zeile ist eine Tochter und ihre Mutter: die direkte Mutter oder die oberste Mutter an der Spitze ihrer Gruppe."
+      },
+      "gleifParentOf": {
+        "title": "Der Eigentumskette folgen",
+        "description": "Diese Beziehung folgt den Kanten der direkten Mutter von der Mutter zur Tochter, sodass Cypher einer Kette von Holdinggesellschaften bis in jede Tiefe folgen kann."
+      },
+      "gleifPollyCount": {
+        "title": "Wie groß ist GLEIF?",
+        "description": "Polly zählt die juristischen Personen und die Konzernfamilien, also die obersten Mütter mit Einheiten unter sich, und zeigt das ausgeführte SQL. Die Antwort wurde beim Erstellen der Demo erzeugt und mit ihr gespeichert."
+      },
+      "gleifPollyLargest": {
+        "title": "Die größten Familien",
+        "description": "Als Nächstes: Welche obersten Mütter haben die meisten Tochtergesellschaften? Die großen Banken führen die Liste an."
+      },
+      "gleifPollyTree": {
+        "title": "Der Baum einer Familie",
+        "description": "Polly zeichnet den Eigentumsbaum der HSBC Holdings plc, von der Holding über jede Zwischenholding bis zu den Tochtergesellschaften."
+      },
+      "gleifPollyShared": {
+        "title": "Geschwister unter einer Mutter",
+        "description": "Welche Einheiten dieselbe oberste Mutter wie die HSBC Bank USA haben: jede Einheit der HSBC-Familie, egal wie weit unten in der Kette."
+      },
+      "gleifFamilyGraph": {
+        "title": "Die Familie als Graph",
+        "description": "Der ganze Graph lässt sich nicht zeichnen, daher folgt diese Cypher-Abfrage PARENT_OF ab der HSBC Holdings plc: einige hundert Einheiten, bis zu sieben Stufen tief, live gelesen."
+      },
+      "gleifFamiliesSql": {
+        "title": "Alle Familien in SQL",
+        "description": "Dieselben Familien in SQL: jede oberste Mutter und wie viele Einheiten sie als Spitze ihrer Gruppe melden."
+      },
+      "gleifExample": {
+        "title": "Die Antwort in GraphQL",
+        "description": "Noch einmal die größten Familien, als GraphQL-Abfrage über die Sicht der Familien."
+      },
+      "gleifRecap": {
+        "title": "Was Sie gesehen haben",
+        "description": "Ein öffentliches Register mit Millionen Einheiten, als Graph bereitgestellt, ohne es zu kopieren: eine live gelesene Quelle, eine Beziehung für die Eigentumskette und Antworten in Polly, Cypher, SQL und GraphQL."
       }
     },
     "status": {
@@ -2282,6 +2330,10 @@
       "realcustomers": {
         "title": "Echte Kunden",
         "summary": "CRM, Abrechnung und Support führen jeweils eigene Datensätze eines Kunden; Beziehungen, Begriffe und Entitäten lösen sie zu den Kunden auf, die Sie wirklich haben."
+      },
+      "gleif": {
+        "title": "Wem gehört wer bei GLEIF",
+        "summary": "Wem gehört wer unter den juristischen Personen der Welt? Ganz GLEIF, live aus Regierungsdaten gelesen, als Cypher-Graph: die größten Konzernfamilien und der Eigentumsbaum einer Familie, gefragt über Polly."
       }
     }
   }

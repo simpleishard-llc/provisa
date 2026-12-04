@@ -242,6 +242,33 @@ AFFIRMATION = (
     ),
 )
 
+# The gleif demo's questions (REQ-2379): GLEIF's ownership graph, read live from AskAmerica. A
+# corporate family is an ultimate parent and the entities that report it as the top of their group.
+_HSBC_HOLDINGS = "'MLU0ZO3ML4LN2LL2TL39'"
+_HSBC_BANK_USA = "'1IE8VN30JCEQV1H4R804'"
+_ULTIMATE = "'IS_ULTIMATELY_CONSOLIDATED_BY'"
+GLEIF = (
+    Question(
+        "How many legal entities does GLEIF register, and how many corporate families are there?",
+        'SELECT COUNT(*) AS a FROM "gleif"."entities"',
+    ),
+    Question(
+        "Which ultimate parents have the most subsidiaries?",
+        'SELECT parent_legal_name AS a FROM "gleif"."view_families" '
+        'WHERE subsidiaries = (SELECT MAX(subsidiaries) FROM "gleif"."view_families")',
+    ),
+    Question(
+        "Draw HSBC Holdings plc's ownership tree.",
+        'SELECT child_legal_name AS a FROM "gleif"."parents" '
+        f"WHERE parent_lei = {_HSBC_HOLDINGS} AND relationship_type = 'IS_DIRECTLY_CONSOLIDATED_BY'",
+    ),
+    Question(
+        "Which entities share an ultimate parent with HSBC Bank USA?",
+        'SELECT p.parent_legal_name AS a FROM "gleif"."parents" AS p '
+        f"WHERE p.child_lei = {_HSBC_BANK_USA} AND p.relationship_type = {_ULTIMATE}",
+    ),
+)
+
 # Each named demo's questions, by its name (its directory under demo/named).
 QUESTIONS: dict[str, tuple[Question, ...]] = {
     "weblogs": WEBLOGS,
@@ -252,4 +279,5 @@ QUESTIONS: dict[str, tuple[Question, ...]] = {
     "banksecrecy": BANKSECRECY,
     "testdata": TESTDATA,
     "affirmation": AFFIRMATION,
+    "gleif": GLEIF,
 }

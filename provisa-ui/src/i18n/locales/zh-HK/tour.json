@@ -2137,6 +2137,54 @@
       "realcustomersEntityGraph": {
         "title": "從記錄到客戶",
         "description": "每條 CRM 記錄及其解析到的客戶，以圖的形式呈現：同一家公司的兩條記錄匯聚到一個客戶節點。"
+      },
+      "gleifScenario": {
+        "title": "誰擁有誰",
+        "description": "GLEIF(全球法律實體識別編碼體系)為每個法律實體分配一個 LEI,並記錄哪個實體合併哪個實體。本示範從 AskAmerica 的政府數據中即時讀取全部內容:不會向 Provisa 複製任何數據。"
+      },
+      "gleifEntities": {
+        "title": "每個 LEI 一個節點",
+        "description": "GLEIF 登記的每個法律實體(約 350 萬個)在這裏是一行,在圖中是一個節點。"
+      },
+      "gleifParents": {
+        "title": "擁有權邊",
+        "description": "每一行是一間附屬公司及其母公司:直接母公司,或位於集團頂端的最終母公司。"
+      },
+      "gleifParentOf": {
+        "title": "遍歷擁有權",
+        "description": "這個關係沿直接母公司的邊由母公司走到附屬公司,因此 Cypher 可以沿控股公司鏈追溯到任何深度。"
+      },
+      "gleifPollyCount": {
+        "title": "GLEIF 有多大?",
+        "description": "Polly 統計法律實體和企業集團(下面有實體的最終母公司)的數量,並顯示它執行的 SQL。它的答案在建立示範時產生,並隨示範一併儲存。"
+      },
+      "gleifPollyLargest": {
+        "title": "最大的集團",
+        "description": "接着,哪些最終母公司的附屬公司最多。大型銀行位居榜首。"
+      },
+      "gleifPollyTree": {
+        "title": "一個集團的樹",
+        "description": "Polly 繪製 HSBC Holdings plc 的擁有權樹,由控股公司經過每一層中間控股公司直到附屬公司。"
+      },
+      "gleifPollyShared": {
+        "title": "同一母公司下的姊妹公司",
+        "description": "哪些實體與 HSBC Bank USA 擁有同一個最終母公司:HSBC 集團中的每個實體,無論在鏈條中多深。"
+      },
+      "gleifFamilyGraph": {
+        "title": "以圖呈現的集團",
+        "description": "整個圖無法繪製,因此這個 Cypher 查詢由 HSBC Holdings plc 沿 PARENT_OF 遍歷:幾百個實體,最多七層,即時讀取。"
+      },
+      "gleifFamiliesSql": {
+        "title": "用 SQL 查看所有集團",
+        "description": "同樣的集團用 SQL 表示:每個最終母公司,以及有多少實體將其報告為本集團的頂端。"
+      },
+      "gleifExample": {
+        "title": "用 GraphQL 給出答案",
+        "description": "再次列出最大的集團,作為對集團檢視的 GraphQL 查詢。"
+      },
+      "gleifRecap": {
+        "title": "您看到了甚麼",
+        "description": "一個包含數百萬實體的公共登記冊,無需複製即以圖的形式提供:一個即時讀取的數據來源,一個用於遍歷擁有權的關係,以及 Polly、Cypher、SQL 和 GraphQL 中的答案。"
       }
     },
     "status": {
@@ -2282,6 +2330,10 @@
       "realcustomers": {
         "title": "真正的客戶",
         "summary": "CRM、賬單和支援系統各自保存客戶記錄；關係、術語和實體將它們解析為您真正擁有的客戶。"
+      },
+      "gleif": {
+        "title": "GLEIF 中誰擁有誰",
+        "summary": "全球法律實體之間誰擁有誰?從政府數據即時讀取整個 GLEIF,呈現為 Cypher 圖:最大的企業集團和一個集團的擁有權樹,透過 Polly 提問。"
       }
     }
   }

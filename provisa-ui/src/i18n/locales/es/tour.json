@@ -2138,6 +2138,54 @@
       "realcustomersEntityGraph": {
         "title": "De registros a clientes",
         "description": "Cada registro del CRM y el cliente al que se resuelve, como grafo: dos registros de una empresa se unen en un solo nodo de cliente."
+      },
+      "gleifScenario": {
+        "title": "Quién es dueño de quién",
+        "description": "GLEIF, el sistema mundial de Identificadores de Entidad Jurídica, asigna a cada entidad jurídica un LEI y registra qué entidad consolida a cuál. Esta demo lo lee todo en vivo de los datos gubernamentales de AskAmerica: no se copia nada en Provisa."
+      },
+      "gleifEntities": {
+        "title": "Un nodo por LEI",
+        "description": "Cada entidad jurídica registrada en GLEIF, unos tres millones y medio, es aquí una fila y un nodo del grafo."
+      },
+      "gleifParents": {
+        "title": "Las aristas de propiedad",
+        "description": "Cada fila es una filial y su matriz: su matriz directa o la matriz última en la cima de su grupo."
+      },
+      "gleifParentOf": {
+        "title": "Recorrer la propiedad",
+        "description": "Esta relación recorre las aristas de matriz directa de la matriz a la filial, así Cypher puede seguir una cadena de sociedades de cartera a cualquier profundidad."
+      },
+      "gleifPollyCount": {
+        "title": "¿Qué tamaño tiene GLEIF?",
+        "description": "Polly cuenta las entidades jurídicas y las familias corporativas, las matrices últimas con entidades por debajo, y muestra el SQL que ejecutó. Su respuesta se generó al construir la demo y se guarda con ella."
+      },
+      "gleifPollyLargest": {
+        "title": "Las familias más grandes",
+        "description": "A continuación, qué matrices últimas tienen más filiales. Los grandes bancos encabezan la lista."
+      },
+      "gleifPollyTree": {
+        "title": "El árbol de una familia",
+        "description": "Polly dibuja el árbol de propiedad de HSBC Holdings plc, desde la sociedad de cartera, pasando por cada sociedad intermedia, hasta sus filiales."
+      },
+      "gleifPollyShared": {
+        "title": "Hermanas bajo una matriz",
+        "description": "Qué entidades comparten matriz última con HSBC Bank USA: todas las entidades de la familia HSBC, por abajo que estén en la cadena."
+      },
+      "gleifFamilyGraph": {
+        "title": "La familia como grafo",
+        "description": "No se puede dibujar el grafo entero, así que esta consulta Cypher recorre PARENT_OF desde HSBC Holdings plc: unos cientos de entidades, hasta siete niveles, leídas en vivo."
+      },
+      "gleifFamiliesSql": {
+        "title": "Todas las familias en SQL",
+        "description": "Las mismas familias en SQL: cada matriz última y cuántas entidades la declaran como cima de su grupo."
+      },
+      "gleifExample": {
+        "title": "La respuesta en GraphQL",
+        "description": "De nuevo las familias más grandes, como consulta GraphQL sobre la vista de familias."
+      },
+      "gleifRecap": {
+        "title": "Lo que ha visto",
+        "description": "Un registro público de millones de entidades, servido como grafo sin copiarlo: una fuente leída en vivo, una relación para recorrer la propiedad y respuestas en Polly, Cypher, SQL y GraphQL."
       }
     },
     "status": {
@@ -2283,6 +2331,10 @@
       "realcustomers": {
         "title": "Clientes reales",
         "summary": "El CRM, la facturación y el soporte guardan cada uno sus propios registros de un cliente; relaciones, términos y entidades los resuelven en los clientes que realmente tiene."
+      },
+      "gleif": {
+        "title": "Quién es dueño de quién en GLEIF",
+        "summary": "¿Quién es dueño de quién entre las entidades jurídicas del mundo? Todo GLEIF, leído en vivo de datos gubernamentales, como grafo Cypher: las mayores familias corporativas y el árbol de propiedad de una familia, preguntado a Polly."
       }
     }
   }

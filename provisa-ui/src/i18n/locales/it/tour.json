@@ -2138,6 +2138,54 @@
       "realcustomersEntityGraph": {
         "title": "Dalle schede ai clienti",
         "description": "Ogni scheda CRM e il cliente a cui si risolve, come grafo: due schede della stessa azienda si incontrano in un unico nodo cliente."
+      },
+      "gleifScenario": {
+        "title": "Chi possiede chi",
+        "description": "GLEIF, il sistema mondiale dei Legal Entity Identifier, assegna a ogni entità giuridica un LEI e registra quale entità ne consolida un'altra. Questa demo legge tutto in diretta dai dati governativi di AskAmerica: nulla viene copiato in Provisa."
+      },
+      "gleifEntities": {
+        "title": "Un nodo per LEI",
+        "description": "Ogni entità giuridica registrata da GLEIF, circa tre milioni e mezzo, è qui una riga e un nodo del grafo."
+      },
+      "gleifParents": {
+        "title": "Gli archi di proprietà",
+        "description": "Ogni riga è una controllata e la sua controllante: la controllante diretta, o la capogruppo al vertice del suo gruppo."
+      },
+      "gleifParentOf": {
+        "title": "Percorrere la proprietà",
+        "description": "Questa relazione percorre gli archi di controllo diretto dalla controllante alla controllata, così Cypher può seguire una catena di holding a qualsiasi profondità."
+      },
+      "gleifPollyCount": {
+        "title": "Quanto è grande GLEIF?",
+        "description": "Polly conta le entità giuridiche e le famiglie societarie, le capogruppo con entità sotto di sé, e mostra l'SQL eseguito. La risposta è stata generata alla costruzione della demo ed è salvata con essa."
+      },
+      "gleifPollyLargest": {
+        "title": "Le famiglie più grandi",
+        "description": "Poi, quali capogruppo hanno più controllate. Le grandi banche guidano la classifica."
+      },
+      "gleifPollyTree": {
+        "title": "L'albero di una famiglia",
+        "description": "Polly disegna l'albero di proprietà di HSBC Holdings plc, dalla holding attraverso ogni holding intermedia fino alle controllate."
+      },
+      "gleifPollyShared": {
+        "title": "Sorelle sotto una capogruppo",
+        "description": "Quali entità condividono la capogruppo con HSBC Bank USA: ogni entità della famiglia HSBC, a qualunque livello della catena."
+      },
+      "gleifFamilyGraph": {
+        "title": "La famiglia come grafo",
+        "description": "L'intero grafo non si può disegnare, quindi questa query Cypher percorre PARENT_OF da HSBC Holdings plc: qualche centinaio di entità, fino a sette livelli, lette in diretta."
+      },
+      "gleifFamiliesSql": {
+        "title": "Tutte le famiglie in SQL",
+        "description": "Le stesse famiglie in SQL: ogni capogruppo e quante entità la indicano come vertice del proprio gruppo."
+      },
+      "gleifExample": {
+        "title": "La risposta in GraphQL",
+        "description": "Di nuovo le famiglie più grandi, come query GraphQL sulla vista delle famiglie."
+      },
+      "gleifRecap": {
+        "title": "Cosa hai visto",
+        "description": "Un registro pubblico di milioni di entità, servito come grafo senza copiarlo: una sorgente letta in diretta, una relazione per percorrere la proprietà e risposte in Polly, Cypher, SQL e GraphQL."
       }
     },
     "status": {
@@ -2283,6 +2331,10 @@
       "realcustomers": {
         "title": "Clienti reali",
         "summary": "CRM, fatturazione e assistenza tengono ciascuno le proprie schede di un cliente; relazioni, termini ed entità le risolvono nei clienti che ha davvero."
+      },
+      "gleif": {
+        "title": "Chi possiede chi in GLEIF",
+        "summary": "Chi possiede chi tra le entità giuridiche del mondo? Tutto GLEIF, letto in diretta dai dati governativi, come grafo Cypher: le maggiori famiglie societarie e l'albero di proprietà di una famiglia, chiesti a Polly."
       }
     }
   }

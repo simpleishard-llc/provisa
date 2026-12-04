@@ -1,0 +1,9 @@
+# The entities that report HSBC Holdings plc as their direct parent.
+query HsbcDirectSubsidiaries {
+  g__parents(where: { parentLei: { eq: "MLU0ZO3ML4LN2LL2TL39" }, relationshipType: { eq: "IS_DIRECTLY_CONSOLIDATED_BY" } }, limit: 100) {
+    childLei
+    childLegalName
+    childJurisdiction
+    ownershipPercentage
+  }
+}
