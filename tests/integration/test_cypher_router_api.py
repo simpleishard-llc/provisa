@@ -205,16 +205,24 @@ class TestGraphCounts:
             assert data["node_count"] == sum(counts)
 
     async def test_counts_domain_filter_sales_analytics_only(self, client):
+        """REQ-2376: a selection counts its domains and the system domains, nothing else."""
+        from provisa.security.rights import SYSTEM_DOMAINS
+
         resp = await client.get("/data/graph-counts", params={"domains": "sales-analytics"})
         assert resp.status_code == 200, resp.text
         data = resp.json()
         schema = await _schema(client)
+        admitted = {"sales-analytics"} | SYSTEM_DOMAINS
         sa_labels = {
             n["label"] for n in schema["node_labels"] if n["domain_id"] == "sales-analytics"
         }
-        assert set(data["label_counts"].keys()) <= sa_labels
+        admitted_labels = {n["label"] for n in schema["node_labels"] if n["domain_id"] in admitted}
+        assert sa_labels & set(data["label_counts"].keys()), data["label_counts"]
+        assert set(data["label_counts"].keys()) <= admitted_labels
 
     async def test_counts_domain_filter_excludes_other_domain(self, client):
+        from provisa.security.rights import SYSTEM_DOMAINS
+
         resp = await client.get("/data/graph-counts", params={"domains": "product-catalog"})
         assert resp.status_code == 200, resp.text
         data = resp.json()
@@ -225,9 +233,12 @@ class TestGraphCounts:
         sa_labels = {
             n["label"] for n in schema["node_labels"] if n["domain_id"] == "sales-analytics"
         }
-        assert not (set(data["label_counts"].keys()) & sa_labels) or pc_labels
-        # Nothing outside product-catalog should be present.
-        assert set(data["label_counts"].keys()) <= pc_labels
+        system_labels = {
+            n["label"] for n in schema["node_labels"] if n["domain_id"] in SYSTEM_DOMAINS
+        }
+        assert not (set(data["label_counts"].keys()) & sa_labels)
+        # REQ-2376: nothing outside product-catalog and the system domains is counted.
+        assert set(data["label_counts"].keys()) <= pc_labels | system_labels
 
     async def test_counts_scoped_by_analyst_role(self, client):
         """analyst lacks product-catalog domain_access — counts must omit those labels."""

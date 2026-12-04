@@ -70,6 +70,7 @@ def statement_placeholders(sql: str) -> tuple[int, ...]:
     inside a string, a quoted identifier, a comment or a dollar-quoted body is text, not a
     placeholder. Kept per statement text: a statement sent again with other values is not read
     again (REQ-1877)."""
+    # REQ-913: client-statement -- the placeholders the client wrote, read before any parse.
     numbers = {int(found["number"]) for found in _PLACEHOLDER_SCAN.finditer(sql) if found["number"]}
     return tuple(sorted(numbers))
 
@@ -246,6 +247,7 @@ def extract_relationship_guard_comment(sql: str) -> tuple[str, bool]:  # REQ-603
     opted_out = False
     out_parts: list[str] = []
     last = 0
+    # REQ-913: client-statement -- the client's own opt-out comment, which no tree holds.
     for m in _RELATIONSHIP_GUARD_RE.finditer(sql):
         # Parse-aware: the same text inside a string literal is inert — only a real comment opts out
         # (and only then does the role flag decide whether V002 is actually bypassed).

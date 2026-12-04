@@ -651,9 +651,9 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
                 # A VIEW wrapper prevents ClickHouse from pushing predicates to its PostgreSQL
                 # DATABASE engine in a JOIN, so parameter _nf_ conditions must reach the sidecar
                 # directly — the DATABASE name IS the live-view schema, no VIEW needed.
-                db_ident = ch_ident(schema)
-                for stmt in details["attach_ddl"]:
-                    self._backend.command(stmt.replace(ch_ident(details["local_schema"]), db_ident))
+                from provisa.federation.clickhouse_connectors import database_ddl
+
+                self._backend.command(database_ddl(schema, details["database_engine"]))
                 self._made_for(source.id, ("database", (schema,)))
                 return
             for stmt in details["attach_ddl"]:
@@ -673,10 +673,12 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
                     "MongoDB's ClickHouse engine cannot infer its schema"
                 )
             col_ddl = ", ".join(f"{ch_ident(n)} {t}" for n, t in columns)
+            # REQ-913: writer, the connector's table ENGINE clause (bind_table) is written as given.
             self._backend.command(
                 f"CREATE TABLE IF NOT EXISTS {staged} ({col_ddl}) ENGINE = {clause}"
             )
         else:  # file engine — ClickHouse infers the columns
+            # REQ-913: writer, the connector's table ENGINE clause (bind_table) is written as given.
             self._backend.command(f"CREATE TABLE IF NOT EXISTS {staged} ENGINE = {clause}")
         self._made_for(source.id, ("table", (self._staging, f"{schema}__{source.table_name}")))
         staged_node = table_node(self._staging, f"{schema}__{source.table_name}")

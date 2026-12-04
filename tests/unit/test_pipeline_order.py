@@ -12,6 +12,7 @@ optimization stage. A source whose tables the optimization inlined/pruned must N
 MUST be routed.
 """
 
+import sqlglot
 from provisa.compiler.sql_gen import CompilationContext, TableMeta
 from provisa.compiler.stage2 import (
     GovernanceContext,
@@ -77,6 +78,7 @@ def test_pre_optimization_two_sources_route_engine():
         source_dsns={"sales-pg": "dsnA", "lookup-pg": "dsnB"},  # distinct DBs → federated
         operator_floor={},
         statement="SELECT 1",
+        tree=sqlglot.parse_one("SELECT 1", read="postgres"),
     )
     assert decision.route == Route.ENGINE
 
@@ -94,6 +96,7 @@ def test_source_removed_by_optimization_is_not_routed():
         source_dsns={"sales-pg": "dsnA"},
         operator_floor={},
         statement="SELECT 1",
+        tree=sqlglot.parse_one("SELECT 1", read="postgres"),
     )
     assert decision.route == Route.DIRECT
     assert decision.source_id == "sales-pg"

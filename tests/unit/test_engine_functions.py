@@ -16,6 +16,7 @@ exist")."""
 
 # Requirements: REQ-345, REQ-423, REQ-2014
 
+import sqlglot
 import asyncio
 
 import pytest
@@ -69,9 +70,10 @@ def _sql(cypher: str) -> str:
     ],
 )
 def test_a_cypher_function_postgres_lacks_is_named(cypher, function):
-    assert uncomputable(_sql(cypher), "postgres") == function
+    sql = _sql(cypher)
+    assert uncomputable(sql, sqlglot.parse_one(sql, read="postgres"), "postgres") == function
     # The engines' own dialects compute them.
-    assert uncomputable(_sql(cypher), "trino") is None
+    assert uncomputable(sql, sqlglot.parse_one(sql, read="postgres"), "trino") is None
 
 
 @pytest.mark.parametrize(
@@ -83,7 +85,7 @@ def test_a_cypher_function_postgres_lacks_is_named(cypher, function):
     ],
 )
 def test_what_postgres_computes_is_not_named(sql):
-    assert uncomputable(sql, "postgres") is None
+    assert uncomputable(sql, sqlglot.parse_one(sql, read="postgres"), "postgres") is None
 
 
 @pytest.fixture
@@ -124,5 +126,5 @@ def test_the_engine_answers_a_map_and_a_list_function_over_the_meta_views(engine
 
 def test_cypher_range_is_the_engine_s_sequence_which_a_postgres_source_does_not_compute():
     sql = "SELECT x FROM UNNEST(SEQUENCE(1, 3)) AS t(x)"
-    assert uncomputable(sql, "postgres") == "sequence"
-    assert uncomputable(sql, "trino") is None
+    assert uncomputable(sql, sqlglot.parse_one(sql, read="postgres"), "postgres") == "sequence"
+    assert uncomputable(sql, sqlglot.parse_one(sql, read="postgres"), "trino") is None

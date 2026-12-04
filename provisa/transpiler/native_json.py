@@ -328,13 +328,13 @@ def strip_native_json(tree: exp.Expr, served_as_json: Callable[[exp.Expr], bool]
             node.replace(marked[0])
 
 
-def source_projection(columns: list, dialect: str) -> str:
-    """The select list that reads a source table's rows for landing (REQ-1965): ``*`` for a table
-    with no natively nested or subtyped column; otherwise every data column by name, each natively
-    nested one through this backend's to-JSON expression under its own name -- so the store
-    receives JSON, produced by the source or engine that holds the native value. ``columns`` are
-    the registered columns (``name``, ``native_filter_type``, the three hidden attributes and the
-    subtype).
+def source_projection(columns: list, dialect: str) -> list[exp.Expr]:
+    """The select list that reads a source table's rows for landing (REQ-1965), as nodes for
+    ``dialect``: ``*`` for a table with no natively nested or subtyped column; otherwise every
+    data column by name, each natively nested one through this backend's to-JSON expression under
+    its own name -- so the store receives JSON, produced by the source or engine that holds the
+    native value. ``columns`` are the registered columns (``name``, ``native_filter_type``, the
+    three hidden attributes and the subtype).
 
     REQ-2171: a subtyped column is read in its subtype's own form (``ir_types.landing_form``), or
     as its text where the dialect has none: landing is total (REQ-2337)."""
@@ -342,19 +342,26 @@ def source_projection(columns: list, dialect: str) -> str:
 
     data = [c for c in columns if getattr(c, "native_filter_type", None) is None]
     if not any(getattr(c, "native_type", None) or getattr(c, "subtype", None) for c in data):
-        return "*"
-    parts: list[str] = []
+        return [exp.Star()]
+    parts: list[exp.Expr] = []
     for c in data:
-        quoted = exp.to_identifier(c.name, quoted=True).sql(dialect=dialect)
+        column = exp.column(exp.to_identifier(c.name, quoted=True))
         native = getattr(c, "native_type", None)
         subtype = getattr(c, "subtype", None)
         if subtype:
-            form = landing_form(subtype, dialect)
-            parts.append(f"{form.format(col=quoted)} AS {quoted}")
+            # The subtype's landing form, its column a hole the column's node takes.
+            form = landing_form(subtype, dialect).format(col="__col")
+            parts.append(_named(fill(form, col=column, dialect=dialect), c.name))
             continue
         if not natively_nested(native):
-            parts.append(quoted)  # none recorded, or a character column's (REQ-1961)
+            parts.append(column)  # none recorded, or a character column's (REQ-1961)
             continue
         nested = NestedColumn(native, getattr(c, "array_depth", 0) or 0, c.element_type)
-        parts.append(f"{to_json_sql(quoted, nested, dialect, c.name)} AS {quoted}")
-    return ", ".join(parts)
+        # The backend's to-JSON form, its column a hole the column's node takes.
+        written = to_json_sql("__col", nested, dialect, c.name)
+        parts.append(_named(fill(written, col=column, dialect=dialect), c.name))
+    return parts
+
+
+def _named(value: exp.Expr, name: str) -> exp.Expr:
+    return exp.alias_(value, exp.to_identifier(name, quoted=True))

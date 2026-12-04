@@ -70,6 +70,7 @@ from provisa.core.egress import CountingWriter
 from provisa.core.pg_error import MARK, PostgresError, driver_sqlstate, from_engine
 from provisa.core.limits import request_timeout_for  # REQ-1905: pgwire's own request timeout
 from provisa.core.session_time_zone import bind_zone, reset_zone
+from provisa.pgwire.client_statement import ClientStatement
 from provisa.pgwire.session_zone import (
     UNKNOWN_ZONE,
     SessionZone,
@@ -2303,14 +2304,29 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
             self.call_scope.admit(sql)
         return self._with_org(lambda: self._describe_bound(sql, params))
 
-    def _with_source_enums(self, sql: str) -> str:
-        """``sql`` with its enum functions written over what the source declares (REQ-2171)."""
-        from provisa.transpiler.pg_forms_enum import marked_source_casts, with_source_enums
+    def _with_source_enums(self, statement: ClientStatement) -> ClientStatement:
+        """``statement`` with its enum functions written over what the source declares
+        (REQ-2171): the statement itself where it names none."""
+        from provisa.transpiler.pg_forms_enum import (
+            marked_source_casts,
+            names_source_enums,
+            with_source_enums,
+        )
 
         from provisa.api.app import state
 
         enums = state.pg_source_enums
-        return marked_source_casts(with_source_enums(sql, enums, self._registered_native), enums)
+        if not names_source_enums(statement.text, enums):
+            return statement
+        tree = statement.tree()
+        if tree is None:
+            return statement  # not PostgreSQL's grammar: nothing here reads it
+        named = with_source_enums(statement.text, tree, enums, self._registered_native)
+        written = marked_source_casts(named, enums)
+        if written is tree:
+            return statement
+        # What reads the statement next is handed its text, and the tree it was written from.
+        return ClientStatement(written.sql(dialect="postgres"), written)
 
     def _registered_native(self, table: Any, name: str) -> str | None:
         """The type the source gives a column of the table a statement names, read as governance
@@ -2338,7 +2354,7 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
         from provisa.pgwire.catalog import classify
 
         said = sql.strip()  # what the client sent: audit and logs record this, the engine reads sql
-        sql = self._with_source_enums(sql)
+        sql = self._with_source_enums(ClientStatement(sql)).text
         stripped = sql.strip()
         refuse_notifications(stripped)  # REQ-2167
         if _embedded_advisory_calls(stripped) is not None and not _placeholder_count(stripped):
@@ -2645,7 +2661,8 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
         # can never change the governed shape. Only the INTERCEPT catalog emulation (not a governed
         # query) reads the values inline.
         said = said or sql.strip()
-        sql = self._with_source_enums(sql)
+        statement = self._with_source_enums(ClientStatement(sql))
+        sql = statement.text
         if self.last_generated is not None:
             from provisa.pgwire.generated_keys import answered_lastval
 
@@ -2654,6 +2671,7 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
             answered = answered_lastval(sql, self.last_generated)
             if answered is not None:
                 sql, prepared = answered, None
+                statement = ClientStatement(sql)
         stripped = sql.strip()
         if xml_mapping.calls_one(stripped):
             # REQ-2167: each read the call makes is a statement of this session, governed here,
@@ -2673,7 +2691,7 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
                 if not self.transaction_open:
                     advisory_locks.LOCKS.end_transaction(self)  # its own transaction ended
         refuse_server_function(stripped)  # REQ-2167
-        refuse_other_zone(stripped, self.zone.current)  # REQ-2171
+        refuse_other_zone(statement, self.zone.current)  # REQ-2171
         advisory = _advisory_call(stripped)
         if advisory is not None:
             return self._advisory_answer(advisory, stripped, params)

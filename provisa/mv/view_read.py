@@ -515,12 +515,12 @@ def unnarrowed_view_bodies(
     these are the views :func:`semantic_statement` kept; for a read that acts for no role (an MV
     refresh builds a view whole) every view."""
     from provisa.compiler.view_expand import parse_marked, parsed_view, read_views  # noqa: PLC0415
-    from provisa.mv.bitemporal import as_of_view_map  # noqa: PLC0415
+    from provisa.mv.bitemporal import AsOf, view_read  # noqa: PLC0415
 
-    # A bitemporal view is read from its log: as of the request's time, else its current state
-    # (its entry in the view map). Never its stored rows, which are the log itself.
+    # A bitemporal view is read from its log, as a tree: as of the request's time, else its
+    # current state. Never its stored rows, which are the log itself.
     bitemporal = _bitemporal_reads(state)
-    as_of_reads = as_of_view_map(view_sql_map, bitemporal, as_of) if as_of else view_sql_map
+    point = AsOf.from_key(as_of) if as_of else None
     catalog = lowered_view_catalog(state)
     bodies: dict[str, str | exp.Expr] = {}
     pending = [parse_marked(sql)]
@@ -531,7 +531,8 @@ def unnarrowed_view_bodies(
         for view in sorted(read_views(tree, view_sql_map, view_catalog=catalog) - bodies.keys()):
             view_sql = view_sql_map[view]
             if view in bitemporal:
-                bodies[view] = as_of_reads[view]
+                log, spec = bitemporal[view]
+                bodies[view] = view_read(log, spec, point)
                 continue
             if view in _stored_reads(state):
                 bodies[view] = view_sql  # REQ-2131: a reading of its stored table
@@ -568,14 +569,13 @@ def read_views_at(sql: str, state: Any, travel: Any) -> str:
     under the reference's alias. A reference that says none is answered at the request's time by
     :func:`unnarrowed_view_bodies`."""
     from provisa.compiler.view_expand import parse_marked, view_of, view_table  # noqa: PLC0415
-    from provisa.mv.bitemporal import AsOf, view_read_sql  # noqa: PLC0415
+    from provisa.mv.bitemporal import AsOf, view_read  # noqa: PLC0415
     from provisa.mv.time_travel import as_travel  # noqa: PLC0415
 
     travel = as_travel(travel)
     reads = _bitemporal_reads(state)
     if not travel.by_alias or not reads:
         return sql
-    import sqlglot  # noqa: PLC0415
     from sqlglot import exp  # noqa: PLC0415
 
     tree = parse_marked(sql)
@@ -589,8 +589,8 @@ def read_views_at(sql: str, state: Any, travel: Any) -> str:
         at = travel.by_alias.get(alias.lower())
         if at is None:
             continue
-        mv_ref, spec = reads[view]
-        read = sqlglot.parse_one(view_read_sql(mv_ref, spec, AsOf.from_key(at)), read="postgres")
+        log, spec = reads[view]
+        read = view_read(log, spec, AsOf.from_key(at))
         node.replace(exp.Subquery(this=read, alias=exp.TableAlias(this=exp.to_identifier(alias))))
         changed = True
     return tree.sql(dialect="postgres") if changed else sql

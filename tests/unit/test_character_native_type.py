@@ -93,7 +93,6 @@ def test_a_character_column_is_no_nested_column_to_the_compiler():
 
 
 def test_a_character_column_is_landed_as_itself():
-    from provisa.transpiler.native_json import source_projection
 
     columns = [
         Column(
@@ -104,7 +103,7 @@ def test_a_character_column_is_landed_as_itself():
             visible_to=[],
         )
     ]
-    assert source_projection(columns, "postgres") == '"name"'
+    assert _select_list(columns, "postgres") == '"name"'
 
 
 def test_a_character_column_is_typed_by_graphql_as_its_model_type():
@@ -181,7 +180,6 @@ def test_a_composite_column_is_still_landed_as_json(native_type):
     """A named composite's type is recorded by its name, which states no shape (REQ-1965): it is
     nested all the same, and only a character type's recorded name is not."""
     from provisa.core.native_types import natively_nested
-    from provisa.transpiler.native_json import source_projection
 
     assert natively_nested(native_type)
     column = Column(
@@ -191,7 +189,7 @@ def test_a_composite_column_is_still_landed_as_json(native_type):
         native_platform="postgresql",
         visible_to=[],
     )
-    assert source_projection([column], "postgres") != '"ship_to"'
+    assert _select_list([column], "postgres") != '"ship_to"'
 
 
 @pytest.mark.parametrize(
@@ -202,3 +200,10 @@ def test_a_character_type_is_no_nested_type(native_type):
 
     assert not natively_nested(native_type)
     assert natively_nested(f"{native_type}[]")
+
+
+def _select_list(columns, dialect: str) -> str:
+    """native_json.source_projection's nodes, written in ``dialect``."""
+    from provisa.transpiler.native_json import source_projection
+
+    return ", ".join(node.sql(dialect=dialect) for node in source_projection(columns, dialect))

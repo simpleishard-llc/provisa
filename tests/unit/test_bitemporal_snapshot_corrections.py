@@ -21,7 +21,14 @@ from __future__ import annotations
 import duckdb
 import pytest
 
-from provisa.mv.bitemporal import MODE_SNAPSHOT, BitemporalSpec, view_read_sql
+from provisa.mv.bitemporal import MODE_SNAPSHOT, BitemporalSpec, view_read
+from sqlglot import exp
+
+
+def _read_sql(log: str, spec, as_of=None, dialect: str = "duckdb") -> str:
+    """The view read over ``log`` (a table reference), written for ``dialect``."""
+    return view_read(exp.to_table(log), spec, as_of).sql(dialect=dialect)
+
 
 pytestmark = pytest.mark.unit
 
@@ -46,7 +53,7 @@ def _log(rows: str):
 def _read(con, spec=_SPEC) -> list[tuple]:
     return con.execute(
         "SELECT exposure, CAST(recorded_at AS DATE) "
-        f"FROM ({view_read_sql('log', spec)}) t WHERE desk = 'rates'"
+        f"FROM ({_read_sql('log', spec)}) t WHERE desk = 'rates'"
     ).fetchall()
 
 
@@ -87,4 +94,4 @@ def test_a_correction_then_unchanged_refreshes_keeps_the_corrections_record():
 def test_a_snapshot_views_read_needs_its_columns():
     spec = BitemporalSpec(key=("desk",), mode=MODE_SNAPSHOT, valid_column="valid_from")
     with pytest.raises(ValueError, match="names no columns"):
-        view_read_sql("log", spec)
+        _read_sql("log", spec)

@@ -296,6 +296,7 @@ def test_sqlalchemy_run_cancels_via_the_psycopg2_connection() -> None:
     proxied.dbapi_connection = _fake_dbapi_conn("psycopg2.extensions", b)  # type: ignore[attr-defined]
     rt = SqlAlchemyFederationRuntime.__new__(SqlAlchemyFederationRuntime)
     rt._con = proxied  # type: ignore[attr-defined]
+    rt._con_lock = threading.Lock()  # type: ignore[attr-defined]
 
     # Production path: run()'s run_in_executor work runs inline on the request's connection loop,
     # so the request deadline bound by cl.run(timeout=...) is visible to it.
@@ -405,6 +406,7 @@ def test_sqlalchemy_mysql_kills_the_query_thread_on_a_side_connection(module) ->
     proxied.dbapi_connection = dbapi  # type: ignore[attr-defined]
     rt = SqlAlchemyFederationRuntime.__new__(SqlAlchemyFederationRuntime)
     rt._con = proxied  # type: ignore[attr-defined]
+    rt._con_lock = threading.Lock()  # type: ignore[attr-defined]
     rt._open_side_conn = lambda: _Side()  # type: ignore[method-assign]
 
     with connection_loop() as cl, pytest.raises(TimeoutError):

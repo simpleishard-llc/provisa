@@ -8,7 +8,7 @@
 
 The other suites test each piece; this drives the whole read chain end-to-end through the REAL
 components (no mocks of the compiler): refresh_mv materializes the append log on a DuckDB engine, the
-view's inline-expansion entry is the view_read_sql reconstruction (as app_rebuild wires it), a query
+view's inline-expansion entry is the view_read reconstruction (as app_rebuild wires it), a query
 referencing the view is put through the REAL expand_views, and the expanded SQL is executed on the
 engine. It asserts current-by-default reads and as-of time-travel reads return the right
 rows — the live create->materialize->query path, minus only the HTTP/control-plane layer.
@@ -27,10 +27,17 @@ import provisa.mv.refresh as refresh_mod
 from provisa.compiler.sql_gen import CompiledQuery
 from provisa.compiler.view_expand import VIEW_CATALOG, expand_views
 from provisa.executor.result import QueryResult
-from provisa.mv.bitemporal import BitemporalSpec, as_of_view_map, parse_as_of, view_read_sql
+from provisa.mv.bitemporal import BitemporalSpec, as_of_view_map, parse_as_of, view_read
 from provisa.mv.models import MVDefinition
-from provisa.mv.refresh import _target_ref, refresh_mv
+from provisa.mv.refresh import refresh_mv
 from provisa.mv.registry import MVRegistry
+from sqlglot import exp
+
+
+def _read_sql(log: str, spec, as_of=None, dialect: str = "duckdb") -> str:
+    """The view read over ``log`` (a table reference), written for ``dialect``."""
+    return view_read(exp.to_table(log), spec, as_of).sql(dialect=dialect)
+
 
 VIEW = "orders_v"
 # How a lowered query references the registered view: under the view's own catalog, the derived
@@ -116,9 +123,9 @@ async def _materialize(monkeypatch, mode: str):
         await refresh_mv(engine, mv, registry)
 
     # app_rebuild wires the view's inline-expansion entry to the reconstruction over the append log.
-    mv_ref = _target_ref(mv)
-    view_sql_map = {VIEW_KEY: view_read_sql(mv_ref, spec)}
-    bitemporal_reads = {VIEW_KEY: (mv_ref, spec)}
+    log = mv.stored_table()
+    view_sql_map = {VIEW_KEY: view_read(log, spec).sql(dialect="postgres")}
+    bitemporal_reads = {VIEW_KEY: (log, spec)}
     return con, view_sql_map, bitemporal_reads, spec
 
 

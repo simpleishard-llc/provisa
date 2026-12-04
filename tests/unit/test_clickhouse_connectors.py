@@ -63,7 +63,7 @@ def test_postgres_database_engine_ddl_and_local_schema():
         _src("shop", SourceType.postgresql, host="pg", port=5432, database="inventory")
     )
     ddl = d["attach_ddl"][0]
-    assert "ENGINE = PostgreSQL('pg:5432', 'inventory', 'u', 'p', 'public')" in ddl
+    assert "ENGINE=PostgreSQL('pg:5432', 'inventory', 'u', 'p', 'public')" in ddl
     assert 'CREATE DATABASE IF NOT EXISTS "ch_shop"' in ddl
     assert d["local_schema"] == "ch_shop"
     # REQ-1266/1529: another org's database carries its catalog name — its org.
@@ -86,14 +86,14 @@ def test_mysql_database_engine_ddl():
         _src("inv", SourceType.mysql, host="my", port=3306, database="stock")
     )
     ddl = d["attach_ddl"][0]
-    assert "ENGINE = MySQL('my:3306', 'stock', 'u', 'p')" in ddl
+    assert "ENGINE=MySQL('my:3306', 'stock', 'u', 'p')" in ddl
     assert d["local_schema"] == "ch_inv"
 
 
 def test_sqlite_database_engine_ddl_from_path():  # REQ-1178
     d = ClickHouseSqliteConnector().details(_src("app", SourceType.sqlite, path="/data/app.db"))
     assert d["attach_ddl"] == [
-        "CREATE DATABASE IF NOT EXISTS \"ch_app\" ENGINE = SQLite('/data/app.db')"
+        "CREATE DATABASE IF NOT EXISTS \"ch_app\" ENGINE=SQLite('/data/app.db')"
     ]
     assert d["local_schema"] == "ch_app"
     assert ClickHouseSqliteConnector().mechanism is Mechanism.ATTACH_RW

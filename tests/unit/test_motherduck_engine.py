@@ -102,7 +102,7 @@ def test_the_store_is_attached_on_the_engine_connection_once_it_is_signed_in(run
     assert runtime.loaded == ["motherduck"]
     assert runtime._con.statements == [  # noqa: SLF001
         ("SET GLOBAL motherduck_token = ?", ["tok-a"]),  # bound, in no statement's text
-        ("ATTACH 'md:shop' AS mat_store", None),
+        ("ATTACH 'md:shop' AS \"mat_store\"", None),
     ]
     assert isinstance(runtime._store_broker, EngineAttachedStore)  # noqa: SLF001
     runtime.ensure_materialize_attached()

@@ -14,19 +14,20 @@ No separate config. TableMeta.type_name → node label; JoinMeta → relationshi
 """
 
 from __future__ import annotations
-from provisa.compiler.sql_literals import sql_literal
 
 import json
 import re
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
+import sqlglot.expressions as exp
+
 from provisa.compiler.naming import (
     apply_cql_label as _apply_cql_label,
     apply_cql_property as _apply_cql_property,
 )
 from provisa.compiler import names_table as _names_table
-from provisa.compiler.sql_types import key_list
+from provisa.compiler.sql_types import json_key_side, key_list, reads_alias
 from provisa.core import domain_policy
 from provisa.compiler.complexity import api_source_types
 
@@ -236,12 +237,11 @@ class RelationshipMapping:
     source_constant: int | str | None = (
         None  # when set, use as literal join value instead of source column
     )
-    source_expr: str | None = (
-        None  # when set, use as raw SQL expression on source side; {alias} replaced with join alias
-    )
-    target_expr: str | None = (
-        None  # when set, use as raw SQL expression on target side; {alias} replaced with join alias
-    )
+    #: REQ-913: when set, the source side as a tree with an alias hole (JoinMeta.source_expr),
+    #: filled per use by ``sql_types.fill_alias``.
+    source_expr: exp.Expr | None = None
+    #: REQ-913: the target side likewise.
+    target_expr: exp.Expr | None = None
     many: bool = False  # True when cardinality is one-to-many (source is parent, target is array)
     via: JunctionMapping | None = None  # REQ-1586: set on a junction-backed edge, None on FK/PK
     #: A stored edge with one direction (a session relationship, REQ-2176): a directed pattern
@@ -291,7 +291,7 @@ class RelationshipMapping:
         (domain, name) pair. Such a link anchors every row of the source to one row of the
         target, so only a pattern naming it traverses it."""
         return self.source_constant is not None or (
-            self.source_expr is not None and "{alias}" not in self.source_expr
+            self.source_expr is not None and not reads_alias(self.source_expr)
         )
 
 
@@ -579,7 +579,6 @@ class CypherLabelMap:  # REQ-351, REQ-392, REQ-574
                         # must express: target_expr(source) = source_constant, not
                         # join_target_column = join_source_column (which is synthetic).
                         if rel.source_constant is not None and rel.target_expr is not None:
-                            escaped_lit = sql_literal(str(rel.source_constant), "postgres")
                             rev = RelationshipMapping(
                                 rel_type=rel.rel_type,
                                 source_label=rel.target_label,
@@ -589,7 +588,7 @@ class CypherLabelMap:  # REQ-351, REQ-392, REQ-574
                                 field_name=rel.field_name,
                                 alias=rel.alias,
                                 source_expr=rel.target_expr,
-                                target_expr=escaped_lit,
+                                target_expr=exp.Literal.string(str(rel.source_constant)),
                             )
                         else:
                             # The relationship read from its target: its join expressions and
@@ -1126,7 +1125,7 @@ def _build_relationship_mappings(
         src_json_key = getattr(join_meta, "source_json_key", None)
         _base_source_expr = getattr(join_meta, "source_expr", None)
         source_expr = (
-            f"JSON_EXTRACT_SCALAR({{alias}}.\"{join_meta.source_column}\", '$.{src_json_key}')"
+            json_key_side(join_meta.source_column, src_json_key)
             if src_json_key and _base_source_expr is None
             else _base_source_expr
         )
@@ -1375,9 +1374,7 @@ def _add_cross_domain_nodes(
         if rel_key not in relationships:
             _src_json_key = rel.get("source_json_key")
             _xsource_expr = (
-                f"JSON_EXTRACT_SCALAR({{alias}}.\"{rel['source_column']}\", '$.{_src_json_key}')"
-                if _src_json_key
-                else None
+                json_key_side(rel["source_column"], _src_json_key) if _src_json_key else None
             )
             xrel = RelationshipMapping(
                 rel_type=rel_type,

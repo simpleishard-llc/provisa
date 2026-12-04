@@ -22,6 +22,7 @@ import pytest
 
 from provisa.compiler.introspect import ColumnMetadata
 from provisa.core import domain_policy
+from tests.unit.join_side_trees import side
 
 ORDERS, PRODUCTS = 1, 2
 
@@ -168,8 +169,8 @@ def test_each_relationship_says_whether_it_links_from_a_constant(state, monkeypa
             join_source_column="__table_id__",
             join_target_column="table_query_name",
             field_name="_meta",
-            source_expr="('sales', 'orders')",
-            target_expr='({alias}."domain_id", {alias}."table_query_name")',
+            source_expr=side("('sales', 'orders')"),
+            target_expr=side('({alias}."domain_id", {alias}."table_query_name")'),
             **common,
         )
         label_map.relationships["LISTED_IN"] = RelationshipMapping(

@@ -33,9 +33,8 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Mapping
 
-import sqlglot
 import sqlglot.expressions as exp
-from sqlglot.errors import OptimizeError, ParseError
+from sqlglot.errors import OptimizeError
 from sqlglot.optimizer.scope import Scope, traverse_scope
 
 from provisa.core.pg_enum import SourceEnum, SourceEnums, named, of_oid
@@ -252,56 +251,67 @@ def _enum_call(call: exp.Anonymous, said: _Statement) -> exp.Expr | None:
     return None
 
 
-def with_source_enums(sql: str, enums: SourceEnums, table_type: TableType = _no_table) -> str:
-    """``sql`` with each enum function of a source's enum written over its labels and its type."""
-    # REQ-913: walk-test a read of the statement's text that decides only whether it is parsed
-    if not isinstance(enums, Mapping) or not enums or _CALLS_AN_ENUM.search(sql) is None:
-        return sql
-    try:
-        tree = sqlglot.parse_one(sql, read="postgres")
-    except ParseError:
-        return sql  # not PostgreSQL's grammar: nothing here reads it
-    said = _Statement(tree, enums, table_type)
+def names_source_enums(said: str, enums: SourceEnums) -> bool:
+    """Whether the statement ``said`` may hold anything :func:`with_source_enums` or
+    :func:`marked_source_casts` writes: an enum function, or a source enum's name."""
+    if not isinstance(enums, Mapping) or not enums:
+        return False
+    # REQ-913: walk-test a read of the statement's text that decides only whether it is walked
+    return _CALLS_AN_ENUM.search(said) is not None or any(name in said for _, name in enums)
+
+
+def with_source_enums(
+    said: str, tree: exp.Expr, enums: SourceEnums, table_type: TableType = _no_table
+) -> exp.Expr:
+    """``tree`` (``said`` its text) with each enum function of a source's enum written over its
+    labels and its type: a new tree where it writes one, else ``tree`` itself, never changed."""
+    # REQ-913: walk-test a read of the statement's text that decides only whether it is walked
+    if not isinstance(enums, Mapping) or not enums or _CALLS_AN_ENUM.search(said) is None:
+        return tree
+    written = tree.copy()
+    statement = _Statement(written, enums, table_type)
     changed = False
-    for node in reversed(list(tree.walk(bfs=True))):
-        written: exp.Expr | None = None
+    for node in reversed(list(written.walk(bfs=True))):
+        rewritten: exp.Expr | None = None
         if isinstance(node, exp.Anonymous) and not isinstance(node.parent, exp.Window):
-            written = _enum_call(node, said)
+            rewritten = _enum_call(node, statement)
         elif isinstance(node, (exp.Max, exp.Min)) and not isinstance(node.parent, exp.Window):
-            enum = said.of(node.this)
+            enum = statement.of(node.this)
             if enum is not None:
                 name = "max" if isinstance(node, exp.Max) else "min"
-                written = _typed(TYPED_VALUE, enum.oid, _form(f"pg_enum_{name}", enum, node.this))
-        if written is None:
+                rewritten = _typed(TYPED_VALUE, enum.oid, _form(f"pg_enum_{name}", enum, node.this))
+        if rewritten is None:
             continue
         changed = True
         qualified = node.parent if isinstance(node.parent, exp.Dot) else node
-        if qualified is tree:
-            return sql  # a call is no statement
-        qualified.replace(written)
-    return tree.sql(dialect="postgres") if changed else sql
+        if qualified is written:
+            return tree  # a call is no statement
+        qualified.replace(rewritten)
+    return written if changed else tree
 
 
-def marked_source_casts(sql: str, enums: SourceEnums) -> str:
-    """``sql`` with each cast to a source's enum, or to an array of one, written as a call of
-    SOURCE_CAST that names the type. A read alone: a write's casts are for its source."""
-    if not isinstance(enums, Mapping) or not any(name in sql for _, name in enums):
-        return sql
-    try:
-        tree = sqlglot.parse_one(sql, read="postgres")
-    except ParseError:
-        return sql  # not PostgreSQL's grammar: nothing here reads it
-    if not isinstance(tree, exp.Query):
-        return sql
+def marked_source_casts(tree: exp.Expr, enums: SourceEnums) -> exp.Expr:
+    """``tree`` with each cast to a source's enum, or to an array of one, written as a call of
+    SOURCE_CAST that names the type: a new tree where it writes one, else ``tree`` itself, never
+    changed. A read alone: a write's casts are for its source."""
+    if not isinstance(enums, Mapping) or not enums or not isinstance(tree, exp.Query):
+        return tree
+    if not any(
+        _of_type(enums, held)
+        for cast in tree.find_all(exp.Cast)
+        for held in cast.to.find_all(exp.DataType)
+    ):
+        return tree
+    written = tree.copy()
     casts = [
         cast
-        for cast in reversed(list(tree.find_all(exp.Cast)))
+        for cast in reversed(list(written.find_all(exp.Cast)))
         if any(_of_type(enums, held) for held in cast.to.find_all(exp.DataType))
     ]
     for cast in casts:
         shown = exp.Literal.string(cast.to.sql(dialect="postgres"))
         cast.replace(exp.Anonymous(this=SOURCE_CAST, expressions=[cast.this.copy(), shown]))
-    return tree.sql(dialect="postgres") if casts else sql
+    return written
 
 
 _POSTGRES_FORMS = {name: (params, forms[_OF[_P]]) for name, params, forms in ROWS}

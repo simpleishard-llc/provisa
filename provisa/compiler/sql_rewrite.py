@@ -175,11 +175,14 @@ def _table_ref(meta: TableMeta, use_catalog: bool) -> str:
     return f"{_q(meta.schema_name)}.{_q(meta.table_name)}"
 
 
-def travel_ref(ref: str, field_node: Any, variables: dict | None) -> str:  # REQ-1163
-    """``ref`` read at the time its GraphQL field's ``as_of`` / ``as_recorded`` arguments say,
-    in the SQL call form a relation's time travel is written in
-    (``"s"."t"(as_of => '…')``, provisa.mv.time_travel); ``ref`` itself when the field says none.
-    Each value is validated before it is written into the statement."""
+def travel_arguments(  # REQ-1163, REQ-913
+    field_node: Any,  # noqa: ANN401 -- a GraphQL FieldNode
+    variables: dict | None,
+) -> list[exp.Kwarg]:
+    """The time a GraphQL field's ``as_of`` / ``as_recorded`` arguments read its relation at, as
+    the named arguments of the SQL call form a relation's time travel is written in
+    (``"s"."t"(as_of => '…')``, provisa.mv.time_travel); none when the field says none. Each
+    value is validated before it is put in the statement."""
     from provisa.compiler.sql_where import _extract_value
     from provisa.mv.bitemporal import parse_as_of, parse_as_recorded
 
@@ -188,7 +191,7 @@ def travel_ref(ref: str, field_node: Any, variables: dict | None) -> str:  # REQ
         for a in (field_node.arguments or ())
         if a.name.value in ("as_of", "as_recorded")
     }
-    parts: list[str] = []
+    arguments: list[exp.Kwarg] = []
     for name, parse in (("as_of", parse_as_of), ("as_recorded", parse_as_recorded)):
         value = said.get(name)
         if value is None:
@@ -196,8 +199,8 @@ def travel_ref(ref: str, field_node: Any, variables: dict | None) -> str:  # REQ
         if not isinstance(value, str):
             raise ValueError(f"{name} takes an ISO 8601 time, not {value!r}")
         parse(value)
-        parts.append(f"{name} => '{value}'")
-    return f"{ref}({', '.join(parts)})" if parts else ref
+        arguments.append(exp.Kwarg(this=exp.Var(this=name), expression=exp.Literal.string(value)))
+    return arguments
 
 
 def semantic_table_name(meta: TableMeta) -> str:  # REQ-641
@@ -233,7 +236,7 @@ def _ident_name(ident: Any) -> str | None:
 
 def _table_name_ident(table: exp.Table) -> exp.Identifier | None:
     """The identifier naming ``table``: its own, or the call's for a relation read in the call form
-    time travel writes (``"s"."t"(as_of => ...)``, :func:`travel_ref`). None for a function in FROM."""
+    time travel writes (``"s"."t"(as_of => ...)``, :func:`travel_arguments`). None for a function in FROM."""
     this = table.this
     if isinstance(this, exp.Anonymous):
         this = this.this
@@ -1220,22 +1223,13 @@ FLAT_NAMESPACE_SOURCES: frozenset[str] = frozenset({"sqlite"})
 UPPER_FOLDING_SOURCES: frozenset[str] = frozenset({"saphana"})
 
 
-def strip_schema(sql: str) -> str:  # REQ-1361
-    """Drop the schema segment from every table ref: "schema"."table" → "table".
-
-    Structural, AST-only, mirrors strip_catalog: used to lower a DIRECT-routed mutation/query onto
-    a FLAT_NAMESPACE_SOURCES driver (sqlite via the generic SQLAlchemy fallback), whose connection
-    is already scoped to the one physical file — the schema segment is unresolvable there.
-    """
-    import sqlglot
-
-    tree = sqlglot.parse_one(sql, read="postgres")
-    return strip_schema_tree(tree).sql(dialect="postgres")
-
-
 def strip_schema_tree(tree: exp.Expr) -> exp.Expr:  # REQ-1361, REQ-913
-    """:func:`strip_schema` on the statement's tree, in place; the statement returned is
-    ``tree``."""
+    """Drop the schema segment from every table ref of the statement ``tree``, in place:
+    "schema"."table" → "table"; the statement returned is ``tree``.
+
+    Structural, mirroring strip_catalog: used to lower a DIRECT-routed mutation/query onto a
+    FLAT_NAMESPACE_SOURCES driver (sqlite via the generic SQLAlchemy fallback), whose connection
+    is already scoped to the one physical file -- the schema segment is unresolvable there."""
     for tbl in tree.find_all(exp.Table):
         if tbl.args.get("db") is not None:
             tbl.set("db", None)
@@ -1420,7 +1414,7 @@ def propagate_literal_join_predicates(  # REQ-1880
     two plain columns is propagated across -- see ``_equi_join_columns`` for why LEFT/RIGHT/FULL
     OUTER must not be.
 
-    A relationship field's grouped read (``sql_selection.rel_read``), LEFT JOINed by key, takes
+    A relationship field's grouped read (``sql_selection.grouped_read``), LEFT JOINed by key, takes
     the outer literal conjunct on its key too, see ``_propagate_into_reads``.
     """
     if not eligible_targets:
@@ -1602,7 +1596,7 @@ def _propagate_into_correlated_subqueries(
 
 def read_keys(join: exp.Join) -> list[tuple[exp.Column, exp.Column]] | None:
     """(the read's key column, the outer column it equals) for each conjunct of a grouped read's
-    LEFT JOIN (``sql_selection.rel_read``: ``ON r._key0 = t0.k AND ...``); None for any other
+    LEFT JOIN (``sql_selection.grouped_read``: ``ON r._key0 = t0.k AND ...``); None for any other
     join."""
     from provisa.compiler.sql_selection import READ_KEY
 
@@ -1670,7 +1664,7 @@ def _propagate_into_reads(
     allow_params: bool,
 ) -> bool:
     """REQ-1880 (amended, #362): the literal propagation into a relationship field's grouped read
-    (``sql_selection.rel_read``), the form every nested relationship compiles to: a derived table
+    (``sql_selection.grouped_read``), the form every nested relationship compiles to: a derived table
     of the target's rows keyed by the join column, LEFT JOINed on ``r._key0 = t0.k``.
 
     Safe for the same reason as the join rule: only outer rows that pass the outer WHERE are

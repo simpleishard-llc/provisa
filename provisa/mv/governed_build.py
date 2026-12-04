@@ -95,8 +95,9 @@ async def _transformed_shape_sql(mv: "MVDefinition", plan: Any, engine: Any) -> 
 async def _transformed_rows_sql(state: Any, mv: "MVDefinition", plan: Any, engine: Any) -> str:
     """The engine statement that reads ``plan``'s rows, its column transforms applied: the rows
     landed in the org's cache schema for the build, dropped after it."""
+    import sqlglot.expressions as exp
+
     from provisa.api_source.engine_cache import (
-        _table_ref,
         cache_location,
         ensure_cache_schema,
         org_cache_schema,
@@ -121,7 +122,12 @@ async def _transformed_rows_sql(state: Any, mv: "MVDefinition", plan: Any, engin
     await engine.land_source_table(schema=loc.schema, table=table, columns=columns, rows=rows)
     # The build that reads it runs now; an hour outlasts it.
     schedule_drop(engine, loc, table, 3600, RedirectConfig.from_env())
-    return f"SELECT * FROM {_table_ref(loc, table, engine.dialect)}"
+    landed = exp.Table(
+        this=exp.to_identifier(table, quoted=True),
+        db=exp.to_identifier(loc.schema),
+        catalog=exp.to_identifier(loc.catalog),
+    )
+    return exp.select(exp.Star()).from_(landed).sql(dialect=engine.dialect)
 
 
 def staged_table(mv: "MVDefinition") -> str:

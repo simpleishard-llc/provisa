@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import sqlglot
 import time
 from enum import Enum
 from typing import Any
@@ -198,6 +199,7 @@ def assert_router_does_not_attempt_virtual(shared_data: dict) -> None:
         source_dialects={"openapi_orders": ""},
         operator_floor={},
         statement="SELECT 1",
+        tree=sqlglot.parse_one("SELECT 1", read="postgres"),
     )
     assert decision.route == Route.ENGINE, decision
     assert decision.reason.startswith("landed: trusted_to_answer:"), decision.reason
