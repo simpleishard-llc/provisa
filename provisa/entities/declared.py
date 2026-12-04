@@ -118,6 +118,7 @@ async def _ground(
         role=grounding.role,
         key_space=grounding.key_space,
         survivorship=grounding.survivorship,
+        separator=grounding.separator,
         by=None,
     )
 
@@ -253,6 +254,7 @@ async def declared(conn: "Connection", name_of: dict[int, str]) -> dict[int, dic
                         "role": g.role,
                         "key_space": g.key_space,
                         "survivorship": g.survivorship,
+                        "separator": g.separator,
                         "term": None if g.term_id == entity["term_id"] else terms[g.term_id],
                     }
                     # By what names each grounding, never its serial: the same model reads the same.
