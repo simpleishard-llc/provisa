@@ -48,7 +48,8 @@ def test_the_navigate_tool_names_both_tabs_and_says_their_results_come_back():
     assert "no setup cell" not in described
     assert "already has provisa_client" not in described
     assert (
-        "A Notebook kernel gives only the %%sql, %%graphql and %%cypher cell magics for free: "
+        "A Notebook kernel gives only the %%sql, %%graphql, %%cypher and %%sparql cell magics "
+        "for free: "
         "it does not have provisa_client imported or signed in, so notebook code that uses "
         "provisa_client directly (provisa_client.query(...) for a DataFrame, and so on) begins "
         "with `import provisa_client` and `provisa_client.sign_in()`, exactly like the Python "
@@ -72,6 +73,7 @@ def test_the_system_prompt_names_both_tabs_and_how_to_choose():
     assert "already has provisa_client" not in s
     assert (
         "start notebook code that uses provisa_client directly with the same two lines (a "
-        "Notebook kernel gives only the %%sql, %%graphql and %%cypher cell magics for free, not "
+        "Notebook kernel gives only the %%sql, %%graphql, %%cypher and %%sparql cell magics "
+        "for free, not "
         "provisa_client; cells that use only the magics need neither)" in s
     )
