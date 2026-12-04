@@ -273,6 +273,9 @@
     "edgeAliasLabel": "Name der Entitätskante",
     "edgeAliasFormat": "Verwenden Sie Großbuchstaben mit Unterstrichen, etwa WORKS_FOR.",
     "edgeProposed": "Vorgeschlagen",
-    "confirmEdge": "Bestätigen"
+    "confirmEdge": "Bestätigen",
+    "rejectEdge": "Ablehnen",
+    "rejectedEdges": "Abgelehnt",
+    "restoreEdge": "Wiederherstellen"
   }
 }

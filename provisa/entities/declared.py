@@ -32,7 +32,7 @@ from sqlalchemy import select
 
 from provisa.core.schema_org import entity_groundings, glossary_term_refs, glossary_terms
 from provisa.entities import groundings, store
-from provisa.entities.model import DEFAULT_BLOCK_SIZE_LIMIT, ENTITIES_DOMAIN_ID
+from provisa.entities.model import DEFAULT_BLOCK_SIZE_LIMIT, ENTITIES_DOMAIN_ID, KEY_ROLE
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
@@ -123,10 +123,15 @@ async def _ground(
 
 
 async def _canonical(conn: "Connection", entity: str, decl: "EntityBlockConfig") -> list[dict]:
+    """The declared canonical sources; a keyed entity declaring none takes its authoritative key,
+    its one canonical source (REQ-2281 amended 2026-12-03)."""
+    listed = [(c.table, c.column) for c in decl.canonical]
+    if decl.kind == "keyed" and not listed:
+        listed = [(g.table, g.column) for g in decl.groundings if g.role == KEY_ROLE]
     out = []
-    for item in decl.canonical:
-        table = await _table(conn, entity, item.table)
-        out.append({"table_id": int(table["id"]), "column_name": item.column})
+    for table_name, column in listed:
+        table = await _table(conn, entity, table_name)
+        out.append({"table_id": int(table["id"]), "column_name": column})
     return out
 
 
@@ -157,16 +162,18 @@ async def declare(conn: "Connection", term: str, decl: "EntityBlockConfig") -> s
     confirmed, the entity created or updated, its canonical sources, closed setting and aliases
     set. Returns its name, the term's. Within the caller's transaction."""
     entity = term.strip().lower()
-    if decl.kind != "resolved":
-        # REQ-2281 (amended 2026-12-03, keyed entities: amendment cddda6318b): the block holds the
-        # kind, and a keyed entity's build path is its own job; until it lands it is refused.
-        raise EntityDeclarationRefused(entity, f"kind {decl.kind!r} is not built yet")
     tables = {g.table: await _table(conn, entity, g.table) for g in decl.groundings}
     near = {ENTITIES_DOMAIN_ID} | {str(t["domain_id"]) for t in tables.values()}
     term_id = await _term(conn, entity, term, near)
     settings = _settings(decl)
     try:
         held = await store.get_entity(conn, entity)
+        if held is not None and held["kind"] != decl.kind:
+            # REQ-2281 (amended 2026-12-03): the kind is chosen when the entity is made; a keyed
+            # entity's authoritative key and a resolved one's text groundings exclude each other.
+            raise EntityDeclarationRefused(
+                entity, f"is {held['kind']} in the store, so it cannot be declared {decl.kind}"
+            )
         if held is not None:
             # Before the groundings: an identifier kind is confirmed against the entity's rules.
             await store.update_entity(conn, entity, **settings)
@@ -183,6 +190,7 @@ async def declare(conn: "Connection", term: str, decl: "EntityBlockConfig") -> s
                 name_frequency_threshold=decl.name_frequency_threshold,
                 blocking_keys=decl.blocking_keys,
                 block_size_limit=settings["block_size_limit"],
+                kind=decl.kind,
                 by=None,
             )
             if created != entity:

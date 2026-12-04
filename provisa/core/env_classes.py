@@ -287,6 +287,8 @@ NEVER_RUNTIME: frozenset[str] = frozenset(
         "checker_latest_runs",
         # REQ-2158: its own members' latest declared-logical-type checks.
         "contract_type_checks",
+        # REQ-2371: its own relationships' latest scheduled kind checks.
+        "relationship_check_runs",
         # REQ-2147: its own scans for sensitive values inside text, and the hints they left.
         "profiler_sensitive_scans",
         "profiler_sensitive_hints",

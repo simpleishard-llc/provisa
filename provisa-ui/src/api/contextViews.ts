@@ -116,10 +116,23 @@ export interface SuspiciousRelationship {
   kinds: string[];
 }
 
+/** REQ-2371 (amended 2026-12-03, kind checks run on demand and on a schedule): the latest
+ * scheduled run -- when it ran, each check's count of findings, and the checks it did not run. */
+export interface ScheduledRelationshipChecks {
+  ran_at: string;
+  counts: Record<RelationshipCheck, number>;
+  unread: number;
+}
+
 /** REQ-2371 (Context Health): the suspicious relationships; ``unread`` counts the data checks
- * not run over a table or column the caller does not read. */
+ * not run over a table or column the caller does not read; ``scheduled`` is the latest scheduled
+ * run's counts, null before the first. */
 export const fetchSuspiciousRelationships = () =>
-  get<{ suspicious: SuspiciousRelationship[]; unread: number }>(
+  get<{
+    suspicious: SuspiciousRelationship[];
+    unread: number;
+    scheduled: ScheduledRelationshipChecks | null;
+  }>(
     "fetchSuspiciousRelationships",
     "/admin/relationships/suspicious",
   );

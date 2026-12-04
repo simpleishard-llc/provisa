@@ -273,6 +273,9 @@
     "edgeAliasLabel": "Entity edge name",
     "edgeAliasFormat": "Use upper snake case, such as WORKS_FOR.",
     "edgeProposed": "Proposed",
-    "confirmEdge": "Confirm"
+    "confirmEdge": "Confirm",
+    "rejectEdge": "Reject",
+    "rejectedEdges": "Rejected",
+    "restoreEdge": "Restore"
   }
 }

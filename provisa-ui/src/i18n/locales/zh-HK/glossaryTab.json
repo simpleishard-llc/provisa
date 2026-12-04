@@ -273,6 +273,9 @@
     "edgeAliasLabel": "實體邊名稱",
     "edgeAliasFormat": "請使用大寫字母加底線，例如 WORKS_FOR。",
     "edgeProposed": "已提議",
-    "confirmEdge": "確認"
+    "confirmEdge": "確認",
+    "rejectEdge": "拒絕",
+    "rejectedEdges": "已拒絕",
+    "restoreEdge": "還原"
   }
 }

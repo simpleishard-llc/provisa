@@ -273,6 +273,9 @@
     "edgeAliasLabel": "एंटिटी किनारे का नाम",
     "edgeAliasFormat": "अंडरस्कोर वाले बड़े अक्षरों का उपयोग करें, जैसे WORKS_FOR।",
     "edgeProposed": "प्रस्तावित",
-    "confirmEdge": "पुष्टि करें"
+    "confirmEdge": "पुष्टि करें",
+    "rejectEdge": "अस्वीकार करें",
+    "rejectedEdges": "अस्वीकृत",
+    "restoreEdge": "पुनर्स्थापित करें"
   }
 }

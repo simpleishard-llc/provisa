@@ -287,6 +287,9 @@
     "edgeAliasLabel": "Nome dell'arco di entità",
     "edgeAliasFormat": "Usa lettere maiuscole con trattini bassi, come WORKS_FOR.",
     "edgeProposed": "Proposto",
-    "confirmEdge": "Conferma"
+    "confirmEdge": "Conferma",
+    "rejectEdge": "Rifiuta",
+    "rejectedEdges": "Rifiutate",
+    "restoreEdge": "Ripristina"
   }
 }

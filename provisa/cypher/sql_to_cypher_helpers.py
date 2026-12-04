@@ -33,6 +33,22 @@ class UntranslatableSubquery(Exception):
     """
 
 
+class UnresolvedRelationship(Exception):  # REQ-464
+    """A join pair no one relationship type resolves: the statement has no Cypher form.
+
+    An anonymous hop (``-[]-``) in its place would match whichever edge joins the two labels, so
+    the statement is refused, naming the pair. semantic_sql_to_cypher does not catch it; its
+    caller reports it.
+    """
+
+    def __init__(self, src_label: str | None, tgt_label: str | None) -> None:
+        self.src_label = src_label
+        self.tgt_label = tgt_label
+        super().__init__(
+            f"no Cypher form: no one relationship type joins {src_label or '?'} to {tgt_label or '?'}"
+        )
+
+
 def _resolve_label(
     tbl: exp.Table,
     domain_to_label: dict[tuple[str, str], str],
@@ -83,8 +99,8 @@ def rel_pattern(  # REQ-464
     label — a junction table, or two foreign keys onto one table — and the last-writer-wins map
     answered with a real-but-wrong type: a playgroup-membership join came out as
     ``(:Playgroups)-[:SHARES_ENCLOSURE]->(:Pets)``. When the pair resolves only in reverse the
-    arrow flips; when it does not resolve, or the pair itself is ambiguous, the pattern is
-    anonymous and undirected, which still matches the intended edge instead of naming another one.
+    arrow flips; when it does not resolve, or the pair itself is ambiguous, the statement has no
+    Cypher form and :class:`UnresolvedRelationship` names the pair.
     """
     if rel_type is not None:
         return f"-[:{rel_type}]->"
@@ -95,7 +111,7 @@ def rel_pattern(  # REQ-464
         reverse = src_tgt_to_rel.get((tgt_label, src_label))
         if reverse is not None:
             return f"<-[:{reverse}]-"
-    return "-[]-"
+    raise UnresolvedRelationship(src_label, tgt_label)
 
 
 def _src_alias_from_on(

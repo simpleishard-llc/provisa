@@ -57,8 +57,13 @@
     "relationshipsUnread_few": "Проверок по данным, которые вы не можете читать, не выполнено: {{count}}",
     "relationshipsUnread_many": "Проверок по данным, которые вы не можете читать, не выполнено: {{count}}",
     "relationshipsUnread_other": "Проверок по данным, которые вы не можете читать, не выполнено: {{count}}",
+    "relationshipsScheduled": "Находки планового запуска от {{when}}",
+    "relationshipsScheduledNone": "Плановые проверки ещё не выполнялись",
     "unresolvableTitle": "Таблицы сущностей без ключа",
     "unresolvableCount": "Таблицы, строки которых нельзя найти",
-    "unresolvableTable": "{{entity}} в {{domain}}: у {{table}} ({{columns}}) нет ключа"
+    "unresolvableTable": "{{entity}} в {{domain}}: у {{table}} ({{columns}}) нет ключа",
+    "entitiesTitle": "Сущности",
+    "entitiesResolved": "Разрешённые между источниками",
+    "entitiesKeyed": "С ключом авторитетного источника"
   }
 }

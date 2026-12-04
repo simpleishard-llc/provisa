@@ -18,7 +18,7 @@ checked first, by the steps the Cypher endpoint runs before executing anything: 
 run never reaches the page, and Polly is answered with the real error.
 """
 
-# Requirements: REQ-1848, REQ-1795
+# Requirements: REQ-1848, REQ-1795, REQ-2376
 
 from __future__ import annotations
 
@@ -201,6 +201,15 @@ async def test_the_shapes_that_do_not_run_here_are_refused_with_the_real_error(s
     )
     problem = await cypher_read_problem(state, _ROLE, query)
     assert problem is not None and problem.strip(), query
+
+
+async def test_a_node_of_no_label_is_refused_with_how_to_name_it(state):
+    """REQ-2376 (amended 2026-12-03): a query Polly writes names every label it reaches; a free end
+    reaches only what the user's domain filter selects."""
+    label = await _labels(state)
+    query = f"MATCH (o:{label['orders']})-[r:PLACED_BY]->(c) RETURN o, r, c"
+    problem = await cypher_read_problem(state, _ROLE, query)
+    assert problem is not None and "the node (c) names no label" in problem
 
 
 async def test_a_backticked_label_reads_as_the_same_two_labels(state):

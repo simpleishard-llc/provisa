@@ -8,7 +8,7 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""Importing provisa_client in an IPython kernel registers %%sql, %%graphql and %%cypher, so the
+"""Importing provisa_client in an IPython kernel registers %%sql, %%graphql, %%cypher and %%sparql, so the
 shipped notebook runs in a desktop Jupyter with no %load_ext cell; in plain Python the import
 registers nothing and leaves IPython unimported. Each case runs in its own interpreter, so the
 import is a fresh one and no other test's shell is in play."""
@@ -38,20 +38,20 @@ def _run(script: str) -> str:
     return done.stdout
 
 
-def test_importing_in_an_ipython_shell_registers_the_three_cell_magics():
+def test_importing_in_an_ipython_shell_registers_the_four_cell_magics():
     out = _run(
         """
         from IPython.core.interactiveshell import InteractiveShell
 
         ip = InteractiveShell.instance()
-        assert not {"sql", "graphql", "cypher"} & set(ip.magics_manager.magics["cell"])
+        assert not {"sql", "graphql", "cypher", "sparql"} & set(ip.magics_manager.magics["cell"])
         import provisa_client
 
-        print(sorted({"sql", "graphql", "cypher"} & set(ip.magics_manager.magics["cell"])))
+        print(sorted({"sql", "graphql", "cypher", "sparql"} & set(ip.magics_manager.magics["cell"])))
         print(ip.extension_manager.load_extension("provisa_client"))
         """
     )
-    assert out.splitlines() == ["['cypher', 'graphql', 'sql']", "already loaded"]
+    assert out.splitlines() == ["['cypher', 'graphql', 'sparql', 'sql']", "already loaded"]
 
 
 def test_importing_in_plain_python_registers_nothing_and_leaves_ipython_unimported():

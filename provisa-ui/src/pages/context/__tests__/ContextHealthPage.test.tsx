@@ -30,6 +30,7 @@ const api = vi.hoisted(() => ({
   fetchReviewsDue: vi.fn(),
   fetchSyncing: vi.fn(),
   fetchReview: vi.fn(),
+  fetchEntities: vi.fn(),
   fetchEntityVetoes: vi.fn(),
   fetchUnresolvableTables: vi.fn(),
   fetchEntityBlocks: vi.fn(),
@@ -49,6 +50,7 @@ vi.mock("../../../api/contextViews", async (importOriginal) => ({
 }));
 vi.mock("../../../api/entities", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/entities")>()),
+  fetchEntities: api.fetchEntities,
   fetchEntityVetoes: api.fetchEntityVetoes,
   fetchUnresolvableTables: api.fetchUnresolvableTables,
   fetchEntityBlocks: api.fetchEntityBlocks,
@@ -199,6 +201,17 @@ beforeEach(() => {
       },
     ],
     unread: 1,
+    scheduled: {
+      ran_at: "2026-12-03T04:00:00Z",
+      counts: {
+        name_kinds_disagree: 1,
+        lookup_key_repeats: 2,
+        lookup_key_missing: 1,
+        hierarchy_cycle: 0,
+        two_parents: 0,
+      },
+      unread: 0,
+    },
   });
   api.fetchEntityVetoes.mockResolvedValue({
     vetoes: [
@@ -227,6 +240,14 @@ beforeEach(() => {
       },
     ],
     hidden_count: 2,
+  });
+  api.fetchEntities.mockResolvedValue({
+    can_create: true,
+    entities: [
+      { name: "party", kind: "resolved" },
+      { name: "inquiry", kind: "keyed" },
+      { name: "order", kind: "keyed" },
+    ],
   });
   api.fetchUnresolvableTables.mockResolvedValue({
     tables: [
@@ -620,12 +641,54 @@ describe("Context Health's suspicious relationships (REQ-2371)", () => {
     );
   });
 
+  it("counts the findings of the latest scheduled run (amended 2026-12-03)", async () => {
+    auth.capabilities = ["glossary_read", "table_registration"];
+    render(<ContextHealthPage />);
+    expect(await count("health-relationships-scheduled")).toHaveTextContent("4");
+    expect(screen.getByTestId("health-relationships")).toHaveTextContent(
+      "Findings at the scheduled run of",
+    );
+  });
+
+  it("says when no scheduled run has happened yet", async () => {
+    auth.capabilities = ["glossary_read", "table_registration"];
+    api.fetchSuspiciousRelationships.mockResolvedValueOnce({
+      suspicious: [],
+      unread: 0,
+      scheduled: null,
+    });
+    render(<ContextHealthPage />);
+    expect(await count("health-relationships-scheduled-none")).toHaveTextContent(
+      "The scheduled checks have not run yet",
+    );
+  });
+
   it("is not drawn for a viewer without table_registration", async () => {
     api.fetchSuspiciousRelationships.mockClear();
     render(<ContextHealthPage />);
     await count("health-terms-agent-visible");
     expect(screen.queryByTestId("health-relationships")).not.toBeInTheDocument();
     expect(api.fetchSuspiciousRelationships).not.toHaveBeenCalled();
+  });
+});
+
+describe("Context Health's entities by kind (REQ-2281, amended 2026-12-03)", () => {
+  it("counts keyed entities as keyed, apart from the resolved ones", async () => {
+    auth.capabilities = ["glossary_read", "table_registration"];
+    render(<ContextHealthPage />);
+    expect(await count("health-entities-resolved")).toHaveTextContent("1");
+    expect(screen.getByTestId("health-entities-keyed")).toHaveTextContent("2");
+    expect(screen.getByTestId("health-entities")).toHaveTextContent(
+      "Keyed by an authoritative source",
+    );
+  });
+
+  it("is not drawn for a viewer who is no entity steward", async () => {
+    api.fetchEntities.mockClear();
+    render(<ContextHealthPage />);
+    await count("health-terms-agent-visible");
+    expect(screen.queryByTestId("health-entities")).not.toBeInTheDocument();
+    expect(api.fetchEntities).not.toHaveBeenCalled();
   });
 });
 

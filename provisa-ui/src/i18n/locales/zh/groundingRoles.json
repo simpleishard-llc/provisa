@@ -4,7 +4,8 @@
       "name": "名称",
       "identifier": "标识符",
       "attribute": "属性",
-      "alias": "别名"
+      "alias": "别名",
+      "key": "权威键"
     },
     "none": "不是来源",
     "columnOf": "锚定 {{term}} · {{type}} · 建议：{{suggested}}",
@@ -27,6 +28,6 @@
     "referencesHelp": "外键：通过其关系引用实体的中心表行，不承担角色。",
     "noGroundings": "该术语未锚定到您可读取的任何列。",
     "noSuggestion": "无角色",
-    "keyLocates": "其表的整数键：它用于定位表的行，从不作为锚定。"
+    "keyLocates": "其表的键：它用于定位表的行。作为权威键，它使实体成为键控实体，每行一个实体记录。"
   }
 }

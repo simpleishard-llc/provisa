@@ -60,7 +60,7 @@ Cell magics (`pip install provisa-client[notebook]`):
 SELECT region, amount FROM shop.orders
 ```
 
-`%%graphql` and `%%cypher` take the same arguments: an optional name the DataFrame is bound to,
+`%%graphql`, `%%cypher` and `%%sparql` take the same arguments: an optional name the DataFrame is bound to,
 and `--role`.
 
 JupySQL (`%load_ext sql`) also defines `%%sql`. With both extensions loaded, `%%sql` is the one

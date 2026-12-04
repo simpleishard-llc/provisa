@@ -102,17 +102,24 @@ function branchesOf(query: string): { branches: string[]; joins: string[] } {
   };
 }
 
+/**
+ * ``query`` joined to ``compoundLabel``, the label dropped (or, with ``targets``, the name of what
+ * was dropped: a domain label, joined at the nearest of its tables' labels, ``targets``, each named:
+ * REQ-2376, a drop writes no node of a label and no hop of a type it does not name).
+ */
 export function buildDropExpansion(
   query: string,
   compoundLabel: string,
   schemaRels: SchemaRel[],
   parameterized: ReadonlySet<string>,
   scope: PathScope,
+  targets: readonly string[] = [compoundLabel],
 ): DropExpansion | DropRefused {
   // The relationship types are the server's, from the acting role's label map
   // (/data/graph-schema, the sidebar's Relationship Types): only a type it registers is written, so
   // the translator never meets a type it does not know (REQ-1586).
-  if (parameterized.has(compoundLabel))
+  const reachable = targets.filter((l) => !parameterized.has(l));
+  if (reachable.length === 0)
     return {
       refused: { key: "graphFrame.sparqlDropParameterized", values: { name: compoundLabel } },
     };
@@ -131,7 +138,7 @@ export function buildDropExpansion(
   // Each branch's path from the labels it holds, anchored on the first variable of its start.
   const routes = branches.map((branch) => {
     const vars = variablesByLabel(branch);
-    const found = dropPath(schemaRels, [...vars.keys()], [compoundLabel], parameterized, scope);
+    const found = dropPath(schemaRels, [...vars.keys()], reachable, parameterized, scope);
     return { vars, found };
   });
   const held = [...new Set(routes.flatMap((r) => [...r.vars.keys()]))];

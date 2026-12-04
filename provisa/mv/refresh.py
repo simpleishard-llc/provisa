@@ -714,7 +714,11 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
 
     REQ-877, REQ-1922: ``ledger`` is the org region's STATE store, which holds the row-delta
     ledger; ``store`` is its MODEL store, which holds the view's catalog row."""
-    from provisa.mv.input_signals import gather_input_signals, input_token  # noqa: PLC0415
+    from provisa.mv.input_signals import (  # noqa: PLC0415
+        WatermarkReadError,
+        gather_input_signals,
+        input_token,
+    )
 
     # REQ-2120: the seal of a build for a business day; None = the wall clock at each append.
     system_ts = await _sealed_stamp(mv, window, store) if window is not None else None
@@ -758,7 +762,14 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
     from provisa.mv.view_inputs import read_tables  # noqa: PLC0415
 
     inputs = read_tables(mv, state)
-    input_signals = await gather_input_signals(engine, inputs)  # REQ-862
+    try:
+        input_signals = await gather_input_signals(engine, inputs)  # REQ-862
+    except WatermarkReadError as unread:
+        # An input's version cannot be read: the refresh fails before it is claimed or anything
+        # is built, with the reason recorded as the view's error like any refresh failure.
+        registry.mark_refresh_failed(mv.id, str(unread))
+        log.error("MV %s not refreshed: %s", mv.id, unread)
+        return
     target_token = input_token(input_signals, inputs)
 
     if coordinated:

@@ -49,7 +49,8 @@
     "purposeBody": "Una metrica è la definizione di business di una misura: un aggregato su una tabella dei fatti. La si definisce una volta qui, e compare in SQL, GraphQL, nel canvas di esplorazione, nelle viste costruite da metriche e nell'esportazione di interscambio.",
     "purposeAdd": "Definiscila una volta perché i consumatori non divergano reimplementando il calcolo. Una vista costruita da una metrica si rigenera a ogni modifica della metrica, così il numero resta lo stesso ovunque.",
     "purposeAria": "Informazioni sulle metriche",
-    "detailPanel": "Dettagli della metrica"
+    "detailPanel": "Dettagli della metrica",
+    "queryLink": "Interroga {{name}} in {{surface}}"
   },
   "sqlJoinCanvas": {
     "removeMetric": "Rimuovi metrica {{metricName}}",

@@ -224,3 +224,60 @@ describe("the paths between two nodes dragged together stay in the selected doma
     });
   });
 });
+
+// REQ-2376 (amended 2026-12-03): a domain dropped writes no hop of no type to the domain's label; it
+// joins the nearest of its tables by that table's label and the path's relationship types.
+describe("a domain dropped on a frame", () => {
+  const SHELTER = [EMPLOYEES, ASSIGNMENTS];
+  const rels = [
+    ...HAS_TABLE,
+    rel("ASSIGNED_PET", ASSIGNMENTS, PETS),
+    rel("IS_EMPLOYEE", ASSIGNMENTS, EMPLOYEES),
+  ];
+
+  it("joins the nearest of its tables, each label and type named", () => {
+    const done = buildDropExpansion(
+      PETS_FRAME,
+      "Shelter",
+      rels,
+      new Set(),
+      scope("petstore", "shelter"),
+      SHELTER,
+    );
+    if ("refused" in done) throw new Error(`refused: ${done.refused.key}`);
+    expect(done.query).toContain(
+      "OPTIONAL MATCH (n)-[rAssignments:ASSIGNED_PET]-(mAssignments:Shelter:Assignments)",
+    );
+    expect(done.query).not.toMatch(/-\[\s*\w*\s*\]-|\(\w+:Shelter\)/);
+  });
+
+  it("is refused by the domain's name when none of its tables is joined", () => {
+    expect(
+      buildDropExpansion(
+        PETS_FRAME,
+        "Shelter",
+        HAS_TABLE,
+        new Set(),
+        scope("petstore", "shelter"),
+        SHELTER,
+      ),
+    ).toEqual({
+      refused: { key: "graphFrame.sparqlDropNoPath", values: { name: "Shelter", classes: PETS } },
+    });
+  });
+
+  it("is refused when every one of its tables takes arguments to read", () => {
+    expect(
+      buildDropExpansion(
+        PETS_FRAME,
+        "Shelter",
+        rels,
+        new Set(SHELTER),
+        scope("petstore", "shelter"),
+        SHELTER,
+      ),
+    ).toEqual({
+      refused: { key: "graphFrame.sparqlDropParameterized", values: { name: "Shelter" } },
+    });
+  });
+});

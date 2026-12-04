@@ -8,8 +8,8 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""``query(text, role=...)``: a governed SQL, GraphQL or Cypher read as a pandas DataFrame, the
-same call on a desktop Python and in the browser.
+"""``query(text, role=...)``: a governed SQL, GraphQL, Cypher or SPARQL read as a pandas
+DataFrame, the same call on a desktop Python and in the browser.
 
 The server detects the statement's language, as ``/data/query`` and Arrow Flight do for every
 client. On CPython the read goes through :class:`provisa_client.ProvisaClient`, over Arrow Flight
@@ -93,7 +93,8 @@ def _who(me: dict[str, Any]) -> str:
 
 
 def query(text: str, *, role: str | None = None, variables: dict[str, Any] | None = None):
-    """``text`` (SQL, GraphQL or Cypher) answered as a pandas DataFrame. ``role`` acts as that
+    """``text`` (SQL, GraphQL, Cypher or a SPARQL SELECT, one row per solution and one column per
+    projected variable) answered as a pandas DataFrame. ``role`` acts as that
     role (``X-Provisa-Role``) in place of the connection's; the server honours it only when the
     user is assigned it."""
     if browser.in_browser():

@@ -89,7 +89,7 @@ const servedCommand = (name: string) => ({
   domain_id: "sales",
   graphql_root: "Query",
   graphql_field: `sales__${name}`,
-  names: { sql: name, cypher: name, rest: name },
+  names: { sql: name, cypher: name, rest: name, mcp: null, grpc: name },
 });
 const createSource = vi.fn();
 const updateSource = vi.fn();

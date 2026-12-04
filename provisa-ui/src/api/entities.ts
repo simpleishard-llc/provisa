@@ -55,8 +55,9 @@ export type EntitySurvivorship = (typeof ENTITY_SURVIVORSHIP)[number];
 /** REQ-2281 (amended 2026-12-01): the role of each grounding of an entity's term
  * (provisa/entities/model.py ROLES). Amended 2026-12-02: there is no surrogate role; a row is
  * located by its table's key, and integer key columns are never groundings. Amended 2026-12-03: an
- * alias column holds aliases of the name in the same row. */
-export const GROUNDING_ROLES = ["name", "identifier", "attribute", "alias"] as const;
+ * alias column holds aliases of the name in the same row; ``key``, the authoritative key, is its
+ * table's key as a keyed entity's identity (amendment cddda6318b). */
+export const GROUNDING_ROLES = ["name", "identifier", "attribute", "alias", "key"] as const;
 export type GroundingRole = (typeof GROUNDING_ROLES)[number];
 
 /** A confirmed grounding feeding an entity, in a domain the caller reaches. */
@@ -96,7 +97,7 @@ export interface TermGrounding {
   /** The column holds integers: no name, and an identifier only of a numeric kind. */
   integer: boolean;
   /** The column is its table's key, declared or inferred: it locates the table's rows, and an
-   * integer key column is never a grounding (REQ-2281 amended 2026-12-02). */
+   * integer key column is a grounding only as an authoritative key (REQ-2281 amended 2026-12-03). */
   key: boolean;
   /** Its confirmed role; null: none confirmed, so it feeds nothing. */
   role: GroundingRole | null;
@@ -273,9 +274,11 @@ export const fetchEntityReferences = (name: string) =>
   );
 
 /** Make the entity of a term, confirming the roles of the groundings listed as its sources; refused
- * by name when the term then has no name or identifier grounding. */
+ * by name when the term then has no name or identifier grounding. A keyed entity (REQ-2281 amended
+ * 2026-12-03) needs none: its one authoritative key grounding is its identity. */
 export const createEntity = (body: {
   term_id: number;
+  kind: EntityKind;
   sources: ({ table_id: number; column_name: string } & GroundingRoleChoice)[];
 }) => call<{ name: string }>("createEntity", "/admin/entities", json(body));
 

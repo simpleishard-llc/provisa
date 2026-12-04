@@ -24,7 +24,9 @@
 
 The data checks are planned here as statements over the published tables (:func:`plan`), run
 through the governed pipeline as the asking role (``provisa.api.admin.relationship_checks_router``),
-and read back here (:func:`findings`). A relationship whose ends are a composite key or a
+and read back here (:func:`findings`). They run when Context Health is read, as its reader, and on
+the org's schedule (``provisa.scheduler.relationship_checks``), whose latest run is recorded here
+as counts alone (:func:`record_run`, :func:`latest_run`), never a value. A relationship whose ends are a composite key or a
 function is not checked against the data: no one value names a row of either end. A cycle can
 only close within one table's rows, so hierarchies between two tables are checked for two
 parents alone.
@@ -36,12 +38,13 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 
 from provisa.core.models import Cardinality, RelationKind, hierarchy_parent_end
-from provisa.core.schema_org import relationships
+from provisa.core.schema_org import relationship_check_runs, relationships
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
@@ -51,6 +54,14 @@ LOOKUP_KEY_REPEATS = "lookup_key_repeats"
 LOOKUP_KEY_MISSING = "lookup_key_missing"
 HIERARCHY_CYCLE = "hierarchy_cycle"
 TWO_PARENTS = "two_parents"
+#: Every check, in the order a run's counts are given.
+CHECKS: tuple[str, ...] = (
+    NAME_KINDS_DISAGREE,
+    LOOKUP_KEY_REPEATS,
+    LOOKUP_KEY_MISSING,
+    HIERARCHY_CYCLE,
+    TWO_PARENTS,
+)
 
 #: How many offending values a listing names; it counts them all.
 SAMPLE = 10
@@ -325,3 +336,41 @@ async def checked_relationships(conn: "Connection") -> list[dict]:
         .order_by(relationships.c.id)
     )
     return [dict(r._mapping) for r in rows.fetchall()]
+
+
+# -- the scheduled run's record ---------------------------------------------------------------
+
+
+def counts(found: Iterable[Suspicious]) -> dict[str, int]:
+    """How many findings each check listed, every check named."""
+    out = dict.fromkeys(CHECKS, 0)
+    for f in found:
+        out[f.check] += 1
+    return out
+
+
+async def record_run(
+    conn: "Connection", ran_at: datetime, found: Iterable[Suspicious], unread: int
+) -> None:
+    """Record a scheduled run as the latest: its time, each check's count of findings and the
+    checks not run for want of a read right."""
+    await conn.upsert(
+        relationship_check_runs,
+        {"id": 1, "ran_at": ran_at, "counts": counts(found), "unread": unread},
+        index_elements=["id"],
+        update_columns=["ran_at", "counts", "unread"],
+    )
+
+
+async def latest_run(conn: "Connection") -> dict | None:
+    """The latest scheduled run (``ran_at``, ``counts``, ``unread``); None before the first."""
+    row = (
+        await conn.execute_core(
+            select(
+                relationship_check_runs.c.ran_at,
+                relationship_check_runs.c.counts,
+                relationship_check_runs.c.unread,
+            ).where(relationship_check_runs.c.id == 1)
+        )
+    ).fetchone()
+    return None if row is None else dict(row._mapping)

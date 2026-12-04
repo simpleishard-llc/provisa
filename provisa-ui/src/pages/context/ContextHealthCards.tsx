@@ -27,12 +27,15 @@ import {
   fetchSuspiciousRelationships,
   fetchTagsLost,
   type AwaitingTable,
+  type ScheduledRelationshipChecks,
   type SuspiciousRelationship,
   type TagLoss,
 } from "../../api/contextViews";
 import {
+  fetchEntities,
   fetchEntityBlocks,
   fetchEntityVetoes,
+  type EntityKind,
   fetchUnresolvableTables,
   type VetoedPair,
   type VetoedRow,
@@ -608,6 +611,28 @@ function SuspiciousRow({ item, index }: { item: SuspiciousRelationship; index: n
   );
 }
 
+/** REQ-2371 (amended 2026-12-03, kind checks run on demand and on a schedule): the findings the
+ * latest scheduled run counted, every check together, or that none has run yet. */
+function ScheduledChecksRow({ scheduled }: { scheduled: ScheduledRelationshipChecks | null }) {
+  const { t, i18n } = useTranslation();
+  if (scheduled === null)
+    return (
+      <Text size="xs" c="dimmed" data-testid="health-relationships-scheduled-none">
+        {t("contextHealth.relationshipsScheduledNone")}
+      </Text>
+    );
+  const when = new Date(scheduled.ran_at).toLocaleString(i18n.language);
+  const total = Object.values(scheduled.counts).reduce((sum, n) => sum + n, 0);
+  return (
+    <Group justify="space-between" wrap="nowrap" gap="sm">
+      <Text size="sm">{t("contextHealth.relationshipsScheduled", { when })}</Text>
+      <Text size="sm" fw={600} data-testid="health-relationships-scheduled">
+        {total}
+      </Text>
+    </Group>
+  );
+}
+
 /** REQ-2371 (amended 2026-12-03): the suspicious relationships -- a Cypher name whose
  * relationships disagree on kind, a lookup whose keys do not hold, a cycle in a hierarchy, a child
  * with two parents in a many-to-one hierarchy -- each linking to its relationships; the data checks
@@ -618,7 +643,7 @@ export function SuspiciousRelationshipsCard() {
   return (
     <HealthCard title={t("contextHealth.relationshipsTitle")} testId="health-relationships">
       <Body read={read} testId="health-relationships">
-        {({ suspicious, unread }) => (
+        {({ suspicious, unread, scheduled }) => (
           <Stack gap={4}>
             <Group justify="space-between" wrap="nowrap" gap="sm">
               <Text size="sm">{t("contextHealth.relationshipsCount")}</Text>
@@ -626,6 +651,7 @@ export function SuspiciousRelationshipsCard() {
                 {suspicious.length}
               </Text>
             </Group>
+            <ScheduledChecksRow scheduled={scheduled} />
             {suspicious.map((item, i) => (
               <SuspiciousRow key={i} item={item} index={i} />
             ))}
@@ -634,6 +660,46 @@ export function SuspiciousRelationshipsCard() {
                 {t("contextHealth.relationshipsUnread", { count: unread })}
               </Text>
             )}
+          </Stack>
+        )}
+      </Body>
+    </HealthCard>
+  );
+}
+
+/** REQ-2281 (amended 2026-12-03): the entities by kind. A keyed entity is recognized by its
+ * authoritative source's key, with no matching step, so it is counted as keyed, never as unresolved
+ * or suspicious. */
+const ENTITY_KINDS: { kind: EntityKind; label: string }[] = [
+  { kind: "resolved", label: "contextHealth.entitiesResolved" },
+  { kind: "keyed", label: "contextHealth.entitiesKeyed" },
+];
+
+async function entityKindCounts(): Promise<Record<EntityKind, number>> {
+  const { entities } = await fetchEntities();
+  return {
+    resolved: entities.filter((e) => e.kind === "resolved").length,
+    keyed: entities.filter((e) => e.kind === "keyed").length,
+  };
+}
+
+export function EntitiesCard() {
+  const { t } = useTranslation();
+  const read = useRead(entityKindCounts);
+  return (
+    <HealthCard title={t("contextHealth.entitiesTitle")} testId="health-entities">
+      <Body read={read} testId="health-entities">
+        {(counts) => (
+          <Stack gap={4}>
+            {ENTITY_KINDS.map(({ kind, label }) => (
+              <CountRow
+                key={kind}
+                label={t(label)}
+                count={counts[kind]}
+                href="/context/entities"
+                testId={`health-entities-${kind}`}
+              />
+            ))}
           </Stack>
         )}
       </Body>

@@ -34,6 +34,7 @@ import { detailListOf, searchNarrowing, shownBy } from "../components/list/leftO
 import { useUrlFilter } from "../components/list/useUrlFilter";
 import { FilterInput } from "../components/admin/FilterInput";
 import { useDependentsDialog } from "../hooks/useDependentsDialog";
+import { useAuth } from "../context/AuthContext";
 import {
   ListTable,
   ListHead,
@@ -263,6 +264,7 @@ export function MetricsPage({ readOnly = false }: { readOnly?: boolean }) {
   // REQ-1918: a delete is refused while anything depends on the object; this lists them.
   const refusal = useDependentsDialog();
   const { t } = useTranslation();
+  const { actingRoles } = useAuth();
   const { metrics, loading, error, refetch: refetchMetrics } = useMetrics();
   const { tables } = useTables();
   const { upsertMetric, loading: saving } = useUpsertMetric();
@@ -500,6 +502,7 @@ export function MetricsPage({ readOnly = false }: { readOnly?: boolean }) {
       <MetricDetailPanel
         readOnly={readOnly}
         m={selectedMetric}
+        actingRole={actingRoles}
         dependentViews={dependentViews(selectedMetric.name)}
         onEdit={() => openEdit(selectedMetric)}
         onDuplicate={() => openDuplicate(selectedMetric)}

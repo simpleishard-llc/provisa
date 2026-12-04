@@ -52,8 +52,13 @@
     "relationshipsUnread_one": "{{count}} controllo su dati che non puoi leggere non è stato eseguito",
     "relationshipsUnread_other": "{{count}} controlli su dati che non puoi leggere non sono stati eseguiti",
     "relationshipsUnread_many": "{{count}} controlli su dati che non puoi leggere non sono stati eseguiti",
+    "relationshipsScheduled": "Risultati dell'esecuzione pianificata del {{when}}",
+    "relationshipsScheduledNone": "I controlli pianificati non sono ancora stati eseguiti",
     "unresolvableTitle": "Tabelle di entità senza chiave",
     "unresolvableCount": "Tabelle le cui righe non possono essere individuate",
-    "unresolvableTable": "{{entity}} in {{domain}}: {{table}} ({{columns}}) non ha una chiave"
+    "unresolvableTable": "{{entity}} in {{domain}}: {{table}} ({{columns}}) non ha una chiave",
+    "entitiesTitle": "Entità",
+    "entitiesResolved": "Risolte tra le fonti",
+    "entitiesKeyed": "Con chiave di una fonte autorevole"
   }
 }

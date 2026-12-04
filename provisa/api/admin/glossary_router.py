@@ -1375,24 +1375,66 @@ async def set_edge_alias(request: Request, term_id: int) -> dict:
     return {"ok": True}
 
 
-@router.post("/terms/{term_id}/edges/confirm")
-async def confirm_edge(request: Request, term_id: int) -> dict:
-    """REQ-2281 rule 2 (amended 2026-12-03): confirm a term edge a table relationship's kind
-    proposed, its type as proposed (a steward never picks it)."""
-    _require_glossary_rw(request)
+_EdgeMove = Callable[["Connection", int, int, str], Awaitable[bool]]
+
+
+async def _move_edge(
+    request: Request, term_id: int, move: _EdgeMove, missing: str, notice: str
+) -> dict:
+    """Run one steward act on a term edge's status (``move``: confirm, reject or restore); the
+    route has gated the caller on glossary_rw."""
     org_id = require_active_org_id(request)
     body = await request.json()
     pool = await _pool()
     async with pool.acquire() as conn:
         _conn = cast("Connection", conn)
         await _require_term_curatable(_conn, term_id, request)
-        changed = await glossary_repo.confirm_edge(
-            _conn, term_id, int(body["to_term_id"]), str(body["rel_type"])
-        )
+        changed = await move(_conn, term_id, int(body["to_term_id"]), str(body["rel_type"]))
     if not changed:
-        raise ApiError(404, "glossary.edge_not_found", "no proposed edge to confirm")
-    await _notify(org_id, "ontology edge confirmed")
+        raise ApiError(404, "glossary.edge_not_found", missing)
+    await _notify(org_id, notice)
     return {"ok": True}
+
+
+@router.post("/terms/{term_id}/edges/confirm")
+async def confirm_edge(request: Request, term_id: int) -> dict:
+    """REQ-2281 rule 2 (amended 2026-12-03): confirm a term edge a table relationship's kind
+    proposed, its type as proposed (a steward never picks it)."""
+    _require_glossary_rw(request)
+    return await _move_edge(
+        request,
+        term_id,
+        glossary_repo.confirm_edge,
+        "no proposed edge to confirm",
+        "ontology edge confirmed",
+    )
+
+
+@router.post("/terms/{term_id}/edges/reject")
+async def reject_edge(request: Request, term_id: int) -> dict:
+    """REQ-2281 rule 2: reject a term edge a table relationship's kind proposed. It stays rejected,
+    so the kind never proposes it again, and is read only on the term's rejected list."""
+    _require_glossary_rw(request)
+    return await _move_edge(
+        request,
+        term_id,
+        glossary_repo.reject_edge,
+        "no proposed edge to reject",
+        "ontology edge rejected",
+    )
+
+
+@router.post("/terms/{term_id}/edges/restore")
+async def restore_edge(request: Request, term_id: int) -> dict:
+    """REQ-2281 rule 2: restore a rejected term edge to a proposal."""
+    _require_glossary_rw(request)
+    return await _move_edge(
+        request,
+        term_id,
+        glossary_repo.restore_edge,
+        "no rejected edge to restore",
+        "ontology edge restored",
+    )
 
 
 @router.patch("/terms/{term_id}/edges")

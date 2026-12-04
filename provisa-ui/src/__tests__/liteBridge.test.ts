@@ -115,8 +115,8 @@ describe("startLiteBridge", () => {
   });
 
   it("loads provisa_client's cell magics in the same hand-off, so no setup cell is needed", () => {
-    // REQ-2071 (amended 2026-12-01): %%sql, %%graphql and %%cypher run in any order with no
-    // setup cell. The extension manager loads it once and returns quietly after.
+    // REQ-2071 (amended 2026-12-01), REQ-2070: %%sql, %%graphql, %%cypher and %%sparql run in
+    // any order with no setup cell. The extension manager loads it once and returns quietly after.
     const lines = bridgeCode(AUTH).split("\n");
     expect(lines).toContain("from IPython import get_ipython as _provisa_ipython");
     expect(lines).toContain(

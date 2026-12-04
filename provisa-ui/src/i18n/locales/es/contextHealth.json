@@ -52,8 +52,13 @@
     "relationshipsUnread_one": "No se ejecutó {{count}} comprobación sobre datos que no puede leer",
     "relationshipsUnread_other": "No se ejecutaron {{count}} comprobaciones sobre datos que no puede leer",
     "relationshipsUnread_many": "No se ejecutaron {{count}} comprobaciones sobre datos que no puede leer",
+    "relationshipsScheduled": "Hallazgos en la ejecución programada del {{when}}",
+    "relationshipsScheduledNone": "Las comprobaciones programadas aún no se han ejecutado",
     "unresolvableTitle": "Tablas de entidades sin clave",
     "unresolvableCount": "Tablas cuyas filas no se pueden localizar",
-    "unresolvableTable": "{{entity}} en {{domain}}: {{table}} ({{columns}}) no tiene clave"
+    "unresolvableTable": "{{entity}} en {{domain}}: {{table}} ({{columns}}) no tiene clave",
+    "entitiesTitle": "Entidades",
+    "entitiesResolved": "Resueltas entre fuentes",
+    "entitiesKeyed": "Con clave de una fuente autoritativa"
   }
 }

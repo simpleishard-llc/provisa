@@ -545,6 +545,23 @@ def unnarrowed_view_bodies(
     return bodies
 
 
+def answer_views(
+    sql: str, view_sql_map: dict[str, str], state: Any, *, as_of: str | None = None
+) -> str:
+    """Optimization, applied: ``sql`` -- lowered, its views named under the org's derived catalog
+    (REQ-1266) -- with each view it still references replaced by what
+    :func:`unnarrowed_view_bodies` answers it with. The one stage every statement bound for the
+    engine passes a view through: the query pipeline's raw-SQL and compiled stages, and a
+    statement built from registered tables (``EngineRuntime.engine_physical``)."""
+    from provisa.compiler.view_expand import expand_view_refs  # noqa: PLC0415
+
+    return expand_view_refs(
+        sql,
+        unnarrowed_view_bodies(sql, view_sql_map, state, as_of=as_of),
+        view_catalog=lowered_view_catalog(state),
+    )
+
+
 def read_views_at(sql: str, state: Any, travel: Any) -> str:
     """``sql`` with each reference to a bitemporal view that says its own time (``travel``'s
     per-alias times, REQ-1163) replaced by the view's read over its append log at that time,

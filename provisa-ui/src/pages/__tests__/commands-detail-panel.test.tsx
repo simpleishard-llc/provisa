@@ -119,7 +119,13 @@ const GRAPH_SCHEMA = {
       domain_id: "sales",
       graphql_root: "Mutation",
       graphql_field: "sales__refundOrder",
-      names: { sql: "refund_order", cypher: "refund_order", rest: "refund_order" },
+      names: {
+        sql: "refund_order",
+        cypher: "refund_order",
+        rest: "refund_order",
+        mcp: null,
+        grpc: "refund_order",
+      },
     },
   ],
 };
