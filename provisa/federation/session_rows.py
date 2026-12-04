@@ -23,6 +23,8 @@ from __future__ import annotations
 
 from typing import Any, Protocol
 
+import sqlglot.expressions as exp
+
 
 class SessionRows(Protocol):
     """In-place writes to a session's temporary table ``schema.table``."""
@@ -61,8 +63,28 @@ class SessionRows(Protocol):
         ...
 
 
-def _ident(name: str) -> str:
-    return '"' + name.replace('"', '""') + '"'
+def _name(name: str) -> exp.Identifier:
+    return exp.to_identifier(name, quoted=True)
+
+
+def _columns(names: tuple[str, ...] | list[str], table: str | None = None) -> list[exp.Column]:
+    return [exp.column(n, table=table, quoted=True) for n in names]
+
+
+def _create_index(
+    name: str, target: exp.Table, columns: tuple[str, ...], *, unique: bool
+) -> exp.Create:
+    """``CREATE [UNIQUE] INDEX IF NOT EXISTS name ON target (columns)``."""
+    index = exp.Index(
+        this=_name(name), table=target, params=exp.IndexParameters(columns=_columns(columns))
+    )
+    return exp.Create(this=index, kind="INDEX", exists=True, unique=unique)
+
+
+def _add_column(target: exp.Table, column: str, kind: exp.DataType) -> exp.Alter:
+    """``ALTER TABLE target ADD COLUMN column kind``."""
+    added = exp.ColumnDef(this=_name(column), kind=kind)
+    return exp.Alter(this=target, kind="TABLE", actions=[added])
 
 
 def _index_name(table: str) -> str:
@@ -95,11 +117,16 @@ class DuckDBSessionRows:
     def __init__(self, broker: Any) -> None:
         self._broker = broker
 
-    def _table(self, schema: str, table: str) -> str:
-        from provisa.federation.materialize_broker import _MAT_STORE_ALIAS
-        from provisa.federation.store_connection import _qualified
+    def _table(self, schema: str, table: str) -> exp.Table:
+        from provisa.federation.materialize_broker import _store_table
 
-        return _qualified(_MAT_STORE_ALIAS, schema, table)
+        return _store_table(schema, table)
+
+    @staticmethod
+    def _sql(node: exp.Expr) -> str:
+        from provisa.federation.materialize_broker import _duck
+
+        return _duck(node)
 
     def _run(self, fn: Any, *, unseen: bool) -> Any:
         import asyncio
@@ -111,13 +138,19 @@ class DuckDBSessionRows:
     ) -> None:
         import pyarrow as pa
 
-        names = ", ".join(_ident(n) for n, _ in columns)
-        target = self._table(schema, table)
+        from provisa.federation.sql_nodes import insert_select
+
+        copy = insert_select(
+            self._table(schema, table),
+            [n for n, _ in columns],
+            exp.table_("_session_rows", quoted=True),
+        )
+        statement = self._sql(copy)
 
         def _do(con: Any) -> None:
             con.register("_session_rows", pa.Table.from_batches([batch]))
             try:
-                con.execute(f'INSERT INTO {target} ({names}) SELECT {names} FROM "_session_rows"')
+                con.execute(statement)
             finally:
                 con.unregister("_session_rows")
 
@@ -128,26 +161,38 @@ class DuckDBSessionRows:
     ) -> None:
         import pyarrow as pa
 
-        target = self._table(schema, table)
         held = pa.table({c: [k[i] for k in keys] for i, c in enumerate(key_columns)})
-        same = " AND ".join(f"k.{_ident(c)} = t.{_ident(c)}" for c in key_columns)
+        same = exp.and_(
+            *(
+                exp.column(c, table="k", quoted=True).eq(exp.column(c, table="t", quoted=True))
+                for c in key_columns
+            )
+        )
+        matched = (
+            exp.select(exp.Literal.number(1))
+            .from_(exp.table_("_session_keys", quoted=True).as_("k", quoted=True))
+            .where(same)
+        )
+        target = self._table(schema, table).as_("t", quoted=True)
+        statement = self._sql(
+            exp.Delete(this=target, where=exp.Where(this=exp.Exists(this=matched)))
+        )
 
         def _do(con: Any) -> None:
             con.register("_session_keys", held)
             try:
-                con.execute(
-                    f'DELETE FROM {target} AS t WHERE EXISTS (SELECT 1 FROM "_session_keys" k '
-                    f"WHERE {same})"
-                )
+                con.execute(statement)
             finally:
                 con.unregister("_session_keys")
 
         await self._run(_do, unseen=False)
 
-    def _alter(self, schema: str, table: str, sql: str) -> Any:
-        """Run the ``ALTER TABLE`` ``sql``. DuckDB alters no table an index stands on, so the
+    def _alter(self, schema: str, table: str, alter: exp.Alter) -> Any:
+        """Run the ``ALTER TABLE`` ``alter``. DuckDB alters no table an index stands on, so the
         table's indexes are dropped first and built again after, in the one operation."""
         from provisa.federation.materialize_broker import _MAT_STORE_ALIAS
+
+        sql = self._sql(alter)
 
         def _do(con: Any) -> None:
             held = con.execute(
@@ -156,63 +201,49 @@ class DuckDBSessionRows:
                 [_MAT_STORE_ALIAS, schema, table],
             ).fetchall()
             for name, _ in held:
-                con.execute(f"DROP INDEX {_MAT_STORE_ALIAS}.{_ident(schema)}.{_ident(name)}")
+                con.execute(self._sql(exp.Drop(tables=[self._table(schema, name)], kind="INDEX")))
             con.execute(sql)
             if not held:
                 return
             # An index's own DDL names its table by schema alone: built with the store current.
             was = con.execute("SELECT current_database()").fetchone()[0]
-            con.execute(f"USE {_MAT_STORE_ALIAS}")
+            con.execute(self._sql(exp.Use(this=exp.table_(exp.to_identifier(_MAT_STORE_ALIAS)))))
             try:
                 for _, ddl in held:
                     con.execute(ddl)
             finally:
-                con.execute(f"USE {_ident(was)}")
+                con.execute(self._sql(exp.Use(this=exp.table_(_name(was)))))
 
         return self._run(_do, unseen=False)
 
     async def add_column(self, schema: str, table: str, column: str, kind: str) -> None:
         from provisa.federation.store_connection import _duckdb_dialect
 
-        await self._alter(
-            schema,
-            table,
-            f"ALTER TABLE {self._table(schema, table)} ADD COLUMN {_ident(column)} "
-            f"{_column_type(kind, _duckdb_dialect())}",
-        )
+        kind_type = exp.DataType.build(_column_type(kind, _duckdb_dialect()), dialect="duckdb")
+        await self._alter(schema, table, _add_column(self._table(schema, table), column, kind_type))
 
     async def retype(self, schema: str, table: str, column: str, kind: str) -> None:
         from provisa.federation.store_connection import _duckdb_dialect
 
-        await self._alter(
-            schema,
-            table,
-            f"ALTER TABLE {self._table(schema, table)} ALTER COLUMN {_ident(column)} "
-            f"TYPE {_column_type(kind, _duckdb_dialect())}",
-        )
+        kind_type = exp.DataType.build(_column_type(kind, _duckdb_dialect()), dialect="duckdb")
+        retyped = exp.AlterColumn(this=_name(column), dtype=kind_type)
+        alter = exp.Alter(this=self._table(schema, table), kind="TABLE", actions=[retyped])
+        await self._alter(schema, table, alter)
 
     async def index(self, schema: str, table: str, key_columns: tuple[str, ...]) -> None:
-        cols = ", ".join(_ident(c) for c in key_columns)
-        sql = (
-            f"CREATE UNIQUE INDEX IF NOT EXISTS {_ident(_index_name(table))} "
-            f"ON {self._table(schema, table)} ({cols})"
-        )
+        target = self._table(schema, table)
+        sql = self._sql(_create_index(_index_name(table), target, key_columns, unique=True))
         await self._run(lambda con: con.execute(sql), unseen=True)
 
     async def lookup_index(self, schema: str, table: str, columns: tuple[str, ...]) -> None:
-        cols = ", ".join(_ident(c) for c in columns)
-        sql = (
-            f"CREATE INDEX IF NOT EXISTS {_ident(_lookup_index_name(table, columns))} "
-            f"ON {self._table(schema, table)} ({cols})"
-        )
+        name = _lookup_index_name(table, columns)
+        target = self._table(schema, table)
+        sql = self._sql(_create_index(name, target, columns, unique=False))
         await self._run(lambda con: con.execute(sql), unseen=True)
 
     async def drop_lookup_index(self, schema: str, table: str, columns: tuple[str, ...]) -> None:
-        from provisa.federation.materialize_broker import _MAT_STORE_ALIAS
-        from provisa.federation.store_connection import _qualified
-
-        name = _qualified(_MAT_STORE_ALIAS, schema, _lookup_index_name(table, columns))
-        sql = f"DROP INDEX IF EXISTS {name}"
+        index = self._table(schema, _lookup_index_name(table, columns))
+        sql = self._sql(exp.Drop(tables=[index], kind="INDEX", exists=True))
         await self._run(lambda con: con.execute(sql), unseen=True)
 
 
@@ -238,6 +269,29 @@ class SqlAlchemySessionRows:
 
         return make_url(self._dsn).get_dialect()()
 
+    def _sqlglot_dialect(self) -> str:
+        """The SQLGlot dialect of the store the DSN names (``source_registry.engine_dialect``)."""
+        from sqlalchemy import make_url
+
+        from provisa.core.source_registry import engine_dialect
+
+        backend = make_url(self._dsn).get_backend_name()
+        dialect = engine_dialect(backend)
+        if dialect is None:
+            raise ValueError(f"the session store {backend!r} has no SQLGlot dialect")
+        return dialect
+
+    async def _execute_tree(self, node: exp.Expr) -> None:
+        """``node`` written for the store and run on its own connection."""
+        from sqlalchemy import text
+
+        await self._execute(text(node.sql(self._sqlglot_dialect())))
+
+    async def _kind(self, kind: str) -> exp.DataType:
+        """The store's column type of the landed type ``kind``, as a type node."""
+        written = _column_type(kind, await self._dialect())
+        return exp.DataType.build(written, dialect=self._sqlglot_dialect())
+
     async def insert(
         self, schema: str, table: str, columns: list[tuple[str, str]], batch: Any
     ) -> None:
@@ -255,50 +309,41 @@ class SqlAlchemySessionRows:
         await self._execute(target.delete().where(tuple_(*target.c).in_(keys)))
 
     async def add_column(self, schema: str, table: str, column: str, kind: str) -> None:
-        from sqlalchemy import text
+        from provisa.federation.sql_nodes import table as table_node
 
-        kind_sql = _column_type(kind, await self._dialect())
-        await self._execute(
-            text(
-                f"ALTER TABLE {_ident(schema)}.{_ident(table)} ADD COLUMN {_ident(column)} {kind_sql}"
-            )
-        )
+        kind_type = await self._kind(kind)
+        await self._execute_tree(_add_column(table_node(schema, table), column, kind_type))
 
     async def retype(self, schema: str, table: str, column: str, kind: str) -> None:
-        from sqlalchemy import text
+        from provisa.federation.sql_nodes import table as table_node
 
-        kind_sql = _column_type(kind, await self._dialect())
-        await self._execute(
-            text(
-                f"ALTER TABLE {_ident(schema)}.{_ident(table)} ALTER COLUMN {_ident(column)} "
-                f"TYPE {kind_sql} USING {_ident(column)}::{kind_sql}"
-            )
+        kind_type = await self._kind(kind)
+        retyped = exp.AlterColumn(
+            this=_name(column),
+            dtype=kind_type,
+            using=exp.Cast(this=exp.column(column, quoted=True), to=kind_type.copy()),
+        )
+        await self._execute_tree(
+            exp.Alter(this=table_node(schema, table), kind="TABLE", actions=[retyped])
         )
 
     async def index(self, schema: str, table: str, key_columns: tuple[str, ...]) -> None:
-        from sqlalchemy import text
+        from provisa.federation.sql_nodes import table as table_node
 
-        cols = ", ".join(_ident(c) for c in key_columns)
-        await self._execute(
-            text(
-                f"CREATE UNIQUE INDEX IF NOT EXISTS {_ident(_index_name(table))} "
-                f"ON {_ident(schema)}.{_ident(table)} ({cols})"
-            )
+        target = table_node(schema, table)
+        await self._execute_tree(
+            _create_index(_index_name(table), target, key_columns, unique=True)
         )
 
     async def lookup_index(self, schema: str, table: str, columns: tuple[str, ...]) -> None:
-        from sqlalchemy import text
+        from provisa.federation.sql_nodes import table as table_node
 
-        cols = ", ".join(_ident(c) for c in columns)
-        await self._execute(
-            text(
-                f"CREATE INDEX IF NOT EXISTS {_ident(_lookup_index_name(table, columns))} "
-                f"ON {_ident(schema)}.{_ident(table)} ({cols})"
-            )
-        )
+        name = _lookup_index_name(table, columns)
+        target = table_node(schema, table)
+        await self._execute_tree(_create_index(name, target, columns, unique=False))
 
     async def drop_lookup_index(self, schema: str, table: str, columns: tuple[str, ...]) -> None:
-        from sqlalchemy import text
+        from provisa.federation.sql_nodes import table as table_node
 
-        name = _ident(_lookup_index_name(table, columns))
-        await self._execute(text(f"DROP INDEX IF EXISTS {_ident(schema)}.{name}"))
+        index = table_node(schema, _lookup_index_name(table, columns))
+        await self._execute_tree(exp.Drop(tables=[index], kind="INDEX", exists=True))
