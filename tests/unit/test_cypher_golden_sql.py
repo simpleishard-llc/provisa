@@ -94,6 +94,7 @@ _ADDED_AFTER_THE_SPLIT = frozenset(
         "property_zones",  # REQ-2176: a session date time's zone (only the session's)
         "alias",  # REQ-1385: a table's alias, its model name for SPARQL's IRIs
         "property_aliases",  # REQ-1385: each aliased column's alias, its model name
+        "relation_kind",  # REQ-2371: the declaring relationship's kind, read by SPARQL's reasoner
     }
 ) | frozenset(
     # Dropped after the split: labels are case-sensitive (openCypher), so no case-folding index of

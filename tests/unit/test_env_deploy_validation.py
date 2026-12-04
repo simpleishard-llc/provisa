@@ -16,7 +16,7 @@ it and the thing it names, in one answer -- not the first one found, and never a
 foreign-key error after the apply began.
 """
 
-# Requirements: REQ-1496, REQ-1502, REQ-1526
+# Requirements: REQ-1496, REQ-1502, REQ-1526, REQ-2281
 
 from __future__ import annotations
 
@@ -155,3 +155,81 @@ def test_a_relationship_tag_is_resolved_by_the_name_the_projection_wrote():
     (tag,) = rows["tag_assignments"]
     assert tag["relationship_id"] == "orders_customer"
     assert tag["object_key"] == "relationship:orders_customer"
+
+
+# --- REQ-2281: entity edge types, relationship edges, column rules ---
+
+
+def _with_entity(tree: dict) -> dict:
+    """Extend the tree with a term whose file holds its entity block (REQ-2281, amended
+    2026-12-03: an entity is a property of its term), so entity tests have something to work on."""
+    return {
+        **tree,
+        "terms/Animal.yaml": {
+            "origin": "admin",
+            "entity": [{"name": "Animal", "canonical": [], "origin": "admin"}],
+        },
+    }
+
+
+def test_entity_edge_types_round_trip_through_decompose():
+    """A term's entity block with edge_types → rows['entity_edge_types'] populated."""
+    tree = _with_entity(_tree())
+    tree["terms/Animal.yaml"]["entity"][0]["edge_types"] = [
+        {
+            "name": "PARENT_OF",
+            "to_entity": "Animal",
+            "inverse_name": "CHILD_OF",
+            "hierarchical": True,
+        }
+    ]
+    rows = _decompose(tree, EXISTING, ROLES)
+    assert len(rows["entity_edge_types"]) == 1
+    (et,) = rows["entity_edge_types"]
+    assert et["name"] == "PARENT_OF"
+    assert et["from_entity"] == "Animal"
+    assert et["to_entity"] == "Animal"
+    assert et["inverse_name"] == "CHILD_OF"
+
+
+def test_entity_edge_type_to_entity_not_in_tree_is_reported():
+    """edge_types referencing an entity the tree does not hold is a reported problem."""
+    tree = _with_entity(_tree())
+    tree["terms/Animal.yaml"]["entity"][0]["edge_types"] = [
+        {
+            "name": "USES",
+            "to_entity": "Missing",
+            "inverse_name": "USED_BY",
+        }
+    ]
+    problems = _problems(tree)
+    assert any("Missing" in p for p in problems)
+
+
+def test_entity_relationship_edge_decision_round_trips():
+    """A relationship with entity_edge_decision → rows['entity_relationship_edges'] populated."""
+    tree = _tree()
+    tree["sales/tables/Order.yaml"]["relationships"][0]["entity_edge_decision"] = {
+        "state": "accepted",
+        "edge_type": "PARENT_OF",
+    }
+    rows = _decompose(tree, EXISTING, ROLES)
+    assert len(rows["entity_relationship_edges"]) == 1
+    (edge,) = rows["entity_relationship_edges"]
+    assert edge["relationship_id"] == "orders_customer"
+    assert edge["state"] == "accepted"
+    assert edge["edge_type"] == "PARENT_OF"
+
+
+def test_entity_column_rules_round_trip():
+    """A column with entity_rules → rows['entity_column_rules'] populated."""
+    tree = _tree()
+    tree["sales/tables/Order.yaml"]["columns"] = [
+        {"column_name": "customer_id", "entity_rules": [{"kind": "id"}]},
+    ]
+    rows = _decompose(tree, EXISTING, ROLES)
+    assert len(rows["entity_column_rules"]) == 1
+    (rule,) = rows["entity_column_rules"]
+    assert rule["table_name"] == "orders"
+    assert rule["column_name"] == "customer_id"
+    assert rule["rules"] == [{"kind": "id"}]

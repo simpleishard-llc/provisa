@@ -78,6 +78,17 @@ describe("tour scopes", () => {
     ]);
   });
 
+  it("imports and signs in provisa_client in the Notebook step's cell before it queries", () => {
+    // A notebook kernel gives only the %%sql, %%graphql and %%cypher magics for free.
+    const step = TOUR_STEPS.find((s) => s.key === "stepNotebook") as TourStep;
+    const cells = (step.navState as { cells: string[] }).cells;
+    const cell = cells.find((c) => c.includes("provisa_client.query(")) as string;
+    const signIn = cell.indexOf("provisa_client.sign_in()");
+    expect(cell.indexOf("import provisa_client")).toBeGreaterThanOrEqual(0);
+    expect(signIn).toBeGreaterThan(cell.indexOf("import provisa_client"));
+    expect(cell.indexOf("provisa_client.query(")).toBeGreaterThan(signIn);
+  });
+
   it("lists the Deep Dives topics in menu order, Relationships first", () => {
     expect(TOPIC_IDS).toEqual([
       "relationships",

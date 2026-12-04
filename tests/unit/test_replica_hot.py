@@ -254,7 +254,7 @@ def test_candidates_are_the_threshold_tables_of_sources_the_engine_reads_in_plac
     sources = {
         "pg": _pg(),
         "floored": _pg("floored", replicate=0),
-        "api": Source(id="api", type=SourceType.openapi, path="https://x.test/spec.json"),
+        "api": Source(id="api", type=SourceType.grpc_remote, base_url="grpc://x.test:443"),
     }
     registered = [
         _reg(1, "default_table"),
