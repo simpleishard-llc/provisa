@@ -1572,7 +1572,12 @@ class TestChatCallsACommand:
         """The Commands page's MCP link for provisa.list_schemas asks the chat to call
         call_command with its MCP name, list_schemas: the chat answers its rows, as the caller."""
         answer = await _chat_call(state, "analyst", "list_schemas", {})
-        assert answer == {"rows": _SCHEMAS}
+        assert answer == {
+            "rows": _SCHEMAS,
+            "row_count": len(_SCHEMAS),
+            "total_rows": len(_SCHEMAS),
+            "truncated": False,
+        }
         assert catalog == [("list_schemas", "analyst")]
 
     async def test_a_role_not_granted_the_command_is_refused(self, state, catalog):
@@ -1604,8 +1609,44 @@ class TestChatCallsACommand:
 
         monkeypatch.setattr(action_exec, "invoke_tracked_function", invoke)
         answer = await _chat_call(state, "analyst", "archive_old_orders", {"before": "2026-01-31"})
-        assert answer == {"rows": [{"archived": 3}]}
+        assert answer == {
+            "rows": [{"archived": 3}],
+            "row_count": 1,
+            "total_rows": 1,
+            "truncated": False,
+        }
         assert ran == [("archive_orders", {"before": "2026-01-31"}, "analyst")]
+
+    async def test_a_command_result_is_capped_as_run_sql_caps_its_rows(self, state, monkeypatch):
+        """A command answering more rows than run_sql's cap (mcp.max_rows) gives the chat the
+        first rows up to the cap and run_sql's summary of the rest, never every row."""
+        from provisa.api.data import action_exec
+        from provisa.api.mcp import tools as mcp_tools
+
+        state.tracked_functions["all_orders"] = {
+            "name": "all_orders",
+            "domain_id": "meta",
+            "kind": "query",
+            "impl_kind": "python",
+            "arguments": [],
+            "visible_to": ["analyst"],
+            "language_bindings": {"mcp": {"name": "all_orders"}},
+        }
+        state.roles["analyst"]["capabilities"].append("command_execution")
+        rows = [{"id": i} for i in range(7)]
+
+        async def invoke(name, args, st, role):
+            return rows
+
+        monkeypatch.setattr(action_exec, "invoke_tracked_function", invoke)
+        monkeypatch.setattr(mcp_tools, "_max_rows", lambda: 3)
+        answer = await _chat_call(state, "analyst", "all_orders", {})
+        assert answer == {
+            "rows": rows[:3],
+            "row_count": 3,
+            "total_rows": 7,
+            "truncated": True,
+        }
 
     async def test_a_name_no_tool_is_bound_to_is_refused_by_name(self, state):
         from provisa.api.mcp.command_tools import UnknownTool
