@@ -8,30 +8,31 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""REQ-2281 (amended 2026-12-01): entity edges follow from the relationship kind (REQ-2371). An
-association whose ends resolve to entities yields edges under its own type (its Cypher name); one
-name stating two pairs of entities is a conflict with no edges; an identity relationship yields
-none, and a changed kind re-derives. REQ-2281 rule 11 (amended 2026-12-03): the relationship types
-list and the review of proposed unifications are retired. The edges a derived relationship yields
-are built on the serving engine (DuckDB here) as any other."""
+"""REQ-2281 rules 2 and 3 (amended 2026-12-03): entity edges are exactly the confirmed PART_OF and
+RELATED_TO term edges between two entities' terms, stated by the table relationships their kinds
+(REQ-2371) and groundings meet. A hierarchical relationship states PART_OF from the child to the
+parent (the one side by cardinality); a related one states RELATED_TO either way; identity and
+lookup state none. Edges are served under the term edge's alias, else its type. A narrower term's
+edge rolls up to the broader entity's hub rows. The own-type derivation (an association's Cypher
+name as its type, with ``INVERSE_OF_`` names and name conflicts) is retired by rule 3 and the
+amendment ENTITY EDGES ARE TERM EDGES WITH AN OPTIONAL ALIAS (06a9b8609d). The edges a
+relationship states are built on the serving engine (DuckDB here) as any other."""
 
 # Requirements: REQ-2281, REQ-2371
 
 from __future__ import annotations
 
 from provisa.entities.edge_derivation import (
-    CONFLICT,
-    OWN,
-    Derived,
+    CONFIRMED,
+    UNCONFIRMED,
+    TermEdge,
     derive,
-    own_name,
-    own_type,
     referenced_end,
     relationship_state,
     stating_rows,
     types_in_force,
 )
-from provisa.entities.graph import KEY_END, EdgeEnd, EdgeSource, EdgeType, typings
+from provisa.entities.graph import KEY_END, EdgeEnd, EdgeSource, EdgeType, Typing
 from provisa.entities.runner import ScanBook
 
 from tests.unit.test_entities_graph import (  # noqa: F401 -- the DuckDB fixtures
@@ -42,6 +43,15 @@ from tests.unit.test_entities_graph import (  # noqa: F401 -- the DuckDB fixture
     built,
     con,
 )
+
+#: Terms: company 10, person 20, lei 30 (level 1's class term 31 and level 2's 32 are kinds of
+#: it), region 40, party 50 (company is a kind of party).
+COMPANY, PERSON, LEI, LEVEL1, LEVEL2, REGION, PARTY = 10, 20, 30, 31, 32, 40, 50
+ENTITY_TERMS = {"company": COMPANY, "person": PERSON, "lei": LEI, "region": REGION, "party": PARTY}
+CLOSURES = {
+    LEI: frozenset({LEI, LEVEL1, LEVEL2}),
+    PARTY: frozenset({PARTY, COMPANY}),
+}
 
 
 def _rel(rel_id: str, table_id: int, column: str, target_id: int, target_column: str, **over):
@@ -64,11 +74,12 @@ def _rel(rel_id: str, table_id: int, column: str, target_id: int, target_column:
     }
 
 
-def _src(entity: str, table_id: int, column: str, role: str) -> dict:
-    """A source grounding as ``groundings.entity_sources`` lists it; each table keyed by its id
-    (REQ-2281 amended 2026-12-02)."""
+def _src(entity: str, table_id: int, column: str, role: str, term_id: int) -> dict:
+    """A source grounding as ``groundings.entity_sources`` lists it, with the term its column
+    grounds; each table keyed by its id (REQ-2281 amended 2026-12-02)."""
     return {
         "entity": entity,
+        "term_id": term_id,
         "table_id": table_id,
         "table_name": f"t{table_id}",
         "column_name": column,
@@ -81,88 +92,156 @@ def _src(entity: str, table_id: int, column: str, role: str) -> dict:
 #: Table 1 holds companies (by name), table 2 people (by email); 2's employer column references
 #: 1's name; level 2 (3) holds child LEIs referencing level 1's (4) LEI; 4 also names regions.
 SOURCES = [
-    _src("company", 1, "name", "name"),
-    _src("person", 2, "email", "identifier"),
-    _src("lei", 3, "child", "identifier"),
-    _src("lei", 4, "lei", "identifier"),
-    _src("region", 4, "region", "name"),
+    _src("company", 1, "name", "name", COMPANY),
+    _src("person", 2, "email", "identifier", PERSON),
+    _src("lei", 3, "child", "identifier", LEVEL2),
+    _src("lei", 4, "lei", "identifier", LEVEL1),
+    _src("region", 4, "region", "name", REGION),
 ]
 EMPLOYER = _rel("employer", 2, "employer", 1, "name")
-PARENT_REL = _rel("level2_parent", 3, "parent", 4, "lei")
-REGION_REL = _rel("level2_region", 3, "region", 4, "region")
+PARENT_REL = _rel("level2_parent", 3, "parent", 4, "lei", relation_kind="hierarchical")
+WORKS_FOR = TermEdge(PERSON, COMPANY, "RELATED_TO", "WORKS_FOR")
+CHILD_OF = TermEdge(LEVEL2, LEVEL1, "PART_OF", "CHILD_OF")
 
 
-def _one(rels) -> Derived:
-    [d] = derive(rels, SOURCES)
-    return d
+def _derive(rels, edges, sources=SOURCES):
+    return derive(rels, sources, edges, CLOSURES, ENTITY_TERMS)
 
 
-# -- what follows (REQ-2371, amended 2026-12-02: the association is the edge) ---------------------
+# -- entity edges come only from confirmed term edges ---------------------------------------------
 
 
-def test_an_association_between_grounded_entities_is_an_edge_under_its_own_name():
-    # Its own name is the type Cypher serves the relationship under (employer, many to one:
-    # BELONGS_TO_EMPLOYER), from the row's entity to the referenced one, with one inverse name.
-    d = _one([EMPLOYER])
-    assert (d.state, d.edge_type, d.row_entity, d.end_entity) == (
-        OWN,
-        "BELONGS_TO_EMPLOYER",
+def test_a_related_relationship_states_edges_under_its_confirmed_term_edges_alias():
+    [d] = _derive([EMPLOYER], [WORKS_FOR])
+    assert (d.row_entity, d.end_entity, d.inverted) == ("person", "company", False)
+    assert d.edge_type == EdgeType("WORKS_FOR", "person", "company")
+    [row] = stating_rows([d])
+    assert (row["relationship_id"], row["edge_type"], row["term_edge_type"]) == (
+        "employer",
+        "WORKS_FOR",
+        "RELATED_TO",
+    )
+    assert (row["from_entity"], row["to_entity"], row["hierarchical"]) == (
         "person",
         "company",
+        False,
     )
-    assert d.own == EdgeType(
-        "BELONGS_TO_EMPLOYER", "person", "company", "INVERSE_OF_BELONGS_TO_EMPLOYER"
-    )
-    [row] = stating_rows([d])
-    assert (row["relationship_id"], row["edge_type"], row["origin"]) == (
-        "employer",
-        "BELONGS_TO_EMPLOYER",
-        "own",
-    )
+
+
+def test_without_an_alias_the_edges_are_served_under_the_term_edges_type():
+    [d] = _derive([EMPLOYER], [TermEdge(PERSON, COMPANY, "RELATED_TO")])
+    assert d.edge_type.name == "RELATED_TO"
+
+
+def test_no_confirmed_term_edge_no_entity_edges():
+    # A table relationship alone states nothing: the term edge it proposes waits on a steward.
+    assert _derive([EMPLOYER], []) == []
+    # A term edge of another type, or between other terms, does not cover it.
+    assert _derive([EMPLOYER], [TermEdge(PERSON, COMPANY, "PART_OF")]) == []
+    assert _derive([EMPLOYER], [TermEdge(PERSON, REGION, "RELATED_TO")]) == []
+
+
+def test_a_related_term_edge_read_from_the_referenced_end_states_the_edges_reversed():
+    [d] = _derive([EMPLOYER], [TermEdge(COMPANY, PERSON, "RELATED_TO", "EMPLOYS")])
+    assert d.inverted is True
+    assert d.edge_type == EdgeType("EMPLOYS", "company", "person")
+
+
+def test_a_hierarchical_relationship_states_part_of_from_the_child_to_the_parent():
+    # Many to one: the referenced (one) side is the parent, so PART_OF reads from the row (the
+    # child) to the referenced row. The term edge between level 2's and level 1's class terms
+    # rolls up to the lei entity both are kinds of.
+    [d] = _derive([PARENT_REL], [CHILD_OF])
+    assert (d.row_entity, d.end_entity, d.inverted) == ("lei", "lei", False)
+    assert d.edge_type == EdgeType("CHILD_OF", "lei", "lei", hierarchical=True)
+    # A PART_OF term edge read the other way (parent to child) does not cover it.
+    assert _derive([PARENT_REL], [TermEdge(LEVEL1, LEVEL2, "PART_OF")]) == []
+
+
+def test_cardinality_not_the_declared_direction_gives_the_parent():
+    # Declared one to many from level 2: level 2 is now the one side, the parent.
+    one_to_many = {**PARENT_REL, "cardinality": "one-to-many"}
+    assert _derive([one_to_many], [CHILD_OF]) == []
+    [d] = _derive([one_to_many], [TermEdge(LEVEL1, LEVEL2, "PART_OF", "CHILD_OF")])
+    assert d.inverted is True
+    assert d.edge_type == EdgeType("CHILD_OF", "lei", "lei", hierarchical=True)
+    # A one-to-one hierarchical relationship has no parent and is refused (REQ-2371).
+    assert _derive([{**PARENT_REL, "cardinality": "one-to-one"}], [CHILD_OF]) == []
+
+
+def test_identity_and_lookup_relationships_state_no_edges():
+    for kind in ("identity", "lookup"):
+        assert _derive([{**EMPLOYER, "relation_kind": kind}], [WORKS_FOR]) == []
+
+
+def test_a_relationship_whose_end_resolves_to_no_entity_yields_nothing():
+    unresolved = _rel("x", 2, "employer", 1, "address")
+    assert _derive([unresolved], [WORKS_FOR]) == []
 
 
 def test_a_row_with_only_a_foreign_key_to_a_tables_key_reaches_its_hub_row():
     # REQ-2281 (amended 2026-12-02): an order row holds no name or identifier of the company,
     # only company_id, referencing t1's key (no grounding); through the relationship it references
-    # the company's hub row, located by that key, and yields an edge.
-    order = _src("order", 5, "order_no", "identifier")
+    # the company's hub row, located by that key.
+    order = _src("order", 5, "order_no", "identifier", 60)
     rel = _rel("order_company", 5, "company_id", 1, "id")
-    [d] = derive([rel], [*SOURCES, order])
-    assert (d.state, d.row_entity, d.end_entity) == (OWN, "order", "company")
+    terms = {**ENTITY_TERMS, "order": 60}
+    [d] = derive([rel], [*SOURCES, order], [TermEdge(60, COMPANY, "RELATED_TO")], CLOSURES, terms)
+    assert (d.row_entity, d.end_entity) == ("order", "company")
     end = referenced_end([*SOURCES, order], "company", 1, "id", {})
     assert end == EdgeEnd(table_name="t1", column_name="id", role=KEY_END)
     # A column that is neither grounded nor the table's key resolves to no hub row.
     assert referenced_end(SOURCES, "company", 1, "founded", {}) is None
 
 
-def test_an_alias_names_the_own_type_in_upper_snake_case():
-    d = _one([{**EMPLOYER, "alias": "works for"}])
-    assert (d.edge_type, own_name({**EMPLOYER, "alias": "worksFor"})) == ("WORKS_FOR", "WORKS_FOR")
+# -- rollup ---------------------------------------------------------------------------------------
 
 
-def test_associations_with_one_own_name_between_the_same_entities_state_one_type():
-    other = _rel("contractor", 2, "contractor", 1, "name", alias="BELONGS_TO_EMPLOYER")
-    found = derive([EMPLOYER, other], SOURCES)
-    assert [(d.state, d.edge_type) for d in found] == [(OWN, "BELONGS_TO_EMPLOYER")] * 2
-    assert [t.name for t in types_in_force(found)] == ["BELONGS_TO_EMPLOYER"]
+def test_a_narrower_entitys_edge_rolls_up_to_the_broader_entitys_hub_rows():
+    # company is a kind of party, and both are entities: a company row resolves to a company hub
+    # row and to a party hub row (groundings.entity_sources lists it under each). The term edge
+    # person WORKS_FOR company states edges between people and companies, and between people and
+    # the parties those companies are.
+    party = _src("party", 1, "name", "name", COMPANY)
+    found = _derive([EMPLOYER], [WORKS_FOR], [*SOURCES, party])
+    assert sorted((d.row_entity, d.end_entity, d.edge_type.name) for d in found) == [
+        ("person", "company", "WORKS_FOR"),
+        ("person", "party", "WORKS_FOR"),
+    ]
+    assert len({d.id for d in found}) == 2
+    assert [(t.from_entity, t.to_entity) for t in types_in_force(found)] == [
+        ("person", "company"),
+        ("person", "party"),
+    ]
 
 
-def test_an_own_name_held_between_other_entities_is_a_conflict_with_no_edges():
-    clash = {**REGION_REL, "alias": "BELONGS_TO_EMPLOYER"}
-    found = derive([EMPLOYER, clash], SOURCES)
-    assert [d.state for d in found] == [CONFLICT, CONFLICT]
-    assert stating_rows(found) == []
-    assert relationship_state(found, "employer")["edge_type"] is None
+def test_a_term_edge_on_a_broader_term_than_the_entitys_states_no_edges_for_it():
+    # A term edge person RELATED_TO party covers the company rows (company is a kind of party),
+    # but its edges join party hub rows only: the company entity's term is narrower than the
+    # term edge's end.
+    party = _src("party", 1, "name", "name", COMPANY)
+    found = _derive([EMPLOYER], [TermEdge(PERSON, PARTY, "RELATED_TO")], [*SOURCES, party])
+    assert [(d.row_entity, d.end_entity) for d in found] == [("person", "party")]
 
 
-def test_an_identity_relationship_yields_nothing():
-    identity = {**EMPLOYER, "relation_kind": "identity"}
-    assert derive([identity], SOURCES) == []
+# -- the relationship's form ----------------------------------------------------------------------
 
 
-def test_a_relationship_whose_end_resolves_to_no_entity_yields_nothing():
-    unresolved = _rel("x", 2, "employer", 1, "address")
-    assert derive([unresolved], SOURCES) == []
+def test_the_form_says_whether_its_term_edge_is_confirmed():
+    state = relationship_state(EMPLOYER, SOURCES, [])
+    assert state is not None
+    assert (state["term_edge_type"], state["state"], state["edges"]) == (
+        "RELATED_TO",
+        UNCONFIRMED,
+        [],
+    )
+    state = relationship_state(EMPLOYER, SOURCES, _derive([EMPLOYER], [WORKS_FOR]))
+    assert state is not None
+    assert state["state"] == CONFIRMED
+    assert state["edges"] == [
+        {"edge_type": "WORKS_FOR", "from_entity": "person", "to_entity": "company"}
+    ]
+    assert relationship_state(_rel("x", 2, "employer", 1, "address"), SOURCES, []) is None
 
 
 # -- the edges, on DuckDB -------------------------------------------------------------------------
@@ -171,6 +250,7 @@ def test_a_relationship_whose_end_resolves_to_no_entity_yields_nothing():
 def _source(row: dict) -> EdgeSource:
     """A stating relationship as the edge plan reads it (plans.load_edge_plan): level 2's parent
     column referencing level 1's LEI."""
+    t = EdgeType(row["edge_type"], row["from_entity"], row["to_entity"], row["hierarchical"])
     return EdgeSource(
         id=row["id"],
         domain_id=row["domain_id"],
@@ -179,41 +259,33 @@ def _source(row: dict) -> EdgeSource:
         fk_column=row["source_column"],
         end=EdgeEnd("level1", "lei", "identifier", "lei"),
         row_columns=("child",),
-        typings=tuple(
-            typings(
-                edge_type=row["edge_type"],
-                kind_column=None,
-                kind_map=None,
-                types=[own_type(PARENT_REL, "lei", "lei")],
-            )
-        ),
+        typings=(Typing(t, row["inverted"]),),
     )
 
 
-def test_a_relationship_builds_its_edges_under_its_own_type_and_a_changed_kind_removes_them(
+def test_a_confirmed_term_edge_builds_its_edges_and_without_it_the_refresh_removes_them(
     con,  # noqa: F811
     built,  # noqa: F811
 ):
-    [row] = stating_rows(derive([PARENT_REL], SOURCES))
-    assert (row["origin"], row["edge_type"]) == ("own", "BELONGS_TO_PARENT")
+    [row] = stating_rows(_derive([PARENT_REL], [CHILD_OF]))
+    assert (row["origin"], row["edge_type"]) == ("term_edge", "CHILD_OF")
     book = ScanBook()
     _refresh(_plan([_source(row)]), built, book)
     k = {v: _key(con, v) for v in ("A1", "B2", "C3", "Z9")}
-    # Every level 2 row states its own type from the child to its parent, whatever its kind
-    # column says.
+    # Every level 2 row states CHILD_OF from the child to its parent.
     assert _table_edges(con, built) == {
-        (k["A1"], "BELONGS_TO_PARENT", k["B2"]),
-        (k["B2"], "BELONGS_TO_PARENT", k["C3"]),
-        (k["A1"], "BELONGS_TO_PARENT", k["C3"]),
-        (k["A1"], "BELONGS_TO_PARENT", k["Z9"]),
+        (k["A1"], "CHILD_OF", k["B2"]),
+        (k["B2"], "CHILD_OF", k["C3"]),
+        (k["A1"], "CHILD_OF", k["C3"]),
+        (k["A1"], "CHILD_OF", k["Z9"]),
     }
     edges = con.execute(
         f"SELECT DISTINCT source_ref, origin FROM {built.ref(_edge_table())}"
     ).fetchall()
-    assert edges == [("level2#level2_parent", "declared")]
-    # The relationship made an identity: it yields no edges, and the refresh removes them.
-    identity = {**PARENT_REL, "relation_kind": "identity"}
-    assert stating_rows(derive([identity], SOURCES)) == []
+    assert edges == [("level2#level2_parent:CHILD_OF:lei:lei", "declared")]
+    # The term edge no longer confirmed: the relationship states nothing, and the refresh
+    # removes its edges.
+    assert stating_rows(_derive([PARENT_REL], [])) == []
     _refresh(_plan([]), built, book)
     assert _table_edges(con, built) == set()
 
@@ -224,22 +296,16 @@ def _edge_table():
     return edge_table("gleif")
 
 
-def test_an_own_type_is_served_to_cypher_by_its_name_and_its_inverse():
-    # REQ-2371 (amended 2026-12-02): the own type is served by its name from the
-    # row's entity's hub, its inverse name back, over the same edges.
+def test_the_edges_are_served_to_cypher_under_the_alias_alone():
+    # REQ-2281 rule 3: served under the term edge's alias; inverse names are retired.
     from provisa.entities.served import edge_build_rows
 
-    found = derive([EMPLOYER], SOURCES)
+    found = _derive([EMPLOYER], [WORKS_FOR])
     _, rels = edge_build_rows(
         [{"name": "company", "term_id": 1}, {"name": "person", "term_id": 2}],
-        types_in_force(found),
         stating_rows(found),
         naming_rules=[],
         role_ids=["r"],
         built=lambda t: True,
     )
-    assert sorted(r["cypher_type"] for r in rels) == [
-        "BELONGS_TO_EMPLOYER",
-        "INVERSE_OF_BELONGS_TO_EMPLOYER",
-    ]
-    assert {r["via_type_value"] for r in rels} == {"BELONGS_TO_EMPLOYER"}
+    assert [(r["cypher_type"], r["via_type_value"]) for r in rels] == [("WORKS_FOR", "WORKS_FOR")]

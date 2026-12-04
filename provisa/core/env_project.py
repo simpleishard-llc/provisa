@@ -408,7 +408,11 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
             ),
         )
 
-    edges = await _rows(conn, org.glossary_term_edges, schema)
+    # REQ-2281 rule 2: a proposed term edge is derived from the table relationships' kinds and is
+    # proposed again wherever they are, so only a confirmed edge is part of the model projected.
+    edges = [
+        e for e in await _rows(conn, org.glossary_term_edges, schema) if e["status"] == "confirmed"
+    ]
     experts = await _rows(conn, org.glossary_term_experts, schema)
     # REQ-1591: a rooted term's domains are derived from its refs and so travel with the tables,
     # but an abstract term's are DECLARED and exist nowhere else -- projecting them is what keeps

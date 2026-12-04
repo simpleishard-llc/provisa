@@ -1316,6 +1316,16 @@ END $$;
 -- Cypher-convention name its entity edges are served under and the entity map labels it by.
 ALTER TABLE glossary_term_edges ADD COLUMN IF NOT EXISTS alias TEXT;
 
+-- REQ-2281 rule 2 (amended 2026-12-03, THE KIND DECIDES THE TERM EDGE): a term edge is proposed by
+-- a table relationship's kind (core.term_edge_proposals) until a steward confirms it; every edge a
+-- person states is confirmed, so an edge that predates the column is confirmed.
+ALTER TABLE glossary_term_edges ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'confirmed';
+DO $$ BEGIN
+    ALTER TABLE glossary_term_edges DROP CONSTRAINT IF EXISTS glossary_term_edges_status_check;
+    ALTER TABLE glossary_term_edges ADD CONSTRAINT glossary_term_edges_status_check
+        CHECK (status IN ('proposed', 'confirmed'));
+END $$;
+
 -- REQ-1591: a term's DECLARED domains. A rooted term's domains are derived from its refs'
 -- tables and nothing is written here while it holds a ref; rows appear for two reasons only:
 -- an abstract term, which holds no refs to derive from and declares its scope on creation,

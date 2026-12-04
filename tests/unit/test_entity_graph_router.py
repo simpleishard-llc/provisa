@@ -8,10 +8,12 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""REQ-2281 (amended 2026-11-30): the entity graph's endpoints. Edges follow from the relationship
-kind (amended 2026-12-01, REQ-2371): an association whose ends resolve to entities yields edges
-under its own type; an edge exclusion is recorded with a reason and reversible. REQ-2281 rule 11
-(amended 2026-12-03): the relationship types list, the review and its thresholds are retired."""
+"""REQ-2281 (amended 2026-11-30): the entity graph's endpoints. Rules 2 and 3 (amended 2026-12-03):
+a hierarchical or related relationship whose ends resolve to entities states edges under each
+confirmed term edge of its kind's type between their terms, served under the term edge's alias,
+else its type (the own-type derivation is retired by rule 3 and 06a9b8609d); an edge exclusion is
+recorded with a reason and reversible. REQ-2281 rule 11 (amended 2026-12-03): the relationship
+types list, the review and its thresholds are retired."""
 
 # Requirements: REQ-2281
 
@@ -180,7 +182,20 @@ async def plane(monkeypatch, control_plane):
     monkeypatch.setattr(appmod.state, "model_db", db, raising=False)
     monkeypatch.setattr(appmod.state, "roles", ROLES, raising=False)
     monkeypatch.setattr(domain_policy, "single_domain", lambda: False)
+    TERMS.update(lei=term_id, region=region)
     return ids["level2"]
+
+
+#: The entities' terms, by entity, as the plane made them.
+TERMS: dict[str, int] = {}
+
+
+async def _confirm_edges() -> None:
+    """A steward states (so confirms) the term edges: lei LINKED_TO lei, the relation within
+    one concept level 2's parent states; lei RELATED_TO region, with no alias."""
+    async with appmod.state.model_db.acquire() as conn:
+        await glossary_repo.add_edge(conn, TERMS["lei"], TERMS["lei"], "RELATED_TO", "LINKED_TO")
+        await glossary_repo.add_edge(conn, TERMS["lei"], TERMS["region"], "RELATED_TO")
 
 
 async def _stating(role: str = "gleif_steward") -> list[tuple[str, str, str]]:
@@ -197,16 +212,20 @@ async def _set_kind(rel_id: str, kind: str) -> None:
         )
 
 
-async def test_every_grounded_association_is_an_edge_under_its_own_name(plane):
-    # REQ-2371 (amended 2026-12-02): each association whose ends ground entities states edges
-    # under the name Cypher serves it by.
+async def test_a_relationship_states_edges_only_under_a_confirmed_term_edge(plane):
+    # REQ-2281 rule 3: until a steward confirms the term edges, nothing states edges.
+    assert await _stating() == []
+    await _confirm_edges()
+    # Level 2's parent references level 1's key, so its end is level 1's row: a lei and a region
+    # hub row both, so lei RELATED_TO region covers it too.
     assert await _stating() == [
-        ("level2_parent", "BELONGS_TO_PARENT", "own"),
-        ("level2_region", "BELONGS_TO_KIND", "own"),
+        ("level2_parent", "LINKED_TO", "term_edge"),
+        ("level2_parent", "RELATED_TO", "term_edge"),
+        ("level2_region", "RELATED_TO", "term_edge"),
     ]
     # A reader of the Entities domain alone sees no gleif relationship, only how many there are.
     hidden = await router.list_stating(_request("entity_steward"))  # type: ignore[arg-type]
-    assert (hidden["relationships"], hidden["hidden_count"]) == ([], 2)
+    assert (hidden["relationships"], hidden["hidden_count"]) == ([], 3)
 
 
 async def test_the_stating_list_needs_the_entities_domain(plane):
@@ -217,21 +236,34 @@ async def test_the_stating_list_needs_the_entities_domain(plane):
 
 
 async def test_an_identity_relationship_yields_no_edges_and_a_changed_kind_rederives(plane):
-    await _set_kind("level2_region", "identity")
-    assert await _stating() == [("level2_parent", "BELONGS_TO_PARENT", "own")]
-    await _set_kind("level2_region", "related")
-    assert await _stating() == [
-        ("level2_parent", "BELONGS_TO_PARENT", "own"),
-        ("level2_region", "BELONGS_TO_KIND", "own"),
+    await _confirm_edges()
+    parent = [
+        ("level2_parent", "LINKED_TO", "term_edge"),
+        ("level2_parent", "RELATED_TO", "term_edge"),
     ]
+    await _set_kind("level2_region", "identity")
+    assert await _stating() == parent
+    # Hierarchical gives PART_OF, which no confirmed term edge between lei and region is.
+    await _set_kind("level2_region", "hierarchical")
+    assert await _stating() == parent
+    await _set_kind("level2_region", "related")
+    assert await _stating() == [*parent, ("level2_region", "RELATED_TO", "term_edge")]
 
 
 async def test_a_relationships_form_reads_its_kind_and_the_edges_it_yields(plane):
     shown = await router.relationship_edges(_request("gleif_steward"), "level2_region")  # type: ignore[arg-type]
-    assert (shown["relation_kind"], shown["edges"]["state"], shown["edges"]["edge_type"]) == (
+    edges = shown["edges"]
+    assert (shown["relation_kind"], edges["term_edge_type"], edges["state"], edges["edges"]) == (
         "related",
-        "own",
-        "BELONGS_TO_KIND",
+        "RELATED_TO",
+        "unconfirmed",
+        [],
+    )
+    await _confirm_edges()
+    shown = await router.relationship_edges(_request("gleif_steward"), "level2_region")  # type: ignore[arg-type]
+    assert (shown["edges"]["state"], shown["edges"]["edges"]) == (
+        "confirmed",
+        [{"edge_type": "RELATED_TO", "from_entity": "lei", "to_entity": "region"}],
     )
     await _set_kind("level2_region", "identity")
     shown = await router.relationship_edges(_request("gleif_steward"), "level2_region")  # type: ignore[arg-type]
@@ -239,6 +271,7 @@ async def test_a_relationships_form_reads_its_kind_and_the_edges_it_yields(plane
 
 
 async def test_an_edge_exclusion_is_recorded_with_a_reason_and_reversible(plane):
+    await _confirm_edges()
     steward = "entity_steward"
     with pytest.raises(ApiError) as refused:
         await router.exclude(
@@ -249,13 +282,13 @@ async def test_an_edge_exclusion_is_recorded_with_a_reason_and_reversible(plane)
     assert (refused.value.status_code, refused.value.code) == (404, "entity.edge_type_not_found")
     with pytest.raises(ApiError) as refused:
         await router.exclude(
-            _request(steward, {"edge_type": "BELONGS_TO_PARENT", "from_key": "a", "to_key": "b"})  # type: ignore[arg-type]
+            _request(steward, {"edge_type": "LINKED_TO", "from_key": "a", "to_key": "b"})  # type: ignore[arg-type]
         )
     assert refused.value.code == "entity.reason_required"
     made = await router.exclude(
         _request(  # type: ignore[arg-type]
             steward,
-            {"edge_type": "BELONGS_TO_PARENT", "from_key": "a", "to_key": "b", "reason": "ended"},
+            {"edge_type": "LINKED_TO", "from_key": "a", "to_key": "b", "reason": "ended"},
         )
     )
     await router.reverse(_request(steward, {"reason": "resumed"}), made["id"])  # type: ignore[arg-type]

@@ -383,6 +383,9 @@ async def get_term(request: Request, term_id: int) -> dict:
     pool = await _pool()
     async with pool.acquire() as conn:
         _conn = cast("Connection", conn)
+        # REQ-2281 rule 2: the term edge list shows what the table relationships' kinds propose,
+        # current with the model, for a steward to confirm.
+        await glossary_repo.propose_term_edges(_conn)
         term = await glossary_repo.get_term(_conn, term_id)
         if term is None:
             raise ApiError(404, "glossary.term_not_found", f"term {term_id} not found")
@@ -1369,6 +1372,26 @@ async def set_edge_alias(request: Request, term_id: int) -> dict:
     if not changed:
         raise ApiError(404, "glossary.edge_not_found", "edge not found")
     await _notify(org_id, "ontology edge alias set")
+    return {"ok": True}
+
+
+@router.post("/terms/{term_id}/edges/confirm")
+async def confirm_edge(request: Request, term_id: int) -> dict:
+    """REQ-2281 rule 2 (amended 2026-12-03): confirm a term edge a table relationship's kind
+    proposed, its type as proposed (a steward never picks it)."""
+    _require_glossary_rw(request)
+    org_id = require_active_org_id(request)
+    body = await request.json()
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        _conn = cast("Connection", conn)
+        await _require_term_curatable(_conn, term_id, request)
+        changed = await glossary_repo.confirm_edge(
+            _conn, term_id, int(body["to_term_id"]), str(body["rel_type"])
+        )
+    if not changed:
+        raise ApiError(404, "glossary.edge_not_found", "no proposed edge to confirm")
+    await _notify(org_id, "ontology edge confirmed")
     return {"ok": True}
 
 

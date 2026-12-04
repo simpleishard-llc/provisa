@@ -113,8 +113,9 @@ async def list_stating(request: Request) -> dict:
 
 @router.get("/relationships/{relationship_id}")
 async def relationship_edges(request: Request, relationship_id: str) -> dict:
-    """What one relationship yields, for its form: its kind, and as an association whose ends
-    resolve to entities its edge type and how it follows, or the review it waits in."""
+    """What one relationship yields, for its form: its kind, and as a hierarchical or related one
+    whose ends resolve to entities the term edge type its kind gives and the edges it states under
+    confirmed term edges (REQ-2281 rules 2 and 3)."""
     from sqlalchemy import select
 
     from provisa.core.schema_org import registered_tables, relationships
@@ -142,9 +143,7 @@ async def relationship_edges(request: Request, relationship_id: str) -> dict:
                 relationship=relationship_id,
             )
         require_domain_request(request, row.domain_id)
-        state = edge_derivation.relationship_state(
-            await edge_derivation.derived_relationships(c), relationship_id
-        )
+        state = await edge_derivation.relationship_edges(c, relationship_id)
     return {
         "relation_kind": row.relation_kind,
         "relation_kind_confirmed": bool(row.relation_kind_confirmed),

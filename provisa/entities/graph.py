@@ -10,17 +10,17 @@
 
 """REQ-2281 (amended 2026-11-30): entities form a graph, its nodes hub rows and its edges typed.
 
-TYPES. REQ-2371 (amended 2026-12-02): an edge's type is an association's own type
-(:mod:`provisa.entities.edge_derivation`), named in the Cypher convention for relationship types,
-an upper snake case verb phrase read from the from entity to the to entity; the name is the Cypher
-type its edges are served under, and the inverse name reads the same edges the other way round.
-The closed list of entity relationship types is retired (REQ-2281 rule 11, amended 2026-12-03).
+TYPES. REQ-2281 rule 3 (amended 2026-12-03): an edge's type is a confirmed PART_OF or RELATED_TO
+term edge between the two entities' terms (:mod:`provisa.entities.edge_derivation`), served under
+the term edge's alias, else its type's name: a Cypher relationship type read from the from entity
+to the to entity. PART_OF is hierarchical (transitive and acyclic). The closed list of entity
+relationship types, with its inverse names, is retired (REQ-2281 rule 11 and the 2026-12-03
+amendment ENTITY EDGES ARE TERM EDGES WITH AN OPTIONAL ALIAS).
 
-DECLARATIONS (amended 2026-12-01). An edge is declared on a registered relationship (a foreign
-key such as customers.sub to customers.id) by a steward of its source table's domain, who maps it
-to a type or its inverse, or -- where a column of the source table holds the relationship kind
-(GLEIF level 2 relationship types) -- maps each kind value to a type on the list. A value mapped to
-a type's inverse name states the edge the other way round.
+DECLARATIONS (amended 2026-12-03). A registered relationship (a foreign key such as customers.sub
+to customers.id) states edges under the confirmed term edge its kind and its ends' terms meet
+(:mod:`provisa.entities.edge_derivation`), from the row's end to the referenced end, or the other
+way round where the term edge reads from the referenced end (``Typing.inverted``).
 
 EDGES. Each source domain keeps the edges it states in its own entity edge table: a from hub key,
 a type, a to hub key, a score, an origin (declared, found or curated), its source domain and row,
@@ -79,34 +79,27 @@ ROW_SEPARATOR = "␟"
 
 @dataclass(frozen=True)
 class EdgeType:
-    """A relationship type entity edges are built and served under (an association's own type,
-    :mod:`provisa.entities.edge_derivation`)."""
+    """A relationship type entity edges are built and served under, between one pair of entities:
+    a confirmed term edge's alias, else its type (:mod:`provisa.entities.edge_derivation`). One
+    name may type edges between several pairs (RELATED_TO between any two entities); a type is
+    its name and its two entities. ``hierarchical``: a PART_OF term edge's (REQ-2281 rule 3)."""
 
     name: str
     from_entity: str
     to_entity: str
-    inverse_name: str
     hierarchical: bool = False
-    transitive: bool = False
-    description: str | None = None
 
     @property
     def cypher_type(self) -> str:
-        """The Cypher type its edges are served under: its name (REQ-2371)."""
+        """The Cypher type its edges are served under: its name (REQ-2281 rule 3)."""
         return self.name
-
-    @property
-    def inverse_cypher_type(self) -> str:
-        """The Cypher type its edges are served under read the other way round: its inverse
-        name (REQ-2371)."""
-        return self.inverse_name
 
 
 @dataclass(frozen=True)
 class Typing:
     """One way a declaration types its edges: ``type`` stated from the declared from column to
-    the declared to column, or the other way round (``inverted``: a value mapped to the type's
-    inverse name), for the rows whose kind is one of ``kinds`` (None: every row)."""
+    the declared to column, or the other way round (``inverted``: the type reads from the referenced
+    end to the row's end), for the rows whose kind is one of ``kinds`` (None: every row)."""
 
     type: EdgeType
     inverted: bool
@@ -121,14 +114,6 @@ class Typing:
         return self.type.from_entity if self.inverted else self.type.to_entity
 
 
-def _by_name(types: Iterable[EdgeType]) -> dict[str, tuple[EdgeType, bool]]:
-    out: dict[str, tuple[EdgeType, bool]] = {}
-    for t in types:
-        out[t.name] = (t, False)
-        out[t.inverse_name] = (t, True)
-    return out
-
-
 def typings(
     *,
     edge_type: str | None,
@@ -137,10 +122,10 @@ def typings(
     types: Iterable[EdgeType],
 ) -> list[Typing]:
     """The typings of a declaration of one type (``edge_type``) or of a kind column's values
-    (``kind_column`` and ``kind_map``: value -> a type's name or inverse name). Refused by name
-    when it names no type on the list, is both or neither, or relates its two columns' values as
-    different entities by different values."""
-    listed = _by_name(types)
+    (``kind_column`` and ``kind_map``: value -> a type's name), each stated from the declared from
+    column to the declared to column. Refused by name when it names no type of ``types``, is both
+    or neither, or relates its two columns' values as different entities by different values."""
+    listed = {t.name: (t, False) for t in types}
     if (edge_type is None) == (kind_column is None):
         raise EntityRefused(
             "A declaration states one relationship type, or maps a kind column's values to types",
