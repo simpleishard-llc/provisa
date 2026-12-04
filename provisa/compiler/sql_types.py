@@ -271,7 +271,8 @@ class CompilationContext:
     # REQ-1319: (table_id, metric_name) → inlined physical SQL aggregate expression, so the
     # aggregate compiler selects a metric exactly like a sum/avg column (same expansion the
     # raw-SQL pipeline applies via metric_expand).
-    metric_exprs: dict[tuple[int, str], str] = field(default_factory=dict)
+    # REQ-1319, REQ-913: each metric's physical aggregate expression, copied at each use.
+    metric_exprs: dict[tuple[int, str], Any] = field(default_factory=dict)
     # The lookups sql_rewrite derives from this context to lower a statement (its table names,
     # replacements, published columns), each kept with the stamp of the inputs it was derived
     # from and the SQL naming convention in force (sql_rewrite._derived). A context is built once

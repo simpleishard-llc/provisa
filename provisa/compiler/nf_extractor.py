@@ -589,7 +589,7 @@ class _Binder:
 
     def _read_joins(self, select: exp.Select) -> list[tuple[tuple[int, str, str], JoinKey]]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """A parameter ``select`` keys a relationship field's grouped read by
-        (``sql_selection.rel_read``, #362): the read is LEFT JOINed on ``r._keyN = t0.k`` and
+        (``sql_selection.grouped_read``, #362): the read is LEFT JOINed on ``r._keyN = t0.k`` and
         ``select`` projects the parameter as ``_keyN``. That equality is the join's: the
         parameter takes the distinct values of ``t0.k`` under ``t0``'s own conditions, as the
         correlated equality the read replaced gave it. Each as ((read, parameter key), join)."""

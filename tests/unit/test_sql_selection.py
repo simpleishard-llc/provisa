@@ -21,7 +21,7 @@ from provisa.compiler.sql_selection import (
     _build_rel_json_kv,
     col,
     json_object,
-    rel_read,
+    grouped_read,
     _collect_nested_columns,
     _extract_json_blob_kv,
     _lateral_join,
@@ -235,13 +235,13 @@ def _read(cardinality: str, query: str = "{ x { name } }", **overrides):
     jm = _join(child, cardinality=cardinality, **overrides)
     ctx = CompilationContext(physical_to_sql={(2, "name"): "name"})
     fn = _field(query)
-    return rel_read(
+    value, join, counter = grouped_read(
         fn,
         jm,
         ctx,
         "t1",
-        '"t0"."id"',
-        '"t1"."widget_id"',
+        col("id", "t0"),
+        col("widget_id", "t1"),
         None,
         False,
         2,
@@ -249,6 +249,7 @@ def _read(cardinality: str, query: str = "{ x { name } }", **overrides):
         None,
         collector=ParamCollector(),
     )
+    return value.sql(dialect="postgres"), join.sql(dialect="postgres"), counter
 
 
 def test_rel_read_many_to_one_is_the_head_of_each_keys_rows():

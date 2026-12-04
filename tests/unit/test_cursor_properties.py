@@ -135,7 +135,7 @@ def test_cursor_where_clause_is_a_valid_keyset_predicate(case) -> None:
     cursor value as a param, and parses as a boolean expression."""
     cols, values, direction = case
     collector = ParamCollector()
-    frag = cursor_where_clause(cols, values, direction, collector, "t0")
+    frag = cursor_where_clause(cols, values, direction, collector, "t0").sql(dialect="postgres")
 
     assert sqlglot.parse_one(f"SELECT 1 WHERE {frag}", read="postgres") is not None
     for c in cols:

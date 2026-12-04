@@ -23,7 +23,6 @@ used to write, so governance sees the same statement.
 from __future__ import annotations
 
 
-import sqlglot
 import sqlglot.expressions as exp
 from graphql import (
     FieldNode,
@@ -40,8 +39,7 @@ from provisa.compiler.sql_types import (
     registered_type,
 )
 from provisa.compiler.sql_rewrite import (
-    _table_ref,
-    travel_ref,
+    travel_arguments,
 )
 
 from provisa.compiler.sql_nodes import (
@@ -96,27 +94,12 @@ def relation(
     alias: str | None = None,
 ) -> exp.Table:
     """The table ``meta`` names, read at the time its field's ``as_of`` / ``as_recorded`` say
-    (REQ-1163, ``sql_rewrite.travel_ref``), under ``alias``."""
-    travels = any(a.name.value in ("as_of", "as_recorded") for a in field_node.arguments or ())
-    if not travels:
-        return table_node(meta, use_catalog, alias)
-    node = sql_text(travel_ref(_table_ref(meta, use_catalog), field_node, variables), exp.Table)
-    assert isinstance(node, exp.Table)
-    if alias is not None:
-        node.set("alias", table_alias(alias))
+    (REQ-1163, ``sql_rewrite.travel_arguments``: the table called with them), under ``alias``."""
+    node = table_node(meta, use_catalog, alias)
+    arguments = travel_arguments(field_node, variables)
+    if arguments:
+        node.set("this", exp.Anonymous(this=node.this, expressions=arguments))
     return node
-
-
-def sql_text(text: str, into: type[exp.Expr] | None = None) -> exp.Expr:
-    """A fragment another compiler module still writes as text, read into its node.
-
-    The bridge of the GraphQL compiler's AST conversion (REQ-913, ast-graphql-compiler): the
-    WHERE and ORDER BY of ``sql_where``, its relationship join sides and junction hops, the
-    cursor's page condition and a time-travel reference are text until those modules build
-    expressions; this one site reads each, and goes with the last of them."""
-    from provisa.compiler.sql_validator import READ
-
-    return sqlglot.parse_one(text, read=READ, into=into)
 
 
 # --- Builders ------------------------------------------------------------------------------
@@ -259,7 +242,7 @@ def _build_rel_json_kv(
     """Build the KEY/VALUE pairs of json_object(KEY k VALUE v, ...) for a relationship.
 
     Returns (pairs, alias_counter). A nested relationship is its own grouped read
-    (``rel_read``), left-joined to ``table_alias``'s rows by appending to ``joins``; its value is
+    (``grouped_read``), left-joined to ``table_alias``'s rows by appending to ``joins``; its value is
     the read's column. SQL-standard json_object, which sqlglot transpiles to the engine.
     ``json_text`` collects the key paths (under ``key_prefix``) whose value is JSON an engine
     may embed as text: a nested relationship, a declared object -- each always an object, an
@@ -326,7 +309,7 @@ def _build_rel_json_kv(
 #: transpile reads this literal as an empty JSON array (Trino: transpile.py).
 EMPTY_JSON_LIST = "CAST('[]' AS JSON)"
 
-#: The columns of a relationship's grouped read (``rel_read``): its join key, one per key column
+#: The columns of a relationship's grouped read (``grouped_read``): its join key, one per key column
 #: (_key0, _key1, ...), and the field's JSON value.
 READ_KEY = "_key"
 READ_VALUE = "_value"
@@ -339,12 +322,6 @@ READ_ROWS = "_rows"
 def empty_list_if_none(value: exp.Expr) -> exp.Coalesce:
     """``COALESCE(value, CAST('[]' AS JSON))``: a list field's value, [] for no rows."""
     return exp.Coalesce(this=value, expressions=[empty_json_list()])
-
-
-def _empty_list_if_none(subquery_sql: str) -> str:
-    """:func:`empty_list_if_none` for a caller still writing text (``aggregates``, until the
-    ast-graphql-compiler job's aggregates part builds expressions)."""
-    return empty_list_if_none(sql_text(subquery_sql)).sql(dialect="postgres")
 
 
 def when_joined(node: exp.Expr, joined: exp.Expr | None) -> exp.Expr:
@@ -495,45 +472,6 @@ def grouped_read(
     if cardinality == "one-to-many":
         field_value = empty_list_if_none(field_value)
     return field_value, left_join(subquery(read, read_alias), on), alias_counter
-
-
-def rel_read(
-    sel: FieldNode,
-    join_meta: JoinMeta,
-    ctx: CompilationContext,
-    target_alias: str,
-    src_expr: str,
-    tgt_expr: str,
-    hop: Hop | None,
-    use_catalog: bool,
-    alias_counter: int,
-    sources: StatementSources,
-    variables: dict | None,
-    json_text: set[str] | None = None,
-    key_prefix: str = "",
-    *,
-    collector: ParamCollector,
-) -> tuple[str, str, int]:
-    """:func:`grouped_read` for a caller still writing text (``aggregates``, until the
-    ast-graphql-compiler job's aggregates part builds expressions): its join sides and hop are
-    read into nodes, and the field's value and its LEFT JOIN written back as text."""
-    value, join, alias_counter = grouped_read(
-        sel,
-        join_meta,
-        ctx,
-        target_alias,
-        sql_text(src_expr),
-        sql_text(tgt_expr),
-        hop,
-        use_catalog,
-        alias_counter,
-        sources,
-        variables,
-        json_text=json_text,
-        key_prefix=key_prefix,
-        collector=collector,
-    )
-    return value.sql(dialect="postgres"), join.sql(dialect="postgres"), alias_counter
 
 
 def _build_gql_selection(field_name: str, selection_set) -> str:

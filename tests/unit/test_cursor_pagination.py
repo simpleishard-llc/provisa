@@ -224,7 +224,9 @@ class TestCursorHelpers:
         from provisa.compiler.params import ParamCollector
 
         c = ParamCollector()
-        assert cursor_where_clause(["id"], [42], "forward", c, None) == '"id" > $1'
+        assert cursor_where_clause(["id"], [42], "forward", c, None).sql(dialect="postgres") == (
+            '"id" > $1'
+        )
         assert c.params == [42]
 
     def test_cursor_where_multi_column(self):
@@ -239,21 +241,25 @@ class TestCursorHelpers:
             c,
             None,
         )
-        assert result == '("created_at", "id") > ($1, $2)'
+        assert result.sql(dialect="postgres") == '("created_at", "id") > ($1, $2)'
 
     def test_cursor_where_backward(self):
         from provisa.compiler.cursor import cursor_where_clause
         from provisa.compiler.params import ParamCollector
 
         c = ParamCollector()
-        assert cursor_where_clause(["id"], [100], "backward", c, None) == '"id" < $1'
+        assert cursor_where_clause(["id"], [100], "backward", c, None).sql(dialect="postgres") == (
+            '"id" < $1'
+        )
 
     def test_cursor_where_with_alias(self):
         from provisa.compiler.cursor import cursor_where_clause
         from provisa.compiler.params import ParamCollector
 
         c = ParamCollector()
-        assert cursor_where_clause(["id"], [42], "forward", c, "t0") == '"t0"."id" > $1'
+        assert cursor_where_clause(["id"], [42], "forward", c, "t0").sql(dialect="postgres") == (
+            '"t0"."id" > $1'
+        )
 
     def test_cursor_mismatch_raises(self):
         from provisa.compiler.cursor import cursor_where_clause

@@ -121,8 +121,8 @@ def inline_metric_sql(  # REQ-1319
     expression: str,
     table_name: str,
     resolve_column: Callable[[str], str],
-) -> str:
-    """Rewrite a single-table metric expression into physical, unqualified SQL.
+) -> Expr:  # REQ-913
+    """Rewrite a single-table metric expression into a physical, unqualified expression.
 
     Every column reference must be qualified with ``table_name``; each is replaced by
     the quoted physical column ``resolve_column`` returns, so the result drops straight
@@ -139,7 +139,7 @@ def inline_metric_sql(  # REQ-1319
             )
         physical = resolve_column(col.name)
         col.replace(exp.column(exp.to_identifier(physical, quoted=True)))
-    return parsed.sql(dialect=_DIALECT)
+    return parsed
 
 
 def _table_entry(tables: Mapping[str, Any], name: str, *, context: str) -> Mapping[str, Any]:

@@ -2182,7 +2182,7 @@ def _read_key_partner(
     side: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
 ) -> tuple[exp.Column, exp.Select] | None:
     """For ``side``, the key a relationship's grouped read is joined back by
-    (``sql_selection.rel_read``: ``t1.k AS "_key0"``, LEFT JOIN ... ON r."_key0" = t0.k), the
+    (``sql_selection.grouped_read``: ``t1.k AS "_key0"``, LEFT JOIN ... ON r."_key0" = t0.k), the
     column of the statement around the read it equals and the SELECT that joins the read; None
     for any other column. The read numbers its rows in a derived table (READ_ROWS) or is that
     SELECT itself."""

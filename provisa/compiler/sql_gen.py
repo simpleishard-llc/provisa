@@ -90,7 +90,6 @@ from provisa.compiler.sql_selection import (
     param,
     relation,
     select,
-    sql_text,
     str_value,
     subquery,
     table_node,
@@ -650,8 +649,8 @@ def _compile_connection_field(  # REQ-218
         collector,
         None,
     )
-    if cursor_where:
-        where_parts.append(sql_text(cursor_where))
+    if cursor_where is not None:
+        where_parts.append(cursor_where)
 
     if "order_by" in args:
         order_by_val = args["order_by"]

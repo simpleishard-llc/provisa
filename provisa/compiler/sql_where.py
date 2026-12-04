@@ -670,7 +670,7 @@ def _has_joins(field_node: FieldNode, ctx: CompilationContext, type_name: str) -
 
 # Args a LATERAL join applies when a relationship field is joined row by row.
 _LATERAL_FORCE_ARGS = frozenset({"where", "order_by", "offset", "distinct_on"})
-# REQ-2174 (A CONNECTED ONTOLOGY GRAPH IS ONE QUERY): the args a grouped read (rel_read) cannot
+# REQ-2174 (A CONNECTED ONTOLOGY GRAPH IS ONE QUERY): the args a grouped read (grouped_read) cannot
 # apply, so a field taking one is joined row by row. A grouped read applies a limit and a where
 # itself: a where no longer joins the field and its ancestors as rows, whose sibling lists
 # multiplied one another's rows (a depth-4 ontology neighbourhood never answered).
@@ -690,7 +690,7 @@ def _below_takes_lateral_args(
     field_node: FieldNode, ctx: CompilationContext, type_name: str
 ) -> bool:
     """Whether a relationship field anywhere below ``field_node`` (whose rows are of
-    ``type_name``) takes an argument only a LATERAL join applies: the grouped reads (rel_read)
+    ``type_name``) takes an argument only a LATERAL join applies: the grouped reads (grouped_read)
     apply a nested field's limit and where alone, so its ancestors are joined as the first level
     is (#285)."""
     if not field_node.selection_set:

@@ -22,17 +22,13 @@ from __future__ import annotations
 import base64
 import json
 from decimal import Decimal
-from typing import Any, Protocol
 
 from sqlglot import exp
 
-from provisa.compiler.sql_rewrite import _q
+from provisa.compiler.params import ParamCollector
+from provisa.compiler.sql_nodes import col, param
 
 # Requirements: REQ-218
-
-
-class _HasAdd(Protocol):
-    def add(self, value: Any) -> str: ...
 
 
 def encode_cursor(sort_values: list) -> str:  # REQ-218
@@ -85,10 +81,10 @@ def cursor_where_clause(  # REQ-218
     sort_columns: list[str],
     cursor_values: list,
     direction: str,
-    collector: _HasAdd,
+    collector: ParamCollector,
     alias: str | None,
-) -> str:
-    """Build a WHERE clause fragment for cursor-based keyset pagination.
+) -> exp.Expr:  # REQ-913
+    """Build the keyset condition for cursor-based pagination.
 
     For forward pagination (after): row > cursor → (col1, col2) > ($1, $2)
     For backward pagination (before): row < cursor → (col1, col2) < ($1, $2)
@@ -101,37 +97,33 @@ def cursor_where_clause(  # REQ-218
         alias: Table alias (e.g. "t0") or None.
 
     Returns:
-        SQL WHERE clause fragment (without WHERE keyword).
+        The condition, as a node.
     """
     if len(sort_columns) != len(cursor_values):
         raise ValueError(
             f"Cursor has {len(cursor_values)} values but sort key has {len(sort_columns)} columns"
         )
 
-    def _col_ref(col: str) -> str:
-        if alias is None:
-            return _q(col)
-        return f"{_q(alias)}.{_q(col)}"
-
-    op = ">" if direction == "forward" else "<"
+    compare = exp.GT if direction == "forward" else exp.LT
 
     if len(sort_columns) == 1:
-        param = collector.add(cursor_values[0])
-        return f"{_col_ref(sort_columns[0])} {op} {param}"
+        return compare(
+            this=col(sort_columns[0], alias), expression=param(collector, cursor_values[0])
+        )
 
     # Tuple comparison for multi-column sort keys
-    col_tuple = ", ".join(_col_ref(c) for c in sort_columns)
-    param_tuple = ", ".join(collector.add(v) for v in cursor_values)
-    return f"({col_tuple}) {op} ({param_tuple})"
+    columns = exp.Tuple(expressions=[col(c, alias) for c in sort_columns])
+    values = exp.Tuple(expressions=[param(collector, v) for v in cursor_values])
+    return compare(this=columns, expression=values)
 
 
 def apply_cursor_pagination(  # REQ-218
     args: dict,
     sort_columns: list[str],
-    collector: _HasAdd,
+    collector: ParamCollector,
     alias: str | None,
-) -> tuple[str | None, int | None, bool]:
-    """Process cursor pagination args and return WHERE fragment + limit + reverse flag.
+) -> tuple[exp.Expr | None, int | None, bool]:
+    """Process cursor pagination args and return the keyset condition + limit + reverse flag.
 
     Args:
         args: Parsed GraphQL arguments dict.
@@ -141,7 +133,7 @@ def apply_cursor_pagination(  # REQ-218
 
     Returns:
         (where_fragment or None, effective_limit or None, is_backward)
-        where_fragment: SQL cursor WHERE clause or None.
+        where_fragment: the cursor's keyset condition, or None.
         effective_limit: first+1 or last+1 for has-more detection, or None.
         is_backward: True if paginating backward (last/before).
     """

@@ -113,7 +113,7 @@ def cap_lists(tree: exp.Expr, limit: int, columns_of: ColumnsOf = _no_columns) -
     list was bounded. :class:`ListNotCappable` for a list in a shape the cap has no form for.
     ``columns_of`` names a joined table's columns: a list beside other aggregates over joined
     tables reads them from the one source its rows are numbered in. A derived table's columns are
-    its select's names (a relationship's grouped read joined in another's: sql_selection.rel_read)."""
+    its select's names (a relationship's grouped read joined in another's: sql_selection.grouped_read)."""
 
     def known(table: exp.Expr) -> list[str] | None:
         derived = _derived_columns(table)
