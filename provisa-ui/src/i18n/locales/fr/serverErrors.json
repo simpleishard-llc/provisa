@@ -580,7 +580,9 @@
       "table_name_reserved": "Le nom de table '{{table}}' est réservé : les commandes d'un domaine sont servies sous 'commands'. Enregistrez la table sous un autre nom ou alias.",
       "domain_stewards_saved": "Intendants du domaine '{{domain}}' enregistrés",
       "table_has_dependents": "La table '{{name}}' est encore lue ou référencée par d'autres objets : retirez-les ou modifiez-les d'abord",
-      "file_types_differ": "Le motif {{glob}} correspond à des fichiers de plusieurs types ({{types}}) ; les fichiers d'une table doivent tous être d'un même type."
+      "file_types_differ": "Le motif {{glob}} correspond à des fichiers de plusieurs types ({{types}}) ; les fichiers d'une table doivent tous être d'un même type.",
+      "table_not_in_graphql": "{{table}} n'est exposée dans le schéma GraphQL compilé d'aucun rôle",
+      "table_not_in_cypher": "{{table}} n'est pas exposée dans le schéma de graphe Cypher compilé"
     },
     "secrets": {
       "env_reference_object_locked": "Cet objet appartient à l'opérateur : il lit l'environnement propre du serveur et ne peut pas être modifié ici. Ajoutez plutôt le vôtre.",
@@ -1019,6 +1021,11 @@
       "invalid": "La règle de colonne n'est pas valide : {{reason}}",
       "not_found": "Aucune règle de colonne {{rule}}",
       "tag_not_found": "Tag {{tag}} introuvable"
+    },
+    "commands": {
+      "argument_required": "{{argument}} est requis",
+      "positive_integer_required": "{{argument}} doit être un entier positif",
+      "nl_rate_limited": "Limite de requêtes NL dépassée : réessayez dans {{seconds}} s"
     }
   }
 }

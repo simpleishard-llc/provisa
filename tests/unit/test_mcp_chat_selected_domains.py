@@ -28,6 +28,7 @@ import pytest
 import sqlglot
 
 from provisa.api import search_commands
+from provisa.api.errors import ApiError
 from provisa.api.flight.catalog import CatalogColumn, CatalogTable
 from provisa.api.mcp import chat as chat_mod
 from provisa.api.mcp import tools
@@ -145,13 +146,13 @@ async def test_no_selection_lists_every_schema_the_role_reaches():
 
 async def test_a_selection_never_lists_tables_outside_it():
     state = _state(["*"])
-    with pytest.raises(ValueError, match="Unknown schema"):
+    with pytest.raises(ApiError, match="Domain .* not found"):
         await _tool(state, "list_tables", {"schema": "crm"}, ["sales"])
 
 
 async def test_a_selection_never_describes_a_table_outside_it():
     state = _state(["*"])
-    with pytest.raises(ValueError, match="Table not found"):
+    with pytest.raises(ApiError, match="Table .* not found"):
         await _tool(state, "describe_table", {"schema": "crm", "table": "customers"}, ["sales"])
 
 
@@ -168,7 +169,7 @@ async def test_a_described_table_names_no_key_into_a_domain_outside_the_selectio
 async def test_a_selection_never_names_fields_of_a_table_outside_it():
     state = _state(["*"])
     for name in ("graphql_field_names", "cypher_field_names"):
-        with pytest.raises(ValueError, match="Table not found"):
+        with pytest.raises(ApiError, match="Table .* not found"):
             await _tool(state, name, {"schema": "crm", "table": "customers"}, ["sales"])
 
 

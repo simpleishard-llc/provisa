@@ -26,6 +26,7 @@ from __future__ import annotations
 import json
 from typing import Any, Callable
 
+from provisa.api.errors import ApiError
 from provisa.api.mcp import tools
 
 
@@ -81,8 +82,17 @@ async def list_tables(state: Any, role: str, schema: str) -> list[dict]:
         if t.domain_id == schema and in_selection(schema)
     ]
     if not out and schema not in {t.domain_id for t in tables}:
-        raise ValueError(f"Unknown schema {schema!r}")
+        # The caller named a schema it does not read: its error, answered by name on every surface.
+        raise ApiError(
+            404, "schema.domain_not_found", f"Domain {schema!r} not found", domain=schema
+        )
     return sorted(out, key=lambda r: r["table"])
+
+
+def _table_not_found(schema: str, table: str) -> ApiError:
+    """The caller named a table it does not read: its error, answered by name on every surface."""
+    ref = f"{schema}.{table}"
+    return ApiError(404, "schema.table_not_found", f"Table {ref!r} not found", table=ref)
 
 
 def _foreign_keys(state: Any, role: str, schema: str, table: str) -> list[dict]:
@@ -162,10 +172,10 @@ async def describe_table(state: Any, role: str, schema: str, table: str) -> dict
         None,
     )
     if match is None:
-        raise ValueError(f"Table not found: {schema}.{table}")
+        raise _table_not_found(schema, table)
     meta = tools._find_role_table(state.contexts[role], schema, table)
     if meta is None:
-        raise ValueError(f"Table not found: {schema}.{table}")
+        raise _table_not_found(schema, table)
     gov = _role_governance(state, role)
     return {
         "schema": schema,
@@ -233,13 +243,16 @@ async def graphql_field_names(state: Any, role: str, schema: str, table: str) ->
     ctx = state.contexts[role]
     meta = tools._find_role_table(ctx, schema, table)
     if meta is None:
-        raise ValueError(f"Table not found: {schema}.{table}")
+        raise _table_not_found(schema, table)
     table_field = resolve_graphql_field_name(
         domain_id=meta.domain_id, schema_name=meta.schema_name, table_name=meta.table_name
     )
     if table_field is None:
-        raise ValueError(
-            f"{schema}.{table} is not exposed in any role's compiled GraphQL schema right now"
+        raise ApiError(
+            404,
+            "schema.table_not_in_graphql",
+            f"{schema}.{table} is not exposed in any role's compiled GraphQL schema",
+            table=f"{schema}.{table}",
         )
     # REQ-1849: the gRPC method name is a deterministic transform of the same table_field the
     # GraphQL schema compiles — proto_gen.py builds it as `Query` + the GQL type name (PascalCase
@@ -279,7 +292,7 @@ async def cypher_field_names(state: Any, role: str, schema: str, table: str) -> 
     ctx = state.contexts[role]
     meta = tools._find_role_table(ctx, schema, table)
     if meta is None:
-        raise ValueError(f"Table not found: {schema}.{table}")
+        raise _table_not_found(schema, table)
     from provisa.nl.scope import label_map_within
     from provisa.security.selected_domains import current
 
@@ -287,8 +300,11 @@ async def cypher_field_names(state: Any, role: str, schema: str, table: str) -> 
     label_map = label_map_within(_build_label_map(ctx, role, state), current())
     node = label_map.nodes.get(meta.type_name)
     if node is None:
-        raise ValueError(
-            f"{schema}.{table} is not exposed in the compiled Cypher graph schema right now"
+        raise ApiError(
+            404,
+            "schema.table_not_in_cypher",
+            f"{schema}.{table} is not exposed in the compiled Cypher graph schema",
+            table=f"{schema}.{table}",
         )
 
     def _pattern(type_name: str) -> str:

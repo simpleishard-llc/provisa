@@ -580,7 +580,9 @@
       "table_name_reserved": "テーブル名 '{{table}}' は予約されています。ドメインのコマンドは 'commands' の下で提供されます。別の名前またはエイリアスでテーブルを登録してください。",
       "domain_stewards_saved": "ドメイン '{{domain}}' のスチュワードを保存しました",
       "table_has_dependents": "テーブル '{{name}}' はまだ他のオブジェクトから読み取られているか参照されています。先にそれらを廃止するか変更してください",
-      "file_types_differ": "パターン {{glob}} は複数の種類のファイルに一致します（{{types}}）。1 つのテーブルのファイルはすべて同じ種類でなければなりません。"
+      "file_types_differ": "パターン {{glob}} は複数の種類のファイルに一致します（{{types}}）。1 つのテーブルのファイルはすべて同じ種類でなければなりません。",
+      "table_not_in_graphql": "{{table}} はどのロールのコンパイル済み GraphQL スキーマにも公開されていません",
+      "table_not_in_cypher": "{{table}} はコンパイル済み Cypher グラフスキーマに公開されていません"
     },
     "secrets": {
       "env_reference_object_locked": "このオブジェクトは運用者のものです。サーバー自身の環境を読み取るため、ここでは変更できません。代わりに独自のものを追加してください。",
@@ -1019,6 +1021,11 @@
       "invalid": "列ルールが無効です: {{reason}}",
       "not_found": "列ルール {{rule}} はありません",
       "tag_not_found": "タグ {{tag}} が見つかりません"
+    },
+    "commands": {
+      "argument_required": "{{argument}} は必須です",
+      "positive_integer_required": "{{argument}} は正の整数である必要があります",
+      "nl_rate_limited": "NL クエリのレート制限を超えました: {{seconds}} 秒後に再試行してください"
     }
   }
 }

@@ -26,6 +26,29 @@ import json
 from typing import Any
 
 from provisa.api.engine_error_names import client_value
+from provisa.api.errors import ApiError
+
+
+def _require_text(argument: str, value: str) -> str:
+    """``value`` stripped; a blank one is the caller's error, answered by name on every surface."""
+    if not value or not value.strip():
+        raise ApiError(
+            400, "commands.argument_required", f"{argument} is required", argument=argument
+        )
+    return value.strip()
+
+
+def _require_positive(argument: str, value: int) -> int:
+    """``value`` when it is 1 or more; anything less is the caller's error."""
+    if value <= 0:
+        raise ApiError(
+            400,
+            "commands.positive_integer_required",
+            f"{argument} must be a positive integer",
+            argument=argument,
+        )
+    return value
+
 
 # -- search_catalog ---------------------------------------------------------------------------
 
@@ -42,10 +65,8 @@ async def search_catalog(state: Any, role: str, nl_text: str, k: int = 5) -> lis
     from provisa.api.mcp import tools
 
     tools.require_role(role, state)
-    if not nl_text or not nl_text.strip():
-        raise ValueError("search text is required")
-    if k <= 0:
-        raise ValueError("k must be a positive integer")
+    _require_text("query", nl_text)
+    _require_positive("k", k)
 
     from provisa.compiler.naming import domain_to_sql_name
 
@@ -71,8 +92,12 @@ async def search_catalog(state: Any, role: str, nl_text: str, k: int = 5) -> lis
         seen.add(key)
         try:
             branch = await catalog_commands.describe_table(state, role, h.schema, h.table)
-        except (ValueError, PermissionError):
-            continue  # table vanished or not visible to this role — skip, don't fail the search
+        except PermissionError:
+            continue  # not visible to this role — skip, don't fail the search
+        except ApiError as missing:
+            if missing.code != "schema.table_not_found":
+                raise
+            continue  # the index names a table this role is not served — skip it
         if not in_selection(h.schema):  # read only once found in the role's context
             continue
         # The index covers every column; a hit on a column this role is not served would name
@@ -142,8 +167,8 @@ async def search_terms(state: Any, role: str, query: str, *, limit: int = 25) ->
     from provisa.api.mcp.tools import require_role
 
     role = require_role(role, state)
-    if not query or not query.strip():
-        raise ValueError("search text is required")
+    _require_text("query", query)
+    _require_positive("limit", limit)
     from provisa.core.env_authority import domains_within
     from provisa.core.repositories import glossary as glossary_repo
     from provisa.security.rights import domain_access_for_claims
@@ -194,6 +219,8 @@ async def search_reference_library(state: Any, role: str, question: str, k: int 
     from provisa.reference_library.retrieve import search_for_role
 
     role = require_role(role, state)
+    _require_text("question", question)
+    _require_positive("k", k)
     return await search_for_role(state, role, question, k=k)
 
 
@@ -249,7 +276,15 @@ async def generate_explore_queries(  # REQ-1852
     if limiter and nl_limit and role:
         allowed, retry_after = await limiter.allow(f"rl:nl:{role}", nl_limit, 60.0)
         if not allowed:
-            raise ValueError(f"NL query rate limit exceeded — retry in {int(retry_after + 0.999)}s")
+            # REQ-370: the caller's own limit, answered as /query/nl answers it: 429 + Retry-After.
+            seconds = max(1, int(retry_after + 0.999))
+            raise ApiError(
+                429,
+                "commands.nl_rate_limited",
+                f"NL query rate limit exceeded: retry in {seconds}s",
+                headers={"Retry-After": str(seconds)},
+                seconds=seconds,
+            )
 
     job_store = make_job_store()
     job_id = new_job_id()
