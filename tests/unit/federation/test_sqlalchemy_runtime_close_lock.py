@@ -42,19 +42,13 @@ class _RecordingConnection(_MySqlConnection):
         self.closed = True
 
 
-@pytest.fixture
-def runtime(monkeypatch: pytest.MonkeyPatch):
-    rt = SqlAlchemyFederationRuntime(url="sqlite://")
-    real = rt._con
-    monkeypatch.setattr(rt, "_con", _RecordingConnection())
-    yield rt
-    monkeypatch.setattr(rt, "_con", real)
-    rt.close()
-
-
-def test_close_waits_for_an_in_flight_run(runtime: SqlAlchemyFederationRuntime) -> None:
-    con = runtime._con
-    assert isinstance(con, _RecordingConnection)
+def test_close_waits_for_an_in_flight_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    runtime = SqlAlchemyFederationRuntime(url="sqlite://")
+    # The test's own close() call is the runtime's one close, so the real connection is released
+    # here before the fake takes its place.
+    runtime._con.close()
+    con = _RecordingConnection()
+    monkeypatch.setattr(runtime, "_con", con)
     errors: list[BaseException] = []
 
     def _read() -> None:
