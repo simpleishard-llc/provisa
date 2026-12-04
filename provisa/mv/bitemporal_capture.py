@@ -39,6 +39,8 @@ import dataclasses
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
+import sqlglot.expressions as exp
+
 from provisa.mv.bitemporal import MODE_DELTA, BitemporalSpec
 from provisa.mv.bitemporal_inherit import InheritedBuild
 from provisa.mv.bitemporal_tables import VersionedTable
@@ -112,10 +114,16 @@ def log_mv(
     from provisa.mv.models import MVDefinition, MVStatus
     from provisa.mv.readable_inputs import read_table_names
 
-    ref = ".".join(
-        _q(p) for p in (source_to_catalog(row["source_id"]), row["schema_name"], row["table_name"])
+    whole = exp.select(exp.Star()).from_(
+        exp.table_(
+            row["table_name"],
+            db=row["schema_name"],
+            catalog=source_to_catalog(row["source_id"]),
+            quoted=True,
+        )
     )
-    sql = f"SELECT * FROM {ref}"
+    # Provisa authors the log's definition; the pipeline reads it as an administrator's.
+    sql = whole.sql(dialect="postgres")
     return MVDefinition(
         id=log_id(table.table_id),
         source_tables=[row["table_name"]],
@@ -185,7 +193,8 @@ async def capture_build(
     from provisa.compiler.sql_literals import sql_literal
     from provisa.mv.bitemporal import system_columns_ddl
     from provisa.mv.governed_build import view_build_sql
-    from provisa.mv.refresh import _store_statement, _target_ref
+    from provisa.mv.refresh import _store_statement
+    from provisa.mv.store_sql import max_of
 
     spec = mv.bitemporal
     assert spec is not None and spec.captures and spec.source_column is not None
@@ -193,10 +202,10 @@ async def capture_build(
         raise ValueError(f"MV {mv.id}: a version log is built from its definition")
     if existing is None or full:
         return InheritedBuild(await view_build_sql(mv, engine))
-    recorded = _q(spec.source_column)
     rows = await _store_statement(
-        engine, f"SELECT MAX({recorded}) FROM {_target_ref(mv)}", authorization
+        engine, max_of(mv.stored_table(), spec.source_column), authorization
     )
+    recorded = _q(spec.source_column)
     watermark = rows[0][0]
     if watermark is None:
         return InheritedBuild(await view_build_sql(mv, engine))
@@ -247,7 +256,6 @@ def read_logs(sql: str, state: Any, ctx: Any, travel: Any) -> str:
     if not captured:
         return sql
     import sqlglot  # noqa: PLC0415
-    from sqlglot import exp  # noqa: PLC0415
 
     from provisa.mv.bitemporal import AsOf, view_read  # noqa: PLC0415
 

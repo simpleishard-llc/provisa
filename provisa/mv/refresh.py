@@ -30,9 +30,20 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 from datetime import date, datetime, timezone
 
+import sqlglot.expressions as exp
+
 from provisa.federation.execution_auth import SystemAuth, mint_system_token
 from provisa.mv.bitemporal import append_sql, create_sql, system_columns_ddl, system_ts_literal
 from provisa.mv.store_shape import output_columns, shape_probe, view_key
+from provisa.mv.store_sql import (
+    count_rows,
+    create_as,
+    create_schema,
+    delete_all,
+    drop_table,
+    insert_select,
+    select_all,
+)
 from provisa.mv.bitemporal_inherit import InheritedBuild, inherited_build
 from provisa.mv.models import MVDefinition, MVStatus
 from provisa.mv.registry import MVRegistry
@@ -58,6 +69,7 @@ def _now_ts_literal() -> str:
 # own store connection; they are the same CTAS / DELETE+INSERT / bitemporal-append statements the
 # engine path runs, with the SELECT replaced by the staged rows.
 _FRESH = "SELECT * FROM _mv_fresh"
+_FRESH_TABLE = "_mv_fresh"
 
 
 def _mv_store_broker(engine):
@@ -83,12 +95,12 @@ async def _in_executor(fn):
 
 
 def _create_schema_sql(engine, catalog: str, schema: str) -> str:
-    """The statement that creates the store schema ``schema`` if it is absent. An engine whose SQL
-    names no catalog (REQ-1730: PostgreSQL, ``catalog_qualified=False``) materializes into its own
-    database and names the schema alone; every other engine qualifies it with the catalog."""
-    if not engine.engine.catalog_qualified:
-        return f'CREATE SCHEMA IF NOT EXISTS "{schema}"'
-    return f'CREATE SCHEMA IF NOT EXISTS "{catalog}"."{schema}"'
+    """The statement that creates the store schema ``schema`` if it is absent, in the engine's
+    dialect. An engine whose SQL names no catalog (REQ-1730: PostgreSQL,
+    ``catalog_qualified=False``) materializes into its own database and names the schema alone;
+    every other engine qualifies it with the catalog."""
+    statement = create_schema(catalog, schema, catalog_qualified=engine.engine.catalog_qualified)
+    return statement.sql(dialect=engine.dialect)
 
 
 def _list_tables_sql(engine, catalog: str, schema: str) -> str:
@@ -97,19 +109,26 @@ def _list_tables_sql(engine, catalog: str, schema: str) -> str:
     ``information_schema``. Snowflake spells the listing ``SHOW TABLES IN SCHEMA``; Trino and
     the rest ``FROM``."""
     if not engine.engine.catalog_qualified:
-        quoted = schema.replace("'", "''")
-        return f"SELECT table_name FROM information_schema.tables WHERE table_schema = '{quoted}'"
+        listing = (
+            exp.select(exp.column("table_name"))
+            .from_(exp.table_("tables", db="information_schema"))
+            .where(exp.EQ(this=exp.column("table_schema"), expression=exp.Literal.string(schema)))
+        )
+        return listing.sql(dialect=engine.dialect)
     scope = "IN SCHEMA" if getattr(engine, "dialect", "") == "snowflake" else "FROM"
     return f'SHOW TABLES {scope} "{catalog}"."{schema}"'
 
 
-async def _store_statement(engine, sql: str, authorization: SystemAuth) -> list:
+async def _store_statement(engine, statement: exp.Expr | str, authorization: SystemAuth) -> list:
     """Run an MV-maintenance statement that acts on the store alone (DROP, SHOW TABLES): through the
     broker for an embedded DuckDB-file store the engine never ATTACHes (REQ-1901), else as engine
-    SQL. Returns the statement's rows."""
+    SQL. A tree is written in the dialect of what runs it (the broker's store is DuckDB); a text
+    is a SHOW listing (:func:`_list_tables_sql`), already the engine's. Returns its rows."""
     broker = _mv_store_broker(engine)
     if broker is not None:
+        sql = statement if isinstance(statement, str) else statement.sql(dialect="duckdb")
         return await _in_executor(lambda: broker.execute(sql))
+    sql = statement if isinstance(statement, str) else statement.sql(dialect=engine.dialect)
     return (await engine.execute_engine(sql, authorization=authorization)).rows
 
 
@@ -123,10 +142,9 @@ async def _target_columns(
     broker = _mv_store_broker(engine)
     if broker is not None:
         return await _in_executor(lambda: broker.table_columns(mv.target_schema, mv.target_table))
+    probe = select_all(mv.stored_table()).limit(0).sql(dialect=engine.dialect)
     try:
-        result = await engine.execute_engine(
-            f"SELECT * FROM {target} LIMIT 0", authorization=authorization
-        )
+        result = await engine.execute_engine(probe, authorization=authorization)
     except Exception:
         return None
     return list(result.column_names)
@@ -148,9 +166,12 @@ async def _inherited(
 
 
 def _replace_plan(mv: MVDefinition, target: str):
+    # The broker's store is DuckDB: the statements below run there, over its staged fresh rows.
+    table, fresh = mv.stored_table(), select_all(exp.table_(_FRESH_TABLE))
+
     def plan(existing: list[str] | None, fresh_cols: list[str]) -> list[str]:
         if existing is None:
-            return [f"CREATE TABLE {target} AS {_FRESH}"]
+            return [create_as(table, fresh).sql(dialect="duckdb")]
         if existing != fresh_cols:
             log.info(
                 "MV %s: target %s shape drifted (%d→%d cols) — rebuilding",
@@ -159,8 +180,14 @@ def _replace_plan(mv: MVDefinition, target: str):
                 len(existing),
                 len(fresh_cols),
             )
-            return [f"DROP TABLE {target}", f"CREATE TABLE {target} AS {_FRESH}"]
-        return [f"DELETE FROM {target}", f"INSERT INTO {target} {_FRESH}"]
+            return [
+                drop_table(table).sql(dialect="duckdb"),
+                create_as(table, fresh).sql(dialect="duckdb"),
+            ]
+        return [
+            delete_all(table).sql(dialect="duckdb"),
+            insert_select(table, fresh).sql(dialect="duckdb"),
+        ]
 
     return plan
 
@@ -192,7 +219,10 @@ def _bitemporal_plan(
                 # inherited_build rebuilds every date when the shape changed; a scoped build here
                 # would reset the log to the rebuilt dates alone.
                 raise RuntimeError(f"MV {mv.id}: a scoped build cannot rebuild its log")
-            return [f"DROP TABLE {target}", create_sql(target, _FRESH, spec, now_ts, watermark)]
+            return [
+                drop_table(mv.stored_table()).sql(dialect="duckdb"),
+                create_sql(target, _FRESH, spec, now_ts, watermark),
+            ]
         return list(
             append_sql(
                 target,
@@ -283,7 +313,9 @@ async def _refresh_bitemporal(
             len(existing_business),
             len(new_cols),
         )
-        await engine.execute_engine(f"DROP TABLE {target}", authorization=authorization)
+        await engine.execute_engine(
+            drop_table(mv.stored_table()).sql(dialect=engine.dialect), authorization=authorization
+        )
         await engine.execute_engine(
             create_sql(target, select_sql, spec, now_ts, watermark), authorization=authorization
         )
@@ -407,11 +439,17 @@ async def _landed_count(engine, mv: MVDefinition, target: str, authorization: Sy
     if broker is not None:
         from provisa.federation.materialize_broker import _MAT_STORE_ALIAS  # noqa: PLC0415
 
-        landed = f'{_MAT_STORE_ALIAS}."{mv.target_schema}"."{mv.target_table}"'
-        rows = await _in_executor(lambda: broker.execute(f"SELECT COUNT(*) FROM {landed}"))
+        assert mv.target_table is not None  # set by MVDefinition.__post_init__
+        landed = exp.Table(
+            this=exp.to_identifier(mv.target_table, quoted=True),
+            db=exp.to_identifier(mv.target_schema, quoted=True),
+            catalog=exp.to_identifier(_MAT_STORE_ALIAS),
+        )
+        counting = count_rows(landed).sql(dialect="duckdb")
+        rows = await _in_executor(lambda: broker.execute(counting))
         return int(rows[0][0])
     counted = await engine.execute_engine(
-        f"SELECT COUNT(*) FROM {target}", authorization=authorization
+        count_rows(mv.stored_table()).sql(dialect=engine.dialect), authorization=authorization
     )
     return int(counted.rows[0][0])
 
@@ -506,11 +544,13 @@ def _target_ref(mv: MVDefinition) -> str:
 
 
 async def _read_target_rows(
-    engine, target: str, authorization: SystemAuth | None = None
+    engine, mv: MVDefinition, authorization: SystemAuth | None = None
 ) -> list[dict]:  # REQ-877
     """Read the full target row set as column-keyed dicts — the snapshot the row-level delta diff
     (REQ-877) is computed on. Only called when an MV opts into row-delta capture."""
-    res = await engine.execute_engine(f"SELECT * FROM {target}", authorization=authorization)
+    res = await engine.execute_engine(
+        select_all(mv.stored_table()).sql(dialect=engine.dialect), authorization=authorization
+    )
     return [dict(zip(res.column_names, row, strict=True)) for row in res.rows]
 
 
@@ -531,7 +571,7 @@ async def _snapshot_prev_rows(  # REQ-877
     """Prior landed rows for the delta diff, read BEFORE any mutation. Empty unless this MV captures
     deltas and the target already exists (a first refresh has an empty prior set ⇒ all inserts)."""
     if _captures_deltas(mv, ledger) and table_exists:
-        return await _read_target_rows(engine, target, authorization=authorization)
+        return await _read_target_rows(engine, mv, authorization=authorization)
     return []
 
 
@@ -552,7 +592,7 @@ async def _post_refresh_delta_capture(  # REQ-877
     from provisa.mv.delta import capture_row_deltas  # noqa: PLC0415
 
     try:
-        curr_rows = await _read_target_rows(engine, target, authorization=authorization)
+        curr_rows = await _read_target_rows(engine, mv, authorization=authorization)
         await capture_row_deltas(ledger, mv, prev_rows, curr_rows)
     except Exception:  # noqa: BLE001 — REQ-877: best-effort delta capture never fails refresh
         log.exception("MV %s: row-level delta capture failed (refresh unaffected)", mv.id)
@@ -1016,7 +1056,8 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
                             len(new_cols),
                         )
                         await engine.execute_engine(
-                            f"DROP TABLE {target}", authorization=authorization
+                            drop_table(mv.stored_table()).sql(dialect=engine.dialect),
+                            authorization=authorization,
                         )
                         table_exists = False
 
@@ -1028,7 +1069,8 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
                     table_exists = await _create_keyed(engine, mv, select_sql, authorization)
                 if table_exists:
                     await engine.execute_engine(
-                        f"DELETE FROM {target}", authorization=authorization
+                        delete_all(mv.stored_table()).sql(dialect=engine.dialect),
+                        authorization=authorization,
                     )
                     await engine.execute_engine(
                         f"INSERT INTO {target} {select_sql}", authorization=authorization
@@ -1049,7 +1091,8 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
             # Get row count
             row_count = (
                 await engine.execute_engine(
-                    f"SELECT COUNT(*) FROM {target}", authorization=authorization
+                    count_rows(mv.stored_table()).sql(dialect=engine.dialect),
+                    authorization=authorization,
                 )
             ).rows[0][0]
 
@@ -1131,7 +1174,7 @@ async def reclaim_removed_mvs(  # REQ-234
         try:
             await _store_statement(
                 engine,
-                f"DROP TABLE IF EXISTS {target}",
+                drop_table(mv.stored_table(), if_exists=True),
                 SystemAuth(mint_system_token(), reason=f"mv_reclaim:{mv_id}"),
             )
             log.info("Reclaimed removed MV %s — dropped %s", mv_id, target)
@@ -1230,11 +1273,12 @@ async def drop_expired_orphans(  # REQ-234
     # Drop orphans past grace period
     for table, first_seen in list(orphan_tracker.items()):
         if (now - first_seen) >= grace_period:
-            target = f'"{catalog}"."{schema_name}"."{table}"'
+            orphan = exp.table_(table, db=schema_name, catalog=catalog, quoted=True)
+            target = orphan.sql(dialect="postgres")
             try:
                 await _store_statement(
                     engine,
-                    f"DROP TABLE IF EXISTS {target}",
+                    drop_table(orphan, if_exists=True),
                     SystemAuth(mint_system_token(), reason=f"mv_drop_expired_orphan:{target}"),
                 )
                 log.info("Dropped expired orphan table %s", target)

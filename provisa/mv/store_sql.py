@@ -38,7 +38,7 @@ def create_schema(catalog: str, schema: str, *, catalog_qualified: bool) -> exp.
 
 
 def drop_table(table: exp.Table, *, if_exists: bool = False) -> exp.Drop:
-    return exp.Drop(this=table.copy(), kind="TABLE", exists=if_exists)
+    return exp.Drop(tables=[table.copy()], kind="TABLE", exists=if_exists)
 
 
 def delete_all(table: exp.Table) -> exp.Delete:

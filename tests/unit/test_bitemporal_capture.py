@@ -102,7 +102,9 @@ def engine(con, monkeypatch):
     async def _build_sql(mv, _engine):
         return mv.semantic_sql  # the governed build of the administrator's read, as written
 
-    async def _store(_engine, sql, _auth):
+    async def _store(_engine, statement, _auth):
+        # The log is kept in DuckDB here: a tree is written as the broker's store writes it.
+        sql = statement if isinstance(statement, str) else statement.sql(dialect="duckdb")
         return con.execute(sql).fetchall()
 
     monkeypatch.setattr(governed_build, "view_build_sql", _build_sql)
