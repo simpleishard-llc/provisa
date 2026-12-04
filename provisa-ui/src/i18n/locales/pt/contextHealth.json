@@ -54,6 +54,9 @@
     "relationshipsUnread_many": "{{count}} verificações sobre dados que você não pode ler não foram executadas",
     "unresolvableTitle": "Tabelas de entidades sem chave",
     "unresolvableCount": "Tabelas cujas linhas não podem ser localizadas",
-    "unresolvableTable": "{{entity}} em {{domain}}: {{table}} ({{columns}}) não tem chave"
+    "unresolvableTable": "{{entity}} em {{domain}}: {{table}} ({{columns}}) não tem chave",
+    "entitiesTitle": "Entidades",
+    "entitiesResolved": "Resolvidas entre fontes",
+    "entitiesKeyed": "Com chave de uma fonte autoritativa"
   }
 }

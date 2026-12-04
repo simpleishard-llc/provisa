@@ -4,7 +4,8 @@
       "name": "名稱",
       "identifier": "識別碼",
       "attribute": "屬性",
-      "alias": "別名"
+      "alias": "別名",
+      "key": "權威鍵"
     },
     "none": "不是來源",
     "columnOf": "錨定 {{term}} · {{type}} · 建議：{{suggested}}",
@@ -27,6 +28,6 @@
     "referencesHelp": "外部索引鍵：透過其關係引用實體的中心表列，不承擔角色。",
     "noGroundings": "該術語未錨定到您可讀取的任何欄。",
     "noSuggestion": "無角色",
-    "keyLocates": "其表的整數鍵：它用於定位表的列，從不作為錨定。"
+    "keyLocates": "其表的鍵：它用於定位表的列。作為權威鍵，它使實體成為鍵控實體，每列一個實體記錄。"
   }
 }

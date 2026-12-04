@@ -4,7 +4,8 @@
       "name": "Nombre",
       "identifier": "Identificador",
       "attribute": "Atributo",
-      "alias": "Alias"
+      "alias": "Alias",
+      "key": "Clave autoritativa"
     },
     "none": "No es fuente",
     "columnOf": "Ancla {{term}} · {{type}} · sugerido: {{suggested}}",
@@ -27,6 +28,6 @@
     "referencesHelp": "Una clave foránea: hace referencia a la fila del hub de la entidad mediante su relación y no toma ningún rol.",
     "noGroundings": "El término no está anclado en ninguna columna que pueda leer.",
     "noSuggestion": "ningún rol",
-    "keyLocates": "Una clave entera de su tabla: localiza las filas de la tabla y nunca es un anclaje."
+    "keyLocates": "Una clave de su tabla: localiza las filas de la tabla. Como clave autoritativa hace que la entidad sea con clave, un registro de entidad por fila."
   }
 }

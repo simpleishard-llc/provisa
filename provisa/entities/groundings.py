@@ -64,6 +64,7 @@ from provisa.core.glossary import key_role, name_role
 from provisa.core.models import EDGE_KINDS, RelationKind
 from provisa.core.repositories.glossary import inferred_key, table_key
 from provisa.entities.model import (
+    KEY_ROLE,
     MATCHED_ROLES,
     RETIRED_ROLE,
     ROLES,
@@ -682,8 +683,8 @@ def check_role(
     role: str, key_space: str | None, survivorship: str | None, separator: str | None = None
 ) -> None:
     """Refuse a role, key space, attribute rule and separator that do not fit together, by name:
-    the retired surrogate role (REQ-2281 amended 2026-12-02), a name or an alias with a key space
-    (amended 2026-12-03), an identifier with no kind or one not in :data:`KIND_FORM`, an attribute
+    the retired surrogate role (REQ-2281 amended 2026-12-02), a name, an alias or an authoritative
+    key with a key space (amended 2026-12-03), an identifier with no kind or one not in :data:`KIND_FORM`, an attribute
     without its name and rule, and a separator on any role but an alias, or an empty one."""
     if role == RETIRED_ROLE:
         raise EntityRefused(
@@ -702,10 +703,10 @@ def check_role(
             "entity.identifier_without_kind",
             role=role,
         )
-    if (role in ("name", "alias")) != (key_space is None):
+    if (role in ("name", "alias", KEY_ROLE)) != (key_space is None):
         raise EntityRefused(
-            "A name and an alias have no key space; an identifier names its kind and an "
-            "attribute its name",
+            "A name, an alias and an authoritative key have no key space; an identifier names "
+            "its kind and an attribute its name",
             "entity.bad_key_space",
             role=role,
         )
@@ -784,6 +785,8 @@ async def confirm_role(
     if role == "identifier":
         assert key_space is not None
         await _refuse_kind_without_rules(conn, term_id, key_space)
+    if role == KEY_ROLE:
+        await _refuse_key_for_entities(conn, table_id, column_name, term_id)
     await refuse_last_role_change(conn, table_id, column_name, term_id, new_role=role)
     await conn.upsert(
         entity_groundings,
@@ -872,17 +875,20 @@ async def refuse_by_type(
     conn: "Connection", table_id: int, column_name: str, role: str, kind: str | None
 ) -> None:
     """Refuse, naming the column, a role an integer column does not take (REQ-2281 amended
-    2026-12-02): an integer key column (its table's declared or inferred key) is never a
-    grounding, since it only locates its table's rows; any other integer column is an attribute,
-    and an identifier only of a declared numeric code kind (:func:`numeric_kinds`); never a
-    name."""
+    2026-12-02): an integer key column (its table's declared or inferred key) is a grounding only
+    as an authoritative key (amended 2026-12-03, :func:`refuse_key_role`), since otherwise it only
+    locates its table's rows; any other integer column is an attribute, and an identifier only of
+    a declared numeric code kind (:func:`numeric_kinds`); never a name."""
+    if role == KEY_ROLE:
+        await refuse_key_role(conn, table_id, column_name)
+        return
     data_type = await _data_type(conn, table_id, column_name)
     if not is_integer_type(data_type):
         return
     if await _is_table_key(conn, table_id, column_name):
         raise EntityRefused(
-            f"Column {column_name!r} is an integer key of its table, so it is never a grounding: "
-            "it locates its table's rows",
+            f"Column {column_name!r} is an integer key of its table, so it is a grounding only "
+            "as an authoritative key: otherwise it locates its table's rows",
             "entity.integer_key",
             column=column_name,
         )
@@ -903,6 +909,73 @@ async def refuse_by_type(
             column=column_name,
             kind=kind,
         )
+
+
+async def refuse_key_role(conn: "Connection", table_id: int, column_name: str) -> None:
+    """Refuse, naming the column, an authoritative key (REQ-2281 amended 2026-12-03) on a column
+    that is not its table's whole key, declared or inferred: the key is what a keyed entity's
+    record is, one per row of its authoritative source."""
+    key = tuple(await table_key(conn, table_id))
+    if key != (column_name,):
+        raise EntityRefused(
+            f"Column {column_name!r} is not its table's key, so it cannot be an authoritative key"
+            + (f"; the key is {', '.join(key)}" if key else "; the table has no key"),
+            "entity.key_not_table_key",
+            column=column_name,
+        )
+
+
+async def entity_kind(conn: "Connection", name: str) -> str:
+    """The kind of entity ``name``: resolved or keyed (REQ-2281 amended 2026-12-03)."""
+    kind = (
+        await conn.execute_core(select(entities.c.kind).where(entities.c.name == name))
+    ).scalar()
+    assert kind is not None  # an entity's name is one entities_fed_by_term or entity_of_term read
+    return kind
+
+
+async def authoritative_keys(conn: "Connection", term_id: int) -> list[dict]:
+    """The authoritative key groundings feeding the entity of ``term_id``: those of its kind-of
+    closure with the role ``key`` (REQ-2281 amended 2026-12-03)."""
+    return [
+        g
+        for g in await term_groundings(conn, await kind_of_closure(conn, term_id))
+        if g["role"] == KEY_ROLE
+    ]
+
+
+async def _refuse_key_for_entities(
+    conn: "Connection", table_id: int, column_name: str, term_id: int
+) -> None:
+    """Refuse, naming the entity, an authoritative key that a resolved entity the term feeds would
+    take (it has none), or a second one of a keyed entity (it has one authoritative source)."""
+    for name in await entities_fed_by_term(conn, term_id):
+        entity = (
+            await conn.execute_core(
+                select(entities.c.term_id, entities.c.kind).where(entities.c.name == name)
+            )
+        ).fetchone()
+        assert entity is not None  # entities_fed_by_term names entities in service
+        if entity.kind != "keyed":
+            raise EntityRefused(
+                f"Entity {name!r} is resolved, so it takes no authoritative key",
+                "entity.key_on_resolved",
+                entity=name,
+                column=column_name,
+            )
+        held = [
+            g
+            for g in await authoritative_keys(conn, entity.term_id)
+            if (g["table_id"], g["column_name"]) != (table_id, column_name)
+        ]
+        if held:
+            raise EntityRefused(
+                f"Entity {name!r} is keyed by {held[0]['table_name']}.{held[0]['column_name']}; "
+                "it has one authoritative source",
+                "entity.second_authoritative_key",
+                entity=name,
+                column=column_name,
+            )
 
 
 async def refuse_alias_type(
@@ -1040,14 +1113,64 @@ async def refuse_without_name_or_identifier(conn: "Connection", term_id: int) ->
     )
 
 
+async def refuse_without_authoritative_key(conn: "Connection", term_id: int) -> dict:
+    """A term becomes a keyed entity only with one authoritative key grounding (REQ-2281 amended
+    2026-12-03): its one authoritative source. Returns that grounding."""
+    keys = await authoritative_keys(conn, term_id)
+    if len(keys) == 1:
+        return keys[0]
+    name = await term_name(conn, term_id)
+    if not keys:
+        raise EntityRefused(
+            f"Term {name!r} has no authoritative key grounding, so it cannot be a keyed entity",
+            "entity.keyed_without_key",
+            term=name,
+        )
+    raise EntityRefused(
+        f"Term {name!r} has {len(keys)} authoritative key groundings; a keyed entity has one "
+        "authoritative source",
+        "entity.second_authoritative_key",
+        term=name,
+    )
+
+
+async def refuse_key_on_resolved(conn: "Connection", term_id: int) -> None:
+    """A resolved entity takes no authoritative key grounding (REQ-2281 amended 2026-12-03)."""
+    keys = await authoritative_keys(conn, term_id)
+    if keys:
+        name = await term_name(conn, term_id)
+        raise EntityRefused(
+            f"Term {name!r} grounds {keys[0]['table_name']}.{keys[0]['column_name']} as an "
+            "authoritative key, so its entity is keyed, not resolved",
+            "entity.key_on_resolved",
+            entity=name,
+            column=keys[0]["column_name"],
+        )
+
+
 async def refuse_last_role_change(
     conn: "Connection", table_id: int, column_name: str, term_id: int, *, new_role: str | None
 ) -> None:
     """Refuse, naming the entity, a change that leaves an entity's term with no text grounding:
     this column's grounding is its last one and it would leave that role (``new_role`` None: the
-    grounding or its role is removed)."""
+    grounding or its role is removed). A keyed entity (amended 2026-12-03) needs no text
+    grounding; its authoritative key is refused leaving that role instead."""
     entity = await entity_of_term(conn, term_id)
-    if entity is None or new_role in MATCHED_ROLES:
+    if entity is None:
+        return
+    if await entity_kind(conn, entity) == "keyed":
+        if new_role == KEY_ROLE:
+            return
+        keys = await authoritative_keys(conn, term_id)
+        if [(g["table_id"], g["column_name"]) for g in keys] == [(table_id, column_name)]:
+            raise EntityRefused(
+                f"Column {column_name!r} is the authoritative key of entity {entity!r}",
+                "entity.last_grounding",
+                entity=entity,
+                column=column_name,
+            )
+        return
+    if new_role in MATCHED_ROLES:
         return
     matched = await _matched(conn, term_id)
     if [(g["table_id"], g["column_name"]) for g in matched] != [(table_id, column_name)]:

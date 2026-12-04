@@ -362,7 +362,8 @@ def _grounding_row(g: dict, entity: str | None, reference: dict | None) -> dict:
         "column_name": g["column_name"],
         "data_type": g["data_type"],
         # REQ-2281 (amended 2026-12-02): an integer column takes no name, and an identifier only
-        # of a declared numeric code kind; an integer key column takes no role at all.
+        # of a declared numeric code kind; an integer key column takes no role but the
+        # authoritative key of a keyed entity (amended 2026-12-03).
         "integer": is_integer_type(g["data_type"]),
         "key": g["key"],
         "role": g["role"],
@@ -709,7 +710,9 @@ async def create_entity(request: Request) -> dict:
     """REQ-2281 (amended 2026-12-01): make the entity of a term, confirming the roles of the
     groundings the body lists (``sources``: table id, column, role, key space, attribute rule) in
     the same step. Confirming a role is the right in each column's domain. Refused by name when
-    the term then has no name or identifier grounding."""
+    the term then has no name or identifier grounding. ``kind`` (amended 2026-12-03) is resolved,
+    the design's default, or keyed: an entity whose one authoritative key grounding is its
+    identity, which needs no name or identifier grounding."""
     from provisa.api import _entity_tables
     from provisa.api.admin.domain_guard import table_domain
 
@@ -756,6 +759,9 @@ async def create_entity(request: Request) -> dict:
                         if body.get("block_size_limit") is None
                         else _block_size_limit(body["block_size_limit"])
                     ),
+                    # REQ-2281 (amended 2026-12-03): a body stating no kind makes the design's
+                    # default kind, resolved (EntityBlockConfig.kind).
+                    kind=str(body.get("kind", "resolved")),
                     by=by,
                 )
                 await _servable(c)

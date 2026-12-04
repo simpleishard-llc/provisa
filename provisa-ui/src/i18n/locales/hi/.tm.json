@@ -3796,7 +3796,7 @@
   "hi/groundingRoles.json::groundingRoles.attributeLabel": "Attribute name",
   "hi/groundingRoles.json::groundingRoles.columnOf": "Grounds {{term}} · {{type}} · suggested: {{suggested}}",
   "hi/groundingRoles.json::groundingRoles.createKind": "Create kind {{kind}}",
-  "hi/groundingRoles.json::groundingRoles.keyLocates": "An integer key of its table: it locates the table's rows and is never a grounding.",
+  "hi/groundingRoles.json::groundingRoles.keyLocates": "A key of its table: it locates the table's rows. As the authoritative key it makes the entity keyed, one entity record per row.",
   "hi/groundingRoles.json::groundingRoles.kindHelp": "Values of one kind, such as lei or email_address, match exactly across sources. An integer column takes only a numeric code kind.",
   "hi/groundingRoles.json::groundingRoles.kindLabel": "Identifier kind",
   "hi/groundingRoles.json::groundingRoles.kindNone": "No known kind matches",
@@ -11965,5 +11965,9 @@
   "hi/entityGraph.json::entityGraph.relationshipEdges.confirmed": "From {{from}} to {{to}}, under its confirmed term edge:",
   "hi/entityGraph.json::entityGraph.relationshipEdges.unconfirmed": "Its ends resolve to {{from}} and {{to}}; it yields no edges until a steward confirms the {{type}} term edge between their terms.",
   "hi/glossaryTab.json::glossaryTab.edgeProposed": "Proposed",
-  "hi/glossaryTab.json::glossaryTab.confirmEdge": "Confirm"
+  "hi/glossaryTab.json::glossaryTab.confirmEdge": "Confirm",
+  "hi/groundingRoles.json::groundingRoles.role.key": "Authoritative key",
+  "hi/contextHealth.json::contextHealth.entitiesTitle": "Entities",
+  "hi/contextHealth.json::contextHealth.entitiesResolved": "Resolved across sources",
+  "hi/contextHealth.json::contextHealth.entitiesKeyed": "Keyed by an authoritative source"
 }

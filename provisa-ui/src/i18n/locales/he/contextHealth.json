@@ -54,6 +54,9 @@
     "relationshipsUnread_other": "{{count}} בדיקות על נתונים שאינך יכול לקרוא לא הורצו",
     "unresolvableTitle": "טבלאות ישויות ללא מפתח",
     "unresolvableCount": "טבלאות שלא ניתן לאתר את שורותיהן",
-    "unresolvableTable": "{{entity}} ב-{{domain}}: ל-{{table}} ({{columns}}) אין מפתח"
+    "unresolvableTable": "{{entity}} ב-{{domain}}: ל-{{table}} ({{columns}}) אין מפתח",
+    "entitiesTitle": "ישויות",
+    "entitiesResolved": "נפתרו בין מקורות",
+    "entitiesKeyed": "מפותחות לפי מקור סמכותי"
   }
 }

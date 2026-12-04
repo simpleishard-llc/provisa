@@ -4,7 +4,8 @@
       "name": "Nom",
       "identifier": "Identifiant",
       "attribute": "Attribut",
-      "alias": "Alias"
+      "alias": "Alias",
+      "key": "Clé de référence"
     },
     "none": "Pas une source",
     "columnOf": "Ancre {{term}} · {{type}} · suggéré : {{suggested}}",
@@ -27,6 +28,6 @@
     "referencesHelp": "Une clé étrangère : elle référence la ligne du hub de l'entité via sa relation et ne prend aucun rôle.",
     "noGroundings": "Le terme n'est ancré dans aucune colonne que vous pouvez lire.",
     "noSuggestion": "aucun rôle",
-    "keyLocates": "Une clé entière de sa table : elle localise les lignes de la table et n'est jamais un ancrage."
+    "keyLocates": "Une clé de sa table : elle localise les lignes de la table. Comme clé de référence, elle rend l'entité à clé, un enregistrement d'entité par ligne."
   }
 }

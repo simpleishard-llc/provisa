@@ -59,6 +59,9 @@
     "relationshipsUnread_other": "Проверок по данным, которые вы не можете читать, не выполнено: {{count}}",
     "unresolvableTitle": "Таблицы сущностей без ключа",
     "unresolvableCount": "Таблицы, строки которых нельзя найти",
-    "unresolvableTable": "{{entity}} в {{domain}}: у {{table}} ({{columns}}) нет ключа"
+    "unresolvableTable": "{{entity}} в {{domain}}: у {{table}} ({{columns}}) нет ключа",
+    "entitiesTitle": "Сущности",
+    "entitiesResolved": "Разрешённые между источниками",
+    "entitiesKeyed": "С ключом авторитетного источника"
   }
 }

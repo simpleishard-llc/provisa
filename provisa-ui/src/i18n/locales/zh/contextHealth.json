@@ -49,6 +49,9 @@
     "relationshipsUnread_other": "针对您无法读取的数据的 {{count}} 项检查未运行",
     "unresolvableTitle": "没有键的实体表",
     "unresolvableCount": "无法定位其行的表",
-    "unresolvableTable": "{{domain}} 中的 {{entity}}：{{table}}（{{columns}}）没有键"
+    "unresolvableTable": "{{domain}} 中的 {{entity}}：{{table}}（{{columns}}）没有键",
+    "entitiesTitle": "实体",
+    "entitiesResolved": "跨来源解析",
+    "entitiesKeyed": "由权威来源键控"
   }
 }
