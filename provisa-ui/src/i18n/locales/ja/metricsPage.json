@@ -21,7 +21,8 @@
       "field": {
         "visibleTo": "参照可能ロール",
         "dependentViews": "依存するメトリクスビュー"
-      }
+      },
+      "noDimensions": "なし"
     },
     "createTitle": "新規メトリクス",
     "editTitle": "メトリクスを編集",
@@ -50,7 +51,10 @@
     "purposeAdd": "一度定義しておけば、利用側が計算を再実装して値がずれることはありません。メトリクスから作られたビューはメトリクスの変更のたびに再生成されるため、数値はどこでも同じままです。",
     "purposeAria": "メトリクスについて",
     "detailPanel": "メトリクスの詳細",
-    "queryLink": "{{surface}} で {{name}} をクエリ"
+    "queryLink": "{{surface}} で {{name}} をクエリ",
+    "fieldDimensions": "ディメンション",
+    "queryGrain": "グループ化（任意）",
+    "queryGrainHint": "何も選ばないと合計 1 行になります"
   },
   "sqlJoinCanvas": {
     "removeMetric": "メトリクス {{metricName}} を削除",

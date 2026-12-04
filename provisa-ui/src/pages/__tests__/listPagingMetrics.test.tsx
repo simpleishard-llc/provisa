@@ -105,6 +105,7 @@ const METRICS: Metric[] = Array.from({ length: COUNT }, (_, i) => ({
   visibleTo: ["*"],
   fromFact: "orders",
   term: null,
+  dimensions: [],
 }));
 
 const TABLES: RegisteredTable[] = [

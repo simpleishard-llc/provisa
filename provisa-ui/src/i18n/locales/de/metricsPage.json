@@ -21,7 +21,8 @@
       "field": {
         "visibleTo": "Sichtbar für",
         "dependentViews": "Abhängige Metriksichten"
-      }
+      },
+      "noDimensions": "Keine"
     },
     "createTitle": "Neue Metrik",
     "editTitle": "Metrik bearbeiten",
@@ -50,7 +51,10 @@
     "purposeAdd": "Einmal definiert, können Konsumenten nicht durch eigene Nachbildung der Rechenlogik abweichen. Ein aus einer Metrik gebauter View wird bei jeder Änderung der Metrik neu erzeugt, sodass die Zahl überall gleich bleibt.",
     "purposeAria": "Über Metriken",
     "detailPanel": "Details der Metrik",
-    "queryLink": "{{name}} in {{surface}} abfragen"
+    "queryLink": "{{name}} in {{surface}} abfragen",
+    "fieldDimensions": "Dimensionen",
+    "queryGrain": "Gruppieren nach (optional)",
+    "queryGrainHint": "Keine Auswahl ergibt eine Gesamtzeile"
   },
   "sqlJoinCanvas": {
     "removeMetric": "Metrik {{metricName}} entfernen",

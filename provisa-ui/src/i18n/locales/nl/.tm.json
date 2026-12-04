@@ -11898,7 +11898,7 @@
   "nl/vectorModelCell.json::vectorModelCell.placeholder": "Choose a model",
   "nl/viewDefinitionForm.json::viewDefinitionForm.editInSqlEditor": "Edit in SQL editor",
   "nl/viewDefinitionForm.json::viewDefinitionForm.fieldDimensions": "Dimensions",
-  "nl/viewDefinitionForm.json::viewDefinitionForm.fieldDimensionsPlaceholder": "Columns of the metrics' tables (one relationship hop away included)",
+  "nl/viewDefinitionForm.json::viewDefinitionForm.fieldDimensionsPlaceholder": "The dimensions the chosen metrics may be grouped by",
   "nl/viewDefinitionForm.json::viewDefinitionForm.fieldDomain": "Domain",
   "nl/viewDefinitionForm.json::viewDefinitionForm.fieldFilters": "Filters",
   "nl/viewDefinitionForm.json::viewDefinitionForm.fieldFiltersHelp": "One SQL condition per line; conditions are ANDed.",
@@ -12000,5 +12000,9 @@
   "nl/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "nl/yourData.json::yourData.rest": "REST",
   "nl/yourData.json::yourData.sql": "SQL",
-  "nl/yourData.json::yourData.title": "Your data"
+  "nl/yourData.json::yourData.title": "Your data",
+  "nl/metricsPage.json::metricsPage.fieldDimensions": "Dimensions",
+  "nl/metricsPage.json::metricsPage.detail.noDimensions": "None",
+  "nl/metricsPage.json::metricsPage.queryGrain": "Group by (optional)",
+  "nl/metricsPage.json::metricsPage.queryGrainHint": "Pick none for one total row"
 }

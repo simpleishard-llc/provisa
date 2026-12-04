@@ -12,7 +12,7 @@
     "fieldMetrics": "मेट्रिक्स",
     "fieldMetricsPlaceholder": "एक या अधिक पंजीकृत मेट्रिक्स चुनें",
     "fieldDimensions": "डाइमेंशन",
-    "fieldDimensionsPlaceholder": "मेट्रिक्स की टेबलों के कॉलम (एक संबंध हॉप दूर तक शामिल)",
+    "fieldDimensionsPlaceholder": "वे आयाम जिनके अनुसार चुने गए मेट्रिक्स को समूहित किया जा सकता है",
     "fieldFilters": "फ़िल्टर",
     "fieldFiltersHelp": "प्रति पंक्ति एक SQL शर्त; शर्तें AND से जुड़ती हैं।",
     "saveFailed": "सहेजना विफल"
