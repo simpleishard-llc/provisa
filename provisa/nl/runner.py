@@ -824,7 +824,8 @@ def best_effort_cypher_for_sql(
     Reuses the same translator as the strict (GraphQL-backed) path. There is no compiled-query
     list here with per-query result_limit/params, so the whole SQL string is passed through once.
     Returns None (not an error) when the SQL has no Cypher-representable pattern — the SQL result
-    is still valid and useful on its own.
+    is still valid and useful on its own. A join no one relationship type resolves raises
+    UnresolvedRelationship (REQ-464), which names the pair for the caller to report.
     """
     from provisa.cypher.sql_to_cypher import semantic_sql_to_cypher
 
