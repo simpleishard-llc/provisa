@@ -133,7 +133,6 @@
 ["provisa/pgwire/_pipeline.py", "_carry_by_source", "reparse", 4, "ast-one-expression"],
 ["provisa/pgwire/_pipeline.py", "_entitlement_statement", "parse-text", 1, "ast-one-expression"],
 ["provisa/pgwire/_pipeline.py", "_govern_compiled", "parse-text", 3, "ast-one-expression"],
-["provisa/pgwire/_pipeline.py", "_keyed_write_plan", "parse-text", 1, "ast-one-expression"],
 ["provisa/pgwire/_pipeline.py", "_merged_rows", "fstring", 6, "ast-pipeline-builders"],
 ["provisa/pgwire/_pipeline.py", "_merged_rows", "reparse", 1, "ast-one-expression"],
 ["provisa/pgwire/_pipeline.py", "_pk_bounds_inputs", "parse-text", 1, "ast-one-expression"],

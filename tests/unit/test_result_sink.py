@@ -113,7 +113,7 @@ def test_databricks_overwrites_the_results_directory_and_counts_what_it_wrote():
         "SELECT id FROM t"
     )
     assert result_sink.databricks_count(TARGET) == (
-        "SELECT count(*) FROM parquet.`s3://provisa-results/results/default/abc123/`"
+        "SELECT COUNT(*) FROM parquet.`s3://provisa-results/results/default/abc123/`"
     )
 
 

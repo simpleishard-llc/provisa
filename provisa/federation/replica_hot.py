@@ -459,7 +459,7 @@ async def _row_count(state: Any, key: tuple[str, str, str]) -> int:
     from provisa.federation.sql_nodes import table as table_node
 
     engine = state.federation_engine
-    address = engine.read_address(*await engine.registered_key(TableIdentity(*key)))
+    address = await engine.read_key(TableIdentity(*key))
     counted = exp.select(exp.Count(this=exp.Star())).from_(table_node(*address))
     result = await engine.execute_engine(
         counted.sql("postgres"), authorization=system_auth("replica row count")

@@ -2726,14 +2726,12 @@ async def _keyed_write_plan(
     planned by ``read`` -- the key-read path a code table's write takes -- then each write by key
     routed by ``route_write`` (the statement, its bound values) at the terminal. None when the
     write is not led by WITH or its source runs one."""
-    import sqlglot
-
     from provisa.pgwire.keyed_writes import leads_with_a_write, split
     from provisa.transpiler.router import Route
 
     if "with_write" not in governed.gov_ctx.write_refused_forms.get(table_id, frozenset()):
         return None
-    tree = sqlglot.parse_one(governed.governed_semantic, read="postgres")
+    tree = governed.tree.copy()  # REQ-913: the governed statement, a copy of its own
     if not leads_with_a_write(tree):
         return None
     two = split(tree)

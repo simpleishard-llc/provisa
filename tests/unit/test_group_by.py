@@ -495,7 +495,7 @@ class TestGroupByFilterHaving:
         """)
         compiled = compile_query(doc, ctx, variables=None)
         sql = compiled[0].sql
-        assert "FILTER (WHERE" in sql
+        assert "FILTER(WHERE" in sql
         assert "$1" in sql
         assert compiled[0].params[0] == "active"
 
@@ -513,7 +513,7 @@ class TestGroupByFilterHaving:
         """)
         compiled = compile_query(doc, ctx, variables=None)
         sql = compiled[0].sql
-        assert "COUNT(*) FILTER (WHERE" in sql
+        assert "COUNT(*) FILTER(WHERE" in sql
 
     def test_filter_where_applied_to_sum(self, schema_and_ctx):
         schema, ctx = schema_and_ctx
@@ -529,7 +529,7 @@ class TestGroupByFilterHaving:
         """)
         compiled = compile_query(doc, ctx, variables=None)
         sql = compiled[0].sql
-        assert 'SUM("amount") FILTER (WHERE' in sql
+        assert 'SUM("amount") FILTER(WHERE' in sql
 
     def test_having_count_gt(self, schema_and_ctx):
         schema, ctx = schema_and_ctx
@@ -594,7 +594,7 @@ class TestGroupByFilterHaving:
         """)
         compiled = compile_query(doc, ctx, variables=None)
         sql = compiled[0].sql
-        assert "FILTER (WHERE" in sql
+        assert "FILTER(WHERE" in sql
         assert "WHERE" in sql
         assert len(compiled[0].params) == 2
 
@@ -617,7 +617,7 @@ class TestGroupByFilterHaving:
         sql = compiled[0].sql
         params = compiled[0].params
         # FILTER params come first (status="active" $1), then HAVING ($2)
-        assert "FILTER (WHERE" in sql
+        assert "FILTER(WHERE" in sql
         assert "HAVING" in sql
         assert len(params) == 2
 
