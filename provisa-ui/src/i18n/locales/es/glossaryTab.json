@@ -285,6 +285,8 @@
     "stewardshipColStatus": "Estado",
     "stewardshipColApprove": "Aprobar para llegar a los datos",
     "edgeAliasLabel": "Nombre de la arista de entidad",
-    "edgeAliasFormat": "Use mayúsculas con guiones bajos, como WORKS_FOR."
+    "edgeAliasFormat": "Use mayúsculas con guiones bajos, como WORKS_FOR.",
+    "edgeProposed": "Propuesta",
+    "confirmEdge": "Confirmar"
   }
 }

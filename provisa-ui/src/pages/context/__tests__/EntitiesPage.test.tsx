@@ -197,7 +197,11 @@ const STAFF: StatingRelationship = {
   target_table_name: "companies",
   target_column: "id",
   edge_type: "EMPLOYS",
-  origin: "own",
+  from_entity: "company",
+  to_entity: "party",
+  hierarchical: false,
+  term_edge_type: "RELATED_TO",
+  origin: "term_edge",
   row_entity: "party",
   end_entity: "company",
 };
@@ -244,11 +248,11 @@ describe("EntitiesPage", () => {
     api.fetchEntities.mockResolvedValue({ can_create: false, entities: [PARTY] });
     render(<EntitiesPage />, { initialEntries: ["/context/entities?tab=settings"] });
     const tabs = screen.getByTestId("entities-tabs");
-    expect(within(tabs).getAllByRole("tab").map((t) => t.dataset.testid)).toEqual([
-      "entities-tab-entities",
-      "entities-tab-map",
-      "entities-tab-settings",
-    ]);
+    expect(
+      within(tabs)
+        .getAllByRole("tab")
+        .map((t) => t.dataset.testid),
+    ).toEqual(["entities-tab-entities", "entities-tab-map", "entities-tab-settings"]);
     // REQ-2281 rule 11: the Relationship types and Review tabs, and the review's thresholds, are
     // retired.
     expect(await screen.findByTestId("text-scan-settings")).toBeInTheDocument();

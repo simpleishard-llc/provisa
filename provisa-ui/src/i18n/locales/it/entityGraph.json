@@ -5,9 +5,8 @@
       "identity": "Una relazione di identità: alimenta la risoluzione delle entità e non produce archi.",
       "lookup": "Una relazione di lookup: alimenta gli attributi dell'entità che la referenzia e non produce archi.",
       "unresolved": "Le sue estremità non si risolvono entrambe in entità, quindi non produce archi.",
-      "own": "Da {{from}} a {{to}}, con il proprio nome:",
-      "inverse": "inverso",
-      "conflict": "Il suo nome {{name}} indica anche archi tra altre entità, quindi non produce archi finché uno di essi non viene rinominato."
+      "confirmed": "Da {{from}} a {{to}}, sotto il suo arco di termine confermato:",
+      "unconfirmed": "I suoi estremi si risolvono in {{from}} e {{to}}; non produce archi finché uno steward non conferma l'arco di termine {{type}} tra i loro termini."
     }
   }
 }

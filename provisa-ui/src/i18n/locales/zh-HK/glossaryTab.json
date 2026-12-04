@@ -271,6 +271,8 @@
     "stewardshipColStatus": "狀態",
     "stewardshipColApprove": "批准後可到達資料",
     "edgeAliasLabel": "實體邊名稱",
-    "edgeAliasFormat": "請使用大寫字母加底線，例如 WORKS_FOR。"
+    "edgeAliasFormat": "請使用大寫字母加底線，例如 WORKS_FOR。",
+    "edgeProposed": "已提議",
+    "confirmEdge": "確認"
   }
 }

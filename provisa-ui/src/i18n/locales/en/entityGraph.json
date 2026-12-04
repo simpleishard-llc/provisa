@@ -5,9 +5,8 @@
       "identity": "An identity relationship: it feeds entity resolution and yields no edges.",
       "lookup": "A lookup relationship: it feeds the referencing entity's attributes and yields no edges.",
       "unresolved": "Its ends do not both resolve to entities, so it yields no edges.",
-      "own": "From {{from}} to {{to}}, under its own name:",
-      "inverse": "inverse",
-      "conflict": "Its own name {{name}} also names edges between other entities, so it yields no edges until one of them is renamed."
+      "confirmed": "From {{from}} to {{to}}, under its confirmed term edge:",
+      "unconfirmed": "Its ends resolve to {{from}} and {{to}}; it yields no edges until a steward confirms the {{type}} term edge between their terms."
     }
   }
 }

@@ -2637,11 +2637,8 @@
   "zh-HK/entitlements.json::entitlements.roleOrigin.default_assignment": "Default assignment",
   "zh-HK/entitlements.json::entitlements.roleOrigin.idp": "Identity provider",
   "zh-HK/entitlements.json::entitlements.roleOrigin.provisa": "Assigned in Provisa",
-  "zh-HK/entityGraph.json::entityGraph.relationshipEdges.conflict": "Its own name {{name}} also names edges between other entities, so it yields no edges until one of them is renamed.",
   "zh-HK/entityGraph.json::entityGraph.relationshipEdges.identity": "An identity relationship: it feeds entity resolution and yields no edges.",
-  "zh-HK/entityGraph.json::entityGraph.relationshipEdges.inverse": "inverse",
   "zh-HK/entityGraph.json::entityGraph.relationshipEdges.lookup": "A lookup relationship: it feeds the referencing entity's attributes and yields no edges.",
-  "zh-HK/entityGraph.json::entityGraph.relationshipEdges.own": "From {{from}} to {{to}}, under its own name:",
   "zh-HK/entityGraph.json::entityGraph.relationshipEdges.title": "Entity edges",
   "zh-HK/entityGraph.json::entityGraph.relationshipEdges.unresolved": "Its ends do not both resolve to entities, so it yields no edges.",
   "zh-HK/entityTextScan.json::entityTextScan.budgetHelp": "Texts scanned afresh per cycle.",
@@ -11964,5 +11961,9 @@
   "zh-HK/termEntity.json::termEntity.kind_resolved": "Resolved entity",
   "zh-HK/termEntity.json::termEntity.kind_keyed": "Keyed entity",
   "zh-HK/termEntity.json::termEntity.openMap": "Open the entity map",
-  "zh-HK/entitiesPage.json::entitiesPage.tab.map": "Map"
+  "zh-HK/entitiesPage.json::entitiesPage.tab.map": "Map",
+  "zh-HK/entityGraph.json::entityGraph.relationshipEdges.confirmed": "From {{from}} to {{to}}, under its confirmed term edge:",
+  "zh-HK/entityGraph.json::entityGraph.relationshipEdges.unconfirmed": "Its ends resolve to {{from}} and {{to}}; it yields no edges until a steward confirms the {{type}} term edge between their terms.",
+  "zh-HK/glossaryTab.json::glossaryTab.edgeProposed": "Proposed",
+  "zh-HK/glossaryTab.json::glossaryTab.confirmEdge": "Confirm"
 }
