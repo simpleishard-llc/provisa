@@ -332,7 +332,7 @@ def test_the_mcp_explorer_publishes_what_the_table_names():
     assert "mcpQuestion?: string" in page
 
 
-# -- REQ-2281 (amended 2026-12-01): every control and state of the Entities page and the Ontology
+# -- REQ-2281 (amended 2026-12-03): every control and state of the Entities page and the Ontology
 # term panel's Make an entity and Open entity is named in its page's row ------------------------
 
 _ENTITY_UI = ROOT / "provisa-ui/src"
@@ -341,9 +341,7 @@ _ENTITY_PAGES = {
         "pages/context/EntitiesPage.tsx",
         "pages/context/EntityPanel.tsx",
         "pages/context/EntityEditForm.tsx",
-        "pages/context/EntityTypesTab.tsx",
         "pages/context/EntityTextScan.tsx",
-        "pages/context/EntityEdgeReview.tsx",
     ),
     "/context/ontology": ("components/admin/TermEntityAction.tsx",),
 }
