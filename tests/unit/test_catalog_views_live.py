@@ -22,6 +22,7 @@ from types import SimpleNamespace
 
 import pytest
 import sqlalchemy as sa
+import sqlglot
 
 from provisa.api._meta_views import _META_TABLE_VIEWS
 from provisa.compiler import naming
@@ -686,6 +687,7 @@ def _admin_plan(sql: str, settings: dict[str, str] | None):
         source_id="provisa-admin",
         dialect="postgres",
         catalog_settings=settings,
+        governed_tree=sqlglot.parse_one(sql, read="postgres"),
     )
 
 
@@ -725,7 +727,7 @@ async def test_the_admin_terminal_refuses_a_client_setting_what_a_view_trusts(co
 )
 def test_a_client_calling_set_config_is_refused(sql):
     with pytest.raises(ClientSettingRefused):
-        refuse_client_settings(sql)
+        refuse_client_settings(sqlglot.parse_one(sql, read="postgres"))
 
 
 @pytest.mark.parametrize(
@@ -737,4 +739,4 @@ def test_a_client_calling_set_config_is_refused(sql):
     ),
 )
 def test_a_statement_that_only_says_the_word_is_not(sql):
-    refuse_client_settings(sql)
+    refuse_client_settings(sqlglot.parse_one(sql, read="postgres"))

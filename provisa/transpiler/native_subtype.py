@@ -30,6 +30,7 @@ canonical text (``ir_types.read_form``), the form it lands in.
 
 from __future__ import annotations
 
+import functools
 import re
 from collections.abc import Callable
 from typing import TypeGuard
@@ -163,15 +164,27 @@ def _function_name(node: exp.Func) -> str:
 _CALL = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\((.*)\)$")
 
 
+@functools.cache
+def _native_template(form: str) -> exp.Expr:
+    """The template of a subtype's declared native form (``ir_types.Subtype.native``), its hole
+    ``__0`` the value: a type name a cast to it; a call (``f(g())``) its calls, the innermost
+    applied first. The tree is shared: copy it to fill it (:func:`native_form` does)."""
+    # REQ-913: template -- a subtype's native form, declared as text, read once into its calls
+    call = _CALL.match(form)
+    if call is None:
+        return exp.Cast(this=exp.column("__0"), to=exp.DataType.build(form, udt=True))
+    inner = call.group(2)
+    argument = _native_template(inner) if inner else exp.column("__0")
+    return exp.Anonymous(this=call.group(1), expressions=[argument.copy()])
+
+
 def native_form(value: exp.Expr, form: str) -> exp.Expr:
     """``value`` given a native form: a type name casts to it; a call (``f(g())``) applies the
     innermost function first."""
-    call = _CALL.match(form)
-    if call is None:
-        return exp.Cast(this=value, to=exp.DataType.build(form, udt=True))
-    inner = call.group(2)
-    argument = native_form(value, inner) if inner else value
-    return exp.Anonymous(this=call.group(1), expressions=[argument])
+    written = _native_template(form).copy()
+    hole = next(c for c in written.find_all(exp.Column) if c.name == "__0" and not c.table)
+    hole.replace(value)
+    return written
 
 
 def _call_arguments(node: exp.Func) -> list[exp.Expr]:

@@ -803,13 +803,6 @@ def _translated(call: exp.Anonymous) -> exp.Expr:
     return written(pattern, value, "duckdb", _zoned(value))
 
 
-def to_char_for_duckdb(pg_sql: str) -> str:  # REQ-2167
-    """``pg_sql`` with each to_char call written in DuckDB's functions (see the module)."""
-    if "to_char" not in pg_sql.lower():
-        return pg_sql
-    return to_char_tree(sqlglot.parse_one(pg_sql, read=CallsKept)).sql(dialect="postgres")
-
-
 def to_char_tree(tree: exp.Expr) -> exp.Expr:  # REQ-2167
     """``tree`` (read with to_char a call, :class:`CallsKept`) with each to_char call written in
     DuckDB's functions (see the module)."""

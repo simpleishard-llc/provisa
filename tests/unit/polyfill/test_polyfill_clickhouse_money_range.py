@@ -230,5 +230,6 @@ def test_a_money_literal_reaches_clickhouse_as_its_text():
 
 
 def test_another_dialect_keeps_its_money_literal():
-    written = pg_money.lowered("SELECT '$1.50'::money AS v", "duckdb")
-    assert sqlglot.parse_one(written).find(sqlglot.exp.Literal).is_string is False  # type: ignore[union-attr]
+    sql = "SELECT '$1.50'::money AS v"
+    written = pg_money.lowered_tree(sql, sqlglot.parse_one(sql, read="postgres"), "duckdb")
+    assert written.find(sqlglot.exp.Literal).is_string is False  # type: ignore[union-attr]

@@ -27,10 +27,18 @@ from provisa.pgwire.catalog_rewrite import _literal_held, _oid_then_star
 from provisa.pgwire.catalog_route import _read
 from provisa.pgwire.ext_surfaces import _ENV_VAR, rewrite_surface_operators
 from provisa.pgwire.server import _current_query_said, _substitute_params
-from provisa.transpiler.pg_functions import readable
-from provisa.transpiler.transpile import transpile
+from provisa.transpiler.pg_functions import readable_tree
+from provisa.transpiler.transpile import DuckDBInput, transpile
 
 DIALECTS = ("postgres", "duckdb", "trino", "clickhouse")
+
+
+def readable(sql: str) -> str:
+    """``sql`` as pg_functions.readable_tree writes it, or as written where it writes nothing."""
+    tree = sqlglot.parse_one(sql, read=DuckDBInput)
+    kept = tree.copy()
+    written = readable_tree(sql, tree)
+    return sql if written == kept else written.sql(dialect="postgres")
 
 
 # --- what sqlglot's parser misread, read by it -------------------------------------------------

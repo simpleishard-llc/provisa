@@ -38,10 +38,27 @@ from provisa.pgwire.cast_types import result_casts
 from provisa.transpiler.function_macros import FunctionRefused
 from provisa.transpiler.metadata_facts import CatalogFacts
 from provisa.transpiler.metadata_functions import MetadataFunctionRefused, expand
-from provisa.transpiler.pg_forms_enum import marked_source_casts, with_source_enums
+from provisa.transpiler import pg_forms_enum
 from provisa.transpiler.transpile import transpile, transpile_to_duckdb
 from tests.unit.pgwire.everyday_function_statements import PROBES, STATEMENTS
 from tests.unit.pgwire.pg17_everyday_function_answers import RECORDED
+
+
+def with_source_enums(sql: str, enums, *table_type) -> str:
+    """``sql`` as pg_forms_enum.with_source_enums writes its tree, or as written where it writes
+    nothing."""
+    tree = sqlglot.parse_one(sql, read="postgres")
+    written = pg_forms_enum.with_source_enums(sql, tree, enums, *table_type)
+    return sql if written is tree else written.sql(dialect="postgres")
+
+
+def marked_source_casts(sql: str, enums) -> str:
+    """``sql`` as pg_forms_enum.marked_source_casts writes its tree, or as written where it writes
+    nothing."""
+    tree = sqlglot.parse_one(sql, read="postgres")
+    written = pg_forms_enum.marked_source_casts(tree, enums)
+    return sql if written is tree else written.sql(dialect="postgres")
+
 
 _NAME = "conformance.probe_enum"
 _PROBE = SourceEnum("conformance", "probe_enum", 16412, 16411, ("a", "b", "c"))

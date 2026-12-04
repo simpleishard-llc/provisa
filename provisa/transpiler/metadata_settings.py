@@ -17,12 +17,9 @@ terminal is refused (:func:`refuse_client_settings`)."""
 
 from __future__ import annotations
 
-import re
 from collections.abc import Iterable, Mapping
 
-import sqlglot
 import sqlglot.expressions as exp
-from sqlglot.errors import SqlglotError
 
 #: Every setting a catalog view reads.
 NAMES = (
@@ -50,7 +47,6 @@ NAMES = (
     "masked",
 )
 _PREFIX = "provisa.catalog"
-_WRITES_SETTINGS = re.compile(r"\bset_config\b", re.IGNORECASE)
 
 
 #: The role every client statement on the control plane runs as: it may read the tables of the
@@ -206,15 +202,9 @@ class CatalogViewRefused(ValueError):
         )
 
 
-def refuse_client_settings(sql: str) -> None:
-    """Raise :class:`ClientSettingRefused` for a statement that calls set_config, by any spelling:
-    the settings a view trusts are the terminal's alone. A statement that merely holds the word,
-    in a string or an identifier, is not refused."""
-    if _WRITES_SETTINGS.search(sql) is None:  # REQ-913: walk-test, decides only the walk
-        return
-    try:
-        tree = sqlglot.parse_one(sql, read="postgres")
-    except SqlglotError as exc:
-        raise ClientSettingRefused from exc  # unread: it names the function
+def refuse_client_settings(tree: exp.Expr) -> None:
+    """Raise :class:`ClientSettingRefused` for a statement (``tree``) that calls set_config, by
+    any spelling: the settings a view trusts are the terminal's alone. A statement that merely
+    holds the word, in a string or an identifier, is not refused."""
     if any(call.name.lower() == "set_config" for call in tree.find_all(exp.Anonymous)):
         raise ClientSettingRefused

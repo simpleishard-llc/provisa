@@ -18,6 +18,7 @@ and stopping."""
 
 from __future__ import annotations
 
+import sqlglot
 import sqlite3
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -235,6 +236,7 @@ def test_a_read_of_a_jdbc_source_is_the_engines_never_sent_whole_to_it():
         {"shop": "sqlite"},
         operator_floor={},
         statement="SELECT 1",
+        tree=sqlglot.parse_one("SELECT 1", read="postgres"),
     )
     assert decision.route is Route.ENGINE
     assert "jdbc" in decision.reason

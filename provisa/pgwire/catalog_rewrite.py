@@ -41,10 +41,11 @@ from provisa.pgwire.catalog_types import one_column_function
 from provisa.core.pg_error import from_engine
 from provisa.transpiler import function_macros
 from provisa.transpiler.metadata_oids import SYSTEM_SCHEMA_OIDS
-from provisa.transpiler.pg_functions import typed_calls
-from provisa.transpiler.pg_literals import postgres_literals
-from provisa.transpiler.pg_money import lowered
-from provisa.transpiler.to_char import to_char_for_duckdb
+from provisa.transpiler.pg_functions import readable_tree, typed_calls_tree
+from provisa.transpiler.pg_literals import postgres_literals_tree
+from provisa.transpiler.pg_money import lowered_tree
+from provisa.transpiler.to_char import to_char_tree
+from provisa.transpiler.transpile import DuckDBInput, said_again
 
 # Monotonic process-lifetime transaction-id counter. Provisa has no real MVCC
 # transaction ids; txid_current() clients only require a stable increasing bigint.
@@ -587,25 +588,41 @@ def _oid_then_star(selected: list[exp.Expr]) -> None:
                 star.this.set("except_", [exp.column("oid")])
 
 
+def _catalog_tree(sql: str) -> exp.Expr:
+    """The catalog statement ``sql`` as the tree the catalog DB's rewrite reads: its literals,
+    to_char, money and the calls DuckDB's functions do not take written as the catalog DB holds
+    them (REQ-2167, REQ-2171)."""
+    # REQ-913: client-statement -- the catalog statement, read once (to_char and to_hex the calls
+    # they are); every step after this reads and writes the tree.
+    tree = sqlglot.parse_one(sql, read=DuckDBInput)
+    said = sql
+    # REQ-2167: PostgreSQL's array, oidvector and tid literals as the catalog DB holds each, on the
+    # tree: an array literal is its list, and an ARRAY[...] its cast is redundant to.
+    if _LITERAL_CAST.search(said) is not None:  # REQ-913: walk-test, decides only the walk
+        tid_read = _TID_FUNCTION.search(said) is not None  # REQ-913: walk-test, decides the form
+        tree = tree.transform(lambda node: _literal_held(node, tid_read))
+    steps = (
+        lambda said, tree: to_char_tree(tree) if "to_char" in said.lower() else tree,  # REQ-2167
+        # REQ-2171: the catalog DB holds money as the engine does
+        lambda said, tree: lowered_tree(said, tree, "duckdb"),
+        readable_tree,  # REQ-2167
+        typed_calls_tree,  # REQ-2167
+        # REQ-2167: a bytea literal is PostgreSQL's input of it
+        lambda said, tree: postgres_literals_tree(tree) if "::bytea" in said else tree,
+    )
+    for step in steps:  # each reads the text of what the one before wrote (REQ-913: walk-test)
+        before = hash(tree)
+        tree = step(said, tree)
+        said = said_again(tree, said, before)
+    return tree
+
+
 def _rewrite_for_duckdb(sql: str, role_id: str, database: str) -> str:
     """Rewrite catalog table refs for DuckDB and transpile from postgres dialect."""
     import sqlglot.expressions as exp
 
-    # REQ-2167: PostgreSQL's array, oidvector and tid literals as the catalog DB holds each, on the
-    # tree: an array literal is its list, and an ARRAY[...] its cast is redundant to.
-    if _LITERAL_CAST.search(sql) is not None:
-        tid_read = _TID_FUNCTION.search(sql) is not None
-        tree = sqlglot.parse_one(sql, read="postgres")
-        held = tree.transform(lambda node: _literal_held(node, tid_read))
-        sql = sql if held == tree else held.sql(dialect="postgres")
-
-    sql = to_char_for_duckdb(sql)  # REQ-2167
-    sql = lowered(sql, "duckdb")  # REQ-2171: the catalog DB holds money as the engine does
     try:
-        sql = typed_calls(sql)  # REQ-2167
-        if "::bytea" in sql:
-            sql = postgres_literals(sql)  # REQ-2167: a bytea literal is PostgreSQL's input of it
-        tree = sqlglot.parse_one(sql, read="postgres")
+        tree = _catalog_tree(sql)
     except Exception as exc:
         if from_engine(exc) is not None:
             raise  # REQ-2167: PostgreSQL's own refusal of the statement, not a failure to rewrite

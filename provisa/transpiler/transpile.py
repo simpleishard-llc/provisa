@@ -867,7 +867,7 @@ def transpile_to_duckdb(pg_sql: str, *, generated: bool) -> str:  # REQ-066, REQ
     return duckdb_sql
 
 
-class _DuckDBInput(Postgres):
+class DuckDBInput(Postgres):
     """PostgreSQL as a statement for DuckDB is read: to_char and to_hex as the calls they are
     (to_char.CallsKept, pg_functions' _HexKept), which DuckDB's forms of them read."""
 
@@ -890,7 +890,7 @@ def _duckdb_form(pg_sql: str, generated: bool) -> str:
     on each run, its plan kept or not. A refusal raises and is not kept."""
     # REQ-913: client-statement -- the statement as the engine is given it, read once; every step
     # after this reads and writes the tree.
-    tree = sqlglot.parse_one(pg_sql, read=_DuckDBInput)
+    tree = sqlglot.parse_one(pg_sql, read=DuckDBInput)
     said = pg_sql
     # REQ-2236: a literal PostgreSQL's input refuses raises its error before any form reads it.
     refuse_past_inputs(said, tree)
@@ -898,7 +898,7 @@ def _duckdb_form(pg_sql: str, generated: bool) -> str:
     for step in _duckdb_input_steps():
         before = hash(tree)
         tree = step(said, tree)
-        said = _said_again(tree, said, before)
+        said = said_again(tree, said, before)
     tree, identify = _lowered(
         tree,
         said,
@@ -2258,7 +2258,7 @@ def _statement(pg_sql: str | exp.Expr) -> tuple[exp.Expr, str]:
     return sqlglot.parse_one(pg_sql, read="postgres"), pg_sql
 
 
-def _said_again(tree: exp.Expr, said: str, before: int) -> str:
+def said_again(tree: exp.Expr, said: str, before: int) -> str:
     """``said``, or the text of ``tree`` where a step changed the tree since its hash was
     ``before``: the mention tests after it read what the steps before them wrote (REQ-913:
     walk-test)."""
@@ -2426,7 +2426,7 @@ def _lowered(
     said, before = _said_now(tree, said, before)
     tree = _instants_as_utc(said, tree, target_dialect)
     # What the steps above wrote is what the mention tests below read (REQ-913: walk-test).
-    said = _said_again(tree, said, before)
+    said = said_again(tree, said, before)
     tree = _lower_universal_regex(said, tree, target_dialect)
     # REQ-913: walk-test, decides only the walk
     if target_dialect == "clickhouse" and generated and _JSON_BUILT.search(said):

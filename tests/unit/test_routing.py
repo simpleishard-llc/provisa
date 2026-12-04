@@ -19,6 +19,7 @@ from source type metadata without making network calls.
 """
 
 import pytest
+import sqlglot
 
 from provisa.executor.drivers.registry import has_driver
 from provisa.transpiler.router import Route, RouteDecision, decide_route
@@ -56,7 +57,12 @@ class TestRoutingDecisions:
     def test_single_source_routes_direct(self):
         """A single PostgreSQL source query routes to 'direct'."""
         decision = decide_route(
-            {"pg-main"}, _TYPES, _DIALECTS, operator_floor={}, statement="SELECT 1"
+            {"pg-main"},
+            _TYPES,
+            _DIALECTS,
+            operator_floor={},
+            statement="SELECT 1",
+            tree=sqlglot.parse_one("SELECT 1", read="postgres"),
         )
         assert decision.route == Route.DIRECT
         assert decision.source_id == "pg-main"
@@ -66,7 +72,12 @@ class TestRoutingDecisions:
     def test_multi_source_routes_trino(self):
         """A query involving two different sources routes to Trino."""
         decision = decide_route(
-            {"pg-main", "pg-secondary"}, _TYPES, _DIALECTS, operator_floor={}, statement="SELECT 1"
+            {"pg-main", "pg-secondary"},
+            _TYPES,
+            _DIALECTS,
+            operator_floor={},
+            statement="SELECT 1",
+            tree=sqlglot.parse_one("SELECT 1", read="postgres"),
         )
         assert decision.route == Route.ENGINE
         assert decision.source_id is None
@@ -80,6 +91,7 @@ class TestRoutingDecisions:
             is_mutation=True,
             operator_floor={},
             statement="SELECT 1",
+            tree=sqlglot.parse_one("SELECT 1", read="postgres"),
         )
         assert decision.route == Route.DIRECT
         assert decision.source_id == "pg-main"
@@ -95,6 +107,7 @@ class TestRoutingDecisions:
             is_mutation=True,
             operator_floor={},
             statement="SELECT 1",
+            tree=sqlglot.parse_one("SELECT 1", read="postgres"),
         )
         assert decision.route == Route.DIRECT
         assert decision.source_id == "mongo-events"
@@ -114,6 +127,7 @@ class TestRoutingDecisions:
             operator_floor={},
             engine=trino,
             statement="SELECT 1",
+            tree=sqlglot.parse_one("SELECT 1", read="postgres"),
         )
         assert engine_write.route == Route.ENGINE
         assert "engine" in engine_write.reason
@@ -126,6 +140,7 @@ class TestRoutingDecisions:
             operator_floor={},
             engine=trino,
             statement="SELECT 1",
+            tree=sqlglot.parse_one("SELECT 1", read="postgres"),
         )
         assert (direct.route, direct.source_id) == (Route.DIRECT, "pg-main")
 
@@ -139,6 +154,7 @@ class TestRoutingDecisions:
             cache_opt_in=True,
             operator_floor={},
             statement="SELECT 1",
+            tree=sqlglot.parse_one("SELECT 1", read="postgres"),
         )
         assert decision.route == Route.CACHE
         assert decision.source_id is None
@@ -147,7 +163,12 @@ class TestRoutingDecisions:
     def test_cache_hit_takes_priority_over_direct(self):
         """Cache is the first candidate — it wins over an otherwise-direct route (REQ-865)."""
         direct = decide_route(
-            {"pg-main"}, _TYPES, _DIALECTS, operator_floor={}, statement="SELECT 1"
+            {"pg-main"},
+            _TYPES,
+            _DIALECTS,
+            operator_floor={},
+            statement="SELECT 1",
+            tree=sqlglot.parse_one("SELECT 1", read="postgres"),
         )
         assert direct.route == Route.DIRECT
         cached = decide_route(
@@ -158,6 +179,7 @@ class TestRoutingDecisions:
             cache_opt_in=True,
             operator_floor={},
             statement="SELECT 1",
+            tree=sqlglot.parse_one("SELECT 1", read="postgres"),
         )
         assert cached.route == Route.CACHE
 
@@ -165,7 +187,13 @@ class TestRoutingDecisions:
         """Without the request's opt-in, CACHED is no candidate even when the store holds an
         entry (REQ-544, amended 2026-09-30: the response cache is per-request opt-in)."""
         decision = decide_route(
-            {"pg-main"}, _TYPES, _DIALECTS, cache_hit=True, operator_floor={}, statement="SELECT 1"
+            {"pg-main"},
+            _TYPES,
+            _DIALECTS,
+            cache_hit=True,
+            operator_floor={},
+            statement="SELECT 1",
+            tree=sqlglot.parse_one("SELECT 1", read="postgres"),
         )
         assert decision.route == Route.DIRECT
 
@@ -180,13 +208,20 @@ class TestRoutingDecisions:
             is_mutation=True,
             operator_floor={},
             statement="SELECT 1",
+            tree=sqlglot.parse_one("SELECT 1", read="postgres"),
         )
         assert decision.route == Route.DIRECT
 
     def test_cache_miss_falls_through(self):
         """No cache hit falls through to DIRECT/FEDERATED as before (REQ-865)."""
         decision = decide_route(
-            {"pg-main"}, _TYPES, _DIALECTS, cache_hit=False, operator_floor={}, statement="SELECT 1"
+            {"pg-main"},
+            _TYPES,
+            _DIALECTS,
+            cache_hit=False,
+            operator_floor={},
+            statement="SELECT 1",
+            tree=sqlglot.parse_one("SELECT 1", read="postgres"),
         )
         assert decision.route == Route.DIRECT
 
@@ -201,6 +236,7 @@ class TestRoutingDecisions:
             steward_hint="engine",
             operator_floor={},
             statement="SELECT 1",
+            tree=sqlglot.parse_one("SELECT 1", read="postgres"),
         )
         assert decision.route == Route.ENGINE
         assert decision.source_id is None
@@ -215,6 +251,7 @@ class TestRoutingDecisions:
             steward_hint="direct",
             operator_floor={},
             statement="SELECT 1",
+            tree=sqlglot.parse_one("SELECT 1", read="postgres"),
         )
         assert decision.route == Route.DIRECT
         assert decision.source_id == "pg-main"
@@ -223,7 +260,12 @@ class TestRoutingDecisions:
     def test_nosql_source_routes_trino(self):
         """A query on a MongoDB source routes to Trino (no direct SQL driver)."""
         decision = decide_route(
-            {"mongo-events"}, _TYPES, _DIALECTS, operator_floor={}, statement="SELECT 1"
+            {"mongo-events"},
+            _TYPES,
+            _DIALECTS,
+            operator_floor={},
+            statement="SELECT 1",
+            tree=sqlglot.parse_one("SELECT 1", read="postgres"),
         )
         assert decision.route == Route.ENGINE
         assert decision.source_id is None
@@ -235,7 +277,12 @@ class TestRoutingDecisions:
         types = {"notes-sqlite": "sqlite"}
         dialects = {"notes-sqlite": "sqlite"}
         decision = decide_route(
-            {"notes-sqlite"}, types, dialects, operator_floor={}, statement="SELECT 1"
+            {"notes-sqlite"},
+            types,
+            dialects,
+            operator_floor={},
+            statement="SELECT 1",
+            tree=sqlglot.parse_one("SELECT 1", read="postgres"),
         )
         assert decision.route == Route.ENGINE
         assert decision.source_id is None
@@ -243,7 +290,12 @@ class TestRoutingDecisions:
     def test_kafka_streaming_source_routes_trino(self):
         """A Kafka source (virtual) always routes to Trino."""
         decision = decide_route(
-            {"kafka-stream"}, _TYPES, _DIALECTS, operator_floor={}, statement="SELECT 1"
+            {"kafka-stream"},
+            _TYPES,
+            _DIALECTS,
+            operator_floor={},
+            statement="SELECT 1",
+            tree=sqlglot.parse_one("SELECT 1", read="postgres"),
         )
         assert decision.route == Route.ENGINE
         assert decision.source_id is None
@@ -256,7 +308,12 @@ class TestRoutingDecisions:
 
         monkeypatch.setattr(router, "has_driver", lambda *_: False)
         decision = decide_route(
-            {"sf-warehouse"}, _TYPES, _DIALECTS, operator_floor={}, statement="SELECT 1"
+            {"sf-warehouse"},
+            _TYPES,
+            _DIALECTS,
+            operator_floor={},
+            statement="SELECT 1",
+            tree=sqlglot.parse_one("SELECT 1", read="postgres"),
         )
         assert decision.route == Route.ENGINE
 
@@ -269,20 +326,31 @@ class TestRoutingDecisions:
             steward_hint="direct",
             operator_floor={},
             statement="SELECT 1",
+            tree=sqlglot.parse_one("SELECT 1", read="postgres"),
         )
         assert decision.route == Route.ENGINE
 
     def test_multi_source_nosql_mix_routes_trino(self):
         """Mixed RDBMS + NoSQL multi-source query routes to Trino."""
         decision = decide_route(
-            {"pg-main", "mongo-events"}, _TYPES, _DIALECTS, operator_floor={}, statement="SELECT 1"
+            {"pg-main", "mongo-events"},
+            _TYPES,
+            _DIALECTS,
+            operator_floor={},
+            statement="SELECT 1",
+            tree=sqlglot.parse_one("SELECT 1", read="postgres"),
         )
         assert decision.route == Route.ENGINE
 
     def test_route_decision_is_frozen_dataclass(self):
         """RouteDecision should be a frozen dataclass (immutable)."""
         decision = decide_route(
-            {"pg-main"}, _TYPES, _DIALECTS, operator_floor={}, statement="SELECT 1"
+            {"pg-main"},
+            _TYPES,
+            _DIALECTS,
+            operator_floor={},
+            statement="SELECT 1",
+            tree=sqlglot.parse_one("SELECT 1", read="postgres"),
         )
         assert isinstance(decision, RouteDecision)
         with pytest.raises((AttributeError, TypeError)):
@@ -296,7 +364,14 @@ class TestRoutingDecisions:
             {"mongo-events"},
             {"kafka-stream"},
         ]:
-            d = decide_route(source_set, _TYPES, _DIALECTS, operator_floor={}, statement="SELECT 1")
+            d = decide_route(
+                source_set,
+                _TYPES,
+                _DIALECTS,
+                operator_floor={},
+                statement="SELECT 1",
+                tree=sqlglot.parse_one("SELECT 1", read="postgres"),
+            )
             assert d.reason, f"Empty reason for sources={source_set}"
             assert isinstance(d.reason, str)
 
@@ -304,7 +379,12 @@ class TestRoutingDecisions:
     def test_mysql_single_source_routes_direct(self):
         """MySQL with a direct driver routes direct."""
         decision = decide_route(
-            {"mysql-legacy"}, _TYPES, _DIALECTS, operator_floor={}, statement="SELECT 1"
+            {"mysql-legacy"},
+            _TYPES,
+            _DIALECTS,
+            operator_floor={},
+            statement="SELECT 1",
+            tree=sqlglot.parse_one("SELECT 1", read="postgres"),
         )
         assert decision.route == Route.DIRECT
         assert decision.source_id == "mysql-legacy"

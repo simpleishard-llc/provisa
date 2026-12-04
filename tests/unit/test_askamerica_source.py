@@ -18,6 +18,7 @@ attached source's is. No in-process engine, no terminal of its own."""
 
 from __future__ import annotations
 
+import sqlglot
 import contextlib
 import json
 import threading
@@ -1308,6 +1309,7 @@ def test_a_statement_reading_it_alone_is_the_engines():
         source_dialects={},
         operator_floor={},
         statement="SELECT 1",
+        tree=sqlglot.parse_one("SELECT 1", read="postgres"),
     )
     assert decision.route == Route.ENGINE
 
@@ -1321,6 +1323,7 @@ def test_a_join_with_another_source_is_the_engines():
         source_dialects={"sales-pg": "postgres"},
         operator_floor={},
         statement="SELECT 1",
+        tree=sqlglot.parse_one("SELECT 1", read="postgres"),
     )
     assert decision.route == Route.ENGINE
 

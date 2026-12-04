@@ -17,7 +17,7 @@ money * a number is money, money / a number is money, money / money a double. Th
 describe a result read it, so ``price + price`` is money to the client whatever the engine's
 decimal is.
 
-``lowered`` writes a statement for the routed dialect, the one seam every route takes. PostgreSQL
+``lowered_tree`` writes a statement for the routed dialect, the one seam every route takes. PostgreSQL
 has the type: a money column is given it and its own operators answer. Any other dialect gets the
 operation over the base, in cents as cash.c computes it: a literal is read here as money's input,
 a division by an integer truncates, a product or a quotient with a float is rounded half to even
@@ -37,10 +37,9 @@ import re
 from collections.abc import Callable
 from decimal import ROUND_HALF_UP, Decimal
 
-import sqlglot
 import sqlglot.expressions as exp
 from provisa.transpiler.node_names import pg_type_name
-from sqlglot.errors import OptimizeError, ParseError
+from sqlglot.errors import OptimizeError
 from sqlglot.optimizer.scope import Scope, traverse_scope
 
 from provisa.core.ir_types import SUBTYPES
@@ -94,7 +93,7 @@ _NOT_FOR_MONEY: dict[type, str] = {exp.Avg: "avg", exp.Abs: "abs", exp.Round: "r
 #: One element of an array literal: a quoted one, or one bare up to its comma.
 _ARRAY_ITEM = re.compile(r'"((?:[^"\\]|\\.)*)"|([^,]+)')
 
-#: The statements ``lowered`` has anything to do in.
+#: The statements ``lowered_tree`` has anything to do in.
 _NAMED = re.compile(r"\bmoney\b|cash", re.IGNORECASE)
 
 
@@ -932,23 +931,6 @@ def exact_on_clickhouse(node: exp.Expr) -> exp.Expr:
     return exp.Cast(this=exp.Literal.string(text), to=node.to.copy())
 
 
-def lowered(sql: str, dialect: str) -> str:
-    """``sql`` (PostgreSQL's) with every money value and operation written for ``dialect``, for a
-    caller that holds the statement as text (pgwire's catalog). A statement with none is returned
-    as given, unparsed unless it names money."""
-    if not names_money(sql):
-        return sql
-    try:
-        tree = sqlglot.parse_one(sql, read="postgres")
-    except ParseError:
-        return sql  # what reads it next reports it, or reads it its own way
-    before = tree.sql(dialect="postgres")
-    written = lowered_tree(sql, tree, dialect)
-    # ClickHouse's function names are spelled as it spells them (throwIf): kept as written
-    after = written.sql(dialect="postgres", normalize_functions=dialect != "clickhouse" and "upper")
-    return sql if after == before else after
-
-
 def lowered_tree(said: str, tree: exp.Expr, dialect: str) -> exp.Expr:
     """``tree`` (PostgreSQL's; ``said`` its text) with every money value and operation written
     for ``dialect``. A statement with none is returned as given, unwalked unless it names money."""
@@ -964,7 +946,7 @@ __all__ = [
     "DOUBLE",
     "MONEY",
     "MONEY_ARRAY",
-    "lowered",
+    "lowered_tree",
     "money_type",
     "names_money",
     "statement_columns",

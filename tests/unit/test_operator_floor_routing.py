@@ -21,6 +21,8 @@ moves AWAY from the source (``route=federated``) is allowed; writes are unaffect
 
 from __future__ import annotations
 
+import sqlglot
+
 import pytest
 
 from provisa.transpiler.router import Route, decide_route
@@ -41,6 +43,7 @@ def test_a_load_protected_source_never_routes_direct():
         _DIALECTS,
         operator_floor={"pg-main": "load_protected"},
         statement="SELECT 1",
+        tree=sqlglot.parse_one("SELECT 1", read="postgres"),
     )
     assert decision.route == Route.ENGINE
     assert "load_protected" in decision.reason
@@ -53,6 +56,7 @@ def test_a_replicate_source_never_routes_direct():
         _DIALECTS,
         operator_floor={"pg-main": "replicate"},
         statement="SELECT 1",
+        tree=sqlglot.parse_one("SELECT 1", read="postgres"),
     )
     assert decision.route == Route.ENGINE
     assert "replicate" in decision.reason
@@ -69,6 +73,7 @@ def test_a_direct_hint_below_the_floor_is_ignored_and_said(setting):
         steward_hint="direct",
         operator_floor={"pg-main": setting},
         statement="SELECT 1",
+        tree=sqlglot.parse_one("SELECT 1", read="postgres"),
     )
     assert decision.route == Route.ENGINE
     assert decision.reason == (
@@ -85,6 +90,7 @@ def test_a_federated_hint_on_a_floored_source_is_allowed():
         steward_hint="federated",
         operator_floor={"pg-main": "load_protected"},
         statement="SELECT 1",
+        tree=sqlglot.parse_one("SELECT 1", read="postgres"),
     )
     assert decision.route == Route.ENGINE
 
@@ -97,6 +103,7 @@ def test_colocated_sources_with_one_floored_never_route_direct():
         source_dsns=_SAME_DB,
         operator_floor={"pg-other": "load_protected"},
         statement="SELECT 1",
+        tree=sqlglot.parse_one("SELECT 1", read="postgres"),
     )
     assert decision.route == Route.ENGINE
     assert "pg-other" in decision.reason
@@ -109,6 +116,7 @@ def test_a_floored_api_source_is_not_called_live():
         _DIALECTS,
         operator_floor={"pets-api": "load_protected"},
         statement="SELECT 1",
+        tree=sqlglot.parse_one("SELECT 1", read="postgres"),
     )
     assert decision.route == Route.ENGINE
 
@@ -121,13 +129,21 @@ def test_writes_to_a_floored_source_still_route_direct():
         is_mutation=True,
         operator_floor={"pg-main": "load_protected"},
         statement="SELECT 1",
+        tree=sqlglot.parse_one("SELECT 1", read="postgres"),
     )
     assert decision.route == Route.DIRECT
 
 
 def test_an_unfloored_source_is_unchanged():
     assert (
-        decide_route({"pg-main"}, _TYPES, _DIALECTS, operator_floor={}, statement="SELECT 1").route
+        decide_route(
+            {"pg-main"},
+            _TYPES,
+            _DIALECTS,
+            operator_floor={},
+            statement="SELECT 1",
+            tree=sqlglot.parse_one("SELECT 1", read="postgres"),
+        ).route
         == Route.DIRECT
     )
     hinted = decide_route(
@@ -137,13 +153,20 @@ def test_an_unfloored_source_is_unchanged():
         steward_hint="direct",
         operator_floor={},
         statement="SELECT 1",
+        tree=sqlglot.parse_one("SELECT 1", read="postgres"),
     )
     assert hinted.route == Route.DIRECT
 
 
 def test_the_floor_is_required_so_no_caller_can_silently_skip_it():
     with pytest.raises(TypeError):
-        decide_route({"pg-main"}, _TYPES, _DIALECTS, statement="SELECT 1")  # type: ignore[call-arg]
+        decide_route(
+            {"pg-main"},
+            _TYPES,
+            _DIALECTS,
+            statement="SELECT 1",
+            tree=sqlglot.parse_one("SELECT 1", read="postgres"),
+        )  # type: ignore[call-arg]
 
 
 def test_a_direct_hint_never_sends_sql_to_a_neo4j_source():
@@ -157,6 +180,7 @@ def test_a_direct_hint_never_sends_sql_to_a_neo4j_source():
         steward_hint="direct",
         operator_floor={},
         statement="SELECT 1",
+        tree=sqlglot.parse_one("SELECT 1", read="postgres"),
     )
     assert decision.route == Route.ENGINE
 

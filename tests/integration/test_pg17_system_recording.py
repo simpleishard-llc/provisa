@@ -16,6 +16,7 @@ difference fails with the whole file as it should read, in base64, between RECOR
 
 from __future__ import annotations
 
+import sqlglot
 import base64
 import importlib
 import subprocess
@@ -25,12 +26,29 @@ from collections.abc import Iterator
 import psycopg
 import pytest
 
-from provisa.transpiler.pg_forms_enum import marked_source_casts, with_source_enums
+from provisa.transpiler import pg_forms_enum
 from provisa.transpiler.transpile import transpile
 from tests.unit.pgwire.pg17_everyday_function_answers import RECORDED
 from tests.unit.pgwire.record_pg17_function_rules import _answer
 from tests.unit.pgwire.record_pg17_system_answers import ANSWERS, recorded, written
 from tests.unit.pgwire.test_pg_enum_forms import ENUM_STATEMENTS, ENUMS
+
+
+def with_source_enums(sql: str, enums, *table_type) -> str:
+    """``sql`` as pg_forms_enum.with_source_enums writes its tree, or as written where it writes
+    nothing."""
+    tree = sqlglot.parse_one(sql, read="postgres")
+    written = pg_forms_enum.with_source_enums(sql, tree, enums, *table_type)
+    return sql if written is tree else written.sql(dialect="postgres")
+
+
+def marked_source_casts(sql: str, enums) -> str:
+    """``sql`` as pg_forms_enum.marked_source_casts writes its tree, or as written where it writes
+    nothing."""
+    tree = sqlglot.parse_one(sql, read="postgres")
+    written = pg_forms_enum.marked_source_casts(tree, enums)
+    return sql if written is tree else written.sql(dialect="postgres")
+
 
 pytestmark = [pytest.mark.integration]
 
