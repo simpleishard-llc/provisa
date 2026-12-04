@@ -16,6 +16,7 @@ CTEs before the query is forwarded to Trino.
 
 from __future__ import annotations
 
+import sqlglot
 import re
 
 import pytest
@@ -173,6 +174,7 @@ def a_query_is_transpiled(shared_data: dict) -> None:
         source_dialects=source_dialects,
         operator_floor={},
         statement="SELECT 1",
+        tree=sqlglot.parse_one("SELECT 1", read="postgres"),
     )
     shared_data["decision"] = decision
 

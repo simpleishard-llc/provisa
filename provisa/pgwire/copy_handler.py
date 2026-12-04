@@ -34,6 +34,7 @@ import sqlglot.expressions as exp
 
 from provisa.compiler.definitions import NotAvailableHere
 from provisa.core.session_time_zone import bind_zone, reset_zone
+from provisa.pgwire.client_statement import ClientStatement
 from provisa.pgwire.session_zone import refuse_other_zone
 from provisa.pgwire.copy_binary import (
     _arrow_binary_tag,
@@ -356,7 +357,8 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
         if m_query:
             fmt = (m_query.group("fmt") or "text").lower()
             query = m_query.group("query").strip()
-            refuse_other_zone(query, ctx.session.zone.current)  # type: ignore[attr-defined]  # REQ-2171
+            zone = ctx.session.zone.current  # type: ignore[attr-defined]
+            refuse_other_zone(ClientStatement(query), zone)  # REQ-2171
             return self._handle_copy_to_query(ctx, query, fmt, role_id)
 
         # REQ-913: client-utility -- COPY is read only as a command; the client's statement, read once

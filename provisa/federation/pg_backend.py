@@ -137,7 +137,10 @@ class PgBackend(NativeEngineBackend):
             columns=args.columns,
             # REQ-1965: a natively array/struct/map column is copied as PostgreSQL's own JSON;
             # REQ-2171: a subtyped one in its own form.
-            projection=source_projection(table.columns, "postgres"),
+            projection=", ".join(
+                node.sql(dialect="postgres")
+                for node in source_projection(table.columns, "postgres")
+            ),
             where=landing_where(table, lambda: "postgres"),  # REQ-2062
         )
 

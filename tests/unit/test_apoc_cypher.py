@@ -338,7 +338,9 @@ async def test_a_source_that_cannot_write_a_function_leaves_the_statement_to_the
     from provisa.transpiler.router import _unwritable_function
 
     sql = "SELECT (MAP(keys, vals)) /* provisa:fn apoc_map_from_lists */ FROM t"
-    assert _unwritable_function(sql, "clickhouse") is not None
-    assert _unwritable_function(sql, "duckdb") is None
+    tree = sqlglot.parse_one(sql, read="postgres")
+    assert _unwritable_function(sql, "clickhouse", tree) is not None
+    assert _unwritable_function(sql, "duckdb", tree) is None
     # Asked only of a statement that calls such a function.
-    assert _unwritable_function("SELECT MAP(keys, vals) FROM t", "clickhouse") is None
+    plain = "SELECT MAP(keys, vals) FROM t"
+    assert _unwritable_function(plain, "clickhouse", sqlglot.parse_one(plain)) is None

@@ -318,8 +318,8 @@ def test_a_replica_already_holds_the_text():
 
 def test_a_landing_reads_a_column_of_a_type_with_no_form_as_text():
     table = _table(("id", "integer", None), ("lsn", "text", "pg_lsn"), ("tz", "text", "timetz"))
-    assert source_projection(table.columns, "duckdb") == (
-        '"id", CAST("lsn" AS VARCHAR) AS "lsn", CAST("tz" AS VARCHAR) AS "tz"'
+    assert _select_list(table.columns, "duckdb") == (
+        '"id", CAST("lsn" AS TEXT) AS "lsn", CAST("tz" AS TEXT) AS "tz"'
     )
     args = resolve_landing_args(_source(), table, platform="duckdb")
     assert args.columns == [("id", "integer"), ("lsn", "text"), ("tz", "text")]
@@ -631,3 +631,9 @@ def test_a_timetz_of_differing_offsets_is_timetz_outs_text():
         ["t"],
     )
     assert column_values(batch.column(0)) == ["23:59:59.5-05", "12:30:45+02"]
+
+
+def _select_list(columns, dialect: str) -> str:
+    """native_json.source_projection's nodes, written in ``dialect``."""
+
+    return ", ".join(node.sql(dialect=dialect) for node in source_projection(columns, dialect))

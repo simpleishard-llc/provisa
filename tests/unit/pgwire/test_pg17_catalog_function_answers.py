@@ -769,7 +769,14 @@ def test_a_sources_enum_is_a_type_of_the_catalog():
 
 def test_enum_in_reads_a_label_of_a_sources_enum():
     from provisa.core.pg_error import PostgresError
-    from provisa.transpiler.pg_forms_enum import with_source_enums
+    import sqlglot
+
+    from provisa.transpiler import pg_forms_enum
+
+    def with_source_enums(sql: str, enums) -> str:
+        tree = sqlglot.parse_one(sql, read="postgres")
+        written = pg_forms_enum.with_source_enums(sql, tree, enums)
+        return sql if written is tree else written.sql(dialect="postgres")
 
     enums = _enum_state().pg_source_enums
     sql = "SELECT pg_catalog.\"enum_in\"('a'::cstring, 'conformance.probe_enum'::regtype::oid) AS v"

@@ -20,6 +20,8 @@ preparation is stood in with the code's manifest, read by the real reader."""
 # Requirements: REQ-2100
 from __future__ import annotations
 
+import sqlglot
+
 import json
 import subprocess
 import sys
@@ -590,6 +592,7 @@ def _route(sources, types, floor=None):
         source_dialects={s: "duckdb" for s in sources},
         operator_floor=floor or {},
         statement="SELECT 1",
+        tree=sqlglot.parse_one("SELECT 1", read="postgres"),
         # A code source's proxy plans its own statement as its complete dataset.
         complete_dataset=True,
     )

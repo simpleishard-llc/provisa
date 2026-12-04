@@ -21,6 +21,7 @@ The catalog path exposes the semantic layer as a read-only JDBC catalog.
 
 from __future__ import annotations
 
+import sqlglot
 from provisa.api.flight.redaction import redact_errors as _redact_errors
 
 from provisa.api.role_surface import role_surface
@@ -1944,6 +1945,9 @@ class ProvisaFlightServer(
             source_types=self._state.source_types,
             source_dialects=self._state.source_dialects,
             statement=compiled.sql,
+            # REQ-913: client-statement -- the GraphQL compiler hands its statement as text
+            # (CompiledQuery.sql), read once here for the route's gates.
+            tree=sqlglot.parse_one(compiled.sql, read="postgres"),
             source_dsns=getattr(self._state, "source_dsns", None),
             operator_floor=operator_floor(self._state, compiled.table_ids),
             reads_fakes=reads_fakes(compiled.sql),  # REQ-1494
