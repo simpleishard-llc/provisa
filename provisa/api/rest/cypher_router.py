@@ -1355,7 +1355,7 @@ async def graph_schema(
 #: The languages a command is called in by its own name. REST (and JSON:API, bound by its REST
 #: name) offers only a command GraphQL offers (api/command_fields.py), so its name is read from the
 #: GraphQL field; the others offer every command the role may use that they are not excluded from.
-_CALL_LANGUAGES = ("sql", "cypher", "mcp")
+_CALL_LANGUAGES = ("sql", "cypher")
 
 
 def served_commands(schema: Any, state: Any, role_id: str) -> list[dict]:
@@ -1367,6 +1367,7 @@ def served_commands(schema: Any, state: Any, role_id: str) -> list[dict]:
     GraphQL binding, served as its ``grpc`` name), REST and JSON:API only the commands the role's
     GraphQL schema has a field for."""
     from provisa.api.command_fields import command_fields
+    from provisa.api.mcp import command_tools
     from provisa.core.command_bindings import binding_name, offered_name
     from provisa.security.mutation_authz import command_reachable
 
@@ -1397,6 +1398,8 @@ def served_commands(schema: Any, state: Any, role_id: str) -> list[dict]:
                 "graphql_field": None if cf is None else cf.field_name,
                 "names": {
                     **{language: binding_name(command, language) for language in _CALL_LANGUAGES},
+                    # The MCP tool it is called as: a system command's is its tool face.
+                    "mcp": command_tools.mcp_name(command),
                     "rest": None if cf is None else cf.name_in("rest"),
                     # gRPC (CallCommand, /data/grpc-command) binds a command by its GraphQL
                     # binding and offers only a command GraphQL offers (api/data/endpoint_grpc_proxy).

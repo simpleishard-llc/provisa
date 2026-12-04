@@ -17,7 +17,8 @@
 // every surface: a table reference, the text of a query, or rows (their JSON text where a surface
 // takes a string, the array itself where it takes JSON). JSON:API calls it at its command path too:
 // a read a GET with each argument a query parameter, a write a POST with them as the body's meta.
-// MCP calls it as the tool its MCP binding names, asked in the MCP chat. A SQL expression function
+// MCP calls it as the tool its MCP binding names (a system command's tool face), asked in the MCP
+// chat, whose call_command tool calls a command's tool by that name. A SQL expression function
 // (REQ-2168) answers one value, so SQL selects it and Cypher returns it rather than calling it as a
 // procedure. A command its role's GraphQL schema has no field for is called on SQL, Cypher and MCP
 // only: GraphQL, gRPC (which takes the GraphQL name), REST and JSON:API offer only GraphQL's
@@ -225,6 +226,9 @@ function graphqlCall(
   return `${write ? "mutation" : "query"} { ${served.graphql_field}${argText}${selection} }`;
 }
 
+/** The Explore MCP chat's tool that calls a command's MCP tool by name (api/mcp/chat.py _TOOLS). */
+export const CALL_COMMAND_TOOL = "call_command";
+
 /** The MCP chat's request to call ``tool`` with ``args`` (their JSON text), in the user's language. */
 export type McpAsk = (tool: string, args: string) => string;
 
@@ -312,8 +316,11 @@ export function commandQueryLink(
     }
     case "mcp": {
       const ask = mcpAsk(
-        nameIn(served, "mcp"),
-        JSON.stringify(Object.fromEntries(args.map(([n, v]) => [n, jsonValue(v)]))),
+        CALL_COMMAND_TOOL,
+        JSON.stringify({
+          name: nameIn(served, "mcp"),
+          arguments: Object.fromEntries(args.map(([n, v]) => [n, jsonValue(v)])),
+        }),
       );
       // The MCP chat sends a read's request at once; a write's waits in the draft for Send.
       return { to: "/explore", state: write ? { mcpDraft: ask } : { mcpQuestion: ask } };

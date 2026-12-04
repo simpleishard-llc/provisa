@@ -46,6 +46,7 @@ from typing import Any
 
 from provisa.api.mcp import (
     admin_api,
+    command_tools,
     docs_tools,
     model_tool_specs,
     polly_files,
@@ -359,6 +360,24 @@ _TOOLS: list[Any] = [
                 "file_format": {"type": "string", "enum": ["csv", "parquet"]},
             },
             "required": ["sql"],
+        },
+    },
+    {
+        # REQ-2246: a command's MCP tool, which the MCP server lists for each command the role
+        # sees; the chat calls one by name instead of listing them all.
+        "name": "call_command",
+        "description": (
+            "Call a command the user's role is served, by the name of its MCP tool, with its "
+            "arguments by name (an empty object when it takes none), as the user; returns its "
+            "rows."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string"},
+                "arguments": {"type": "object"},
+            },
+            "required": ["name", "arguments"],
         },
     },
     {
@@ -2229,6 +2248,8 @@ async def _dispatch_tool(
         if quote_error is not None:
             result["sql_note"] = _unquoted_note(quote_error)
         return result
+    if name == "call_command":  # REQ-2246
+        return await command_tools.call_served(state, role, args["name"], args["arguments"])
     if name == "render_graph":
         return await _render_graph(
             state, role, args["cypher"], args.get("layout", "force"), request=request
