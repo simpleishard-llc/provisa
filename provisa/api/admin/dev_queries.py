@@ -122,6 +122,9 @@ async def _apply_pipeline_transforms(  # REQ-040, REQ-041, REQ-134, REQ-198, REQ
         compiled.sql, role_id, state, current_session_vars.get(), sdl_joins=True
     )
     compiled.sql = governed.governed_sql
+    # REQ-913: the governed statement's tree beside its text, so what reads it next (the semantic
+    # statement shown) starts from the tree, not a parse of the text.
+    compiled.built = (governed.governed_sql, governed.governed_tree)
 
     # The view the pipeline's optimize stage would read in place of the governed statement
     # (pgwire._pipeline._view_answering): shown as the view's catalog among the sources.
