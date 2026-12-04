@@ -26,7 +26,7 @@ POST /data/sparql/export and /data/sparql/export/load export the role's governed
 one pipeline, at the request's as_of and as_recorded.
 """
 
-# Requirements: REQ-2135, REQ-2141, REQ-2165
+# Requirements: REQ-2135, REQ-2141, REQ-2165, REQ-2070
 
 from __future__ import annotations
 
@@ -269,18 +269,15 @@ async def sparql_query(  # REQ-2135, REQ-2376
 async def _sparql_answer(request: Request) -> Response:  # REQ-2135
     """The answer to the SPARQL request ``request``, in the wildcard selection bound now."""
     from provisa.api.app import state
-    from provisa.api.role_surface import role_surface
 
     query = await _query_text(request)
     if isinstance(query, Response):
         return query
 
     role_id = _resolve_role_id(request, state)
-    surface = role_surface(state, role_id)
-    if surface is None:
-        return cypher_error(
-            503, "data.no_schema_for_role", f"No schema for role '{role_id}'", role_id=role_id
-        )
+    surface = _surface_of(state, role_id)
+    if isinstance(surface, Response):
+        return surface
     if isinstance(query, SparqlUpdate):
         return await answer_update(query.text, request, surface, role_id, state)
     from provisa.api import graph_session
@@ -291,13 +288,113 @@ async def _sparql_answer(request: Request) -> Response:  # REQ-2135
         return await _answered_query(query, request, surface, role_id, state)
 
 
+def _surface_of(state: Any, role_id: str) -> Any:
+    """The role's surface (``role_surface``), or the refusal of a role with no schema."""
+    from provisa.api.role_surface import role_surface
+
+    surface = role_surface(state, role_id)
+    if surface is None:
+        return cypher_error(
+            503, "data.no_schema_for_role", f"No schema for role '{role_id}'", role_id=role_id
+        )
+    return surface
+
+
+async def sparql_table(query: str, request: Request) -> dict[str, Any] | Response:  # REQ-2070
+    """A SPARQL SELECT detected on /data/query, answered as that endpoint answers SQL and Cypher:
+    ``{columns, rows}``, one row per solution and one column per projected variable, read as
+    /data/sparql reads it (the caller's role, its graph session, the one pipeline). A cell is the
+    plain value of its RDF term (:func:`plain_value`); an unbound variable's is null. ASK and
+    CONSTRUCT answer no rows and are refused by name: /data/sparql answers them."""
+    from provisa.api import graph_session
+    from provisa.api.app import state
+    from provisa.sparql_query.results import rdf_term
+
+    role_id = _resolve_role_id(request, state)
+    surface = _surface_of(state, role_id)
+    if isinstance(surface, Response):
+        return surface
+    user_id, claims = graph_session.principal(state, request.state.identity)
+    async with graph_session.session_for(state, user_id, claims, writes=False):
+        made = await compiled_query(query, surface, role_id, state)
+        if isinstance(made, Response):
+            return made
+        compiled, read = made
+        if compiled.form != "SELECT":
+            said = (
+                f"A SPARQL {compiled.form} answers no rows; /data/query reads a SELECT, and "
+                "/data/sparql answers every form"
+            )
+            return cypher_error(400, "sparql.not_rows", said, reason=said)
+        answered = await _solutions(query, compiled, read, request, surface, role_id, state)
+    if isinstance(answered, Response):
+        return answered
+    rows = answered[0]
+    base = read.vocab.base
+    return {
+        "columns": compiled.variables,
+        "rows": [
+            [plain_value(rdf_term(row.get(v), base, read.terms)) for v in compiled.variables]
+            for row in rows
+        ],
+    }
+
+
+def plain_value(term: Any) -> Any:  # REQ-2070
+    """An RDF term as a JSON cell: an IRI or blank node as its text; a literal as its number or
+    boolean when its datatype maps to one, else as its lexical form (a date, a decimal and a
+    language-tagged string are written as SPARQL's own JSON results write them)."""
+    from rdflib import Literal
+
+    if term is None:
+        return None
+    if isinstance(term, Literal):
+        value = term.toPython()
+        if isinstance(value, (bool, int, float)):
+            return value
+    return str(term)
+
+
+async def _solutions(  # REQ-2135, REQ-2070
+    query: str, compiled: Any, read: Any, request: Request, surface: Any, role_id: str, state: Any
+) -> tuple[list[dict], str, Any] | Response:
+    """A compiled SELECT's or ASK's solutions, its physical SQL and its response-cache entry,
+    read through the one pipeline under the query's cache opt-in (REQ-544), or the refusal."""
+    from provisa.compiler.directives import cache_hint_for, request_cache_hint
+
+    # REQ-544: the query's `# @provisa cache` opt-in, its x-provisa-cache headers and its
+    # Cache-Control header; two that disagree are refused (400), naming them.
+    try:
+        cache_hint = request_cache_hint(cache_hint_for("sparql", query), request.headers)
+    except ValueError as exc:
+        return cypher_error(400, "sparql.refused", str(exc), reason=str(exc))
+    rows: list[dict] = [compiled.empty_row] if compiled.empty_row is not None else []
+    if compiled.empty:
+        return rows, "", None
+    lowered = semantic_statement(compiled, read, surface, role_id, state)
+    if isinstance(lowered, Response):
+        return lowered
+    answered = await answer_rows(
+        query,
+        lowered,
+        role_id,
+        state,
+        cache_hint=cache_hint,
+        serve_cached=True,
+        as_of=None,
+    )
+    if isinstance(answered, Response):
+        return answered
+    rows, plan, executed = answered
+    return rows, plan.physical_sql or plan.exec_sql or "", executed.cache_entry
+
+
 async def _answered_query(  # REQ-2135
     query: str, request: Request, surface: Any, role_id: str, state: Any
 ) -> Response:
     """Answer the SPARQL query ``query`` in the graph session bound now."""
     from provisa.api.rest.cypher_router import statement_stats
     from provisa.cache.middleware import build_cache_headers
-    from provisa.compiler.directives import cache_hint_for, request_cache_hint
     from provisa.executor import stats as query_stats
     from provisa.sparql_query.results import (
         NotAcceptable,
@@ -317,38 +414,15 @@ async def _answered_query(  # REQ-2135
     except NotAcceptable as exc:
         return cypher_error(406, "sparql.not_acceptable", str(exc), reason=str(exc))
 
-    # REQ-544: the query's `# @provisa cache` opt-in, its x-provisa-cache headers and its
-    # Cache-Control header; two that disagree are refused (400), naming them.
-    try:
-        cache_hint = request_cache_hint(cache_hint_for("sparql", query), request.headers)
-    except ValueError as exc:
-        return cypher_error(400, "sparql.refused", str(exc), reason=str(exc))
     # REQ-1911: X-Provisa-Stats: true answers the statement's time split with it.
     stats_enabled = request.headers.get("x-provisa-stats", "").lower() == "true"
     if stats_enabled:
         query_stats.begin()
     t0 = time.perf_counter()
-    physical_sql = ""
-    cache_entry = None
-    rows: list[dict] = [compiled.empty_row] if compiled.empty_row is not None else []
-    if not compiled.empty:
-        lowered = semantic_statement(compiled, read, surface, role_id, state)
-        if isinstance(lowered, Response):
-            return lowered
-        answered = await answer_rows(
-            query,
-            lowered,
-            role_id,
-            state,
-            cache_hint=cache_hint,
-            serve_cached=True,
-            as_of=None,
-        )
-        if isinstance(answered, Response):
-            return answered
-        rows, plan, executed = answered
-        physical_sql = plan.physical_sql or plan.exec_sql or ""
-        cache_entry = executed.cache_entry
+    answered = await _solutions(query, compiled, read, request, surface, role_id, state)
+    if isinstance(answered, Response):
+        return answered
+    rows, physical_sql, cache_entry = answered
 
     if compiled.form == "ASK":
         body = write_ask(bool(rows), fmt)

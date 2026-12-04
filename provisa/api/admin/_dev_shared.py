@@ -6,7 +6,7 @@
 
 """Shared helpers used by dev_queries.py and endpoint_dev.py."""
 
-# Requirements: REQ-274
+# Requirements: REQ-274, REQ-2070
 
 from __future__ import annotations
 
@@ -14,7 +14,13 @@ import re
 from typing import Literal
 
 
-def detect_target(query: str) -> Literal["graphql", "sql", "cypher"]:  # REQ-274
+def detect_target(query: str) -> Literal["graphql", "sql", "cypher", "sparql"]:  # REQ-274
+    from provisa.sparql_query.detect import is_sparql
+
+    # REQ-2070: asked first -- a SPARQL SELECT opens as SQL does, and a prefixed name in a call
+    # (`FILTER(ex:p)`) reads as a Cypher node pattern.
+    if is_sparql(query):
+        return "sparql"
     stripped = query.strip()
     first = stripped.split()[0].lower() if stripped.split() else ""
     if first in ("query", "mutation", "subscription", "fragment") or stripped.startswith("{"):

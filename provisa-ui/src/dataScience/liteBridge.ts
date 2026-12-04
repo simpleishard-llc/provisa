@@ -8,8 +8,8 @@
 // is a Web Worker the page cannot reach, so the page reaches it through the embedded JupyterLite
 // app (same origin, exposed by its exposeAppInBrowser setting): each running kernel is handed the
 // signed-in user as silent code setting `provisaAuth` and loading provisa_client's %%sql,
-// %%graphql and %%cypher cell magics, again whenever that user's identity changes, and a new,
-// empty notebook opens on the starter cell.
+// %%graphql, %%cypher and %%sparql cell magics (REQ-2070), again whenever that user's identity
+// changes, and a new, empty notebook opens on the starter cell.
 import type { ProvisaAuth } from "./protocol";
 import { clipped, type RunReport } from "./runReports";
 
@@ -50,8 +50,8 @@ export interface LiteApp {
 }
 
 /** Python that sets the kernel's `provisaAuth` (provisa_client/browser.py reads it) and loads
- * provisa_client as an IPython extension (REQ-2071, amended 2026-12-01), so a %%sql, %%graphql or
- * %%cypher cell runs with no setup cell. provisa-client is one of the packages the kernel's
+ * provisa_client as an IPython extension (REQ-2071, amended 2026-12-01), so a %%sql, %%graphql,
+ * %%cypher or %%sparql cell (REQ-2070) runs with no setup cell. provisa-client is one of the packages the kernel's
  * Pyodide loads at start (provisa-notebook's loadPyodideOptions), so it imports before any
  * %pip install; the extension manager loads it once per kernel and silently skips it after. */
 export function bridgeCode(auth: ProvisaAuth): string {
