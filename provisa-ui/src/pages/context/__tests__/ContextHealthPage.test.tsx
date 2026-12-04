@@ -632,7 +632,7 @@ describe("Context Sync per catalog, for a holder of its right", () => {
     );
     expect(within(purview).queryByTestId("health-sync-waiting-purview")).not.toBeInTheDocument();
     // An ontology source has no catalog differences to read.
-    expect(api.fetchReview).not.toHaveBeenCalledWith("owl");
+    expect(api.fetchReview.mock.calls.map(([id]) => id)).not.toContain("owl");
     expect(screen.getByTestId("health-sync-owl")).toBeInTheDocument();
   });
 
@@ -855,6 +855,8 @@ describe("Context Health under the navbar Domains filter", () => {
     expect(screen.getByTestId("health-entities-resolved")).toHaveTextContent("1");
     expect(await screen.findByTestId("health-sync-collibra")).toBeInTheDocument();
     expect(screen.queryByTestId("health-sync-purview")).not.toBeInTheDocument();
+    // Each catalog's differences waiting are only those of the selected domains.
+    expect(api.fetchReview).toHaveBeenLastCalledWith("collibra", new Set(["sales"]));
     expect(api.listGlossaryTerms).toHaveBeenLastCalledWith("", true, ["sales"]);
     for (const read of CARD_READS) {
       await waitFor(() => expect(api[read]).toHaveBeenLastCalledWith(new Set(["sales"])));
@@ -870,6 +872,8 @@ describe("Context Health under the navbar Domains filter", () => {
       expect(screen.getByTestId("health-entities-resolved")).toHaveTextContent("2"),
     );
     expect(await screen.findByTestId("health-sync-purview")).toBeInTheDocument();
+    expect(api.fetchReview).toHaveBeenCalledWith("purview", null);
+    expect(api.fetchReview).toHaveBeenLastCalledWith(expect.any(String), null);
     await waitFor(() => expect(api.listGlossaryTerms).toHaveBeenLastCalledWith("", true, null));
     for (const read of CARD_READS) {
       await waitFor(() => expect(api[read]).toHaveBeenLastCalledWith(null));
