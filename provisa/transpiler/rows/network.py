@@ -27,6 +27,7 @@ from provisa.transpiler.rows.base import (
     strict,
 )
 
+# REQ-913: template a macro row authored at import from constants, parsed once (cached)
 _ABBREVS: tuple[Macro, ...] = (
     _macro("inet_abbrev", "value", pg_forms.INET_ABBREV, {_TRINO: pg_forms.INET_ABBREV}),
     _macro("cidr_abbrev", "value", pg_forms.CIDR_ABBREV, {_TRINO: pg_forms.TRINO_CIDR_ABBREV}),

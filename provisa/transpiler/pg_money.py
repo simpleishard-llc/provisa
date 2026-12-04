@@ -212,6 +212,7 @@ def _source_type(source: Scope, name: str, column: ColumnType) -> str | None:
 def names_money(sql: str) -> bool:
     """Whether ``sql`` can hold a money expression its text says: every other statement is left
     unread by what follows money through it."""
+    # REQ-913: walk-test a read-only test that only decides whether the statement is read
     return _NAMED.search(sql) is not None
 
 
@@ -597,11 +598,11 @@ def _array_items(text: str) -> list[str | None]:
     stripped = text.strip()
     if not (stripped.startswith("{") and stripped.endswith("}")):
         raise malformed
-    body = stripped[1:-1].strip()
-    if not body:
+    inside = stripped[1:-1].strip()
+    if not inside:
         return []
     items: list[str | None] = []
-    for match in _ARRAY_ITEM.finditer(body):
+    for match in _ARRAY_ITEM.finditer(inside):
         quoted, bare = match.group(1), match.group(2)
         if quoted is not None:
             items.append(re.sub(r"\\(.)", r"\1", quoted))

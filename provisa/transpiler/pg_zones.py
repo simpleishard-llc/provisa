@@ -190,6 +190,7 @@ def _readings() -> str:
 #: Africa/Abidjan), and its offsets and daylight flags an older release's (America/Edmonton in
 #: daylight time where the pinned release has it in standard time). The rows' own columns are
 #: underscored, as a form's own names are.
+# REQ-913: template a catalog row authored at import from constants
 NAMES = (
     "SELECT _name AS name, _said AS abbrev, to_seconds(_offset) AS utc_offset, _dst AS is_dst "
     "FROM system.main.pg_timezone_names() AS _n(_name, _icu_abbrev, _icu_offset, _icu_dst) "
@@ -201,6 +202,7 @@ NAMES = (
 )
 
 #: pg_timezone_abbrevs' rows. The rows' own columns are underscored, as a form's own names are.
+# REQ-913: template a catalog row authored at import from constants
 ABBREVS = (
     "SELECT _abbrev AS abbrev, CAST(_utc_offset AS INTERVAL) AS utc_offset, _is_dst AS is_dst "
     "FROM (VALUES "

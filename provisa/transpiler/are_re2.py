@@ -825,13 +825,13 @@ def translated(pattern: str, flags: str = "") -> Re2:
     if reader.open_groups:
         raise AreError("parentheses () not balanced")
     leftmost = reader.leftmost()
-    body = "".join(reader.out)
+    pattern_text = "".join(reader.out)
     return Re2(
-        _grouped(body.replace(_BOUNDARY, "\\b").replace(_NOT_BOUNDARY, "\\B"), options),
+        _grouped(pattern_text.replace(_BOUNDARY, "\\b").replace(_NOT_BOUNDARY, "\\B"), options),
         reader.opened,
         reader.bound_of(),
         reader.word_boundary,
-        _grouped(body.replace(_BOUNDARY, "(?:)").replace(_NOT_BOUNDARY, "(?:)"), options),
+        _grouped(pattern_text.replace(_BOUNDARY, "(?:)").replace(_NOT_BOUNDARY, "(?:)"), options),
         options.newline in "nw",
         leftmost,
         reader.first_group_optional(),

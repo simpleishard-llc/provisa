@@ -726,15 +726,15 @@ class _Writer:
         """An element beside a range: a literal is read as a bound's text is."""
         inner = _unwrapped(node)
         # A literal, or a literal cast to its type ('2020-01-10'::date): read as a bound's text is.
-        written = _string_literal(inner.this if isinstance(inner, exp.Cast) else inner)
-        if written is not None and self.dialect == "duckdb" and rtype.element == "date":
-            if _FAR_DATE.fullmatch(written) is not None:
+        said = _string_literal(inner.this if isinstance(inner, exp.Cast) else inner)
+        if said is not None and self.dialect == "duckdb" and rtype.element == "date":
+            if _FAR_DATE.fullmatch(said) is not None:
                 # REQ-2236: a date past 9999, which DuckDB's DATE holds to PostgreSQL's last day
                 # (one past it raised PostgreSQL's 22008 when the statement was read).
-                return self.bound_from_text(_string(written.strip()), rtype.element)
-        if written is not None:
+                return self.bound_from_text(_string(said.strip()), rtype.element)
+        if said is not None:
             self.refuse_far(rtype, node)
-            return self._literal_bound(pg_range.read_element(rtype, written, self.reads_bc), rtype)
+            return self._literal_bound(pg_range.read_element(rtype, said, self.reads_bc), rtype)
         return self.typed(node, rtype.element)
 
     def refuse_far(self, rtype: RangeType, *args: exp.Expr) -> None:
