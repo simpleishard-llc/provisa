@@ -838,6 +838,11 @@ REVIEWED: frozenset[tuple[str, str, str]] = frozenset(
         # parse: the replica a table node written for PostgreSQL, the key _q() (pg_ident's rule)
         ("replica_target.py", "_build", "key"),
         ("replica_target.py", "_build", "replica.sql('postgres')"),
+        # mssql_warehouse_runtime.py: the writer step of OPENROWSET(BULK ...), which SQLGlot
+        # cannot write: the view a table node, the path and format literal nodes, for SQL Server
+        ("mssql_warehouse_runtime.py", "attach_source", "_tsql(view)"),
+        ("mssql_warehouse_runtime.py", "attach_source", "_tsql_lit(bulk_path)"),
+        ("mssql_warehouse_runtime.py", "attach_source", "_tsql_lit(d['format'])"),
         # bigquery_runtime.py: a SQLGlot table node written for BigQuery (the writer step of DROP EXTERNAL TABLE)
         ("bigquery_runtime.py", "detach_source", "name"),
         # duckdb_quoting.py: the secret writer: TYPE and keys written by the code, values lit()
@@ -987,14 +992,6 @@ PENDING: frozenset[tuple[str, str, str]] = frozenset(
         ("connector_mssql.py", "fetch_database_comment", "username"),
         # connector_sqlite.py
         # databricks_runtime.py
-        ("databricks_runtime.py", "attach_source", "catalog"),
-        ("databricks_runtime.py", "attach_source", "d['format']"),
-        ("databricks_runtime.py", "attach_source", "d['location']"),
-        ("databricks_runtime.py", "attach_source", "schema"),
-        ("databricks_runtime.py", "attach_source", "table"),
-        ("databricks_runtime.py", "detach_source", "catalog"),
-        ("databricks_runtime.py", "detach_source", "schema"),
-        ("databricks_runtime.py", "detach_source", "table"),
         # databricks_store.py
         # delta.py
         ("delta.py", "apply_sql_delta", "field_list"),
@@ -1024,23 +1021,11 @@ PENDING: frozenset[tuple[str, str, str]] = frozenset(
         # materialize_broker.py
         ("materialize_broker.py", "_with_store", "_MAT_STORE_ALIAS"),
         # mssql_warehouse_runtime.py
-        ("mssql_warehouse_runtime.py", "_ensure_schema", "schema"),
-        ("mssql_warehouse_runtime.py", "_land", "collist"),
-        ("mssql_warehouse_runtime.py", "_land", "cols_ddl"),
-        ("mssql_warehouse_runtime.py", "_land", "fq"),
-        ("mssql_warehouse_runtime.py", "_land", "ph"),
-        ("mssql_warehouse_runtime.py", "_land", "schema"),
-        ("mssql_warehouse_runtime.py", "_land", "table"),
         ("mssql_warehouse_runtime.py", "_open", "driver_clause"),
         ("mssql_warehouse_runtime.py", "_open", "self._database"),
         ("mssql_warehouse_runtime.py", "_open", "self._server"),
         ("mssql_warehouse_runtime.py", "_reconcile", "cols_ddl"),
         ("mssql_warehouse_runtime.py", "_reconcile", "fq"),
-        ("mssql_warehouse_runtime.py", "attach_source", "bulk_path"),
-        ("mssql_warehouse_runtime.py", "attach_source", "d['format']"),
-        ("mssql_warehouse_runtime.py", "attach_source", "fq"),
-        ("mssql_warehouse_runtime.py", "detach_source", "schema"),
-        ("mssql_warehouse_runtime.py", "detach_source", "table"),
         # pgwire_replica.py
         # query_residency.py
         ("query_residency.py", "home_view_read", "quoted_name(address)"),
