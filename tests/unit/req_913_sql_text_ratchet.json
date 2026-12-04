@@ -335,8 +335,6 @@
 ["provisa/mv/bitemporal_tables.py", "read_versions", "parse-text", 1, "ast-pipeline-builders"],
 ["provisa/mv/change_refresh.py", "code_call", "parse-text", 1, "ast-pipeline-builders"],
 ["provisa/mv/governed_build.py", "_direct_columns", "fstring", 1, "ast-pipeline-builders"],
-["provisa/mv/governed_build.py", "_transformed_rows_sql", "fstring", 1, "ast-pipeline-builders"],
-["provisa/mv/input_signals.py", "_iceberg_snapshot", "fstring", 1, "ast-pipeline-builders"],
 ["provisa/mv/input_signals.py", "_table_watermark", "fstring", 1, "ast-pipeline-builders"],
 ["provisa/mv/refresh.py", "_probe_source_count", "fstring", 1, "ast-pipeline-builders"],
 ["provisa/mv/refresh.py", "join_pattern_sql", "fstring", 3, "ast-pipeline-builders"],

@@ -31,6 +31,8 @@ from __future__ import annotations
 
 import logging
 
+import sqlglot.expressions as exp
+
 from provisa.federation.execution_auth import system_auth
 
 from typing import TYPE_CHECKING
@@ -78,12 +80,16 @@ async def _iceberg_snapshot(engine, table: "TableIdentity") -> str | None:
     no live attach to read it through and contributes no snapshot signal."""
     try:
         catalog, schema, name = await engine.registered_key(table)
-        from provisa.federation.runtime import quoted_name
-
+        snapshots = exp.table_(name + "$snapshots", db=schema, catalog=catalog, quoted=True)
+        latest = (
+            exp.select(exp.column("snapshot_id"))
+            .from_(snapshots)
+            .order_by(exp.Ordered(this=exp.column("committed_at"), desc=True))
+            .limit(1)
+        )
         rows = (
             await engine.execute_engine(
-                f"SELECT snapshot_id FROM {quoted_name((catalog, schema, name + '$snapshots'))} "
-                "ORDER BY committed_at DESC LIMIT 1",
+                latest.sql(dialect=engine.dialect),
                 authorization=system_auth("view input signal"),
             )
         ).rows
