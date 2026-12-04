@@ -252,7 +252,8 @@ async def _build(
     full: bool,
 ) -> InheritedBuild:
     from provisa.mv.governed_build import view_build_sql
-    from provisa.mv.refresh import _store_statement, _target_ref
+    from provisa.mv.refresh import _store_statement
+    from provisa.mv.store_sql import max_of
 
     spec = _spec(mv)
     inp = spec.inherited
@@ -263,7 +264,7 @@ async def _build(
     watermark = None
     if existing is not None and not full:
         rows = await _store_statement(
-            engine, f"SELECT MAX({_q(WATERMARK_COLUMN)}) FROM {_target_ref(mv)}", authorization
+            engine, max_of(mv.stored_table(), WATERMARK_COLUMN), authorization
         )
         watermark = rows[0][0]
     if watermark is None:

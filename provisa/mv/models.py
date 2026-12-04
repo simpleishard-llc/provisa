@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 import sqlglot.expressions as exp
 
 from provisa.mv.bitemporal import BitemporalSpec
+from provisa.mv.store_sql import store_table
 
 if TYPE_CHECKING:
     from sqlglot import exp
@@ -268,20 +269,15 @@ class MVDefinition:  # REQ-133, REQ-135, REQ-158, REQ-160, REQ-199, REQ-234, REQ
         if self.tenant_id is not None:
             self.target_schema = f"{self.tenant_id}_mv"
 
-    def stored_table(self) -> "exp.Table":
+    def stored_table(self) -> exp.Table:
         """The table the view is stored in, as the engine names it (:meth:`stored_ref`), as a
         table node: each part a quoted identifier."""
-        from sqlglot import exp  # noqa: PLC0415
-
         assert self.target_table is not None  # set by __post_init__
-        return exp.table_(
-            exp.to_identifier(self.target_table, quoted=True),
-            db=exp.to_identifier(self.target_schema, quoted=True),
-            catalog=(
-                exp.to_identifier(self.target_catalog, quoted=True)
-                if self.target_catalog_qualified
-                else None
-            ),
+        return store_table(
+            self.target_catalog,
+            self.target_schema,
+            self.target_table,
+            catalog_qualified=self.target_catalog_qualified,
         )
 
     def stored_ref(self) -> str:
