@@ -37,6 +37,8 @@ from datetime import date
 from types import SimpleNamespace
 from typing import Any
 
+from provisa.api.engine_error_names import client_text
+
 #: The columns each command answers as JSON text, by tool.
 JSON_COLUMNS: dict[str, frozenset[str]] = {
     "run_profiler": frozenset({"requires"}),
@@ -130,7 +132,7 @@ async def refresh_view(
     if mv is None:
         return {
             "success": False,
-            "message": f"MV {mv_id!r} not found",
+            "message": client_text(f"MV {mv_id!r} not found"),
             "code": "schema.mv_not_found",
             "params": {"mv": mv_id},
         }
@@ -159,24 +161,24 @@ async def refresh_view(
         # as its last error.
         failure = refresh_failure(mv)
         if failure is not None:
-            return {"success": False, "message": failure}
+            return {"success": False, "message": client_text(failure)}
         return {
             "success": True,
-            "message": f"MV {mv_id!r} refreshed",
+            "message": client_text(f"MV {mv_id!r} refreshed"),
             "code": "schema.mv_refreshed",
             "params": {"mv": mv_id},
         }
     except SealedBuildRefused as refused:  # REQ-2120
         return {
             "success": False,
-            "message": str(refused),
+            "message": client_text(str(refused)),
             "code": "schema.mv_window_needs_calendar",
             "params": {"mv": mv_id},
         }
     except SealedBuildNotDone as unsealed:  # REQ-2120
         return {
             "success": False,
-            "message": str(unsealed),
+            "message": client_text(str(unsealed)),
             "code": (
                 "schema.mv_window_held"
                 if unsealed.reason == "held"
@@ -186,7 +188,7 @@ async def refresh_view(
         }
     except Exception as e:  # allow-ble: the admin refresh's own answer -- a refresh that failed is reported to the caller who asked, with its error
         logging.getLogger(__name__).exception("refresh_mv %r failed", mv_id)
-        return {"success": False, "message": str(e)}
+        return {"success": False, "message": client_text(str(e))}
 
 
 async def refresh_mv_command(args: dict, state: Any, role: str) -> list[dict]:
@@ -196,7 +198,7 @@ async def refresh_mv_command(args: dict, state: Any, role: str) -> list[dict]:
 
     require_capability_request(await caller_request(state, role), "table_registration")
     done = await refresh_view(state, str(args["mv_id"]))
-    return [{"success": done["success"], "message": done["message"]}]
+    return [{"success": done["success"], "message": client_text(done["message"])}]
 
 
 # -- the graph session ----------------------------------------------------------------------------

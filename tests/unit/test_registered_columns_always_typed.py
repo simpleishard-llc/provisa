@@ -138,9 +138,20 @@ async def test_grpc_columns_carry_the_proto_resolved_type(monkeypatch):
             SimpleNamespace(name="items", type="jsonb", object_fields=[]),
         ],
         input_fields=[SimpleNamespace(name="order_id", type="bigint", object_fields=[])],
+        # The parser's value for a method with no key fetch (grpc_remote.mapper, REQ-2100).
+        by_keys={},
     )
+    kept: list[tuple[str, str, dict]] = []
+
+    async def _keep(_conn, source_id, table_name, by_keys):
+        kept.append((source_id, table_name, by_keys))
+
+    # How the table's rows are fetched by keys is kept on the source's row, which the fake
+    # connection does not hold; what is kept is recorded instead.
+    monkeypatch.setattr(mod, "remember_key_fetches", _keep)
     conn = _FakeConn()
     await mod._register_schema("g", [q], conn, "ns", "d")
+    assert [(s, b) for s, _, b in kept] == [("g", {})]
 
     cols = {c.name: c.data_type for c in captured[0].columns}
     assert cols == {"id": "integer", "items": "jsonb", "_nf_order_id": "bigint"}
