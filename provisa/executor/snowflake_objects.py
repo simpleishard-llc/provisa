@@ -86,9 +86,10 @@ async def _execute(pool, source_id: str, sql: str, operation: str) -> QueryResul
 
 async def _show(pool, source_id: str, what: str, schema_name: str) -> list[dict]:
     """Each object of a SHOW statement, its columns by lower-case name."""
-    result = await _execute(
-        pool, source_id, f"SHOW {what} IN SCHEMA {_schema(schema_name)}", f"SHOW {what}"
+    show = exp.Show(
+        this=what, scope_kind="SCHEMA", scope=exp.to_identifier(schema_name, quoted=True)
     )
+    result = await _execute(pool, source_id, show.sql(dialect=SNOWFLAKE), f"SHOW {what}")
     names = [c.lower() for c in result.column_names]
     return [dict(zip(names, row, strict=True)) for row in result.rows]
 

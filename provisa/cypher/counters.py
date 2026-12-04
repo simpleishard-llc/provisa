@@ -152,26 +152,21 @@ def relationship_unread_warning(statement: str, reason: str) -> ServerWarning:
 SqlWrite = Callable[[str, list[Any]], Awaitable[tuple[list[str], list[list[Any]], int | None]]]
 
 
-def _returns_rows(sql: str) -> bool:
-    import sqlglot  # noqa: PLC0415
-
-    return sqlglot.parse_one(sql, read="postgres").args.get("returning") is not None
-
-
 async def written_rows(
-    write: SqlWrite, sql: str, bound: list[Any], **per_row: int
+    write: SqlWrite, statement: Any, bound: list[Any], **per_row: int
 ) -> tuple[list[str], list[list[Any]]]:
-    """Run ``sql`` through ``write`` and count ``per_row`` once per row it wrote: the source's row
-    count, or the rows its RETURNING gave. A statement neither counts is unknown."""
-    columns, rows, rowcount = await write(sql, bound)
+    """Run ``statement`` (a write's tree) through ``write`` and count ``per_row`` once per row
+    it wrote: the source's row count, or the rows its RETURNING gave. A statement neither counts
+    is unknown. The tree is written as PostgreSQL SQL here, once, where it is sent (REQ-913)."""
+    columns, rows, rowcount = await write(statement.sql(dialect="postgres"), bound)
     if rowcount is not None:
         n: int | None = rowcount
-    elif _returns_rows(sql):
+    elif statement.args.get("returning") is not None:
         n = len(rows)
     else:
         n = None
     if n is None:
-        unknown(f"the source reported no row count for {sql.split(' ', 1)[0]}")
+        unknown(f"the source reported no row count for {statement.key.upper()}")
     else:
         count(**{name: by * n for name, by in per_row.items()})
     return columns, rows

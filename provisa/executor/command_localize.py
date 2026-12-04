@@ -30,12 +30,13 @@ source; the caller forces local (engine) execution when :func:`localize_commands
 
 from __future__ import annotations
 
+import math
 from collections.abc import Awaitable, Callable
 from typing import cast
 
 import sqlglot
 
-from provisa.compiler.sql_literals import sql_literal
+from provisa.compiler.sql_literals import _NON_FINITE, UnencodableLiteral, literal_expr
 from sqlglot import expressions as exp
 
 from provisa.core.ir_types import to_physical
@@ -118,13 +119,35 @@ def _literal(node: exp.Expression):
 _SA_DIALECT: dict[str, str] = {"postgres": "postgresql"}
 
 
-def _cast_sql(value, ir_type: str | None, dialect: str) -> str:
-    """A single VALUES cell rendered as SQL, cast to its IR type's physical form when known so the
-    inline relation's column types are pinned (not left to the engine's literal inference)."""
-    lit = sql_literal(value, dialect)
+def _literal_node(value, dialect: str) -> exp.Expression:
+    """``value`` as a literal node rendered in ``dialect`` (REQ-913: built, never parsed). A
+    binary value is a hex string where the dialect has one; one the dialect cannot hold is refused
+    as :func:`sql_literal` refuses it."""
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        if dialect in ("trino", "duckdb"):
+            return exp.HexString(this=bytes(value).hex())
+        if dialect != "postgres":
+            raise UnencodableLiteral(value, dialect, "binary values have no literal here")
+    if isinstance(value, float) and not math.isfinite(value) and dialect not in _NON_FINITE:
+        raise UnencodableLiteral(value, dialect, "a non-finite number has no literal here")
+    return literal_expr(value)
+
+
+def _cast_cell(value, ir_type: str | None, dialect: str) -> exp.Expression:
+    """A single VALUES cell, cast to its IR type's physical form when known so the inline
+    relation's column types are pinned (not left to the engine's literal inference)."""
+    lit = _literal_node(value, dialect)
     if ir_type is None:
         return lit
-    return f"CAST({lit} AS {to_physical(ir_type, _SA_DIALECT.get(dialect, dialect))})"
+    physical = to_physical(ir_type, _SA_DIALECT.get(dialect, dialect))
+    return exp.Cast(this=lit, to=exp.DataType.build(physical, dialect=dialect))
+
+
+def _relation_alias(alias: str, columns: list[str] | None = None) -> exp.TableAlias:
+    return exp.TableAlias(
+        this=exp.to_identifier(alias),
+        columns=[exp.to_identifier(c) for c in columns] if columns is not None else None,
+    )
 
 
 def _values_source(
@@ -134,16 +157,15 @@ def _values_source(
 
     The FIRST row's cells are CAST to the declared IR types (physical form) to fix the relation's
     column types; later rows inherit them. Column order is the declared/first-row order."""
-    row_sqls = []
-    for i, row in enumerate(rows):
-        cells = [_cast_sql(row.get(c), types.get(c) if i == 0 else None, dialect) for c in columns]
-        row_sqls.append("(" + ", ".join(cells) + ")")
-    body = ", ".join(row_sqls)
-    col_list = ", ".join(columns)
-    wrapper = sqlglot.parse_one(
-        f"SELECT 1 FROM (VALUES {body}) AS {alias}({col_list})", read=dialect
-    )
-    return _from_source(cast(exp.Expression, wrapper))
+    tuples = [
+        exp.Tuple(
+            expressions=[
+                _cast_cell(row.get(c), types.get(c) if i == 0 else None, dialect) for c in columns
+            ]
+        )
+        for i, row in enumerate(rows)
+    ]
+    return exp.Values(expressions=tuples, alias=_relation_alias(alias, columns))
 
 
 def _empty_source(
@@ -151,19 +173,9 @@ def _empty_source(
 ) -> exp.Expression:
     """An empty typed relation (zero returned rows): ``SELECT … WHERE FALSE`` projecting the declared
     columns, so the composed query still type-checks and yields no rows for this command."""
-    projs = ", ".join(f"{_cast_sql(None, types.get(c), dialect)} AS {c}" for c in columns)
-    wrapper = sqlglot.parse_one(
-        f"SELECT 1 FROM (SELECT {projs} WHERE FALSE) AS {alias}", read=dialect
-    )
-    return _from_source(cast(exp.Expression, wrapper))
-
-
-def _from_source(wrapper: exp.Expression) -> exp.Expression:
-    """The FROM-clause source node of a single-source SELECT wrapper (fail loud if malformed)."""
-    frm = wrapper.find(exp.From)
-    if frm is None or frm.this is None:
-        raise ValueError(f"expected a FROM source in constructed wrapper: {wrapper.sql()!r}")
-    return frm.this
+    projs = [exp.alias_(_cast_cell(None, types.get(c), dialect), c) for c in columns]
+    body = exp.select(*projs).where(exp.false())
+    return exp.Subquery(this=body, alias=_relation_alias(alias))
 
 
 def _output_spec(command: dict, rows: list[dict]) -> tuple[list[str], dict[str, str]]:

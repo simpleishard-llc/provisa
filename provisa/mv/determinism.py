@@ -62,6 +62,8 @@ def check_view_determinism(sql: str, dialect: str | None = None) -> tuple[bool, 
     certified deterministic, so it is rejected for the distributed tier.
     """
     try:
+        # REQ-913: admin-rule the view definition an administrator registers, read by the
+        # registration check before it is stored; no pipeline stage wrote it.
         expr = sqlglot.parse_one(sql, dialect=dialect)
     except SqlglotError as exc:
         return False, f"view_sql cannot be parsed: {exc}"

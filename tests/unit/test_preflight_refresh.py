@@ -126,7 +126,7 @@ async def test_sql_pushdown_abort_and_continue() -> None:
     v = await _evaluate_preflight(eng, _mv(preprocess=_ANY_NEG), "SELECT id, qty FROM orders")
     assert v.decision is Decision.ABORT and v.reason == "negative"
     # the probe was pushed down over the INPUT NODE (no per-row Python) — one count(*) over orders
-    assert any("_preflight" in s and "count(*)" in s and "orders" in s for s in eng.sqls)
+    assert any("_preflight" in s and "COUNT(*)" in s.upper() and "orders" in s for s in eng.sqls)
 
     eng2 = _Engine(violations=0)
     v2 = await _evaluate_preflight(eng2, _mv(preprocess=_ANY_NEG), "SELECT id, qty FROM orders")

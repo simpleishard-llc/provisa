@@ -147,7 +147,9 @@ async def _staged_direct_build(state: Any, mv: "MVDefinition", plan: Any, engine
     store's write face (``land_source_table``) into :func:`staged_table` in the view's store, and
     the engine statement every build step runs reads them from there, unchanged whatever the step
     (create, append, bitemporal version, shape probe, size guard)."""
-    from provisa.mv.models import stored_table_ref
+    import sqlglot.expressions as exp
+
+    from provisa.mv.models import stored_table
     from provisa.pgwire._pipeline import _execute_plan
 
     result = await _execute_plan(plan)
@@ -159,10 +161,10 @@ async def _staged_direct_build(state: Any, mv: "MVDefinition", plan: Any, engine
         columns=columns,
         rows=[dict(zip(result.column_names, row)) for row in result.rows],
     )
-    ref = stored_table_ref(
+    ref = stored_table(
         mv.target_catalog, mv.target_schema, table, catalog_qualified=mv.target_catalog_qualified
     )
-    return f"SELECT * FROM {ref}"
+    return exp.select(exp.Star()).from_(ref).sql(dialect="postgres")
 
 
 async def _direct_columns(

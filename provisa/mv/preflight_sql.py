@@ -32,30 +32,32 @@ never guessed.
 
 from __future__ import annotations
 
-from provisa.compiler.sql_literals import sql_literal
-
 import ast
 from dataclasses import dataclass
 from typing import Any
+
+import sqlglot.expressions as exp
+
+from provisa.compiler.sql_literals import literal_expr
 
 from provisa.mv.preflight import CONTINUE, Decision, Verdict
 from provisa.mv.preprocess import REQUIRED_FUNC, uses_services
 
 # Python comparator AST node -> SQL operator (None-compares are special-cased in the visitor).
-_CMP_OPS: dict[type[ast.cmpop], str] = {
-    ast.Eq: "=",
-    ast.NotEq: "<>",
-    ast.Lt: "<",
-    ast.LtE: "<=",
-    ast.Gt: ">",
-    ast.GtE: ">=",
+_CMP_OPS: dict[type[ast.cmpop], type[exp.Binary]] = {
+    ast.Eq: exp.EQ,
+    ast.NotEq: exp.NEQ,
+    ast.Lt: exp.LT,
+    ast.LtE: exp.LTE,
+    ast.Gt: exp.GT,
+    ast.GtE: exp.GTE,
 }
-_BIN_OPS: dict[type[ast.operator], str] = {
-    ast.Add: "+",
-    ast.Sub: "-",
-    ast.Mult: "*",
-    ast.Div: "/",
-    ast.Mod: "%",
+_BIN_OPS: dict[type[ast.operator], type[exp.Binary]] = {
+    ast.Add: exp.Add,
+    ast.Sub: exp.Sub,
+    ast.Mult: exp.Mul,
+    ast.Div: exp.Div,
+    ast.Mod: exp.Mod,
 }
 
 
@@ -63,9 +65,15 @@ class _Untranslatable(Exception):
     """An AST node outside the SQL-expressible subset — the check falls back to streaming."""
 
 
-def _quoted_from(node: str) -> str:
-    """Quote a dotted input-node name (``schema.table``) as a SQL FROM target."""
-    return ".".join(f'"{part.replace(chr(34), chr(34) * 2)}"' for part in node.split("."))
+def _quoted_from(node: str) -> exp.Table:
+    """A dotted input-node name (``schema.table``) as a FROM target, each part quoted."""
+    *qualifiers, name = node.split(".")
+    ids = [exp.to_identifier(p, quoted=True) for p in qualifiers]
+    return exp.Table(
+        this=exp.to_identifier(name, quoted=True),
+        db=ids[-1] if ids else None,
+        catalog=ids[-2] if len(ids) > 1 else None,
+    )
 
 
 @dataclass(frozen=True)
@@ -81,9 +89,14 @@ class SqlPreflight:  # REQ-1165
 
     quantifier: str
     input_node: str
-    predicate_sql: str
+    predicate: exp.Expression
     violation: Verdict
     passing: Verdict
+
+    @property
+    def predicate_sql(self) -> str:
+        """The per-row predicate P as the WHERE fragment it is (governed PostgreSQL)."""
+        return self.predicate.sql(dialect="postgres")
 
     def count_sql(self) -> str:
         """The probe query whose scalar count decides the verdict (see :func:`verdict_for`).
@@ -91,8 +104,13 @@ class SqlPreflight:  # REQ-1165
         ``any``: count input rows matching P (violation iff > 0). ``all``: count input rows
         VIOLATING P, i.e. matching ``NOT P`` (the ``all`` fires iff that count is 0 — vacuously true
         on an empty input, matching Python's ``all([])``)."""
-        where = self.predicate_sql if self.quantifier == "any" else f"NOT ({self.predicate_sql})"
-        return f"SELECT count(*) FROM {_quoted_from(self.input_node)} AS _preflight WHERE {where}"
+        where = self.predicate.copy()
+        if self.quantifier != "any":
+            where = exp.Not(this=exp.Paren(this=where))
+        table = _quoted_from(self.input_node)
+        table.set("alias", exp.TableAlias(this=exp.to_identifier("_preflight")))
+        count = exp.Count(this=exp.Star())
+        return exp.select(count).from_(table).where(where).sql(dialect="postgres")
 
     def verdict_for(self, count: int) -> Verdict:
         """Map the probe's scalar count to the verdict."""
@@ -100,83 +118,97 @@ class SqlPreflight:  # REQ-1165
         return self.violation if fired else self.passing
 
 
-def _col_ref(node: ast.Subscript) -> str:
+def _col_ref(node: ast.Subscript) -> exp.Column:
     """Translate ``r["col"]`` / ``r['col']`` to a quoted SQL identifier."""
     if not (isinstance(node.value, ast.Name)):
         raise _Untranslatable("subscript base is not the row variable")
     key = node.slice
     if not (isinstance(key, ast.Constant) and isinstance(key.value, str)):
         raise _Untranslatable("row subscript is not a string-literal column")
-    col = key.value.replace('"', '""')
-    return f'"{col}"'
+    return exp.Column(this=exp.to_identifier(key.value, quoted=True))
 
 
-def _literal(value: Any) -> str:  # ast.Constant.value — union incl. bytes/complex/Ellipsis
-    """Translate a Python constant to a SQL literal."""
+def _literal(
+    value: Any,
+) -> exp.Expression:  # ast.Constant.value — union incl. bytes/complex/Ellipsis
+    """Translate a Python constant to a SQL literal node."""
     if value is None:
-        return "NULL"
+        return exp.Null()
     if isinstance(value, bool):
-        return "TRUE" if value else "FALSE"
+        return exp.Boolean(this=value)
     if isinstance(value, (int, float)):
-        return repr(value)
+        return exp.Literal.number(repr(value))
     if isinstance(value, str):
-        return sql_literal(value, "postgres")
+        return literal_expr(value)
     raise _Untranslatable(f"unsupported literal {value!r}")
 
 
 class _PredicateTranslator(ast.NodeVisitor):
-    """Translate a boolean/scalar expression over the row variable ``row_var`` to SQL text."""
+    """Translate a boolean/scalar expression over the row variable ``row_var`` to a SQL
+    expression (REQ-913: a tree; each operation parenthesised, as Python groups it)."""
 
     def __init__(self, row_var: str) -> None:
         self.row_var = row_var
 
-    def visit(self, node: ast.AST) -> str:  # type: ignore[override]
+    def visit(self, node: ast.AST) -> exp.Expression:  # type: ignore[override]
         return super().visit(node)
 
-    def generic_visit(self, node: ast.AST) -> str:  # type: ignore[override]
+    def generic_visit(self, node: ast.AST) -> exp.Expression:  # type: ignore[override]
         raise _Untranslatable(f"unsupported expression: {type(node).__name__}")
 
-    def visit_BoolOp(self, node: ast.BoolOp) -> str:
-        op = " AND " if isinstance(node.op, ast.And) else " OR "
-        return "(" + op.join(self.visit(v) for v in node.values) + ")"
+    def visit_BoolOp(self, node: ast.BoolOp) -> exp.Expression:
+        joined = exp.And if isinstance(node.op, ast.And) else exp.Or
+        values = [self.visit(v) for v in node.values]
+        out = values[0]
+        for value in values[1:]:
+            out = joined(this=out, expression=value)
+        return exp.Paren(this=out)
 
-    def visit_UnaryOp(self, node: ast.UnaryOp) -> str:
+    def visit_UnaryOp(self, node: ast.UnaryOp) -> exp.Expression:
         if isinstance(node.op, ast.Not):
-            return f"(NOT {self.visit(node.operand)})"
+            return exp.Paren(this=exp.Not(this=self.visit(node.operand)))
         if isinstance(node.op, ast.USub):
-            return f"(-{self.visit(node.operand)})"
+            return exp.Paren(this=exp.Neg(this=self.visit(node.operand)))
         raise _Untranslatable("unsupported unary operator")
 
-    def visit_BinOp(self, node: ast.BinOp) -> str:
+    def visit_BinOp(self, node: ast.BinOp) -> exp.Expression:
         op = _BIN_OPS.get(type(node.op))
         if op is None:
             raise _Untranslatable("unsupported arithmetic operator")
-        return f"({self.visit(node.left)} {op} {self.visit(node.right)})"
+        left, right = self.visit(node.left), self.visit(node.right)
+        # typed: the engine's own division of the operands, as the text "a / b" was written.
+        built = (
+            op(this=left, expression=right, typed=True)
+            if op is exp.Div
+            else op(this=left, expression=right)
+        )
+        return exp.Paren(this=built)
 
-    def visit_Compare(self, node: ast.Compare) -> str:
+    def visit_Compare(self, node: ast.Compare) -> exp.Expression:
         if len(node.ops) != 1 or len(node.comparators) != 1:
             raise _Untranslatable("chained comparison not supported")
         left, op_node, right = node.left, node.ops[0], node.comparators[0]
         # NULL comparisons: SQL requires IS [NOT] NULL, never = NULL.
         right_is_none = isinstance(right, ast.Constant) and right.value is None
         if right_is_none and isinstance(op_node, ast.Eq):
-            return f"({self.visit(left)} IS NULL)"
+            return exp.Paren(this=exp.Is(this=self.visit(left), expression=exp.Null()))
         if right_is_none and isinstance(op_node, ast.NotEq):
-            return f"({self.visit(left)} IS NOT NULL)"
+            is_null = exp.Is(this=self.visit(left), expression=exp.Null())
+            return exp.Paren(this=exp.Not(this=is_null))
         sql_op = _CMP_OPS.get(type(op_node))
         if sql_op is None:
             raise _Untranslatable("unsupported comparison operator")
-        return f"({self.visit(left)} {sql_op} {self.visit(right)})"
+        return exp.Paren(this=sql_op(this=self.visit(left), expression=self.visit(right)))
 
-    def visit_Subscript(self, node: ast.Subscript) -> str:
+    def visit_Subscript(self, node: ast.Subscript) -> exp.Expression:
         if isinstance(node.value, ast.Name) and node.value.id != self.row_var:
             raise _Untranslatable("subscript on a non-row variable")
         return _col_ref(node)
 
-    def visit_Constant(self, node: ast.Constant) -> str:
+    def visit_Constant(self, node: ast.Constant) -> exp.Expression:
         return _literal(node.value)
 
-    def visit_Name(self, node: ast.Name) -> str:
+    def visit_Name(self, node: ast.Name) -> exp.Expression:
         # A bare name that is not the row variable has no SQL meaning (a free variable / helper).
         raise _Untranslatable(f"bare name {node.id!r} is not translatable")
 
@@ -291,9 +323,9 @@ def translate(source: str) -> SqlPreflight | None:
         return None
     quantifier, input_node, predicate = quant
     try:
-        predicate_sql = _PredicateTranslator(row_var[0]).visit(predicate)
+        predicate_tree = _PredicateTranslator(row_var[0]).visit(predicate)
         violation = _verdict_from_return(guard.body[0].value)
         passing = _verdict_from_return(tail.value)
     except (_Untranslatable, ValueError):
         return None
-    return SqlPreflight(quantifier, input_node, predicate_sql, violation, passing)
+    return SqlPreflight(quantifier, input_node, predicate_tree, violation, passing)
