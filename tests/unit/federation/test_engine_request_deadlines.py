@@ -30,26 +30,46 @@ _BLOCK = 5.0
 
 
 class _Blocker:
-    """A blocking call that returns only when cancelled (or after _BLOCK seconds)."""
+    """A blocking call that returns only when cancelled (or after _BLOCK seconds).
+
+    It records the deadline the call blocked under and who cancelled it, and when: what ends the
+    call is checked by cause, not by wall time. A wall-clock bound on the whole call also counts
+    every moment the machine did not run this process (two xdist workers stalled together for
+    3s under load and both failed a 2.5s bound, though each was cancelled by its deadline), and
+    the watchdog's own promptness is tests/unit/test_request_deadline.py's subject."""
 
     def __init__(self) -> None:
         self.cancelled = threading.Event()
+        self.deadline: request_deadline.Deadline | None = None
+        self.blocked_on: threading.Thread | None = None
+        self.cancelled_on: threading.Thread | None = None
+        self.cancelled_at = math.inf
 
     def cancel(self, *_: Any) -> None:
+        self.cancelled_on = threading.current_thread()
+        self.cancelled_at = time.monotonic()
         self.cancelled.set()
 
     def block(self) -> None:
+        self.deadline = request_deadline.current()
+        self.blocked_on = threading.current_thread()
         if self.cancelled.wait(_BLOCK):
             raise RuntimeError("query cancelled by driver")
         pytest.fail("the request deadline never cancelled the blocking call")
 
+    def assert_cancelled_by_its_deadline(self) -> None:
+        """The blocking call was cancelled from outside its own thread once the request deadline
+        it ran under had passed: the runtime registered its driver's cancel with that deadline."""
+        assert self.cancelled.is_set()
+        assert self.deadline is not None, "the call did not block under a request deadline"
+        assert self.cancelled_on is not None and self.cancelled_on is not self.blocked_on
+        assert self.cancelled_at >= self.deadline.expires
+
 
 def _expect_deadline_cancel(fn, blocker: _Blocker) -> None:
-    t0 = time.monotonic()
     with request_deadline.within(_BUDGET), pytest.raises(TimeoutError):
         fn()
-    assert blocker.cancelled.is_set()
-    assert time.monotonic() - t0 < _BLOCK / 2
+    blocker.assert_cancelled_by_its_deadline()
 
 
 # -- DuckDB ------------------------------------------------------------------------------------
@@ -279,11 +299,9 @@ def test_sqlalchemy_run_cancels_via_the_psycopg2_connection() -> None:
 
     # Production path: run()'s run_in_executor work runs inline on the request's connection loop,
     # so the request deadline bound by cl.run(timeout=...) is visible to it.
-    t0 = time.monotonic()
     with connection_loop() as cl, pytest.raises(TimeoutError):
         cl.run(rt.run("SELECT 1"), timeout=_BUDGET)
-    assert b.cancelled.is_set()
-    assert time.monotonic() - t0 < _BLOCK / 2
+    b.assert_cancelled_by_its_deadline()
 
 
 def test_sqlalchemy_cancel_dispatch_per_driver() -> None:
@@ -389,12 +407,11 @@ def test_sqlalchemy_mysql_kills_the_query_thread_on_a_side_connection(module) ->
     rt._con = proxied  # type: ignore[attr-defined]
     rt._open_side_conn = lambda: _Side()  # type: ignore[method-assign]
 
-    t0 = time.monotonic()
     with connection_loop() as cl, pytest.raises(TimeoutError):
         cl.run(rt.run("SELECT SLEEP(10)"), timeout=_BUDGET)
     assert killed == ["KILL QUERY 4242"]
     assert side_closed == [True]
-    assert time.monotonic() - t0 < _BLOCK / 2
+    b.assert_cancelled_by_its_deadline()
 
 
 def test_sqlalchemy_pyodbc_stream_registers_cursor_cancel_before_execute() -> None:
