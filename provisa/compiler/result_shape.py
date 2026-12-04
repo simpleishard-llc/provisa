@@ -290,16 +290,16 @@ def _untyped_is_text(node: exp.Expr) -> bool:
     return isinstance(node, (exp.Null, exp.Placeholder, exp.Parameter))
 
 
-def derive_result_shape(
-    governed_sql: str,
+def derive_result_shape(  # REQ-913
+    governed: exp.Expr,
     table_map: dict[str, int],
     ctx: Any,
     column_types: dict,
     *,
     each: bool = False,
 ) -> list[tuple[str, str]]:
-    """(column name, type) for every result column of ``governed_sql`` (the governed semantic SQL),
-    in order. An empty list is a statement that returns no rows (a write without RETURNING).
+    """(column name, type) for every result column of ``governed`` (the governed semantic
+    statement, read and never changed), in order. An empty list is a statement that returns no rows (a write without RETURNING).
 
     ``table_map`` is the governance context's name -> table id resolution, ``ctx`` the role's
     compilation context and ``column_types`` the registry's per-table column types.
@@ -309,7 +309,7 @@ def derive_result_shape(
     :class:`Underived` and every other column keeps its type (REQ-1961: a read types each
     registered column by the model, whatever stands beside it); a statement that cannot be
     described at all still raises."""
-    tree = sqlglot.parse_one(governed_sql, read="postgres")
+    tree = governed
     if isinstance(tree, exp.TruncateTable):
         return []  # REQ-1942: a TRUNCATE returns no rows
     if isinstance(tree, (exp.Insert, exp.Update, exp.Delete, exp.Merge)):

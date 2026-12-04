@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: 8b2268cb-fced-4cf2-a019-78235bda29a5
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -46,6 +47,18 @@ def rewrite_semantic_to_catalog_physical(sql: str, ctx: Any) -> str:
 
 def qualify_with_catalogs(sql: str, ctx: Any) -> str:
     return _written(sql_rewrite.catalogs_qualified(_read(sql), ctx))
+
+
+def derive_result_shape(sql: str, *args: Any, **kwargs: Any) -> Any:
+    from provisa.compiler import result_shape
+
+    return result_shape.derive_result_shape(_read(sql), *args, **kwargs)
+
+
+def parameter_types(sql: str, *args: Any) -> Any:
+    from provisa.compiler import parameter_types as module
+
+    return module.parameter_types(_read(sql), *args)
 
 
 def _changed(sql: str, step: Any, *args: Any) -> str:

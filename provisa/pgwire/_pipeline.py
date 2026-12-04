@@ -1722,13 +1722,14 @@ class _KeptResultShape:
     def __init__(
         self,
         memo: dict[str, Any],
-        governed_sql: str,
+        governed_tree: Any,
         table_map: dict[str, int],
         ctx: Any,
         state: Any,
     ) -> None:
         self._memo = memo
-        self._args = (governed_sql, table_map, ctx, state)
+        # REQ-913: the governed statement itself, read and never changed.
+        self._args = (governed_tree, table_map, ctx, state)
 
     def _derive(self) -> list[tuple[str, str]] | None:
         from provisa.compiler.result_shape import (
@@ -1740,10 +1741,10 @@ class _KeptResultShape:
         described = self._memo.get("result_shape")  # pgwire's Describe: whole, or not there
         if described is not None:
             return described
-        governed_sql, table_map, ctx, state = self._args
+        governed_tree, table_map, ctx, state = self._args
         try:
             shape = derive_result_shape(
-                governed_sql, table_map, ctx, state.schema_build_cache["column_types"], each=True
+                governed_tree, table_map, ctx, state.schema_build_cache["column_types"], each=True
             )
         except UnderivableColumn as underivable:
             self._memo["read_shape_underivable"] = [str(underivable)]
@@ -1779,16 +1780,15 @@ class _KeptResultShape:
         The tables are the ones the statement reads, not every table of the role (``table_map``
         maps them all): a statement reading none of the subtyped ones -- a table-less SELECT, as
         a temporary table's CREATE is planned (compiler.temp_tables) -- is not derived."""
-        import sqlglot
         import sqlglot.expressions as exp
 
         from provisa.compiler.result_shape import _resolve_table
 
-        sql, table_map, _ctx, state = self._args
+        governed_tree, table_map, _ctx, state = self._args
         column_types = state.schema_build_cache["column_types"]
         read = {
             table_id
-            for table in sqlglot.parse_one(sql, read="postgres").find_all(exp.Table)
+            for table in governed_tree.find_all(exp.Table)
             if (table_id := _resolve_table(table, table_map)) is not None
         }
         if not any(_typed_by_model(c) for tid in read for c in column_types.get(tid, [])):
@@ -1807,9 +1807,9 @@ def _typed_by_model(column: Any) -> bool:
 
 
 def _kept_result_shape(
-    memo: dict[str, Any], governed_sql: str, table_map: dict[str, int], ctx: Any, state: Any
+    memo: dict[str, Any], governed_tree: Any, table_map: dict[str, int], ctx: Any, state: Any
 ) -> _KeptResultShape:
-    return _KeptResultShape(memo, governed_sql, table_map, ctx, state)
+    return _KeptResultShape(memo, governed_tree, table_map, ctx, state)
 
 
 @dataclass
@@ -3243,7 +3243,7 @@ async def route_governed(
         from provisa.pgwire import request_prekey
 
         _result_shape = _kept_result_shape(
-            governed.memo, governed_semantic, gov_ctx.table_map, ctx, state
+            governed.memo, governed.tree, gov_ctx.table_map, ctx, state
         )
         _hit, _cache_missed = await _cached_before_routing(
             state,
@@ -3641,7 +3641,7 @@ async def route_governed(
             stages=_stages,
             sql=governed_semantic,
             result_shape=_kept_result_shape(
-                governed.memo, governed_semantic, gov_ctx.table_map, ctx, state
+                governed.memo, governed.tree, gov_ctx.table_map, ctx, state
             ),
             source_id=None,
             dialect=state.federation_engine.dialect,
@@ -3755,7 +3755,7 @@ async def route_governed(
             stages=_stages,
             sql=sql_to_run,
             result_shape=_kept_result_shape(
-                governed.memo, governed_semantic, gov_ctx.table_map, ctx, state
+                governed.memo, governed.tree, gov_ctx.table_map, ctx, state
             ),
             source_id=_direct_sid,
             dialect=dialect,
@@ -6046,7 +6046,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
         from provisa.pgwire import request_prekey
 
         _result_shape = _kept_result_shape(
-            _memo, governed_sql, gov_ctx.table_map, state.contexts[role_id], state
+            _memo, _governed_tree, gov_ctx.table_map, state.contexts[role_id], state
         )
         # The approval hook is asked per call (REQ-203): while one is set, no pre-key records.
         _pending = request_prekey.take()
@@ -6941,7 +6941,7 @@ async def _route_compiled(
             route=Route.ENGINE,
             stages=_stages,
             sql=governed_sql,
-            result_shape=_kept_result_shape(memo, governed_sql, gov_ctx.table_map, ctx, state),
+            result_shape=_kept_result_shape(memo, governed_tree, gov_ctx.table_map, ctx, state),
             source_id=None,
             dialect=state.federation_engine.dialect,
             exec_params=exec_params,
@@ -7046,7 +7046,7 @@ async def _route_compiled(
             route=decision.route,
             stages=_stages,
             sql=sql_to_run,
-            result_shape=_kept_result_shape(memo, governed_sql, gov_ctx.table_map, ctx, state),
+            result_shape=_kept_result_shape(memo, governed_tree, gov_ctx.table_map, ctx, state),
             exec_sql=physical_sql,
             source_id=_direct_sid,
             dialect=dialect,
@@ -7286,7 +7286,7 @@ async def describe_pgwire_statement(  # REQ-589
     if shape is None:
         shape = await _off_loop(
             derive_result_shape,
-            governed.governed_semantic,
+            governed.tree,
             governed.gov_ctx.table_map,
             governed.ctx,
             state.schema_build_cache["column_types"],
@@ -7308,7 +7308,7 @@ async def describe_pgwire_statement(  # REQ-589
         governed.memo["result_shape"] = shape
     parameters = await _off_loop(
         parameter_types,
-        governed.governed_semantic,
+        governed.tree,
         governed.gov_ctx.table_map,
         governed.ctx,
         state.schema_build_cache["column_types"],

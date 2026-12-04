@@ -32,8 +32,8 @@ from psycopg import pq
 
 from provisa.compiler.introspect import ColumnMetadata
 from tests.sql_text import mark_subtype_operations
-from provisa.compiler.parameter_types import parameter_types
-from provisa.compiler.result_shape import derive_result_shape
+from tests.sql_text import parameter_types
+from tests.sql_text import derive_result_shape
 from provisa.compiler.sql_types import CompilationContext, TableMeta
 from provisa.core import pg_money
 from provisa.core.pg_error import PostgresError
@@ -157,7 +157,11 @@ def money_table(request: Any, pgwire: int):
     async def _govern(text, role_id, params=None, wire_formats=None, *, deliver, as_of=None):
         plan = _engine_plan(transpile_to_duckdb(_physical(text), generated=False))
         plan.result_shape = _kept_result_shape(
-            {}, re.sub(r"\bFROM m\b", "FROM conformance.m", text), _MAP, ctx, state
+            {},
+            sqlglot.parse_one(re.sub(r"\bFROM m\b", "FROM conformance.m", text), read="postgres"),
+            _MAP,
+            ctx,
+            state,
         )
         return plan
 
