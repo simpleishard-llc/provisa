@@ -14,6 +14,7 @@ from types import SimpleNamespace
 
 from tests.helpers import engine_plan, RendersTrees
 import pytest
+import sqlglot
 
 from provisa.mv.models import MVDefinition
 from provisa.transpiler.router import Route
@@ -344,7 +345,9 @@ async def test_a_single_source_build_runs_whole_at_its_source_and_stages_only_it
     assert sql.sql() == 'SELECT * FROM "mat_store"."mv"."mv_eu_orders__direct"'
     # its lineage is read from its definition, which names what it derives from
     assert lineage_sql(view, sql) == view.sql
-    assert lineage_sql(view, "SELECT id, home FROM governed") == "SELECT id, home FROM governed"
+    # a build read through the engine is read from its own tree
+    read = sqlglot.parse_one("SELECT id, home FROM governed")
+    assert lineage_sql(view, read) is read
 
 
 @pytest.mark.asyncio

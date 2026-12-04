@@ -318,9 +318,11 @@ def test_a_qdrant_read_is_planned_by_its_proxy_and_qdrant_runs_its_similarity():
 
 
 def _part(sql: str) -> str:
+    import sqlglot
+
     from provisa.federation.live_only import cut
 
-    return cut(sql, _TABLE).sql
+    return cut(sqlglot.parse_one(sql, read="postgres"), _TABLE).sql
 
 
 _COLUMNS = '"id", "title", "lang", "pages", "score", "body_vec"'

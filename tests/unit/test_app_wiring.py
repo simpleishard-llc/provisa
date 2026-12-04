@@ -273,7 +273,7 @@ def _state_with_mv(*, column_types, probed: list | None = None):
         engine=build_duckdb_engine(),
         materialize_store_dsn=lambda: "sqlite://",
         execute_engine=_execute_engine,
-        address_replicas=lambda sql: sql,  # this stand-in serves no table from a replica
+        render=lambda tree: tree.sql(dialect="duckdb"),  # its trees, written once
         reconcile_mv_table=_noop_reconcile,
         land_source_table=_noop_land,
         persist_mv_table=_noop_land,
@@ -500,7 +500,7 @@ def _state_with_a_view_over_a_view(built: set[str], probed: list[str]):
         engine=build_duckdb_engine(),
         materialize_store_dsn=lambda: "sqlite://",
         execute_engine=_execute_engine,
-        address_replicas=lambda sql: sql,
+        render=lambda tree: tree.sql(dialect="duckdb"),
         reconcile_mv_table=_noop_reconcile,
         land_source_table=_noop_land,
         persist_mv_table=_noop_land,

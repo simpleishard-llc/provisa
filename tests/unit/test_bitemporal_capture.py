@@ -99,6 +99,8 @@ def _mv(lateness: float = 0.0):
 
 
 class _Engine(RendersTrees):
+    dialect = "duckdb"
+
     def __init__(self, con):
         self.con = con
 
