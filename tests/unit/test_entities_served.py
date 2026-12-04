@@ -238,6 +238,40 @@ def test_only_a_text_name_or_identifier_grounding_relates_its_table_to_the_hub()
     ]
 
 
+def test_a_keyed_entitys_integer_key_relates_its_authoritative_table_to_the_hub():
+    # REQ-2281 (amended 2026-12-03, cddda6318b): a keyed entity's authoritative key relates its
+    # table to the hub through its domain's links whatever its type: its link rows hold the key
+    # as text, one per authoritative row. An integer identifier still relates nothing.
+    keyed = {
+        **DECLARED[0],
+        "entity": "inquiry",
+        "table_id": 21,
+        "table_name": "inquiries",
+        "domain_id": "petstore",
+        "column_name": "id",
+        "data_type": "bigint",
+        "role": "key",
+        "key_space": None,
+    }
+    tables, rels = build_rows(
+        [{"name": "inquiry", "term_id": 5}],
+        [keyed],
+        registered=[],
+        naming_rules=[],
+        role_ids=[],
+        built=_all_built,
+    )
+    links = {t["domain_id"]: t["id"] for t in tables if t["table_name"] == LINK_TABLE}
+    [rel] = [r for r in rels if r["via_table_id"] is not None]
+    assert (rel["source_table_id"], rel["source_column"], rel["target_table_id"]) == (
+        21,
+        "id",
+        hub_table("inquiry", 5).id,
+    )
+    assert (rel["via_table_id"], rel["via_type_value"]) == (links["petstore"], "inquiries.id")
+    assert (rel["cypher_type"], rel["generated"]) == ("IS_INQUIRY", True)
+
+
 def test_the_values_table_is_a_table_of_the_entities_domain():
     values = values_table("party", 3)
     assert (values.domain_id, values.table_name) == ("entities", "party__values")
