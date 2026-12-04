@@ -155,6 +155,9 @@ async def test_a_steward_creates_an_entity_and_a_reader_lists_it(plane):
     assert party["owner"] == "u-entity_steward"
     # The reader reaches neither feeding domain: both are counted, neither named.
     assert party["sources"] == [] and party["hidden_sources"] == 2
+    # REQ-2281 (amended 2026-12-04): the entity's domains are its class term's, which the navbar
+    # Domains filter narrows the Entities page by.
+    assert party["domains"] == ["billing", "crm"]
 
 
 async def test_a_steward_sees_the_sources_in_the_domains_it_reaches(plane):
@@ -1315,3 +1318,69 @@ async def test_a_servable_column_move_is_stored_after_the_build_judges_it(
     assert out["ok"] is True
     assert len(build_check) == judged + 1
     assert await _ref_term(ids["customers"], "name") == "party"
+
+
+async def test_context_health_entity_rows_cover_the_navbar_selection_only(plane, monkeypatch):
+    """REQ-2259 (amended 2026-12-04): the vetoed pairs, oversized blocks and unresolvable tables
+    count only the selected domains -- in a domain the caller reaches listed, the rest counted --
+    and clearing the selection counts everything."""
+    from provisa.api import _entity_tables
+
+    term_id, _ids = plane
+    await _create(term_id)
+
+    async def vetoes(name, domains):
+        return [_veto(d) for d in domains]
+
+    def block(domain):
+        return {
+            "entity": "party",
+            "domain_id": domain,
+            "block_key": "first_token",
+            "block_value": "john",
+            "size": 1200,
+            "size_limit": 1000,
+        }
+
+    async def blocks(name, domains):
+        return [block(d) for d in domains]
+
+    monkeypatch.setattr(_entity_tables, "vetoes", vetoes)
+    monkeypatch.setattr(_entity_tables, "blocks", blocks)
+    steward = _request("entity_steward")
+    crm = await entities_router.vetoed_pairs(steward, domains=["crm"])  # type: ignore[arg-type]
+    assert crm == {"vetoes": [_veto("crm")], "hidden_count": 0}
+    billing = await entities_router.vetoed_pairs(steward, domains=["billing"])  # type: ignore[arg-type]
+    assert billing == {"vetoes": [], "hidden_count": 1}
+    cleared = await entities_router.vetoed_pairs(steward, domains=None)  # type: ignore[arg-type]
+    assert cleared == {"vetoes": [_veto("crm")], "hidden_count": 1}
+    crm_blocks = await entities_router.oversized_blocks(steward, domains=["crm"])  # type: ignore[arg-type]
+    assert crm_blocks == {"blocks": [block("crm")], "hidden_count": 0}
+    ops_blocks = await entities_router.oversized_blocks(steward, domains=["ops"])  # type: ignore[arg-type]
+    assert ops_blocks == {"blocks": [], "hidden_count": 0}
+    # Neither table declares a missing key here: nothing is unresolvable in any selection.
+    none = await entities_router.unresolvable_tables(steward, domains=["crm"])  # type: ignore[arg-type]
+    assert none == {"tables": [], "hidden_count": 0}
+
+
+async def test_unresolvable_tables_cover_the_navbar_selection_only(plane):
+    """REQ-2259 (amended 2026-12-04): accounts (billing) has lost its key: counted under billing,
+    absent under crm."""
+    from sqlalchemy import update
+
+    term_id, ids = plane
+    await _create(term_id)
+    async with appmod.state.model_db.acquire() as conn:
+        await conn.execute_core(
+            update(table_columns)
+            .where(
+                (table_columns.c.table_id == ids["accounts"])
+                & (table_columns.c.column_name == "id")
+            )
+            .values(is_primary_key=False)
+        )
+    steward = _request("entity_steward")
+    billing = await entities_router.unresolvable_tables(steward, domains=["billing"])  # type: ignore[arg-type]
+    assert billing == {"tables": [], "hidden_count": 1}
+    crm = await entities_router.unresolvable_tables(steward, domains=["crm"])  # type: ignore[arg-type]
+    assert crm == {"tables": [], "hidden_count": 0}

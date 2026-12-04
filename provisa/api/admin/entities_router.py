@@ -26,11 +26,12 @@ an ordinary ``entity_grounding`` request to that domain's stewards.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Annotated, Any, cast
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 
 from provisa.api.admin._guards import require_active_org_id
+from provisa.api.admin.view_domains import in_view, selection
 from provisa.api.admin.capabilities import (
     allowed_domains_request,
     require_domain_request,
@@ -154,6 +155,10 @@ def _threshold(value: Any, kind: str = "fuzzy") -> float | None:
 
 @router.get("")
 async def list_entities(request: Request) -> dict:
+    """Every entity in service, each with its domains -- REQ-2281 (amended 2026-12-04): an entity
+    belongs to the domain of its class term, which the navbar Domains filter narrows by."""
+    from provisa.core.repositories.glossary import term_domains
+
     _require_reader(request)
     allowed = allowed_domains_request(request)
     pool = await _pool()
@@ -161,13 +166,19 @@ async def list_entities(request: Request) -> dict:
         c = cast("Connection", conn)
         entities = await store.list_entities(c)
         columns = await groundings.entity_sources(c)
+        scopes = await term_domains(c)
     by_entity: dict[str, list[dict]] = {}
     for col in columns:
         by_entity.setdefault(col["entity"], []).append(col)
     return {
         "can_create": _is_steward(request),
         "entities": [
-            {**_public(e), **_feeding(by_entity.get(e["name"], []), allowed)} for e in entities
+            {
+                **_public(e),
+                "domains": sorted(scopes.get(e["term_id"], set())),
+                **_feeding(by_entity.get(e["name"], []), allowed),
+            }
+            for e in entities
         ],
     }
 
@@ -255,24 +266,39 @@ async def grounded_columns(request: Request) -> dict:
 
 
 @router.get("/unresolvable")
-async def unresolvable_tables(request: Request) -> dict:
+async def unresolvable_tables(
+    request: Request, domains: Annotated[list[str] | None, Query()] = None
+) -> dict:
     """REQ-2281 (amended 2026-12-02, Context Health): each table feeding an entity whose rows
     cannot be located, having no key, declared or inferred, in the domains the caller reaches;
-    the others are counted."""
+    the others are counted. REQ-2259 (amended 2026-12-04): only those of the navbar's selected
+    ``domains``."""
     _require_steward(request)
     allowed = allowed_domains_request(request)
     pool = await _pool()
     async with pool.acquire() as conn:
         rows = await groundings.unresolvable_tables(cast("Connection", conn))
-    shown = [r for r in rows if allowed is None or r["domain_id"] in allowed]
-    return {"tables": shown, "hidden_count": len(rows) - len(shown)}
+    return _reached(rows, allowed, selection(domains), "tables")
+
+
+def _reached(
+    rows: list[dict], allowed: frozenset[str] | None, selected: frozenset[str] | None, key: str
+) -> dict:
+    """Context Health's per-domain rows of the selected domains: those in a domain the caller
+    reaches listed under ``key``, the others counted in ``hidden_count``."""
+    viewed = [r for r in rows if in_view(selected, {r["domain_id"]})]
+    shown = [r for r in viewed if allowed is None or r["domain_id"] in allowed]
+    return {key: shown, "hidden_count": len(viewed) - len(shown)}
 
 
 @router.get("/vetoes")
-async def vetoed_pairs(request: Request) -> dict:
+async def vetoed_pairs(
+    request: Request, domains: Annotated[list[str] | None, Query()] = None
+) -> dict:
     """REQ-2373 (Context Health): every entity's vetoed pairs -- two rows of one domain holding
     different values of one identifier kind, which no refresh merges -- each with both rows and
-    both identifiers, in the domains the caller reaches; the others are counted."""
+    both identifiers, in the domains the caller reaches; the others are counted. REQ-2259 (amended
+    2026-12-04): only those of the navbar's selected ``domains``."""
     from provisa.api import _entity_tables
 
     _require_steward(request)
@@ -280,21 +306,23 @@ async def vetoed_pairs(request: Request) -> dict:
     pool = await _pool()
     async with pool.acquire() as conn:
         sources = await groundings.entity_sources(cast("Connection", conn))
-    domains: dict[str, set[str]] = {}
+    fed_by: dict[str, set[str]] = {}
     for s in sources:
-        domains.setdefault(s["entity"], set()).add(s["domain_id"])
+        fed_by.setdefault(s["entity"], set()).add(s["domain_id"])
     rows: list[dict] = []
-    for name, fed in sorted(domains.items()):
+    for name, fed in sorted(fed_by.items()):
         rows.extend(await _entity_tables.vetoes(name, sorted(fed)))
-    shown = [r for r in rows if allowed is None or r["domain_id"] in allowed]
-    return {"vetoes": shown, "hidden_count": len(rows) - len(shown)}
+    return _reached(rows, allowed, selection(domains), "vetoes")
 
 
 @router.get("/blocks")
-async def oversized_blocks(request: Request) -> dict:
+async def oversized_blocks(
+    request: Request, domains: Annotated[list[str] | None, Query()] = None
+) -> dict:
     """REQ-2374 (Context Health): every entity's blocks past its block size limit -- never
     compared, so no fuzzy candidate comes of them -- each with its key, value and size, in the
-    domains the caller reaches; the others are counted."""
+    domains the caller reaches; the others are counted. REQ-2259 (amended 2026-12-04): only those
+    of the navbar's selected ``domains``."""
     from provisa.api import _entity_tables
 
     _require_steward(request)
@@ -302,14 +330,13 @@ async def oversized_blocks(request: Request) -> dict:
     pool = await _pool()
     async with pool.acquire() as conn:
         sources = await groundings.entity_sources(cast("Connection", conn))
-    domains: dict[str, set[str]] = {}
+    fed_by: dict[str, set[str]] = {}
     for s in sources:
-        domains.setdefault(s["entity"], set()).add(s["domain_id"])
+        fed_by.setdefault(s["entity"], set()).add(s["domain_id"])
     rows: list[dict] = []
-    for name, fed in sorted(domains.items()):
+    for name, fed in sorted(fed_by.items()):
         rows.extend(await _entity_tables.blocks(name, sorted(fed)))
-    shown = [r for r in rows if allowed is None or r["domain_id"] in allowed]
-    return {"blocks": shown, "hidden_count": len(rows) - len(shown)}
+    return _reached(rows, allowed, selection(domains), "blocks")
 
 
 @router.get("/alias-conflicts")

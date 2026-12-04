@@ -1903,11 +1903,17 @@ async def _term_ids_by_name(conn: "Connection") -> dict[str, int]:
 
 
 @router.get("/drift")
-async def ontology_drift(request: Request) -> dict:
+async def ontology_drift(
+    request: Request, domains: Annotated[list[str] | None, Query()] = None
+) -> dict:
     """The Ontology quality report's drift (REQ-1386): the terms that lost or gained grounding
     since the previous period, computed from the environment's repository. Narrowed to the terms
     the caller reads, counts included. A term that no longer exists has no domains to read it by:
-    only a caller limited to no domains is told of it."""
+    only a caller limited to no domains is told of it. REQ-2259 (amended 2026-12-04): and to the
+    terms of the navbar's selected ``domains``; a term that no longer exists has none to be
+    selected by, so it is told only with no narrowing."""
+    from provisa.api.admin.view_domains import in_view, selection
+
     from provisa.core import term_drift
     from provisa.core.environments import PROD
     from provisa.core.glossary import readable_term
@@ -1925,11 +1931,13 @@ async def ontology_drift(request: Request) -> dict:
         ids = await _term_ids_by_name(_conn)
         scopes = await glossary_repo.term_domains(_conn)
     allowed = _authority(request)
+    selected = selection(domains)
 
     def told(name: str) -> bool:
         if name not in ids:
-            return allowed is None
-        return readable_term(allowed, scopes.get(ids[name], set()))
+            return allowed is None and selected is None
+        scope = scopes.get(ids[name], set())
+        return readable_term(allowed, scope) and in_view(selected, scope)
 
     rows = [{**t, "term_id": ids.get(t["name"])} for t in found["terms"] if told(t["name"])]
     return {**found, "terms": rows, "counts": term_drift.counted(rows)}

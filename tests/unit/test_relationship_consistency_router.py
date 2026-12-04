@@ -191,3 +191,78 @@ async def test_context_health_reads_every_consistency_count(model):
     # Order has no entity, Payee is keyed: no edge between two resolved entities.
     assert found["no_entity_edges"] == []
     assert found["keyed"] == ["Payee"]
+
+
+async def _edges(db, ids) -> None:
+    """Customer to Order confirmed (covered), Payee to Order confirmed (stated by nothing), Payee
+    to Customer proposed."""
+    async with db.acquire() as conn:
+        for a, b in ((ids["Order"], ids["Customer"]), (ids["Payee"], ids["Order"])):
+            await conn.execute_core(
+                insert(glossary_term_edges).values(
+                    from_term_id=a, to_term_id=b, rel_type="RELATED_TO", status="confirmed"
+                )
+            )
+        await conn.execute_core(
+            insert(glossary_term_edges).values(
+                from_term_id=ids["Payee"],
+                to_term_id=ids["Customer"],
+                rel_type="RELATED_TO",
+                status="proposed",
+            )
+        )
+
+
+async def test_the_consistency_counts_cover_the_navbar_selection_only(model):
+    """REQ-2259 (amended 2026-12-04): every count covers the selected domains; a relationship or a
+    term edge spanning two domains counts when either is selected; clearing the selection counts
+    everything."""
+    db, ids = model
+    await _edges(db, ids)
+    # payee-customer joins hr.payroll to sales.customers: in either domain.
+    hr = await relationship_checks_router.consistency(_REQUEST, domains=["hr"])
+    sales = await relationship_checks_router.consistency(_REQUEST, domains=["sales"])
+    for found in (hr, sales):
+        assert found["uncovered"]["count"] == 1
+        assert [(e["from_name"], e["to_name"]) for e in found["unstated"]] == [("Payee", "Order")]
+        assert [(e["from_name"], e["to_name"]) for e in found["proposed"]] == [
+            ("Payee", "Customer")
+        ]
+    # Payee's class term is grounded by hr.payroll alone.
+    assert hr["keyed"] == ["Payee"]
+    assert sales["keyed"] == []
+    elsewhere = await relationship_checks_router.consistency(_REQUEST, domains=["ops"])
+    assert elsewhere["uncovered"] == {"count": 0, "pairs": []}
+    assert (elsewhere["unstated"], elsewhere["proposed"], elsewhere["keyed"]) == ([], [], [])
+    assert elsewhere["waiting"] == {"count": 0, "relationships": []}
+    cleared = await relationship_checks_router.consistency(_REQUEST, domains=None)
+    assert cleared["uncovered"]["count"] == 1
+    assert cleared["keyed"] == ["Payee"]
+
+
+async def test_the_suspicious_relationships_cover_the_navbar_selection_only(model, monkeypatch):
+    """REQ-2259 (amended 2026-12-04): a finding counts when one of its relationships is in a
+    selected domain, a data check only when its relationship is; clearing counts everything."""
+    from provisa.core import relationship_checks as checks
+
+    async def served(conn):
+        return [
+            {"id": "order-customer", "cypher_type": "OF", "relation_kind": "related"},
+            {"id": "payee-customer", "cypher_type": "PAID", "relation_kind": "related"},
+            {"id": "payee-customer-2", "cypher_type": "PAID", "relation_kind": "lookup"},
+        ]
+
+    async def checked(conn):
+        return []
+
+    monkeypatch.setattr(checks, "served_names", served)
+    monkeypatch.setattr(checks, "checked_relationships", checked)
+    req = cast(Any, types.SimpleNamespace(state=types.SimpleNamespace(role="admin")))
+    hr = await relationship_checks_router.suspicious(req, domains=["hr"])
+    assert [f["relationships"] for f in hr["suspicious"]] == [
+        ["payee-customer", "payee-customer-2"]
+    ]
+    ops = await relationship_checks_router.suspicious(req, domains=["ops"])
+    assert ops["suspicious"] == []
+    cleared = await relationship_checks_router.suspicious(req, domains=None)
+    assert len(cleared["suspicious"]) == 1
