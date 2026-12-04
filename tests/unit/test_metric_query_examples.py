@@ -56,12 +56,16 @@ EXAMPLES = json.loads(
     (Path(__file__).resolve().parents[1] / "fixtures" / "metric_query_examples.json").read_text()
 )
 ROLE = EXAMPLES["role"]
+FACT = EXAMPLES["metric"]["table"]
+# Fact-derived (REQ-1320), as the maintainer's fact_pet_inquiries_id_count is: it lives in the
+# metric registry (state.metrics) and never in the loaded config (store_config leaves out every
+# metric whose from_fact is set: its fact table brings it).
 METRIC = Metric(
     name=EXAMPLES["metric"]["name"],
     expression=EXAMPLES["metric"]["expression"],
     visible_to=[ROLE],
+    from_fact=FACT,
 )
-FACT = EXAMPLES["metric"]["table"]
 COLUMNS = EXAMPLES["metric"]["columns"]
 _DOMAINS = [{"id": "shelter", "description": "Shelter"}, {"id": "meta", "description": "Meta"}]
 _ROLES = {
@@ -116,6 +120,9 @@ def _si(fn: dict) -> SchemaInput:
         functions=[fn],
         webhooks=[],
         metrics=[METRIC.model_dump()],
+        # Domain-prefixed root fields, as the maintainer's deployment serves them
+        # (m__provisaQueryMetric).
+        domain_prefix=True,
     )
 
 
@@ -126,16 +133,20 @@ def model(monkeypatch):
     naming.configure(gql="apollo_graphql", sql="snake")
     fn = _query_metric()
     si = _si(fn)
+    # The command is registered under its GraphQL field name too, as app_loaders registers it, so
+    # the GraphQL endpoint's lookup (_split_action_fields, _execute_action_field) finds it.
+    gql_field = EXAMPLES["served"]["graphql_field"]
     state = RoleState(
         schemas={ROLE: generate_schema(si)},
         contexts={ROLE: build_context(si)},
         rls_contexts={ROLE: RLSContext(rules={})},
         table_path_maps={ROLE: build_table_path_map(si)},
         roles=_ROLES,
-        tracked_functions={fn["name"]: fn},
+        tracked_functions={fn["name"]: fn, gql_field: fn},
         tracked_webhooks={},
         schema_build_cache={"domains": _DOMAINS},
-        config=SimpleNamespace(metrics=[METRIC]),
+        # The loaded config holds no fact-derived metric (store_config); the registry does.
+        config=SimpleNamespace(metrics=[]),
         metrics={METRIC.name: METRIC},
     )
     monkeypatch.setattr("provisa.audit.pipeline.enqueue_audit", lambda *a, **k: None)
@@ -205,22 +216,33 @@ async def _cypher(link: dict, model) -> str:
     return model.handed[-1]
 
 
-async def _graphql(link: dict, model) -> str:
-    from graphql import FieldNode, OperationDefinitionNode, parse, validate
+# The maintainer's reproduction (REQ-1319, 2026-12-04): provisa.query_metric called on its served
+# GraphQL field for the metric's grand total. It answered HTTP 500 ValueError: the command read the
+# metric registry from the loaded config, which holds no fact-derived metric.
+GRAPHQL_COMMAND_CALL = (
+    f"query {{ {EXAMPLES['served']['graphql_field']}"
+    f'(metric: "{EXAMPLES["metric"]["name"]}", dimensions: "") }}'
+)
 
-    from provisa.api.command_fields import command_fields
-    from provisa.api.data.mutations import _execute_action_field
+
+async def _graphql_call(query: str, model) -> list:
+    """``query`` run as the GraphQL endpoint runs a command field (api/data/endpoint.py
+    _handle_query): validated against the role's schema, split out as an action field by its
+    GraphQL field name, and executed under that name."""
+    from graphql import OperationDefinitionNode, parse, validate
+
+    from provisa.api.data.mutations import _execute_action_field, _split_action_fields
 
     schema = model.state.schemas[ROLE]
-    document = parse(link["state"]["query"])
+    document = parse(query)
     assert [e.message for e in validate(schema, document)] == []
-    operation = document.definitions[0]
-    assert isinstance(operation, OperationDefinitionNode)
-    (field_node,) = operation.selection_set.selections
-    assert isinstance(field_node, FieldNode)
-    (cf,) = [c for c in command_fields(schema) if c.field_name == field_node.name.value]
-    await _execute_action_field(cf.command, field_node, model.state, None, role_id=ROLE)
-    return model.handed[-1]
+    assert isinstance(document.definitions[0], OperationDefinitionNode)
+    action_sels, regular = _split_action_fields(document, model.state)
+    assert regular == []
+    (field_node,) = action_sels
+    return await _execute_action_field(
+        field_node.name.value, field_node, model.state, None, role_id=ROLE
+    )
 
 
 async def _rest(link: dict, model) -> str:
@@ -260,7 +282,6 @@ _SURFACES = {
     "sql": _sql,
     "mcp": _mcp,
     "cypher": _cypher,
-    "graphql": _graphql,
     "rest": _rest,
     "jsonapi": _jsonapi,
     "grpc": _grpc,
@@ -298,3 +319,22 @@ def test_sql_reads_the_metric_s_grand_total_as_the_server_builds_it():
 async def test_each_example_compiles_to_the_metric_s_grand_total(model, surface):
     sql = await _SURFACES[surface](EXAMPLES["links"][surface], model)
     assert _expanded(sql) == EXAMPLES["expanded"]
+
+
+async def test_the_graphql_command_call_answers_the_metric_s_grand_total(model):
+    """The maintainer's exact query answers the grand total, not a 500."""
+    rows = await _graphql_call(GRAPHQL_COMMAND_CALL, model)
+    assert rows == [{"value": 3}]
+    assert _expanded(model.handed[-1]) == EXAMPLES["expanded"]
+
+
+async def test_an_unknown_metric_on_the_graphql_command_is_a_named_404(model):
+    """A metric the caller may not read is the caller's error, named, never a 500."""
+    from provisa.api.errors import ApiError
+
+    query = GRAPHQL_COMMAND_CALL.replace(EXAMPLES["metric"]["name"], "ghost")
+    with pytest.raises(ApiError) as refused:
+        await _graphql_call(query, model)
+    assert (refused.value.status_code, refused.value.code) == (404, "schema.metric_not_found")
+    assert refused.value.params == {"metric": "ghost"}
+    assert model.handed == []

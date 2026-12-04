@@ -12,11 +12,13 @@
 // Explore hand-off opened at once with no arguments dialog: the metric's grand total. The reader
 // adds dimensions and a filter in the explorer. SQL reads it from the reserved metrics schema
 // (REQ-1317: compiler/metric_expand.py metric_semantic_sql, the one builder the server's own
-// surfaces share). Cypher, GraphQL, REST, gRPC and JSON:API call the system command
+// surfaces share). Cypher, REST, gRPC and JSON:API call the system command
 // provisa.query_metric(metric, dimensions) with no dimensions (REQ-1008:
 // core/system_commands.yaml), each as that surface calls a command (commandQueries.ts); gRPC names
 // it by its served gRPC name, its GraphQL binding (grpc/server.py CallCommand). The Explore MCP chat has no metric tool,
-// so MCP asks it to run the SQL read with run_sql (api/mcp/chat.py). SPARQL is not offered: the
+// so MCP asks it to run the SQL read with run_sql (api/mcp/chat.py). GraphQL is not offered: a
+// metric's GraphQL query is its SQL converted to GraphQL (REQ-2377), not the command call, and no
+// SQL-to-GraphQL conversion exists yet. SPARQL is not offered: the
 // command is excluded from it and its vocabulary holds no metric. OData is not offered: it serves
 // no aggregate ($apply is refused, api/odata/query.py).
 //
@@ -43,8 +45,9 @@ export const RUN_SQL_TOOL = "run_sql";
 /** The reserved schema a metric is read from in SQL (compiler/metric_expand.py METRICS_SCHEMA). */
 export const METRICS_SCHEMA = "metrics";
 
-/** The surfaces a metric is offered on. */
-export type MetricSurface = CommandSurface;
+/** The surfaces a metric is offered on: a command's, without GraphQL (REQ-2377: a metric's
+ *  GraphQL query is its SQL converted to GraphQL, which no conversion builds yet). */
+export type MetricSurface = Exclude<CommandSurface, "graphql">;
 
 /** provisa.query_metric as its call is written (core/system_commands.yaml): the grand total
  *  names the metric and no dimensions (a Cypher call binds them by position). */
@@ -63,15 +66,19 @@ export function metricSql(metric: string): string {
   return `SELECT value FROM ${METRICS_SCHEMA}.${metric}`;
 }
 
+const isMetricSurface = (s: CommandSurface): s is MetricSurface => s !== "graphql";
+
 /** The surfaces the metric is offered on, in the order a command's are drawn: SQL and MCP
- *  wherever the role reads the metric (every metric the list shows it), the others where the
- *  role is served provisa.query_metric on them (commandSurfaces). */
+ *  wherever the role reads the metric (every metric the list shows it), the others but GraphQL
+ *  where the role is served provisa.query_metric on them (commandSurfaces). */
 export function metricSurfaces(
   served: ServedCommand | null,
   reader: MetaReader | null,
 ): MetricSurface[] {
   const command = new Set<CommandSurface>(commandSurfaces(served, reader));
-  return COMMAND_SURFACES.filter((s) => s === "sql" || s === "mcp" || command.has(s));
+  return COMMAND_SURFACES.filter(isMetricSurface).filter(
+    (s) => s === "sql" || s === "mcp" || command.has(s),
+  );
 }
 
 /** ``metric``'s grand total on ``surface``, as an Explore hand-off run at once. ``served`` is

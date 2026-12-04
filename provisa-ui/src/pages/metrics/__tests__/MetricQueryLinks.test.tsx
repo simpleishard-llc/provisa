@@ -30,7 +30,7 @@ const QUERY_METRIC: ServedCommand = {
   domain_id: "meta",
   impl_kind: "builtin",
   graphql_root: "Query",
-  graphql_field: "provisaQueryMetric",
+  graphql_field: "m__provisaQueryMetric",
   names: {
     sql: "provisa.query_metric",
     cypher: "provisa.query_metric",
@@ -55,7 +55,7 @@ const READER: MetaReader = {
       types: [
         {
           name: "Query",
-          fields: [{ name: "provisaQueryMetric", type: { kind: "SCALAR", name: "JSON" } }],
+          fields: [{ name: "m__provisaQueryMetric", type: { kind: "SCALAR", name: "JSON" } }],
         },
       ],
     },
@@ -108,7 +108,14 @@ describe("a metric's Query it line", () => {
   it("links every surface that serves the metric to the role, none on SPARQL or OData", () => {
     surfaces.commands = [QUERY_METRIC];
     routed(<MetricQueryLinks metric={METRIC} actingRole="analyst" />);
-    // GraphQL needs the role's schema to select what the command answers; it is not read here.
+    expect(links()).toEqual(["cypher", "sql", "rest", "grpc", "jsonapi", "mcp"]);
+  });
+
+  it("links no GraphQL query though the role's schema serves the command (REQ-2377)", () => {
+    // A metric's GraphQL query is its SQL converted to GraphQL, which no conversion builds yet.
+    surfaces.commands = [QUERY_METRIC];
+    surfaces.reader = READER;
+    routed(<MetricQueryLinks metric={METRIC} actingRole="analyst" />);
     expect(links()).toEqual(["cypher", "sql", "rest", "grpc", "jsonapi", "mcp"]);
   });
 
@@ -124,7 +131,7 @@ describe("a metric's Query it line", () => {
     expect(screen.queryByTestId("metric-query-links")).toBeNull();
   });
 
-  it.each(["cypher", "sql", "graphql", "rest", "grpc", "jsonapi", "mcp"])(
+  it.each(["cypher", "sql", "rest", "grpc", "jsonapi", "mcp"])(
     "opens %s with the metric's grand total at once, asking nothing",
     async (surface) => {
       surfaces.commands = [QUERY_METRIC];

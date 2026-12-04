@@ -140,9 +140,10 @@ def state():
         meta_roles={},
         role_chains={},
         rls_contexts={},
-        config=SimpleNamespace(
-            metrics=[_metric("net_revenue", ["analyst"]), _metric("headcount", ["hr"])]
-        ),
+        # The metric registry the build publishes (fact-derived metrics included).
+        metrics={
+            m.name: m for m in (_metric("net_revenue", ["analyst"]), _metric("headcount", ["hr"]))
+        },
         contexts={"analyst": SimpleNamespace(tables={})},
         roles={
             "analyst": {
@@ -241,8 +242,11 @@ class TestQueryMetric:
         assert pipeline == [(metric_sql("net_revenue", [], None), "analyst")]
 
     async def test_a_metric_not_granted_reads_as_unknown(self, state, pipeline):
-        with pytest.raises(ValueError, match="Unknown metric 'headcount'"):
+        from provisa.api.errors import ApiError
+
+        with pytest.raises(ApiError, match="Metric 'headcount' not found") as refused:
             await tool_commands.call(state, "analyst", "query_metric", {"metric": "headcount"})
+        assert refused.value.status_code == 404
         assert pipeline == []
 
     async def test_a_role_without_the_command_is_refused_on_both(self, state, pipeline):
@@ -634,8 +638,6 @@ def changes(monkeypatch):
         rls_contexts={},
         model_stamp="stamp",
         admin_db=None,
-        # the app's org runtimes, which client_text reads to name a table in a message; none built
-        org_registry={},
         roles=roles,
         contexts={r: SimpleNamespace(tables={}) for r in roles},
         # client_text renders a command's message in the org's model names; ``acme`` has no
