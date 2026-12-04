@@ -96,10 +96,15 @@ jobs:
           cp artifacts/core-images-amd64-tarball/* assets/
           ls -l assets/
 
+      # GITHUB_TOKEN authenticates install-host.sh's GitHub API requests (the uv release among
+      # them): unauthenticated, they share the runner IP's 60 an hour and answered 403 (run
+      # 47142281433). sudo resets the environment, so the token is kept through it by name. The
+      # script sends it to api.github.com only; curl drops it on the redirect to the asset host.
       - name: Install with install-host.sh
         env:
           VERSION: ${{ inputs.version }}
-        run: sudo scripts/install-host.sh --version "$VERSION" --assets-dir assets
+          GITHUB_TOKEN: ${{ github.token }}
+        run: sudo --preserve-env=GITHUB_TOKEN scripts/install-host.sh --version "$VERSION" --assets-dir assets
 
       # After the install, so the install ran on a machine with nothing of Provisa's on it. The
       # smoke check's clients: gx and soda are the demo's data-quality sources, provisa_client

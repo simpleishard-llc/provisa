@@ -6,6 +6,12 @@
     "open": "打开实体 {{name}}",
     "intro": "确认术语所锚定的每一列的角色。每个有角色的锚定都会成为来源；至少需要一个名称或标识符。",
     "loading": "正在加载术语的锚定...",
-    "hidden": "您无法读取的域中的锚定：{{count}}"
+    "hidden": "您无法读取的域中的锚定：{{count}}",
+    "tabs": "术语与实体",
+    "tabTerm": "术语",
+    "tabEntity": "实体",
+    "kind_resolved": "已解析实体",
+    "kind_keyed": "键控实体",
+    "openMap": "打开实体图"
   }
 }

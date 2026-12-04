@@ -29,6 +29,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import sqlglot
+import sqlglot.expressions as exp
 from graphql import parse
 
 from provisa.api.errors import RowLevelFilterRequired
@@ -128,8 +130,11 @@ def test_the_table_is_the_target_of_the_join_the_rule_names():
     ctx = _row_level("order_docs")
     sql = _semantic(ctx, _compiled(ctx))
     assert 'LEFT JOIN "perf_bench"."order_docs"' in sql
-    assert "(SELECT json_object(KEY 'status'" not in sql
-    assert "JSON_AGG" in sql  # the to-many field beside it keeps its list form
+    tree = sqlglot.parse_one(sql, read="postgres")
+    # The to-one field is the joined row's column, not a JSON object read by a subquery.
+    keys = {kv.this.name for o in tree.find_all(exp.JSONObject) for kv in o.expressions}
+    assert "status" not in keys
+    assert tree.find(exp.JSONArrayAgg) is not None  # the to-many field keeps its list form
 
 
 def test_a_table_the_engine_attaches_keeps_its_one_json_value():
@@ -172,8 +177,6 @@ def test_the_row_level_table_is_still_scoped_by_its_row_rule():
 
     ctx = _row_level("order_docs")
     docs = _table_id(ctx, "order_docs")
-    import sqlglot
-    import sqlglot.expressions as exp
 
     semantic = _semantic(ctx, _compiled(ctx))
     tree = sqlglot.parse_one(semantic, read="postgres")

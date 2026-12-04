@@ -2748,7 +2748,10 @@ def test_the_install_leg_runs_install_host_on_a_clean_runner_before_anything_of_
     runs = [str(s.get("run", "")) for s in steps]
     install = next(i for i, r in enumerate(runs) if "scripts/install-host.sh" in r)
     # As a user runs it: the script itself, under sudo, for the version, from the release's files.
-    assert runs[install] == 'sudo scripts/install-host.sh --version "$VERSION" --assets-dir assets'
+    assert runs[install] == (
+        'sudo --preserve-env=GITHUB_TOKEN scripts/install-host.sh --version "$VERSION"'
+        " --assets-dir assets"
+    )
     assert steps[install]["env"]["VERSION"] == "${{ inputs.version }}"
     assert "continue-on-error" not in steps[install]
     # Nothing of Provisa's is set up on the host before the script runs.
@@ -2769,6 +2772,22 @@ def test_the_install_leg_runs_install_host_on_a_clean_runner_before_anything_of_
     assert set(dispatch) == {"version", "run_id"}
     assert all(spec["required"] for spec in dispatch.values())
     assert set(workflow[True]["workflow_call"]["inputs"]) == {"version", "publish"}
+
+
+def test_the_install_leg_authenticates_install_host_through_sudo():
+    """install-host.sh's GitHub API requests carry the job token: unauthenticated they share the
+    runner IP's 60 an hour and answered 403 (run 47142281433). sudo resets the environment, so the
+    step names GITHUB_TOKEN in --preserve-env."""
+    steps = _install_job()["steps"]
+    (install,) = [s for s in steps if "scripts/install-host.sh" in str(s.get("run", ""))]
+    assert install["env"]["GITHUB_TOKEN"] == "${{ github.token }}"
+    assert str(install["run"]).startswith(
+        "sudo --preserve-env=GITHUB_TOKEN scripts/install-host.sh "
+    )
+    # The script sends the token to the API host only.
+    script = (REPO / "scripts" / "install-host.sh").read_text()
+    assert 'curl -H "Authorization: Bearer ${GITHUB_TOKEN}" "$@"' in script
+    assert "--location-trusted" not in script
 
 
 def test_the_install_leg_runs_the_smoke_checks_against_the_installed_host():

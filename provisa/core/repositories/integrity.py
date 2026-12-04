@@ -374,9 +374,9 @@ REFERENCES: tuple[Reference, ...] = (
     # REQ-2130: a table a class term grounds is real data the term names, so it blocks the term as
     # a column ref does.
     _dep("registered_tables", "class_term_id", "glossary_term", "table", "id"),
-    # REQ-2281: an entity is made from a glossary term (entities.term_id, NOT NULL, no cascade), so
-    # the entity blocks the term: the operator retires or removes the entity first.
-    _dep("entities", "term_id", "glossary_term", "entity", "name"),
+    # REQ-2281 (amended 2026-12-03, AN ENTITY IS A PROPERTY OF ITS TERM): the term's entity block
+    # goes with the term, its own parts first.
+    _part("entities", "term_id", "glossary_term", of="entity", owner="name"),
     # REQ-2281: a column grounding of a term feeds an entity; it goes with the term and the table.
     _part("entity_groundings", "term_id", "glossary_term"),
     _part("entity_groundings", "table_id", "table"),

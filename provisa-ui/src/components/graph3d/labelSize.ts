@@ -38,7 +38,10 @@ export function hiddenLabels(boxes: Box[]): boolean[] {
   return boxes.map((r) => {
     const hit = kept.some(
       (k) =>
-        r.left < k.right + 8 && r.right > k.left - 8 && r.top < k.bottom + 3 && r.bottom > k.top - 3,
+        r.left < k.right + 8 &&
+        r.right > k.left - 8 &&
+        r.top < k.bottom + 3 &&
+        r.bottom > k.top - 3,
     );
     if (!hit) kept.push(r);
     return hit;

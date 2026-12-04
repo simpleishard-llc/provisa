@@ -874,6 +874,9 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         # REQ-2163
         "is_class": "True when the term is a Class: a table is grounded in it",
         "is_property": "True when the term is a Property: it is bound to a column",
+        # REQ-2281 (amended 2026-12-03)
+        "entity_kind": "The kind of the term's entity block, resolved or keyed; null when the "
+        "term is no entity",
     },
     # REQ-1591
     "_domains": {

@@ -72,7 +72,7 @@ const headlessCanvas: CyCanvas = {
 /** ``data`` laid out as LaneStage lays it out, headless. */
 async function laidOut(data: GraphData) {
   const d = laneDiagram(data, data, new Set());
-  const graph = laneGraph(d, (n) => `+${n} columns`);
+  const graph = laneGraph(d, (n) => `+${n} columns`, (k) => k);
   const opts: LanesOptions = {
     lanes: LANES.map((l) => ({ id: l, title: l })),
     beside: "term",

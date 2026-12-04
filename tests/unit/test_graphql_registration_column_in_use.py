@@ -82,10 +82,15 @@ async def plane(monkeypatch, control_plane):
         "auth": None,
         "tables": [],
     }
+    from provisa.federation.engine import build_duckdb_engine
+
     engine = types.SimpleNamespace(
         name="duckdb",
         reconcile_landed_tables=_nothing,
         materialize_store_target=lambda _org: ("mat_store", "views"),
+        # The DuckDB engine's own code-host reach: whether a table lands is judged by the CodeHost
+        # connectors the attach reads (_landing_ttl._code_host_built_types, REQ-2100, REQ-2267).
+        scan_connectors=build_duckdb_engine().scan_connectors,
     )
     state = appmod.state
     monkeypatch.setattr(state, "tenant_db", db, raising=False)

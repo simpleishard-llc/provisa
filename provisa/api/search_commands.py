@@ -324,7 +324,7 @@ async def generate_explore_queries_command(args: dict, state: Any, role: str) ->
             "target": target,
             "query": entry.get("query"),
             "cells": None if entry.get("cells") is None else json.dumps(entry["cells"]),
-            "error": entry["error"],
+            "error": client_value(entry["error"]),
         }
         for target, entry in found.items()
     ]
@@ -336,10 +336,10 @@ def explore_from_rows(rows: list[dict]) -> dict:
         r["target"]: (
             {
                 "cells": None if r["cells"] is None else json.loads(r["cells"]),
-                "error": r["error"],
+                "error": client_value(r["error"]),
             }
             if r["target"] == NOTEBOOK
-            else {"query": r["query"], "error": r["error"]}
+            else {"query": r["query"], "error": client_value(r["error"])}
         )
         for r in rows
     }

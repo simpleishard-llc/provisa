@@ -6,6 +6,12 @@
     "open": "Open entity {{name}}",
     "intro": "Confirm the role of each column the term is grounded to. Each grounding with a role becomes a source; at least one name or identifier is needed.",
     "loading": "Loading the term's groundings...",
-    "hidden": "Groundings in domains you cannot read: {{count}}"
+    "hidden": "Groundings in domains you cannot read: {{count}}",
+    "tabs": "Term and entity",
+    "tabTerm": "Term",
+    "tabEntity": "Entity",
+    "kind_resolved": "Resolved entity",
+    "kind_keyed": "Keyed entity",
+    "openMap": "Open the entity map"
   }
 }

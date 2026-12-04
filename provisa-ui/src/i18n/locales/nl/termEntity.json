@@ -6,6 +6,12 @@
     "open": "Entiteit {{name}} openen",
     "intro": "Bevestig de rol van elke kolom waarin de term verankerd is. Elke verankering met een rol wordt een bron; er is minstens één naam of identificatie nodig.",
     "loading": "Verankeringen van de term laden...",
-    "hidden": "Verankeringen in domeinen die u niet kunt lezen: {{count}}"
+    "hidden": "Verankeringen in domeinen die u niet kunt lezen: {{count}}",
+    "tabs": "Term en entiteit",
+    "tabTerm": "Term",
+    "tabEntity": "Entiteit",
+    "kind_resolved": "Opgeloste entiteit",
+    "kind_keyed": "Entiteit met sleutel",
+    "openMap": "De entiteitenkaart openen"
   }
 }

@@ -33,15 +33,7 @@ import { NODE_GAP } from "../../provisa-graph/lanes";
 import { SIZE } from "../../provisa-graph/tokens";
 import { placedDiagram } from "./crossingFixtures";
 import { pickLights } from "../graphScene";
-import {
-  ASSOCIATION_CHAIN,
-  BREED_NAME,
-  KIN,
-  KIN2,
-  TEST,
-  TEST2,
-  TEST3,
-} from "./associationChain";
+import { ASSOCIATION_CHAIN, BREED_NAME, KIN, KIN2, TEST, TEST2, TEST3 } from "./associationChain";
 import { DATA, ENGINE_PRESETS as PRESETS, ENGINE_SCOPE } from "./fixture";
 
 const shownBy = (data: GraphData, preset: "all" | "ontology", expanded = new Set<string>()) =>
@@ -58,9 +50,9 @@ const focusedBy = (data: GraphData, focus: string, depth: number) =>
   );
 
 const lanesOf = (d: ReturnType<typeof laneDiagram>) => {
-  const out: Record<Lane, string[]> = { term: [], column: [], table: [], product: [] };
+  const out: Record<string, string[]> = Object.fromEntries(d.lanes.map((l) => [l, []]));
   for (const n of d.graph.nodes) out[d.lane.get(n.id) as Lane].push(n.id);
-  for (const l of Object.keys(out) as Lane[]) out[l].sort();
+  for (const l of Object.keys(out)) out[l].sort();
   return out;
 };
 
@@ -267,7 +259,13 @@ describe("the optional product lane", () => {
 
 describe("the diagram as Mermaid", () => {
   const title = (l: Lane) =>
-    ({ term: "Terms", column: "Columns", table: "Tables", product: "Products" })[l];
+    ({
+      entity: "Entities",
+      term: "Terms",
+      column: "Columns",
+      table: "Tables",
+      product: "Products",
+    })[l];
   const more = (n: number) => `+${n} columns`;
 
   it("is a flowchart LR with one subgraph per lane drawn", () => {
@@ -635,7 +633,7 @@ describe("what a selected term lights, associations included", () => {
       const in3d = (id: string) =>
         ASSOCIATION_CHAIN.nodes.find((n) => n.id === id && n.type === "column")?.parent ?? id;
       const joined = new Set([TEST3]);
-      for (let grew = true; grew; ) {
+      for (let grew = true; grew;) {
         grew = false;
         for (const e of shown.edges)
           for (const [x, y] of [
@@ -672,8 +670,15 @@ describe("where a hover card goes", () => {
 
   it("stays off the lines as well as the nodes", () => {
     // A line running across the right of the pointer; nodes nowhere near.
-    const lines: [At, At][] = [[{ x: 520, y: 300 }, { x: 900, y: 520 }]];
-    expect(tipPlacement(point(500, 400), size, { boxes: [], lines }, win).startsWith("right")).toBe(false);
+    const lines: [At, At][] = [
+      [
+        { x: 520, y: 300 },
+        { x: 900, y: 520 },
+      ],
+    ];
+    expect(tipPlacement(point(500, 400), size, { boxes: [], lines }, win).startsWith("right")).toBe(
+      false,
+    );
   });
 
   it("clears the node hovered, not just the pointer inside it", () => {

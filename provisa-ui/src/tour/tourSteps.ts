@@ -250,9 +250,10 @@ export const PET_STORE_DEMO_SQL =
 const PYTHON_DEMO_QUERY = `provisa_client.query(\n    '${PET_STORE_DEMO_SQL}'\n)`;
 const PYTHON_DEMO_CODE = `import provisa_client\nprovisa_client.sign_in()\n\n${PYTHON_DEMO_QUERY}\n`;
 // One cell after the notebook's own starter cell (liteBridge NOTEBOOK_STARTER), whole in itself: a
-// kernel the visitor restarted has the client again before the statement runs.
+// kernel gives only the cell magics for free, so the cell imports and signs in the client before
+// the statement runs, even in a kernel the visitor restarted.
 const NOTEBOOK_DEMO_CELLS = [
-  `%pip install provisa-client\nimport provisa_client\n\n${PYTHON_DEMO_QUERY}`,
+  `%pip install provisa-client\nimport provisa_client\nprovisa_client.sign_in()\n\n${PYTHON_DEMO_QUERY}`,
 ];
 
 export const LINEAGE_DEMO_SQL =
