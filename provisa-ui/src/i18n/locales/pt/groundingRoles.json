@@ -4,7 +4,8 @@
       "name": "Nome",
       "identifier": "Identificador",
       "attribute": "Atributo",
-      "alias": "Alias"
+      "alias": "Alias",
+      "key": "Chave autoritativa"
     },
     "none": "Não é fonte",
     "columnOf": "Ancora {{term}} · {{type}} · sugerido: {{suggested}}",
@@ -27,6 +28,6 @@
     "referencesHelp": "Uma chave estrangeira: referencia a linha do hub da entidade pelo seu relacionamento e não assume nenhum papel.",
     "noGroundings": "O termo não está ancorado em nenhuma coluna que você possa ler.",
     "noSuggestion": "nenhum papel",
-    "keyLocates": "Uma chave inteira da sua tabela: localiza as linhas da tabela e nunca é uma ancoragem."
+    "keyLocates": "Uma chave da sua tabela: localiza as linhas da tabela. Como chave autoritativa torna a entidade com chave, um registro de entidade por linha."
   }
 }

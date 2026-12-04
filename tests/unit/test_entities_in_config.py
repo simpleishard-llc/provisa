@@ -250,7 +250,8 @@ async def test_an_unset_setting_is_written_back_as_unset(control_plane, monkeypa
 @pytest.mark.parametrize(
     ("change", "named"),
     [
-        ({"kind": "keyed"}, "entity 'party': kind 'keyed' is not built yet"),
+        # REQ-2281 (amended 2026-12-03): a keyed entity is its one authoritative key's.
+        ({"kind": "keyed"}, "entity 'party': Term 'party' has no authoritative key grounding"),
         (
             {"groundings": [{"table": "nowhere", "column": "x", "role": "name"}]},
             "entity 'party': names table 'nowhere'",
@@ -277,6 +278,176 @@ async def test_a_declaration_the_store_refuses_is_refused_by_name(
     async with _store(control_plane, monkeypatch) as conn:
         with pytest.raises(ValueError, match=named.replace("(", r"\(")):
             await _apply(conn, _raw({**ENTITY, **change}))
+
+
+#: REQ-2281 (amended 2026-12-03, column aliases): a delimited alias column, its text split on the
+#: separator the grounding states.
+DELIMITED: dict[str, Any] = {
+    "table": "customers",
+    "column": "nicknames",
+    "role": "alias",
+    "separator": ";",
+}
+
+
+def _alias_raw(*groundings: dict[str, Any]) -> dict[str, Any]:
+    """A configuration whose ``party`` entity is the customers' full name plus ``groundings``, the
+    customers table holding a varchar ``nicknames`` and a text array ``handles`` column."""
+    raw = _raw({"groundings": [ENTITY["groundings"][2], *groundings]})
+    [customers] = [t for t in raw["tables"] if t["table"] == "customers"]
+    customers["columns"] += [
+        {"name": "nicknames", "data_type": "varchar", "visible_to": ["r"]},
+        {"name": "handles", "data_type": "text[]", "visible_to": ["r"]},
+    ]
+    return raw
+
+
+async def _separators(conn) -> dict[str, str | None]:
+    rows = (
+        await conn.execute_core(
+            select(entity_groundings.c.column_name, entity_groundings.c.separator)
+        )
+    ).fetchall()
+    return {r.column_name: r.separator for r in rows}
+
+
+async def test_a_delimited_alias_grounding_carries_its_separator_and_is_written_back(
+    control_plane, monkeypatch
+):
+    from provisa.core.store_config import store_model, with_store_model
+
+    async with _store(control_plane, monkeypatch) as conn:
+        raw = _alias_raw(DELIMITED)
+        await _apply(conn, raw)
+        assert await _separators(conn) == {"full_name": None, "nicknames": ";"}
+        model = await store_model(conn)
+        [block] = _blocks(model)
+        assert DELIMITED in block["groundings"]
+        await _apply(conn, with_store_model(raw, model))
+        assert await _separators(conn) == {"full_name": None, "nicknames": ";"}
+
+
+@pytest.mark.parametrize(
+    ("grounding", "named"),
+    [
+        # A separator is the delimited alias kind's alone: never on another role ...
+        (
+            {"table": "customers", "column": "nicknames", "role": "name", "separator": ";"},
+            "entity 'party': Only an alias column states a separator",
+        ),
+        # ... nor on a text array alias, whose elements are its aliases already ...
+        (
+            {"table": "customers", "column": "handles", "role": "alias", "separator": ";"},
+            "entity 'party': Column 'handles' holds arrays of text",
+        ),
+        # ... and an empty one splits nothing.
+        (
+            {**DELIMITED, "separator": ""},
+            "entity 'party': A separator is the text an alias column's values are split on",
+        ),
+    ],
+)
+async def test_a_separator_outside_the_delimited_alias_kind_is_refused_by_name(
+    control_plane, monkeypatch, grounding, named
+):
+    async with _store(control_plane, monkeypatch) as conn:
+        with pytest.raises(ValueError, match=named):
+            await _apply(conn, _alias_raw(grounding))
+
+
+#: REQ-2281 (amended 2026-12-03, AN ENTITY MAY BE KEYED BY ITS AUTHORITATIVE SOURCE): an inquiry has
+#: no name; its table's key is the entity's identity.
+KEYED: dict[str, Any] = {
+    "kind": "keyed",
+    "groundings": [{"table": "inquiries", "column": "id", "role": "key"}],
+    "canonical": [{"table": "inquiries", "column": "id"}],
+}
+#: The inquiries table's Class term, which holds its key (REQ-2141): a key follows its table's
+#: class and is never moved to another term.
+INQUIRY: dict[str, Any] = {
+    "name": "inquiry",
+    "definition": "A prospective adopter's question",
+    "domains": ["sales"],
+}
+
+
+def _keyed_raw(block: dict[str, Any]) -> dict[str, Any]:
+    raw = _raw()
+    raw["glossary_terms"] = [{**INQUIRY, "entity": block}]
+    raw["tables"].append(_table("sales", "inquiries", ["subject"]))
+    return raw
+
+
+async def test_a_keyed_entity_is_declared_by_its_authoritative_key_alone(
+    control_plane, monkeypatch
+):
+    from provisa.core.store_config import store_model, with_store_model
+
+    async with _store(control_plane, monkeypatch) as conn:
+        raw = _keyed_raw(KEYED)
+        await _apply(conn, raw)
+        entity = await store.get_entity(conn, "inquiry")
+        assert entity is not None
+        assert entity["kind"] == "keyed"
+        assert await _grounded(conn) == {("inquiries", "id", "key", None, None)}
+        inquiries = int(
+            (
+                await conn.execute_core(
+                    select(registered_tables.c.id).where(
+                        registered_tables.c.table_name == "inquiries"
+                    )
+                )
+            ).scalar_one()
+        )
+        # The authoritative source is the keyed entity's one canonical source.
+        assert entity["canonical"] == [{"table_id": inquiries, "column_name": "id"}]
+        model = await store_model(conn)
+        assert _blocks(model) == [{**KEYED, "block_size_limit": 1000}]
+        await _apply(conn, with_store_model(raw, model))
+        assert await _grounded(conn) == {("inquiries", "id", "key", None, None)}
+
+
+async def test_a_keyed_entity_declaring_no_canonical_source_takes_its_authoritative_key(
+    control_plane, monkeypatch
+):
+    async with _store(control_plane, monkeypatch) as conn:
+        await _apply(conn, _keyed_raw({"kind": "keyed", "groundings": KEYED["groundings"]}))
+        entity = await store.get_entity(conn, "inquiry")
+        assert entity is not None
+        assert [c["column_name"] for c in entity["canonical"]] == ["id"]
+
+
+@pytest.mark.parametrize(
+    ("block", "named"),
+    [
+        # An authoritative key has no key space.
+        (
+            {
+                "kind": "keyed",
+                "groundings": [
+                    {"table": "inquiries", "column": "id", "role": "key", "key_space": "inquiry"}
+                ],
+            },
+            "entity 'inquiry': A name, an alias and an authoritative key have no key space",
+        ),
+        # A resolved entity takes no authoritative key.
+        (
+            {"groundings": KEYED["groundings"]},
+            "entity 'inquiry': Term 'inquiry' has no text grounding",
+        ),
+        # A keyed entity's one canonical source is its authoritative key.
+        (
+            {**KEYED, "canonical": [{"table": "inquiries", "column": "subject"}]},
+            "entity 'inquiry': Entity 'inquiry' is keyed",
+        ),
+    ],
+)
+async def test_a_keyed_declaration_the_store_refuses_is_refused_by_name(
+    control_plane, monkeypatch, block, named
+):
+    async with _store(control_plane, monkeypatch) as conn:
+        with pytest.raises(ValueError, match=named):
+            await _apply(conn, _keyed_raw(block))
 
 
 async def test_an_entity_declared_twice_is_refused_by_name(control_plane, monkeypatch):
@@ -432,3 +603,29 @@ async def test_an_environment_tree_carries_the_entity_and_a_deploy_writes_it_bac
     async with _store(control_plane, monkeypatch) as conn:
         assert await _grounded(conn) == held
         assert _blocks(await store_model(conn)) == written
+
+
+async def test_an_environment_tree_carries_a_delimited_alias_separator_and_a_deploy_writes_it_back(
+    control_plane, monkeypatch
+):
+    from sqlalchemy import delete
+
+    from provisa.core.env_deploy import deploy_tree
+    from provisa.core.env_project import project
+    from provisa.core.schema_org import entities, entity_aliases
+
+    async with _store(control_plane, monkeypatch) as conn:
+        await _apply(conn, _alias_raw(DELIMITED))
+        tree = await project(conn, "org_default")
+    grounded = {g["column_name"]: g for g in tree["sales/tables/customers.yaml"]["groundings"]}
+    assert (grounded["nicknames"]["role"], grounded["nicknames"]["separator"]) == ("alias", ";")
+    assert grounded["full_name"].get("separator") is None
+
+    db = control_plane.org()
+    async with db.acquire() as conn:
+        await conn.execute_core(delete(entity_aliases))
+        await conn.execute_core(delete(entity_groundings))
+        await conn.execute_core(delete(entities))
+    await deploy_tree(db, "default", None, tree, ref="test")
+    async with _store(control_plane, monkeypatch) as conn:
+        assert await _separators(conn) == {"full_name": None, "nicknames": ";"}

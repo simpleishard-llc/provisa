@@ -1001,11 +1001,14 @@ glossary_term_edges = Table(
     Column("rel_type", Text, nullable=False),
     # REQ-2281 rule 3 (amended 2026-12-03): the optional name its entity edges are served under.
     Column("alias", Text),
-    # REQ-2281 rule 2 (amended 2026-12-03): proposed by a table relationship's kind, or confirmed.
+    # REQ-2281 rule 2 (amended 2026-12-03): proposed by a table relationship's kind, confirmed, or
+    # rejected by a steward (kept, so the kind never proposes it again).
     Column("status", Text, nullable=False, server_default="confirmed"),
     Column("tenant_id", Uuid),
     UniqueConstraint("from_term_id", "to_term_id", "rel_type"),
-    CheckConstraint("status IN ('proposed', 'confirmed')", name="glossary_term_edges_status_check"),
+    CheckConstraint(
+        "status IN ('proposed', 'confirmed', 'rejected')", name="glossary_term_edges_status_check"
+    ),
     CheckConstraint(
         "rel_type IN ('KIND_OF', 'RELATED_TO', 'PART_OF', 'SYNONYM_OF', "
         "'VALID_VALUE_OF', 'DERIVED_FROM', 'REPLACES', 'PREFERRED_TERM_FOR', "
@@ -1148,17 +1151,17 @@ entity_groundings = Table(
     Column("confirmed_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     Column("tenant_id", Uuid),
     CheckConstraint(
-        "role IN ('name', 'identifier', 'surrogate', 'attribute', 'alias')",
+        "role IN ('name', 'identifier', 'surrogate', 'attribute', 'alias', 'key')",
         name="entity_groundings_role_check",
     ),
     CheckConstraint(
         "survivorship IN ('most_complete', 'most_recent')",
         name="entity_groundings_survivorship_check",
     ),
-    # REQ-2281 (amended 2026-12-02): a name and a surrogate have no key space; nor an alias
-    # (amended 2026-12-03).
+    # REQ-2281 (amended 2026-12-02): a name and a surrogate have no key space; nor an alias or an
+    # authoritative key (amended 2026-12-03).
     CheckConstraint(
-        "(role = 'name' OR role = 'surrogate' OR role = 'alias') = (key_space IS NULL)",
+        "(role = 'name' OR role = 'surrogate' OR role = 'alias' OR role = 'key') = (key_space IS NULL)",
         name="entity_groundings_role_key_space",
     ),
     CheckConstraint(
@@ -1608,6 +1611,20 @@ contract_type_checks = Table(
     Column("outcome", Text, nullable=False),
     Column("failing", JSON, nullable=False),
     CheckConstraint("outcome IN ('pass', 'fail')", name="contract_type_checks_outcome_check"),
+)
+
+# REQ-2371 (amended 2026-12-03, kind checks run on demand and on a schedule): the latest scheduled
+# run of the relationship kind checks (provisa.scheduler.relationship_checks): when it ran, how many
+# findings each check listed, and how many checks it did not run for want of a read right. Counts
+# only, never a value: what a check finds is listed to a reader under their own role.
+relationship_check_runs = Table(
+    "relationship_check_runs",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=False),
+    Column("ran_at", DateTime(timezone=True), nullable=False),
+    Column("counts", JSON, nullable=False),
+    Column("unread", Integer, nullable=False),
+    CheckConstraint("id = 1", name="relationship_check_runs_id_check"),
 )
 
 relationship_candidates = Table(

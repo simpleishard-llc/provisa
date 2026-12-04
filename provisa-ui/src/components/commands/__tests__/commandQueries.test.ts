@@ -257,14 +257,16 @@ describe("a SQL expression function, which answers one value (REQ-2168)", () => 
   });
 });
 
-describe("MCP: the command's tool, asked in the MCP chat", () => {
+describe("MCP: the command's tool, called by the MCP chat's call_command", () => {
   const served = { ...SERVED, names: { ...SERVED.names, mcp: "enrich_tool" } };
 
   it("a read is sent at once, naming the tool and the arguments given", () => {
     expect(commandQueryLink("mcp", ENRICH, served, reader, values(asRows), ASK)).toEqual({
       to: "/explore",
       state: {
-        mcpQuestion: `Call enrich_tool with {"input":${JSON.stringify(ROWS)},"factor":1.5}`,
+        mcpQuestion:
+          `Call call_command with {"name":"enrich_tool",` +
+          `"arguments":{"input":${JSON.stringify(ROWS)},"factor":1.5}}`,
       },
     });
   });
@@ -278,7 +280,7 @@ describe("MCP: the command's tool, asked in the MCP chat", () => {
     const given = { order_id: { kind: "scalar", value: 7 } } as Record<string, ArgValue>;
     expect(commandQueryLink("mcp", refund, served, reader, given, ASK)).toEqual({
       to: "/explore",
-      state: { mcpDraft: `Call enrich_tool with {"order_id":7}` },
+      state: { mcpDraft: `Call call_command with {"name":"enrich_tool","arguments":{"order_id":7}}` },
     });
   });
 });

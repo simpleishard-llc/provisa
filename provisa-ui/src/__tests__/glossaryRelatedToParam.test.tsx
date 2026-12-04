@@ -101,6 +101,7 @@ const detailOf = (term: GlossaryTermSummary): GlossaryTermDetail => ({
   edges_out: [],
   edges_in: [],
   uncovered: [],
+  edges_rejected: [],
   experts: [],
   tags: [],
   pending_on: [],
@@ -117,6 +118,7 @@ const CHURN_DETAIL: GlossaryTermDetail = {
   ...detailOf(CHURN),
   edges_in: [{ term_id: 1, rel_type: "RELATED_TO", name: "Revenue", domains: [] }],
   uncovered: [],
+  edges_rejected: [],
 };
 
 describe("the RELATED_TO review link", () => {

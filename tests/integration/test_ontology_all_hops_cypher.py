@@ -94,6 +94,8 @@ def _label_map(catalog: str, schema: str) -> CypherLabelMap:
                 type_name="TermEdges",
                 source_columns=("from_term_id",),
                 target_columns=("to_term_id",),
+                source_types=(("integer", "integer"),),
+                target_types=(("integer", "integer"),),
                 type_column="rel_type",
                 type_value=t,
                 attributes={},

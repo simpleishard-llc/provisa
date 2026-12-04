@@ -46,6 +46,7 @@ from typing import Any
 
 from provisa.api.mcp import (
     admin_api,
+    command_tools,
     docs_tools,
     model_tool_specs,
     polly_files,
@@ -359,6 +360,24 @@ _TOOLS: list[Any] = [
                 "file_format": {"type": "string", "enum": ["csv", "parquet"]},
             },
             "required": ["sql"],
+        },
+    },
+    {
+        # REQ-2246: a command's MCP tool, which the MCP server lists for each command the role
+        # sees; the chat calls one by name instead of listing them all.
+        "name": "call_command",
+        "description": (
+            "Call a command the user's role is served, by the name of its MCP tool, with its "
+            "arguments by name (an empty object when it takes none), as the user; returns its "
+            "rows."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string"},
+                "arguments": {"type": "object"},
+            },
+            "required": ["name", "arguments"],
         },
     },
     {
@@ -1697,8 +1716,12 @@ _SYSTEM = (
     "backticked -- and relate nodes only along the typed, directed relationships it lists, e.g. "
     "`(o:Shop:Orders)-[:PLACED_BY]->(c:Shop:Customers)`. Write a pattern as one path, e.g. "
     "`(o:Shop:Orders)<-[:ON_ORDER]-(i:Shop:OrderItems)-[:OF_PRODUCT]->(p:Shop:Products)`, or one "
-    "MATCH per path: comma-separated patterns do not parse here, an untyped `--` or `-[]-` "
-    "matches every relationship, and a join on columns in WHERE draws no relationship. "
+    "MATCH per path: comma-separated patterns do not parse here, and a join on columns in WHERE "
+    "draws no relationship. Name every reference (REQ-2376): every node its label and every "
+    "relationship its type, a variable-length path its types and an upper bound, e.g. "
+    "`-[:KNOWS*1..3]-` -- never `(n)`, `()`, `--`, `-[r]-` or `-[*]-`, which reach only what the "
+    "user's domain filter selects; a node may be written bare only as a variable a labelled node "
+    "binds earlier. A /graph navigate or a drawing with a wildcard is refused. "
     "A statement for the Graph page that matches a path binds every relationship on it and "
     "returns it with the nodes, e.g. `MATCH (l:Poems:Line)-[e:EVOKES]->(t:Poems:Theme) RETURN l, "
     "e, t`: returning only the nodes draws no edges, so the page can neither connect nor group "
@@ -2225,6 +2248,8 @@ async def _dispatch_tool(
         if quote_error is not None:
             result["sql_note"] = _unquoted_note(quote_error)
         return result
+    if name == "call_command":  # REQ-2246
+        return await command_tools.call_served(state, role, args["name"], args["arguments"])
     if name == "render_graph":
         return await _render_graph(
             state, role, args["cypher"], args.get("layout", "force"), request=request

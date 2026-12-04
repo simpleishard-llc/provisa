@@ -586,6 +586,7 @@ def changes(monkeypatch):
     bound in org ``acme``, and each change the command makes recorded instead of made."""
     from provisa.api import data_change_commands, graph_session
     from provisa.api.admin import environment_data_router, profiler_router, synthetic_router
+    from provisa.api.org_runtime import OrgRegistry
     from provisa.core.builtin_commands import declared
 
     functions = {}
@@ -633,8 +634,13 @@ def changes(monkeypatch):
         rls_contexts={},
         model_stamp="stamp",
         admin_db=None,
+        # the app's org runtimes, which client_text reads to name a table in a message; none built
+        org_registry={},
         roles=roles,
         contexts={r: SimpleNamespace(tables={}) for r in roles},
+        # client_text renders a command's message in the org's model names; ``acme`` has no
+        # model built, so its registry holds no runtime and the text is told unchanged.
+        org_registry=OrgRegistry(),
     )
     # the admin routes' own right checks read the app's roles
     monkeypatch.setattr("provisa.api.app.state", state)
@@ -1265,3 +1271,76 @@ class TestCatalogReads:
             "role": {"id": "a", "description": "d"},
             "can_switch_to": [],
         }
+
+
+# -- the MCP chat's call_command: a command's MCP tool, called by name (REQ-2246) -----------------
+
+
+async def _chat_call(state, role: str, name: str, arguments: dict) -> dict:
+    from provisa.api.mcp.chat import _dispatch_tool
+
+    return await _dispatch_tool(
+        state, role, "call_command", {"name": name, "arguments": arguments}, scope=None
+    )
+
+
+class TestChatCallsACommand:
+    def test_the_chat_offers_call_command(self):
+        from provisa.api.mcp.chat import _TOOLS
+
+        [spec] = [t for t in _TOOLS if t["name"] == "call_command"]
+        assert spec["input_schema"]["required"] == ["name", "arguments"]
+
+    def test_a_system_commands_mcp_name_is_its_tool_face(self):
+        from provisa.api.mcp import command_tools
+        from provisa.core.builtin_commands import declared
+
+        shipped = {f["name"]: f for f in declared()}
+        for tool, command in tool_commands.COMMAND_OF.items():
+            assert command_tools.mcp_name(shipped[command]) == tool
+
+    async def test_the_list_schemas_link_runs_in_the_chat_and_returns_rows(self, state, catalog):
+        """The Commands page's MCP link for provisa.list_schemas asks the chat to call
+        call_command with its MCP name, list_schemas: the chat answers its rows, as the caller."""
+        answer = await _chat_call(state, "analyst", "list_schemas", {})
+        assert answer == {"rows": _SCHEMAS}
+        assert catalog == [("list_schemas", "analyst")]
+
+    async def test_a_role_not_granted_the_command_is_refused(self, state, catalog):
+        from provisa.api.errors import ApiError
+
+        with pytest.raises(ApiError, match="Unknown command"):
+            await _chat_call(state, "outsider", "list_schemas", {})
+        assert catalog == []
+
+    async def test_a_registered_command_is_called_by_its_mcp_binding(self, state, monkeypatch):
+        from provisa.api.data import action_exec
+
+        state.tracked_functions["archive_orders"] = {
+            "name": "archive_orders",
+            "domain_id": "meta",
+            "kind": "mutation",
+            "impl_kind": "python",
+            "arguments": [{"name": "before", "type": "date"}],
+            "visible_to": ["analyst"],
+            "language_bindings": {"mcp": {"name": "archive_old_orders"}},
+        }
+        # a registered command needs command_execution (REQ-870)
+        state.roles["analyst"]["capabilities"].append("command_execution")
+        ran: list[tuple] = []
+
+        async def invoke(name, args, st, role):
+            ran.append((name, args, role))
+            return [{"archived": 3}]
+
+        monkeypatch.setattr(action_exec, "invoke_tracked_function", invoke)
+        answer = await _chat_call(state, "analyst", "archive_old_orders", {"before": "2026-01-31"})
+        assert answer == {"rows": [{"archived": 3}]}
+        assert ran == [("archive_orders", {"before": "2026-01-31"}, "analyst")]
+
+    async def test_a_name_no_tool_is_bound_to_is_refused_by_name(self, state):
+        from provisa.api.mcp.command_tools import UnknownTool
+
+        # the registered name of a command excluded from MCP is no tool
+        with pytest.raises(UnknownTool, match="provisa.list_schemas"):
+            await _chat_call(state, "analyst", "provisa.list_schemas", {})

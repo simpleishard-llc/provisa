@@ -95,6 +95,8 @@ _ADDED_AFTER_THE_SPLIT = frozenset(
         "alias",  # REQ-1385: a table's alias, its model name for SPARQL's IRIs
         "property_aliases",  # REQ-1385: each aliased column's alias, its model name
         "relation_kind",  # REQ-2371: the declaring relationship's kind, read by SPARQL's reasoner
+        "source_types",  # REQ-1586: a junction pair's types, cast where not coercible
+        "target_types",  # REQ-1586
     }
 ) | frozenset(
     # Dropped after the split: labels are case-sensitive (openCypher), so no case-folding index of

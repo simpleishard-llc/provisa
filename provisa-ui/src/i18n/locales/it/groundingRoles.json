@@ -4,7 +4,8 @@
       "name": "Nome",
       "identifier": "Identificatore",
       "attribute": "Attributo",
-      "alias": "Alias"
+      "alias": "Alias",
+      "key": "Chiave autorevole"
     },
     "none": "Non è una fonte",
     "columnOf": "Ancora {{term}} · {{type}} · suggerito: {{suggested}}",
@@ -27,6 +28,6 @@
     "referencesHelp": "Una chiave esterna: fa riferimento alla riga dell'hub dell'entità tramite la sua relazione e non assume alcun ruolo.",
     "noGroundings": "Il termine non è ancorato a nessuna colonna che puoi leggere.",
     "noSuggestion": "nessun ruolo",
-    "keyLocates": "Una chiave intera della sua tabella: individua le righe della tabella e non è mai un ancoraggio."
+    "keyLocates": "Una chiave della sua tabella: individua le righe della tabella. Come chiave autorevole rende l'entità con chiave, un record di entità per riga."
   }
 }

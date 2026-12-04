@@ -12,12 +12,13 @@
 // the edges table relationships' kinds propose, marked Proposed, each with a Confirm action for a
 // curator that confirms it as proposed (no type is picked). A confirmed edge is shown plainly; a
 // reader who may not curate sees the mark and no action. A PART_OF or RELATED_TO edge from a term
-// to itself is listed once.
+// to itself is listed once. A curator may reject a proposal instead; a rejected edge is listed only
+// under Rejected, where a curator restores it to a proposal.
 
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "../../../test-utils/render";
 import i18n from "../../../i18n";
-import type { GlossaryEdge, GlossaryTermDetail } from "../../../api/glossary";
+import type { GlossaryEdge, GlossaryRejectedEdge, GlossaryTermDetail } from "../../../api/glossary";
 import { GlossaryRelationships } from "../GlossaryRelationships";
 
 const t = i18n.getFixedT("en");
@@ -32,7 +33,11 @@ const edge = (over: Partial<GlossaryEdge>): GlossaryEdge => ({
   ...over,
 });
 
-const detail = (edges_out: GlossaryEdge[], edges_in: GlossaryEdge[] = []) =>
+const detail = (
+  edges_out: GlossaryEdge[],
+  edges_in: GlossaryEdge[] = [],
+  edges_rejected: GlossaryRejectedEdge[] = [],
+) =>
   ({
     id: 1,
     name: "order line",
@@ -40,11 +45,15 @@ const detail = (edges_out: GlossaryEdge[], edges_in: GlossaryEdge[] = []) =>
     edges_out,
     edges_in,
     uncovered: [],
+    edges_rejected,
   }) as unknown as GlossaryTermDetail;
+
+type Move = (from: number, to: number, rel: GlossaryEdge["rel_type"]) => Promise<void>;
 
 const view = (
   shown: GlossaryTermDetail,
-  confirmGlossaryEdge?: (from: number, to: number, rel: GlossaryEdge["rel_type"]) => Promise<void>,
+  confirmGlossaryEdge?: Move,
+  more: { rejectGlossaryEdge?: Move; restoreGlossaryEdge?: Move } = {},
 ) => (
   <GlossaryRelationships
     detail={shown}
@@ -66,6 +75,8 @@ const view = (
     removeGlossaryEdge={vi.fn()}
     addGlossaryEdge={vi.fn()}
     confirmGlossaryEdge={confirmGlossaryEdge}
+    rejectGlossaryEdge={more.rejectGlossaryEdge}
+    restoreGlossaryEdge={more.restoreGlossaryEdge}
   />
 );
 
@@ -92,15 +103,66 @@ describe("proposed term edges", () => {
   });
 
   it("shows a confirmed edge without a mark or an action", () => {
-    render(view(detail([edge({})]), vi.fn()));
+    render(view(detail([edge({})]), vi.fn(), { rejectGlossaryEdge: vi.fn() }));
     expect(screen.queryByTestId("glossary-edge-out-proposed-2-PART_OF")).toBeNull();
     expect(screen.queryByTestId("glossary-edge-out-confirm-2-PART_OF")).toBeNull();
+    expect(screen.queryByTestId("glossary-edge-out-reject-2-PART_OF")).toBeNull();
   });
 
-  it("offers no Confirm to a reader who may not curate", () => {
+  it("offers no Confirm or Reject to a reader who may not curate", () => {
     render(view(detail([edge({ status: "proposed" })])));
     expect(screen.getByTestId("glossary-edge-out-proposed-2-PART_OF")).toBeInTheDocument();
     expect(screen.queryByTestId("glossary-edge-out-confirm-2-PART_OF")).toBeNull();
+    expect(screen.queryByTestId("glossary-edge-out-reject-2-PART_OF")).toBeNull();
+  });
+
+  it("rejects a proposed edge from its own from term, beside Confirm", async () => {
+    const reject = vi.fn().mockResolvedValue(undefined);
+    render(
+      view(
+        detail(
+          [edge({ status: "proposed" })],
+          [edge({ term_id: 3, name: "status", rel_type: "VALID_VALUE_OF", status: "proposed" })],
+        ),
+        vi.fn(),
+        { rejectGlossaryEdge: reject },
+      ),
+    );
+    expect(screen.getByTestId("glossary-edge-out-reject-2-PART_OF")).toHaveTextContent("Reject");
+    fireEvent.click(screen.getByTestId("glossary-edge-out-reject-2-PART_OF"));
+    await waitFor(() => expect(reject).toHaveBeenCalledWith(1, 2, "PART_OF"));
+    fireEvent.click(screen.getByTestId("glossary-edge-in-reject-3-VALID_VALUE_OF"));
+    await waitFor(() => expect(reject).toHaveBeenCalledWith(3, 1, "VALID_VALUE_OF"));
+  });
+
+  it("lists rejected edges only under Rejected, each restorable by a curator", async () => {
+    const restore = vi.fn().mockResolvedValue(undefined);
+    const rejected: GlossaryRejectedEdge[] = [
+      { ...edge({ status: "rejected" }), direction: "out" },
+      {
+        ...edge({ term_id: 3, name: "status", rel_type: "VALID_VALUE_OF", status: "rejected" }),
+        direction: "in",
+      },
+    ];
+    render(view(detail([], [], rejected), vi.fn(), { restoreGlossaryEdge: restore }));
+    expect(screen.queryByTestId("glossary-edge-out-2-PART_OF")).toBeNull();
+    expect(screen.getByTestId("glossary-edges-rejected")).toHaveTextContent("Rejected");
+    expect(screen.getByTestId("glossary-edge-rejected-out-2-PART_OF")).toHaveTextContent(
+      "order line",
+    );
+    fireEvent.click(screen.getByTestId("glossary-edge-restore-out-2-PART_OF"));
+    await waitFor(() => expect(restore).toHaveBeenCalledWith(1, 2, "PART_OF"));
+    fireEvent.click(screen.getByTestId("glossary-edge-restore-in-3-VALID_VALUE_OF"));
+    await waitFor(() => expect(restore).toHaveBeenCalledWith(3, 1, "VALID_VALUE_OF"));
+  });
+
+  it("shows rejected edges without Restore to a reader who may not curate", () => {
+    const rejected: GlossaryRejectedEdge[] = [
+      { ...edge({ status: "rejected" }), direction: "out" },
+    ];
+    render(view(detail([], [], rejected)));
+    expect(screen.getByTestId("glossary-edge-rejected-out-2-PART_OF")).toBeInTheDocument();
+    expect(screen.queryByTestId("glossary-edge-restore-out-2-PART_OF")).toBeNull();
   });
 
   it("lists an edge from the term to itself once", () => {

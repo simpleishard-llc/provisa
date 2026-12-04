@@ -107,7 +107,13 @@ export interface GlossaryEdge {
   domains: string[];
 }
 
-export type GlossaryEdgeStatus = "proposed" | "confirmed";
+export type GlossaryEdgeStatus = "proposed" | "confirmed" | "rejected";
+
+/** REQ-2281 rule 2: a proposal a steward rejected, read only on the term's rejected list.
+ * ``direction`` is the side this term is on: "out" when it is the edge's from term. */
+export interface GlossaryRejectedEdge extends GlossaryEdge {
+  direction: "out" | "in";
+}
 
 export interface GlossaryExpert {
   user_id: string;
@@ -132,6 +138,8 @@ export interface GlossaryTermDetail extends GlossaryTermSummary {
    * no term edge covers, rolled up from narrower terms; ``relationships`` lists those whose tables
    * the caller reads. */
   uncovered: UncoveredWith[];
+  /** REQ-2281 rule 2: the rejected proposals either side of the term, to restore. */
+  edges_rejected: GlossaryRejectedEdge[];
   experts: GlossaryExpert[];
   // REQ-2145: the tags on the term (pii), which every column it holds carries.
   tags: { tag_id: string; reason: string | null }[];
@@ -490,20 +498,34 @@ export async function setGlossaryEdgeAlias(
   if (!res.ok) throw await mutationError(res, "setGlossaryEdgeAlias");
 }
 
-/** REQ-2281 rule 2 (amended 2026-12-03): confirm a term edge a table relationship's kind
- * proposed; its type stays as proposed. */
-export async function confirmGlossaryEdge(
+// REQ-2281 rule 2: one steward act on a term edge's status.
+async function moveGlossaryEdge(
+  act: "confirm" | "reject" | "restore",
+  op: string,
   termId: number,
   toTermId: number,
   relType: GlossaryRelType,
 ): Promise<void> {
-  const res = await fetch(`${API_BASE}/admin/glossary/terms/${termId}/edges/confirm`, {
+  const res = await fetch(`${API_BASE}/admin/glossary/terms/${termId}/edges/${act}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ to_term_id: toTermId, rel_type: relType }),
   });
-  if (!res.ok) throw await mutationError(res, "confirmGlossaryEdge");
+  if (!res.ok) throw await mutationError(res, op);
 }
+
+/** REQ-2281 rule 2 (amended 2026-12-03): confirm a term edge a table relationship's kind
+ * proposed; its type stays as proposed. */
+export const confirmGlossaryEdge = (termId: number, toTermId: number, relType: GlossaryRelType) =>
+  moveGlossaryEdge("confirm", "confirmGlossaryEdge", termId, toTermId, relType);
+
+/** REQ-2281 rule 2: reject a proposed term edge; it stays rejected and is never proposed again. */
+export const rejectGlossaryEdge = (termId: number, toTermId: number, relType: GlossaryRelType) =>
+  moveGlossaryEdge("reject", "rejectGlossaryEdge", termId, toTermId, relType);
+
+/** REQ-2281 rule 2: restore a rejected term edge to a proposal. */
+export const restoreGlossaryEdge = (termId: number, toTermId: number, relType: GlossaryRelType) =>
+  moveGlossaryEdge("restore", "restoreGlossaryEdge", termId, toTermId, relType);
 
 // The relationship type is part of an edge's identity, so retyping is its own endpoint —
 // the server does the delete and the insert together rather than the UI doing both.

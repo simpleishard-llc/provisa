@@ -97,6 +97,7 @@ const detailOf = (term: GlossaryTermSummary): GlossaryTermDetail => ({
   edges_out: [],
   edges_in: [],
   uncovered: [],
+  edges_rejected: [],
   experts: [],
   tags: [],
   pending_on: [],

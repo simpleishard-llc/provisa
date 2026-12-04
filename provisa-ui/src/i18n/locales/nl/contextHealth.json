@@ -58,6 +58,11 @@
     "relationshipsNoEntityEdges": "Termranden tussen entiteiten zonder entiteitsranden",
     "relationshipsWaiting": "Tabelrelaties die wachten op goedkeuring van een term",
     "relationshipsProposed": "Voorgestelde termranden om te bevestigen",
-    "relationshipsKeyed": "Entiteiten op sleutel, nooit verdacht"
+    "relationshipsKeyed": "Entiteiten op sleutel, nooit verdacht",
+    "relationshipsScheduled": "Bevindingen bij de geplande uitvoering van {{when}}",
+    "relationshipsScheduledNone": "De geplande controles zijn nog niet uitgevoerd",
+    "entitiesTitle": "Entiteiten",
+    "entitiesResolved": "Over bronnen heen opgelost",
+    "entitiesKeyed": "Gesleuteld door een gezaghebbende bron"
   }
 }

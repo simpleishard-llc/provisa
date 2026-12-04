@@ -12,7 +12,7 @@
 // identifier's kind, an attribute's name; a name and an alias take none), an attribute's
 // survivorship rule and an alias text column's separator (amended 2026-12-03) -- as
 // GroundingRolesFields edits it and the server takes it. Amended 2026-12-02: there is no surrogate
-// role, and an integer key column is never a grounding.
+// role, and an integer key column is a grounding only as an authoritative key (amended 2026-12-03).
 
 import {
   GROUNDING_ROLES,
@@ -41,16 +41,24 @@ export function initialChoice(g: TermGrounding, suggest: boolean): GroundingRole
 }
 
 /** REQ-2281 (amended 2026-12-02): the roles grounding ``g`` is offered. An integer key column
- * (its table's key, declared or inferred) is offered none: it locates its table's rows. Another
- * integer column is an attribute, and an identifier only when the org declares a numeric code
- * kind; never a name, nor an alias (amended 2026-12-03: an alias column holds text or arrays of
- * text). */
+ * (its table's key, declared or inferred) is offered only the authoritative key (amended
+ * 2026-12-03): otherwise it locates its table's rows. A text key column is also offered the
+ * authoritative key, and any other column never is. Another integer column is an attribute, and an
+ * identifier only when the org declares a numeric code kind; never a name, nor an alias (amended
+ * 2026-12-03: an alias column holds text or arrays of text). */
 export function rolesFor(g: TermGrounding, kinds: IdentifierKind[]): GroundingRole[] {
-  if (!g.integer) return [...GROUNDING_ROLES];
-  if (g.key) return [];
+  const key: GroundingRole[] = g.key ? ["key"] : [];
+  if (!g.integer) return [...GROUNDING_ROLES.filter((r) => r !== "key"), ...key];
+  if (g.key) return key;
   return GROUNDING_ROLES.filter(
     (r) => r === "attribute" || (r === "identifier" && kinds.some((k) => k.numeric)),
   );
+}
+
+/** REQ-2281 (amended 2026-12-03): the kind of entity a set of choices makes -- keyed when one of
+ * them is an authoritative key, else resolved. */
+export function kindOf(choices: (GroundingRoleChoice | null)[]): "resolved" | "keyed" {
+  return choices.some((c) => c !== null && c.role === "key") ? "keyed" : "resolved";
 }
 
 /** The kinds an identifier of grounding ``g`` is chosen from: a numeric code kind only, for an
@@ -106,6 +114,7 @@ export function nearKinds(kinds: IdentifierKind[], typed: string): IdentifierKin
 export function choiceFor(g: TermGrounding, role: GroundingRole): GroundingRoleChoice {
   switch (role) {
     case "name":
+    case "key":
       return { role, key_space: null, survivorship: null };
     case "alias":
       return { role, key_space: null, survivorship: null, separator: null };
@@ -127,7 +136,7 @@ export function cleanChoice(c: GroundingRoleChoice): GroundingRoleChoice {
   const separator = c.separator === undefined || c.separator === "" ? null : c.separator;
   return {
     role: c.role,
-    key_space: c.role === "name" || c.role === "alias" ? null : key,
+    key_space: c.role === "name" || c.role === "alias" || c.role === "key" ? null : key,
     survivorship: c.role === "attribute" ? (c.survivorship ?? null) : null,
     separator: c.role === "alias" ? separator : null,
   };

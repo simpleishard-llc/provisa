@@ -276,6 +276,9 @@
     "confirmEdge": "確認",
     "uncoveredLabel": "這些術語之間沒有術語邊覆蓋的表關係",
     "uncoveredShort": "未覆蓋",
-    "noTermEdge": "無術語邊"
+    "noTermEdge": "無術語邊",
+    "rejectEdge": "拒絕",
+    "rejectedEdges": "已拒絕",
+    "restoreEdge": "還原"
   }
 }

@@ -63,7 +63,9 @@ class _Runtime(EngineRuntime):
 
     def __init__(self, routes_extra: dict | None = None) -> None:
         engine = build_engine("trino")
-        state = SimpleNamespace(replica_routes=_routes(engine.name, **(routes_extra or {})))
+        state = SimpleNamespace(
+            replica_routes=_routes(engine.name, **(routes_extra or {})), view_sql_map={}
+        )
         super().__init__(engine, state)
         self.statements: list[str] = []
         self.analyzed: list[tuple[str | None, str, str]] = []

@@ -165,11 +165,92 @@ _WHERE_OPS = {
     "_gte": lambda v, c: v is not None and v >= c,
     "_lt": lambda v, c: v is not None and v < c,
     "_lte": lambda v, c: v is not None and v <= c,
-    "_in": lambda v, c: v in (c or []),
-    "_nin": lambda v, c: v not in (c or []),
+    "_in": lambda v, c: v in c,
+    "_nin": lambda v, c: v not in c,
     "_like": lambda v, c: isinstance(v, str) and _like_match(v, c),
-    "_ilike": lambda v, c: isinstance(v, str) and _like_match(v.lower(), (c or "").lower()),
+    "_ilike": lambda v, c: isinstance(v, str) and _like_match(v.lower(), c.lower()),
 }
+
+_ORDERING_OPS = {"_gt", "_gte", "_lt", "_lte"}
+_LIST_OPS = {"_in", "_nin"}
+_PATTERN_OPS = {"_like", "_ilike"}
+_UNORDERED_KINDS = {"object", "array"}
+_ARTICLE = {"array": "an", "object": "an"}
+
+
+def _json_kind(value: Any) -> str | None:
+    """The type a filter value or a row value is, as a client names it; None for null."""
+    import datetime
+    from decimal import Decimal
+
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, (int, float, Decimal)):
+        return "number"
+    if isinstance(value, str):
+        return "string"
+    if isinstance(value, datetime.datetime):
+        return "timestamp"
+    if isinstance(value, datetime.date):
+        return "date"
+    if isinstance(value, datetime.time):
+        return "time"
+    if isinstance(value, dict):
+        return "object"
+    if isinstance(value, (list, tuple)):
+        return "array"
+    return type(value).__name__
+
+
+def _a(kind: str | None) -> str:
+    if kind is None:
+        return "null"
+    return f"{_ARTICLE.get(kind, 'a')} {kind}"
+
+
+def _check_filter_value(  # REQ-360
+    rows: list[dict], column: str, op: str, value: Any, field: str
+) -> None:
+    """Refuse by name a ``where`` value the column's values cannot be compared with: the type it
+    must be is the type the column's rows hold, and a value of another type is never coerced."""
+    kinds = sorted({k for k in (_json_kind(r.get(column)) for r in rows) if k is not None})
+    expected = " or ".join(_a(k) for k in kinds)
+
+    def refuse(wanted: str, got: Any) -> ApiError:
+        return _filter_refused(
+            field, f"where {op!r} on {column!r} expects {wanted}, not {_a(_json_kind(got))}"
+        )
+
+    if op in _LIST_OPS:
+        items = f"an array of {' or '.join(kinds)} values" if kinds else "an array of values"
+        if not isinstance(value, list):
+            raise refuse(items, value)
+        for item in value:
+            if item is not None and kinds and _json_kind(item) not in kinds:
+                raise refuse(items, item)
+        return
+    if op in _PATTERN_OPS:
+        if not isinstance(value, str):
+            raise refuse("a string pattern", value)
+        if kinds and kinds != ["string"]:
+            raise _filter_refused(
+                field, f"where {op!r} on {column!r} matches strings; the column holds {expected}"
+            )
+        return
+    kind = _json_kind(value)
+    if op in _ORDERING_OPS:
+        if len(kinds) > 1 or (kinds and kinds[0] in _UNORDERED_KINDS):
+            raise _filter_refused(
+                field, f"where {op!r} on {column!r} cannot order a column holding {expected}"
+            )
+        if kind is None or kind in _UNORDERED_KINDS or (kinds and kind != kinds[0]):
+            raise refuse(expected or "a string, number, boolean, date or time", value)
+        return
+    # _eq / _neq: null is a value either compares with.
+    if kind is not None and kinds and kind not in kinds:
+        raise refuse(f"{expected} or null", value)
 
 
 def _filter_refused(field: str, message: str) -> ApiError:
@@ -199,6 +280,7 @@ def _apply_action_filters(  # REQ-360
         for column, condition in where.items():
             _require_column(rows, column, field)
             if not isinstance(condition, dict):
+                _check_filter_value(rows, column, "_eq", condition, field)
                 tests.append((column, _WHERE_OPS["_eq"], condition))
                 continue
             for op, cmp in condition.items():
@@ -208,6 +290,7 @@ def _apply_action_filters(  # REQ-360
                         f"where operator {op!r} on {column!r} is not one of "
                         f"{', '.join(sorted(_WHERE_OPS))}",
                     )
+                _check_filter_value(rows, column, op, cmp, field)
                 tests.append((column, _WHERE_OPS[op], cmp))
         rows = [r for r in rows if all(test(r.get(col), cmp) for col, test, cmp in tests)]
 
@@ -241,7 +324,9 @@ def _apply_action_filters(  # REQ-360
 def _like_match(value: str, pattern: str) -> bool:
     import re
 
-    regex = re.escape(pattern).replace(r"\%", ".*").replace(r"\_", ".")
+    # re.escape leaves % and _ as they are, so each is translated before the rest is escaped.
+    wildcard = {"%": ".*", "_": "."}
+    regex = "".join(wildcard.get(ch) or re.escape(ch) for ch in pattern)
     return bool(re.fullmatch(regex, value, re.DOTALL))
 
 

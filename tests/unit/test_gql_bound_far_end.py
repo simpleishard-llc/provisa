@@ -72,6 +72,8 @@ def _label_map() -> CypherLabelMap:
             type_name="Members",
             source_columns=("person_id",),
             target_columns=("club_id",),
+            source_types=(("integer", "integer"),),
+            target_types=(("integer", "integer"),),
         ),
     )
     return CypherLabelMap(

@@ -100,6 +100,7 @@ const detailOf = (term: GlossaryTermSummary): GlossaryTermDetail => ({
   edges_out: [],
   edges_in: [],
   uncovered: [],
+  edges_rejected: [],
   experts: [],
   tags: [],
   pending_on: [],
@@ -147,6 +148,7 @@ describe("same-named terms are told apart by domain", () => {
         { term_id: 2, rel_type: "PART_OF", name: "Churn", domains: [] },
       ],
       edges_in: [{ term_id: 8, rel_type: "KIND_OF", name: "client", domains: ["pet-store"] }],
+      edges_rejected: [],
     });
     render(<GlossaryTab />);
     fireEvent.click(await screen.findByTestId("glossary-item-1"));

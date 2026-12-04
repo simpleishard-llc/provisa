@@ -58,6 +58,11 @@
     "relationshipsNoEntityEdges": "एंटिटी किनारों के बिना एंटिटी के बीच शब्द किनारे",
     "relationshipsWaiting": "शब्द अनुमोदन की प्रतीक्षा में तालिका संबंध",
     "relationshipsProposed": "पुष्टि के लिए प्रस्तावित शब्द किनारे",
-    "relationshipsKeyed": "कुंजी-आधारित एंटिटी, कभी संदिग्ध नहीं"
+    "relationshipsKeyed": "कुंजी-आधारित एंटिटी, कभी संदिग्ध नहीं",
+    "relationshipsScheduled": "{{when}} की निर्धारित जाँच में मिले निष्कर्ष",
+    "relationshipsScheduledNone": "निर्धारित जाँचें अभी तक नहीं चली हैं",
+    "entitiesTitle": "इकाइयाँ",
+    "entitiesResolved": "स्रोतों में हल की गईं",
+    "entitiesKeyed": "एक प्रामाणिक स्रोत द्वारा कुंजीबद्ध"
   }
 }

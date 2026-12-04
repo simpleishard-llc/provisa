@@ -58,6 +58,11 @@
     "relationshipsNoEntityEdges": "エンティティエッジのないエンティティ間の用語エッジ",
     "relationshipsWaiting": "用語の承認待ちのテーブルリレーションシップ",
     "relationshipsProposed": "確認待ちの提案された用語エッジ",
-    "relationshipsKeyed": "キー型エンティティ（疑わしいとはみなしません）"
+    "relationshipsKeyed": "キー型エンティティ（疑わしいとはみなしません）",
+    "relationshipsScheduled": "{{when}} のスケジュール実行での検出",
+    "relationshipsScheduledNone": "スケジュールされたチェックはまだ実行されていません",
+    "entitiesTitle": "エンティティ",
+    "entitiesResolved": "ソース間で解決済み",
+    "entitiesKeyed": "権威ソースによるキー付き"
   }
 }

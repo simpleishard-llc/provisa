@@ -58,6 +58,11 @@
     "relationshipsNoEntityEdges": "Term edges between entities with no entity edges",
     "relationshipsWaiting": "Table relationships waiting on term approval",
     "relationshipsProposed": "Proposed term edges to confirm",
-    "relationshipsKeyed": "Keyed entities, never suspicious"
+    "relationshipsKeyed": "Keyed entities, never suspicious",
+    "relationshipsScheduled": "Findings at the scheduled run of {{when}}",
+    "relationshipsScheduledNone": "The scheduled checks have not run yet",
+    "entitiesTitle": "Entities",
+    "entitiesResolved": "Resolved across sources",
+    "entitiesKeyed": "Keyed by an authoritative source"
   }
 }

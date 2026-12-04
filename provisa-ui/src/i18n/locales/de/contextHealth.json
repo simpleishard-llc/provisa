@@ -58,6 +58,11 @@
     "relationshipsNoEntityEdges": "Begriffskanten zwischen Entitäten ohne Entitätskanten",
     "relationshipsWaiting": "Tabellenbeziehungen, die auf Begriffsfreigabe warten",
     "relationshipsProposed": "Vorgeschlagene Begriffskanten zum Bestätigen",
-    "relationshipsKeyed": "Schlüsselbasierte Entitäten, nie verdächtig"
+    "relationshipsKeyed": "Schlüsselbasierte Entitäten, nie verdächtig",
+    "relationshipsScheduled": "Befunde beim planmäßigen Lauf vom {{when}}",
+    "relationshipsScheduledNone": "Die planmäßigen Prüfungen sind noch nicht gelaufen",
+    "entitiesTitle": "Entitäten",
+    "entitiesResolved": "Über Quellen hinweg aufgelöst",
+    "entitiesKeyed": "Durch eine maßgebliche Quelle verschlüsselt"
   }
 }

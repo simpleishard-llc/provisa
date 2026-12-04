@@ -121,6 +121,8 @@ def _state(
             table=bridge,
             source_columns=("order_id",),
             target_columns=("clip_id",),
+            source_types=(("integer", "integer"),),
+            target_types=(("integer", "integer"),),
             label_source="table",
         )
         ctx.joins = {

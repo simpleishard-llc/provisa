@@ -52,6 +52,7 @@ const term: GlossaryTermDetail = {
   refs: [],
   edges_in: [],
   uncovered: [],
+  edges_rejected: [],
   edges_out: [],
   experts: [],
   tags: [],

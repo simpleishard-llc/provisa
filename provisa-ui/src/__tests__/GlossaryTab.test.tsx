@@ -276,6 +276,7 @@ const DETAIL_COMMON = {
   iri: null,
   entity: null,
   can_make_entity: false,
+  edges_rejected: [],
 } satisfies Partial<GlossaryTermDetail>;
 
 const REVENUE_DETAIL: GlossaryTermDetail = {

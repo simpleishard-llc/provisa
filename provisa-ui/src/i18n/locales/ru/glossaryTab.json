@@ -306,6 +306,9 @@
     "confirmEdge": "Подтвердить",
     "uncoveredLabel": "Связи таблиц между этими терминами, не покрытые ребром термина",
     "uncoveredShort": "Не покрыто",
-    "noTermEdge": "нет ребра термина"
+    "noTermEdge": "нет ребра термина",
+    "rejectEdge": "Отклонить",
+    "rejectedEdges": "Отклонённые",
+    "restoreEdge": "Восстановить"
   }
 }

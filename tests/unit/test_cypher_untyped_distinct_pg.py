@@ -71,6 +71,8 @@ def _junction(
         type_name=table.title(),
         source_columns=(src,),
         target_columns=(tgt,),
+        source_types=(("integer", "integer"),),
+        target_types=(("integer", "integer"),),
         type_column=type_column,
         type_value=rel_type if type_column else None,
         attributes={},

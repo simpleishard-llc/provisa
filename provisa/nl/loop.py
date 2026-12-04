@@ -136,15 +136,20 @@ def make_cypher_compiler(  # REQ-464
 ) -> Callable[[str], CompileResult]:
     """Return a compiler callable that validates Cypher syntax. With the role's ``label_map``, an
     unbound name that is a bound variable's property is offered as it in the refusal the model is
-    given back (REQ-778)."""
+    given back (REQ-778). A query naming no label or type where it reaches one is refused with how
+    to name it (REQ-2376: a generated query has no wildcard)."""
+    from provisa.cypher.named_references import wildcard_problem
     from provisa.cypher.parser import CypherParseError, parse_cypher
 
     def _compile(query: str) -> CompileResult:
         try:
-            parse_cypher(query, label_map)
-            return CompileResult(valid=True)
+            ast = parse_cypher(query, label_map)
         except CypherParseError as exc:
             return CompileResult(valid=False, error=str(exc))
+        problem = wildcard_problem(ast)
+        if problem is not None:
+            return CompileResult(valid=False, error=problem)
+        return CompileResult(valid=True)
 
     return _compile
 

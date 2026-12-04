@@ -20,6 +20,7 @@ import {
   Button,
   Code,
   Group,
+  Stack,
   Table,
   Text,
   TextInput,
@@ -94,6 +95,10 @@ interface GlossaryRelationshipsProps {
   /** REQ-2281 rule 2 (amended 2026-12-03): confirm an edge a table relationship's kind proposed,
    * its type as proposed. Given only to a curator; absent, a proposal is shown and not offered. */
   confirmGlossaryEdge?: (fromId: number, toId: number, relType: GlossaryRelType) => Promise<void>;
+  /** REQ-2281 rule 2: reject a proposed edge (it is never proposed again), and restore a rejected
+   * one to a proposal. Given only to a curator; absent, neither is offered. */
+  rejectGlossaryEdge?: (fromId: number, toId: number, relType: GlossaryRelType) => Promise<void>;
+  restoreGlossaryEdge?: (fromId: number, toId: number, relType: GlossaryRelType) => Promise<void>;
   /** REQ-1387 (CHOOSING RELATED_TO OPENS THE ALTERNATIVES): what the new-term form a shape starts
    * needs, and who hears that a term was created. Absent where nothing is edited. */
   newTerm?: {
@@ -128,6 +133,8 @@ export function GlossaryRelationships({
   addGlossaryEdge,
   setGlossaryEdgeAlias,
   confirmGlossaryEdge,
+  rejectGlossaryEdge,
+  restoreGlossaryEdge,
   newTerm,
 }: GlossaryRelationshipsProps) {
   const [asked, setAsked] = useState<Asked | null>(null);
@@ -136,7 +143,7 @@ export function GlossaryRelationships({
   // REQ-1591: the terms a row shows together; a name two of them share carries its domains.
   const shownTerms = [
     detail,
-    ...[...detail.edges_out, ...detail.edges_in].map((e) => ({
+    ...[...detail.edges_out, ...detail.edges_in, ...detail.edges_rejected].map((e) => ({
       id: e.term_id,
       name: e.name,
       domains: e.domains,
@@ -218,8 +225,8 @@ export function GlossaryRelationships({
       </Table.Td>
     );
   };
-  // REQ-2281 rule 2: a proposed edge is marked, with a Confirm action for a curator; a confirmed
-  // edge shows nothing here.
+  // REQ-2281 rule 2: a proposed edge is marked, with Confirm and Reject actions for a curator; a
+  // confirmed edge shows nothing here.
   const statusCell = (edge: GlossaryEdge, from: number, to: number, side: "out" | "in") => {
     if (edge.status !== "proposed") return <Table.Td />;
     return (
@@ -241,6 +248,17 @@ export function GlossaryRelationships({
               data-testid={`glossary-edge-${side}-confirm-${edge.term_id}-${edge.rel_type}`}
             >
               {t("glossaryTab.confirmEdge")}
+            </Button>
+          )}
+          {rejectGlossaryEdge && (
+            <Button
+              size="compact-xs"
+              variant="subtle"
+              color="red"
+              onClick={() => void act(() => rejectGlossaryEdge(from, to, edge.rel_type))}
+              data-testid={`glossary-edge-${side}-reject-${edge.term_id}-${edge.rel_type}`}
+            >
+              {t("glossaryTab.rejectEdge")}
             </Button>
           )}
         </Group>
@@ -504,6 +522,64 @@ export function GlossaryRelationships({
         <Text size="xs" c="dimmed">
           {t("glossaryTab.noEdges")}
         </Text>
+      )}
+      {/* REQ-2281 rule 2: the proposals a steward rejected, read nowhere else, each restorable to
+          a proposal by a curator. */}
+      {detail.edges_rejected.length > 0 && (
+        <Stack gap={4} mt="xs" data-testid="glossary-edges-rejected">
+          <Text size="xs" fw={500} c="dimmed">
+            {t("glossaryTab.rejectedEdges")}
+          </Text>
+          <Table
+            withTableBorder={false}
+            withRowBorders={false}
+            verticalSpacing={4}
+            horizontalSpacing="xs"
+            style={{ width: "fit-content" }}
+          >
+            <Table.Tbody>
+              {detail.edges_rejected.map((edge) => {
+                const here = { id: detail.id, name: detail.name, domains: detail.domains };
+                const there = { id: edge.term_id, name: edge.name, domains: edge.domains };
+                const [from, to] = edge.direction === "out" ? [here, there] : [there, here];
+                const key = `${edge.direction}-${edge.term_id}-${edge.rel_type}`;
+                return (
+                  <Table.Tr key={key} data-testid={`glossary-edge-rejected-${key}`}>
+                    <Table.Td style={{ width: 180, whiteSpace: "nowrap" }}>
+                      <Text size="sm" c="dimmed">
+                        {labelOf(from.id, from.name, from.domains)}
+                      </Text>
+                    </Table.Td>
+                    <Table.Td>
+                      <Text size="sm" c="dimmed" w={190}>
+                        {relLabel(relTypeOptions, edge.rel_type)}
+                      </Text>
+                    </Table.Td>
+                    <Table.Td>
+                      <Text size="sm" c="dimmed">
+                        {labelOf(to.id, to.name, to.domains)}
+                      </Text>
+                    </Table.Td>
+                    <Table.Td>
+                      {restoreGlossaryEdge && (
+                        <Button
+                          size="compact-xs"
+                          variant="light"
+                          onClick={() =>
+                            void act(() => restoreGlossaryEdge(from.id, to.id, edge.rel_type))
+                          }
+                          data-testid={`glossary-edge-restore-${key}`}
+                        >
+                          {t("glossaryTab.restoreEdge")}
+                        </Button>
+                      )}
+                    </Table.Td>
+                  </Table.Tr>
+                );
+              })}
+            </Table.Tbody>
+          </Table>
+        </Stack>
       )}
       {canEdit && relEditMode && (
         <Group align="flex-end" gap="sm">

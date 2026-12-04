@@ -63,6 +63,11 @@
     "relationshipsNoEntityEdges": "Archi di termine tra entità senza archi di entità",
     "relationshipsWaiting": "Relazioni di tabella in attesa di approvazione del termine",
     "relationshipsProposed": "Archi di termine proposti da confermare",
-    "relationshipsKeyed": "Entità per chiave, mai sospette"
+    "relationshipsKeyed": "Entità per chiave, mai sospette",
+    "relationshipsScheduled": "Risultati dell'esecuzione pianificata del {{when}}",
+    "relationshipsScheduledNone": "I controlli pianificati non sono ancora stati eseguiti",
+    "entitiesTitle": "Entità",
+    "entitiesResolved": "Risolte tra le fonti",
+    "entitiesKeyed": "Con chiave di una fonte autorevole"
   }
 }

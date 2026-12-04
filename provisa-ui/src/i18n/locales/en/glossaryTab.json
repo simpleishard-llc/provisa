@@ -276,6 +276,9 @@
     "confirmEdge": "Confirm",
     "uncoveredLabel": "Table relationships between these terms that no term edge covers",
     "uncoveredShort": "Uncovered",
-    "noTermEdge": "no term edge"
+    "noTermEdge": "no term edge",
+    "rejectEdge": "Reject",
+    "rejectedEdges": "Rejected",
+    "restoreEdge": "Restore"
   }
 }

@@ -3589,22 +3589,12 @@ async def route_governed(
         # stage the compiled path runs (_route_compiled). _qualified is catalog-physical; a view
         # ref is source-less so it survives the rewrites unchanged and still matches its key.
         if _view_map:
-            from provisa.compiler.view_expand import expand_view_refs
-            from provisa.mv.view_read import (
-                lowered_view_catalog,
-                read_views_at,
-                unnarrowed_view_bodies,
-            )
+            from provisa.mv.view_read import answer_views, read_views_at
 
             # REQ-1163: a bitemporal view reference that says its own time is read at it; the
             # rest at the request's.
             _qualified = read_views_at(_qualified, state, _travel)
-            _qualified = expand_view_refs(
-                _qualified,
-                unnarrowed_view_bodies(_qualified, _view_map, state, as_of=_travel.default),
-                # Lowered: its views are named under the org's derived catalog (REQ-1266).
-                view_catalog=lowered_view_catalog(state),
-            )
+            _qualified = answer_views(_qualified, _view_map, state, as_of=_travel.default)
             # View bodies are stored in semantic form; after expansion, lower any
             # newly-introduced semantic refs to catalog-physical (same pass the outer SQL
             # went through at line 456 before routing).
@@ -6691,23 +6681,13 @@ async def _route_compiled(
     )
     _view_map = getattr(state, "view_sql_map", None)
     if _view_map:
-        from provisa.compiler.view_expand import expand_view_refs
-        from provisa.mv.view_read import (
-            lowered_view_catalog,
-            read_views_at,
-            unnarrowed_view_bodies,
-        )
+        from provisa.mv.view_read import answer_views, read_views_at
 
         # Optimization, as on the raw-SQL stage: a view governance kept as its reference is
         # answered here (REQ-1163: a bitemporal view is read at its reference's time, else the
         # request's).
         _exec_sql = read_views_at(_exec_sql, state, travel)
-        _exec_sql = expand_view_refs(
-            _exec_sql,
-            unnarrowed_view_bodies(_exec_sql, _view_map, state, as_of=travel.default),
-            # Lowered: its views are named under the org's derived catalog (REQ-1266).
-            view_catalog=lowered_view_catalog(state),
-        )
+        _exec_sql = answer_views(_exec_sql, _view_map, state, as_of=travel.default)
     # REQ-2109: a table updated in place is read from its version log at its reference's time.
     from provisa.mv.bitemporal_capture import read_logs
     from provisa.mv.time_travel import read_snapshots

@@ -276,6 +276,9 @@
     "confirmEdge": "Bevestigen",
     "uncoveredLabel": "Tabelrelaties tussen deze termen die geen termrand dekt",
     "uncoveredShort": "Niet gedekt",
-    "noTermEdge": "geen termrand"
+    "noTermEdge": "geen termrand",
+    "rejectEdge": "Afwijzen",
+    "rejectedEdges": "Afgewezen",
+    "restoreEdge": "Herstellen"
   }
 }

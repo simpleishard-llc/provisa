@@ -43,6 +43,8 @@ from provisa.entities.blocking import validate_keys
 from provisa.entities.model import (
     DEFAULT_BLOCK_SIZE_LIMIT,
     DISCLOSURES,
+    KEY_ROLE,
+    KINDS,
     SURVIVORSHIP,
     Entity,
     EntityRefused,
@@ -102,6 +104,14 @@ def _check_block_size_limit(limit: int) -> None:
         )
 
 
+def _check_kind(kind: str) -> None:
+    """REQ-2281 (amended 2026-12-03): an entity is resolved or keyed."""
+    if kind not in KINDS:
+        raise EntityRefused(
+            f"Kind {kind!r} is not one of {', '.join(KINDS)}", "entity.bad_kind", kind=kind
+        )
+
+
 def _check_survivorship(rule: str) -> None:
     if rule not in SURVIVORSHIP:
         raise EntityRefused(
@@ -145,14 +155,23 @@ async def create_entity(
     name_frequency_threshold: float | None = None,
     blocking_keys: "list[str] | None" = None,
     block_size_limit: int = DEFAULT_BLOCK_SIZE_LIMIT,
+    kind: str = "resolved",
     by: str | None,
 ) -> str:
     """Create the entity of glossary term ``term_id``; its name is the term's. Refused when the
     term does not exist or is retired, when an entity of that name exists (names are org-wide,
     and a term is one entity at most), or when the term has no text grounding, a name or an
-    identifier whose column is text (REQ-2281, amended 2026-12-02). Returns the entity's name."""
-    from provisa.entities.groundings import refuse_without_name_or_identifier
+    identifier whose column is text (REQ-2281, amended 2026-12-02). A keyed entity (amended
+    2026-12-03) needs none: it is refused unless the term has exactly one authoritative key
+    grounding, whose table becomes its one canonical source; a resolved one is refused with an
+    authoritative key grounding. Returns the entity's name."""
+    from provisa.entities.groundings import (
+        refuse_key_on_resolved,
+        refuse_without_authoritative_key,
+        refuse_without_name_or_identifier,
+    )
 
+    _check_kind(kind)
     stored = normalization_of(normalization or {})
     _check_disclosure(disclosure)
     _check_survivorship(survivorship)
@@ -195,7 +214,14 @@ async def create_entity(
             "entity.name_taken",
             name=taken.name,
         )
-    await refuse_without_name_or_identifier(conn, term_id)
+    canonical: list[dict] = []
+    if kind == "keyed":
+        key = await refuse_without_authoritative_key(conn, term_id)
+        # The authoritative source is the keyed entity's one canonical source.
+        canonical = [{"table_id": int(key["table_id"]), "column_name": key["column_name"]}]
+    else:
+        await refuse_without_name_or_identifier(conn, term_id)
+        await refuse_key_on_resolved(conn, term_id)
     await conn.execute_core(
         entities.insert().values(
             name=term.name,
@@ -207,8 +233,9 @@ async def create_entity(
             name_frequency_threshold=name_frequency_threshold,
             blocking_keys=keys,
             block_size_limit=block_size_limit,
-            canonical=[],
+            canonical=canonical,
             closed=False,
+            kind=kind,
             created_by=by,
             created_at=_now(),
         )
@@ -320,14 +347,23 @@ async def update_entity(
 
 async def _check_canonical(conn: "Connection", name: str, listed: list[dict]) -> list[dict]:
     """REQ-2281 (amended 2026-12-01): canonical sources are name and identifier groundings of the
-    entity, in precedence, each once. Anything else is refused by name."""
-    from provisa.entities.groundings import entity_sources
+    entity, in precedence, each once. Anything else is refused by name. A keyed entity's one
+    canonical source is its authoritative key (amended 2026-12-03), and nothing else."""
+    from provisa.entities.groundings import entity_kind, entity_sources
 
+    keyed = await entity_kind(conn, name) == "keyed"
+    roles = (KEY_ROLE,) if keyed else ("name", "identifier")
     sources = {
         (s["table_id"], s["column_name"]): s
         for s in await entity_sources(conn, name)
-        if s["role"] in ("name", "identifier")
+        if s["role"] in roles
     }
+    if keyed and [(int(i["table_id"]), str(i["column_name"])) for i in listed] != list(sources):
+        raise EntityRefused(
+            f"Entity {name!r} is keyed: its one canonical source is its authoritative key",
+            "entity.keyed_canonical",
+            entity=name,
+        )
     out: list[dict] = []
     for item in listed:
         key = (int(item["table_id"]), str(item["column_name"]))
@@ -559,4 +595,5 @@ async def entity_for_build(conn: "Connection", name: str) -> Entity:
         block_size_limit=int(entity["block_size_limit"]),
         canonical=await canonical_refs(conn, entity["canonical"]),
         closed=bool(entity["closed"]),
+        kind=entity["kind"],
     )

@@ -63,6 +63,11 @@
     "relationshipsNoEntityEdges": "Arestas de termo entre entidades sem arestas de entidade",
     "relationshipsWaiting": "Relações de tabela aguardando aprovação do termo",
     "relationshipsProposed": "Arestas de termo propostas para confirmar",
-    "relationshipsKeyed": "Entidades por chave, nunca suspeitas"
+    "relationshipsKeyed": "Entidades por chave, nunca suspeitas",
+    "relationshipsScheduled": "Constatações na execução agendada de {{when}}",
+    "relationshipsScheduledNone": "As verificações agendadas ainda não foram executadas",
+    "entitiesTitle": "Entidades",
+    "entitiesResolved": "Resolvidas entre fontes",
+    "entitiesKeyed": "Com chave de uma fonte autoritativa"
   }
 }

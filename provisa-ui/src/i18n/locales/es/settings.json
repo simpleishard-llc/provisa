@@ -51,6 +51,10 @@
       "auto_track_fk": {
         "label": "Seguimiento automático de claves foráneas",
         "help": "Si al registrar una tabla también se registran sus claves foráneas como relaciones."
+      },
+      "check_interval": {
+        "label": "Intervalo de comprobación de relaciones",
+        "help": "Con qué frecuencia se ejecutan de forma programada las comprobaciones de relaciones de cada organización: nombres cuyas relaciones no coinciden en el tipo, claves de búsqueda repetidas o ausentes, ciclos en una jerarquía y un hijo con dos padres. Context Health muestra los recuentos de la última ejecución programada; leer Context Health también ejecuta las comprobaciones al instante, como quien lee."
       }
     },
     "grpc": {

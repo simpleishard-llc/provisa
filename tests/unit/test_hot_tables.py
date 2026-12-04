@@ -634,7 +634,8 @@ def _recording_runtime(engine_key: str, rows=((1, "a"),), columns=("id", "name")
 
     # A state with no registered table: no read is made exact at its source (exact_numeric).
     runtime = EngineRuntime(
-        build_engine(engine_key), SimpleNamespace(schema_build_cache={"tables": []})
+        build_engine(engine_key),
+        SimpleNamespace(schema_build_cache={"tables": []}, view_sql_map={}),
     )
     sent: list[str] = []
 

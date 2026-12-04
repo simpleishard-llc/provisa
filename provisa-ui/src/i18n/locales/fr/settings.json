@@ -51,6 +51,10 @@
       "auto_track_fk": {
         "label": "Suivi automatique des clés étrangères",
         "help": "Indique si l'enregistrement d'une table enregistre aussi ses clés étrangères comme relations."
+      },
+      "check_interval": {
+        "label": "Intervalle des vérifications de relations",
+        "help": "La fréquence à laquelle les vérifications de relations de chaque organisation s'exécutent selon un calendrier : noms dont les relations divergent sur le type, clés de recherche répétées ou manquantes, cycles dans une hiérarchie et enfant avec deux parents. Context Health affiche les décomptes de la dernière exécution planifiée ; lire Context Health exécute aussi les vérifications immédiatement, en tant que lecteur."
       }
     },
     "grpc": {

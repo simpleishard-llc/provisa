@@ -276,6 +276,9 @@
     "confirmEdge": "確認",
     "uncoveredLabel": "これらの用語間で用語エッジにカバーされていないテーブルリレーションシップ",
     "uncoveredShort": "未カバー",
-    "noTermEdge": "用語エッジなし"
+    "noTermEdge": "用語エッジなし",
+    "rejectEdge": "却下",
+    "rejectedEdges": "却下済み",
+    "restoreEdge": "復元"
   }
 }

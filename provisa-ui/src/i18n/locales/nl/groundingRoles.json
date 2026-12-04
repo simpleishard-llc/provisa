@@ -4,7 +4,8 @@
       "name": "Naam",
       "identifier": "Identificatie",
       "attribute": "Attribuut",
-      "alias": "Alias"
+      "alias": "Alias",
+      "key": "Gezaghebbende sleutel"
     },
     "none": "Geen bron",
     "columnOf": "Verankert {{term}} · {{type}} · voorgesteld: {{suggested}}",
@@ -27,6 +28,6 @@
     "referencesHelp": "Een refererende sleutel: verwijst via zijn relatie naar de hubrij van de entiteit en krijgt geen rol.",
     "noGroundings": "De term is verankerd in geen enkele kolom die u kunt lezen.",
     "noSuggestion": "geen rol",
-    "keyLocates": "Een gehele-getalsleutel van zijn tabel: hij lokaliseert de rijen van de tabel en is nooit een verankering."
+    "keyLocates": "Een sleutel van zijn tabel: hij lokaliseert de rijen van de tabel. Als gezaghebbende sleutel maakt hij de entiteit gesleuteld, één entiteitsrecord per rij."
   }
 }

@@ -3,6 +3,8 @@
     "autoImputeOn": "A inferência automática de relacionamentos está ativada. Clique para desativar.",
     "autoImputeOff": "Imputar automaticamente relacionamentos entre os nós visíveis",
     "run": "Executar consulta (⌘↵)",
-    "clear": "Limpar consulta"
+    "clear": "Limpar consulta",
+    "placeholderCypher": "Escolha um rótulo na barra lateral ou digite uma consulta Cypher",
+    "placeholderSparql": "Escolha uma classe na barra lateral ou digite uma consulta SPARQL"
   }
 }

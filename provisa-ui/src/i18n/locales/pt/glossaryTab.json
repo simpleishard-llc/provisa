@@ -290,6 +290,9 @@
     "confirmEdge": "Confirmar",
     "uncoveredLabel": "Relações de tabela entre estes termos que nenhuma aresta de termo cobre",
     "uncoveredShort": "Não cobertas",
-    "noTermEdge": "sem aresta de termo"
+    "noTermEdge": "sem aresta de termo",
+    "rejectEdge": "Rejeitar",
+    "rejectedEdges": "Rejeitadas",
+    "restoreEdge": "Restaurar"
   }
 }

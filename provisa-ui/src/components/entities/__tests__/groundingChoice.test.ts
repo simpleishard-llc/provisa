@@ -14,7 +14,7 @@
 
 import { describe, it, expect } from "vitest";
 import type { TermGrounding } from "../../../api/entities";
-import { choiceFor, cleanChoice, rolesFor, sameChoice } from "../groundingChoice";
+import { choiceFor, cleanChoice, kindOf, rolesFor, sameChoice } from "../groundingChoice";
 
 const grounding = (over: Partial<TermGrounding>): TermGrounding => ({
   term_id: 7,
@@ -70,5 +70,31 @@ describe("groundingChoice for an alias column", () => {
     const held = { role: "alias" as const, key_space: null, separator: ";" };
     expect(sameChoice(held, { ...held })).toBe(true);
     expect(sameChoice(held, { ...held, separator: "," })).toBe(false);
+  });
+});
+
+describe("groundingChoice for an authoritative key (REQ-2281, amended 2026-12-03)", () => {
+  it("offers the authoritative key to a table's key column alone", () => {
+    expect(rolesFor(grounding({ data_type: "bigint", integer: true, key: true }), [])).toEqual([
+      "key",
+    ]);
+    expect(rolesFor(grounding({ key: true }), [])).toContain("key");
+    expect(rolesFor(grounding({}), [])).not.toContain("key");
+    expect(rolesFor(grounding({ data_type: "integer", integer: true }), [])).not.toContain("key");
+  });
+
+  it("starts and sends an authoritative key with no key space", () => {
+    expect(choiceFor(grounding({ key: true }), "key")).toEqual({
+      role: "key",
+      key_space: null,
+      survivorship: null,
+    });
+    expect(cleanChoice({ role: "key", key_space: "x" }).key_space).toBeNull();
+  });
+
+  it("makes a keyed entity when a choice is an authoritative key, else a resolved one", () => {
+    expect(kindOf([{ role: "key", key_space: null }, null])).toBe("keyed");
+    expect(kindOf([{ role: "name", key_space: null }, null])).toBe("resolved");
+    expect(kindOf([])).toBe("resolved");
   });
 });

@@ -63,6 +63,11 @@
     "relationshipsNoEntityEdges": "קשתות מונח בין ישויות ללא קשתות ישות",
     "relationshipsWaiting": "קשרי טבלה שממתינים לאישור מונח",
     "relationshipsProposed": "קשתות מונח מוצעות לאישור",
-    "relationshipsKeyed": "ישויות מבוססות מפתח, אף פעם לא חשודות"
+    "relationshipsKeyed": "ישויות מבוססות מפתח, אף פעם לא חשודות",
+    "relationshipsScheduled": "ממצאים בהרצה המתוזמנת של {{when}}",
+    "relationshipsScheduledNone": "הבדיקות המתוזמנות עדיין לא רצו",
+    "entitiesTitle": "ישויות",
+    "entitiesResolved": "נפתרו בין מקורות",
+    "entitiesKeyed": "מפותחות לפי מקור סמכותי"
   }
 }
