@@ -2068,8 +2068,8 @@
         "description": "Le vendite tengono i clienti nel <strong>CRM</strong>, la finanza in <strong>billing</strong>, l'assistenza in <strong>support</strong>. La stessa azienda compare spesso due o tre volte, scritta in modo diverso. Questo tour costruisce la risposta passo dopo passo: acquisire i dati, mettere in relazione le tabelle, nominare ciò che significano e risolvere i clienti."
       },
       "realcustomersRecap": {
-        "title": "Cosa ha visto",
-        "description": "Tre origini acquisite e lette dal vivo; relazioni con il loro tipo; termini per ciò che significano le tabelle, senza i timestamp di caricamento. Poi le schede si risolvono in clienti: le entità customer e document."
+        "title": "Cosa hai visto",
+        "description": "Tre sorgenti e i dati di riferimento di GLEIF acquisiti e letti dal vivo; relazioni con il loro tipo; termini per ciò che significano le tabelle, esclusi i timestamp di caricamento; i clienti risolti prima per LEI e poi per nome, ciascuno con la sua controllante in GLEIF."
       },
       "realcustomersIngest": {
         "title": "Tre origini, lette dal vivo",
@@ -2138,6 +2138,26 @@
       "realcustomersEntityGraph": {
         "title": "Dalle schede ai clienti",
         "description": "Ogni scheda CRM e il cliente a cui si risolve, come grafo: due schede della stessa azienda si incontrano in un unico nodo cliente."
+      },
+      "realcustomersReference": {
+        "title": "Dati di riferimento: GLEIF",
+        "description": "<strong>gleif</strong> contiene dati di riferimento esterni all'azienda: un piccolo estratto delle persone giuridiche di GLEIF e delle loro controllanti dirette, fornito con la demo come file e registrato nel dominio <strong>reference</strong>. Ogni entità è identificata dal suo LEI, il Legal Entity Identifier."
+      },
+      "realcustomersGleifHierarchy": {
+        "title": "Le controllanti secondo GLEIF",
+        "description": "<strong>CONSOLIDATED_BY</strong> collega ogni entità GLEIF all'entità che la consolida direttamente, dal LEI della controllata al LEI della controllante. Il suo tipo è gerarchia: HSBC Bank USA risale attraverso HSBC USA Inc. e due holding fino a HSBC Holdings plc."
+      },
+      "realcustomersGlobalId": {
+        "title": "Il LEI, un identificativo globale",
+        "description": "Il <strong>lei</strong> del CRM e quello di GLEIF sono un unico identificativo: un record con un LEI si unisce esattamente al record GLEIF dell'azienda, prima che si confronti qualsiasi nome. La denominazione legale di GLEIF è il nome di riferimento, e le controllanti di GLEIF danno ai clienti una gerarchia, <strong>CHILD_OF</strong>."
+      },
+      "realcustomersLeiAnswer": {
+        "title": "Uniti per LEI o per nome",
+        "description": "Ogni record del CRM con il cliente in cui è stato risolto. HSBC Bank USA, N.A. e Nike portano un LEI, quindi ciascuno si unisce esattamente al record GLEIF, punteggio 1, anche se i nomi di HSBC differiscono. State Street Corporation non ne ha: si unisce al record GLEIF per nome. Tailspin Toys non compare in alcun estratto GLEIF e resta un record del solo CRM."
+      },
+      "realcustomersParents": {
+        "title": "I gruppi GLEIF dei clienti",
+        "description": "Ogni legame di controllo in GLEIF con un cliente del CRM a uno dei due estremi, letto dagli archi <strong>CHILD_OF</strong> del grafo delle entità: la controllante e le controllate di HSBC Bank USA, e le controllate di State Street e di Nike. Le vendite vedono l'intero gruppo senza che nessuno l'abbia digitato."
       }
     },
     "status": {

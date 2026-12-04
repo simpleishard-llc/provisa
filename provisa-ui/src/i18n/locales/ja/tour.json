@@ -2068,7 +2068,7 @@
       },
       "realcustomersRecap": {
         "title": "ここまでの内容",
-        "description": "3つのソースを取り込みライブで読み取り、種類付きのリレーションシップを作り、ロード時刻を除いてテーブルの意味を用語で示しました。次はレコードを顧客に解決します：エンティティ customer と document です。"
+        "description": "三つのソースと GLEIF の参照データを取り込み、ライブで読み取りました。種類付きのリレーションシップ、テーブルの意味を表す用語(ロード時刻は除外)、そしてまず LEI で、次に名前で解決された顧客と、それぞれの GLEIF 上の親会社です。"
       },
       "realcustomersIngest": {
         "title": "3つのソースをライブで読む",
@@ -2137,6 +2137,26 @@
       "realcustomersEntityGraph": {
         "title": "レコードから顧客へ",
         "description": "各 CRM レコードと、それが解決される顧客をグラフで表示します。同じ会社の 2 件のレコードが 1 つの顧客ノードで合流します。"
+      },
+      "realcustomersReference": {
+        "title": "参照データ: GLEIF",
+        "description": "<strong>gleif</strong> には社外の参照データが入っています。GLEIF の法人とその直接の親会社の小さな抜粋で、ファイルとしてデモに同梱され、<strong>reference</strong> ドメインに登録されています。各法人は LEI(Legal Entity Identifier)で識別されます。"
+      },
+      "realcustomersGleifHierarchy": {
+        "title": "GLEIF の親会社",
+        "description": "<strong>CONSOLIDATED_BY</strong> は各 GLEIF 法人を、それを直接連結する法人に、子の LEI から親の LEI へと結びます。種類は階層です。HSBC Bank USA は HSBC USA Inc. と二つの持株会社を経て HSBC Holdings plc に至ります。"
+      },
+      "realcustomersGlobalId": {
+        "title": "LEI、グローバル識別子",
+        "description": "CRM の <strong>lei</strong> と GLEIF の LEI は同じ識別子です。LEI を持つレコードは、名前を比べる前に、その会社の GLEIF レコードと完全一致で結びつきます。GLEIF の法的名称が正式な名前となり、GLEIF の親会社が顧客に階層 <strong>CHILD_OF</strong> を与えます。"
+      },
+      "realcustomersLeiAnswer": {
+        "title": "LEI か名前で結びつく",
+        "description": "各 CRM レコードと、それが解決された顧客です。HSBC Bank USA, N.A. と Nike は LEI を持つので、HSBC の名前が違っても、それぞれ GLEIF レコードと完全一致(スコア 1)で結びつきます。State Street Corporation は LEI を持たず、名前で GLEIF レコードと結びつきます。Tailspin Toys はどの GLEIF 抜粋にもなく、CRM だけのレコードのままです。"
+      },
+      "realcustomersParents": {
+        "title": "顧客の GLEIF グループ",
+        "description": "どちらかの端に CRM の顧客がある GLEIF の親会社リンクを、エンティティグラフの <strong>CHILD_OF</strong> エッジから読み取ります。HSBC Bank USA の親会社と子会社、そして State Street と Nike の子会社です。誰も入力しなくても、営業はグループ全体を把握できます。"
       }
     },
     "status": {

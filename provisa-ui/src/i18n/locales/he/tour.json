@@ -2069,7 +2069,7 @@
       },
       "realcustomersRecap": {
         "title": "מה ראיתם",
-        "description": "שלושה מקורות נקלטו ונקראים בזמן אמת; קשרים עם הסוג שלהם; מונחים למשמעות הטבלאות, ללא חותמות הטעינה. בהמשך הרשומות נפתרות ללקוחות: הישויות customer ו-document."
+        "description": "שלושה מקורות ונתוני הייחוס של GLEIF נקלטו ונקראים בזמן אמת; קשרים עם סוגיהם; מונחים למשמעות הטבלאות, בלי חותמות הזמן של הטעינה; הלקוחות נפתרו תחילה לפי LEI ואחר כך לפי שם, כל אחד עם חברת האם שלו ב-GLEIF."
       },
       "realcustomersIngest": {
         "title": "שלושה מקורות, נקראים בזמן אמת",
@@ -2138,6 +2138,26 @@
       "realcustomersEntityGraph": {
         "title": "מרשומות ללקוחות",
         "description": "כל רשומת CRM והלקוח שאליו היא מזוהה, כגרף: שתי רשומות של חברה אחת נפגשות בצומת לקוח אחד."
+      },
+      "realcustomersReference": {
+        "title": "נתוני ייחוס: GLEIF",
+        "description": "<strong>gleif</strong> מכיל נתוני ייחוס מחוץ לחברה: תמצית קטנה של הישויות המשפטיות של GLEIF ושל חברות האם הישירות שלהן, המצורפת להדגמה כקבצים ורשומה בתחום <strong>reference</strong>. כל ישות מזוהה לפי ה-LEI שלה, Legal Entity Identifier."
+      },
+      "realcustomersGleifHierarchy": {
+        "title": "חברות האם לפי GLEIF",
+        "description": "<strong>CONSOLIDATED_BY</strong> מחבר כל ישות של GLEIF לישות שמאחדת אותה ישירות, מה-LEI של הבת ל-LEI של האם. סוגו היררכיה: HSBC Bank USA מתגלגל דרך HSBC USA Inc. ושתי חברות אחזקה עד HSBC Holdings plc."
+      },
+      "realcustomersGlobalId": {
+        "title": "ה-LEI, מזהה גלובלי",
+        "description": "ה-<strong>lei</strong> של ה-CRM וזה של GLEIF הם מזהה אחד: רשומה הנושאת LEI מתחברת במדויק לרשומת GLEIF של החברה, לפני שמשווים שם כלשהו. השם המשפטי ב-GLEIF הוא השם המוסמך, וחברות האם ב-GLEIF נותנות ללקוחות היררכיה, <strong>CHILD_OF</strong>."
+      },
+      "realcustomersLeiAnswer": {
+        "title": "מחוברים לפי LEI או לפי שם",
+        "description": "כל רשומת CRM עם הלקוח שאליו נפתרה. HSBC Bank USA, N.A. ו-Nike נושאות LEI, ולכן כל אחת מתחברת במדויק לרשומת GLEIF, ציון 1, אף שהשמות של HSBC שונים. State Street Corporation אינה נושאת LEI: היא מתחברת לרשומת GLEIF לפי שמה. Tailspin Toys אינה באף תמצית של GLEIF ונשארת רשומה של ה-CRM בלבד."
+      },
+      "realcustomersParents": {
+        "title": "קבוצות GLEIF של הלקוחות",
+        "description": "כל קשר חברת אם ב-GLEIF שבאחד מקצותיו לקוח מה-CRM, כפי שנקרא מקשתות <strong>CHILD_OF</strong> של גרף הישויות: חברת האם וחברות הבת של HSBC Bank USA, וחברות הבת של State Street ושל Nike. צוות המכירות רואה את כל הקבוצה בלי שאיש הקליד אותה."
       }
     },
     "status": {

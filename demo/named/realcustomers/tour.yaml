@@ -13,11 +13,13 @@
 # tests/unit/test_named_demo_tour.py, and the words of each step are tour.steps.<key> in the UI's
 # tour.json, in every language.
 #
-# The track: the scenario; the data ingested (three sources, the tables they become, the CRM's aka
-# column and the load timestamps tagged technical); the relationships, each with its kind; the
-# terms the tables mean; the customer entity resolved from them; the question asked of the records,
-# in SQL, GraphQL and Cypher, where the same company is two or three rows, and asked again by entity,
-# where it is one; a recap; and "Where next?", the landing page below.
+# The track: the scenario; the data ingested (three sources and GLEIF's reference data, the tables
+# they become, the CRM's aka column and the load timestamps tagged technical); the relationships,
+# each with its kind, GLEIF's parents among them; the terms the tables mean; the customer entity
+# resolved from them, the LEI its global identifier; the question asked of the records, in SQL,
+# GraphQL and Cypher, where the same company is two or three rows, and asked again by entity, where
+# it is one, joined to GLEIF by LEI or by name, with its GLEIF parent; a recap; and "Where next?",
+# the landing page below.
 landing:
   route: /sql
   capability: query_development
@@ -30,6 +32,9 @@ steps:
 # Ingest: billing and support beside the CRM, each read live.
 - key: realcustomersIngest
   source: billing
+# Reference data: GLEIF's legal entities and their parents, a bundled extract, in the reference domain.
+- key: realcustomersReference
+  source: gleif
 # The CRM's customer records: duplicates, spelling variants, and the aka column of other names.
 - key: realcustomersRecords
   route: /tables
@@ -53,6 +58,9 @@ steps:
 # An account to the account it rolls up to: a hierarchy.
 - key: realcustomersHierarchy
   relationship: ROLLS_UP_TO
+# GLEIF's parents: each entity to the entity that directly consolidates it, a hierarchy by LEI.
+- key: realcustomersGleifHierarchy
+  relationship: CONSOLIDATED_BY
 # A ticket to the record it was raised against: two different things, related.
 - key: realcustomersRelated
   relationship: RAISED_BY
@@ -72,6 +80,12 @@ steps:
   term: document
 # The customer entity, its term's entity block: the columns that ground it, each with its role.
 - key: realcustomersEntity
+  route: /context/entities
+  capability: glossary_read
+  entity: customer
+# The LEI, a global identifier: the CRM's and GLEIF's LEIs ground it in one key space, GLEIF's legal
+# name is the authoritative name, and GLEIF's parents give the customers a hierarchy.
+- key: realcustomersGlobalId
   route: /context/entities
   capability: glossary_read
   entity: customer
@@ -96,6 +110,31 @@ steps:
     LEFT JOIN "support"."tickets" AS t ON t.customer_id = c.customer_id
     GROUP BY h.hub_key, h.display_name
     ORDER BY crm_records DESC, customer
+# Each CRM record, the customer it resolved to and GLEIF's record of it: a record carrying an LEI
+# joins GLEIF exactly (score 1); one without may join GLEIF's record by its name, or stays the
+# CRM's alone.
+- key: realcustomersLeiAnswer
+  sql: >-
+    SELECT c.customer_name, c.lei AS crm_lei, h.display_name AS customer, g.raw_value AS gleif_lei,
+    i.match AS lei_match, i.score AS lei_score
+    FROM "crm"."customers" AS c
+    JOIN "crm"."crm_entity_links" AS l ON l.raw_value = c.customer_name AND l.source_ref = 'customers.customer_name'
+    JOIN "entities"."customer" AS h ON h.hub_key = l.hub_key
+    LEFT JOIN "crm"."crm_entity_links" AS i ON i.raw_value = c.lei AND i.source_ref = 'customers.lei'
+    LEFT JOIN "reference"."reference_entity_links" AS g ON g.hub_key = h.hub_key AND g.source_ref = 'gleif_entities.lei'
+    ORDER BY customer, c.customer_name
+# The GLEIF family of the customers the CRM holds, read from the entity graph's CHILD_OF edges: each
+# edge with a CRM customer at either end, the child and its direct parent.
+- key: realcustomersParents
+  sql: >-
+    SELECT c.display_name AS child, p.display_name AS parent
+    FROM "reference"."reference_entity_edges" AS e
+    JOIN "entities"."customer" AS c ON c.hub_key = e.from_key
+    JOIN "entities"."customer" AS p ON p.hub_key = e.to_key
+    WHERE e."type" = 'CHILD_OF'
+    AND (e.from_key IN (SELECT hub_key FROM "crm"."crm_entity_links")
+    OR e.to_key IN (SELECT hub_key FROM "crm"."crm_entity_links"))
+    ORDER BY parent, child
 # The same in GraphQL: what each account is billed, by product, through the junction.
 - key: realcustomersGraphql
   route: /query

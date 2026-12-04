@@ -2067,8 +2067,8 @@
         "description": "銷售在 <strong>CRM</strong> 管理客戶，財務在 <strong>billing</strong>，服務在 <strong>support</strong>。同一家公司經常出現兩三次，拼寫各有不同。本導覽一步步建立答案：接入數據、關聯表格、命名其含義、解析客戶。"
       },
       "realcustomersRecap": {
-        "title": "回顧",
-        "description": "接入並即時讀取三個數據源；帶類型的關係；表示表格含義的術語，排除了載入時間戳。下一步，記錄解析為客戶：實體 customer 和 document。"
+        "title": "您看到了甚麼",
+        "description": "三個數據來源和 GLEIF 參考數據已接入並即時讀取；帶有類型的關係；表示表格含義的術語，排除了載入時間戳；客戶先按 LEI、再按名稱解析，各自帶有其在 GLEIF 中的母公司。"
       },
       "realcustomersIngest": {
         "title": "三個數據源，即時讀取",
@@ -2137,6 +2137,26 @@
       "realcustomersEntityGraph": {
         "title": "從記錄到客戶",
         "description": "每條 CRM 記錄及其解析到的客戶，以圖的形式呈現：同一家公司的兩條記錄匯聚到一個客戶節點。"
+      },
+      "realcustomersReference": {
+        "title": "參考數據：GLEIF",
+        "description": "<strong>gleif</strong> 保存來自公司外部的參考數據：GLEIF 法人實體及其直接母公司的一小份摘錄，以檔案形式隨示範提供，並登記在 <strong>reference</strong> 域中。每個實體以其 LEI（Legal Entity Identifier）識別。"
+      },
+      "realcustomersGleifHierarchy": {
+        "title": "GLEIF 中的母公司",
+        "description": "<strong>CONSOLIDATED_BY</strong> 將每個 GLEIF 實體連接到直接合併它的實體，由子公司的 LEI 到母公司的 LEI。其類型為層級：HSBC Bank USA 經由 HSBC USA Inc. 和兩家控股公司上溯至 HSBC Holdings plc。"
+      },
+      "realcustomersGlobalId": {
+        "title": "LEI，全球識別碼",
+        "description": "CRM 的 <strong>lei</strong> 與 GLEIF 的 LEI 是同一個識別碼：帶有 LEI 的記錄在比較任何名稱之前，就與該公司的 GLEIF 記錄精確關聯。GLEIF 的法定名稱是權威名稱，GLEIF 的母公司為客戶提供層級 <strong>CHILD_OF</strong>。"
+      },
+      "realcustomersLeiAnswer": {
+        "title": "按 LEI 或按名稱關聯",
+        "description": "每條 CRM 記錄及其解析到的客戶。HSBC Bank USA, N.A. 和 Nike 帶有 LEI，因此即使 HSBC 的名稱不同，各自亦與 GLEIF 記錄精確關聯，得分 1。State Street Corporation 沒有 LEI：它按名稱與 GLEIF 記錄關聯。Tailspin Toys 不在任何 GLEIF 摘錄中，仍只是 CRM 的記錄。"
+      },
+      "realcustomersParents": {
+        "title": "客戶的 GLEIF 集團",
+        "description": "每條一端為 CRM 客戶的 GLEIF 母公司關聯，從實體圖的 <strong>CHILD_OF</strong> 邊讀取：HSBC Bank USA 的母公司和子公司，以及 State Street 和 Nike 的子公司。無需任何人輸入，銷售團隊就能看到整個集團。"
       }
     },
     "status": {

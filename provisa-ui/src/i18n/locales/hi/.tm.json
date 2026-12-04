@@ -11408,7 +11408,7 @@
   "hi/tour.json::tour.steps.realcustomersJunction.title": "Through a junction",
   "hi/tour.json::tour.steps.realcustomersLookup.description": "<strong>HAS_STATUS</strong> joins an invoice to the row that says what its status code means. The referenced row describes a value of the invoice; it is not a separate thing.",
   "hi/tour.json::tour.steps.realcustomersLookup.title": "A code and its label",
-  "hi/tour.json::tour.steps.realcustomersRecap.description": "Three sources ingested and read live; relationships with their kinds; terms for what the tables mean, with the load timestamps left out. Next, the records resolve into customers: the customer and document entities.",
+  "hi/tour.json::tour.steps.realcustomersRecap.description": "Three sources and GLEIF's reference data ingested and read live; relationships with their kinds; terms for what the tables mean, with the load timestamps left out; the customers resolved by LEI first and by name after, each with its GLEIF parent.",
   "hi/tour.json::tour.steps.realcustomersRecap.title": "What you saw",
   "hi/tour.json::tour.steps.realcustomersRecords.description": "<strong>customers</strong> holds one row per record as sales typed it: Northwind Traders and Northwind Traders Inc., Contoso Ltd and Contoso Limited. <strong>aka</strong> lists the other names a company goes by, separated by ';'.",
   "hi/tour.json::tour.steps.realcustomersRecords.title": "The customer records",
@@ -12009,5 +12009,15 @@
   "hi/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "hi/yourData.json::yourData.rest": "REST",
   "hi/yourData.json::yourData.sql": "SQL",
-  "hi/yourData.json::yourData.title": "Your data"
+  "hi/yourData.json::yourData.title": "Your data",
+  "hi/tour.json::tour.steps.realcustomersReference.title": "Reference data: GLEIF",
+  "hi/tour.json::tour.steps.realcustomersReference.description": "<strong>gleif</strong> holds reference data from outside the company: a small extract of GLEIF's legal entities and their direct parents, bundled with the demo as files and registered in the <strong>reference</strong> domain. Each entity is keyed by its LEI, the Legal Entity Identifier.",
+  "hi/tour.json::tour.steps.realcustomersGleifHierarchy.title": "GLEIF's parents",
+  "hi/tour.json::tour.steps.realcustomersGleifHierarchy.description": "<strong>CONSOLIDATED_BY</strong> joins each GLEIF entity to the entity that directly consolidates it, child LEI to parent LEI. Its kind is hierarchy: HSBC Bank USA rolls up through HSBC USA Inc. and two holding companies to HSBC Holdings plc.",
+  "hi/tour.json::tour.steps.realcustomersGlobalId.title": "The LEI, a global identifier",
+  "hi/tour.json::tour.steps.realcustomersGlobalId.description": "The CRM's <strong>lei</strong> and GLEIF's are one identifier: a record carrying an LEI joins GLEIF's record of the company exactly, before any name is compared. GLEIF's legal name is the authoritative name, and GLEIF's parents give the customers a hierarchy, <strong>CHILD_OF</strong>.",
+  "hi/tour.json::tour.steps.realcustomersLeiAnswer.title": "Joined by LEI or by name",
+  "hi/tour.json::tour.steps.realcustomersLeiAnswer.description": "Each CRM record with the customer it resolved to. HSBC Bank USA, N.A. and Nike carry an LEI, so each joins GLEIF's record exactly, score 1, though HSBC's names differ. State Street Corporation carries none: it joins GLEIF's record by its name. Tailspin Toys is in no GLEIF extract and stays the CRM's alone.",
+  "hi/tour.json::tour.steps.realcustomersParents.title": "The customers' GLEIF families",
+  "hi/tour.json::tour.steps.realcustomersParents.description": "Each GLEIF parent link with a customer the CRM holds at either end, read from the entity graph's <strong>CHILD_OF</strong> edges: HSBC Bank USA's parent and subsidiaries, and the subsidiaries of State Street and Nike. A sales team sees the whole group without anyone typing it."
 }
