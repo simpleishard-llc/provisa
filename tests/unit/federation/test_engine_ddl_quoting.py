@@ -787,10 +787,6 @@ REVIEWED: frozenset[tuple[str, str, str]] = frozenset(
         ("duckdb_runtime.py", "attach_source", "renamed"),  # ident() pairs
         ("duckdb_runtime.py", "attach_source", "scan"),  # the connector's scan: _scan_view_ddl
         ("duckdb_runtime.py", "attach_region_ops", "select"),  # an ops view's own SELECT
-        ("duckdb_runtime.py", "_copy_store_table", "target"),  # _local_store_name: ident()
-        ("duckdb_runtime.py", "_copy_store_table", "_typed_back(arrow_tbl.schema)"),  # ident()
-        ("duckdb_runtime.py", "_index_replica_vectors", "target"),  # _local_store_name: ident()
-        ("duckdb_runtime.py", "_index_replica_vectors", "quoted"),  # ident()
         ("duckdb_runtime.py", "introspect_columns", "phys"),  # _phys_name: ident()
         ("duckdb_runtime.py", "introspect_columns", "target"),  # phys, or the ClickHouse read
         ("duckdb_runtime.py", "describe_sync", "duck_sql"),  # the governed statement itself
@@ -809,16 +805,13 @@ REVIEWED: frozenset[tuple[str, str, str]] = frozenset(
         ("pg_runtime.py", "describe_sync", "sql"),  # the governed statement itself
         ("pg_runtime.py", "write_result_csv", "query"),  # the governed statement itself
         # clickhouse_connectors.py
-        ("clickhouse_connectors.py", "_clickhouse_file_engine", "creds"),  # ch_lit() pairs
         # clickhouse_runtime.py
         ("clickhouse_runtime.py", "attach_source", "clause"),  # the connector's, bind_table()
         ("clickhouse_runtime.py", "attach_source", "col_ddl"),  # ch_ident() <column type>
         ("clickhouse_runtime.py", "attach_source", "staged"),  # ch_ident()
         ("clickhouse_runtime.py", "introspect_columns", "phys"),  # ch_ident()
         # custom_connectors.py: a template takes raw values; each placeholder is quoted by kind
-        ("custom_connectors.py", "details", "_pg_options(self._server_options, fields)"),  # pg_lit
         ("custom_connectors.py", "details", "_pg_options(self._table_options, fields)"),  # pg_lit
-        ("custom_connectors.py", "details", "_pg_options(self._user_mapping, fields)"),  # pg_lit
         ("custom_connectors.py", "details", "scan"),  # _clause: lit() / ident() / int()
         # _clause: ch_lit() / ch_ident() / int()
         ("custom_connectors.py", "details", "_clause(self._engine_template, 'clickhouse', fields)"),
@@ -841,6 +834,10 @@ REVIEWED: frozenset[tuple[str, str, str]] = frozenset(
         ("snowflake_store.py", "_object_unset_tag", "clause"),  # _unset_tag
         ("snowflake_store.py", "_object_unset_tag", "kind"),
         ("snowflake_store.py", "_object_unset_tag", "qualified(parts)"),
+        # replica_target.py: the writer step of PRIMARY KEY USING INDEX, which SQLGlot cannot
+        # parse: the replica a table node written for PostgreSQL, the key _q() (pg_ident's rule)
+        ("replica_target.py", "_build", "key"),
+        ("replica_target.py", "_build", "replica.sql('postgres')"),
         # bigquery_runtime.py: a SQLGlot table node written for BigQuery (the writer step of DROP EXTERNAL TABLE)
         ("bigquery_runtime.py", "detach_source", "name"),
         # duckdb_quoting.py: the secret writer: TYPE and keys written by the code, values lit()
@@ -1045,57 +1042,18 @@ PENDING: frozenset[tuple[str, str, str]] = frozenset(
         ("mssql_warehouse_runtime.py", "detach_source", "schema"),
         ("mssql_warehouse_runtime.py", "detach_source", "table"),
         # pgwire_replica.py
-        ("pgwire_replica.py", "adapter_columns", "only"),
-        ("pgwire_replica.py", "adapter_columns", "schema"),
-        ("pgwire_replica.py", "adapter_tables", "schema"),
-        ("pgwire_replica.py", "jira_fields", "FIELD_LIST"),
-        ("pgwire_replica.py", "jira_fields", "_quoted(issue_type)"),
-        ("pgwire_replica.py", "jira_fields", "_quoted(project_key)"),
-        ("pgwire_replica.py", "jira_fields", "schema"),
-        ("pgwire_replica.py", "jira_form_list", "FORM_LIST"),
-        ("pgwire_replica.py", "jira_form_list", "schema"),
-        ("pgwire_replica.py", "land_via_select", "schema"),
-        ("pgwire_replica.py", "land_via_select", "select"),
-        ("pgwire_replica.py", "land_via_select", "table"),
-        ("pgwire_replica.py", "land_via_select", "where"),
-        ("pgwire_replica.py", "land_via_select_keys", "col"),
-        ("pgwire_replica.py", "land_via_select_keys", "schema"),
-        ("pgwire_replica.py", "land_via_select_keys", "table"),
-        ("pgwire_replica.py", "servicenow_columns", "COLUMN_LIST"),
-        ("pgwire_replica.py", "servicenow_columns", "schema"),
-        ("pgwire_replica.py", "servicenow_columns", "table"),
-        ("pgwire_replica.py", "servicenow_table_list", "TABLE_LIST"),
-        ("pgwire_replica.py", "servicenow_table_list", "schema"),
-        ("pgwire_replica.py", "servicenow_transform_maps", "TABLE_LIST"),
-        ("pgwire_replica.py", "servicenow_transform_maps", "TRANSFORM_MAP_LIST"),
-        ("pgwire_replica.py", "servicenow_transform_maps", "schema"),
-        ("pgwire_replica.py", "servicenow_transform_maps", "target"),
         # query_residency.py
         ("query_residency.py", "home_view_read", "quoted_name(address)"),
         # replica_hot.py
-        ("replica_hot.py", "_row_count", "ref"),
         # replica_source.py
         ("replica_source.py", "batches", "self._projection"),
         ("replica_source.py", "batches", "self._ref"),
         ("replica_source.py", "batches", "self._where"),
         # replica_target.py
-        ("replica_target.py", "_build", "_q(spec.name)"),
-        ("replica_target.py", "_build", "cols"),
-        ("replica_target.py", "_build", "index"),
-        ("replica_target.py", "_build", "mark"),
-        ("replica_target.py", "_build", "replica"),
-        ("replica_target.py", "_build", "unique"),
-        ("replica_target.py", "_pg_swap", "_q(build)"),
-        ("replica_target.py", "_pg_swap", "_q(schema)"),
-        ("replica_target.py", "_pg_swap", "_q(table)"),
         ("replica_target.py", "_swap", "build"),
         ("replica_target.py", "_swap", "previous"),
         ("replica_target.py", "_swap", "quote(self._table)"),
         ("replica_target.py", "_swap", "replica"),
-        ("replica_target.py", "_write", "', '.join('?' * len(names))"),
-        ("replica_target.py", "_write", "', '.join((quote(name) for name in names))"),
-        ("replica_target.py", "_write", "quote(self._build)"),
-        ("replica_target.py", "_write", "quote(self._schema)"),
         ("replica_target.py", "pg_statement_copy", "names"),
         ("replica_target.py", "pg_statement_copy", "selected"),
         ("replica_target.py", "pg_statement_copy", "source_relation"),
@@ -1109,10 +1067,8 @@ PENDING: frozenset[tuple[str, str, str]] = frozenset(
         ("replica_target_warehouse.py", "_ddl", "self._ref(table)"),
         ("replica_target_warehouse.py", "_drop", "self._ref(name)"),
         # result_sink.py
-        ("result_sink.py", "clickhouse_count", "_CH_S3"),
         ("result_sink.py", "clickhouse_insert", "_CH_S3"),
         ("result_sink.py", "clickhouse_insert", "select_sql"),
-        ("result_sink.py", "databricks_count", "target.directory_url"),
         ("result_sink.py", "databricks_insert", "_quoted(target.directory_url)"),
         ("result_sink.py", "databricks_insert", "select_sql"),
         ("result_sink.py", "duckdb_copy", "_quoted(target.object_url)"),
@@ -1186,17 +1142,6 @@ PENDING: frozenset[tuple[str, str, str]] = frozenset(
         ("sqlalchemy_runtime.py", "_ensure_schema", "ident"),
         # store_connection.py
         # store_scope.py
-        ("store_scope.py", "drop_env_store", "export"),
-        ("store_scope.py", "drop_env_store", "name"),
-        ("store_scope.py", "drop_env_store", "schema"),
-        ("store_scope.py", "drop_synthetic_schema", "schema"),
-        ("store_scope.py", "drop_synthetic_table", "quoted"),
-        ("store_scope.py", "drop_synthetic_table", "schema"),
-        ("store_scope.py", "drop_temp_schema", "catalog"),
-        ("store_scope.py", "drop_temp_schema", "schema"),
-        ("store_scope.py", "drop_temp_table", "catalog"),
-        ("store_scope.py", "drop_temp_table", "quoted"),
-        ("store_scope.py", "drop_temp_table", "schema"),
         # store_writer.py
         # trino_connectors.py
         ("trino_connectors.py", "_lake_post_create", "catalog_name"),

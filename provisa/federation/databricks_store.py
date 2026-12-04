@@ -126,7 +126,7 @@ def _existing_columns(cur: Any, catalog: str, schema: str, table: str) -> list[s
                 exp.column("table_name").eq(exp.Placeholder()),
             )
         )
-        .order_by("ordinal_position")
+        .order_by(exp.column("ordinal_position"))
     )
     cur.execute(_dbx(listing), [catalog, schema, table])
     return [r[0] for r in cur.fetchall()]

@@ -146,7 +146,7 @@ def existing_primary_key(client: Any, parts: Parts) -> tuple[str, ...]:
                 exp.column("constraint_name").eq(exp.Parameter(this=exp.var("c"))),
             )
         )
-        .order_by("ordinal_position")
+        .order_by(exp.column("ordinal_position"))
     )
     rows = client.query(_bq(query), job_config=_params(t=table, c=_pk_name(table))).result()
     return tuple(str(r["column_name"]) for r in rows)

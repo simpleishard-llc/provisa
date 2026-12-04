@@ -139,7 +139,7 @@ def columns_query(database: str, table: str) -> str:
                 exp.column("table").eq(exp.Literal.string(table)),
             )
         )
-        .order_by("position")
+        .order_by(exp.column("position"))
     )
     query.set("format", exp.to_identifier("Parquet"))
     return _ch(query)

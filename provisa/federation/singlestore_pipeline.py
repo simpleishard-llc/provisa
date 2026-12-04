@@ -622,6 +622,6 @@ def batches_since_query(schema: str, pipelines: dict[str, int]) -> str:
                 exp.Paren(this=since),
             )
         )
-        .order_by("PIPELINE_NAME", "BATCH_ID")
+        .order_by(exp.column("PIPELINE_NAME"), exp.column("BATCH_ID"))
     )
     return _s2(query)

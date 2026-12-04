@@ -155,7 +155,7 @@ def existing_columns(cur: Any, parts: Parts) -> list[str]:
         exp.select("column_name")
         .from_(_info_schema(database, "columns"))
         .where(_where(schema, table))
-        .order_by("ordinal_position")
+        .order_by(exp.column("ordinal_position"))
     )
     cur.execute(_sf(listing))
     return [str(r[0]) for r in cur.fetchall()]

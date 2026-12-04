@@ -115,6 +115,7 @@ def duckdb_secret(config: Any) -> str:
             "URL_STYLE 'path'",
             f"USE_SSL {'true' if endpoint.scheme == 'https' else 'false'}",
         ]
+    # REQ-913: writer, SQLGlot reads CREATE SECRET only as a command; each value is _quoted.
     return f"CREATE OR REPLACE SECRET {DUCKDB_SECRET} ({', '.join(parts)})"
 
 
@@ -122,6 +123,7 @@ def duckdb_copy(select_sql: str, target: ResultTarget) -> str:
     """``COPY (query) TO``: DuckDB runs the query and writes one Parquet object. The statement
     keeps the query's placeholders, so it is executed with the query's bound values; its one
     result row is the number of rows written."""
+    # REQ-913: writer, DuckDB's COPY TO of the governed query; the object URL is _quoted.
     return f"COPY ({select_sql}) TO {_quoted(target.object_url)} (FORMAT PARQUET)"
 
 
@@ -151,6 +153,13 @@ _CH_S3 = (
 )
 
 
+#: The rows a written object holds, read back from its own footer through the same ``s3``.
+_CH_S3_COUNT = (
+    "SELECT count() FROM s3({provisa_results_url:String}, {provisa_results_key:String}, "
+    "{provisa_results_secret:String}, 'Parquet')"
+)
+
+
 def _clickhouse_s3(target: ResultTarget, config: Any) -> dict[str, str]:
     if config.endpoint_url:
         base = config.endpoint_url.rstrip("/")
@@ -168,12 +177,14 @@ def clickhouse_insert(
 ) -> tuple[str, dict[str, str]]:
     """``INSERT INTO FUNCTION s3(...)``: ClickHouse runs the query and writes one Parquet object.
     Returns the statement and the parameters that address the object and carry the keys."""
+    # REQ-913: writer, ClickHouse's INSERT INTO FUNCTION s3 of the governed query; the address
+    # and keys are server-side parameters, so the text holds none of them.
     return f"INSERT INTO FUNCTION {_CH_S3} {select_sql}", _clickhouse_s3(target, config)
 
 
 def clickhouse_count(target: ResultTarget, config: Any) -> tuple[str, dict[str, str]]:
     """The rows the written object holds, read back from its own footer."""
-    return f"SELECT count() FROM {_CH_S3}", _clickhouse_s3(target, config)
+    return _CH_S3_COUNT, _clickhouse_s3(target, config)
 
 
 # -- Snowflake ---------------------------------------------------------------------------------------
@@ -201,6 +212,8 @@ def snowflake_copy(select_sql: str, target: ResultTarget, config: Any) -> str:
             "Snowflake writes results to the object store only through a storage integration; "
             "none is named (redirect.snowflake_storage_integration)"
         )
+    # REQ-913: writer, Snowflake's COPY INTO a location (an unload) of the governed query; the
+    # location is _quoted and the integration _identifier.
     return (
         f"COPY INTO {_quoted(target.directory_url)} FROM ({select_sql}) "
         f"STORAGE_INTEGRATION = {_identifier(integration)} "
@@ -215,9 +228,16 @@ def databricks_insert(select_sql: str, target: ResultTarget) -> str:
     """``INSERT OVERWRITE DIRECTORY``: Databricks writes the query's result as Parquet files
     under the prefix. The workspace reaches the bucket by its own grant (an external location or
     an instance profile); no credential is passed in the statement."""
+    # REQ-913: writer, Databricks' INSERT OVERWRITE DIRECTORY of the governed query; _quoted.
     return f"INSERT OVERWRITE DIRECTORY {_quoted(target.directory_url)} USING PARQUET {select_sql}"
 
 
 def databricks_count(target: ResultTarget) -> str:
     """The rows the written files hold, read back from the directory."""
-    return f"SELECT count(*) FROM parquet.`{target.directory_url}`"
+    import sqlglot.expressions as exp
+
+    # Databricks reads a directory of Parquet files as the table parquet.`<directory>`.
+    files = exp.Table(
+        this=exp.to_identifier(target.directory_url, quoted=True), db=exp.to_identifier("parquet")
+    )
+    return exp.select(exp.Count(this=exp.Star())).from_(files).sql("databricks")
