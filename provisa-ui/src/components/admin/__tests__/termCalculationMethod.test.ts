@@ -32,6 +32,7 @@ const TERM = {
   tags: [],
   edges_out: [],
   edges_in: [],
+  edges_rejected: [],
   experts: [],
   refs: [],
   command_refs: [],

@@ -93,9 +93,21 @@ describe("a metric's query on each surface", () => {
       ...EXAMPLES.served,
       graphql_root: null,
       graphql_field: null,
-      names: { ...EXAMPLES.served.names, rest: null },
+      names: { ...EXAMPLES.served.names, rest: null, grpc: null },
     };
     expect(metricSurfaces(noField, reader)).toEqual(["cypher", "sql", "mcp"]);
+  });
+
+  it("calls provisa.query_metric on gRPC by the gRPC name it is served", () => {
+    const renamed: ServedCommand = {
+      ...EXAMPLES.served,
+      names: { ...EXAMPLES.served.names, grpc: "served_grpc_name" },
+    };
+    const link = metricQueryLink("grpc", METRIC, renamed, reader, EXAMPLES.cases[0].read, ASK);
+    expect(link.state).toMatchObject({
+      grpcCommand: "served_grpc_name",
+      grpcBody: { name: "served_grpc_name" },
+    });
   });
 });
 

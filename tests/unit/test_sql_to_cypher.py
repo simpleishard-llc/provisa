@@ -13,9 +13,11 @@
 
 from dataclasses import dataclass, field
 
+import pytest
 
 from provisa.gql.label_map import CypherLabelMap, NodeMapping, RelationshipMapping
 from provisa.cypher.sql_to_cypher import semantic_sql_to_cypher
+from provisa.cypher.sql_to_cypher_helpers import UnresolvedRelationship
 
 
 # ---------------------------------------------------------------------------
@@ -1450,19 +1452,19 @@ class TestRelationshipDirectionAndAmbiguity:
         assert result is not None
         assert "-[:PLAYGROUP_MEMBERS]->" in result, result
 
-    def test_unresolved_pair_is_anonymous_and_undirected(self):
-        """No relationship declared between Playgroups and Enclosures — emit -[]-, not a wrong type."""
+    def test_unresolved_pair_has_no_cypher_form(self):
+        """No relationship declared between Playgroups and Enclosures: no -[]- and no wrong type.
+        The statement has no Cypher form, refused by name (REQ-464)."""
         ctx, lm = self._make_ctx_and_label_map()
         sql = (
             'SELECT "playgroups"."name", "enclosures"."name" '
             'FROM "public"."playgroups" '
             'JOIN "public"."enclosures" ON "enclosures"."id" = "playgroups"."id"'
         )
-        result = semantic_sql_to_cypher(sql, lm, ctx)
-        assert result is not None
-        assert "-[]-" in result, result
-        assert "PLAYGROUP_MEMBERS" not in result, result
-        assert "SHARES_ENCLOSURE" not in result, result
+        with pytest.raises(UnresolvedRelationship) as refused:
+            semantic_sql_to_cypher(sql, lm, ctx)
+        assert (refused.value.src_label, refused.value.tgt_label) == ("Playgroups", "Enclosures")
+        assert "Playgroups" in str(refused.value) and "Enclosures" in str(refused.value)
 
     def test_three_way_join_column_collision_stays_ambiguous(self):
         """Reproduces the reported bug: pets.id = playgroups.id resolving to SHARES_ENCLOSURE.

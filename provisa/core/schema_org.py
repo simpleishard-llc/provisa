@@ -1001,11 +1001,14 @@ glossary_term_edges = Table(
     Column("rel_type", Text, nullable=False),
     # REQ-2281 rule 3 (amended 2026-12-03): the optional name its entity edges are served under.
     Column("alias", Text),
-    # REQ-2281 rule 2 (amended 2026-12-03): proposed by a table relationship's kind, or confirmed.
+    # REQ-2281 rule 2 (amended 2026-12-03): proposed by a table relationship's kind, confirmed, or
+    # rejected by a steward (kept, so the kind never proposes it again).
     Column("status", Text, nullable=False, server_default="confirmed"),
     Column("tenant_id", Uuid),
     UniqueConstraint("from_term_id", "to_term_id", "rel_type"),
-    CheckConstraint("status IN ('proposed', 'confirmed')", name="glossary_term_edges_status_check"),
+    CheckConstraint(
+        "status IN ('proposed', 'confirmed', 'rejected')", name="glossary_term_edges_status_check"
+    ),
     CheckConstraint(
         "rel_type IN ('KIND_OF', 'RELATED_TO', 'PART_OF', 'SYNONYM_OF', "
         "'VALID_VALUE_OF', 'DERIVED_FROM', 'REPLACES', 'PREFERRED_TERM_FOR', "
