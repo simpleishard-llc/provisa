@@ -192,7 +192,11 @@ ONTOLOGY_TABLE_VIEWS: dict[str, str] = {
                CASE WHEN EXISTS (SELECT 1 FROM registered_tables r WHERE r.class_term_id = t.id)
                     THEN TRUE ELSE FALSE END AS is_class,
                CASE WHEN EXISTS (SELECT 1 FROM glossary_term_refs r WHERE r.term_id = t.id)
-                    THEN TRUE ELSE FALSE END AS is_property
+                    THEN TRUE ELSE FALSE END AS is_property,
+               -- REQ-2281 (amended 2026-12-03, AN ENTITY IS A PROPERTY OF ITS TERM): the kind in
+               -- the term's entity block (resolved or keyed); NULL for a term that is no entity.
+               (SELECT e.kind FROM entities e
+                WHERE e.term_id = t.id AND NOT e.retired) AS entity_kind
         FROM glossary_terms t
     """,
     "_term_refs": """

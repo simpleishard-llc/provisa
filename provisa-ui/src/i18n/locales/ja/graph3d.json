@@ -120,6 +120,7 @@
     "openAsQueryNoSparql": "このクエリには SPARQL 形式がありません。",
     "openAsQuerySparqlRoots": "このクエリの各ルートはそれぞれ別の SPARQL クエリです。1 つずつ読むには GraphQL を開いてください。",
     "status_approved": "承認済み",
+    "lane_entity": "エンティティ",
     "lane_term": "用語",
     "lane_column": "列",
     "lane_table": "テーブル",

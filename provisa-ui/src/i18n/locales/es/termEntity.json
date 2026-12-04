@@ -6,6 +6,12 @@
     "open": "Abrir la entidad {{name}}",
     "intro": "Confirme el rol de cada columna en la que está anclado el término. Cada anclaje con rol se convierte en fuente; se necesita al menos un nombre o identificador.",
     "loading": "Cargando los anclajes del término...",
-    "hidden": "Anclajes en dominios que no puede leer: {{count}}"
+    "hidden": "Anclajes en dominios que no puede leer: {{count}}",
+    "tabs": "Término y entidad",
+    "tabTerm": "Término",
+    "tabEntity": "Entidad",
+    "kind_resolved": "Entidad resuelta",
+    "kind_keyed": "Entidad con clave",
+    "openMap": "Abrir el mapa de entidades"
   }
 }

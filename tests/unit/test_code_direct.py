@@ -340,6 +340,12 @@ def _state(tables=(TABLE, REGIONS), floored=(), kept=()):
         tables=list(tables),
         source_types={"scores-src": "python", "pg": "postgresql"},
         replica_routes=SimpleNamespace(floored=set(floored), kept_for_good=set(kept)),
+        # Each source's declared cache settings, as app_loaders records them: the code source
+        # declares no landing TTL, so a table without its own is read live (REQ-2267, REQ-1907).
+        source_cache={
+            "scores-src": {"cache_enabled": True, "cache_ttl": None},
+            "pg": {"cache_enabled": True, "cache_ttl": None},
+        },
     )
 
 

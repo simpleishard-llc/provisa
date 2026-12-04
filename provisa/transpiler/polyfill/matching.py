@@ -242,8 +242,12 @@ def once(
 
 def graft_once(replacement: exp.Expr, bindings: Bindings, dialect: str) -> exp.Expr:
     """:func:`graft`, each subtree bound to a hole ``replacement`` names more than once evaluated
-    once (:func:`once`); a replacement a lambda cannot hold (_NOT_IN_A_LAMBDA) as graft writes it."""
-    if replacement.find(*_NOT_IN_A_LAMBDA) is not None:
+    once (:func:`once`); a replacement a lambda cannot hold (_NOT_IN_A_LAMBDA) as graft writes it.
+    So is one whose subtrees hold it: a binder's body would hold the subtree, or its list would sit
+    in an outer binder's body (DuckDB: "subqueries in lambda expressions are not supported")."""
+    if replacement.find(*_NOT_IN_A_LAMBDA) is not None or any(
+        v.find(*_NOT_IN_A_LAMBDA) is not None for v in bindings.values()
+    ):
         return graft(replacement, bindings)
     named = [hole_name(n) for n in replacement.walk()]
     repeated = {h: bindings[h] for h in bindings if named.count(h) > 1}

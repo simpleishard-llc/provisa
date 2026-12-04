@@ -163,9 +163,13 @@ export interface EntityScan {
   error: string | null;
 }
 
+/** REQ-2281 (amended 2026-12-03): the kind in a term's entity block. */
+export type EntityKind = "resolved" | "keyed";
+
 export interface EntitySummary {
   name: string;
   term_id: number;
+  kind: EntityKind;
   definition: string | null;
   normalization: EntityNormalization;
   canonical: EntityCanonical[];

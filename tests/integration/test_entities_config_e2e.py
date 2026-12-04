@@ -78,24 +78,26 @@ def _model() -> dict:
         ],
         "tables": [_table("crm", "cfg_customers"), _table("billing", "cfg_accounts")],
         "glossary_terms": [
-            {"name": "party", "definition": "Someone we deal with", "domains": ["entities"]}
-        ],
-        "entities": [
             {
-                "term": "party",
-                "groundings": [
-                    {
-                        "table": table,
-                        "column": "email",
-                        "role": "identifier",
-                        "key_space": "email_address",
-                    }
-                    for table in ("cfg_customers", "cfg_accounts")
-                ],
-                "aliases": [{"alias": "bobby", "canonical": "robert"}],
-                "negative_aliases": [{"alias": "applepie", "reason": "a vendor"}],
-                "fuzzy_threshold": 0.9,
-                "block_size_limit": 50,
+                "name": "party",
+                "definition": "Someone we deal with",
+                "domains": ["entities"],
+                # REQ-2281 (amended 2026-12-03): the entity is the term's entity block.
+                "entity": {
+                    "groundings": [
+                        {
+                            "table": table,
+                            "column": "email",
+                            "role": "identifier",
+                            "key_space": "email_address",
+                        }
+                        for table in ("cfg_customers", "cfg_accounts")
+                    ],
+                    "aliases": [{"alias": "bobby", "canonical": "robert"}],
+                    "negative_aliases": [{"alias": "applepie", "reason": "a vendor"}],
+                    "fuzzy_threshold": 0.9,
+                    "block_size_limit": 50,
+                },
             }
         ],
     }

@@ -8,12 +8,14 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""REQ-2281 (amended 2026-12-03, ENTITIES ARE DECLARED IN CONFIG): an entity is model, as a table
-and a relationship are. A configuration declares its term, groundings with their roles, canonical
+"""REQ-2281 (amended 2026-12-03, ENTITIES ARE DECLARED IN CONFIG; AN ENTITY IS A PROPERTY OF ITS
+TERM): an entity is model, as a table and a relationship are, and is the entity block of its class
+term. A configuration declares on the term its kind, groundings with their roles, canonical
 sources, normalization rules, aliases and negative aliases, thresholds, blocking and closed
-setting; an apply writes it through the entities store; the store writes it back out as declared;
-a declaration the store refuses is refused naming the entity; and an entity a steward edits through
-the admin API is written back out as edited. A real control plane (embedded PostgreSQL)."""
+setting; an apply writes it through the entities store; the store writes it back out on the term as
+declared; a declaration the store refuses is refused naming the entity; an entity a steward edits
+through the admin API is written back out as edited; and retiring the term retires its entity. A
+real control plane (embedded PostgreSQL)."""
 
 # Requirements: REQ-2281, REQ-2374
 
@@ -45,7 +47,6 @@ def _served(monkeypatch):
 
 
 ENTITY: dict[str, Any] = {
-    "term": "party",
     "groundings": [
         {"table": "accounts", "column": "holder", "role": "name"},
         {
@@ -93,7 +94,16 @@ def _table(domain: str, table: str, columns: list[str]) -> dict[str, Any]:
     }
 
 
-def _raw(entities: list[dict[str, Any]]) -> dict[str, Any]:
+TERM: dict[str, Any] = {
+    "name": "party",
+    "definition": "Someone we deal with",
+    "domains": ["entities"],
+}
+
+
+def _raw(*blocks: dict[str, Any] | None) -> dict[str, Any]:
+    """A configuration whose ``party`` term carries each of ``blocks`` (None: none) as its entity
+    block, one term entry per block."""
     return {
         "sources": [
             {"id": "crm", "type": "postgresql", "host": "h", "port": 5432, "database": "d"}
@@ -108,14 +118,18 @@ def _raw(entities: list[dict[str, Any]]) -> dict[str, Any]:
             }
         ],
         "glossary_terms": [
-            {"name": "party", "definition": "Someone we deal with", "domains": ["entities"]}
+            TERM if block is None else {**TERM, "entity": block} for block in blocks or (None,)
         ],
         "tables": [
             _table("sales", "customers", ["full_name", "email", "tier"]),
             _table("billing", "accounts", ["holder"]),
         ],
-        "entities": entities,
     }
+
+
+def _blocks(model: dict[str, Any]) -> list[dict[str, Any]]:
+    """The entity blocks a written model states, on its terms."""
+    return [t["entity"] for t in model["glossary_terms"] if "entity" in t]
 
 
 @contextlib.asynccontextmanager
@@ -158,7 +172,7 @@ async def test_a_declared_entity_is_created_with_its_groundings_aliases_and_rule
     control_plane, monkeypatch
 ):
     async with _store(control_plane, monkeypatch) as conn:
-        await _apply(conn, _raw([ENTITY]))
+        await _apply(conn, _raw(ENTITY))
         entity = await store.get_entity(conn, "party")
         assert entity is not None
         assert entity["definition"] == "Someone we deal with"
@@ -211,30 +225,32 @@ async def test_the_store_writes_the_entity_back_as_declared_and_a_reapply_holds(
     from provisa.core.store_config import store_model, with_store_model
 
     async with _store(control_plane, monkeypatch) as conn:
-        raw = _raw([ENTITY])
+        raw = _raw(ENTITY)
         await _apply(conn, raw)
         model = await store_model(conn)
-        assert model["entities"] == [ENTITY]
+        assert "entities" not in model
+        [term] = [t for t in model["glossary_terms"] if t["name"] == "party"]
+        assert term == {**TERM, "entity": ENTITY}
         held = await _grounded(conn)
         await _apply(conn, with_store_model(raw, model))
         assert await _grounded(conn) == held
-        assert (await store_model(conn))["entities"] == [ENTITY]
+        assert _blocks(await store_model(conn)) == [ENTITY]
 
 
 async def test_an_unset_setting_is_written_back_as_unset(control_plane, monkeypatch):
     from provisa.core.store_config import store_model
 
-    plain = {"term": "party", "groundings": [ENTITY["groundings"][2]]}
+    plain = {"groundings": [ENTITY["groundings"][2]]}
     async with _store(control_plane, monkeypatch) as conn:
-        await _apply(conn, _raw([plain]))
+        await _apply(conn, _raw(plain))
         # The design default limit is stored, and written back as the number it is.
-        assert (await store_model(conn))["entities"] == [{**plain, "block_size_limit": 1000}]
+        assert _blocks(await store_model(conn)) == [{**plain, "block_size_limit": 1000}]
 
 
 @pytest.mark.parametrize(
     ("change", "named"),
     [
-        ({"term": "nobody"}, "entity 'nobody': names term 'nobody'"),
+        ({"kind": "keyed"}, "entity 'party': kind 'keyed' is not built yet"),
         (
             {"groundings": [{"table": "nowhere", "column": "x", "role": "name"}]},
             "entity 'party': names table 'nowhere'",
@@ -260,13 +276,51 @@ async def test_a_declaration_the_store_refuses_is_refused_by_name(
 ):
     async with _store(control_plane, monkeypatch) as conn:
         with pytest.raises(ValueError, match=named.replace("(", r"\(")):
-            await _apply(conn, _raw([{**ENTITY, **change}]))
+            await _apply(conn, _raw({**ENTITY, **change}))
 
 
 async def test_an_entity_declared_twice_is_refused_by_name(control_plane, monkeypatch):
+    raw = _raw(ENTITY)
+    raw["glossary_terms"].append({**TERM, "domains": ["sales"], "entity": ENTITY})
     async with _store(control_plane, monkeypatch) as conn:
         with pytest.raises(ValueError, match="entity 'party' is declared more than once"):
-            await _apply(conn, _raw([ENTITY, ENTITY]))
+            await _apply(conn, raw)
+
+
+async def test_an_entity_section_beside_the_terms_is_no_longer_read():
+    """The term's entity block replaces the separate entities section: an entity block names no
+    term of its own, and the configuration has no entities field."""
+    from provisa.core.models import EntityBlockConfig, ProvisaConfig
+
+    assert "entities" not in ProvisaConfig.model_fields
+    with pytest.raises(ValueError, match="term"):
+        EntityBlockConfig.model_validate({**ENTITY, "term": "party"})
+
+
+async def test_retiring_the_term_retires_its_entity(control_plane, monkeypatch):
+    from provisa.core.repositories import glossary as glossary_repo
+    from provisa.core.store_config import store_model
+
+    async with _store(control_plane, monkeypatch) as conn:
+        await _apply(conn, _raw({"groundings": [ENTITY["groundings"][2]]}))
+        entity = await store.get_entity(conn, "party")
+        assert entity is not None and entity["retired"] is False
+        # The term holds columns, so its retirement moves them to a successor term.
+        successor = await glossary_repo.create_abstract_term(
+            conn, "counterparty", domains={"entities"}
+        )
+        await glossary_repo.retire_term(
+            conn, entity["term_id"], reason="merged", successor=successor, by="u-curator"
+        )
+        retired = await store.get_entity(conn, "party")
+        assert retired is not None
+        assert (retired["retired"], retired["status_reason"], retired["status_by"]) == (
+            True,
+            "merged",
+            "u-curator",
+        )
+        assert await store.list_entities(conn) == []
+        assert _blocks(await store_model(conn)) == []
 
 
 def _request(body: dict | None = None) -> Any:
@@ -310,7 +364,7 @@ async def test_an_entity_a_steward_edits_through_the_api_is_written_back_as_edit
     async with _store(control_plane, monkeypatch) as conn:
         # Seeded in every org: the source the entities' hubs and link tables are tables of.
         await conn.execute_core(insert(sources).values(id=DERIVED_SOURCE_ID, type="derived"))
-        await _apply(conn, _raw([ENTITY]))
+        await _apply(conn, _raw(ENTITY))
     await entities_router.update_entity(
         _request({"disclosure": "count", "fuzzy_threshold": None, "block_size_limit": 75}),  # type: ignore[arg-type]
         "party",
@@ -320,7 +374,7 @@ async def test_an_entity_a_steward_edits_through_the_api_is_written_back_as_edit
         "party",
     )
     async with _store(control_plane, monkeypatch) as conn:
-        [written] = (await store_model(conn))["entities"]
+        [written] = _blocks(await store_model(conn))
     expected = {k: v for k, v in ENTITY.items() if k != "fuzzy_threshold"}
     expected |= {
         "block_size_limit": 75,
@@ -344,12 +398,13 @@ async def test_an_environment_tree_carries_the_entity_and_a_deploy_writes_it_bac
     from provisa.core.store_config import store_model
 
     async with _store(control_plane, monkeypatch) as conn:
-        await _apply(conn, _raw([ENTITY]))
-        written = (await store_model(conn))["entities"]
+        await _apply(conn, _raw(ENTITY))
+        written = _blocks(await store_model(conn))
         held = await _grounded(conn)
         tree = await project(conn, "org_default")
-    body = tree["entity-models/party.yaml"]
-    assert body["term"] == "terms/party.yaml"
+    assert not any(p.startswith("entity-models/") for p in tree)
+    [body] = tree["terms/party.yaml"]["entity"]
+    assert body["name"] == "party"
     assert body["canonical"] == [
         {"table": "sales/tables/customers.yaml", "column_name": "full_name"}
     ]
@@ -373,7 +428,7 @@ async def test_an_environment_tree_carries_the_entity_and_a_deploy_writes_it_bac
         await conn.execute_core(delete(entity_groundings))
         await conn.execute_core(delete(entities))
     report = await deploy_tree(db, "default", None, tree, ref="test")
-    assert "entity-models/party.yaml" in report.delta.added
+    assert "terms/party.yaml" in report.delta.changed
     async with _store(control_plane, monkeypatch) as conn:
         assert await _grounded(conn) == held
-        assert (await store_model(conn))["entities"] == written
+        assert _blocks(await store_model(conn)) == written

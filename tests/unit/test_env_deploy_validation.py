@@ -161,22 +161,21 @@ def test_a_relationship_tag_is_resolved_by_the_name_the_projection_wrote():
 
 
 def _with_entity(tree: dict) -> dict:
-    """Extend the tree with a term and an entity so entity-related tests have something to work with."""
+    """Extend the tree with a term whose file holds its entity block (REQ-2281, amended
+    2026-12-03: an entity is a property of its term), so entity tests have something to work on."""
     return {
         **tree,
-        "terms/Animal.yaml": {"origin": "admin"},
-        "entity-models/Animal.yaml": {
-            "term": "terms/Animal.yaml",
-            "canonical": [],
+        "terms/Animal.yaml": {
             "origin": "admin",
+            "entity": [{"name": "Animal", "canonical": [], "origin": "admin"}],
         },
     }
 
 
 def test_entity_edge_types_round_trip_through_decompose():
-    """An entity file with edge_types → rows['entity_edge_types'] populated."""
+    """A term's entity block with edge_types → rows['entity_edge_types'] populated."""
     tree = _with_entity(_tree())
-    tree["entity-models/Animal.yaml"]["edge_types"] = [
+    tree["terms/Animal.yaml"]["entity"][0]["edge_types"] = [
         {
             "name": "PARENT_OF",
             "to_entity": "Animal",
@@ -196,7 +195,7 @@ def test_entity_edge_types_round_trip_through_decompose():
 def test_entity_edge_type_to_entity_not_in_tree_is_reported():
     """edge_types referencing an entity the tree does not hold is a reported problem."""
     tree = _with_entity(_tree())
-    tree["entity-models/Animal.yaml"]["edge_types"] = [
+    tree["terms/Animal.yaml"]["entity"][0]["edge_types"] = [
         {
             "name": "USES",
             "to_entity": "Missing",

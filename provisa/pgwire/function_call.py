@@ -71,6 +71,18 @@ def detect_sql_function_call(sql: str, state, role_id: str) -> tuple[str, list] 
 
     try:
         tree = sqlglot.parse_one(sql, dialect="postgres")
+        # REQ-1008 (amended 2026-12-02): a change is called CALL provisa.<name>(...) in SQL as in
+        # Cypher. sqlglot keeps a CALL's call as the client wrote it, unread: it is read here,
+        # and answered as the scalar form SELECT provisa.<name>(...).
+        if isinstance(tree, exp.Command) and tree.name.upper() == "CALL":
+            from sqlglot.dialects.dialect import Dialect
+
+            postgres = Dialect.get_or_raise("postgres")
+            written = tree.expression.name
+            called = postgres.parser().parse(postgres.tokenize(written), written)
+            if len(called) != 1 or called[0] is None:
+                return None
+            tree = exp.select(called[0])
     except (SqlglotError, RecursionError):
         return None
     from provisa.executor.command_localize import called_name

@@ -93,7 +93,7 @@ def _model(views=(), rows=None):
 
 
 def _src(sid: str):
-    return SimpleNamespace(id=sid, type=SimpleNamespace(value="openapi"), change_signal="ttl")
+    return SimpleNamespace(id=sid, type=SimpleNamespace(value="grpc_remote"), change_signal="ttl")
 
 
 def _tbl(sid: str):

@@ -86,6 +86,7 @@
     "tabs": "Bereiche der Entitätenseite",
     "tab": {
       "entities": "Entitäten",
+      "map": "Karte",
       "types": "Beziehungstypen",
       "review": "Prüfung",
       "settings": "Einstellungen"

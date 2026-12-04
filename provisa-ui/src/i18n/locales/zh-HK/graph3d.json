@@ -120,6 +120,7 @@
     "openAsQueryNoSparql": "此查詢沒有 SPARQL 形式。",
     "openAsQuerySparqlRoots": "此查詢的每個根都是一個獨立的 SPARQL 查詢：請開啟 GraphQL 逐個讀取。",
     "status_approved": "已批准",
+    "lane_entity": "實體",
     "lane_term": "術語",
     "lane_column": "欄位",
     "lane_table": "表",

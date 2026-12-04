@@ -86,6 +86,7 @@
     "tabs": "Onderdelen van de entiteitenpagina",
     "tab": {
       "entities": "Entiteiten",
+      "map": "Kaart",
       "types": "Relatietypen",
       "review": "Beoordeling",
       "settings": "Instellingen"

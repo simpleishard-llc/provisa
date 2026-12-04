@@ -6,6 +6,12 @@
     "open": "Apri l'entità {{name}}",
     "intro": "Conferma il ruolo di ogni colonna a cui è ancorato il termine. Ogni ancoraggio con un ruolo diventa una fonte; serve almeno un nome o un identificatore.",
     "loading": "Caricamento degli ancoraggi del termine...",
-    "hidden": "Ancoraggi in domini che non puoi leggere: {{count}}"
+    "hidden": "Ancoraggi in domini che non puoi leggere: {{count}}",
+    "tabs": "Termine ed entità",
+    "tabTerm": "Termine",
+    "tabEntity": "Entità",
+    "kind_resolved": "Entità risolta",
+    "kind_keyed": "Entità con chiave",
+    "openMap": "Apri la mappa delle entità"
   }
 }
