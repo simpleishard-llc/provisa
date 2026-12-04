@@ -23,6 +23,7 @@ import re
 
 import sqlglot
 import sqlglot.expressions as exp
+from provisa.transpiler.node_names import pg_type_name
 from sqlglot.errors import SqlglotError
 
 from provisa.core.pg_error import PostgresError, raising
@@ -1206,7 +1207,7 @@ def as_written(value: exp.Expr) -> exp.Expr:
     """A string literal cast to text ('integer'::text) is that literal, as the argument reads it."""
     while (
         isinstance(value, exp.Cast)
-        and value.to.sql(dialect="postgres").lower() in ("text", "varchar", "name", "cstring")
+        and pg_type_name(value.to, sized=True) in ("text", "varchar", "name", "cstring")
         and isinstance(value.this, (exp.Literal, exp.Cast))
     ):
         value = value.this

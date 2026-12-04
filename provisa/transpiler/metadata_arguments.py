@@ -20,6 +20,7 @@ from __future__ import annotations
 import re
 
 import sqlglot.expressions as exp
+from provisa.transpiler.node_names import pg_type_name
 
 from provisa.core.pg_error import PostgresError
 from provisa.pgwire.catalog_pg17 import TYPES
@@ -50,7 +51,7 @@ def read_oid_literals(tree: exp.Expr) -> None:
         value = cast.this
         if not (isinstance(value, exp.Literal) and value.is_string):
             continue
-        to = cast.to.sql(dialect="postgres").lower().removeprefix("pg_catalog.")
+        to = pg_type_name(cast.to, sized=True).removeprefix("pg_catalog.")
         if to == "oid" or (to.startswith("reg") and _DIGITS.fullmatch(value.this)):
             read_oid(value.this)
 

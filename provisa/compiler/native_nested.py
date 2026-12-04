@@ -66,13 +66,20 @@ def mark_native_nested_reads(sql: str, nested_columns: NestedColumns) -> str:
     lowered = sql.lower()
     if not any(table in lowered for (_schema, table) in nested_columns):
         return sql
-    from provisa.compiler.sql_rewrite import _scope_tables
-
     tree = sqlglot.parse_one(sql, read="postgres")
-    if not any(
+    return (
+        tree.sql(dialect="postgres") if mark_native_nested_reads_tree(tree, nested_columns) else sql
+    )
+
+
+def mark_native_nested_reads_tree(tree: exp.Expr, nested_columns: NestedColumns) -> bool:  # REQ-913
+    """:func:`mark_native_nested_reads` on the statement's tree, in place; whether it changed."""
+    if not nested_columns or not any(
         (t.db.lower(), t.name.lower()) in nested_columns for t in tree.find_all(exp.Table) if t.db
     ):
-        return sql
+        return False
+    from provisa.compiler.sql_rewrite import _scope_tables
+
     scopes: dict[int, dict[str, tuple[str, str]]] = {}
     changed = False
     for col in list(tree.find_all(exp.Column)):
@@ -94,7 +101,13 @@ def mark_native_nested_reads(sql: str, nested_columns: NestedColumns) -> str:
         else:
             col.replace(read)
         changed = True
-    return tree.sql(dialect="postgres") if changed else sql
+    return changed
 
 
-__all__ = ["MARKER", "NestedColumn", "NestedColumns", "mark_native_nested_reads"]
+__all__ = [
+    "MARKER",
+    "NestedColumn",
+    "NestedColumns",
+    "mark_native_nested_reads",
+    "mark_native_nested_reads_tree",
+]

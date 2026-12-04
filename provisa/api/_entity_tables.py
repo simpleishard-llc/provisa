@@ -113,7 +113,7 @@ async def entity_rows(
     the schema build's step (:func:`register_entity_tables`) and its dry run
     (``apply_dry_run.check_model_build``) read the same rows."""
     from provisa.entities import served, store
-    from provisa.entities.edge_derivation import in_force, stating_relationships
+    from provisa.entities.edge_derivation import stating_relationships
     from provisa.entities.groundings import entity_sources
     from provisa.entities.text.builtin import served_rows
 
@@ -140,7 +140,6 @@ async def entity_rows(
     declarations = await stating_relationships(conn)
     edge_rows, edge_rels = served.edge_build_rows(
         entities,
-        await in_force(conn),
         declarations,
         naming_rules=naming_rules,
         role_ids=role_ids,
@@ -283,22 +282,6 @@ async def refresh_entities(names: "set[str] | None" = None, *, edges: bool | Non
         async with held(_LOCKS, (*_bound(), "")):
             await map_broader(plans, entity_store(state, "broader entities"))
     if with_edges:
-        # REQ-2281 (amended 2026-12-01): each association waiting in the entity relationship
-        # review with no guess against its options is guessed and scored, and applied at or
-        # above the org's auto threshold, before the edges are built. Scored after the hubs, so
-        # its resolution and cycle are measured on the link tables this refresh built.
-        from provisa.entities.edge_derivation import (
-            engine_measurer,
-            model_guesser,
-            score_pending,
-        )
-
-        guesser = await model_guesser(state.model_db)
-        async with state.model_db.acquire() as conn:
-            measurer = await engine_measurer(
-                conn, entity_store(state, "entity edge scores"), table_ref
-            )
-            await score_pending(conn, guesser, measure=measurer)
         async with state.model_db.acquire() as conn:
             edge_plan = await load_edge_plan(conn, table_ref)
         # REQ-2281 (amended 2026-11-30): an edge's ends are hub rows the links resolve, so the

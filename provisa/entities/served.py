@@ -277,7 +277,7 @@ def edge_table(domain_id: str) -> ServedTable:
         key=None,
         description=(
             f"Domain {domain_id}'s entity edges: each relationship its tables state between two "
-            "hub rows, typed from the closed list, with a score and its source row"
+            "hub rows, typed by its confirmed term edge, with a score and its source row"
         ),
     )
 
@@ -288,13 +288,14 @@ def served_edge_candidates(declarations: Iterable[dict]) -> list[ServedTable]:
     return [edge_table(d) for d in sorted({row["domain_id"] for row in declarations})]
 
 
-def edge_relationship_id(type_name: str, domain_id: str) -> str:
-    return f"entity-edge:{type_name}:{domain_id}"
+def edge_relationship_id(type_name: str, domain_id: str, from_entity: str, to_entity: str) -> str:
+    """One name may type edges between several pairs of entities (REQ-2281 rule 3), so a
+    generated edge relationship is named by its type, its two entities and its domain."""
+    return f"entity-edge:{type_name}:{from_entity}:{to_entity}:{domain_id}"
 
 
 def edge_build_rows(
     entities: Iterable[dict],
-    types: Iterable[Any],
     declarations: Iterable[dict],
     *,
     naming_rules: list[dict],
@@ -302,32 +303,29 @@ def edge_build_rows(
     built: Callable[[ServedTable], bool],
 ) -> tuple[list[dict], list[dict]]:
     """The edge tables and relationships a schema build adds (REQ-2281, amended 2026-11-30): each
-    built edge table, and per domain and type it states, a relationship from the type's from hub
-    to its to hub through the domain's edge table, discriminated by ``type`` and served under the
-    type's name, and one the other way round over the same edges served under its inverse name
-    (REQ-2371). A reader walks an edge only by reading that domain's edge table."""
+    built edge table, and per domain and type it states (``edge_derivation.stating_relationships``
+    rows: a name and its from and to entities), a relationship from the type's from hub to its to
+    hub through the domain's edge table, discriminated by ``type`` and served under the type's
+    name (REQ-2281 rule 3: a term edge's alias, else its type). Cypher walks it either way under
+    that one name. A reader walks an edge only by reading that domain's edge table."""
     from provisa.entities.relationships import GeneratedRelationship
 
-    listed = {t.name: t for t in types}
-    by_inverse = {t.inverse_name: t.name for t in listed.values()}
+    listed = list(declarations)
     hubs = {e["name"]: hub_table(e["name"], e["term_id"]) for e in entities}
-    served_edges = {t.domain_id: t for t in served_edge_candidates(declarations) if built(t)}
-    stated: dict[str, set[str]] = {}
-    for d in declarations:
-        named = [d["edge_type"]] if d["edge_type"] is not None else (d["kind_map"] or {}).values()
-        for n in named:
-            name = n if n in listed else by_inverse.get(n)
-            if name is not None:
-                stated.setdefault(d["domain_id"], set()).add(name)
+    served_edges = {t.domain_id: t for t in served_edge_candidates(listed) if built(t)}
+    stated: dict[str, set[tuple[str, str, str]]] = {}
+    for d in listed:
+        stated.setdefault(d["domain_id"], set()).add(
+            (d["edge_type"], d["from_entity"], d["to_entity"])
+        )
     rels: list[dict] = []
     for domain_id, table in sorted(served_edges.items()):
-        for name in sorted(stated.get(domain_id, ())):
-            t = listed[name]
-            source, target = hubs.get(t.from_entity), hubs.get(t.to_entity)
+        for name, from_entity, to_entity in sorted(stated.get(domain_id, ())):
+            source, target = hubs.get(from_entity), hubs.get(to_entity)
             if source is None or target is None or not (built(source) and built(target)):
                 continue
-            forward = GeneratedRelationship(
-                id=edge_relationship_id(name, domain_id),
+            rel = GeneratedRelationship(
+                id=edge_relationship_id(name, domain_id, from_entity, to_entity),
                 source_table_id=source.id,
                 source_column="hub_key",
                 target_table_id=target.id,
@@ -341,31 +339,13 @@ def edge_build_rows(
                 cardinality="one-to-many",
                 via_label_source="column",
             )
-            # REQ-2371 (amended 2026-12-02): the inverse name reads the same edges (those typed
-            # by the type's name) the other way round, so the two names cannot drift apart.
-            inverse = GeneratedRelationship(
-                id=edge_relationship_id(t.inverse_name, domain_id),
-                source_table_id=target.id,
-                source_column="hub_key",
-                target_table_id=source.id,
-                target_column="hub_key",
-                via_table_id=table.id,
-                via_source_column="to_key",
-                via_target_column="from_key",
-                via_type_column="type",
-                via_type_value=name,
-                alias=t.inverse_name,
-                cardinality="one-to-many",
-                via_label_source="fixed",
-            )
-            for rel, reached in ((forward, target), (inverse, source)):
-                rels.append(
-                    rel.as_row(
-                        target_table_name=reached.table_name,
-                        via_table_name=EDGE_TABLE,
-                        naming_rules=naming_rules,
-                    )
+            rels.append(
+                rel.as_row(
+                    target_table_name=target.table_name,
+                    via_table_name=EDGE_TABLE,
+                    naming_rules=naming_rules,
                 )
+            )
     return [t.row(role_ids) for t in served_edges.values()], rels
 
 

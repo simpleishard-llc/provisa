@@ -36,7 +36,7 @@ from provisa.cypher.parser import parse_cypher
 from provisa.gql.graph_rewriter import apply_graph_rewrites
 from provisa.gql.label_map import CypherLabelMap, JunctionMapping, NodeMapping, RelationshipMapping
 from provisa.gql.translator import cypher_to_sql
-from provisa.transpiler.transpile import direct_physical, transpile
+from provisa.transpiler.transpile import transpile
 
 pytestmark = [pytest.mark.integration]
 
@@ -151,7 +151,7 @@ async def test_all_hops_answers_the_connected_part_in_seconds(tenant_db):
         label_map = _label_map(where["db"], where["sch"])
         ast, _, graph_vars = cypher_to_sql(parse_cypher(_all_hops(root, depth)), label_map, {})
         semantic = apply_graph_rewrites(ast, graph_vars, label_map).sql(dialect="postgres")
-        sql = direct_physical(transpile(semantic, "postgres", generated=True), "postgres")
+        sql = transpile(semantic, "postgres", generated=True, json_build_object=True)
         started = time.monotonic()
         rows = await conn.fetch(sql)
         took = time.monotonic() - started

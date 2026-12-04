@@ -113,7 +113,8 @@ def test_a_real_reference_beside_one_in_text_is_expanded_and_marked():
 
 def test_an_unmarked_reference_after_a_comment_is_expanded():
     sql = expand_view_refs("SELECT 1 -- FROM bank.v\nFROM bank.v", {"bank.v": "SELECT 1 AS one"})
-    assert sql == 'SELECT 1 -- FROM bank.v\nFROM (SELECT 1 AS one) "v"'
+    # The comment is kept as a comment; its text is no reference.
+    assert sql == 'SELECT 1 /* FROM bank.v */ FROM (SELECT 1 AS one) AS "v"'
 
 
 def test_a_marked_body_keeps_its_alias_and_qualified_columns_resolve():

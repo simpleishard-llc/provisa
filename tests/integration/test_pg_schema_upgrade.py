@@ -496,7 +496,7 @@ _CREATE_ONLY = {
         "id scan_id ordinal name category sense definition definition_kind proposal match_term_id "
         "match_kind payload status term_id decided_by decided_at tenant_id"
     ),
-    "glossary_term_edges": "id from_term_id to_term_id rel_type tenant_id",
+    "glossary_term_edges": "id from_term_id to_term_id rel_type alias tenant_id",
     "glossary_term_experts": "id term_id user_id kind tenant_id",
     "glossary_term_refs": "id term_id table_id column_name tenant_id",
     "glossary_term_scans": (
@@ -647,10 +647,6 @@ _CREATE_ONLY = {
         "id edge_type from_key to_key domain_id reason excluded_by excluded_at reversed "
         "reversal_reason reversed_by reversed_at tenant_id"
     ),
-    "entity_edge_types": (
-        "name from_entity to_entity inverse_name hierarchical transitive description "
-        "created_by created_at tenant_id"
-    ),
     "entity_exclusions": (
         "id entity hub_key domain_id table_name column_name raw_value reason excluded_by "
         "excluded_at reversed reversal_reason reversed_by reversed_at tenant_id"
@@ -658,13 +654,6 @@ _CREATE_ONLY = {
     "entity_groundings": (
         "table_id column_name term_id role key_space survivorship confirmed_by "
         "confirmed_at tenant_id"
-    ),
-    "entity_relationship_edge_log": (
-        "id relationship_id action edge_type score reason acted_by acted_at tenant_id"
-    ),
-    "entity_relationship_edges": (
-        "relationship_id state edge_type guess guess_confidence guess_error options "
-        "signals score auto_undone reason decided_by decided_at tenant_id"
     ),
     "entity_text_edges": (
         "id source_domain source_table_id source_table source_column section_id "

@@ -120,6 +120,7 @@
     "openAsQueryNoSparql": "Diese Abfrage hat keine SPARQL-Form.",
     "openAsQuerySparqlRoots": "Jede Wurzel dieser Abfrage ist eine eigene SPARQL-Abfrage: Öffnen Sie das GraphQL, um sie einzeln zu lesen.",
     "status_approved": "Freigegeben",
+    "lane_entity": "Entitäten",
     "lane_term": "Begriffe",
     "lane_column": "Spalten",
     "lane_table": "Tabellen",

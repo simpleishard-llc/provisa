@@ -299,6 +299,10 @@
     "stewardshipFilter": "Фильтр терминов",
     "stewardshipColTerm": "Термин",
     "stewardshipColStatus": "Статус",
-    "stewardshipColApprove": "Утвердить, чтобы достичь данных"
+    "stewardshipColApprove": "Утвердить, чтобы достичь данных",
+    "edgeAliasLabel": "Имя ребра сущности",
+    "edgeAliasFormat": "Используйте заглавные буквы с подчёркиваниями, например WORKS_FOR.",
+    "edgeProposed": "Предложено",
+    "confirmEdge": "Подтвердить"
   }
 }

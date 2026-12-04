@@ -106,8 +106,12 @@ async def _glossary_dependents(
         for r in (
             await conn.execute_core(
                 select(glossary_term_edges.c.from_term_id, glossary_term_edges.c.to_term_id).where(
-                    glossary_term_edges.c.from_term_id.in_(term_ids)
-                    | glossary_term_edges.c.to_term_id.in_(term_ids)
+                    (
+                        glossary_term_edges.c.from_term_id.in_(term_ids)
+                        | glossary_term_edges.c.to_term_id.in_(term_ids)
+                    )
+                    # REQ-2281 rule 2: a proposed edge depends on nothing a person stated.
+                    & (glossary_term_edges.c.status == "confirmed")
                 )
             )
         ).fetchall()

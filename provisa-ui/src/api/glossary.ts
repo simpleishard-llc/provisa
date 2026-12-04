@@ -96,10 +96,18 @@ export interface GlossaryRef {
 export interface GlossaryEdge {
   term_id: number;
   rel_type: GlossaryRelType;
+  /** REQ-2281 rule 3 (amended 2026-12-03): a PART_OF or RELATED_TO edge's optional entity edge
+   * name, upper snake case: the Cypher relationship name and the entity map's label. */
+  alias?: string | null;
+  /** REQ-2281 rule 2 (amended 2026-12-03): proposed by a table relationship's kind until a
+   * steward confirms it; every edge a person states is confirmed. */
+  status?: GlossaryEdgeStatus;
   name: string;
   // REQ-1591: the related term's domains, which tell related terms of one name apart
   domains: string[];
 }
+
+export type GlossaryEdgeStatus = "proposed" | "confirmed";
 
 export interface GlossaryExpert {
   user_id: string;
@@ -439,13 +447,50 @@ export async function addGlossaryEdge(
   termId: number,
   toTermId: number,
   relType: GlossaryRelType,
+  alias: string | null = null,
 ): Promise<void> {
   const res = await fetch(`${API_BASE}/admin/glossary/terms/${termId}/edges`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ to_term_id: toTermId, rel_type: relType }),
+    body: JSON.stringify({ to_term_id: toTermId, rel_type: relType, alias }),
   });
   if (!res.ok) throw await mutationError(res, "addGlossaryEdge");
+}
+
+/** REQ-2281 rule 3 (amended 2026-12-03): the term edge types whose entity edges an alias names. */
+export const ALIASED_EDGE_TYPES: readonly GlossaryRelType[] = ["PART_OF", "RELATED_TO"];
+
+/** REQ-2281 rule 3: an edge alias is a Cypher relationship name, upper snake case. */
+export const EDGE_ALIAS = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$/;
+
+/** Name a PART_OF or RELATED_TO edge's entity edges, or with null serve them under its type. */
+export async function setGlossaryEdgeAlias(
+  termId: number,
+  toTermId: number,
+  relType: GlossaryRelType,
+  alias: string | null,
+): Promise<void> {
+  const res = await fetch(`${API_BASE}/admin/glossary/terms/${termId}/edges/alias`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ to_term_id: toTermId, rel_type: relType, alias }),
+  });
+  if (!res.ok) throw await mutationError(res, "setGlossaryEdgeAlias");
+}
+
+/** REQ-2281 rule 2 (amended 2026-12-03): confirm a term edge a table relationship's kind
+ * proposed; its type stays as proposed. */
+export async function confirmGlossaryEdge(
+  termId: number,
+  toTermId: number,
+  relType: GlossaryRelType,
+): Promise<void> {
+  const res = await fetch(`${API_BASE}/admin/glossary/terms/${termId}/edges/confirm`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ to_term_id: toTermId, rel_type: relType }),
+  });
+  if (!res.ok) throw await mutationError(res, "confirmGlossaryEdge");
 }
 
 // The relationship type is part of an edge's identity, so retyping is its own endpoint —

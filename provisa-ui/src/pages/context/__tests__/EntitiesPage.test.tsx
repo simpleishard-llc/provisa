@@ -4,8 +4,8 @@
 // This source code is licensed under the Business Source License 1.1
 // found in the LICENSE file in the root directory of this source tree.
 
-// REQ-2281 (amended 2026-12-01): Context > Entities. Asserted here: the four tabs (Entities,
-// Relationship types, Review, Settings with the review's thresholds) in the URL; one line per entity with its description, owner and
+// REQ-2281 (amended 2026-12-03): Context > Entities. Asserted here: the three tabs (Entities, Map,
+// Settings; rule 11 retires Relationship types and Review) in the URL; one line per entity with its description, owner and
 // feeding domains; no + Entity, and an empty list pointing to the Ontology page; the detail panel
 // opens from its deep link with its term (linked), its groundings and roles, its canonical setting
 // in order, its normalization, its references by domain with the count of those the reader cannot
@@ -18,7 +18,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, within } from "../../../test-utils/render";
 import userEvent from "@testing-library/user-event";
 import type { EntityDetail, EntitySummary, TermGrounding } from "../../../api/entities";
-import type { EdgeType, StatingRelationship } from "../../../api/entityGraph";
+import type { StatingRelationship } from "../../../api/entityGraph";
 import { expectFilterFindsEveryCell } from "../../../test-utils/listFilter";
 
 const auth = vi.hoisted(() => ({ capabilities: ["glossary_read"], role: { id: "analyst" } }));
@@ -42,12 +42,7 @@ vi.mock("../../../api/entities", async (importOriginal) => ({
 }));
 
 const graphApi = vi.hoisted(() => ({
-  fetchEdgeTypes: vi.fn(),
   fetchStatingRelationships: vi.fn(),
-  fetchEdgeReview: vi.fn(),
-  fetchEdgeThresholds: vi.fn(),
-  createEdgeType: vi.fn(),
-  removeEdgeType: vi.fn(),
 }));
 vi.mock("../../../api/entityGraph", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/entityGraph")>()),
@@ -74,6 +69,14 @@ vi.mock("../../../api/entityText", async (importOriginal) => ({
   ...textApi,
 }));
 
+// REQ-2281 (amended 2026-12-03): the map tab draws the ontology graph flipped (EntityMap), stood in
+// for here by what it is opened on.
+vi.mock("../../../components/graph3d/OntologyGraph", () => ({
+  EntityMap: ({ focus }: { focus: string | null }) => (
+    <div data-testid="entity-map-stub">{focus ?? "every entity"}</div>
+  ),
+}));
+
 import { EntitiesPage } from "../EntitiesPage";
 
 const SCAN = {
@@ -87,6 +90,7 @@ const SCAN = {
 const PARTY: EntitySummary = {
   name: "party",
   term_id: 7,
+  kind: "resolved",
   definition: "Someone we deal with",
   normalization: {},
   canonical: [],
@@ -182,17 +186,6 @@ const detail = (canEdit: boolean): EntityDetail => ({
   ],
 });
 
-const EMPLOYS: EdgeType = {
-  name: "EMPLOYS",
-  from_entity: "company",
-  to_entity: "party",
-  inverse_name: "EMPLOYED_BY",
-  hierarchical: false,
-  transitive: false,
-  description: null,
-  cypher_type: "EMPLOYS",
-};
-
 const STAFF: StatingRelationship = {
   id: "rel-9",
   relationship_id: "rel-9",
@@ -204,7 +197,11 @@ const STAFF: StatingRelationship = {
   target_table_name: "companies",
   target_column: "id",
   edge_type: "EMPLOYS",
-  origin: "accepted",
+  from_entity: "company",
+  to_entity: "party",
+  hierarchical: false,
+  term_edge_type: "RELATED_TO",
+  origin: "term_edge",
   row_entity: "party",
   end_entity: "company",
 };
@@ -218,23 +215,7 @@ beforeEach(() => {
     },
     hidden_count: 2,
   });
-  graphApi.fetchEdgeTypes.mockResolvedValue({ can_create: false, types: [EMPLOYS], scan: SCAN });
   graphApi.fetchStatingRelationships.mockResolvedValue({ relationships: [STAFF], hidden_count: 0 });
-  graphApi.fetchEdgeThresholds.mockResolvedValue({
-    auto_threshold: 0.9,
-    floor: 0.3,
-    can_edit: false,
-  });
-  graphApi.fetchEdgeReview.mockResolvedValue({
-    items: [],
-    applied: [],
-    rejected: [],
-    typed: [],
-    hidden_count: 0,
-    thresholds: { auto_threshold: 0.9, floor: 0.3, can_edit: false },
-    types: [EMPLOYS],
-    can_decide: false,
-  });
 });
 
 describe("EntitiesPage", () => {
@@ -263,23 +244,34 @@ describe("EntitiesPage", () => {
     );
   });
 
-  it("has the Entities, Relationship types, Review and Settings tabs, the tab in the URL", async () => {
+  it("has the Entities, Map and Settings tabs, the tab in the URL", async () => {
     api.fetchEntities.mockResolvedValue({ can_create: false, entities: [PARTY] });
-    render(<EntitiesPage />, { initialEntries: ["/context/entities?tab=types"] });
-    expect(await screen.findByTestId("entity-graph-type-EMPLOYS")).toBeInTheDocument();
-    expect(screen.queryByTestId("entities-table")).toBeNull();
-    // No edge declarations: edges follow from relationship kinds.
-    expect(screen.queryByTestId("entity-graph-declarations")).toBeNull();
-    await userEvent.click(screen.getByTestId("entities-tab-review"));
-    expect(await screen.findByTestId("entity-review-empty")).toBeInTheDocument();
-    await userEvent.click(screen.getByTestId("entities-tab-settings"));
+    render(<EntitiesPage />, { initialEntries: ["/context/entities?tab=settings"] });
+    const tabs = screen.getByTestId("entities-tabs");
+    expect(
+      within(tabs)
+        .getAllByRole("tab")
+        .map((t) => t.dataset.testid),
+    ).toEqual(["entities-tab-entities", "entities-tab-map", "entities-tab-settings"]);
+    // REQ-2281 rule 11: the Relationship types and Review tabs, and the review's thresholds, are
+    // retired.
     expect(await screen.findByTestId("text-scan-settings")).toBeInTheDocument();
     expect(screen.getByTestId("text-scan-status")).toBeInTheDocument();
-    // The review's thresholds, read only to a reader who may not change org settings.
-    expect(await screen.findByTestId("entity-thresholds-auto")).toHaveValue("90%");
-    expect(screen.queryByTestId("entity-thresholds-save")).toBeNull();
+    expect(screen.queryByTestId("entity-thresholds-auto")).toBeNull();
+    expect(screen.queryByTestId("entities-table")).toBeNull();
     await userEvent.click(screen.getByTestId("entities-tab-entities"));
     expect(await screen.findByTestId("entity-row-party")).toBeInTheDocument();
+  });
+
+  it("has a map tab opened on the entity the address names, every entity otherwise", async () => {
+    api.fetchEntities.mockResolvedValue({ can_create: false, entities: [PARTY] });
+    render(<EntitiesPage />, { initialEntries: ["/context/entities?tab=map&focus=party"] });
+    expect(await screen.findByTestId("entity-map-stub")).toHaveTextContent("party");
+    expect(screen.queryByTestId("entities-table")).toBeNull();
+    await userEvent.click(screen.getByTestId("entities-tab-entities"));
+    expect(await screen.findByTestId("entity-row-party")).toBeInTheDocument();
+    await userEvent.click(screen.getByTestId("entities-tab-map"));
+    expect(await screen.findByTestId("entity-map-stub")).toHaveTextContent("party");
   });
 
   it("opens the panel from its deep link with the term, groundings, canonical setting and references", async () => {

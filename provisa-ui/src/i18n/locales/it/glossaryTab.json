@@ -283,6 +283,10 @@
     "stewardshipFilter": "Filtra termini",
     "stewardshipColTerm": "Termine",
     "stewardshipColStatus": "Stato",
-    "stewardshipColApprove": "Approva per raggiungere i dati"
+    "stewardshipColApprove": "Approva per raggiungere i dati",
+    "edgeAliasLabel": "Nome dell'arco di entità",
+    "edgeAliasFormat": "Usa lettere maiuscole con trattini bassi, come WORKS_FOR.",
+    "edgeProposed": "Proposto",
+    "confirmEdge": "Conferma"
   }
 }

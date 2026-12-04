@@ -21,6 +21,7 @@ from datetime import datetime, timedelta, timezone
 
 import pyarrow as pa
 import pytest
+import sqlglot
 
 from provisa.executor.drivers.zoned import (
     SQL_SS_TIMESTAMPOFFSET,
@@ -219,13 +220,20 @@ def _trino_state(source_type: str, data_type: str = "timestamptz"):
     )
 
 
+def _zoned(sql: str, columns: dict) -> str:
+    """``sql`` with each UTC-wall instant output read at UTC (rewrite_instants_for_trino)."""
+    from provisa.transpiler.transpile import rewrite_instants_for_trino
+
+    tree = sqlglot.parse_one(sql, read="trino")
+    return rewrite_instants_for_trino(tree, columns).sql(dialect="trino")
+
+
 @pytest.mark.parametrize("source_type", ["mariadb", "mysql", "tidb", "elasticsearch"])
 def test_an_instant_trino_reads_as_a_plain_timestamp_is_an_output_at_utc(source_type):
     """Trino types a MySQL-family TIMESTAMP and an Elasticsearch date as a plain TIMESTAMP, the UTC
     wall time with no zone: a declared instant is written with_timezone(col, 'UTC') where it is
     an output, and nowhere else (its predicate pushes down as before)."""
     from provisa.federation.trino_connectors import trino_utc_wall_columns
-    from provisa.transpiler.transpile import rewrite_instants_for_trino
 
     columns = trino_utc_wall_columns(_trino_state(source_type))
     assert columns == {("src", "shop", "orders"): {"placed_at"}}
@@ -233,7 +241,7 @@ def test_an_instant_trino_reads_as_a_plain_timestamp_is_an_output_at_utc(source_
         "SELECT o.id, o.placed_at FROM src.shop.orders AS o "
         "WHERE o.placed_at > TIMESTAMP '2024-01-01 00:00:00'"
     )
-    assert rewrite_instants_for_trino(sql, columns) == (
+    assert _zoned(sql, columns) == (
         "SELECT o.id, WITH_TIMEZONE(o.placed_at, 'UTC') AS placed_at FROM src.shop.orders AS o "
         "WHERE o.placed_at > CAST('2024-01-01 00:00:00' AS TIMESTAMP(0))"
     )
@@ -242,14 +250,13 @@ def test_an_instant_trino_reads_as_a_plain_timestamp_is_an_output_at_utc(source_
 def test_an_instant_read_through_its_governed_relation_is_read_with_its_zone():
     """REQ-039: a governed read of the table is a derived table of its served columns. The
     outermost column reads the derived table's bare column, and is the instant all the same."""
-    from provisa.transpiler.transpile import rewrite_instants_for_trino
 
     columns = {("src", "shop", "orders"): {"placed_at"}}
     sql = (
         'SELECT "id", "placed_at" FROM (SELECT "orders"."id" AS "id", '
         '"orders"."placed_at" AS "placed_at" FROM "src"."shop"."orders" AS "orders") AS "orders"'
     )
-    assert rewrite_instants_for_trino(sql, columns) == (
+    assert _zoned(sql, columns) == (
         'SELECT "id", WITH_TIMEZONE("placed_at", \'UTC\') AS placed_at FROM (SELECT '
         '"orders"."id" AS "id", "orders"."placed_at" AS "placed_at" FROM "src"."shop"."orders" '
         'AS "orders") AS "orders"'

@@ -86,8 +86,7 @@
     "tabs": "Entities page sections",
     "tab": {
       "entities": "Entities",
-      "types": "Relationship types",
-      "review": "Review",
+      "map": "Map",
       "settings": "Settings"
     },
     "panelTabs": "Entity sections",

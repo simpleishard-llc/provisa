@@ -20,6 +20,7 @@ never a wrong answer). The fix uses provisa_raise so MySQL-family dialects raise
 from __future__ import annotations
 
 import pytest
+import sqlglot
 
 from provisa.core.source_type_descriptor import dialects
 from provisa.transpiler.function_macros import FunctionRefused
@@ -33,13 +34,19 @@ _SQL = "SELECT pg_catalog.\"intervaltypmodout\"('0'::integer) AS v"
 _MYSQL_FAMILY = ("mysql", dialects()["mariadb"], dialects()["tidb"])
 
 
+def _readable(sql: str, dialect: str | None = None) -> str:
+    """``sql`` folded by ``readable`` and written as PostgreSQL: ``readable`` takes the statement's
+    text and tree and returns the tree (REQ-913)."""
+    return readable(sql, sqlglot.parse_one(sql, read="postgres"), dialect).sql(dialect="postgres")
+
+
 class TestIntervalTypmodoutZeroRaisesOnMysqlFamily:
     """intervaltypmodout('0'::integer) must raise, not answer '0'."""
 
     @pytest.mark.parametrize("dialect", _MYSQL_FAMILY)
     def test_readable_emits_provisa_raise_not_signed_cast(self, dialect: str) -> None:
         """After the fold, the intermediate postgres SQL must contain provisa_raise, not SIGNED."""
-        folded = readable(_SQL, dialect)
+        folded = _readable(_SQL, dialect)
         assert "provisa_raise" in folded.lower(), (
             f"expected provisa_raise in folded SQL for {dialect!r}, got: {folded!r}"
         )

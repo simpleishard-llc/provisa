@@ -1067,25 +1067,17 @@ class TrinoBackend(EngineBackend):
 
     def transpile_physical(self, pg_sql: str, *, generated: bool) -> str:
         from provisa.federation.trino_connectors import trino_utc_wall_columns
-        from provisa.transpiler.transpile import (
-            rewrite_instants_for_trino,
-            rewrite_prometheus_labels_for_trino,
-            transpile_to_trino,
-        )
+        from provisa.transpiler.transpile import transpile_to_trino
 
         from provisa.api.app import state
-        from provisa.transpiler.pg_forms_geometric import around
 
-        def rewritten(sql: str) -> str:
-            # REQ-2050: an instant Trino reads as a plain TIMESTAMP is an output at UTC with its zone.
-            sql = rewrite_instants_for_trino(sql, trino_utc_wall_columns(state))
-            label_columns = getattr(state, "prometheus_label_columns", None)
-            if label_columns:
-                sql = rewrite_prometheus_labels_for_trino(sql, label_columns)
-            return sql
-
-        # REQ-2171: a geometric form's routines are kept as written, ahead of the statement.
-        return around(transpile_to_trino(pg_sql, generated=generated), rewritten)
+        # REQ-2050: an instant Trino reads as a plain TIMESTAMP is an output at UTC with its zone.
+        return transpile_to_trino(
+            pg_sql,
+            generated=generated,
+            utc_wall=trino_utc_wall_columns(state),
+            label_columns=getattr(state, "prometheus_label_columns", None),
+        )
 
     def _store_catalog_named(self, state: Any, name: str, dsn: str) -> str:
         """Register (once per process) and return the catalog Trino reads the store ``dsn`` under

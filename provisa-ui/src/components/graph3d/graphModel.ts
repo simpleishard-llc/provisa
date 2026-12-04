@@ -13,6 +13,7 @@
 // Filters by domain, tag, sensitivity and a focus node apply to every layer; a preset is a named
 // set of layers with a layout. Pure data: the scene only draws what this decides.
 
+import type { EntityKind } from "../../api/entities";
 import type { TermGrounding, TermRole } from "../../api/glossary";
 import { NEIGHBOURHOOD, type Neighbourhood } from "./neighbourhood";
 import type { SearchGroups } from "../../lib/searchItems";
@@ -105,6 +106,9 @@ export interface GraphNode {
   /** REQ-2130/2141: a class grounded in tables not all joined as the same entity (a curation
    * gap): its tables, marked on its name and named in the side panel. */
   unlinkedTables?: string[];
+  /** REQ-2281 (amended 2026-12-03): the kind of a term's entity block, drawn as its entity badge;
+   * absent for a term that is no entity, and for any other node. */
+  entity?: EntityKind;
   /** A column a data product holds (coloured apart from one it does not, nodeLook). */
   inProduct?: boolean;
   /** A term's definition: read in the side panel, never drawn on the graph. */
@@ -161,6 +165,9 @@ export interface GraphEdge {
   b: string;
   kind: EdgeKind;
   label?: string;
+  /** REQ-2281 rule 3 (amended 2026-12-03): a term edge's optional entity edge name; the entity map
+   * names the line by it in place of the type. */
+  alias?: string;
   /** How many paths the edge stands for (REQ-2126's path count). */
   paths?: number;
   /** The layers that draw this edge, where its kind's own layer is not the whole answer (see

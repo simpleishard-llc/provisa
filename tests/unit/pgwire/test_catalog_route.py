@@ -258,6 +258,7 @@ async def test_a_catalog_statements_route_is_never_kept_for_its_shape(monkeypatc
             MagicMock(),
             state,
             "reader",
+            governed_tree=sqlglot.parse_one("SELECT 1", read="postgres"),
             table_ids=(),
             views_read=(),
         )
@@ -349,7 +350,15 @@ async def _routed(sql: str, table_ids: tuple[int, ...], *, catalog_statement: bo
     token = current_request.set(_REQUEST) if catalog_statement else None
     try:
         return await _optimize_and_route(
-            sql, sql, gov, ctx, _two_stores(), table_ids=table_ids, views_read=(), nf_args={}
+            sql,
+            sql,
+            gov,
+            ctx,
+            _two_stores(),
+            governed_tree=sqlglot.parse_one(sql, read="postgres"),
+            table_ids=table_ids,
+            views_read=(),
+            nf_args={},
         )
     finally:
         if token is not None:

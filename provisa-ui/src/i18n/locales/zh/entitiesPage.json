@@ -86,8 +86,7 @@
     "tabs": "实体页面的分区",
     "tab": {
       "entities": "实体",
-      "types": "关系类型",
-      "review": "审核",
+      "map": "图",
       "settings": "设置"
     },
     "panelTabs": "实体分区",

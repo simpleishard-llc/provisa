@@ -971,6 +971,9 @@ class GlossaryTermEdgeConfig(BaseModel):  # REQ-1641
 
     to: str
     rel_type: str = "KIND_OF"
+    #: REQ-2281 rule 3 (amended 2026-12-03): a PART_OF or RELATED_TO edge's optional entity edge
+    #: name, upper snake case.
+    alias: str | None = None
 
     @field_validator("rel_type")
     @classmethod
@@ -980,6 +983,15 @@ class GlossaryTermEdgeConfig(BaseModel):  # REQ-1641
         if v not in TERM_EDGE_TYPES:
             raise ValueError(f"rel_type must be one of {TERM_EDGE_TYPES}")
         return v
+
+    @model_validator(mode="after")
+    def _alias_fits(self) -> "GlossaryTermEdgeConfig":
+        from provisa.core.glossary import edge_alias_refusal
+
+        refused = edge_alias_refusal(self.rel_type, self.alias)
+        if refused is not None:
+            raise ValueError(refused)
+        return self
 
 
 class GlossaryTermDeprecation(BaseModel):  # REQ-2144
@@ -999,57 +1011,6 @@ class GlossaryTermRetirement(BaseModel):  # REQ-2144
 
     reason: str = Field(min_length=1)
     successor: str | None = None
-
-
-class GlossaryTermConfig(BaseModel):  # REQ-1641
-    """A config-declared glossary term, upserted the same way an admin curates one by hand.
-
-    A config-declared term holds no column refs of its own, so ``domains`` (required,
-    non-empty) is the only thing that scopes it — see ``create_abstract_term``'s docstring for
-    why an unscoped term is a governance gap. Until it grounds something it is a Concept, and
-    otherwise inert — it reaches data only through an edge to a term that does hold a column
-    ref — so ``edges`` is how config connects it to the concrete terms it actually means. Whether it is abstract is derived, never declared
-    (REQ-2141).
-    """
-
-    name: str
-    definition: str | None = None
-    # REQ-2243: how the measure the term names is computed, in business language.
-    calculation_method: str | None = None
-    domains: list[str] = Field(min_length=1)
-    edges: list[GlossaryTermEdgeConfig] = Field(default_factory=list)
-    # REQ-1387, REQ-2144: its status, set by people. ``approve`` approves it (it needs a
-    # definition), and only an approved term is deprecated; of deprecate, retire and restore one
-    # at most.
-    approve: bool = False
-    deprecate: GlossaryTermDeprecation | None = None
-    retire: GlossaryTermRetirement | None = None
-    restore: bool = False
-
-    @model_validator(mode="after")
-    def _one_status_action(self) -> "GlossaryTermConfig":
-        if sum((self.deprecate is not None, self.retire is not None, self.restore)) > 1:
-            raise ValueError(
-                f"glossary term {self.name!r} states more than one of deprecate, retire and restore"
-            )
-        if self.approve and (self.retire is not None or self.restore):
-            raise ValueError(
-                f"glossary term {self.name!r} states approve with retire or restore; approve goes "
-                "alone or with deprecate"
-            )
-        if self.approve and not (self.definition or "").strip():
-            raise ValueError(f"glossary term {self.name!r} is approved, which needs a definition")
-        return self
-
-    @model_validator(mode="before")
-    @classmethod
-    def _abstract_is_derived(cls, data: Any) -> Any:
-        if isinstance(data, dict) and "is_abstract" in data:
-            raise ValueError(
-                f"glossary term {data.get('name')!r}: abstract is derived from grounding, not "
-                "declared -- a term with no column refs and no grounded tables is a Concept"
-            )
-        return data
 
 
 class EntityGroundingConfig(BaseModel):  # REQ-2281
@@ -1083,13 +1044,20 @@ class EntityNegativeAliasConfig(BaseModel):  # REQ-2281
     reason: str
 
 
-class EntityConfig(BaseModel):  # REQ-2281 (amended 2026-12-03, ENTITIES ARE DECLARED IN CONFIG)
-    """An entity as a configuration declares it: its term (whose name it shares), its groundings
-    and their roles, canonical sources, normalization rules, aliases and negative aliases,
-    thresholds, blocking and closed setting. A load writes it through the entities store, the
-    path the admin API takes (provisa.entities.declared)."""
+class EntityBlockConfig(
+    BaseModel
+):  # REQ-2281 (amended 2026-12-03, AN ENTITY IS A PROPERTY OF ITS TERM)
+    """The entity block of a class term: the entity is not a separate model object but a property
+    of its term, whose name it shares. The block holds its kind, groundings and their roles,
+    authoritative (canonical) sources, normalization rules, aliases and negative aliases,
+    thresholds, blocking and closed setting. A load writes it through the entities store, the path
+    the admin API takes (provisa.entities.declared)."""
 
-    term: str
+    model_config = ConfigDict(extra="forbid")
+
+    # REQ-2281 (amended 2026-12-03): resolved (matched from its groundings) or keyed (amendment
+    # cddda6318b, its own job: the store refuses it until its build path lands).
+    kind: Literal["resolved", "keyed"] = "resolved"
     groundings: list[EntityGroundingConfig] = Field(default_factory=list)
     canonical: list[EntityColumnConfig] = Field(default_factory=list)
     # {"name": [rules], "identifier": {kind: [rules]}}; a role left out keeps the requirement's.
@@ -1105,6 +1073,59 @@ class EntityConfig(BaseModel):  # REQ-2281 (amended 2026-12-03, ENTITIES ARE DEC
     # REQ-2374: unset takes the entity's design default (entities.model.DEFAULT_BLOCK_SIZE_LIMIT).
     block_size_limit: int | None = None
     closed: bool = False
+
+
+class GlossaryTermConfig(BaseModel):  # REQ-1641
+    """A config-declared glossary term, upserted the same way an admin curates one by hand.
+
+    A config-declared term holds no column refs of its own, so ``domains`` (required,
+    non-empty) is the only thing that scopes it — see ``create_abstract_term``'s docstring for
+    why an unscoped term is a governance gap. Until it grounds something it is a Concept, and
+    otherwise inert — it reaches data only through an edge to a term that does hold a column
+    ref — so ``edges`` is how config connects it to the concrete terms it actually means. Whether it is abstract is derived, never declared
+    (REQ-2141).
+    """
+
+    name: str
+    definition: str | None = None
+    # REQ-2243: how the measure the term names is computed, in business language.
+    calculation_method: str | None = None
+    domains: list[str] = Field(min_length=1)
+    edges: list[GlossaryTermEdgeConfig] = Field(default_factory=list)
+    # REQ-1387, REQ-2144: its status, set by people. ``approve`` approves it (it needs a
+    # definition), and only an approved term is deprecated; of deprecate, retire and restore one
+    # at most.
+    approve: bool = False
+    deprecate: GlossaryTermDeprecation | None = None
+    retire: GlossaryTermRetirement | None = None
+    restore: bool = False
+    # REQ-2281 (amended 2026-12-03): the term's entity, when it is one.
+    entity: EntityBlockConfig | None = None
+
+    @model_validator(mode="after")
+    def _one_status_action(self) -> "GlossaryTermConfig":
+        if sum((self.deprecate is not None, self.retire is not None, self.restore)) > 1:
+            raise ValueError(
+                f"glossary term {self.name!r} states more than one of deprecate, retire and restore"
+            )
+        if self.approve and (self.retire is not None or self.restore):
+            raise ValueError(
+                f"glossary term {self.name!r} states approve with retire or restore; approve goes "
+                "alone or with deprecate"
+            )
+        if self.approve and not (self.definition or "").strip():
+            raise ValueError(f"glossary term {self.name!r} is approved, which needs a definition")
+        return self
+
+    @model_validator(mode="before")
+    @classmethod
+    def _abstract_is_derived(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "is_abstract" in data:
+            raise ValueError(
+                f"glossary term {data.get('name')!r}: abstract is derived from grounding, not "
+                "declared -- a term with no column refs and no grounded tables is a Concept"
+            )
+        return data
 
 
 # REQ-2208: a reference library document, and a section of one, carry registry tags as columns and
@@ -4541,8 +4562,6 @@ class ProvisaConfig(BaseModel):
     # REQ-2278: the column rules keyed on a tag or a classification, as the row rules on a tag are
     # declared beside them.
     column_rules: list[ColumnRuleModel] = Field(default_factory=list)
-    # REQ-2281 (amended 2026-12-03): entities, declared as tables and relationships are.
-    entities: list[EntityConfig] = Field(default_factory=list)
     event_triggers: list[EventTrigger] = Field(default_factory=list)
     scheduled_triggers: list[ScheduledTrigger] = Field(default_factory=list)
     functions: list[Function] = Field(default_factory=list)

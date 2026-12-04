@@ -70,6 +70,8 @@ GROUNDING_EDGES_CTES = """in_service AS (
             JOIN in_service sb ON sb.id = e.to_term_id
             WHERE e.rel_type IN ('KIND_OF', 'PART_OF', 'VALID_VALUE_OF', 'SYNONYM_OF')
               AND e.from_term_id <> e.to_term_id
+              -- REQ-2281 rule 2: a proposed edge conducts nothing until a steward confirms it.
+              AND e.status = 'confirmed'
             UNION ALL
             SELECT e.to_term_id, e.from_term_id, 0
             FROM glossary_term_edges e
@@ -192,7 +194,11 @@ ONTOLOGY_TABLE_VIEWS: dict[str, str] = {
                CASE WHEN EXISTS (SELECT 1 FROM registered_tables r WHERE r.class_term_id = t.id)
                     THEN TRUE ELSE FALSE END AS is_class,
                CASE WHEN EXISTS (SELECT 1 FROM glossary_term_refs r WHERE r.term_id = t.id)
-                    THEN TRUE ELSE FALSE END AS is_property
+                    THEN TRUE ELSE FALSE END AS is_property,
+               -- REQ-2281 (amended 2026-12-03, AN ENTITY IS A PROPERTY OF ITS TERM): the kind in
+               -- the term's entity block (resolved or keyed); NULL for a term that is no entity.
+               (SELECT e.kind FROM entities e
+                WHERE e.term_id = t.id AND NOT e.retired) AS entity_kind
         FROM glossary_terms t
     """,
     "_term_refs": """
@@ -211,10 +217,14 @@ ONTOLOGY_TABLE_VIEWS: dict[str, str] = {
                f.name AS from_term, t.name AS to_term,
                e.tenant_id,
                (SELECT MAX(x.term_domains) FROM _domains_ontology x WHERE x.term_id = e.from_term_id) AS from_term_domains,
-               (SELECT MAX(x.term_domains) FROM _domains_ontology x WHERE x.term_id = e.to_term_id) AS to_term_domains
+               (SELECT MAX(x.term_domains) FROM _domains_ontology x WHERE x.term_id = e.to_term_id) AS to_term_domains,
+               -- REQ-2281 rule 3: last, so CREATE OR REPLACE VIEW only appends a column.
+               e.alias
         FROM glossary_term_edges e
         JOIN glossary_terms f ON f.id = e.from_term_id
         JOIN glossary_terms t ON t.id = e.to_term_id
+        -- REQ-2281 rule 2: a proposed edge is in the model only once a steward confirms it.
+        WHERE e.status = 'confirmed'
     """,
     # user_id is the only identity data in the glossary set. It is exposed and governed by the
     # ordinary column visibility rule rather than omitted — a governance query that cannot name

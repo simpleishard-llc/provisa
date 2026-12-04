@@ -1257,7 +1257,7 @@ def build_mcp_server(state: Any):
         min_score: float | None = None,
         role: str | None = None,
     ) -> dict:
-        """Walk the entity graph from a hub key: type (or its inverse name) narrows it. Each
+        """Walk the entity graph from a hub key: type (its name, either way) narrows it. Each
         neighbor's confidence is the product of its path's scores; hidden edges are counted."""
         resolved = _role(role)
         return await entity_tools.entity_neighbors(

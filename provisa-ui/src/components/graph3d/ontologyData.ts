@@ -22,6 +22,7 @@
 // relationships declared between the tables, and the product layers (commands, quality, product
 // links, lineage) -- so nothing the product graph showed is lost.
 
+import type { EntityKind } from "../../api/entities";
 import { termRole, type TermGrounding } from "../../api/glossary";
 import {
   operation,
@@ -245,6 +246,8 @@ const TERM_FIELDS = [
   "status",
   "grounding",
   "identity_gap",
+  // REQ-2281 (amended 2026-12-03): the kind of the term's entity block; null for no entity.
+  "entity_kind",
 ];
 
 /** How many steps across the term links ``s``'s hops take from the terms at its root: a search's
@@ -277,7 +280,7 @@ function termSelection(s: QueryScope): Selection {
   if (s.layers.has("ontology")) {
     rels.edgesOut = {
       sel: {
-        fields: ["id", "from_term_id", "to_term_id", "rel_type"],
+        fields: ["id", "from_term_id", "to_term_id", "rel_type", "alias"],
         rels: { targetTerm: { sel: end } },
       },
       where: edgeWhere("target_term"),
@@ -286,7 +289,7 @@ function termSelection(s: QueryScope): Selection {
     if (depth > 0)
       rels.edgesIn = {
         sel: {
-          fields: ["id", "from_term_id", "to_term_id", "rel_type"],
+          fields: ["id", "from_term_id", "to_term_id", "rel_type", "alias"],
           rels: { sourceTerm: { sel: end } },
         },
         where: edgeWhere("source_term"),
@@ -575,6 +578,7 @@ export function termEdges(terms: TermRow[]): TermEdgeRow[] {
         fromTermId: e.fromTermId,
         toTermId: e.toTermId,
         relType: e.relType,
+        alias: e.alias ?? null,
       });
   return [...out.values()];
 }
@@ -630,6 +634,9 @@ export interface TermRow {
   // REQ-2130/2141: grounded in tables that same-entity relationships do not all join; absent
   // when the role cannot read it.
   identityGap?: boolean;
+  // REQ-2281 (amended 2026-12-03): the kind of the term's entity block; null when it is no entity,
+  // absent when the role cannot read it.
+  entityKind?: EntityKind | null;
   // One-to-many: null when the term has none (see rowsOf).
   domains?: { domainId: string }[] | null;
   // Its experts (its stewards); null when it has none.
@@ -720,6 +727,9 @@ export interface TermEdgeRow {
   fromTermId: number;
   toTermId: number;
   relType: string;
+  /** REQ-2281 rule 3 (amended 2026-12-03): a PART_OF or RELATED_TO edge's optional entity edge
+   * name, which the entity map labels it by. */
+  alias?: string | null;
 }
 
 /** A term's standing: its status, set by people (REQ-1387). The graph names a term by its title
@@ -753,11 +763,20 @@ function builder() {
     kind: GraphEdge["kind"],
     label?: string,
     layers?: LayerId[],
+    alias?: string | null,
   ) => {
     const id = `${kind}:${a}>${b}${label ? `:${label}` : ""}`;
     const seen = out.get(id);
     if (!seen)
-      out.set(id, { id, a, b, kind, ...(label ? { label } : {}), ...(layers ? { layers } : {}) });
+      out.set(id, {
+        id,
+        a,
+        b,
+        kind,
+        ...(label ? { label } : {}),
+        ...(layers ? { layers } : {}),
+        ...(alias ? { alias } : {}),
+      });
     else widen(seen, layers);
   };
   const graph = (): GraphData => ({ nodes: [...nodes.values()], edges: [...out.values()] });
@@ -789,6 +808,8 @@ function termNodes(b: Builder, terms: TermRow[]) {
       ...(t.identityGap
         ? { unlinkedTables: (t.tables ?? []).map((g) => catalogTableName(g)) }
         : {}),
+      // REQ-2281 (amended 2026-12-03): a term with an entity block is badged with its kind.
+      ...(t.entityKind ? { entity: t.entityKind } : {}),
       // An enterprise-wide term is in every domain: no domain filter leaves it out.
       ...(domains.includes(ENTERPRISE_DOMAIN) ? {} : { domains }),
       // REQ-2174: its experts are its stewards (its status is its standing, above).
@@ -810,7 +831,7 @@ function termEdgesDrawn(b: Builder, edges: TermEdgeRow[]) {
   for (const e of edges) {
     const a = termNode(e.fromTermId);
     const z = termNode(e.toTermId);
-    if (b.nodes.has(a) && b.nodes.has(z)) b.edge(a, z, "term_edge", e.relType);
+    if (b.nodes.has(a) && b.nodes.has(z)) b.edge(a, z, "term_edge", e.relType, undefined, e.alias);
   }
 }
 

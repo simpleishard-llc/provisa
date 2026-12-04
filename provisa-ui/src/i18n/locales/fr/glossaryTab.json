@@ -283,6 +283,10 @@
     "stewardshipFilter": "Filtrer les termes",
     "stewardshipColTerm": "Terme",
     "stewardshipColStatus": "Statut",
-    "stewardshipColApprove": "Approuver pour atteindre les données"
+    "stewardshipColApprove": "Approuver pour atteindre les données",
+    "edgeAliasLabel": "Nom de l'arête d'entité",
+    "edgeAliasFormat": "Utilisez des majuscules séparées par des traits de soulignement, comme WORKS_FOR.",
+    "edgeProposed": "Proposée",
+    "confirmEdge": "Confirmer"
   }
 }

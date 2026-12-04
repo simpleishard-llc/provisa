@@ -38,7 +38,7 @@ from provisa.gql.ir import MatchClause, NodePattern, PathFunction, RelPattern, W
 from provisa.gql.path_walk import UNLABELLED_ENDS, _json_list
 from provisa.gql.translator_helpers import _make_junction_joins  # REQ-1586
 
-# Requirements: REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351
+# Requirements: REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-2376
 
 
 #: How a walk's trail takes each hop: added after the hops before it, or, for a walk read back
@@ -159,6 +159,7 @@ def _extract_rel_attrs(
 def _filter_allowed_rels(
     lm: CypherLabelMap,
     rel_types: list[str] | None,
+    named: frozenset[str] = frozenset(),
 ) -> list[RelationshipMapping]:
     """Return schema rels matching the given rel_types filter (None = all).
 
@@ -171,6 +172,9 @@ def _filter_allowed_rels(
 
     A parameterized table has no rows to walk, named or not (REQ-2135): no relationship touching
     one is taken.
+
+    A walk of no type is a wildcard (REQ-2376): it takes only the relationships whose ends are in
+    the domain filter's selection, or are the tables the pattern names (``named``).
     """
     return [
         r
@@ -178,6 +182,7 @@ def _filter_allowed_rels(
         if (rel_types is None or r.rel_type in rel_types)
         and (rel_types is not None or not r.constant_source)
         and not lm.touches_parameterized(r)
+        and (rel_types is not None or lm.wildcard_rel(r, named))
     ]
 
 
@@ -565,7 +570,9 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             _extract_rel_attrs(rel)
         )
         every_hop = self._every_hop_values(rel, CypherTranslateError)
-        allowed_rels = _hops_of(_filter_allowed_rels(self._lm, rel_types), every_hop)
+        allowed_rels = _hops_of(
+            _filter_allowed_rels(self._lm, rel_types, frozenset((src_type, tgt_type))), every_hop
+        )
         allowed_rels = (
             _one_per_join(allowed_rels)
             if is_undirected
@@ -738,7 +745,11 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         _register_path_vars(self._var_table, anchor.variable, None, anchor_nm, anchor_nm)
 
         every_hop = self._every_hop_values(rel, CypherTranslateError)
-        rels = _hops_of(_filter_allowed_rels(self._lm, rel_types), every_hop)
+        named = {anchor_type}
+        if far.labels:
+            named_type, named_domain = self._resolve_node_type(far.labels)  # type: ignore[attr-defined]
+            named |= {named_type} if named_type else set(union_labels(self._lm, named_domain or ""))
+        rels = _hops_of(_filter_allowed_rels(self._lm, rel_types, frozenset(named)), every_hop)
         backward: list[RelationshipMapping] = []
         if is_undirected:
             rels = _one_per_join(rels)

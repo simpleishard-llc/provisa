@@ -269,6 +269,10 @@
     "stewardshipFilter": "用語を絞り込む",
     "stewardshipColTerm": "用語",
     "stewardshipColStatus": "ステータス",
-    "stewardshipColApprove": "承認するとデータに到達"
+    "stewardshipColApprove": "承認するとデータに到達",
+    "edgeAliasLabel": "エンティティエッジ名",
+    "edgeAliasFormat": "WORKS_FOR のように、大文字とアンダースコアを使用してください。",
+    "edgeProposed": "提案",
+    "confirmEdge": "確認"
   }
 }

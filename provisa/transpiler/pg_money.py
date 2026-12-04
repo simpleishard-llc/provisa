@@ -39,6 +39,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 import sqlglot
 import sqlglot.expressions as exp
+from provisa.transpiler.node_names import pg_type_name
 from sqlglot.errors import OptimizeError, ParseError
 from sqlglot.optimizer.scope import Scope, traverse_scope
 
@@ -677,7 +678,7 @@ class _Lowering:
             return node
         target = node.to.this
         if target not in _CASTS_TO:
-            name = _PG_TYPE_NAMES.get(target) or node.to.sql(dialect="postgres").lower()
+            name = _PG_TYPE_NAMES.get(target) or pg_type_name(node.to, sized=True)
             raise PostgresError("42846", f"cannot cast type money to {name}")
         if target == _T.DECIMAL:
             dollars = _as(value, _DOLLARS_TYPE)
@@ -912,8 +913,9 @@ def exact_on_clickhouse(node: exp.Expr) -> exp.Expr:
 
 
 def lowered(sql: str, dialect: str) -> str:
-    """``sql`` (PostgreSQL's) with every money value and operation written for ``dialect``. A
-    statement with none is returned as given, unparsed unless it names money."""
+    """``sql`` (PostgreSQL's) with every money value and operation written for ``dialect``, for a
+    caller that holds the statement as text (pgwire's catalog). A statement with none is returned
+    as given, unparsed unless it names money."""
     if not names_money(sql):
         return sql
     try:
@@ -921,12 +923,21 @@ def lowered(sql: str, dialect: str) -> str:
     except ParseError:
         return sql  # what reads it next reports it, or reads it its own way
     before = tree.sql(dialect="postgres")
-    written = _Lowering(dialect).run(tree)
-    if dialect == "clickhouse":
-        written = written.transform(exact_on_clickhouse)
+    written = lowered_tree(sql, tree, dialect)
     # ClickHouse's function names are spelled as it spells them (throwIf): kept as written
     after = written.sql(dialect="postgres", normalize_functions=dialect != "clickhouse" and "upper")
     return sql if after == before else after
+
+
+def lowered_tree(said: str, tree: exp.Expr, dialect: str) -> exp.Expr:
+    """``tree`` (PostgreSQL's; ``said`` its text) with every money value and operation written
+    for ``dialect``. A statement with none is returned as given, unwalked unless it names money."""
+    if not names_money(said):  # REQ-913: walk-test, decides only the walk
+        return tree
+    written = _Lowering(dialect).run(tree)
+    if dialect == "clickhouse":
+        written = written.transform(exact_on_clickhouse)
+    return written
 
 
 __all__ = [

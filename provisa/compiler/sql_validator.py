@@ -44,6 +44,7 @@ Security model / layer responsibilities:
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping
+from typing import Any
 from dataclasses import dataclass, replace
 
 import sqlglot
@@ -54,6 +55,7 @@ from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
 from provisa.compiler.sql_where import SERVED_WITH_EVERY_TABLE
 from provisa.compiler import temp_tables
 from provisa.compiler.cte_utils import cte_in_scope, cte_names, names_a_cte_in_scope
+from provisa.transpiler.node_names import pg_call_name
 from provisa.compiler.sql_gen import CompilationContext, TableMeta
 from provisa.compiler.sql_types import key_list
 from provisa.core.source_type_descriptor import types_with
@@ -99,6 +101,29 @@ class PostgresAsWritten(Postgres):
 READ = PostgresAsWritten
 
 
+def as_postgres(tree: Any) -> Any:  # REQ-913
+    """``tree``, read in :data:`READ`, as PostgreSQL's own reader reads the statement, in place:
+    each call :class:`PostgresAsWritten` reads by its written name built as PostgreSQL builds it
+    (``explode`` as its unnest, ``split_by_string`` as string_to_array). The client's statement is
+    parsed once, as written, and both readings are of that one parse. The statement returned is
+    ``tree``, or the call built where the statement is one."""
+    renamed = _EXPLODE_NAMES | _STRING_TO_ARRAY_NAMES
+    for node in list(tree.find_all(exp.Anonymous)):
+        name = node.name.upper()
+        if name in renamed:
+            build = Postgres.Parser.FUNCTIONS[name]
+            args = [a.copy() for a in node.expressions]
+            # As sqlglot's parser calls a builder: one that takes the dialect is called with it.
+            try:
+                built = build(args)
+            except TypeError:
+                built = build(args, dialect="postgres")
+            if node is tree:
+                return built
+            node.replace(built)
+    return tree
+
+
 @dataclass
 class ValidationViolation:
     code: str
@@ -127,8 +152,8 @@ class GovernanceRefused(PermissionError):
         }
 
 
-def validate_sql(  # REQ-001, REQ-002, REQ-038, REQ-266
-    sql: str,
+def validate_sql(  # REQ-001, REQ-002, REQ-038, REQ-266, REQ-913
+    sql: str | exp.Expr,
     ctx: CompilationContext,
     gov_ctx: GovernanceContext,
     role: dict,
@@ -140,6 +165,9 @@ def validate_sql(  # REQ-001, REQ-002, REQ-038, REQ-266
     view_commands: Mapping[str, dict] | None = None,
 ) -> list[ValidationViolation]:
     """Validate SQL against role-scoped GraphQL-equivalent access rules.
+
+    ``sql``: the statement as text, or the pipeline's tree of it read as written
+    (:func:`as_written`, REQ-913), which is judged on a copy and left as it was.
 
     ``view_commands``: the registered code commands, by the lower-cased name a statement calls
     them by, that a view's definition may call (:func:`view_command`).
@@ -166,7 +194,7 @@ def validate_sql(  # REQ-001, REQ-002, REQ-038, REQ-266
 
 
 def _validate_sql(
-    sql: str,
+    sql: str | exp.Expr,
     ctx: CompilationContext,
     gov_ctx: GovernanceContext,
     role: dict,
@@ -179,11 +207,14 @@ def _validate_sql(
 ) -> list[ValidationViolation]:
     from provisa.compiler.view_expand import parse_marked  # noqa: PLC0415
 
-    try:
-        # REQ-039: an error is reported against the statement without its view marks.
-        written = parse_marked(sql, read=READ)
-    except Exception as exc:
-        return [ValidationViolation("V000", f"SQL parse error: {exc}")]
+    if isinstance(sql, exp.Expr):
+        written = sql.copy()  # REQ-913: the pipeline's tree, read as written; the copy is judged
+    else:
+        try:
+            # REQ-039: an error is reported against the statement without its view marks.
+            written = parse_marked(sql, read=READ)
+        except Exception as exc:
+            return [ValidationViolation("V000", f"SQL parse error: {exc}")]
     flatten_leftmost_join_groups(written)  # as stage 2 does: a leftmost group is the flat join
     _qualified_calls_as_calls(written)
     _view_command_columns(written, view_commands or {})
@@ -501,7 +532,7 @@ def _check_registered_relations(  # REQ-001, REQ-266
         if view_commands and view_command(tbl, view_commands) is not None:
             continue  # REQ-2249: its table arguments are judged as the view's inputs
         if not isinstance(target, exp.Identifier):
-            fn = target.sql(dialect="postgres").split("(", 1)[0] if target is not None else "?"
+            fn = pg_call_name(target).upper() if isinstance(target, exp.Func) else "?"
             violations.append(
                 ValidationViolation("V006", f"Table function {fn!r} is not a governed relation")
             )
@@ -1184,7 +1215,7 @@ def _source_columns(item: exp.Expr) -> set[str]:
         fn = item.this
         if fn is None:
             return set(listed)
-        fn_name = fn.sql(dialect="postgres").split("(", 1)[0].rsplit(".", 1)[-1].lower()
+        fn_name = pg_call_name(fn) if isinstance(fn, exp.Func) else fn.name.lower()
         ordinality = {"ordinality"} if item.args.get("ordinality") else set()
         record = _RECORD_FUNCTION_COLUMNS.get(fn_name)
         if record is not None:
@@ -1408,7 +1439,7 @@ def _relation_names_by_scope(tree: exp.Expr) -> dict[int, set[str]]:
             fn = node.this if isinstance(node, exp.Table) else node
             if fn is None:
                 continue
-            name = fn.sql(dialect="postgres").split("(", 1)[0].rsplit(".", 1)[-1].lower()
+            name = pg_call_name(fn) if isinstance(fn, exp.Func) else fn.name.lower()
         scope = node.find_ancestor(*_SCOPES)
         if name and scope is not None:
             names.setdefault(id(scope), set()).add(name)

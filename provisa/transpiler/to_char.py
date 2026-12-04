@@ -41,7 +41,7 @@ from sqlglot.dialects.postgres import Postgres
 from provisa.transpiler.pg_literals import text_literal, values_cast
 
 
-class _CallsKept(Postgres):
+class CallsKept(Postgres):
     """PostgreSQL, with to_char read as the call it is (not sqlglot's TimeToStr)."""
 
     class Parser(Postgres.Parser):
@@ -798,7 +798,12 @@ def to_char_for_duckdb(pg_sql: str) -> str:  # REQ-2167
     """``pg_sql`` with each to_char call written in DuckDB's functions (see the module)."""
     if "to_char" not in pg_sql.lower():
         return pg_sql
-    tree = sqlglot.parse_one(pg_sql, read=_CallsKept)
+    return to_char_tree(sqlglot.parse_one(pg_sql, read=CallsKept)).sql(dialect="postgres")
+
+
+def to_char_tree(tree: exp.Expr) -> exp.Expr:  # REQ-2167
+    """``tree`` (read with to_char a call, :class:`CallsKept`) with each to_char call written in
+    DuckDB's functions (see the module)."""
 
     def _call(node: exp.Expr) -> exp.Expr:
         target = node
@@ -814,4 +819,4 @@ def to_char_for_duckdb(pg_sql: str) -> str:  # REQ-2167
             return _translated(target)
         return node
 
-    return tree.transform(_call).sql(dialect="postgres")
+    return tree.transform(_call, copy=False)

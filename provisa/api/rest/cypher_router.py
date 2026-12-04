@@ -33,7 +33,7 @@ from dataclasses import dataclass
 import json
 import logging
 import time as _time
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from fastapi import APIRouter, Header, Query, Request
 from fastapi.responses import JSONResponse, Response
@@ -625,10 +625,17 @@ async def cypher_query(  # REQ-345, REQ-346, REQ-347, REQ-349, REQ-350, REQ-351,
     request: Request,
     query_id: str | None = Query(None),
     x_provisa_stats: str | None = Header(None),
+    domains: Annotated[list[str] | None, Query()] = None,
 ) -> Response:
     """Execute a Cypher read or write query and return typed rows or affected_rows. A request
-    runs in its principal's graph session (REQ-2176), and its answer says when it wrote to it."""
+    runs in its principal's graph session (REQ-2176), and its answer says when it wrote to it.
+
+    ``domains`` (repeated): the navbar domain filter's selection, which the explorer sends. Its
+    statement's wildcards -- a node no label names, a hop no type names, a walk of no type --
+    reach only those domains and the system domains (REQ-2376); what it names is governed by the
+    role alone. A request sending none is narrowed by nothing."""
     from provisa.api.rest import cypher_session
+    from provisa.security.selected_domains import wildcards_within
 
     if query_id:
         return cypher_error(
@@ -638,8 +645,9 @@ async def cypher_query(  # REQ-345, REQ-346, REQ-347, REQ-349, REQ-350, REQ-351,
             "directly — access is governed by table/view and relationship rights",
         )
 
-    async with cypher_session.statement(request, body.query) as held:
-        response = await _answer(body, request, x_provisa_stats)
+    with wildcards_within(None if domains is None else frozenset(domains)):
+        async with cypher_session.statement(request, body.query) as held:
+            response = await _answer(body, request, x_provisa_stats)
     return cypher_session.answered(response, held)
 
 

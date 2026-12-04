@@ -181,7 +181,7 @@ def test_a_nested_where_is_applied_by_the_grouped_read_at_depth(meta, depth):
     # groups: no field is joined row by row, so sibling lists never multiply one another's rows.
     sql = _compiled(meta, _depth(_KEPT, depth)).sql
     assert "LATERAL" not in sql, sql
-    deepest = sql.rsplit("json_agg(", 1)[1]
+    deepest = sql.rsplit("JSON_AGG(", 1)[1]
     assert '"rel_type" IN (' in deepest.split("GROUP BY", 1)[0], sql
 
 

@@ -23,6 +23,7 @@ import struct
 
 import duckdb
 import pytest
+import sqlglot
 from graphql import GraphQLList, GraphQLNonNull, execute_sync, parse, print_schema
 
 from buenavista.postgres import BVTYPE_TO_OID
@@ -298,7 +299,8 @@ def test_a_clause_of_the_select_is_not_a_read():
 def test_a_read_on_postgresql_is_the_column_itself():
     marked = mark_subtype_reads('SELECT "h"."ip" FROM "public"."hosts" AS "h"', _TABLES)
     assert READ_MARKER not in transpile(marked, "postgres", generated=False).lower()
-    assert resolve_reads("SELECT 1", "postgres") == "SELECT 1"
+    tree = sqlglot.parse_one("SELECT 1", read="postgres")
+    assert resolve_reads(tree.copy(), "postgres") == tree
 
 
 def test_a_replica_already_holds_the_text():

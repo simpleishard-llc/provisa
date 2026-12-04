@@ -25,6 +25,7 @@ from unittest.mock import patch
 
 import duckdb
 import pytest
+import sqlglot
 
 from provisa.compiler.sql_gen import CompilationContext
 from provisa.compiler.view_expand import expand_view_refs
@@ -126,6 +127,7 @@ async def _route_expanded(views_read: tuple[int, ...]) -> list[dict]:
             gov_ctx,
             ctx,
             _state(),
+            governed_tree=sqlglot.parse_one(_EXPANDED, read="postgres"),
             table_ids=(CUSTOMERS, RISK),
             views_read=views_read,
             nf_args={},

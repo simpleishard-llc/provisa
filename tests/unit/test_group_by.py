@@ -665,8 +665,8 @@ class TestGroupByNodes:
         compiled = self._compiled(ctx)
         assert compiled.has_nodes
         assert compiled.sql == (
-            'SELECT "region", COUNT(*), COALESCE(json_agg(json_object(KEY \'id\' VALUE "id", '
-            "KEY 'amount' VALUE \"amount\")), CAST('[]' AS JSON)) AS \"nodes\" "
+            'SELECT "region", COUNT(*), COALESCE(JSON_AGG(JSON_OBJECT(\'id\': "id", '
+            "'amount': \"amount\")), CAST('[]' AS JSON)) AS \"nodes\" "
             'FROM "public"."orders" GROUP BY "region"'
         )
         nodes = [c for c in compiled.columns if c.nested_in is None]
@@ -768,8 +768,8 @@ class TestGroupByNodesRelationship:
         sql = compile_query(doc, ctx, variables=None)[0].sql
         # The table is read under the root alias the relationship's read is joined back to by key
         # (#362): one row per customer, so the groups' rows do not repeat.
-        assert f'KEY \'id\' VALUE "t0"."id", KEY \'{rel}\' VALUE "t1_read"."_value"' in sql
-        assert 'SELECT "t1"."id" AS "_key0", json_object(' in sql
-        assert 'FROM "public"."customers" "t1"' in sql
+        assert f'\'id\': "t0"."id", \'{rel}\': "t1_read"."_value"' in sql
+        assert 'SELECT "t1"."id" AS "_key0", JSON_OBJECT(' in sql
+        assert 'FROM "public"."customers" AS "t1"' in sql
         assert 'ON "t1_read"."_key0" = "t0"."customer_id" GROUP BY "region"' in sql
         assert sql.upper().count("JOIN") == 1

@@ -18,6 +18,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import re
+
 import pytest
 import sqlglot
 
@@ -67,7 +69,7 @@ def test_a_statement_of_no_routine_is_wrapped_as_it_is(sql: str):
 def test_transpile_to_trino_keeps_each_routine_as_written():
     written = transpile_to_trino(_CLOSE_SB, generated=False)
     _kept(written)
-    for name in geometric._CALLED.findall(_HEAD):
+    for name in re.findall(r"\b(pg_geo_\w+)\s*\(", _HEAD):
         assert geometric.ROUTINES[name.lower()][0] in written, name
 
 

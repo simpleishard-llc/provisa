@@ -14,6 +14,8 @@ import { useState, useCallback, useRef, useEffect, useMemo } from "react";
 import { useNavPayload } from "../hooks/useNavPayload";
 import { useTranslation } from "react-i18next";
 import { useDomainFilter } from "../context/DomainFilterContext";
+import { useViewDomains } from "../lib/viewDomains";
+import { selectedDomainsQuery } from "../api/selectedDomains";
 import { GraphFrame } from "../components/graph/GraphFrame";
 import {
   type FrameData,
@@ -99,6 +101,8 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
   const roleHeaderValue =
     selectedRoles.length > 0 ? selectedRoles.map((r) => r.id).join(",") : role?.id;
   const { checkedDomains } = useDomainFilter();
+  // REQ-2376: a statement's wildcards reach only the navbar filter's selection (null: none).
+  const viewDomains = useViewDomains();
   // A query forwarded from NL "Open in Cypher" or the guided tour, captured ONCE at mount.
   // Consumed after auth resolves so it runs exactly once with the correct role (see below).
   // REQ-1472: the localStorage handoff is READ here but deleted only where it is actually run.
@@ -462,7 +466,7 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
         hdrs["X-Provisa-Stats"] = "true";
         // The box may hold several statements, as Neo4j Browser's editor does: the server splits
         // them and answers each on its own, in order; the frame shows one at a time.
-        const res = await fetch("/data/cypher", {
+        const res = await fetch(`/data/cypher${selectedDomainsQuery(viewDomains)}`, {
           method: "POST",
           headers: hdrs,
           body: JSON.stringify({ query, params: {}, results: "each" }),
@@ -505,7 +509,7 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
         settle(() => ({ status: "error" as const, error: String(err) }));
       }
     },
-    [roleHeaderValue, maxNodes, sparql, framePrefixes, changeFrame],
+    [roleHeaderValue, maxNodes, sparql, framePrefixes, changeFrame, viewDomains],
   );
 
   /** Stop frame ``id``: its request, if one is out, is aborted, and a frame still running says it

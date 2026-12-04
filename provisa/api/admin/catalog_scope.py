@@ -89,11 +89,26 @@ class CatalogScope:
         return self.stored_columns(table)
 
     def lists_table(self, table_id: int) -> bool:
-        return self.whole or table_id in self.served
+        # REQ-1958: a governance-capable caller (view_governance = catalog administration right,
+        # REQ-1958) sees an uncompiled table (registered since the last build) in relationship and
+        # read-rights checks immediately — consistent with the tables query's existing fallback
+        # (``r["id"] not in scope.compiled``). Non-governance callers still use only self.served,
+        # so their view is never widened beyond their role's grants (REQ-1958, REQ-2152).
+        return (
+            self.whole
+            or table_id in self.served
+            or (table_id not in self.compiled and self.governance)
+        )
 
     def columns(self, table_id: int) -> set[str] | None:
         """The columns of a listed table the caller is answered; None = all of them."""
         if self.whole:
+            return None
+        if table_id not in self.compiled and self.governance:
+            # Uncompiled and governance-capable caller: all columns are accessible in the metadata
+            # sense. The tables query re-applies stored_columns via _trim_table; here (relationship
+            # listings, read-rights) only table_id+column_name are available, so None (all) is the
+            # conservative answer for governance callers in the brief window before the state rebuild.
             return None
         return self.served.get(table_id, set())
 

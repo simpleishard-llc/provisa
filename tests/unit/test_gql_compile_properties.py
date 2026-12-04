@@ -217,7 +217,7 @@ def test_one_to_many_nesting_aggregates_children(case) -> None:
     query, cust_fields, order_fields = case
     compiled = compile_graphql(gql_parse(query), _O2M_CTX)[0]
     assert compiled.root_field == "customers"
-    assert "json_agg" in compiled.sql, "one-to-many did not aggregate into an array"
+    assert "JSON_AGG" in compiled.sql, "one-to-many did not aggregate into an array"
 
     tree = sqlglot.parse_one(compiled.sql, read="postgres")
     assert {t.name for t in tree.find_all(exp.Table)} <= {"customers", "orders"}

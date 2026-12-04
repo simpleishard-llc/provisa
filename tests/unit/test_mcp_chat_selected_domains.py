@@ -25,6 +25,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+import sqlglot
 
 from provisa.api import search_commands
 from provisa.api.flight.catalog import CatalogColumn, CatalogTable
@@ -240,6 +241,7 @@ async def test_the_compiled_pipeline_refuses_a_table_outside_the_selection():
                 ctx=None,
                 gov_ctx=None,
                 governed_sql="SELECT 1",
+                governed_tree=sqlglot.parse_one("SELECT 1", read="postgres"),  # REQ-913
                 compiled_tree=None,
                 table_ids=(2,),
                 views_read=(),

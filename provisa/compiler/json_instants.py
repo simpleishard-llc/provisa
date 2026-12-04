@@ -42,9 +42,16 @@ def state_json_instants(sql: str, instant_columns: SubtypeColumns) -> str:
     lowered = sql.lower()
     if "to_json" not in lowered or not any(table in lowered for (_s, table) in instant_columns):
         return sql
+    tree = sqlglot.parse_one(sql, read="postgres")
+    return tree.sql(dialect="postgres") if state_json_instants_tree(tree, instant_columns) else sql
+
+
+def state_json_instants_tree(tree: exp.Expr, instant_columns: SubtypeColumns) -> bool:  # REQ-913
+    """:func:`state_json_instants` on the statement's tree, in place; whether it changed."""
+    if not instant_columns:
+        return False
     from provisa.compiler.sql_rewrite import _scope_tables
 
-    tree = sqlglot.parse_one(sql, read="postgres")
     scopes: dict[int, dict[str, tuple[str, str]]] = {}
     changed = False
     for call in list(tree.find_all(exp.Anonymous)):
@@ -63,7 +70,7 @@ def state_json_instants(sql: str, instant_columns: SubtypeColumns) -> str:
                 exp.Cast(this=col.copy(), to=exp.DataType.build(INSTANT, dialect="postgres"))
             )
             changed = True
-    return tree.sql(dialect="postgres") if changed else sql
+    return changed
 
 
-__all__ = ["INSTANT", "state_json_instants"]
+__all__ = ["INSTANT", "state_json_instants", "state_json_instants_tree"]

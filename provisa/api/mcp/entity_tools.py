@@ -118,9 +118,15 @@ def _readable(allowed: frozenset[str] | None, domain_id: str) -> bool:
 
 
 def _type_row(t: "EdgeType") -> dict:
-    from provisa.api.admin.entity_graph_router import _type_row as row
-
-    return row(t)
+    """REQ-2281 rule 3: a type is a confirmed term edge's alias or type between two entities;
+    PART_OF's is hierarchical. Inverse names are retired."""
+    return {
+        "name": t.name,
+        "from_entity": t.from_entity,
+        "to_entity": t.to_entity,
+        "hierarchical": t.hierarchical,
+        "cypher_type": t.cypher_type,
+    }
 
 
 def _relationship_types(types: "list[EdgeType]", entity: str) -> list[dict]:
@@ -486,8 +492,8 @@ async def entity_references(state: Any, role: str, request: Any, entity: str, hu
 
 @dataclass(frozen=True)
 class _Step:
-    """One edge walked: from ``from_key`` to ``to_key`` as ``rel`` (the type's name walked
-    forward, its inverse name walked backward)."""
+    """One edge walked: from ``from_key`` to ``to_key`` as ``rel`` (the type's name), along the
+    edge's direction (``out``) or against it (``in``: REQ-2281 rule 3, one name read both ways)."""
 
     from_key: str
     rel: str
@@ -495,11 +501,13 @@ class _Step:
     score: float
     domain_id: str
     source_table: str
+    direction: str = "out"
 
     def row(self) -> dict:
         return {
             "from_key": self.from_key,
             "rel": self.rel,
+            "direction": self.direction,
             "to_key": self.to_key,
             "score": self.score,
             "domain_id": self.domain_id,
@@ -517,22 +525,22 @@ class _Reached:
 
 def _walked_types(
     types: "list[EdgeType]", rel_type: str | None
-) -> "tuple[dict[str, EdgeType], set[tuple[str, bool]]]":
-    """The listed types by name, and the (type, backward) directions a walk follows: both ways of
-    every type, or the one way ``rel_type`` names (a type's name forward, its inverse backward)."""
+) -> "tuple[dict[str, list[EdgeType]], set[tuple[str, bool]]]":
+    """The types by name (one name may type several pairs of entities, REQ-2281 rule 3), and the
+    (type, backward) directions a walk follows: both ways of every type, or both ways of the one
+    ``rel_type`` names."""
     from provisa.entities.model import EntityRefused
 
-    by_name = {t.name: t for t in types}
-    if rel_type is None:
-        return by_name, {(t.name, back) for t in types for back in (False, True)}
+    by_name: dict[str, list[EdgeType]] = {}
     for t in types:
-        if rel_type == t.name:
-            return by_name, {(t.name, False)}
-        if rel_type == t.inverse_name:
-            return by_name, {(t.name, True)}
+        by_name.setdefault(t.name, []).append(t)
+    if rel_type is None:
+        return by_name, {(n, back) for n in by_name for back in (False, True)}
+    if rel_type in by_name:
+        return by_name, {(rel_type, False), (rel_type, True)}
     raise _refused(
         EntityRefused(
-            f"{rel_type!r} is no relationship type on the list",
+            f"{rel_type!r} is no relationship type entity edges are served under",
             "entity.edge_type_not_found",
             name=rel_type,
         )
@@ -587,23 +595,25 @@ def _steps_from(
     node: str,
     entity: str,
     edges: list[tuple[str, str, str, str, float, str]],
-    by_name: "dict[str, EdgeType]",
+    by_name: "dict[str, list[EdgeType]]",
     directions: set[tuple[str, bool]],
 ) -> list[tuple[str, _Step]]:
     """The edges of ``edges`` that leave hub row ``node`` of ``entity`` in a walked direction, each
     with the entity of the row it reaches."""
     out: list[tuple[str, _Step]] = []
     for domain_id, f, type_name, t, score, table in edges:
-        edge_type = by_name[type_name]
-        if f == node and (type_name, False) in directions and edge_type.from_entity == entity:
-            out.append((edge_type.to_entity, _Step(node, type_name, t, score, domain_id, table)))
-        if t == node and (type_name, True) in directions and edge_type.to_entity == entity:
-            out.append(
-                (
-                    edge_type.from_entity,
-                    _Step(node, edge_type.inverse_name, f, score, domain_id, table),
+        for edge_type in by_name.get(type_name, ()):
+            if f == node and (type_name, False) in directions and edge_type.from_entity == entity:
+                out.append(
+                    (edge_type.to_entity, _Step(node, type_name, t, score, domain_id, table))
                 )
-            )
+            if t == node and (type_name, True) in directions and edge_type.to_entity == entity:
+                out.append(
+                    (
+                        edge_type.from_entity,
+                        _Step(node, type_name, f, score, domain_id, table, "in"),
+                    )
+                )
     return out
 
 
@@ -637,7 +647,7 @@ async def entity_neighbors(
     """The hub rows within ``depth`` edges of hub key ``hub_key`` of entity ``entity``, each at its
     shallowest depth along its most confident path there. A path's confidence is the product of
     its edge scores; one below ``min_score`` is not walked. ``rel_type``: walk one type only, by
-    its name (forward) or its inverse name (backward). Edges in domains the caller cannot read
+    its name, both ways (REQ-2281 rule 3). Edges in domains the caller cannot read
     stop the walk and are counted in ``hidden_edges``: None when the entity's disclosure hides
     even that count."""
     require_role(role, state)

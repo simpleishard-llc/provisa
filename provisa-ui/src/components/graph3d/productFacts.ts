@@ -42,7 +42,9 @@ export type OwnerRow = {
 
 /** The principals the field names, as entered (a role by its name, not its holders). */
 export function namedOf(rows: readonly OwnerRow[]): NamedPrincipal[] {
-  return rows.filter((o) => o.named).map((o) => ({ principal: o.principal, kind: o.principalKind }));
+  return rows
+    .filter((o) => o.named)
+    .map((o) => ({ principal: o.principal, kind: o.principalKind }));
 }
 
 /** The people holding it: a named person and every holder of a named role. Rights are theirs. */

@@ -39,9 +39,7 @@ export function columnFacts(c: ColumnFacts): NodeInfo {
   // A JSON column comes back as its text or as its value, as the role's schema types it
   // (asProduct reads custom_properties the same way).
   const masks = (typeof c.masks === "string" ? JSON.parse(c.masks) : c.masks) as
-    | MaskEntry[]
-    | null
-    | undefined;
+    MaskEntry[] | null | undefined;
   return {
     dataType: c.dataType ?? undefined,
     description: c.description ?? undefined,

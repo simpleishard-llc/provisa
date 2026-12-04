@@ -6,6 +6,12 @@
     "open": "Abrir a entidade {{name}}",
     "intro": "Confirme o papel de cada coluna em que o termo está ancorado. Cada ancoragem com papel torna-se uma fonte; é necessário pelo menos um nome ou identificador.",
     "loading": "Carregando as ancoragens do termo...",
-    "hidden": "Ancoragens em domínios que você não pode ler: {{count}}"
+    "hidden": "Ancoragens em domínios que você não pode ler: {{count}}",
+    "tabs": "Termo e entidade",
+    "tabTerm": "Termo",
+    "tabEntity": "Entidade",
+    "kind_resolved": "Entidade resolvida",
+    "kind_keyed": "Entidade com chave",
+    "openMap": "Abrir o mapa de entidades"
   }
 }

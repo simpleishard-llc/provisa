@@ -174,6 +174,10 @@ class TranslationRequest:
         cypher: str,
         params: dict[str, Any],
     ) -> None:
+        from provisa.security.selected_domains import wildcard_selection
+
+        # REQ-2376: a translation is made for the domain filter's selection its wildcards reach.
+        selection = wildcard_selection()
         self._slot = PlanSlot(
             state,
             "cypher",
@@ -182,6 +186,7 @@ class TranslationRequest:
             _access_key(domain_access),
             cypher,
             parameter_shape(params),
+            *(() if selection is None else (("provisa.wildcard_domains", sorted(selection)),)),
             extra_anchors=(*_registry_anchors(state), state.relationships),
         )
 

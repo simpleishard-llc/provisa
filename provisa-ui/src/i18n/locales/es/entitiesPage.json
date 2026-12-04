@@ -86,8 +86,7 @@
     "tabs": "Secciones de la página de entidades",
     "tab": {
       "entities": "Entidades",
-      "types": "Tipos de relación",
-      "review": "Revisión",
+      "map": "Mapa",
       "settings": "Configuración"
     },
     "panelTabs": "Secciones de la entidad",

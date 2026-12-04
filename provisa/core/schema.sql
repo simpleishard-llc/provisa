@@ -1312,6 +1312,20 @@ DO $$ BEGIN
         'TRANSLATION_OF', 'ANTONYM_OF'));
 END $$;
 
+-- REQ-2281 rule 3 (amended 2026-12-03): a PART_OF or RELATED_TO term edge's optional alias, the
+-- Cypher-convention name its entity edges are served under and the entity map labels it by.
+ALTER TABLE glossary_term_edges ADD COLUMN IF NOT EXISTS alias TEXT;
+
+-- REQ-2281 rule 2 (amended 2026-12-03, THE KIND DECIDES THE TERM EDGE): a term edge is proposed by
+-- a table relationship's kind (core.term_edge_proposals) until a steward confirms it; every edge a
+-- person states is confirmed, so an edge that predates the column is confirmed.
+ALTER TABLE glossary_term_edges ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'confirmed';
+DO $$ BEGIN
+    ALTER TABLE glossary_term_edges DROP CONSTRAINT IF EXISTS glossary_term_edges_status_check;
+    ALTER TABLE glossary_term_edges ADD CONSTRAINT glossary_term_edges_status_check
+        CHECK (status IN ('proposed', 'confirmed'));
+END $$;
+
 -- REQ-1591: a term's DECLARED domains. A rooted term's domains are derived from its refs'
 -- tables and nothing is written here while it holds a ref; rows appear for two reasons only:
 -- an abstract term, which holds no refs to derive from and declares its scope on creation,
@@ -1424,6 +1438,10 @@ ALTER TABLE entities ADD COLUMN IF NOT EXISTS name_frequency_threshold DOUBLE PR
 ALTER TABLE entities ADD COLUMN IF NOT EXISTS blocking_keys JSONB;
 ALTER TABLE entities ADD COLUMN IF NOT EXISTS block_size_limit INTEGER NOT NULL DEFAULT 1000
     CHECK (block_size_limit >= 2);
+-- REQ-2281 (amended 2026-12-03, AN ENTITY IS A PROPERTY OF ITS TERM): the kind in the term's
+-- entity block: resolved (matched from its groundings) or keyed (amendment cddda6318b).
+ALTER TABLE entities ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'resolved'
+    CONSTRAINT entities_kind_check CHECK (kind IN ('resolved', 'keyed'));
 
 -- REQ-2281 (amended 2026-12-01): the role of a column grounding (glossary_term_refs) of a term
 -- that feeds an entity, confirmed by a steward of the column's domain. A name or identifier is
@@ -1590,77 +1608,19 @@ DO $$ BEGIN
 END $$;
 ALTER TABLE entity_text_edges DROP COLUMN IF EXISTS origin;
 
--- REQ-2281 (amended 2026-11-30): the closed list of entity relationship types, kept in the
--- Entities domain like the entity tag's closed list. Each names its from and to entity (possibly
--- the same), its inverse name (PARENT_OF / CHILD_OF), and whether it is hierarchical (acyclic,
--- walked as a tree) and transitive. A name and an inverse name share one namespace.
-CREATE TABLE IF NOT EXISTS entity_edge_types (
-    name          TEXT PRIMARY KEY,
-    from_entity   TEXT NOT NULL REFERENCES entities(name),
-    to_entity     TEXT NOT NULL REFERENCES entities(name),
-    inverse_name  TEXT NOT NULL UNIQUE,
-    hierarchical  BOOLEAN NOT NULL DEFAULT FALSE,
-    transitive    BOOLEAN NOT NULL DEFAULT FALSE,
-    description   TEXT,
-    created_by    TEXT,
-    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
-    tenant_id     UUID,
-    CONSTRAINT entity_edge_types_inverse_differs CHECK (inverse_name <> name)
-);
-
--- REQ-2281 (amended 2026-12-01, edges follow from the relationship kind, REQ-2371): an association
--- relationship whose two ends resolve to entities yields edges of the one relationship type that
--- connects them; where several or none do, it waits in the entity relationship review. Each row is
--- the decision on one relationship: a type a steward accepted (accepted), one its hybrid score
--- applied (auto, undoable), no edges (rejected, reversible), or the model's scored guess waiting
--- for review (proposed). The options it was scored against are kept, so a changed list rescores.
-CREATE TABLE IF NOT EXISTS entity_relationship_edges (
-    relationship_id  TEXT PRIMARY KEY REFERENCES relationships(id) ON DELETE CASCADE,
-    state            TEXT NOT NULL,
-    edge_type        TEXT,
-    guess            TEXT,
-    guess_confidence DOUBLE PRECISION,
-    guess_error      TEXT,
-    options          JSONB,
-    signals          JSONB,
-    score            DOUBLE PRECISION,
-    auto_undone      BOOLEAN NOT NULL DEFAULT FALSE,
-    reason           TEXT,
-    decided_by       TEXT,
-    decided_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
-    tenant_id        UUID,
-    CONSTRAINT entity_relationship_edges_state_check CHECK (
-        state IN ('proposed', 'auto', 'accepted', 'rejected')
-    ),
-    CONSTRAINT entity_relationship_edges_typed CHECK (
-        (state = 'auto' OR state = 'accepted') = (edge_type IS NOT NULL)
-    )
-);
-
--- REQ-2281 (amended 2026-12-01): every decision on a relationship's entity edges, in order: an
--- automatic application (auto) with its score, a steward's accept, reject, reopen, and the undo
--- of an automatic application.
-CREATE TABLE IF NOT EXISTS entity_relationship_edge_log (
-    id              SERIAL PRIMARY KEY,
-    relationship_id TEXT NOT NULL,
-    action          TEXT NOT NULL,
-    edge_type       TEXT,
-    score           DOUBLE PRECISION,
-    reason          TEXT,
-    acted_by        TEXT,
-    acted_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
-    tenant_id       UUID,
-    CONSTRAINT entity_relationship_edge_log_action_check CHECK (
-        action IN ('auto', 'accept', 'reject', 'reopen', 'undo')
-    )
-);
+-- REQ-2281 rule 11 (amended 2026-12-03): the closed list of entity relationship types, the review
+-- of proposed unifications and its log are retired; an entity edge is served under its type.
+-- CASCADE drops the edge exclusions' foreign key to the list, never the exclusions.
+DROP TABLE IF EXISTS entity_relationship_edge_log;
+DROP TABLE IF EXISTS entity_relationship_edges;
+DROP TABLE IF EXISTS entity_edge_types CASCADE;
 
 -- REQ-2281 EXCLUSION, of an edge: a steward excluded the edge from one hub key to another of a
 -- type (in one domain's edge table, or with domain_id NULL in every domain's), with a reason.
 -- Reversible, never hard-deleted; a refresh never recreates what an active exclusion names.
 CREATE TABLE IF NOT EXISTS entity_edge_exclusions (
     id              SERIAL PRIMARY KEY,
-    edge_type       TEXT NOT NULL REFERENCES entity_edge_types(name),
+    edge_type       TEXT NOT NULL,
     from_key        TEXT NOT NULL,
     to_key          TEXT NOT NULL,
     domain_id       TEXT,

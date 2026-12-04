@@ -336,6 +336,21 @@ class _UnionMixin:  # mixin for _Translator
                 # REQ-2135: an open hop never reads a parameterized table a label did not name.
                 if not (self._lm.end_reads(near, src_type) and self._lm.end_reads(far, tgt_type)):
                     continue
+                # REQ-2376: an end no label names (no table, no domain) is a wildcard, landing
+                # only where the domain filter's selection reaches.
+                if not (
+                    (
+                        src_type is not None
+                        or src_type_set is not None
+                        or self._lm.wildcard_reaches(near)
+                    )
+                    and (
+                        tgt_type is not None
+                        or tgt_type_set is not None
+                        or self._lm.wildcard_reaches(far)
+                    )
+                ):
+                    continue
                 if src_type is not None and near != src_type:
                     continue
                 if tgt_type is not None and far != tgt_type:
@@ -619,6 +634,9 @@ class _UnionMixin:  # mixin for _Translator
                 continue
             # REQ-2135: a free node, or one a domain label names, is no parameterized table.
             if not self._lm.end_reads(label):
+                continue
+            # REQ-2376: a node no label names is a wildcard; one a domain label names is named.
+            if domain_name == "__all__" and not self._lm.wildcard_reaches(label):
                 continue
             # REQ-1132: a bare MATCH (n) roots only on directly-queryable nodes. Traversal-only nodes
             # (e.g. the meta/catalog domain for a role without a meta grant) are reachable only by

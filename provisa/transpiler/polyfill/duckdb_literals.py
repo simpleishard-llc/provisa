@@ -28,7 +28,6 @@ import re
 
 import sqlglot
 import sqlglot.expressions as exp
-from sqlglot.errors import SqlglotError
 
 from provisa.core.pg_error import PostgresError, raising
 from provisa.pgwire import function_types
@@ -144,16 +143,12 @@ def past_stamp(node: exp.Expr, dialect: str) -> exp.Expr | None:
     return None
 
 
-def refuse_past_stamps(pg_sql: str) -> None:
+def refuse_past_stamps(said: str, tree: exp.Expr) -> None:
     """Raise, for the first text cast to a timestamp or a timestamptz in ``pg_sql`` past what
     DuckDB holds, its row's error (``past_stamp``): before any form reads the literal, as
     PostgreSQL reads a literal when it parses the statement (a range's bound reader among them)."""
-    if _MENTIONED.search(pg_sql) is None:
+    if _MENTIONED.search(said) is None:  # REQ-913: walk-test, decides only the walk
         return
-    try:
-        tree = sqlglot.parse_one(pg_sql, read="postgres")
-    except SqlglotError:
-        return  # a text sqlglot cannot read: the transpile that follows reports it
     for node in tree.find_all(exp.Cast):
         try:
             past_stamp(node, _DUCKDB)

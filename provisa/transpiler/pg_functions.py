@@ -29,6 +29,7 @@ from typing import Any
 
 import sqlglot
 import sqlglot.expressions as exp
+from provisa.transpiler.node_names import pg_type_name
 from sqlglot.dialects.postgres import Postgres
 from sqlglot.errors import TokenError
 from sqlglot.tokens import TokenType
@@ -36,7 +37,7 @@ from sqlglot.tokens import TokenType
 from provisa.core.pg_error import raising
 from provisa.transpiler import function_macros, pg_syntax, pg_xml
 from provisa.transpiler.pg_forms_types import REFUSED
-from provisa.transpiler.pg_literals import postgres_literals, text_literal
+from provisa.transpiler.pg_literals import postgres_literals, postgres_literals_tree, text_literal
 
 _REGEXP_MATCHES = "provisa_regexp_matches"
 _ENCODE_ESCAPE = "provisa_encode_escape"
@@ -507,7 +508,7 @@ def _mixed_signs(step: exp.Expr) -> bool:
 
 
 def _is_kind(node: exp.Expr, *names: str) -> bool:
-    return isinstance(node, exp.Cast) and node.to.sql(dialect="postgres").lower() in names
+    return isinstance(node, exp.Cast) and pg_type_name(node.to, sized=True) in names
 
 
 _UNICODE_ESCAPE = re.compile(r"\\(\\|\+[0-9A-Fa-f]{6}|[0-9A-Fa-f]{4})")
@@ -1321,6 +1322,24 @@ def readable(pg_sql: str) -> str:
     is. ``bit varying`` is the bit string the engine holds it as."""
     if not _held_anywhere(pg_sql):
         return pg_sql
+    tree, differs, converted = _readable(sqlglot.parse_one(pg_sql, read=_HexKept))
+    if not differs:
+        return pg_sql
+    rendered = tree.sql(dialect="postgres", copy=False)
+    return postgres_literals(rendered) if converted else rendered
+
+
+def readable_tree(said: str, tree: exp.Expr) -> exp.Expr:
+    """``tree`` (``said`` its text, read with to_hex a call) as :func:`readable` writes it."""
+    if not _held_anywhere(said):  # REQ-913: walk-test, decides only the walk
+        return tree
+    tree, _differs, converted = _readable(tree)
+    return postgres_literals_tree(tree) if converted else tree
+
+
+def _readable(tree: exp.Expr) -> tuple[exp.Expr, bool, bool]:
+    """``tree`` as :func:`readable` writes it, in place; whether it differs, and whether a call of
+    convert was written."""
     converted = False
     differs = False
 
@@ -1341,21 +1360,38 @@ def readable(pg_sql: str) -> str:
         differs = differs or out is not node
         return out
 
-    written = sqlglot.parse_one(pg_sql, read=_HexKept).transform(_watched, copy=False)
-    if not differs:
-        return pg_sql
-    rendered = written.sql(dialect="postgres", copy=False)
-    return postgres_literals(rendered) if converted else rendered
+    return tree.transform(_watched, copy=False), differs, converted
+
+
+def _calls_mentioned(said: str) -> bool:
+    """Whether :func:`typed_calls` may have a call to write in ``said``."""
+    return (
+        _CALLED.search(said) is not None
+        or _SPECIAL_LITERAL.search(said) is not None
+        or pg_xml.MENTIONED.search(said) is not None
+    )
+
+
+def typed_calls_tree(said: str, tree: exp.Expr) -> exp.Expr:
+    """``tree`` (``said`` its text, after :func:`readable_tree`) with each call of an overload
+    DuckDB's function does not take rewritten, in place."""
+    if not _calls_mentioned(said):  # REQ-913: walk-test, decides only the walk
+        return tree
+    return tree.transform(_call, copy=False)
+
+
+def before_tree(said: str, tree: exp.Expr) -> exp.Expr:
+    """``tree`` (``said`` its text, after :func:`typed_calls_tree`) with each call DuckDB's own
+    function of the name does not carry rewritten, in place."""
+    if _NAMED.search(said) is None:  # REQ-913: walk-test, decides only the walk
+        return tree
+    return tree.transform(_rewrite, copy=False)
 
 
 def typed_calls(pg_sql: str) -> str:
     """``pg_sql`` with each call of an overload DuckDB's function does not take rewritten."""
     pg_sql = readable(pg_sql)
-    if (
-        _CALLED.search(pg_sql) is None
-        and _SPECIAL_LITERAL.search(pg_sql) is None
-        and pg_xml.MENTIONED.search(pg_sql) is None
-    ):
+    if not _calls_mentioned(pg_sql):
         return pg_sql
     rewritten = False
 
@@ -1369,25 +1405,6 @@ def typed_calls(pg_sql: str) -> str:
     if not rewritten:
         return pg_sql
     # A root the rewrite lifted out of its parent keeps its copy: the generator reads a root's parent.
-    return tree.sql(dialect="postgres", copy=tree.parent is not None)
-
-
-def before(pg_sql: str) -> str:
-    """``pg_sql`` with each call DuckDB's own function of the name does not carry rewritten."""
-    pg_sql = typed_calls(pg_sql)
-    if _NAMED.search(pg_sql) is None:
-        return pg_sql
-    rewritten = False
-
-    def _watched(node: exp.Expr) -> exp.Expr:
-        nonlocal rewritten
-        out = _rewrite(node)
-        rewritten = rewritten or out is not node
-        return out
-
-    tree = sqlglot.parse_one(pg_sql, read="postgres").transform(_watched, copy=False)
-    if not rewritten:
-        return pg_sql
     return tree.sql(dialect="postgres", copy=tree.parent is not None)
 
 

@@ -112,7 +112,7 @@ def test_a_group_by_sends_its_parameters_and_its_rows_read_them_too():
     )
     # One statement: the groups' rows are read under the same parameters, in it.
     assert 'WHERE "_nf_region" = \'EU\' GROUP BY "status"' in compiled.sql
-    assert compiled.has_nodes and "json_agg(json_object(KEY 'id' VALUE \"id\"))" in compiled.sql
+    assert compiled.has_nodes and "JSON_AGG(JSON_OBJECT('id': \"id\"))" in compiled.sql
     assert compiled.api_args == {"region": "EU"}
 
 

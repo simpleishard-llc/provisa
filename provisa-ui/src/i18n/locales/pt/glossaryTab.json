@@ -283,6 +283,10 @@
     "stewardshipFilter": "Filtrar termos",
     "stewardshipColTerm": "Termo",
     "stewardshipColStatus": "Estado",
-    "stewardshipColApprove": "Aprovar para alcançar os dados"
+    "stewardshipColApprove": "Aprovar para alcançar os dados",
+    "edgeAliasLabel": "Nome da aresta de entidade",
+    "edgeAliasFormat": "Use letras maiúsculas com sublinhados, como WORKS_FOR.",
+    "edgeProposed": "Proposta",
+    "confirmEdge": "Confirmar"
   }
 }
