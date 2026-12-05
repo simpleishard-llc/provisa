@@ -12,6 +12,7 @@ import types
 
 import pytest
 
+from provisa.transpiler.bind_style import PYFORMAT
 from provisa.vector.capability import detect_vector_capability
 from provisa.vector.providers import (
     EmbeddingError,
@@ -298,6 +299,8 @@ class TestProviders:
 class _Driver:
     """A connected direct driver whose probe answers ``rows``."""
 
+    bind_style = PYFORMAT  # psycopg's (PostgreSQLDriver.bind_style)
+
     def __init__(self, rows):
         self.rows = rows
         self.asked: list[str] = []
@@ -517,6 +520,7 @@ class TestCapabilityIsDetectedWhenASourceConnects:  # REQ-422
         class _Fake:
             names_own_destination = False  # REQ-2191: the DirectDriver default
             dialect = None  # REQ-2191: the type names its dialect
+            bind_style = PYFORMAT  # the probe is written for psycopg's binding
 
             def __init__(self, rows):
                 self.rows = rows
