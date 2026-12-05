@@ -51,9 +51,10 @@ Restricted = Literal["filter", "join", "both", "neither"]
 
 @dataclass(frozen=True)
 class Condition:
-    """A condition of the statement on the CTE, and when its values are known."""
+    """A condition of the statement on the CTE (its node in the statement's tree, REQ-913), and
+    when its values are known."""
 
-    sql: str
+    node: exp.Expr
     known: Known
 
 
@@ -61,13 +62,14 @@ class Condition:
 class JoinKey:
     """The CTE's inner (or EXISTS) join to another relation on one of its input columns: the CTE's
     column, the other relation as the statement reads it and the name it reads it by, its key, and
-    the statement's conditions on that relation alone."""
+    the statement's conditions on that relation alone -- each a node of the statement's tree
+    (REQ-913)."""
 
     column: str
-    relation: str
+    relation: exp.Table
     other: str
-    key: str
-    conditions: tuple[str, ...] = ()
+    key: exp.Column
+    conditions: tuple[exp.Expr, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -82,11 +84,11 @@ class Classified:
     rewritable: bool
 
     @property
-    def pushed(self) -> tuple[str, ...]:
+    def pushed(self) -> tuple[exp.Expr, ...]:
         """The conditions pushed into the CTE's read: those known in advance."""
         if not self.rewritable:
             return ()
-        return tuple(c.sql for c in self.conditions if c.known == "advance")
+        return tuple(c.node for c in self.conditions if c.known == "advance")
 
 
 def _conjuncts(where: exp.Expr | None) -> list[exp.Expr]:
@@ -138,7 +140,7 @@ def _outer_joined(tree: exp.Select) -> bool:
     return any(j.side for j in tree.args.get("joins") or [])
 
 
-def _key_of(eq: exp.Expr, alias: str, computed: set[str]) -> tuple[str, str, str] | None:
+def _key_of(eq: exp.Expr, alias: str, computed: set[str]) -> tuple[str, str, exp.Column] | None:
     """``(the CTE's input column, the other relation's name, its key)`` of an equality between a
     column of the CTE and one of another relation."""
     if not isinstance(eq, exp.EQ):
@@ -148,14 +150,14 @@ def _key_of(eq: exp.Expr, alias: str, computed: set[str]) -> tuple[str, str, str
         return None
     for mine, theirs in ((left, right), (right, left)):
         if mine.table == alias and theirs.table not in ("", alias) and mine.name not in computed:
-            return mine.name, theirs.table, theirs.sql(dialect="postgres")
+            return mine.name, theirs.table, theirs
     return None
 
 
-def _on_alone(conjuncts: list[exp.Expr], other: str) -> tuple[str, ...]:
+def _on_alone(conjuncts: list[exp.Expr], other: str) -> tuple[exp.Expr, ...]:
     """The conjuncts that read only the relation ``other``: what restricts it alone."""
     return tuple(
-        c.sql(dialect="postgres")
+        c
         for c in conjuncts
         if (cols := _own_columns(c))
         and all(col.table == other for col in cols)
@@ -180,10 +182,10 @@ def _exists_key(conjunct: exp.Expr, alias: str, computed: set[str]) -> JoinKey |
             continue
         if any(col.table != other for col in c.find_all(exp.Column)):
             return None  # it reads the CTE otherwise than by the key
-        rest.append(c.sql(dialect="postgres"))
+        rest.append(c)
     if key is None:
         return None
-    return JoinKey(key[0], relations[0].sql(dialect="postgres"), other, key[2], tuple(rest))
+    return JoinKey(key[0], relations[0], other, key[2], tuple(rest))
 
 
 def classify(tree: exp.Select, cte: str, computed: set[str]) -> Classified:
@@ -222,13 +224,13 @@ def classify(tree: exp.Select, cte: str, computed: set[str]) -> Classified:
             known = known_of(c)
             if known is None:
                 continue
-            conditions.append(Condition(c.sql(dialect="postgres"), known))
+            conditions.append(Condition(c, known))
             key = _key_of(c, alias, computed) if known == "join" and not join.side else None
             if key is not None and key[1] in tables and key[1] not in _cte_names(tree):
                 joins.append(
                     JoinKey(
                         key[0],
-                        tables[key[1]].sql(dialect="postgres"),
+                        tables[key[1]],
                         key[1],
                         key[2],
                         _on_alone([*on, *where], key[1]),
@@ -237,12 +239,12 @@ def classify(tree: exp.Select, cte: str, computed: set[str]) -> Classified:
     for c in where:
         exists = _exists_key(c, alias, computed)
         if exists is not None:
-            conditions.append(Condition(c.sql(dialect="postgres"), "join"))
+            conditions.append(Condition(c, "join"))
             joins.append(exists)
             continue
         known = known_of(c)
         if known is not None:
-            conditions.append(Condition(c.sql(dialect="postgres"), known))
+            conditions.append(Condition(c, known))
     filtered = any(c.known != "join" for c in conditions)
     restricted: Restricted = (
         "both" if filtered and joins else "filter" if filtered else "join" if joins else "neither"
@@ -274,32 +276,38 @@ def _cte_names(tree: exp.Select) -> set[str]:
 class Stage:
     """A CTE holding a transform, run on its own and landed in the session table ``table``.
 
-    ``body`` is its read: the CTE's statement (the CTEs before it that it reads kept with it), each
-    condition known in advance pushed in. With a ``key_read`` -- the other side of its join, read
-    first -- its read is restricted to the keys that yields (:meth:`restricted`)."""
+    ``body_tree`` is its read: the CTE's statement (the CTEs before it that it reads kept with it),
+    each condition known in advance pushed in. With a ``key_read_tree`` -- the other side of its
+    join, read first -- its read is restricted to the keys that yields (:meth:`restricted`). Each
+    is a tree, built and changed as one (REQ-913); :attr:`body` and :attr:`key_read` are their
+    PostgreSQL renderings, the reads the pipeline routes."""
 
     cte: str
     table: str
-    body: str
-    key_read: str | None
-    key_column: str | None
+    body_tree: exp.Select
+    key_read_tree: exp.Select | None
+    key_column: exp.Expr | None
     classified: Classified
+
+    @property
+    def body(self) -> str:
+        return self.body_tree.sql(dialect="postgres")
+
+    @property
+    def key_read(self) -> str | None:
+        return None if self.key_read_tree is None else self.key_read_tree.sql(dialect="postgres")
 
     def restricted(self, keys: list) -> str:
         """``body`` restricted to the rows whose key column is one of ``keys``."""
-        from provisa.compiler.sql_literals import sql_literal
+        from provisa.compiler.sql_literals import literal_expr
 
-        tree = sqlglot.parse_one(self.body, read="postgres")
-        assert isinstance(tree, exp.Select) and self.key_column is not None
+        assert self.key_column is not None
         condition = (
-            sqlglot.parse_one(
-                f"{self.key_column} IN ({', '.join(sql_literal(k, 'postgres') for k in keys)})",
-                read="postgres",
-            )
+            exp.In(this=self.key_column.copy(), expressions=[literal_expr(k) for k in keys])
             if keys
             else exp.false()
         )
-        return tree.where(condition, copy=False).sql(dialect="postgres")
+        return self.body_tree.copy().where(condition, copy=False).sql(dialect="postgres")
 
 
 @dataclass(frozen=True)
@@ -338,10 +346,10 @@ def _body_expression(body: exp.Select, column: str) -> exp.Expr | None:
     return None
 
 
-def _in_body(condition: str, alias: str, body: exp.Select) -> exp.Expr | None:
+def _in_body(condition: exp.Expr, alias: str, body: exp.Select) -> exp.Expr | None:
     """``condition`` (on the CTE's columns, as the statement reads them) as a condition of the CTE's
     own read, each column replaced by the expression it is there; None where one is not there."""
-    tree = sqlglot.parse_one(condition, read="postgres")
+    tree = condition.copy()
     for column in list(tree.find_all(exp.Column)):
         if column.table not in ("", alias):
             return None
@@ -450,9 +458,10 @@ def stage(
             if join is not None:
                 key = _body_expression(body, join.column)
                 if key is not None and not key.find(exp.AggFunc, exp.Window):
-                    key_column = key.sql(dialect="postgres")
-                    where = f" WHERE {' AND '.join(join.conditions)}" if join.conditions else ""
-                    key_read = f"SELECT DISTINCT {join.key} FROM {join.relation}{where}"
+                    key_column = key.copy()
+                    key_read = exp.select(join.key.copy()).distinct().from_(join.relation.copy())
+                    if join.conditions:
+                        key_read = key_read.where(*(c.copy() for c in join.conditions))
         _rename(body, tables)
         read = body
         if earlier:
@@ -465,8 +474,8 @@ def stage(
             Stage(
                 cte=cte.alias,
                 table=tables[cte.alias],
-                body=read.sql(dialect="postgres"),
-                key_read=key_read,
+                body_tree=read,
+                key_read_tree=key_read,
                 key_column=key_column,
                 classified=classified,
             )
