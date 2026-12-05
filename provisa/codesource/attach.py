@@ -22,7 +22,10 @@ engine sharing no directory with Provisa for the identity it presents,
 provisa/codesource/engine_identity.py); so is a built source's table on an engine that attaches
 dev-mode sidecars alone, presenting no TLS identity (ClickHouse, ``CodeHost.attaches_built``).
 A built-in code source (OpenAPI, remote GraphQL, OData) is always in dev mode: it is attached
-through its sidecar and landed by the same rules (``languages.ATTACHED_CODE_TYPES``).
+through its sidecar and landed by the same rules (``languages.ATTACHED_CODE_TYPES``). Only the
+registered tables its code serves as tables are attached (REQ-2267, amended 2026-12-04, A QUERY IS
+NOT ATTACHED: its type's ``serves_as_table``, :func:`builtin_serves_as_table`); a parameterised
+read it generates as a query is read through its endpoint path, as before live attach.
 """
 
 # Requirements: REQ-2100, REQ-2267
@@ -71,26 +74,58 @@ def engine_attaches(state: Any, source_type: str) -> bool:
 def attached(state: Any, table: dict) -> bool:
     """Whether the engine reads ``table`` (a ``state.tables`` row) by attaching its host."""
     from provisa.codesource.remote_sources import BUILT, mode_of
+    from provisa.codesource.table import export_of
 
     source_type = (getattr(state, "source_types", None) or {}).get(table["source_id"], "")
     if source_type not in ATTACHED_CODE_TYPES or not engine_attaches(state, source_type):
         return False
     mapping = mapping_of(state, table["source_id"])
     if mode_of(mapping) != BUILT:
-        # REQ-2267: its sidecar serves the code as it is now, every table of it.
+        # REQ-2267: its sidecar serves the code as it is now: every table its code serves as a
+        # table (a built-in's query is read through its endpoint path, ``serves_as_table``).
+        if not code_serves_as_table(state, source_type, table["source_id"], export_of(table)):
+            return False
         return answered_live(state, table)
     if not _connector(state, source_type).attaches_built:
         # An engine that cannot present the host's TLS identity (ClickHouse) lands a built source.
         return False
     from provisa.codesource.manifest import manifest_from_json
     from provisa.codesource.remote_sources import remote_of
-    from provisa.codesource.table import export_of
 
     # A function its kept manifest does not have is served by no pgwire catalog: it is landed.
     exports = manifest_from_json(remote_of(mapping)["manifest"]).exports
     if not any(e.name == export_of(table) for e in exports):
         return False
     return answered_live(state, table)
+
+
+def code_serves_as_table(state: Any, source_type: str, source_id: str, table_name: str) -> bool:
+    """Whether a dev-mode code source's code serves its registered table ``table_name`` as a
+    table, which the engine attaches through its sidecar: its type's ``serves_as_table`` hook
+    (REQ-2267, amended 2026-12-04). A type that declares none serves every registered table of it
+    as a table (a code source in a language, REQ-2100)."""
+    from provisa.core.source_type_descriptor import descriptor
+
+    hook = descriptor(source_type).serves_as_table
+    return hook is None or hook(state, source_id, table_name)
+
+
+def builtin_serves_as_table(state: Any, source_id: str, table_name: str) -> bool:
+    """A built-in source's ``serves_as_table`` hook (REQ-2267, amended 2026-12-04, A QUERY IS NOT
+    ATTACHED): whether ``table_name`` is a table export of the code its sidecar serves -- what the
+    sidecar's catalog holds (``codesource.names.name_tables``: table and stream exports). A
+    parameterised read the code generates as a query is no table of the sidecar's: it is read
+    through its endpoint path. The code is the source's as the schema build last prepared and
+    named it to the bound engine's attach connector (:func:`_prepare_dev`); a source not named
+    yet has nothing attached, the attach walk attaching none of it until it is
+    (``CodeHost.dev_ready``)."""
+    from provisa.codesource.manifest import STREAM, TABLE
+
+    connector = _connector(state, state.source_types[source_id])
+    if not connector.dev_ready(source_id):
+        return False
+    manifest = connector.dev_source(source_id).prepared.manifest
+    return any(e.name == table_name and e.kind in (TABLE, STREAM) for e in manifest.exports)
 
 
 def answered_live(state: Any, table: dict) -> bool:

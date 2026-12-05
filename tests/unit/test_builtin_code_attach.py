@@ -136,6 +136,16 @@ def _table(source_type: str, **changed) -> dict:
 
 def _state(source_type, connector, *, floored=False, kept=False, source_ttl=None):
     key = ("api-src", source_type, "list_pets")
+    if connector is not None:
+        # The schema build named the source to the attach with its code, whose sidecar serves
+        # ``list_pets`` as a table (REQ-2267, amended 2026-12-04: a query is not attached).
+        list_pets = SimpleNamespace(name="list_pets", kind="table")
+        prepared = SimpleNamespace(
+            source_id="api-src", manifest=SimpleNamespace(exports=[list_pets])
+        )
+        connector.remember_dev(
+            "acme", {"api-src": codehost_connectors.DevSource(prepared, source_type)}
+        )
     return SimpleNamespace(
         source_types={"api-src": source_type},
         runtime_sources={"api-src": {"type": source_type, "mapping": dict(_BUILTIN_MAPPING)}},
