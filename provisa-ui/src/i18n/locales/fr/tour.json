@@ -2069,7 +2069,7 @@
       },
       "realcustomersRecap": {
         "title": "Ce que vous avez vu",
-        "description": "Trois sources ingérées et lues en direct ; des relations avec leur type ; des termes pour ce que signifient les tables, sans les horodatages de chargement. Ensuite, les fiches se résolvent en clients : les entités customer et document."
+        "description": "Trois sources et les données de référence de GLEIF ingérées et lues en direct ; des relations avec leur type ; des termes pour ce que signifient les tables, sans les horodatages de chargement ; les clients résolus d'abord par identité, puis par LEI, puis par nom, une correspondance de confiance supérieure étant définitive, chacun avec sa société mère selon GLEIF."
       },
       "realcustomersIngest": {
         "title": "Trois sources, lues en direct",
@@ -2117,7 +2117,7 @@
       },
       "realcustomersRecordsAnswer": {
         "title": "La question, posée aux fiches",
-        "description": "Une ligne par fiche CRM avec son compte, ses factures impayées et ses tickets ouverts. Northwind, Contoso, Adventure Works, Wide World et Fourth Coffee apparaissent chacun plusieurs fois : les fiches ne sont pas encore les clients."
+        "description": "Une ligne par fiche CRM avec son compte, ses factures impayées et ses tickets ouverts. Northwind, Contoso, Adventure Works, Wide World et Fourth Coffee apparaissent chacun plusieurs fois, chaque fiche avec son propre compte de facturation."
       },
       "realcustomersGraphql": {
         "title": "Ce qui est facturé à chaque compte",
@@ -2133,11 +2133,27 @@
       },
       "realcustomersByEntity": {
         "title": "La question, posée par entité",
-        "description": "La même question, une ligne par client : chaque fiche CRM reliée au client auquel son nom a été résolu. Northwind Traders et Northwind Traders Inc. sont désormais un seul client avec deux fiches."
+        "description": "La même question, une ligne par client : chaque fiche CRM reliée au client auquel elle a été résolue. IS_CUSTOMER a d'abord résolu chaque fiche avec son propre compte de facturation, et une correspondance de confiance supérieure est définitive : Northwind Traders et Northwind Traders Inc. restent deux clients, et aucune correspondance de nom ne les fusionne."
       },
       "realcustomersEntityGraph": {
         "title": "Des fiches aux clients",
-        "description": "Chaque fiche CRM et le client auquel elle se résout, sous forme de graphe : deux fiches d'une même entreprise se rejoignent en un seul nœud client."
+        "description": "Chaque fiche CRM et le client auquel elle se résout, sous forme de graphe : chaque fiche rejoint son propre nœud client, celui qu'elle partage avec son compte de facturation."
+      },
+      "realcustomersReference": {
+        "title": "Données de référence : GLEIF",
+        "description": "<strong>gleif</strong> contient des données de référence extérieures à l'entreprise : un petit extrait des entités juridiques de GLEIF et de leurs sociétés mères directes, fourni avec la démo sous forme de fichiers et enregistré dans le domaine <strong>reference</strong>. Chaque entité est identifiée par son LEI, le Legal Entity Identifier."
+      },
+      "realcustomersGleifHierarchy": {
+        "title": "Les sociétés mères selon GLEIF",
+        "description": "<strong>CONSOLIDATED_BY</strong> relie chaque entité GLEIF à l'entité qui la consolide directement, du LEI de la filiale au LEI de la mère. Son type est la hiérarchie : HSBC Bank USA remonte par HSBC USA Inc. et deux sociétés holding jusqu'à HSBC Holdings plc."
+      },
+      "realcustomersGlobalId": {
+        "title": "Le LEI, un identifiant global",
+        "description": "Le <strong>lei</strong> du CRM et celui de GLEIF sont un seul identifiant : un enregistrement portant un LEI rejoint exactement la fiche GLEIF de l'entreprise, avant toute comparaison de noms. La dénomination légale de GLEIF fait autorité, et les sociétés mères de GLEIF donnent aux clients une hiérarchie, <strong>CHILD_OF</strong>."
+      },
+      "realcustomersLeiAnswer": {
+        "title": "Rapprochés par LEI ou par nom",
+        "description": "Chaque enregistrement du CRM avec le client auquel il a été résolu. HSBC Bank USA, N.A. et Nike portent un LEI : chacun rejoint exactement la fiche GLEIF, score 1, bien que les noms de HSBC diffèrent. State Street Corporation n'en porte pas : elle rejoint la fiche GLEIF par son nom. Tailspin Toys ne figure dans aucun extrait GLEIF et reste un enregistrement du seul CRM."
       }
     },
     "status": {

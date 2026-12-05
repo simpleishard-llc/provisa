@@ -413,7 +413,7 @@ async def _term_listing(
     entity = await groundings.entity_of_term(conn, term_id)
     rows = await groundings.with_suggestions(
         conn,
-        await groundings.term_groundings(conn, await groundings.kind_of_closure(conn, term_id)),
+        await groundings.entity_groundings_of(conn, term_id),
     )
     fks = await groundings.foreign_keys(conn, rows)
     # The entity a foreign key references: the term's, named after it (store.create_entity).

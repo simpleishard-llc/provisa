@@ -15252,10 +15252,7 @@
   feature: postgres-wire-protocol-catalog
   priority: SHOULD
   type: behavioral
-  description: Queries against `information_schema` and `pg_catalog` are intercepted and answered from
-    an in-memory DuckDB database built per request from the role's compilation context; no Trino round-trip occurs. Intercepted tables include `pg_namespace`, `pg_class`, `pg_attribute`, `pg_type`, `pg_constraint`,
-    `pg_roles`, `pg_settings`, `pg_stat_activity`, `schemata`, `tables`, `columns`, `views`, `table_constraints`,
-    `key_column_usage`, `referential_constraints`, and others. Stubs return zero rows.
+  description: 'Queries against `information_schema` and `pg_catalog` are intercepted and answered from an in-memory DuckDB database built per request from the role''s compilation context; no Trino round-trip occurs. Intercepted tables include `pg_namespace`, `pg_class`, `pg_attribute`, `pg_type`, `pg_constraint`, `pg_roles`, `pg_settings`, `pg_stat_activity`, `schemata`, `tables`, `columns`, `views`, `table_constraints`, `key_column_usage`, `referential_constraints`, and others. Stubs return zero rows. (Amended 2026-12-05, maintainer, THE CATALOG ON EVERY SQL SURFACE:) The PostgreSQL catalog (information_schema, pg_catalog and the catalog functions) is part of the one SQL language Provisa serves, not a pgwire feature: SQL sent over HTTP (/data/query), MCP run_sql and Polly, Arrow Flight SQL and notebooks answers catalog reads exactly as a pgwire client gets them, from the same catalog build and governed the same way, so a role sees only what it can read.'
   use_case: Local catalog intercept allows BI tools (DBeaver, Tableau, JDBC schema browsers) to populate
     their schema tree from `pg_catalog` without generating Trino queries.
   code:
