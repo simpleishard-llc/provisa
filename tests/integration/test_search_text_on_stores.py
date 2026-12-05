@@ -131,14 +131,8 @@ class Runtime:
     def replica_address(self, *, source_id: str, schema_name: str, table_name: str) -> Any:
         return SimpleNamespace(schema=schema_name, table=table_name)
 
-    def statement(self, pg_sql: str) -> Any:
-        return sqlglot.parse_one(pg_sql, read="postgres")
-
     def engine_physical(self, tree: Any) -> str:
         return transpile(tree, self.e.dialect, generated=False)
-
-    async def read_ref(self, identity: Any) -> str:
-        return self.e.engine_ref(identity.schema_name, identity.table_name)
 
     async def read_table(self, identity: Any) -> Any:
         if self.e.kind == "duckdb":
@@ -290,7 +284,9 @@ def built(request, tmp_path_factory):
         assert buffered
         schema = {"analyst": SOURCE_SCHEMA, "restricted": ROLE_SCHEMA}[role]
         read = sql.replace(f'"{DOMAIN}"."notes"', engine.engine_ref(schema, "notes"))
-        result = await runtime.execute_engine(runtime.engine_physical(runtime.statement(read)))
+        result = await runtime.execute_engine(
+            runtime.engine_physical(sqlglot.parse_one(read, read="postgres"))
+        )
         return SimpleNamespace(rows=result.rows)
 
     def state_of(gov, _table_id, column):
@@ -351,10 +347,11 @@ async def test_each_tagged_column_builds_its_companion_table(built):
     for column in ("body", "memo"):
         rows = built.engine.run(
             built.runtime.engine_physical(
-                built.runtime.statement(
+                sqlglot.parse_one(
                     "SELECT row_key, text_hash, model FROM "
                     f"{built.engine.engine_ref(DOMAIN, companion_name('notes', column))} "
-                    "ORDER BY row_key"
+                    "ORDER BY row_key",
+                    read="postgres",
                 )
             )
         )
