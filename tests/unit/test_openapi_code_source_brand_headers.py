@@ -160,9 +160,9 @@ async def test_a_parameter_brands_reads_carry_the_version_each_operation_declare
     )
     teams = respx.get(f"{VENDOR}/v2/teams").mock(return_value=httpx.Response(200, json=[]))
 
-    assert await code.serve_table("listBookings", {}, _Context()) == [{"id": 1, "title": "a"}]
-    assert await code.serve_table("listSchedules", {}, _Context()) == [{"id": 2, "name": "b"}]
-    assert await code.serve_table("listTeams", {}, _Context()) == []
+    assert await code.serve_table("list_bookings", {}, _Context()) == [{"id": 1, "title": "a"}]
+    assert await code.serve_table("list_schedules", {}, _Context()) == [{"id": 2, "name": "b"}]
+    assert await code.serve_table("list_teams", {}, _Context()) == []
 
     assert _sent(bookings, "cal-api-version") == ["2024-08-13"]
     assert _sent(schedules, "cal-api-version") == ["2024-06-11"]
@@ -212,7 +212,7 @@ async def test_stripes_reads_and_commands_carry_its_shipped_specs_version(tmp_pa
         return_value=httpx.Response(200, json={"id": "cus_2"})
     )
 
-    rows = await code.serve_table("GetCustomers", {}, _Context())
+    rows = await code.serve_table("get_customers", {}, _Context())
     await code.serve_command("PostCustomers", {"body": {"email": "a@b.test"}})
 
     assert [r["id"] for r in rows] == ["cus_1"]

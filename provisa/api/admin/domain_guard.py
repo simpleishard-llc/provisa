@@ -28,7 +28,7 @@ can parse has no safe affirmative answer.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Iterable
+from typing import TYPE_CHECKING, Any, Iterable, Mapping
 
 import sqlglot
 from sqlglot import exp
@@ -40,6 +40,7 @@ if TYPE_CHECKING:
     from strawberry.types.info import Info as StrawberryInfo
 
     from provisa.core.database import Connection
+    from provisa.core.models import Metric
 
 
 class DomainLookupError(LookupError):
@@ -88,31 +89,89 @@ async def relationship_domains(conn: "Connection", rel_id: str) -> set[str] | No
     return {await table_domain(conn, table_id) for table_id in table_ids if table_id is not None}
 
 
+def derived_metric_domains(  # REQ-1319, REQ-1531
+    name: str,
+    expression: str,
+    from_fact: str | None,
+    metrics: "Mapping[str, Metric]",
+    table_domains: "Mapping[str, str]",
+) -> set[str]:
+    """A metric's domains, derived and never declared (REQ-1319, amended 2026-12-04): the domains
+    of the tables it reads -- its fact, its expression's tables, and through each metric it
+    references, that metric's (``metric_read_tables``). ``table_domains`` maps each registered
+    table's name to its domain. The reserved ``metrics`` schema is only a metric's SQL address
+    and never one of its domains. A name the model does not register contributes none, as in
+    :func:`view_read_domains`: an unregistered table is refused where it is registered."""
+    from provisa.compiler.metric_expand import metric_read_tables
+
+    return {
+        table_domains[table]
+        for table in metric_read_tables(name, expression, from_fact, metrics)
+        if table in table_domains
+    }
+
+
+async def _metric_registry(conn: "Connection") -> "dict[str, Metric]":
+    """Every metric in service, by name, as the references a metric names resolve in."""
+    from provisa.core.models import Metric
+    from provisa.core.repositories import metric as metric_repo
+
+    return {
+        r["name"]: Metric(name=r["name"], expression=r["expression"], from_fact=r["from_fact"])
+        for r in await metric_repo.list_all(conn)
+    }
+
+
+async def _table_domains(conn: "Connection", table_names: Iterable[str]) -> dict[str, str]:
+    """The domain of each registered table among ``table_names``, by name."""
+    from provisa.core.repositories import table as table_repo
+
+    found: dict[str, str] = {}
+    for table_name in table_names:
+        table = await table_repo.find_by_table_name(conn, table_name)
+        if table is not None:
+            found[table_name] = table["domain_id"]
+    return found
+
+
+async def _domains_of(
+    conn: "Connection",
+    name: str,
+    expression: str,
+    from_fact: str | None,
+    registry: "dict[str, Metric]",
+) -> set[str]:
+    from provisa.compiler.metric_expand import metric_read_tables
+
+    tables = metric_read_tables(name, expression, from_fact, registry)
+    return derived_metric_domains(
+        name, expression, from_fact, registry, await _table_domains(conn, tables)
+    )
+
+
 async def metric_domains(conn: "Connection", name: str) -> set[str] | None:
-    """The domains of the tables a metric's expression reads, or ``None`` when there is no such
-    metric. A metric has no domain of its own — its expression names semantic tables
-    (``SUM(orders.amount)``) and it is an object of each domain those tables sit in (REQ-1531).
-    A name the model does not register contributes none, as in :func:`view_read_domains`."""
+    """A stored metric's derived domains (:func:`derived_metric_domains`), or ``None`` when there
+    is no such metric. A metric has no domain of its own: it is an object of each domain the
+    tables it reads sit in, so an act on it is an act in every one of them (REQ-1319, REQ-1531)."""
     from provisa.core.repositories import metric as metric_repo
 
     row = await metric_repo.get(conn, name)
     if row is None:
         return None
-    return await expression_domains(conn, name, row["expression"])
+    registry = await _metric_registry(conn)
+    return await _domains_of(conn, name, row["expression"], row["from_fact"], registry)
 
 
 async def expression_domains(conn: "Connection", name: str, expression: str) -> set[str]:
-    """The domains of the tables a metric EXPRESSION reads -- the question :func:`metric_domains`
-    asks of a stored metric, asked of an expression that is about to be saved (REQ-1531)."""
-    from provisa.compiler.metric_expand import metric_reference_tables
-    from provisa.core.repositories import table as table_repo
+    """The derived domains metric ``name`` would have saved with ``expression`` -- the question
+    :func:`metric_domains` asks of a stored metric, asked of a definition about to be saved
+    (REQ-1531). The saved definition replaces the stored one in the registry its references
+    resolve in, so a reference back to ``name`` is the cycle it would make."""
+    from provisa.core.models import Metric
 
-    domains: set[str] = set()
-    for table_name in metric_reference_tables(name, expression):
-        table = await table_repo.find_by_table_name(conn, table_name)
-        if table is not None:
-            domains.add(table["domain_id"])
-    return domains
+    registry = await _metric_registry(conn)
+    registry[name] = Metric(name=name, expression=expression)
+    return await _domains_of(conn, name, expression, None, registry)
 
 
 #: The domain_access value meaning "every domain". A source that names no domains is open to all

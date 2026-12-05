@@ -186,8 +186,8 @@ def test_a_catalog_answers_the_rest_as_postgresql_17(
 def test_every_system_view_at_wrap_column_0_is_its_pretty_definition():
     """The wrap data and the definitions are read from PostgreSQL 17.11 apart: at wrap column 0
     every separator is wrapped, which is pg_get_viewdef(view, true)."""
-    from provisa.pgwire.catalog_pg17_procs import VIEW_DEFINITIONS
-    from provisa.pgwire.catalog_pg17_viewdefs import VIEW_WRAPS
+    from provisa.pgcatalog_core.pg17_procs import VIEW_DEFINITIONS
+    from provisa.pgcatalog_core.pg17_viewdefs import VIEW_WRAPS
 
     assert set(VIEW_WRAPS) == set(VIEW_DEFINITIONS)
     for oid, (texts, separators) in VIEW_WRAPS.items():

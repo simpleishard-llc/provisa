@@ -2337,6 +2337,53 @@ export async function explainSql(
   return resp.json();
 }
 
+/** REQ-2377: one surface's equivalent of a SQL statement: its query (text, or a gRPC or MCP
+ * call), or the clause of the statement with none there and why. */
+export interface SqlEquivalent<Q = string> {
+  query: Q | null;
+  clause: string | null;
+  reason: string | null;
+}
+
+/** A gRPC call as the server writes it: the root field its method is named from, the method's
+ * variant and its JSON body (provisa/compiler/sql_to_api.py GrpcRequest). */
+export interface GrpcCall {
+  root_field: string;
+  variant: "" | "Aggregate" | "GroupBy";
+  body: Record<string, unknown>;
+}
+
+/** An MCP tool call: the tool and its arguments. */
+export interface McpCall {
+  tool: string;
+  arguments: Record<string, unknown>;
+}
+
+/** REQ-2377: a SQL statement's equivalent on each other API (POST /data/sql/convert). */
+export interface SqlConversion {
+  graphql: SqlEquivalent;
+  rest: SqlEquivalent;
+  jsonapi: SqlEquivalent;
+  grpc: SqlEquivalent<GrpcCall>;
+  mcp: SqlEquivalent<McpCall>;
+  cypher: SqlEquivalent;
+  sparql: SqlEquivalent;
+}
+
+export async function convertSql(sqlText: string, role: string): Promise<SqlConversion> {
+  const resp = await fetch(`${API_BASE_RAW}/data/sql/convert`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+      "X-Provisa-Role": role,
+    },
+    body: JSON.stringify({ sql: sqlText }),
+  });
+  if (!resp.ok) throw new Error(await refusal(resp, "convertSql"));
+  return resp.json();
+}
+
 // REQ-2253: an NL request carries the navbar filter's selection (useViewDomains) as a list; null
 // asks for no narrowing and sends none. The server intersects it with the role's domains and sends
 // the model, and reads, nothing outside it.

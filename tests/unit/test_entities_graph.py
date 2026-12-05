@@ -556,6 +556,10 @@ def test_each_domain_and_type_it_states_generates_a_relationship_through_its_edg
         ("entity-edge:PARENT_OF:lei:lei:gleif", edge_table_id("gleif"), "PARENT_OF"),
         ("entity-edge:PARENT_OF:lei:lei:treasury", edge_table_id("treasury"), "PARENT_OF"),
     ]
+    # Both domains' edges leave the one lei hub: each is its own field of the hub, qualified by its
+    # domain as its edge table is, so neither takes the other's name (gRPC ProtoFieldCollision,
+    # GraphQL RelationshipFieldTaken); Cypher walks both under PARENT_OF.
+    assert [r["graphql_field"] for r in rels] == ["gleifParentOf", "treasuryParentOf"]
     rel = rels[0]
     assert rel["source_table_id"] == rel["target_table_id"]
     assert (rel["via_source_column"], rel["via_target_column"]) == ("from_key", "to_key")

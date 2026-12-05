@@ -175,6 +175,10 @@ function EntitiesTab({ search, setSearch }: { search: string; setSearch: (v: str
   // The detail last read; shown only while it is the entity the URL names.
   const [fetched, setFetched] = useState<EntityDetail | null>(null);
   const open = fetched !== null && fetched.name === detail.id ? fetched : null;
+  // The server's refusal of the detail last read (an entity whose stored aliases the store
+  // refuses), shown in the panel while it is the entity the URL names.
+  const [refused, setRefused] = useState<{ name: string; message: string } | null>(null);
+  const refusal = refused !== null && refused.name === detail.id ? refused.message : null;
 
   const load = () =>
     fetchEntities()
@@ -182,8 +186,11 @@ function EntitiesTab({ search, setSearch }: { search: string; setSearch: (v: str
       .catch((e) => setError(String(e)));
   const loadDetail = (name: string) =>
     fetchEntity(name)
-      .then(setFetched)
-      .catch((e) => setError(String(e)));
+      .then((d) => {
+        setRefused(null);
+        setFetched(d);
+      })
+      .catch((e) => setRefused({ name, message: e instanceof Error ? e.message : String(e) }));
 
   useEffect(() => {
     void load();
@@ -220,6 +227,10 @@ function EntitiesTab({ search, setSearch }: { search: string; setSearch: (v: str
         onEdit={() => setEditing(true)}
         onChanged={() => loadDetail(open.name)}
       />
+    ) : refusal !== null ? (
+      <Alert color="red" data-testid={`entity-detail-error-${detail.id}`}>
+        {refusal}
+      </Alert>
     ) : null;
 
   return (
@@ -233,7 +244,7 @@ function EntitiesTab({ search, setSearch }: { search: string; setSearch: (v: str
         outOfList={detail.outOfList}
         testId="entities-split"
         storageKey="provisa.entities.detailWidth"
-        title={open !== null ? open.name : ""}
+        title={open !== null ? open.name : refusal !== null ? (detail.id ?? "") : ""}
         onClose={() => {
           setEditing(false);
           detail.close();

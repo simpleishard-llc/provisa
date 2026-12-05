@@ -61,5 +61,5 @@ INSERT INTO documents VALUES
    'Fourth Coffee Company opened a second account by mistake while the first, Fourth Coffee, was still active. They asked us to merge them.',
    '2026-11-27'),
   (6, NULL, 'Quarterly account review notes',
-   'Tailspin Toys and Litware are healthy. Fabrikam has an open export issue. Proseware has not logged a ticket this year.',
+   'Tailspin Toys and State Street are healthy. HSBC has an open export issue. Nike has not logged a ticket this year.',
    '2026-10-05');

@@ -26,7 +26,7 @@ import struct
 import zoneinfo
 
 from provisa.core.pg_error import PostgresError
-from provisa.pgwire.catalog_pg17_abbrevs import TIMEZONE_ABBREVS
+from provisa.pgcatalog_core.pg17_abbrevs import TIMEZONE_ABBREVS
 
 #: The pinned release's zone names, links included: its ``zones`` list.
 ZONE_NAMES: tuple[str, ...] = tuple(

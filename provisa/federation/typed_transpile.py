@@ -27,6 +27,7 @@ import sqlglot.expressions as exp
 
 from provisa.compiler.schema_types import physical_table_name
 from provisa.federation.replica_address import TableKey, engine_table_keys
+from provisa.transpiler import clickhouse_case_fold
 from provisa.transpiler.typed_columns import TYPED_DIALECTS
 
 #: Where a key with no catalog (a replica's address on an engine whose SQL has none) is held in
@@ -98,6 +99,16 @@ def direct_column_types(state: Any, source_id: str, dialect: str) -> dict[str, A
     if dialect not in TYPED_DIALECTS:
         return None
     return source_column_types(state, source_id)
+
+
+def direct_engine_kind(dialect: str) -> str | None:
+    """The product a statement sent straight to a source in ``dialect`` is written for, where two
+    products share the dialect and write a construct differently: a ClickHouse source is reached
+    as a server (host and port), so its statements take the server's lower()/upper() fold
+    (REQ-2236, amended 2026-12-05). None for every other dialect, which names no product."""
+    if dialect == "clickhouse":
+        return clickhouse_case_fold.SERVER
+    return None
 
 
 def _registered_columns(state: Any, table: dict[str, Any]) -> dict[str, exp.DataType]:

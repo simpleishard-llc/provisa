@@ -38,6 +38,7 @@ import functools
 
 import sqlglot.expressions as exp
 
+from provisa.transpiler import clickhouse_case_fold as case_fold
 from provisa.transpiler.polyfill import trino
 from provisa.transpiler.polyfill.grid import Feature, Limitation, Rule, Side
 from provisa.transpiler.polyfill.matching import graft
@@ -734,6 +735,27 @@ OF_CHARACTER = Feature(
     ),
 )
 
+#: lower(text) and upper(text) on ClickHouse (REQ-2236, amended 2026-12-05, CASE FOLDING ON
+#: CLICKHOUSE): no rule, for transpile writes each per ClickHouse product (clickhouse_case_fold).
+_CASE_FOLD = (
+    "A ClickHouse server folds every letter ({server}). The embedded ClickHouse (chDB) has no "
+    "Unicode fold, so there it folds through translateUTF8 over a stated mapping: each letter of "
+    f"{case_fold.BOUND_TEXT} whose other case is one character. A letter outside that bound is "
+    "left as written."
+)
+CASE_FOLDS = tuple(
+    Feature(
+        f"{name}(text)",
+        FAMILY,
+        summary,
+        read=Side(limitations={_CH: (Limitation(_CASE_FOLD.format(server=f"{name}UTF8")),)}),
+    )
+    for name, summary in (
+        ("lower", "A text with every letter lower case."),
+        ("upper", "A text with every letter upper case."),
+    )
+)
+
 #: The family's place in the grid (polyfill.GRID), which tries the rules of one function in
 #: the order of their families.
 #: Order: a text's rows are read before bytea's, whose rows of one name keep what is no bytea.
@@ -753,4 +775,5 @@ FEATURES: tuple[Feature, ...] = (
     ASCII,
     INITCAP,
     OF_CHARACTER,
+    *CASE_FOLDS,
 )

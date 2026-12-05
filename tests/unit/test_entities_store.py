@@ -252,16 +252,102 @@ async def test_settings_change_after_creation(control_plane):
 
 
 @pytest.mark.asyncio
-async def test_aliases_and_negative_aliases_are_stored_normalized_as_names(control_plane):
+async def test_aliases_are_kept_as_written_and_folded_as_names_when_read(control_plane):
+    """REQ-2281 (amended 2026-12-04, AN ALIAS KEEPS ITS OWN TEXT)."""
     async with _conn(control_plane) as conn:
         await store.create_entity(conn, await _entity_term(conn), by="steward")
         await store.add_alias(conn, "party", " Alphabet Inc.", canonical="GOOGLE LLC", by="s")
         await store.add_negative_alias(conn, "party", "Unknown, Ltd", reason="placeholder", by="s")
         aliases = await store.aliases(conn, "party")
+        built = await store.entity_for_build(conn, "party")
     assert {(a["alias"], a["canonical"], a["negative"]) for a in aliases} == {
-        ("alphabet", "google", False),
-        ("unknown", None, True),
+        (" Alphabet Inc.", "GOOGLE LLC", False),
+        ("Unknown, Ltd", None, True),
     }
+    assert built.aliases == {"alphabet": "google"}
+    assert built.negative_aliases == frozenset({"unknown"})
+
+
+@pytest.mark.asyncio
+async def test_a_name_rule_change_refolds_every_alias_without_re_entry(control_plane):
+    """REQ-2281 (amended 2026-12-04): an alias written under one fold reads under the entity's
+    current name rules, so the accented canonical name folds as the new rules fold it."""
+    async with _conn(control_plane) as conn:
+        await store.create_entity(
+            conn, await _entity_term(conn), normalization={"name": ["trim", "lowercase"]}, by="s"
+        )
+        await store.add_alias(
+            conn, "party", "SG", canonical="Soci\u00e9t\u00e9 G\u00e9n\u00e9rale", by="s"
+        )
+        await store.add_negative_alias(conn, "party", "N/A", reason="placeholder", by="s")
+        before = await store.entity_for_build(conn, "party")
+        await store.update_entity(conn, "party", normalization={"name": ["trim", "fold_name"]})
+        after = await store.entity_for_build(conn, "party")
+    assert before.aliases == {"sg": "soci\u00e9t\u00e9 g\u00e9n\u00e9rale"}
+    assert before.negative_aliases == frozenset({"n/a"})
+    assert after.aliases == {"sg": "societe generale"}
+    assert after.negative_aliases == frozenset({"na"})
+
+
+@pytest.mark.asyncio
+async def test_writing_an_alias_again_replaces_it_under_the_current_fold(control_plane):
+    """An alias written again after a rule change replaces the row of its old fold: one alias."""
+    async with _conn(control_plane) as conn:
+        await store.create_entity(
+            conn, await _entity_term(conn), normalization={"name": ["lowercase"]}, by="s"
+        )
+        await store.add_alias(conn, "party", "Soci\u00e9t\u00e9", canonical="SG Group", by="s")
+        await store.update_entity(conn, "party", normalization={"name": ["trim", "fold_name"]})
+        await store.add_alias(conn, "party", "Societe", canonical="SG Holdings", by="s")
+        listed = await store.aliases(conn, "party")
+        built = await store.entity_for_build(conn, "party")
+        assert await store.remove_alias(conn, "party", "Societe")
+        assert await store.aliases(conn, "party") == []
+    assert [(a["alias"], a["canonical"]) for a in listed] == [("Societe", "SG Holdings")]
+    assert built.aliases == {"societe": "sg holdings"}
+
+
+@pytest.mark.asyncio
+async def test_aliases_written_apart_that_now_fold_together_must_agree(control_plane):
+    async with _conn(control_plane) as conn:
+        await store.create_entity(
+            conn, await _entity_term(conn), normalization={"name": ["lowercase"]}, by="s"
+        )
+        await store.add_alias(conn, "party", "Acme, Inc", canonical="Acme", by="s")
+        await store.add_alias(conn, "party", "acme inc", canonical="Zenith", by="s")
+        await store.update_entity(conn, "party", normalization={"name": ["trim", "fold_name"]})
+        with pytest.raises(EntityRefused) as refused:
+            await store.entity_for_build(conn, "party")
+    assert refused.value.code == "entity.aliases_fold_together"
+    assert {refused.value.params["alias"], refused.value.params["other"]} == {
+        "Acme, Inc",
+        "acme inc",
+    }
+
+
+@pytest.mark.asyncio
+async def test_an_alias_stored_without_its_own_text_is_refused_by_name(control_plane):
+    """A row stored before aliases kept their own text has nothing to fold: refused by name, and
+    removed by the name the refusal gives it."""
+    from sqlalchemy import insert
+
+    from provisa.core.schema_org import entity_aliases
+
+    async with _conn(control_plane) as conn:
+        await store.create_entity(conn, await _entity_term(conn), by="steward")
+        await conn.execute_core(
+            insert(entity_aliases).values(
+                entity="party", alias="bobby", canonical="robert", negative=False
+            )
+        )
+        with pytest.raises(EntityRefused) as refused:
+            await store.entity_for_build(conn, "party")
+        with pytest.raises(EntityRefused):
+            await store.aliases(conn, "party")
+        assert await store.remove_alias(conn, "party", "bobby")
+        assert (await store.entity_for_build(conn, "party")).aliases == {}
+    assert refused.value.code == "entity.alias_without_text"
+    assert refused.value.params["aliases"] == "bobby"
 
 
 @pytest.mark.asyncio

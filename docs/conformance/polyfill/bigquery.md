@@ -12,7 +12,7 @@ Rules on this page: 411, of which 270 are only the name of a rewrite function. A
 
 The rows below are made on the Conformance (functions) legs of BigQuery: `bigquery` on none (the warehouse lane&#x27;s BigQuery project) (not judged by the last run). No run has verified them: run 46338523532, the last measured, judged none of its legs. Each row prints this provenance, read from scripts/conformance/function_legs.yaml and scripts/conformance/expected/functions.json, never written by hand.
 
-288 of the grid's 650 features are native on BigQuery and left out.
+290 of the grid's 652 features are native on BigQuery and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: bigquery. Verified on: none (run 46338523532, the last measured, judged none of its legs).</em></td><td><pre><code>array_ndims($a::anyarray)

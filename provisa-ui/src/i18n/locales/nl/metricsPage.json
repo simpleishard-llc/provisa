@@ -22,7 +22,8 @@
         "visibleTo": "Zichtbaar voor",
         "dependentViews": "Afhankelijke metric-views"
       },
-      "noDimensions": "Geen"
+      "noDimensions": "Geen",
+      "noDomains": "Geen"
     },
     "createTitle": "Nieuwe metric",
     "editTitle": "Metric bewerken",
@@ -54,7 +55,9 @@
     "queryLink": "{{name}} opvragen in {{surface}}",
     "fieldDimensions": "Dimensies",
     "queryGrain": "Groeperen op (optioneel)",
-    "queryGrainHint": "Kies niets voor één totaalrij"
+    "queryGrainHint": "Kies niets voor één totaalrij",
+    "fieldDomains": "Domeinen",
+    "needsEveryDomain": "Bewerken vereist het bewerkrecht in elk van de domeinen ervan; u mist {{domains}}"
   },
   "sqlJoinCanvas": {
     "removeMetric": "Metric {{metricName}} verwijderen",

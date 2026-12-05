@@ -202,7 +202,8 @@ def derive(
 ) -> list[Derived]:
     """Each (relationship, entity pair, confirmed term edge) of ``rels`` (:func:`association_relationships`
     rows) that states edges (see the module docstring). ``closures``: each term's KIND_OF closure
-    (the term and every term narrower than it); ``entity_terms``: each entity's term."""
+    (the term and every term narrower than it; an entity's term also covers the terms of the
+    properties it owns, ``groundings.entity_span``); ``entity_terms``: each entity's term."""
     held = list(sources)
     edges = list(term_edges)
 
@@ -348,14 +349,20 @@ async def _inputs(
     conn: "Connection",
 ) -> tuple[list[dict], list[dict], list[TermEdge], dict[int, frozenset[int]], dict[str, int]]:
     from provisa.entities import store
-    from provisa.entities.groundings import entity_sources, kind_of_closure
+    from provisa.entities.groundings import entity_sources, entity_span, kind_of_closure
 
     rels = await association_relationships(conn)
     sources = await entity_sources(conn)
     edges = await confirmed_term_edges(conn)
     entity_terms = {row["name"]: row["term_id"] for row in await store.list_entities(conn)}
     terms = {t for e in edges for t in (e.from_term_id, e.to_term_id)} | set(entity_terms.values())
-    closures = {t: frozenset(await kind_of_closure(conn, t)) for t in sorted(terms)}
+    # REQ-2281 (amended 2026-12-04, AN ENTITY OWNS ITS PROPERTIES): an entity's term covers the
+    # terms of the properties it owns as well as its narrower terms.
+    owners = set(entity_terms.values())
+    closures = {
+        t: frozenset(await (entity_span if t in owners else kind_of_closure)(conn, t))
+        for t in sorted(terms)
+    }
     return rels, sources, edges, closures, entity_terms
 
 

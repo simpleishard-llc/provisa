@@ -206,6 +206,9 @@ export function NavBar() {
     location.pathname === "/context/glossary" ||
     location.pathname === "/context/entities" ||
     location.pathname === "/context/documents" ||
+    // REQ-1319 (amended 2026-12-04): a metric is shown when any of its derived domains is selected.
+    location.pathname === "/metrics" ||
+    location.pathname === "/context/metrics" ||
     // REQ-1659 (amended 2026-11-28): the Data Products list, over its own domains (below).
     location.pathname === "/data-products";
 
