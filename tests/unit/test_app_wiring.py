@@ -572,7 +572,7 @@ async def test_a_view_over_a_view_not_yet_built_is_wired_and_built_once_its_inpu
     """A view whose input view is not built yet is skipped at boot -- its build reads nothing yet
     -- and is wired onto the loop when that input's first build lands, then built as that input's
     change: never left off the loop for the life of the process."""
-    build_through_a_stand_in_pipeline(monkeypatch, lambda mv: f"SELECT d, n FROM {mv.id}")
+    build_through_a_stand_in_pipeline(monkeypatch, lambda mv: f'SELECT d, n FROM "{mv.id}"')
     monkeypatch.setattr("provisa.mv.coordination.ensure_mv_row", _noop_land_any)
     monkeypatch.setattr("provisa.mv.coordination.record_build", _noop_land_any)
     marked: list = []
@@ -619,7 +619,7 @@ async def test_a_view_over_an_unbuilt_view_is_not_probed_and_logs_no_error(monke
     """A view whose input view has never been built is not probed at boot: its build would read a
     store table that does not exist yet. It goes straight to awaiting that input, with no query
     and no error logged, and is probed once the input's first build lands."""
-    build_through_a_stand_in_pipeline(monkeypatch, lambda mv: f"SELECT d, n FROM {mv.id}")
+    build_through_a_stand_in_pipeline(monkeypatch, lambda mv: f'SELECT d, n FROM "{mv.id}"')
     monkeypatch.setattr("provisa.mv.coordination.ensure_mv_row", _noop_land_any)
     monkeypatch.setattr("provisa.mv.coordination.record_build", _noop_land_any)
     marked: list = []
@@ -672,7 +672,7 @@ async def test_a_view_over_a_replica_not_yet_landed_is_wired_and_built_once_it_l
     written."""
     from provisa.executor.result import QueryResult
 
-    build_through_a_stand_in_pipeline(monkeypatch, lambda mv: f"SELECT d, n FROM {mv.id}")
+    build_through_a_stand_in_pipeline(monkeypatch, lambda mv: f'SELECT d, n FROM "{mv.id}"')
     posted: list = []
 
     async def _post_event(conn, *, source_table, event_type, payload):
@@ -717,7 +717,7 @@ async def test_two_inputs_landing_before_the_rewire_runs_each_give_their_views_a
     views their first build, not only the second's."""
     from provisa.executor.result import QueryResult
 
-    build_through_a_stand_in_pipeline(monkeypatch, lambda mv: f"SELECT d, n FROM {mv.id}")
+    build_through_a_stand_in_pipeline(monkeypatch, lambda mv: f'SELECT d, n FROM "{mv.id}"')
     posted: list = []
 
     async def _post_event(conn, *, source_table, event_type, payload):

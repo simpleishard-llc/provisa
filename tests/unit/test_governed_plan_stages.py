@@ -749,8 +749,8 @@ async def test_the_kept_engine_form_follows_the_optimized_text_and_the_engine(en
     assert "1 = 1" in rewritten.physical_sql and "1 = 1" not in first.physical_sql
 
     class _Other(_Engine):
-        def transpile_physical(self, pg_sql: str, *, generated: bool = False) -> str:
-            return "/* other engine */ " + pg_sql
+        def render(self, tree) -> str:
+            return "/* other engine */ " + super().render(tree)
 
     p.state.federation_engine = _Other()
     swapped = await p.mod._govern_and_route_compiled(
