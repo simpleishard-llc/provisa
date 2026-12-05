@@ -137,8 +137,11 @@ async def caller_library(
                     key_sql=('"id"',),
                     state="plain",
                 ),
-                heading_sql='"heading"',
-                page_sql='"page"',
+                table=exp.table_("library_sections", db=domain, quoted=True),
+                key="id",
+                body="body",
+                heading="heading",
+                page="page",
             )
         )
 

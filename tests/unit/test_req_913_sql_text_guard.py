@@ -53,7 +53,6 @@ FOLLOW_UP_JOBS = {
     "ast-pipeline-builders",
     "ast-913-comments",
     "ast-vector-trees",
-    "ast-reference-library-trees",
 }
 KINDS = {
     "regex-edit",

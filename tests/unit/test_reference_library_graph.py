@@ -569,10 +569,12 @@ async def test_the_terms_are_embedded_by_name_and_definition_under_a_vector_inde
 
         nearest = await terms.nearest_terms(conn, _vector("bank party"), [client, bare], 1)
         assert [t for t, _ in nearest] == [client]
-        sql, params = terms.nearest_terms_sql(_vector("bank party"), [client, bare], 1)
+        search = terms.nearest_terms_tree(_vector("bank party"), [client, bare], 1)
         async with conn.transaction():
             await conn.execute_core(sa.text("SET LOCAL enable_seqscan = off"))
-            explained = await conn.execute_core(sa.text(f"EXPLAIN {sql}").bindparams(**params))
+            explained = await conn.execute_core(
+                sa.text("EXPLAIN " + search.sql(dialect="postgres"))
+            )
             plan = "\n".join(r[0] for r in explained.fetchall())
         assert f"glossary_term_vectors_vector_{len(VOCABULARY)}" in plan
 

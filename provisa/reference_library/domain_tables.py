@@ -52,7 +52,7 @@ from sqlalchemy import select
 from sqlglot import exp
 
 from provisa.compiler.naming import library_table_alias
-from provisa.compiler.sql_literals import literal_expr, sql_literal
+from provisa.compiler.sql_literals import literal_expr
 from provisa.core.models import DERIVED_SOURCE_ID
 
 if TYPE_CHECKING:
@@ -124,34 +124,61 @@ def table_name(kind: str, domain_id: str) -> str:
     return f"{kind}__{_slug(domain_id)}"  # naming-ok: stored name; the alias is the client name
 
 
-def _in_domain(alias: str, domain_id: str) -> str:
+def _col(alias: str, name: str) -> exp.Column:
+    return exp.column(name, table=alias)
+
+
+def _in_domain(alias: str, domain_id: str) -> exp.Paren:
     """Whether the document ``alias`` relates to ``domain_id``: its domains name it, or the
-    whole org."""
-    named = sql_literal(f"|{domain_id}|", "postgres")
-    whole = sql_literal(f"|{WHOLE_ORG}|", "postgres")
-    return (
-        f"(POSITION({named} IN {alias}.read_document_domains) > 0 "
-        f"OR POSITION({whole} IN {alias}.read_document_domains) > 0)"
+    whole org. A tree (REQ-913): each domain a literal node."""
+
+    def names(domain: str) -> exp.GT:
+        found = exp.StrPosition(
+            this=_col(alias, "read_document_domains"), substr=exp.Literal.string(f"|{domain}|")
+        )
+        return exp.GT(this=found, expression=exp.Literal.number(0))
+
+    return exp.Paren(this=exp.Or(this=names(domain_id), expression=names(WHOLE_ORG)))
+
+
+def _meta(name: str, alias: str) -> exp.Table:
+    """The system table ``meta.<name>`` under ``alias``."""
+    return exp.Table(
+        this=exp.to_identifier(name),
+        db=exp.to_identifier("meta"),
+        alias=exp.TableAlias(this=exp.to_identifier(alias)),
     )
 
 
-def view_sql(kind: str, domain_id: str) -> str:
-    """The definition of domain ``domain_id``'s ``kind`` table, over the system tables."""
-    kept = sql_literal(_KEPT, "postgres")
+def view_tree(kind: str, domain_id: str) -> exp.Select:
+    """The definition of domain ``domain_id``'s ``kind`` table, over the system tables, as a tree
+    (REQ-913)."""
+    kept = exp.EQ(this=_col("d", "status"), expression=exp.Literal.string(_KEPT))
+    where = exp.Where(this=exp.And(this=kept, expression=_in_domain("d", domain_id)))
     if kind == DOCUMENTS:
-        columns = ", ".join(f"d.{c}" for c, _ in DOCUMENT_COLUMNS)
-        return (
-            f"SELECT {columns} FROM meta.library_documents d "
-            f"WHERE d.status = {kept} AND {_in_domain('d', domain_id)}"
+        return exp.Select(
+            expressions=[_col("d", c) for c, _ in DOCUMENT_COLUMNS],
+            from_=exp.From(this=_meta("library_documents", "d")),
+            where=where,
         )
     if kind == SECTIONS:
-        columns = ", ".join(f"s.{c}" for c, _ in SECTION_COLUMNS)
-        return (
-            f"SELECT {columns} FROM meta.library_sections s "
-            "JOIN meta.library_documents d ON d.id = s.document_id "
-            f"WHERE d.status = {kept} AND {_in_domain('d', domain_id)}"
+        joined = exp.Join(
+            this=_meta("library_documents", "d"),
+            on=exp.EQ(this=_col("d", "id"), expression=_col("s", "document_id")),
+        )
+        return exp.Select(
+            expressions=[_col("s", c) for c, _ in SECTION_COLUMNS],
+            from_=exp.From(this=_meta("library_sections", "s")),
+            joins=[joined],
+            where=where,
         )
     raise ValueError(f"no library table {kind!r}")
+
+
+def view_sql(kind: str, domain_id: str) -> str:
+    """The definition of domain ``domain_id``'s ``kind`` table as its registration holds it: the
+    tree (:func:`view_tree`) rendered once in PostgreSQL, the model's dialect."""
+    return view_tree(kind, domain_id).sql(dialect="postgres")
 
 
 def owned_kind(row: dict) -> str | None:
@@ -381,30 +408,34 @@ async def document_domains(conn: "Connection", document_id: int) -> set[str]:
     return await _document_domains(conn, document_id)
 
 
+def _rows_trees(document_id: int) -> tuple[exp.Select, exp.Select]:
+    """The reads of document ``document_id``'s row and its sections from the system tables' views
+    in the control plane, as trees (REQ-913)."""
+    key = exp.Literal.number(int(document_id))
+    document = exp.Select(
+        expressions=[exp.column(c) for c, _ in DOCUMENT_COLUMNS] + [exp.column("status")],
+        from_=exp.From(this=exp.table_("library_documents")),
+        where=exp.Where(this=exp.EQ(this=exp.column("id"), expression=key)),
+    )
+    sections = exp.Select(
+        expressions=[exp.column(c) for c, _ in SECTION_COLUMNS],
+        from_=exp.From(this=exp.table_("library_sections")),
+        where=exp.Where(this=exp.EQ(this=exp.column("document_id"), expression=key.copy())),
+        order=exp.Order(expressions=[exp.Ordered(this=exp.column("ordinal"))]),
+    )
+    return document, sections
+
+
 async def _rows(conn: "Connection", document_id: int) -> DocumentRows:
     """The document's rows, as the system tables hold them (the views its tables' definitions
     read): none when it is not kept or is gone."""
-    from sqlalchemy import text
+    from provisa.reference_library.store import control_plane_statement
 
-    document_columns = ", ".join(c for c, _ in DOCUMENT_COLUMNS)
-    found = (
-        await conn.execute_core(
-            text(
-                f"SELECT {document_columns}, status FROM library_documents WHERE id = :id"
-            ).bindparams(id=document_id)
-        )
-    ).first()
+    document, sections_read = _rows_trees(document_id)
+    found = (await conn.execute_core(control_plane_statement(document))).first()
     if found is None or found.status != _KEPT:
         return DocumentRows(None, ())
-    section_columns = ", ".join(c for c, _ in SECTION_COLUMNS)
-    sections = (
-        await conn.execute_core(
-            text(
-                f"SELECT {section_columns} FROM library_sections WHERE document_id = :id "
-                "ORDER BY ordinal"
-            ).bindparams(id=document_id)
-        )
-    ).all()
+    sections = (await conn.execute_core(control_plane_statement(sections_read))).all()
     return DocumentRows(tuple(found)[: len(DOCUMENT_COLUMNS)], tuple(tuple(s) for s in sections))
 
 
