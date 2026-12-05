@@ -703,16 +703,43 @@ async def _table_domain(conn: "Connection", table_id: int) -> str:
     return row.domain_id
 
 
+async def _unclassed_keyed(conn: "Connection", concept: str, domain: str) -> set[int]:
+    """The keyed tables of ``concept`` in ``domain`` with no Class term: each derives the
+    concept's draft Class on its own sync (REQ-2141)."""
+    rows = (
+        await conn.execute_core(
+            select(
+                registered_tables.c.id, registered_tables.c.alias, registered_tables.c.table_name
+            ).where(
+                registered_tables.c.domain_id == domain,
+                registered_tables.c.class_term_id.is_(None),
+            )
+        )
+    ).fetchall()
+    return {
+        r.id
+        for r in rows
+        if table_concept(r.alias or r.table_name) == concept and await table_key(conn, r.id)
+    }
+
+
 async def _derive_class(conn: "Connection", table_id: int, concept: str, domain: str) -> int | None:
     """Ground a keyed table in a draft Class term named for its concept (REQ-2141): the term of
     that name when it holds no non-key column ref (it may already ground other tables of the same
     concept), else a new one. None -- no draft -- when the concept is already a Property with
     non-key refs; the class_and_attribute finding reports that table. ``domain`` is the table's
-    (REQ-1591)."""
+    (REQ-1591).
+
+    Every other keyed table of the concept in ``domain`` that has no Class yet derives this same
+    term (tables of one concept share one term), so the refs their keys hold are the Class's keys,
+    not non-key refs: a key a table gained after its first sync (assignments_by_breed.id, landed on
+    "assignment" before it was a key) does not stop the concept becoming the Class."""
     held = await _derivation_target(conn, concept, domain)
     if held is None:
         term_id = await _find_or_create_term(conn, concept, domain)
-    elif await _non_key_refs(conn, held, also_grounding=table_id):
+    elif await _non_key_refs(
+        conn, held, also_grounding={table_id} | await _unclassed_keyed(conn, concept, domain)
+    ):
         return None
     else:
         term_id = held
@@ -752,6 +779,17 @@ async def rehome_keys(
         for c in columns
         if (found := key_word(c.alias or c.column_name)) is not None and found.concept in concepts
     }
+    # REQ-2141: a relationship keys its target (relationship.upsert marks the target column the
+    # primary key), so a table its first sync found unkeyed -- employees, keyed only by
+    # assignments.employee_id -- derives its draft Class here, as its sync would have.
+    for table_id in sorted(tables):
+        if await _class_term_of(conn, table_id) is None and await table_key(conn, table_id):
+            await _derive_class(
+                conn,
+                table_id,
+                await _concept_of(conn, table_id),
+                await _table_domain(conn, table_id),
+            )
     domains_before = await term_domains(conn)
     graph = await _load_graph(conn)
     left: set[int] = set()
@@ -2812,13 +2850,13 @@ async def _term_table_ids(conn: "Connection", term_id: int) -> set[int]:
 
 
 async def _non_key_refs(
-    conn: "Connection", term_id: int, *, also_grounding: int | None = None
+    conn: "Connection", term_id: int, *, also_grounding: "Iterable[int]" = ()
 ) -> list[str]:
     """The column refs ``term_id`` holds that a Class may not (REQ-2141): every ref but the names
     it holds (:func:`_class_targets`, REQ-1387 amended 2026-12-01) and the key
-    refs that target it -- its tables' primary keys (with ``also_grounding``, a table it is about
-    to ground) and the foreign keys referring to them. As source.schema.table.column."""
-    assume = {} if also_grounding is None else {also_grounding: term_id}
+    refs that target it -- its tables' primary keys (with ``also_grounding``, the tables it is
+    about to ground) and the foreign keys referring to them. As source.schema.table.column."""
+    assume = dict.fromkeys(also_grounding, term_id)
     rows = (
         await conn.execute_core(
             select(
@@ -2855,7 +2893,7 @@ async def _term_table_addresses(conn: "Connection", term_id: int) -> list[str]:
 async def refuse_class_on_property(conn: "Connection", term_id: int, table_id: int) -> None:
     """TermIsProperty when grounding ``table_id`` on ``term_id`` would leave it a Class holding
     non-key column refs (REQ-2141)."""
-    columns = await _non_key_refs(conn, term_id, also_grounding=table_id)
+    columns = await _non_key_refs(conn, term_id, also_grounding=(table_id,))
     if columns:
         raise TermIsProperty(await term_name(conn, term_id), columns)
 
@@ -2915,7 +2953,7 @@ async def role_conflicts(conn: "Connection") -> dict:
         term_id = by_name.get(concept)
         if term_id is None:
             continue
-        columns = await _non_key_refs(conn, term_id, also_grounding=t.id)
+        columns = await _non_key_refs(conn, term_id, also_grounding=(t.id,))
         if columns:
             tables.append(
                 {
