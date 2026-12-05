@@ -36,6 +36,7 @@ registered commands, catalog probes), and a statement that failed any check."""
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -150,12 +151,20 @@ class CypherTranslation:
         bind_params(list(self.param_names), params)
         return [bindable(params.get(name)) for name in self.ordered_params]
 
-    def statement(self, values: list[Any]) -> Any:  # noqa: ANN401 -- a sqlglot statement
-        """This request's statement: a copy of the semantic tree carrying ``values`` (from
-        :meth:`bind`) as its provisa-params, the form the pipeline takes (REQ-913)."""
-        from provisa.compiler.params import with_params
+    @functools.cached_property
+    def text(self) -> str:
+        """The semantic statement's rendering, its key in the pipeline (REQ-913): written once
+        per kept translation, never per request."""
+        return self.semantic.sql(dialect="postgres")
 
-        return with_params(self.semantic.copy(), values)
+    def statement(self, values: list[Any]) -> Any:  # noqa: ANN401 -- a BoundStatement
+        """This request's statement as the pipeline takes it (REQ-913,
+        ``compiler.params.BoundStatement``): the shared semantic tree and its rendering, with
+        ``values`` (from :meth:`bind`) beside them. Neither copied nor rendered per request: the
+        pipeline never changes the tree and copies it only to govern it (REQ-1877)."""
+        from provisa.compiler.params import BoundStatement
+
+        return BoundStatement(self.semantic, self.text, tuple(values))
 
 
 def parameter_shape(params: dict[str, Any]) -> list[tuple[str, ...]]:

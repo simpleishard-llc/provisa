@@ -39,11 +39,11 @@ async def governed_statement(statement: Any, bound: list, role_id: str, state: A
     """One translated write statement (its tree, carrying ``bound`` as its provisa-params,
     REQ-913) through the one pipeline, admitted for ``role_id``."""
     from provisa.compiler.directives import NO_CACHE_HINT
-    from provisa.compiler.params import with_params
+    from provisa.compiler.params import bound_statement
     from provisa.pgwire._pipeline import _execute_plan, _govern_and_route_compiled
 
     plan = await _govern_and_route_compiled(
-        with_params(statement, bound),
+        bound_statement(statement, bound),
         role_id,
         state=state,
         cache_hint=NO_CACHE_HINT,

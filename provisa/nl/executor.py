@@ -118,8 +118,10 @@ async def _execute_cypher(
     # Route through the ONE compiled pipeline (_govern_and_route_compiled → _execute_plan) —
     # same entrypoint the real Bolt/Cypher session uses (provisa/bolt/session.py) — so governance,
     # API-table hydration/materialization, and cache rewrites all apply exactly as they do there.
+    from provisa.compiler.params import bound_statement
+
     plan = await _govern_and_route_compiled(
-        semantic,
+        bound_statement(semantic, []),
         role,
         state=app_state,
         deliver=deliver,

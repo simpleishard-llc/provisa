@@ -1736,10 +1736,11 @@ async def _maybe_invoke_metric_call(
         raise ValueError(f"Unknown metric: {name!r}")
 
     from provisa.compiler.metric_expand import metric_semantic_statement
+    from provisa.compiler.params import bound_statement
     from provisa.pgwire._pipeline import _govern_and_route_compiled, _execute_plan
 
     plan = await _govern_and_route_compiled(
-        metric_semantic_statement(name, dims),
+        bound_statement(metric_semantic_statement(name, dims), []),
         role_id,
         buffered=True,
         cache_hint=NO_CACHE_HINT,
