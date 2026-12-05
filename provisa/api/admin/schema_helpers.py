@@ -44,6 +44,7 @@ if TYPE_CHECKING:
 from provisa.api_source.openapi_endpoint import normalize_op_id
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.api.admin.types import (
+    ComputedColumnType,
     ImplicitMeasureType,
     MutationResult,
     RegisteredTableType,
@@ -551,6 +552,10 @@ async def _fetch_table_with_columns(
         registered_at=row["created_at"].isoformat(),  # REQ-413
         write_grants=write_grants,
         unique_constraints=unique_constraints,  # REQ-1093
+        computed_columns=[
+            ComputedColumnType(name=c["name"], expression=c["expression"])
+            for c in row["computed_columns"]
+        ],  # REQ-2378
         api_endpoint=api_endpoint,
         api_endpoint_error=listing.endpoint_errors.get(row["source_id"]),
         role_ttl=[

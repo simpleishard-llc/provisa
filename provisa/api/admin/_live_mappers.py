@@ -50,6 +50,7 @@ def table_model_from_input(inp, columns, alias):  # REQ-929, REQ-982
         description=inp.description,
         columns=columns,
         unique_constraints=unique_constraints,  # REQ-1093
+        computed_columns=computed_columns_from_input(inp),  # REQ-2378
         watermark_column=inp.watermark_column,
         change_signal=inp.change_signal,
         probe_query=inp.probe_query,
@@ -96,6 +97,23 @@ def table_model_from_input(inp, columns, alias):  # REQ-929, REQ-982
         live=live_model_from_input(inp.live),
         delta=delta_model_from_input(getattr(inp, "delta", None)),
     )
+
+
+def computed_columns_from_input(inp):  # REQ-2378
+    """The computed columns a TableInput carries: none when it leaves them out (an update has put
+    the stored ones on it first, update_table); a null is refused by name."""
+    import strawberry
+
+    from provisa.core.models import ComputedColumn
+
+    given = getattr(inp, "computed_columns", strawberry.UNSET)
+    if given is strawberry.UNSET:
+        return []
+    if given is None:
+        raise ValueError(
+            f"table {inp.table_name!r}: computedColumns is null; send [] to declare none"
+        )
+    return [ComputedColumn(name=c.name, expression=c.expression) for c in given]
 
 
 def delta_model_from_input(inp):  # REQ-874
