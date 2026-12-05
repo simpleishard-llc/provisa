@@ -9,7 +9,7 @@
 # permission from the copyright holder.
 
 """REQ-913: the nodes the entity builders build their statements from, as SQLGlot trees handed to
-the engine seam (``EntityStore.run_tree``/``read_tree``) with no text read.
+the engine seam (``EntityStore.run``/``read``) with no text read.
 
 Each builder makes the node its PostgreSQL text form reads as: an identifier quoted where the text
 quoted it, a chain of ``||``, ``AND``, ``OR`` or ``UNION ALL`` nested as the parser nests it (to
@@ -336,6 +336,12 @@ def query(
     return statement
 
 
+def ordered(statement: exp.Select, columns: Sequence[exp.Expr]) -> exp.Select:
+    """``statement ORDER BY columns``, each ascending."""
+    statement.set("order", exp.Order(expressions=[asc(c) for c in columns]))
+    return statement
+
+
 def create_as(table: exp.Table, statement: exp.Query) -> exp.Create:
     """``CREATE TABLE table AS statement``."""
     return exp.Create(this=table, kind="TABLE", expression=statement)
@@ -377,6 +383,15 @@ def insert(table: exp.Table, columns: Iterable[tuple[str, str]], query: exp.Quer
     """``INSERT INTO table (names) query``."""
     listed = [exp.to_identifier(n) for n, _ in columns]
     return exp.Insert(this=exp.Schema(this=table, expressions=listed), expression=query)
+
+
+def insert_values(
+    table: exp.Table, columns: Iterable[tuple[str, str]], rows: Sequence[Sequence[exp.Expr]]
+) -> exp.Insert:
+    """``INSERT INTO table (names) VALUES (row), ...``."""
+    listed = [exp.to_identifier(n) for n, _ in columns]
+    values = exp.Values(expressions=[exp.Tuple(expressions=list(r)) for r in rows])
+    return exp.Insert(this=exp.Schema(this=table, expressions=listed), expression=values)
 
 
 def quoted_col(name: str) -> exp.Column:

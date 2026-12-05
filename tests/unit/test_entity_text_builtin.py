@@ -27,7 +27,7 @@ from sqlglot import exp
 from provisa.entities import served
 from provisa.entities.build import MAX_ROUNDS, BuildTargets, Resolution, transpiled
 from provisa.entities.model import ENTITIES_DOMAIN_ID
-from provisa.entities.normalize import normalize_sql
+from provisa.entities.normalize import normalize_expr
 from provisa.entities.text import patterns as pl
 from provisa.entities.text.analyzer import Analyzer
 from provisa.entities.text.builtin import BY_ENTITY, BY_KEY, TERM_BASE, TYPES, served_rows
@@ -81,8 +81,7 @@ def con():
 
 def _normalize(con, entity: str, surface: str) -> str | None:
     rules = BY_ENTITY[entity].name_rules
-    literal = "'" + surface.replace("'", "''") + "'"
-    [sql] = transpiled([f"SELECT {normalize_sql(literal, rules)}"], "duckdb")
+    [sql] = transpiled([exp.select(normalize_expr(exp.Literal.string(surface), rules))], "duckdb")
     [(value,)] = con.execute(sql).fetchall()
     return value
 

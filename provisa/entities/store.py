@@ -18,8 +18,9 @@ org-wide. Its value sources are its term's groundings (:mod:`provisa.entities.gr
 term becomes an entity only once it has a name or identifier grounding (amended 2026-12-01).
 
 Aliases are stored normalized by the entity's name rules. The rules are one PostgreSQL expression
-(:func:`provisa.entities.normalize.normalize_sql`); the control plane is PostgreSQL (REQ-2014),
-so an alias is normalized by the same expression its values meet on the engine.
+built as a tree (:func:`provisa.entities.normalize.normalized_select`); the control plane is
+PostgreSQL (REQ-2014), so an alias is normalized by the same expression its values meet on the
+engine.
 """
 
 # Requirements: REQ-2281, REQ-2374
@@ -52,11 +53,13 @@ from provisa.entities.model import (
 from provisa.entities.normalize import (
     NAME_RULES,
     effective_rules,
-    normalize_sql,
+    normalized_select,
     validate_rules,
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from provisa.core.database import Connection
 
 
@@ -387,8 +390,14 @@ async def _check_canonical(conn: "Connection", name: str, listed: list[dict]) ->
     return out
 
 
+async def normalize_value(conn: "Connection", rules: "Iterable[str]", value: str) -> str | None:
+    """``value`` normalized by ``rules`` on the control plane; None when it normalizes to
+    nothing. The statement is built as a tree and rendered once in PostgreSQL (REQ-913)."""
+    return await conn.fetchval(normalized_select(rules).sql(dialect="postgres"), value)
+
+
 async def _normalized(conn: "Connection", rules: list[str], value: str) -> str:
-    out = await conn.fetchval(f"SELECT {normalize_sql('CAST($1 AS TEXT)', rules)}", value)
+    out = await normalize_value(conn, rules, value)
     if out is None:
         raise EntityRefused(
             f"{value!r} normalizes to nothing under the entity's rules", "entity.empty_value"

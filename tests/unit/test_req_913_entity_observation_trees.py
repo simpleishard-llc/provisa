@@ -10,8 +10,8 @@
 
 """REQ-913: an entity's observation statements (:func:`provisa.entities.build.observation_select`
 and :func:`~provisa.entities.build.observation_store_statements`) and the runner's observation
-path are built as SQLGlot trees and handed to ``EntityStore.read_tree``/``run_tree``/
-``write_tree``, so no text is read at the engine seam. Each tree is the one the statement's former
+path are built as SQLGlot trees and handed to ``EntityStore.read``/``run``/
+``write``, so no text is read at the engine seam. Each tree is the one the statement's former
 text read as: each engine renders the same SQL from it.
 ``req_913_fixtures/entity_observations_former.json`` holds that text, captured from the text
 builders before they became trees."""

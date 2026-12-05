@@ -58,9 +58,9 @@ from provisa.entities.graph import (
     edge_statements,
     find_cycle,
 )
-from provisa.entities.sql_tree import col, delete, eq, lit
+from provisa.entities.sql_tree import and_all, col, delete, eq, in_list, lit, ordered, select
 from provisa.entities.plans import DeclaredEdges, EdgePlan, EntityPlan, GroundedColumn
-from provisa.entities.references import REFERENCE_LINKS, Link
+from provisa.entities.references import Link, reference_links
 from provisa.entities.weights import NameWeight
 from provisa.entities.served import (
     ALIASES_TABLE,
@@ -113,10 +113,6 @@ def edge_obs_table(domain_id: str) -> ServedTable:
     return ServedTable(0, domain_id, domain_id, EDGE_OBS_TABLE, (), None, "", None)
 
 
-def _quote(*parts: str) -> str:
-    return ".".join('"' + p.replace('"', '""') + '"' for p in parts)
-
-
 def _id(name: str) -> exp.Identifier:
     return exp.to_identifier(name, quoted=True)
 
@@ -138,19 +134,13 @@ class EntityStore(Protocol):
 
     @property
     def matches_fuzzy(self) -> bool: ...
-    def ref(self, table: ServedTable) -> str: ...
     def stage_table(self, entity_name: str) -> exp.Table: ...
     def table(self, schema_name: str, table_name: str) -> exp.Table: ...
     def schema(self, schema_name: str) -> exp.Table: ...
     async def prepare(self) -> None: ...
-    async def run(self, pg_sql: str) -> None: ...
-    async def read(self, pg_sql: str) -> list[tuple]: ...
-    async def run_tree(self, statement: exp.Expr) -> None: ...
-    async def read_tree(self, statement: exp.Expr) -> list[tuple]: ...
-    async def write_links(
-        self, table: ServedTable, statements: Callable[[str | None], list[str]], select: str | None
-    ) -> None: ...
-    async def write_tree(
+    async def run(self, statement: exp.Expr) -> None: ...
+    async def read(self, statement: exp.Expr) -> list[tuple]: ...
+    async def write(
         self,
         table: ServedTable,
         statements: Callable[[exp.Query | None], list[exp.Expr]],
@@ -190,14 +180,6 @@ class EngineStore(_Addressed):
         """Whether the engine scores fuzzy candidates (``EngineBackend.matches_fuzzy``)."""
         return self._runtime.engine.backend.matches_fuzzy
 
-    def _ref(self, address: Any) -> str:
-        if self._catalog is None:
-            return _quote(address.schema, address.table)
-        return _quote(self._catalog, address.schema, address.table)
-
-    def ref(self, table: ServedTable) -> str:
-        return self._ref(self._address(table.schema_name, table.table_name))
-
     def stage_table(self, entity_name: str) -> exp.Table:
         """The stage table of ``entity_name`` (a resolution's working table) as a node (REQ-913)."""
         from provisa.entities.served import ENTITY_SCHEMA
@@ -208,7 +190,7 @@ class EngineStore(_Addressed):
         return None if self._catalog is None else _id(self._catalog)
 
     def table(self, schema_name: str, table_name: str) -> exp.Table:
-        """:meth:`ref` of the store table ``schema_name.table_name`` as a node (REQ-913)."""
+        """The store table ``schema_name.table_name`` as a node (REQ-913)."""
         address = self._address(schema_name, table_name)
         return exp.Table(
             this=_id(address.table), db=_id(address.schema), catalog=self._catalog_id()
@@ -223,50 +205,30 @@ class EngineStore(_Addressed):
         # In the engine's dialect like every other statement here: ClickHouse names a schema a
         # DATABASE, and refused the PostgreSQL text as a syntax error (r516 B3).
         schema = exp.Table(db=_id(self._stage("_").schema), catalog=self._catalog_id())
-        await self.run_tree(exp.Create(this=schema, kind="SCHEMA", exists=True))
+        await self.run(exp.Create(this=schema, kind="SCHEMA", exists=True))
 
-    def _physical(self, pg_sql: str) -> str:
-        """``pg_sql``, a statement the entity builders still write as text, read once where it
-        enters the engine seam (``EngineRuntime.statement``), then lowered as a tree (REQ-913)."""
-        return self._runtime.engine_physical(self._runtime.statement(pg_sql))
-
-    async def run(self, pg_sql: str) -> None:
-        await self._runtime.execute_engine(self._physical(pg_sql), authorization=self._auth)
-
-    async def read(self, pg_sql: str) -> list[tuple]:
-        result = await self._runtime.execute_engine(
-            self._physical(pg_sql), authorization=self._auth
-        )
-        return [tuple(r) for r in result.rows]
-
-    async def run_tree(self, statement: exp.Expr) -> None:
+    async def run(self, statement: exp.Expr) -> None:
         """``statement``, a PostgreSQL-dialect tree, lowered with no text read (REQ-913)."""
         await self._runtime.execute_engine(
             self._runtime.engine_physical(statement), authorization=self._auth
         )
 
-    async def read_tree(self, statement: exp.Expr) -> list[tuple]:
+    async def read(self, statement: exp.Expr) -> list[tuple]:
         result = await self._runtime.execute_engine(
             self._runtime.engine_physical(statement), authorization=self._auth
         )
         return [tuple(r) for r in result.rows]
 
-    async def write_links(
-        self, table: ServedTable, statements: Callable[[str | None], list[str]], select: str | None
-    ) -> None:
-        for sql in statements(select):
-            await self.run(sql)
-
-    async def write_tree(
+    async def write(
         self,
         table: ServedTable,
         statements: Callable[[exp.Query | None], list[exp.Expr]],
         select: exp.Query | None,
     ) -> None:
-        """:meth:`write_links` of statements built as trees (REQ-913): ``statements(select)``,
-        each lowered with no text read."""
+        """``table`` written by ``statements(select)``: the engine reads ``select`` itself, so
+        each statement runs as it is, lowered with no text read (REQ-913)."""
         for statement in statements(select):
-            await self.run_tree(statement)
+            await self.run(statement)
 
     async def exists(self, table: ServedTable) -> bool:
         address = self._address(table.schema_name, table.table_name)
@@ -286,15 +248,6 @@ class BrokerStore(_Addressed):
     #: An embedded DuckDB-file store is written by DuckDB, whose SQL holds ``levenshtein``.
     matches_fuzzy = True
 
-    @staticmethod
-    def _ref(address: Any) -> str:
-        from provisa.federation.materialize_broker import _MAT_STORE_ALIAS
-
-        return f"{_MAT_STORE_ALIAS}.{_quote(address.schema, address.table)}"
-
-    def ref(self, table: ServedTable) -> str:
-        return self._ref(self._address(table.schema_name, table.table_name))
-
     def stage_table(self, entity_name: str) -> exp.Table:
         """The stage table of ``entity_name`` (a resolution's working table) as a node (REQ-913)."""
         from provisa.entities.served import ENTITY_SCHEMA
@@ -308,7 +261,7 @@ class BrokerStore(_Addressed):
         return exp.to_identifier(_MAT_STORE_ALIAS)
 
     def table(self, schema_name: str, table_name: str) -> exp.Table:
-        """:meth:`ref` of the store table ``schema_name.table_name`` as a node (REQ-913)."""
+        """The store table ``schema_name.table_name`` as a node (REQ-913)."""
         address = self._address(schema_name, table_name)
         return exp.Table(this=_id(address.table), db=_id(address.schema), catalog=self._alias())
 
@@ -317,59 +270,36 @@ class BrokerStore(_Addressed):
         return exp.Table(db=_id(self._address(schema_name, "_").schema), catalog=self._alias())
 
     @staticmethod
-    def _duckdb(pg_sql: str | exp.Expr) -> str:
+    def _duckdb(statement: exp.Expr) -> str:
         from provisa.transpiler.transpile import transpile
 
-        return transpile(pg_sql, "duckdb", generated=False)
+        return transpile(statement, "duckdb", generated=False)
 
     async def prepare(self) -> None:
-        from provisa.federation.materialize_broker import _MAT_STORE_ALIAS
+        schema = exp.Table(db=_id(self._stage("_").schema), catalog=self._alias())
+        await self.run(exp.Create(this=schema, kind="SCHEMA", exists=True))
 
-        schema = self._stage("_").schema
-        await asyncio.to_thread(
-            self._broker.execute, f"CREATE SCHEMA IF NOT EXISTS {_MAT_STORE_ALIAS}.{_quote(schema)}"
-        )
-
-    async def run(self, pg_sql: str) -> None:
-        await asyncio.to_thread(self._broker.execute, self._duckdb(pg_sql))
-
-    async def read(self, pg_sql: str) -> list[tuple]:
-        return [
-            tuple(r) for r in await asyncio.to_thread(self._broker.execute, self._duckdb(pg_sql))
-        ]
-
-    async def run_tree(self, statement: exp.Expr) -> None:
+    async def run(self, statement: exp.Expr) -> None:
         """``statement``, a PostgreSQL-dialect tree, written as DuckDB SQL with no text read."""
         await asyncio.to_thread(self._broker.execute, self._duckdb(statement))
 
-    async def read_tree(self, statement: exp.Expr) -> list[tuple]:
+    async def read(self, statement: exp.Expr) -> list[tuple]:
         return [
             tuple(r) for r in await asyncio.to_thread(self._broker.execute, self._duckdb(statement))
         ]
 
-    async def write_links(
-        self, table: ServedTable, statements: Callable[[str | None], list[str]], select: str | None
-    ) -> None:
-        if select is None:
-            for sql in statements(None):
-                await self.run(sql)
-            return
-        address = self._address(table.schema_name, table.table_name)
-        fresh = [self._duckdb(sql) for sql in statements("SELECT * FROM _mv_fresh")]
-        physical = self._runtime.engine_physical(self._runtime.statement(select))
-        await asyncio.to_thread(self._stream, address, physical, fresh)
-
-    async def write_tree(
+    async def write(
         self,
         table: ServedTable,
         statements: Callable[[exp.Query | None], list[exp.Expr]],
         select: exp.Query | None,
     ) -> None:
-        """:meth:`write_links` of statements built as trees (REQ-913): the engine's ``select``
-        lowered and the broker's statements written as DuckDB SQL, with no text read."""
+        """``table`` written by ``statements``: the engine's ``select`` lowered and streamed into
+        the broker's write, whose statements are written as DuckDB SQL, with no text read
+        (REQ-913). With no ``select`` the statements run on the broker alone."""
         if select is None:
             for statement in statements(None):
-                await self.run_tree(statement)
+                await self.run(statement)
             return
         address = self._address(table.schema_name, table.table_name)
         streamed = exp.Select(
@@ -476,7 +406,7 @@ def targets_of(store: EntityStore, plan_terms: dict[str, int]) -> BuildTargets:
 
 async def _run(store: EntityStore, statements: Iterable[exp.Expr]) -> None:
     for statement in statements:
-        await store.run_tree(statement)
+        await store.run(statement)
 
 
 async def _resolve(resolution: Resolution, store: EntityStore) -> None:
@@ -485,7 +415,7 @@ async def _resolve(resolution: Resolution, store: EntityStore) -> None:
         await _run(store, statements)
         for _ in range(MAX_ROUNDS):
             await _run(store, resolution.step())
-            [(moved,)] = await store.read_tree(resolution.changed())
+            [(moved,)] = await store.read(resolution.changed())
             await _run(store, resolution.advance())
             if int(moved) == 0:
                 break
@@ -522,7 +452,7 @@ async def refresh_plan(
             if token is not None and book.tokens.get(key) == token:
                 continue
             obs = obs_table(domain_id)
-            await store.write_tree(
+            await store.write(
                 obs,
                 lambda fresh, node=_node(store, obs): observation_store_statements(
                     entity, node, fresh
@@ -539,7 +469,7 @@ async def refresh_plan(
             obs = obs_table(domain_id)
             if await store.exists(obs):
                 for statement in observation_store_statements(entity, _node(store, obs), None):
-                    await store.run_tree(statement)
+                    await store.run(statement)
             for gone in (
                 link_table(domain_id),
                 veto_table(domain_id),
@@ -548,7 +478,7 @@ async def refresh_plan(
                 aliases_table(domain_id),
             ):
                 if await store.exists(gone):
-                    await store.run_tree(delete(_node(store, gone), eq(col("entity"), lit(name))))
+                    await store.run(delete(_node(store, gone), eq(col("entity"), lit(name))))
             book.tokens.pop((name, domain_id), None)
         book.fed[name] = set(feeding)
         resolution = Resolution(
@@ -632,7 +562,7 @@ async def refresh_edges(
             token = None if signal is None else f"{_edge_fingerprint(plan, domain_id)}|{signal}"
             obs = edge_obs_table(domain_id)
             if token is None or book.edge_tokens.get(domain_id) != token:
-                await store.write_tree(
+                await store.write(
                     obs,
                     lambda fresh, node=_node(store, obs): edge_observation_store_statements(
                         node, fresh
@@ -653,11 +583,11 @@ async def refresh_edges(
                 exclusions=plan.exclusions,
                 hub_exclusions=plan.hub_exclusions,
             ):
-                await store.run_tree(statement)
+                await store.run(statement)
         for domain_id in sorted(book.edge_fed - plan.domains):
             table = edge_table(domain_id)
             if await store.exists(table):
-                await store.run_tree(declared_edges_delete(_node(store, table)))
+                await store.run(declared_edges_delete(_node(store, table)))
             book.edge_tokens.pop(domain_id, None)
         book.edge_fed = set(plan.domains)
         await _refuse_cycles(plan, store, book, rebuilt)
@@ -686,31 +616,52 @@ async def _refuse_cycles(
         if not tables:
             continue
         cycle = find_cycle(
-            (str(a), str(b)) for a, b in await store.read_tree(edge_pairs_select(tables, t.name))
+            (str(a), str(b)) for a, b in await store.read(edge_pairs_select(tables, t.name))
         )
         if cycle is None:
             continue
         undo = [d for d in domains if d in rebuilt] or domains
         for domain_id in undo:
-            await store.run_tree(declared_edges_delete(_node(store, edge_table(domain_id)), t.name))
+            await store.run(declared_edges_delete(_node(store, edge_table(domain_id)), t.name))
             book.edge_tokens.pop(domain_id, None)
         raise EdgeCycle(t.name, cycle)
+
+
+def _of_entity(entity_name: str) -> exp.Expr:
+    return eq(col("entity"), lit(entity_name))
+
+
+def _store_read(
+    store: EntityStore,
+    table: ServedTable,
+    columns: Iterable[str],
+    where: exp.Expr,
+    order: Iterable[str] = (),
+) -> exp.Select:
+    """``SELECT columns FROM table WHERE where [ORDER BY order]`` over store table ``table``, as
+    a tree (REQ-913)."""
+    statement = select([col(c) for c in columns], _node(store, table), where=where)
+    listed = [col(c) for c in order]
+    return ordered(statement, listed) if listed else statement
 
 
 async def read_links(store: EntityStore, entity_name: str, domains: list[str]) -> list[Link]:
     """Every built link of ``entity_name`` in the link tables of ``domains`` that stand in the
     store: what the entity's references are drawn from. Read as the system: what a reader is shown
     of them is the references' governance (:func:`provisa.entities.references.references`)."""
-    name = entity_name.replace("'", "''")
     out: list[Link] = []
     for domain_id in domains:
         table = link_table(domain_id)
         if not await store.exists(table):
             continue
         rows = await store.read(
-            "SELECT source_table, source_column, raw_value, hub_key, score "
-            f"FROM {store.ref(table)} WHERE entity = '{name}' AND {REFERENCE_LINKS} "
-            "ORDER BY source_table, raw_value"
+            _store_read(
+                store,
+                table,
+                ("source_table", "source_column", "raw_value", "hub_key", "score"),
+                and_all([_of_entity(entity_name), reference_links()]),
+                ("source_table", "raw_value"),
+            )
         )
         out.extend(Link(domain_id, t, c, raw, key, float(score)) for t, c, raw, key, score in rows)
     return out
@@ -720,16 +671,19 @@ async def read_unmatched(store: EntityStore, entity_name: str, domains: list[str
     """REQ-2281 (amended 2026-12-01): a closed entity's unmatched rows in the link tables of
     ``domains``, each value with its best candidate hub row and score (None when it has none).
     Read as the system; the caller names only the domains its reader reaches."""
-    name = entity_name.replace("'", "''")
     out: list[dict] = []
     for domain_id in domains:
         table = link_table(domain_id)
         if not await store.exists(table):
             continue
         rows = await store.read(
-            "SELECT source_table, source_column, raw_value, role, hub_key, score "
-            f"FROM {store.ref(table)} WHERE entity = '{name}' AND match = 'unmatched' "
-            "ORDER BY source_table, source_column, raw_value"
+            _store_read(
+                store,
+                table,
+                ("source_table", "source_column", "raw_value", "role", "hub_key", "score"),
+                and_all([_of_entity(entity_name), eq(col("match"), lit("unmatched"))]),
+                ("source_table", "source_column", "raw_value"),
+            )
         )
         out.extend(
             {
@@ -750,17 +704,21 @@ async def read_vetoes(store: EntityStore, entity_name: str, domains: list[str]) 
     """REQ-2373: ``entity_name``'s vetoed pairs in the veto tables of ``domains`` that stand in the
     store, each with both rows (hub key, table, identifier column and value, name) and the kind
     they conflict in. Read as the system; the caller names only the domains its reader reaches."""
-    name = entity_name.replace("'", "''")
     sides = ("hub_key", "source_table", "source_column", "raw_value", "name")
     out: list[dict] = []
     for domain_id in domains:
         table = veto_table(domain_id)
         if not await store.exists(table):
             continue
-        cols = ", ".join(f"{s}_{c}" for s in ("a", "b") for c in sides)
+        cols = tuple(f"{s}_{c}" for s in ("a", "b") for c in sides)
         rows = await store.read(
-            f"SELECT key_space, joined_by, score, {cols} FROM {store.ref(table)} "
-            f"WHERE entity = '{name}' ORDER BY key_space, a_raw_value, b_raw_value"
+            _store_read(
+                store,
+                table,
+                ("key_space", "joined_by", "score", *cols),
+                _of_entity(entity_name),
+                ("key_space", "a_raw_value", "b_raw_value"),
+            )
         )
         for key_space, joined_by, score, *rest in rows:
             a, b = rest[: len(sides)], rest[len(sides) :]
@@ -785,16 +743,28 @@ async def read_weights(
     caller names only the domains its reader reaches."""
     if not names:
         return {}
-    entity = entity_name.replace("'", "''")
-    listed = ", ".join("'" + n.replace("'", "''") + "'" for n in sorted(set(names)))
     out: dict[str, NameWeight] = {}
     for domain_id in domains:
         table = weights_table(domain_id)
         if not await store.exists(table):
             continue
         rows = await store.read(
-            "SELECT norm_value, rows_n, total, frequency, m, m_pairs, weight, score, merges "
-            f"FROM {store.ref(table)} WHERE entity = '{entity}' AND norm_value IN ({listed})"
+            _store_read(
+                store,
+                table,
+                (
+                    "norm_value",
+                    "rows_n",
+                    "total",
+                    "frequency",
+                    "m",
+                    "m_pairs",
+                    "weight",
+                    "score",
+                    "merges",
+                ),
+                and_all([_of_entity(entity_name), in_list(col("norm_value"), set(names))]),
+            )
         )
         for value, n, total, frequency, m, pairs, weight, score, merges in rows:
             out[value] = NameWeight(
@@ -815,15 +785,19 @@ async def read_blocks(store: EntityStore, entity_name: str, domains: list[str]) 
     """REQ-2374: ``entity_name``'s blocks past its block size limit in the blocks tables of
     ``domains`` that stand in the store, each with its key, value, size and the limit. Read as the
     system; the caller names only the domains its reader reaches."""
-    name = entity_name.replace("'", "''")
     out: list[dict] = []
     for domain_id in domains:
         table = blocks_table(domain_id)
         if not await store.exists(table):
             continue
         rows = await store.read(
-            f"SELECT block_key, block_value, size, size_limit FROM {store.ref(table)} "
-            f"WHERE entity = '{name}' ORDER BY block_key, block_value"
+            _store_read(
+                store,
+                table,
+                ("block_key", "block_value", "size", "size_limit"),
+                _of_entity(entity_name),
+                ("block_key", "block_value"),
+            )
         )
         out.extend(
             {
@@ -846,16 +820,19 @@ async def read_column_aliases(
     of ``domains`` that stand in the store, each with the name it maps to, its column, a spelling
     of it and whether it maps to two different names (resolving to neither). Read as the system;
     the caller names only the domains its reader reaches."""
-    name = entity_name.replace("'", "''")
     out: list[dict] = []
     for domain_id in domains:
         table = aliases_table(domain_id)
         if not await store.exists(table):
             continue
         rows = await store.read(
-            "SELECT alias, canonical, source_table, source_column, raw_value, conflict "
-            f"FROM {store.ref(table)} WHERE entity = '{name}' "
-            "ORDER BY alias, canonical, source_table, source_column"
+            _store_read(
+                store,
+                table,
+                ("alias", "canonical", "source_table", "source_column", "raw_value", "conflict"),
+                _of_entity(entity_name),
+                ("alias", "canonical", "source_table", "source_column"),
+            )
         )
         out.extend(
             {

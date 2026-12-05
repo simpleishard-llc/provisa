@@ -283,10 +283,6 @@ class EngineRuntime:  # REQ-825, REQ-840
             return (lowered_view_catalog(self._state), table.schema_name, table.table_name)
         return self.read_address(*await self.registered_key(table))
 
-    async def read_ref(self, table: "TableIdentity") -> str:
-        """:meth:`read_key` as a quoted SQL reference."""
-        return quoted_name(await self.read_key(table))
-
     async def read_table(self, table: "TableIdentity") -> exp.Table:
         """:meth:`read_key` as a quoted table node, for a statement built as a tree for
         :meth:`engine_physical` (REQ-913)."""
@@ -294,12 +290,6 @@ class EngineRuntime:  # REQ-825, REQ-840
 
         catalog, schema, name = await self.read_key(table)
         return sg.table_(name, db=schema, catalog=catalog, quoted=True)
-
-    def statement(self, pg_sql: str) -> exp.Expr:
-        """``pg_sql``, PostgreSQL-dialect SQL a caller outside the query pipeline built as text, as
-        the tree the bound engine's lowering reads (the backend's :meth:`statement`): read once,
-        where it enters the engine seam, for :meth:`engine_physical` (REQ-913)."""
-        return self._backend.statement(pg_sql)
 
     def engine_physical(self, tree: exp.Expr) -> str:
         """The catalog-physical (``"catalog"."schema"."table"``) PostgreSQL-dialect statement
@@ -313,7 +303,7 @@ class EngineRuntime:  # REQ-825, REQ-840
         rather than through a compiled plan.
 
         REQ-135: each view the statement names (under the org's derived catalog, as
-        :meth:`read_ref` names one) is first answered as the query pipeline answers it
+        :meth:`read_table` names one) is first answered as the query pipeline answers it
         (``mv.view_read.answered_views``): a view has no address on any engine.
 
         REQ-913: both are steps of the statement's tree, rendered once with the physical tree.

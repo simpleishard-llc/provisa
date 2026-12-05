@@ -67,10 +67,10 @@ class MaterializationStore:
         return self._inner.schema(schema_name)
 
     async def run(self, statement: "exp.Expr") -> None:
-        await self._inner.run_tree(statement)
+        await self._inner.run(statement)
 
     async def read(self, statement: "exp.Expr") -> list[tuple]:
-        return await self._inner.read_tree(statement)
+        return await self._inner.read(statement)
 
 
 def companion_store(state: Any) -> MaterializationStore:

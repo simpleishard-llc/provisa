@@ -40,6 +40,7 @@ from provisa.federation.engine import build_engine
 from provisa.federation.replica_address import ReplicaAddress
 from provisa.federation.runtime import EngineRuntime
 from provisa.mv.models import TableIdentity
+from tests.helpers import store_ref
 
 pytestmark = pytest.mark.unit
 
@@ -140,9 +141,13 @@ def test_an_entity_grounded_on_a_derived_view_builds_from_the_views_rows(monkeyp
 
     status = book.status("neighborhood")
     assert status.state == "built", status.error
-    hub = con.execute(f"SELECT hub_key FROM {store.ref(hub_table('neighborhood', 5))}").fetchall()
+    hub = con.execute(
+        f"SELECT hub_key FROM {store_ref(store, hub_table('neighborhood', 5))}"
+    ).fetchall()
     assert len(hub) == 2
-    links = con.execute(f"SELECT entity FROM {store.ref(link_table('pet_store'))}").fetchall()
+    links = con.execute(
+        f"SELECT entity FROM {store_ref(store, link_table('pet_store'))}"
+    ).fetchall()
     assert links == [("neighborhood",), ("neighborhood",)]
     # The view was read by its definition: no statement named the derived catalog (the store's
     # tables are named for the derived source, ``__derived__``-prefixed, in schema ``store``).

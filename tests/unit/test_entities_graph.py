@@ -54,6 +54,7 @@ from provisa.entities.served import (
     hub_table,
 )
 from provisa.security.masking import MaskingRule, MaskType
+from tests.helpers import store_ref
 
 PARENT = EdgeType("PARENT_OF", "lei", "lei", hierarchical=True)
 EMPLOYS = EdgeType("EMPLOYS", "company", "person")
@@ -287,7 +288,7 @@ def _refresh(plan, store, book=None, signals=None):
 def _table_edges(con, store, domain="gleif"):
     return set(
         con.execute(
-            f"SELECT from_key, type, to_key FROM {store.ref(edge_table(domain))}"
+            f"SELECT from_key, type, to_key FROM {store_ref(store, edge_table(domain))}"
         ).fetchall()
     )
 
@@ -321,7 +322,7 @@ def test_an_edge_carries_its_origin_source_and_row(con, built):
     _refresh(_plan([_gleif()]), built)
     rows = con.execute(
         "SELECT score, origin, source_domain, source_table, source_ref, source_row "
-        f"FROM {built.ref(edge_table('gleif'))} WHERE source_row LIKE 'C3%'"
+        f"FROM {store_ref(built, edge_table('gleif'))} WHERE source_row LIKE 'C3%'"
     ).fetchall()
     assert sorted(rows) == [
         (
@@ -402,11 +403,11 @@ def test_a_foreign_key_to_a_tables_key_resolves_through_the_row_it_locates(con):
     _refresh(plan, store)
     hub = dict(
         con.execute(
-            f"SELECT display_name, hub_key FROM {store.ref(hub_table('company', 5))}"
+            f"SELECT display_name, hub_key FROM {store_ref(store, hub_table('company', 5))}"
         ).fetchall()
     )
     rows = con.execute(
-        f"SELECT from_key, type, to_key, score FROM {store.ref(edge_table('crm'))}"
+        f"SELECT from_key, type, to_key, score FROM {store_ref(store, edge_table('crm'))}"
     ).fetchall()
     assert rows == [(hub["Google LLC"], "SUBSIDIARY_OF", hub["Alphabet Inc."], 1.0)]
 

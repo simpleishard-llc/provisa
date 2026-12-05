@@ -79,34 +79,6 @@ LEGAL_SUFFIXES: tuple[str, ...] = (
 )
 
 
-def _e164(x: str) -> str:
-    # E.164: a leading + and a country code, 8 to 15 digits. A national number with no + is not
-    # one, so it normalizes to NULL and matches nothing rather than a guessed country.
-    digits = f"regexp_replace({x}, '[^0-9]', '', 'g')"
-    return (
-        f"CASE WHEN trim({x}) LIKE '+%' AND length({digits}) BETWEEN 8 AND 15 "
-        f"THEN '+' || {digits} END"
-    )
-
-
-def _fold_name(x: str) -> str:
-    folded = f"regexp_replace(lower({x}), '[^a-z0-9 ]', '', 'g')"
-    spaced = f"trim(regexp_replace({folded}, '\\s+', ' ', 'g'))"
-    suffixes = "|".join(LEGAL_SUFFIXES)
-    return f"trim(regexp_replace({spaced}, ' ({suffixes})$', '', 'g'))"
-
-
-_SQL: dict[str, Callable[[str], str]] = {
-    "trim": lambda x: f"trim({x})",
-    "collapse_whitespace": lambda x: f"regexp_replace({x}, '\\s+', ' ', 'g')",
-    "strip_punctuation": lambda x: f"regexp_replace({x}, '[^A-Za-z0-9]', '', 'g')",
-    "digits_only": lambda x: f"regexp_replace({x}, '[^0-9]', '', 'g')",
-    "e164": _e164,
-    "lowercase": lambda x: f"lower({x})",
-    "uppercase": lambda x: f"upper({x})",
-    "fold_name": _fold_name,
-}
-
 #: REQ-2281 (amended 2026-12-01): "names folding case, whitespace, punctuation and legal
 #: suffixes such as Inc and LLC for comparison" -- the name role's rules, stated by the
 #: requirement, which an entity's own name rules replace.
@@ -166,23 +138,9 @@ def effective_rules(entity_rules: Iterable[str], column_rules: Iterable[str]) ->
     return validate_rules([*validate_rules(entity_rules), *added])
 
 
-def normalize_sql(expr: str, rules: Iterable[str], *, dialect: str = "postgres") -> str:
-    """The SQL expression normalizing ``expr`` by ``rules``, in ``dialect``."""
-    out = expr
-    for rule in validate_rules(rules):
-        out = _SQL[rule](out)
-    out = f"NULLIF({out}, '')"
-    if dialect == "postgres":
-        return out
-    from provisa.transpiler.transpile import transpile
-
-    # Provisa's transpiler, not sqlglot's: PostgreSQL's regexp_replace flag is no other engine's.
-    return transpile(out, dialect, generated=False)
-
-
 # -- REQ-913: the rules as trees -----------------------------------------------------------------
-# The same expressions as :data:`_SQL`, built as the SQLGlot nodes their PostgreSQL text reads as,
-# for a statement handed to the engine seam as a tree (``EntityStore.run_tree``). Each function
+# Each rule's expression built as the SQLGlot nodes its PostgreSQL text reads as, for a statement
+# handed to the engine seam as a tree (``EntityStore.run``) or to the control plane. Each function
 # call is built as the PostgreSQL parser builds it (``exp.func``); no text is read.
 
 
@@ -234,9 +192,16 @@ _TREE: dict[str, Callable[[exp.Expr], exp.Expr]] = {
 
 
 def normalize_expr(value: exp.Expr, rules: Iterable[str]) -> exp.Expr:
-    """:func:`normalize_sql` as a PostgreSQL-dialect node: ``value`` normalized by ``rules``
-    (REQ-913)."""
+    """``value`` normalized by ``rules``, as a PostgreSQL-dialect node (REQ-913); a value that
+    normalizes to the empty string is NULL."""
     out = value
     for rule in validate_rules(rules):
         out = _TREE[rule](out)
     return _call("nullif", out, _s(""))
+
+
+def normalized_select(rules: Iterable[str]) -> exp.Select:
+    """``SELECT`` of the one parameter ``$1``, as text, normalized by ``rules``: the control
+    plane's normalization of a value it is handed (REQ-2014: the control plane is PostgreSQL)."""
+    value = exp.Cast(this=exp.Parameter(this=exp.Literal.number(1)), to=exp.DataType.build("TEXT"))
+    return exp.Select(expressions=[normalize_expr(value, rules)])

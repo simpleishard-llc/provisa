@@ -29,6 +29,7 @@ from typing import Any
 
 import pyarrow as pa
 import pytest
+import sqlglot
 
 from provisa.executor.result import QueryResult
 from provisa.federation.engine import build_engine
@@ -202,7 +203,7 @@ async def test_a_refresh_names_its_preflight_inputs_as_the_view_does(monkeypatch
     # The one pipeline's plan for the view reads its served input at its replica (the
     # transpile seam); the build hands that statement on (REQ-1922).
     build_through_a_stand_in_pipeline(
-        monkeypatch, lambda view: rt.engine_physical(rt.statement(view.sql))
+        monkeypatch, lambda view: rt.engine_physical(sqlglot.parse_one(view.sql, read="postgres"))
     )
     select = await _build_refresh_sql(mv, rt)
     assert "org_acme_replicas" in select.sql()

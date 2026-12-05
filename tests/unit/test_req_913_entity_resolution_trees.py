@@ -10,7 +10,7 @@
 
 """REQ-913: an entity's resolution (:class:`provisa.entities.build.Resolution`: the matching
 ladder's setup, rounds, stages and finish) is built as SQLGlot trees and handed to
-``EntityStore.run_tree``/``read_tree``, so no text is read at the engine seam. Each tree is the one
+``EntityStore.run``/``read``, so no text is read at the engine seam. Each tree is the one
 the statement's former text read as: each engine renders the same SQL from it, or refuses it as it
 refused the text. ``req_913_fixtures/entity_resolution_former.json`` holds that text, captured from
 the text builders before they became trees, for each case below at each stage;

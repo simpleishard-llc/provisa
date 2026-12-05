@@ -213,9 +213,7 @@ def test_the_entity_store_names_its_tables_and_schema_as_nodes(monkeypatch):
     _seam(runtime, monkeypatch)
     store = EngineStore(runtime, catalog="cat", reason="test")
     table = store.table("sales", "notes")
-    assert table.sql(dialect="postgres") == store.ref(
-        SimpleNamespace(schema_name="sales", table_name="notes")  # type: ignore[arg-type]
-    )
+    assert table.sql(dialect="postgres") == '"cat"."sales"."notes"'
     assert exp.Create(this=store.schema("sales"), kind="SCHEMA", exists=True).sql(
         dialect="postgres"
     ) == ('CREATE SCHEMA IF NOT EXISTS "cat"."sales"')

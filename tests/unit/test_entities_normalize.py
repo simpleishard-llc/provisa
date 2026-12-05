@@ -14,15 +14,22 @@ from __future__ import annotations
 
 import duckdb
 import pytest
+from sqlglot import exp
 
 from provisa.entities.normalize import (
     MEANING_RULES,
     RULES,
     UnknownRule,
     effective_rules,
-    normalize_sql,
+    normalize_expr,
     validate_rules,
 )
+from provisa.transpiler.transpile import transpile
+
+
+def _normalized(rules, dialect: str = "duckdb") -> str:
+    """Column ``v`` normalized by ``rules``, as ``dialect`` writes the tree."""
+    return transpile(normalize_expr(exp.column("v", quoted=True), rules), dialect, generated=False)
 
 
 def _run(expr_sql: str, value: str | None) -> str | None:
@@ -47,17 +54,17 @@ def _run(expr_sql: str, value: str | None) -> str | None:
     ],
 )
 def test_each_rule_normalizes_on_the_engine(rules, raw, expected):
-    assert _run(normalize_sql('"v"', rules, dialect="duckdb"), raw) == expected
+    assert _run(_normalized(rules), raw) == expected
 
 
 def test_e164_without_a_country_code_matches_nothing():
     # E.164 needs a leading + and a country code: a bare national number is no E.164 number, so
     # it normalizes to NULL and links to nothing rather than to a guessed country.
-    assert _run(normalize_sql('"v"', ("e164",), dialect="duckdb"), "555 010 9999") is None
+    assert _run(_normalized(("e164",)), "555 010 9999") is None
 
 
 def test_null_stays_null():
-    assert _run(normalize_sql('"v"', ("trim", "lowercase"), dialect="duckdb"), None) is None
+    assert _run(_normalized(("trim", "lowercase")), None) is None
 
 
 def test_an_unknown_rule_is_refused_by_name():
@@ -66,8 +73,8 @@ def test_an_unknown_rule_is_refused_by_name():
 
 
 def test_rules_apply_in_one_canonical_order_whatever_the_declared_order():
-    a = normalize_sql('"v"', ("lowercase", "trim"), dialect="duckdb")
-    b = normalize_sql('"v"', ("trim", "lowercase"), dialect="duckdb")
+    a = _normalized(("lowercase", "trim"))
+    b = _normalized(("trim", "lowercase"))
     assert a == b
 
 
@@ -92,6 +99,6 @@ def test_every_rule_is_known():
 def test_rules_reach_trino_through_provisas_transpiler():
     # REQ-2281: one expression on every engine. PostgreSQL's 'g' flag is not Trino's (its
     # regexp_replace replaces every match already); a raw sqlglot transpile leaves it in.
-    sql = normalize_sql('"v"', ("collapse_whitespace", "strip_punctuation"), dialect="trino")
+    sql = _normalized(("collapse_whitespace", "strip_punctuation"), "trino")
     assert "'g'" not in sql
     assert "REGEXP_REPLACE" in sql.upper()

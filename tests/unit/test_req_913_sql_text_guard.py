@@ -52,6 +52,8 @@ FOLLOW_UP_JOBS = {
     "ast-text-decisions",
     "ast-pipeline-builders",
     "ast-913-comments",
+    "ast-vector-trees",
+    "ast-reference-library-trees",
 }
 KINDS = {
     "regex-edit",
@@ -198,7 +200,7 @@ def test_a_removed_listed_site_fails_the_guard(found):
 
 def test_every_non_sql_scope_names_its_language_and_why():
     for entry in scan.NON_SQL:
-        assert entry.language in {"SPARQL", "Cypher", "Mermaid"}, entry
+        assert entry.language in {"SPARQL", "Cypher", "Mermaid", "XPath"}, entry
         assert len(entry.why.split()) >= 5, entry
         assert entry.kinds is None or entry.kinds <= KINDS, entry
 

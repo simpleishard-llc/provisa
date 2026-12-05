@@ -19,6 +19,7 @@ link rows of the mentions, and the found edges aggregated from them."""
 from __future__ import annotations
 
 import pytest
+from sqlglot import exp
 
 from provisa.entities.build import LINK_COLUMNS
 from provisa.entities.text import patterns as pl
@@ -307,7 +308,8 @@ def test_mentions_become_link_rows_keyed_by_kind_with_the_text_as_the_raw_value(
         ),
     ]
     assert all(len(r) == len(LINK_COLUMNS) for r in rows)
-    statements = store_statements('"s"."l"', target, rows)
+    trees = store_statements(exp.table_("l", db="s", quoted=True), target, rows)
+    statements = [t.sql(dialect="postgres") for t in trees]
     assert statements[1] == (
         "DELETE FROM \"s\".\"l\" WHERE source_ref = 't1.body' AND entity LIKE 'text:%'"
     )
