@@ -10,7 +10,7 @@
 
 """A metric composed of metrics by metric('name') (REQ-1318, REQ-1319): it saves (a referenced
 metric is an aggregate) and reads (each metric() call expands, to any depth, at the caller's
-grain). Unknown names and cycles are refused by name; metrics of different facts are refused."""
+grain). Unknown names and cycles are refused by name; metrics of different facts drill across."""
 
 # Requirements: REQ-1318, REQ-1319
 
@@ -176,9 +176,12 @@ def test_a_read_through_a_cycle_is_refused_by_name():
         _expand("SELECT value FROM metrics.a", looped)
 
 
-def test_metrics_of_different_facts_are_refused_by_name():
-    with pytest.raises(ValueError, match="'mixed': combines metrics of different facts"):
-        _expand("SELECT value FROM metrics.mixed")
+def test_metrics_of_different_facts_are_read_by_drilling_across():
+    # REQ-1319 amended 2026-12-04 (METRICS OF DIFFERENT FACTS COMBINE ACROSS) supersedes the
+    # refusal: revenue over orders (425) less returned over returns (3), each over its own fact.
+    assert _rows("SELECT value FROM metrics.mixed") == [(422.0,)]
+    # west has no returns: the group is kept, the expression over its NULL is NULL.
+    assert dict(_rows("SELECT region, value FROM metrics.mixed")) == {"east": 297.0, "west": None}
 
 
 def test_a_view_metric_call_expands_through_its_references():

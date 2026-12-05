@@ -49,6 +49,7 @@ _DECLARED = [
         "data_type": "varchar",
         "role": "name",
         "key_space": None,
+        "owned": False,
     }
 ]
 

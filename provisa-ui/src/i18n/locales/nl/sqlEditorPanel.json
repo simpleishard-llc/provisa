@@ -37,6 +37,7 @@
     "asOfHint": "Schrijft as_of op elke relatie die versies bewaart: lees haar zoals ze op dit moment was",
     "asRecordedLabel": "Vastgelegd op",
     "asRecordedHint": "Schrijft as_recorded op elke relatie die versies bewaart: lees haar zoals Provisa haar toen had vastgelegd, vóór latere correcties",
-    "boundParams": "Gebonden aan de volgende uitvoering: {{values}}"
+    "boundParams": "Gebonden aan de volgende uitvoering: {{values}}",
+    "convertToApi": "Omzetten naar API"
   }
 }

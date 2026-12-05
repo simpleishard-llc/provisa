@@ -1,0 +1,8 @@
+{
+  "sqlConvert": {
+    "title": "转换为 API",
+    "converting": "正在转换语句…",
+    "open": "在 {{surface}} 中打开",
+    "noEquivalent": "{{surface}} 中没有等效查询。语句的这一部分没有等效项："
+  }
+}

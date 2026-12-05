@@ -2068,7 +2068,7 @@
       },
       "realcustomersRecap": {
         "title": "ここまでの内容",
-        "description": "3つのソースを取り込みライブで読み取り、種類付きのリレーションシップを作り、ロード時刻を除いてテーブルの意味を用語で示しました。次はレコードを顧客に解決します：エンティティ customer と document です。"
+        "description": "三つのソースと GLEIF の参照データを取り込み、ライブで読み取りました。種類付きのリレーションシップ、テーブルの意味を表す用語(ロード時刻は除外)、そしてまず同一性で、次に LEI で、次に名前で解決され、より信頼度の高い一致が確定した顧客と、それぞれの GLEIF 上の親会社です。"
       },
       "realcustomersIngest": {
         "title": "3つのソースをライブで読む",
@@ -2116,7 +2116,7 @@
       },
       "realcustomersRecordsAnswer": {
         "title": "レコードに問う",
-        "description": "CRM レコードごとに1行、口座、未払い請求書、未解決チケットを示します。Northwind、Contoso、Adventure Works、Wide World、Fourth Coffee はそれぞれ複数回現れます。レコードはまだ顧客ではありません。"
+        "description": "CRM レコードごとに1行、口座、未払い請求書、未解決チケットを示します。Northwind、Contoso、Adventure Works、Wide World、Fourth Coffee はそれぞれ複数回現れ、各レコードが自身の請求口座を持ちます。"
       },
       "realcustomersGraphql": {
         "title": "各口座への請求内容",
@@ -2132,11 +2132,27 @@
       },
       "realcustomersByEntity": {
         "title": "エンティティで問う",
-        "description": "同じ問いを顧客ごとに 1 行で。各 CRM レコードは、名前が解決された顧客にリンクされます。Northwind Traders と Northwind Traders Inc. は、2 件のレコードを持つ 1 社の顧客になりました。"
+        "description": "同じ問いを顧客ごとに 1 行で。各 CRM レコードは、解決された顧客にリンクされます。IS_CUSTOMER が各レコードをまず自身の請求口座とともに解決し、より信頼度の高い一致は確定します。Northwind Traders と Northwind Traders Inc. は 2 社の顧客のままで、名前の一致で統合されることはありません。"
       },
       "realcustomersEntityGraph": {
         "title": "レコードから顧客へ",
-        "description": "各 CRM レコードと、それが解決される顧客をグラフで表示します。同じ会社の 2 件のレコードが 1 つの顧客ノードで合流します。"
+        "description": "各 CRM レコードと、それが解決される顧客をグラフで表示します。各レコードは、請求口座と共有する自身の顧客ノードにつながります。"
+      },
+      "realcustomersReference": {
+        "title": "参照データ: GLEIF",
+        "description": "<strong>gleif</strong> には社外の参照データが入っています。GLEIF の法人とその直接の親会社の小さな抜粋で、ファイルとしてデモに同梱され、<strong>reference</strong> ドメインに登録されています。各法人は LEI(Legal Entity Identifier)で識別されます。"
+      },
+      "realcustomersGleifHierarchy": {
+        "title": "GLEIF の親会社",
+        "description": "<strong>CONSOLIDATED_BY</strong> は各 GLEIF 法人を、それを直接連結する法人に、子の LEI から親の LEI へと結びます。種類は階層です。HSBC Bank USA は HSBC USA Inc. と二つの持株会社を経て HSBC Holdings plc に至ります。"
+      },
+      "realcustomersGlobalId": {
+        "title": "LEI、グローバル識別子",
+        "description": "CRM の <strong>lei</strong> と GLEIF の LEI は同じ識別子です。LEI を持つレコードは、名前を比べる前に、その会社の GLEIF レコードと完全一致で結びつきます。GLEIF の法的名称が正式な名前となり、GLEIF の親会社が顧客に階層 <strong>CHILD_OF</strong> を与えます。"
+      },
+      "realcustomersLeiAnswer": {
+        "title": "LEI か名前で結びつく",
+        "description": "各 CRM レコードと、それが解決された顧客です。HSBC Bank USA, N.A. と Nike は LEI を持つので、HSBC の名前が違っても、それぞれ GLEIF レコードと完全一致(スコア 1)で結びつきます。State Street Corporation は LEI を持たず、名前で GLEIF レコードと結びつきます。Tailspin Toys はどの GLEIF 抜粋にもなく、CRM だけのレコードのままです。"
       }
     },
     "status": {

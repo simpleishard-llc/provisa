@@ -13,11 +13,14 @@
 # tests/unit/test_named_demo_tour.py, and the words of each step are tour.steps.<key> in the UI's
 # tour.json, in every language.
 #
-# The track: the scenario; the data ingested (three sources, the tables they become, the CRM's aka
-# column and the load timestamps tagged technical); the relationships, each with its kind; the
-# terms the tables mean; the customer entity resolved from them; the question asked of the records,
-# in SQL, GraphQL and Cypher, where the same company is two or three rows, and asked again by entity,
-# where it is one; a recap; and "Where next?", the landing page below.
+# The track: the scenario; the data ingested (three sources and GLEIF's reference data, the tables
+# they become, the CRM's aka column and the load timestamps tagged technical); the relationships,
+# each with its kind, GLEIF's parents among them; the terms the tables mean; the customer entity
+# resolved from them, the LEI its global identifier; the question asked of the records, in SQL,
+# GraphQL and Cypher, where the same company is two or three rows, and asked again by entity, where
+# each record is the customer IS_CUSTOMER resolved it to with its billing account, a match no later
+# name match undoes (REQ-2281: a higher-confidence match is final), joined to GLEIF by LEI or by
+# name; a recap; and "Where next?", the landing page below.
 landing:
   route: /sql
   capability: query_development
@@ -30,6 +33,9 @@ steps:
 # Ingest: billing and support beside the CRM, each read live.
 - key: realcustomersIngest
   source: billing
+# Reference data: GLEIF's legal entities and their parents, a bundled extract, in the reference domain.
+- key: realcustomersReference
+  source: gleif
 # The CRM's customer records: duplicates, spelling variants, and the aka column of other names.
 - key: realcustomersRecords
   route: /tables
@@ -53,6 +59,9 @@ steps:
 # An account to the account it rolls up to: a hierarchy.
 - key: realcustomersHierarchy
   relationship: ROLLS_UP_TO
+# GLEIF's parents: each entity to the entity that directly consolidates it, a hierarchy by LEI.
+- key: realcustomersGleifHierarchy
+  relationship: CONSOLIDATED_BY
 # A ticket to the record it was raised against: two different things, related.
 - key: realcustomersRelated
   relationship: RAISED_BY
@@ -75,6 +84,12 @@ steps:
   route: /context/entities
   capability: glossary_read
   entity: customer
+# The LEI, a global identifier: the CRM's and GLEIF's LEIs ground it in one key space, GLEIF's legal
+# name is the authoritative name, and GLEIF's parents give the customers a hierarchy.
+- key: realcustomersGlobalId
+  route: /context/entities
+  capability: glossary_read
+  entity: customer
 # The question asked of the records: every CRM record with what billing and support hold for it.
 - key: realcustomersRecordsAnswer
   route: /sql
@@ -83,7 +98,8 @@ steps:
     SELECT r.customer_name, r.city, r.account_name, r.parent_account, r.unpaid_invoices, r.open_tickets
     FROM "crm"."view_customer_records" AS r
     ORDER BY r.city, r.customer_name
-# The same question by entity: each customer once, with the CRM records its name resolved.
+# The same question by entity: each customer once, with its CRM records. Each record was resolved
+# with its billing account at rung 1, so Northwind Traders and Northwind Traders Inc. stay two.
 - key: realcustomersByEntity
   sql: >-
     SELECT h.display_name AS customer, COUNT(DISTINCT c.customer_id) AS crm_records,
@@ -96,6 +112,20 @@ steps:
     LEFT JOIN "support"."tickets" AS t ON t.customer_id = c.customer_id
     GROUP BY h.hub_key, h.display_name
     ORDER BY crm_records DESC, customer
+# Each CRM record, the customer it resolved to and GLEIF's record of it: a record carrying an LEI
+# joins GLEIF exactly (score 1); one without may join GLEIF's record by its name, or stays the
+# CRM's alone. The CRM's table relates to the customer through its name, the customer term's own
+# grounding, so the record's LEI link is read through the customer it resolved to.
+- key: realcustomersLeiAnswer
+  sql: >-
+    SELECT c.customer_name, c.lei AS crm_lei, h.display_name AS customer, g.raw_value AS gleif_lei,
+    i.match AS lei_match, i.score AS lei_score
+    FROM "crm"."customers" AS c
+    JOIN "crm"."crm_entity_links" AS l ON l.raw_value = c.customer_name AND l.source_ref = 'customers.customer_name'
+    JOIN "entities"."customer" AS h ON h.hub_key = l.hub_key
+    LEFT JOIN "crm"."crm_entity_links" AS i ON i.hub_key = h.hub_key AND i.source_ref = 'customers.lei'
+    LEFT JOIN "reference"."reference_entity_links" AS g ON g.hub_key = h.hub_key AND g.source_ref = 'gleif_entities.lei'
+    ORDER BY customer, c.customer_name
 # The same in GraphQL: what each account is billed, by product, through the junction.
 - key: realcustomersGraphql
   route: /query
@@ -108,7 +138,7 @@ steps:
   cypher: >-
     MATCH (a:Billing:Accounts)-[r1:IS_CUSTOMER]->(c:Crm:Customers)<-[r2:RAISED_BY]-(t:Support:Tickets)<-[r3:FILED_WITH]-(d:Support:Documents)
     RETURN a, r1, c, r2, t, r3, d
-# Each CRM record to the customer it resolves to: the entity's node, one for the records it joins.
+# Each CRM record to the customer it resolves to: the entity's node, shared with its billing account.
 - key: realcustomersEntityGraph
   cypher: >-
     MATCH (c:Crm:Customers)-[r:IS_CUSTOMER]->(h:Entities:Customer)

@@ -14,7 +14,8 @@
 Every surface reads this one list (the admin metric API, ``provisa.list_metrics``, MCP, the SQL
 canvas and Query it): the attribute columns of each dimension the metric's fact reaches along a
 many-to-one or one-to-one relationship (fact to dimension, followed further for a snowflake), plus
-the fact's own degenerate dimension columns. Never listed: the fact's key and measure columns, a
+the fact's own degenerate dimension columns; for a metric of metrics of different facts, the
+dimensions every one of those facts reaches (amended 2026-12-04). Never listed: the fact's key and measure columns, a
 dimension's key, and any table reached one-to-many, whose rows would repeat the fact's and inflate
 the metric. A metric with no fact (hand-authored) uses the tables its expression references, read
 from its parsed expression, the same way. A dimension table reached by more than one path (a
@@ -179,6 +180,8 @@ def metric_dimensions(
     ``table.column``; a role-playing table, reached by more than one, once per path as
     ``<fk>[.<fk>...].table.column`` (``order_date.dim_date.year``). A base table the registry does
     not hold is a hard error."""
+    from provisa.compiler.metric_expand import metric_facts
+
     registry = {t["table_name"]: t for t in tables}
     by_name = {other.name: other for other in metrics}
     base = metric_base_tables(metric, by_name)
@@ -213,12 +216,28 @@ def metric_dimensions(
             and (name, col["column_name"]) not in excluded
         ]
 
-    out: list[str] = []
-    for name in base:
-        out.extend(f"{name}.{column}" for column in attributes(name, measures))
-    for path in dimension_paths(base, registry, relationships):
-        out.extend(f"{path.prefix}.{column}" for column in attributes(path.table, set()))
-    return out
+    def reached(roots: list[str]) -> list[str]:
+        out: list[str] = []
+        for name in roots:
+            out.extend(f"{name}.{column}" for column in attributes(name, measures))
+        for path in dimension_paths(roots, registry, relationships):
+            out.extend(f"{path.prefix}.{column}" for column in attributes(path.table, set()))
+        return out
+
+    # A metric of metrics of different facts is read by drilling across (REQ-1319, amended
+    # 2026-12-04, METRICS OF DIFFERENT FACTS COMBINE ACROSS): its dimensions are those every one
+    # of its facts reaches, in the first fact's order.
+    facts = list(metric_facts(metric.name, metric, by_name))
+    if len(facts) > 1:
+        for fact in facts:
+            if fact not in registry:
+                raise ValueError(f"metric {metric.name!r}: unknown semantic table {fact!r}")
+        shared = reached([facts[0]])
+        for fact in facts[1:]:
+            others = set(reached([fact]))
+            shared = [dim for dim in shared if dim in others]
+        return shared
+    return reached(base)
 
 
 def served_dimensions(

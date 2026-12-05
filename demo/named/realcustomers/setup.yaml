@@ -13,6 +13,7 @@
 # The first step that fails stops the run, naming the step.
 #
 # The customer and document entities, each declared on its term in config.yaml, built
-# (build_entities.py).
+# (build_entities.py), then the entity graph's edges: GLEIF's parents as the customers' CHILD_OF
+# hierarchy.
 steps:
 - client: build_entities.py
