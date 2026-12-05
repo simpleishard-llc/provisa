@@ -2068,7 +2068,7 @@
       },
       "realcustomersRecap": {
         "title": "Wat u zag",
-        "description": "Drie bronnen ingelezen en live gelezen; relaties met hun soort; termen voor wat de tabellen betekenen, zonder de laadtijdstempels. Hierna worden de records tot klanten herleid: de entiteiten customer en document."
+        "description": "Drie bronnen en de referentiegegevens van GLEIF ingelezen en live gelezen; relaties met hun soort; termen voor wat de tabellen betekenen, zonder de laadtijdstempels; de klanten eerst via identiteit, dan via LEI, dan via naam opgelost, een match met hogere zekerheid definitief, elk met zijn moedermaatschappij in GLEIF."
       },
       "realcustomersIngest": {
         "title": "Drie bronnen, live gelezen",
@@ -2116,7 +2116,7 @@
       },
       "realcustomersRecordsAnswer": {
         "title": "De vraag, gesteld aan de records",
-        "description": "Eén rij per CRM-record met rekening, onbetaalde facturen en open tickets. Northwind, Contoso, Adventure Works, Wide World en Fourth Coffee komen elk meer dan eens voor: de records zijn nog niet de klanten."
+        "description": "Eén rij per CRM-record met rekening, onbetaalde facturen en open tickets. Northwind, Contoso, Adventure Works, Wide World en Fourth Coffee komen elk meer dan eens voor, elk record met een eigen factuurrekening."
       },
       "realcustomersGraphql": {
         "title": "Wat elke rekening gefactureerd krijgt",
@@ -2132,11 +2132,27 @@
       },
       "realcustomersByEntity": {
         "title": "De vraag, per entiteit gesteld",
-        "description": "Dezelfde vraag, één rij per klant: elk CRM-record gekoppeld aan de klant waartoe de naam is herleid. Northwind Traders en Northwind Traders Inc. zijn nu één klant met twee records."
+        "description": "Dezelfde vraag, één rij per klant: elk CRM-record gekoppeld aan de klant waartoe het is herleid. IS_CUSTOMER herleidde elk record eerst met zijn eigen factuurrekening, en een match met hogere zekerheid is definitief: Northwind Traders en Northwind Traders Inc. blijven twee klanten, en geen naammatch voegt ze samen."
       },
       "realcustomersEntityGraph": {
         "title": "Van records naar klanten",
-        "description": "Elk CRM-record en de klant waartoe het wordt herleid, als graaf: twee records van één bedrijf komen samen in één klantknooppunt."
+        "description": "Elk CRM-record en de klant waartoe het wordt herleid, als graaf: elk record komt uit bij zijn eigen klantknooppunt, dat het deelt met zijn factuurrekening."
+      },
+      "realcustomersReference": {
+        "title": "Referentiegegevens: GLEIF",
+        "description": "<strong>gleif</strong> bevat referentiegegevens van buiten het bedrijf: een klein uittreksel van de juridische entiteiten van GLEIF en hun directe moedermaatschappijen, als bestanden met de demo meegeleverd en geregistreerd in het domein <strong>reference</strong>. Elke entiteit wordt geïdentificeerd door haar LEI, de Legal Entity Identifier."
+      },
+      "realcustomersGleifHierarchy": {
+        "title": "De moedermaatschappijen volgens GLEIF",
+        "description": "<strong>CONSOLIDATED_BY</strong> koppelt elke GLEIF-entiteit aan de entiteit die haar direct consolideert, van de LEI van de dochter naar de LEI van de moeder. De soort is hiërarchie: HSBC Bank USA loopt via HSBC USA Inc. en twee holdings op naar HSBC Holdings plc."
+      },
+      "realcustomersGlobalId": {
+        "title": "De LEI, een globale identificatie",
+        "description": "De <strong>lei</strong> in de CRM en die van GLEIF zijn één identificatie: een record met een LEI wordt exact gekoppeld aan het GLEIF-record van het bedrijf, voordat er een naam wordt vergeleken. De juridische naam bij GLEIF is de gezaghebbende naam, en de moedermaatschappijen van GLEIF geven de klanten een hiërarchie, <strong>CHILD_OF</strong>."
+      },
+      "realcustomersLeiAnswer": {
+        "title": "Gekoppeld via LEI of via naam",
+        "description": "Elk CRM-record met de klant waarin het is opgelost. HSBC Bank USA, N.A. en Nike hebben een LEI en worden dus elk exact aan het GLEIF-record gekoppeld, score 1, ook al verschillen de namen van HSBC. State Street Corporation heeft er geen: zij wordt via haar naam aan het GLEIF-record gekoppeld. Tailspin Toys staat in geen enkel GLEIF-uittreksel en blijft alleen een record van de CRM."
       }
     },
     "status": {
