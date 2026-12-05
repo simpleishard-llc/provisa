@@ -85,6 +85,35 @@ def code_directory(org_id: str, source_id: str) -> Path:
     return org_path("code", BUILTIN_KIND, source_id, org_id=org_id)
 
 
+#: What a save records of the built-in's code in its source's mapping (:func:`write`).
+_RECORDED = ("code", "secrets", "content_hash")
+
+
+def unwritten(mapping: dict) -> dict:
+    """``mapping`` as it was before a save wrote its built-in code: none of :func:`write`'s record.
+    A source whose model outlives its org's folder (a demo template's model rebuilt on a fresh
+    folder, REQ-2006) is written again from this, as a config-declared built-in is at startup
+    (codesource.attach.seed_config_declared_builtin)."""
+    return {key: value for key, value in mapping.items() if key not in _RECORDED}
+
+
+def copy_code(from_org: str, to_org: str) -> None:
+    """The code ``from_org``'s built-in sources were written with, into ``to_org``'s folder as
+    written (REQ-2006): an org whose model is cloned from another's -- a demo sandbox from its
+    template (env_copy.clone_model) -- carries each built-in source's recorded content hash, and
+    :func:`prepare` reads the code from the org's own folder (:func:`code_directory`)."""
+    from provisa.core.org_files import org_path, org_root
+
+    written = org_root(from_org) / "code" / BUILTIN_KIND
+    if not written.is_dir():
+        # No built-in source of ``from_org`` has been written (org_path makes the directory at
+        # the first write): its model records no built-in code, so there is none to carry.
+        return
+    shutil.copytree(
+        written, org_path("code", BUILTIN_KIND, org_id=to_org), symlinks=True, dirs_exist_ok=True
+    )
+
+
 def read_code(directory: Path, entry: str) -> Manifest:
     """The code's tables, queries and commands, read by Provisa's Python reader under Provisa's
     own Python (the code imports Provisa); refused with every problem by name."""
