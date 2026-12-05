@@ -15,7 +15,9 @@ when the pattern was written into the text.
 The fixture holds each statement's answer on ClickHouse, Trino and DuckDB as transpiled at
 19c2b96ca8, before the change: the forms of PostgreSQL's matches, the run-time checks of a pattern
 that is no literal, the bound checks, the replacement's parts, substring and SIMILAR TO, each with a
-quote or a backslash in the pattern or the replacement."""
+quote or a backslash in the pattern or the replacement. One ClickHouse answer is re-recorded for a
+later change, not this one: lower() there is the bounded fold (REQ-2236, amended 2026-12-05,
+CASE FOLDING ON CLICKHOUSE; clickhouse_case_fold), translateUTF8 where 19c2b96ca8 wrote LOWER."""
 
 # Requirements: REQ-913, REQ-2236
 
