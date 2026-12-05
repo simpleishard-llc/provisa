@@ -194,6 +194,23 @@ def read_logs(sql: str, *args: Any) -> str:
     return _in_place(sql, bitemporal_capture.read_logs, *args)
 
 
+def lift(sql: str, *args: Any, **kwargs: Any) -> tuple[str, Any]:
+    """``time_travel.lift`` of a statement given as text: ``(sql, travel)``, the statement handed
+    back as written when no reference carried arguments."""
+    from provisa.mv import time_travel
+
+    tree = _read(sql)
+    travel = time_travel.lift(tree, *args, **kwargs)
+    return (_written(tree) if travel.by_alias else sql), travel
+
+
+def read_versions(sql: str, *args: Any) -> str:
+    from provisa.mv import bitemporal_tables
+
+    tree = _read(sql)
+    return _written(tree) if bitemporal_tables.read_versions(tree, *args) else sql
+
+
 def read_snapshots(sql: str, *args: Any) -> str:
     from provisa.mv import time_travel
 
