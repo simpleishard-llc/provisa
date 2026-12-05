@@ -223,7 +223,7 @@ def test_a_value_bc_answers_as_postgresql_answers_it(conn: Any, sql: str, answer
 
 def test_age_of_one_value_bc_measures_from_today_as_postgresql_defines_it(conn: Any):
     """PostgreSQL 17 defines age(timestamp) as ``age((CURRENT_DATE)::timestamp, $1)``
-    (catalog_pg17_procs, oid 2059). Both sides run in one statement, so they read one clock; the
+    (pg17_procs, oid 2059). Both sides run in one statement, so they read one clock; the
     value against a fixed day is the captured answer in ANSWERED."""
     one = f'pg_catalog."age"({_TS})'
     two = f'pg_catalog."age"((CURRENT_DATE)::timestamp without time zone, {_TS})'
