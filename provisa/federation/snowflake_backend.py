@@ -74,12 +74,10 @@ class SnowflakeBackend(NativeEngineBackend):
         config = redirect.RedirectConfig.from_env()
         redirect.ensure_results_bucket_sync(config)
         target = result_sink.new_target(config)
-        physical_sql, params = runtime_args(self.bound_physical(physical, values))
-        unloaded = (
-            self._runtime_for(state)
-            .run_sync(result_sink.snowflake_copy(physical_sql, target, config), params)
-            .rows
+        unload = self.bound_physical(
+            physical, values, wrap=lambda t: result_sink.snowflake_copy(t, target, config)
         )
+        unloaded = self._runtime_for(state).run_sync(*runtime_args(unload)).rows
         return {"s3_prefix": target.s3_prefix, "row_count": int(unloaded[0][0])}
 
     def replica_indexer(self, state: Any, *, address: Any) -> Any:

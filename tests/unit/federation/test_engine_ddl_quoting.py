@@ -1042,15 +1042,6 @@ PENDING: frozenset[tuple[str, str, str]] = frozenset(
         ("replica_target_warehouse.py", "_ddl", "self._ref(table)"),
         ("replica_target_warehouse.py", "_drop", "self._ref(name)"),
         # result_sink.py
-        ("result_sink.py", "clickhouse_insert", "_CH_S3"),
-        ("result_sink.py", "clickhouse_insert", "select_sql"),
-        ("result_sink.py", "databricks_insert", "_quoted(target.directory_url)"),
-        ("result_sink.py", "databricks_insert", "select_sql"),
-        ("result_sink.py", "duckdb_copy", "_quoted(target.object_url)"),
-        ("result_sink.py", "duckdb_copy", "select_sql"),
-        ("result_sink.py", "duckdb_copy_file", "DUCKDB_FILE_FORMATS[output_format]"),
-        ("result_sink.py", "duckdb_copy_file", "_quoted(path)"),
-        ("result_sink.py", "duckdb_copy_file", "select_sql"),
         ("result_sink.py", "duckdb_secret", "', '.join(parts)"),
         ("result_sink.py", "duckdb_secret", "DUCKDB_SECRET"),
         ("result_sink.py", "duckdb_secret", "_quoted(config.access_key)"),
@@ -1058,9 +1049,6 @@ PENDING: frozenset[tuple[str, str, str]] = frozenset(
         ("result_sink.py", "duckdb_secret", "_quoted(config.secret_key)"),
         ("result_sink.py", "duckdb_secret", "_quoted(endpoint.netloc)"),
         ("result_sink.py", "duckdb_secret", "_quoted(f's3://{config.bucket}/results/')"),
-        ("result_sink.py", "snowflake_copy", "_identifier(integration)"),
-        ("result_sink.py", "snowflake_copy", "_quoted(target.directory_url)"),
-        ("result_sink.py", "snowflake_copy", "select_sql"),
         # session_rows.py
         # singlestore_pipeline.py
         ("singlestore_pipeline.py", "file_pipeline_ddl", "_literal(store_path(origin.location))"),
