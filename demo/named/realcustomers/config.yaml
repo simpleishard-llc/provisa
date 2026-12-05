@@ -311,14 +311,44 @@ glossary_terms:
   entity:
     groundings:
     - {table: customers, column: customer_name, role: name}
-    - {table: customers, column: lei, role: identifier, key_space: lei}
+    - {table: customers, column: lei, role: identifier, key_space: lei, term: customer lei}
     - {table: accounts, column: customer_id, role: attribute, key_space: customer_id, survivorship: most_complete}
-    - {table: gleif_entities, column: lei, role: identifier, key_space: lei}
-    - {table: gleif_entities, column: legal_name, role: name}
-    - {table: gleif_parents, column: child_lei, role: identifier, key_space: lei}
+    - {table: gleif_entities, column: lei, role: identifier, key_space: lei, term: gleif entity}
+    - {table: gleif_entities, column: legal_name, role: name, term: legal name}
+    - {table: gleif_parents, column: child_lei, role: identifier, key_space: lei, term: gleif parent}
     canonical:
     - {table: gleif_entities, column: legal_name}
     - {table: customers, column: customer_name}
+# The narrower terms the customer entity's other groundings land on (REQ-2141: the customer term
+# grounds crm.customers, so it is a Class and owns no other column ref): the LEI sales recorded on a
+# CRM record, and the legal name GLEIF registers, Properties of the customer; and GLEIF's entities
+# and parents, each table's own Class, whose keys (lei, child_lei) derive to it. Each is a kind of
+# customer, so the entity's sources span them (REQ-2281: an entity's sources are the groundings of
+# its term and of every term that is a kind of it).
+- name: customer lei
+  approve: true
+  definition: The Legal Entity Identifier sales recorded for a customer, where it has one.
+  domains: [crm]
+  edges:
+  - {to: customer, rel_type: KIND_OF}
+- name: legal name
+  approve: true
+  definition: A company's legal name as GLEIF registers it, the authoritative name of a customer.
+  domains: [reference]
+  edges:
+  - {to: customer, rel_type: KIND_OF}
+- name: gleif entity
+  approve: true
+  definition: A company as GLEIF registers it, by its Legal Entity Identifier.
+  domains: [reference]
+  edges:
+  - {to: customer, rel_type: KIND_OF}
+- name: gleif parent
+  approve: true
+  definition: A company GLEIF records as directly consolidated by a parent, by its Legal Entity Identifier.
+  domains: [reference]
+  edges:
+  - {to: customer, rel_type: KIND_OF}
 - name: address
   approve: true
   definition: A place we send something to a customer.

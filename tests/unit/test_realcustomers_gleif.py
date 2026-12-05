@@ -118,7 +118,19 @@ def test_gleifs_parents_state_child_of_edges_between_customers():
         t["table"]: tuple(c["name"] for c in t["columns"] if c.get("is_primary_key"))
         for t in _config()["tables"]
     }
+    # Each grounding lands on the customer term or on the narrower term it names (REQ-2141: the
+    # customer term is crm.customers' Class), a kind of customer (the KIND_OF closure).
     customer_term = 1
+    term_ids = {"customer": customer_term}
+    for g in block.groundings:
+        if g.term is not None:
+            term_ids.setdefault(g.term, len(term_ids) + 1)
+    narrower = {
+        t["name"]
+        for t in _config()["glossary_terms"]
+        if {"to": "customer", "rel_type": "KIND_OF"} in t.get("edges", [])
+    }
+    assert set(term_ids) - {"customer"} <= narrower
     sources = [
         {
             "entity": "customer",
@@ -127,7 +139,7 @@ def test_gleifs_parents_state_child_of_edges_between_customers():
             "column_name": g.column,
             "role": g.role,
             "key_space": g.key_space,
-            "term_id": customer_term,
+            "term_id": term_ids[g.term or "customer"],
             "key_columns": keys[g.table],
         }
         for g in block.groundings
@@ -142,7 +154,7 @@ def test_gleifs_parents_state_child_of_edges_between_customers():
         [row],
         sources,
         [TermEdge(customer_term, customer_term, "PART_OF", "CHILD_OF")],
-        {},
+        {customer_term: frozenset(term_ids.values())},
         {"customer": customer_term},
     )
     assert d.edge_type == EdgeType("CHILD_OF", "customer", "customer", hierarchical=True)
