@@ -208,6 +208,43 @@ def test_a_refused_command_field_is_null_with_its_error_and_the_table_field_stil
     ]
 
 
+def test_a_refused_command_fields_error_is_told_as_a_client_is_told_it(model, monkeypatch):
+    """REQ-2087: the field's error rides a 200, so its message and params are the client text --
+    a secret in the refusal reaches the client as the bare marker."""
+    from provisa.api.engine_error_names import client_text
+    from provisa.core.secrets import resolve_secrets
+    from provisa.security import redaction
+
+    variable, secret = "J_MIXED_FIELD_SECRET", "s3cr3t-mixed-field-pw"
+    redaction.reset()
+    monkeypatch.setenv(variable, secret)
+    assert resolve_secrets(f"${{env:{variable}}}", credential=True) == secret
+    detail = f"Metric 'x' not found at {secret}"
+
+    async def refuse(name, args, _state, role_id):
+        raise ApiError(404, "schema.metric_not_found", detail, metric=secret)
+
+    monkeypatch.setattr(mutations, "invoke_tracked_function", refuse)
+    try:
+        response = _query(model, f"{{ {COMMAND_FIELD} {TABLE_FIELD} {{ id }} }}")
+        told = client_text(detail)
+    finally:
+        redaction.reset()
+    body = orjson.loads(bytes(response.body))
+    assert told == f"Metric 'x' not found at {redaction.CLIENT_MARKER}"
+    assert body["errors"] == [
+        {
+            "message": told,
+            "path": [COMMAND_FIELD],
+            "extensions": {
+                "code": "schema.metric_not_found",
+                "params": {"metric": redaction.CLIENT_MARKER},
+            },
+        }
+    ]
+    assert secret not in json.dumps(body)
+
+
 def test_a_table_only_query_is_still_kept_as_a_plan(model):
     plans = _PlanRecorder()
     _query(model, f"{{ {TABLE_FIELD} {{ id }} }}", plan_request=plans)

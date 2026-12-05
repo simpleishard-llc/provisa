@@ -208,7 +208,9 @@ async def put_command_rows(tree: exp.Expr, role_id: str, state: Any) -> exp.Expr
             # REQ-2001: a VOID command's call yields nothing and keeps every row: one row of
             # no column the statement reads.
             keep = exp.select(exp.alias_(exp.Literal.number(1), "_void"))
-            table.replace(exp.Subquery(this=keep, alias=exp.TableAlias(this=table.alias_or_name)))
+            # REQ-913: named by the call's own alias Identifier, as a parse of the text names it.
+            alias = exp.TableAlias(this=table.args["alias"].this.copy())
+            table.replace(exp.Subquery(this=keep, alias=alias))
             continue
         returned = set(rows[0]) if rows else set(yields)
         missing = [c for c in yields if c not in returned]

@@ -254,6 +254,27 @@ async def test_a_void_call_in_a_statement_over_no_rows_answers_none(state):
     assert rows == []
 
 
+async def test_a_void_call_s_relation_is_named_as_a_parse_names_it(state):
+    # REQ-913: the compiled entry governs this tree itself, never a parse of its text. The void
+    # call's relation was aliased with a bare str, which governance's whole-row read took for
+    # an Identifier ("'str' object has no attribute 'quoted'", TCK Call1 [4]).
+    import sqlglot.expressions as exp
+
+    from provisa.api.data.cypher_commands import put_command_rows
+    from provisa.cypher.parser import parse_cypher
+    from provisa.gql.label_map import CypherLabelMap
+    from provisa.gql.translator import cypher_to_sql
+
+    graph = CypherLabelMap(nodes={}, relationships={})
+    query = "UNWIND [] AS name CALL test.doNothing() RETURN name"
+    sql_ast, _, _ = cypher_to_sql(parse_cypher(query), graph, {})
+    tree = await put_command_rows(sql_ast, "reader", state)
+    parsed = sqlglot.parse_one(tree.sql(dialect="postgres"), read="postgres")
+    built = [alias.this for alias in tree.find_all(exp.TableAlias)]
+    assert built == [alias.this for alias in parsed.find_all(exp.TableAlias)]
+    assert all(isinstance(name, exp.Identifier) for name in built)
+
+
 async def test_a_call_of_a_command_with_outputs_in_a_statement_names_what_it_yields(state):
     with pytest.raises(ApiError, match="name the columns it returns with YIELD"):
         await _composed("UNWIND [1] AS x CALL test.my.proc('Stefan', 1) RETURN x", state)

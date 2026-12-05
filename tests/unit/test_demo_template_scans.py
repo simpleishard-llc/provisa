@@ -124,12 +124,19 @@ def test_a_rebuild_loads_the_carried_scans_after_its_apply(tmp_path, monkeypatch
         asked.append(carried)
         return []
 
+    async def unwrite_builtin_code(conn):
+        # REQ-2267: the model store's built-in code records, cleared after the apply
+        # (tests/unit/test_sandbox_builtin_code.py covers it against a model store).
+        asked.append("unwrite_builtin_code")
+
     monkeypatch.setattr(config_loader, "rebuild_from_config", rebuild_from_config)
+    monkeypatch.setattr(demo_templates, "_unwrite_builtin_code", unwrite_builtin_code)
     _demo(tmp_path, [{"scan": _RULE}])
     _carried(tmp_path)
     asyncio.run(demo_templates.rebuild_template(tmp_path, None, None, None))
     assert asked == [
-        {"reset": True, "carried_runs": None, "carried_scans": carry.scans_path(tmp_path)}
+        {"reset": True, "carried_runs": None, "carried_scans": carry.scans_path(tmp_path)},
+        "unwrite_builtin_code",
     ]
 
 

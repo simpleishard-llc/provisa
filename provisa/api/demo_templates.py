@@ -470,9 +470,34 @@ async def rebuild_template(directory: Path, seed: Any, conn: Any, engine: Any) -
             raise ValueError(f"the bundle carries no scans ({scans.name}): rebuild it")
     # REQ-1919 (amended 2026-11-23): a template keeps the full rebuild, so every sandbox starts
     # exactly from its demo's bundle; a demo organisation's boot keeps its admin's work.
-    return await rebuild_from_config(
+    unreachable = await rebuild_from_config(
         seed, conn, engine, reset=True, carried_runs=carried, carried_scans=scans
     )
+    await _unwrite_builtin_code(conn)
+    return unreachable
+
+
+async def _unwrite_builtin_code(conn: Any) -> None:
+    """REQ-2267, REQ-2006: every built-in source the rebuilt model holds, as no save has written its
+    code. The rebuild declares its configuration's sources afresh, but keeps the seeded ones
+    (graphql-demo) with the content hash an earlier build recorded, and a template's folder may be
+    fresh (a node with a fresh disk under a shared control plane, warm_ready): its code was then
+    not there, and the build refused the source by both hashes. Each is written again into the
+    template's own folder at this build's startup seed, as a config-declared built-in is
+    (codesource.attach.seed_config_declared_builtin)."""
+    from sqlalchemy import select, update
+
+    from provisa.codesource.builtin import is_builtin, unwritten
+    from provisa.core.schema_org import sources
+
+    rows = (
+        await conn.execute_core(select(sources.c.id, sources.c.type, sources.c.mapping))
+    ).fetchall()
+    for source_id, source_type, mapping in rows:
+        if is_builtin(source_type, mapping):
+            await conn.execute_core(
+                update(sources).where(sources.c.id == source_id).values(mapping=unwritten(mapping))
+            )
 
 
 async def write_declared_settings(model_db: Any, seed: Any) -> None:  # REQ-2006, REQ-2057

@@ -45,6 +45,7 @@ from provisa.core import request_deadline
 from provisa.core.read_refusal import ReadRefused
 from provisa.core.parameter_binding import ParameterBindingRefused
 from provisa.core.statement_warnings import collecting, raised, warn
+from provisa.api.engine_error_names import client_text, client_value
 from provisa.api.errors import ApiError
 from provisa.cache import encoded
 from provisa.cache.middleware import build_cache_headers
@@ -869,11 +870,12 @@ def _without_root_fields(document, sels: list):
 
 def _field_error(field: str, exc: ApiError) -> dict:
     """A root field's error in the GraphQL ``errors`` list: its message, the field's path, and the
-    error's code and params under ``extensions`` (GraphQL spec, "Errors")."""
+    error's code and params under ``extensions`` (GraphQL spec, "Errors"). Its text and params are
+    told as a client is told them (REQ-2087): the 200 passes the error-response middleware."""
     return {
-        "message": str(exc.detail),
+        "message": client_text(str(exc.detail)),
         "path": [field],
-        "extensions": {"code": exc.code, "params": exc.params},
+        "extensions": {"code": exc.code, "params": client_value(exc.params)},
     }
 
 
