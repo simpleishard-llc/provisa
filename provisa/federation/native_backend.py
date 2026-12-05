@@ -1240,16 +1240,13 @@ class NativeEngineBackend(EngineBackend):
         session = EngineSession(
             rt.connection, dialect=self.dialect, placeholder=self._cache_bind_placeholder
         )
-        # A runtime whose run() shares this one DBAPI connection across executor threads declares
-        # the lock it holds per statement (SqlAlchemyFederationRuntime._con_lock): PyMySQL's
-        # connection is not shareable between threads, and two statements in flight on it put its
-        # replies out of sequence and close its socket (REQ-1912, REQ-2236). The session is held
-        # under the same lock. A runtime that declares none serializes its connection itself.
-        con_lock = getattr(rt, "_con_lock", None)
-        if con_lock is None:
-            yield session
-            return
-        with con_lock:
+        # Every runtime declares the lock its run() holds on this connection (``connection_lock``),
+        # and the session is held under it: a runtime whose run() shares one DBAPI connection
+        # across executor threads (SqlAlchemyFederationRuntime: PyMySQL's connection is not
+        # shareable between threads, and two statements in flight on it put its replies out of
+        # sequence and close its socket, REQ-1912, REQ-2236) declares that lock; the others declare
+        # none. A runtime that declares nothing raises AttributeError naming the attribute.
+        with rt.connection_lock:
             yield session
 
     def _materialize_store_ref(self, state: Any) -> str | None:

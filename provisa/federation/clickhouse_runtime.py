@@ -864,6 +864,12 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         for ClickHouse — see ensure_materialize_attached."""
         return self._backend
 
+    @property
+    def connection_lock(self) -> contextlib.AbstractContextManager[Any]:
+        """The lock the API-result cache terminal (``NativeEngineBackend.isolated_sync``) holds on
+        ``connection`` for its block: none, since run() holds no lock on ``connection`` either."""
+        return contextlib.nullcontext()
+
     def ensure_materialize_attached(self) -> str:
         """ClickHouse reaches an external materialization store via CREATE DATABASE ENGINE=PostgreSQL,
         and the API-result cache write expects a cursor-style terminal — not yet wired for ClickHouse.

@@ -179,6 +179,14 @@ class SqlAlchemyFederationRuntime:  # REQ-825, REQ-840, REQ-905
         ``cursor()`` into the store, and run() executes against it."""
         return self._con
 
+    @property
+    def connection_lock(self) -> threading.Lock:
+        """The lock run() holds per statement on ``connection``, which the API-result cache
+        terminal (``NativeEngineBackend.isolated_sync``) holds for its block: run() shares this one
+        DBAPI connection across executor threads, and PyMySQL's connection is not shareable
+        between threads (REQ-1912, REQ-2236)."""
+        return self._con_lock
+
     # -- execution -------------------------------------------------------------
 
     def run_sync(self, sql: str, params: list | None = None) -> ResultStream:
