@@ -1313,10 +1313,16 @@ async def _save_metric(
                     params={"metric": input.name},
                 )
             require_domains(info, reads | (replaced or set()))
-            if named is None and not creating:
+            if not creating:
                 stored = await metric_repo.get(cast("Connection", conn), input.name)
                 assert stored is not None  # replaced is not None: the metric exists
-                model = model.model_copy(update={"visible_to": list(stored["visible_to"])})
+                # REQ-1320: from_fact is server-owned -- only a fact's registration sets it, and
+                # MetricInput carries no such field -- so an update explicitly keeps the stored
+                # marker; a create is hand-authored, from_fact None.
+                kept: dict = {"from_fact": stored["from_fact"]}
+                if named is None:
+                    kept["visible_to"] = list(stored["visible_to"])
+                model = model.model_copy(update=kept)
             await metric_repo.upsert(cast("Connection", conn), model)
             # REQ-1318: every registered view whose view_metrics spec references this
             # metric regenerates its stored view_sql against the UPDATED definition.
