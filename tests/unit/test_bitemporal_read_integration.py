@@ -32,7 +32,6 @@ from provisa.mv.bitemporal import (
     BitemporalSpec,
     as_of_view_map,
     parse_as_of,
-    timestamp_node,
     view_read,
 )
 from provisa.mv.models import MVDefinition
@@ -120,8 +119,8 @@ async def _materialize(monkeypatch, mode: str):
     registry.register(mv)
 
     # Deterministic system-time stamps so as-of boundaries are known.
-    stamps = iter(timestamp_node(datetime.fromisoformat(t)) for t in TS)
-    monkeypatch.setattr(refresh_mod, "_stamp", lambda _system_ts: next(stamps))
+    stamps = iter(datetime.fromisoformat(t) for t in TS)
+    monkeypatch.setattr(refresh_mod, "_now", lambda: next(stamps))
 
     for rows in (STEP1, STEP2, STEP3):
         con.execute("DELETE FROM base")

@@ -26,9 +26,14 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from tests.helpers import RendersTrees
 from tests.unit.test_governed_sql_engine_internals import _state as gov_state
 
 pytestmark = pytest.mark.asyncio
+
+
+class _Engine(SimpleNamespace, RendersTrees):
+    """The engine stand-in: its attributes as given, and the physical-tree face (REQ-913)."""
 
 
 class _ControlPlane:
@@ -81,9 +86,8 @@ async def test_a_role_without_meta_reading_a_source_with_no_connection_never_rea
     # The runtime the pipeline reads this environment's unbound sources from: none here.
     state._active_runtime = lambda: SimpleNamespace(unbound_sources=frozenset())
     # The engine the read is routed to: it plans the statement (nothing here executes it).
-    state.federation_engine = SimpleNamespace(
+    state.federation_engine = _Engine(
         engine=SimpleNamespace(catalog_qualified=True),
-        transpile_physical=lambda sql, *, generated: sql,
         dialect="trino",
     )
     monkeypatch.setattr(app_mod, "state", state, raising=False)

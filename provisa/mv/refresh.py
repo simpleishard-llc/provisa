@@ -56,12 +56,17 @@ log = logging.getLogger(__name__)
 _tracer = _get_tracer(__name__)
 
 
+def _now() -> datetime:
+    """The wall clock in UTC: a live refresh's system time (REQ-1162)."""
+    return datetime.now(timezone.utc)
+
+
 def _stamp(system_ts: datetime | None) -> exp.Expr:
     """A refresh's system-time stamp as a TIMESTAMP literal node: ``system_ts`` (a calendar
-    boundary, REQ-1166/1167), else the wall clock in UTC. Refreshes are serialized per MV and
-    spaced by refresh_interval, so successive stamps strictly increase — which is what the
+    boundary, REQ-1166/1167), else the wall clock (:func:`_now`). Refreshes are serialized per MV
+    and spaced by refresh_interval, so successive stamps strictly increase — which is what the
     append-only reconstruction relies on to order versions (REQ-1162)."""
-    return timestamp_node(system_ts if system_ts is not None else datetime.now(timezone.utc))
+    return timestamp_node(system_ts if system_ts is not None else _now())
 
 
 # -- REQ-1901: MV writes into an embedded DuckDB-file store go through its broker ----------------

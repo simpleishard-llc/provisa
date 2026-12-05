@@ -45,10 +45,15 @@ from provisa.audit.context import audit_identity_scope
 from provisa.cache.store import NoopCacheStore
 from provisa.compiler.directives import NO_CACHE_HINT, cache_hint_for
 from provisa.pgwire import _pipeline, governed_plan
+from tests.helpers import RendersTrees
 from tests.unit.test_buffered_auto_threshold import _decision
 from tests.unit.test_governed_sql_engine_internals import _state as gov_state
 
 pytestmark = pytest.mark.asyncio
+
+
+class _Engine(SimpleNamespace, RendersTrees):
+    """The engine stand-in: its attributes as given, and the physical-tree face (REQ-913)."""
 
 
 def _table(name: str, key: str = "id", table_id: int = 1, alias=None) -> dict:
@@ -97,11 +102,10 @@ def planning(monkeypatch):
     state.source_pools = SimpleNamespace(source_ids=["pg"], has=lambda sid: sid == "pg")
     state.response_cache_store = NoopCacheStore()
     state.settings_overrides = {}
-    state.federation_engine = SimpleNamespace(
+    state.federation_engine = _Engine(
         dialect="duckdb",
         connectors={},  # no connector for neo4j: the engine cannot attach it
         engine=SimpleNamespace(name="duckdb", catalog_qualified=True, connectors={}),
-        transpile_physical=lambda sql, *, generated: sql,
     )
     monkeypatch.setattr(app_mod, "state", state, raising=False)
     with (

@@ -22,9 +22,14 @@ from collections.abc import Iterator
 import pytest
 import sqlglot.dialects.dialect as sqlglot_dialect
 
-from provisa.transpiler.transpile import _duckdb_form
+from provisa.transpiler.transpile import _duckdb_form, written
 
 pytestmark = pytest.mark.unit
+
+
+def _form_text(pg_sql: str, generated: bool) -> str:
+    """The DuckDB form, derived afresh (no kept tree), as the one render writes it (REQ-913)."""
+    return written(_duckdb_form.__wrapped__(pg_sql, generated), "duckdb")
 
 
 def _relationship(members: int) -> str:
@@ -51,7 +56,7 @@ def read_texts(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
 
 
 def test_the_written_form_is_never_read_again(read_texts: list[str]) -> None:
-    written = _duckdb_form.__wrapped__(_relationship(40), True)
+    written = _form_text(_relationship(40), True)
     assert max(len(text) for text in read_texts) < len(written) / 2
 
 
@@ -66,7 +71,7 @@ def test_a_member_adds_no_reading(read_texts: list[str]) -> None:
 
 
 def test_the_form_keeps_each_members_own_value() -> None:
-    written = _duckdb_form.__wrapped__(_relationship(3), True)
+    written = _form_text(_relationship(3), True)
     for column in ("c0", "c1", "c2"):
         assert f'TO_JSON(a."{column}")' in written, written
 
@@ -74,4 +79,4 @@ def test_the_form_keeps_each_members_own_value() -> None:
 def test_a_length_the_list_step_writes_is_told_apart_like_any_other() -> None:
     # cardinality is written as len, by name; the step after it tells a list from a text and a
     # blob only on the typed node DuckDB's parser reads that name as.
-    assert "TYPEOF" in _duckdb_form.__wrapped__("SELECT cardinality(x) AS n FROM t", False)
+    assert "TYPEOF" in _form_text("SELECT cardinality(x) AS n FROM t", False)
