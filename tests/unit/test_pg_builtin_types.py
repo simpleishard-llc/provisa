@@ -31,7 +31,7 @@ from tests.unit.pgwire import wire_cells as wire
 from provisa.api.admin.introspect import _pg_column_typing
 from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
-from provisa.compiler.native_subtype import mark_subtype_reads
+from tests.sql_text import mark_subtype_reads
 from provisa.compiler.schema_gen import SchemaInput, generate_schema
 from provisa.compiler.type_map import (
     FILTER_TYPE_MAP,
@@ -55,7 +55,8 @@ from provisa.core.ir_types import (
     to_ir,
     to_sqlalchemy,
 )
-from provisa.federation.replica_address import ReplicaRoute, ReplicaRoutes, address_replicas
+from provisa.federation.replica_address import ReplicaRoute, ReplicaRoutes
+from tests.helpers import addressed_sql as address_replicas
 from provisa.federation.residency import resolve_landing_args
 from provisa.pgwire.catalog_data import _PG_OID_ATTR_META, pg_type_rows
 from provisa.pgwire.catalog_pg17 import TYPES
@@ -283,7 +284,7 @@ def test_a_projected_subtyped_column_is_read_through_its_form_under_its_own_name
 
 
 def test_a_timetz_orders_as_its_own_type_not_as_its_text():
-    from provisa.compiler.native_subtype import mark_subtype_operations
+    from tests.sql_text import mark_subtype_operations
 
     sql = 'SELECT "h"."id" FROM "public"."hosts" AS "h" ORDER BY "h"."opened"'
     marked = mark_subtype_operations(sql, {("public", "hosts"): {"opened": "timetz"}})

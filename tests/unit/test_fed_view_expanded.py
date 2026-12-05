@@ -122,7 +122,7 @@ async def _route_expanded(views_read: tuple[int, ...]) -> list[dict]:
         patch("provisa.api_source.engine_cache.cache_location"),
     ):
         await _optimize_and_route(
-            _EXPANDED,
+            sqlglot.parse_one(_EXPANDED, read="postgres"),
             _EXPANDED,
             gov_ctx,
             ctx,

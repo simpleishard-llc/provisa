@@ -26,7 +26,8 @@ import pytest
 import respx
 from sqlalchemy import insert, select
 
-from provisa.api.data.materialization import _materialize_api_to_engine_cache, statement_scratch
+from provisa.api.data.materialization import statement_scratch
+from tests.sql_text import materialize_api_to_engine_cache as _materialize_api_to_engine_cache
 from provisa.api_source import engine_cache, fill_cache
 from provisa.api_source.models import ApiColumn, ApiColumnType, ApiEndpoint, ParamType
 from provisa.api_source.openapi_endpoint import (

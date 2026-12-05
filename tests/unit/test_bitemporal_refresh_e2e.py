@@ -18,16 +18,16 @@ from types import SimpleNamespace
 
 import pytest
 
-from tests.helpers import hold_registered_tables, build_through_a_stand_in_pipeline
+from tests.helpers import RendersTrees, hold_registered_tables, build_through_a_stand_in_pipeline
 
 from provisa.executor.result import QueryResult
-from provisa.mv.bitemporal import BitemporalSpec, reconstruct_as_of_sql
+from provisa.mv.bitemporal import BitemporalSpec, reconstruct_as_of
 from provisa.mv.models import MVDefinition
 from provisa.mv.refresh import _target_ref, refresh_mv
 from provisa.mv.registry import MVRegistry
 
 
-class DuckEngine:
+class DuckEngine(RendersTrees):
     """A minimal FederationEngine stand-in that actually EXECUTES SQL on DuckDB."""
 
     # The engine it stands for names a catalog in its SQL (REQ-1730).
@@ -40,7 +40,7 @@ class DuckEngine:
         self.con = con
 
     def engine_physical(self, sql):
-        return self.address_replicas(sql)
+        return sql
 
     def address_replicas(self, sql):
         return sql  # this stand-in's tables are all read where the statement names them
@@ -82,7 +82,8 @@ async def _refresh(engine: DuckEngine, mv: MVDefinition, registry: MVRegistry) -
 
 
 def _current(engine: DuckEngine, mv: MVDefinition) -> set[tuple]:
-    sql = reconstruct_as_of_sql(_target_ref(mv), mv.bitemporal, ["id", "region", "amount"], None)
+    read = reconstruct_as_of(mv.stored_table(), mv.bitemporal, ["id", "region", "amount"], None)
+    sql = read.sql(dialect="duckdb")
     return set(engine.con.execute(sql).fetchall())
 
 

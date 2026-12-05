@@ -25,6 +25,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
+from tests.helpers import engine_plan, RendersTrees
 import duckdb
 import pytest
 
@@ -49,7 +50,7 @@ COLS = ["id", "region", "amount"]
 TARGET = '"memory"."main"."mv_month_snap"'
 
 
-class _DuckEngine:
+class _DuckEngine(RendersTrees):
     """A minimal engine shim over an in-memory DuckDB connection (execute_engine + dialect)."""
 
     dialect = "duckdb"
@@ -63,7 +64,7 @@ class _DuckEngine:
     engine = SimpleNamespace(catalog_qualified=True)
 
     def engine_physical(self, sql):
-        return self.address_replicas(sql)
+        return sql
 
     def address_replicas(self, sql):
         return sql  # this stand-in's tables are all read where the statement names them
@@ -103,12 +104,9 @@ def _one_pipeline(monkeypatch):
     test_mv_governed_build's subject; this test's is the calendar's seal and the append it lands."""
     from provisa.federation import query_residency
     from provisa.pgwire import _pipeline
-    from provisa.transpiler.router import Route
 
     async def _govern_and_route(sql, _role_id, **_kw):
-        return SimpleNamespace(
-            route=Route.ENGINE, physical_sql=sql, exec_params=None, columns=None
-        )  # columns: no column transform (REQ-2131)
+        return engine_plan(sql)  # columns: no column transform (REQ-2131)
 
     async def _resident(_state, _plan):
         return None

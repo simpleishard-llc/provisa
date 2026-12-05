@@ -14,7 +14,7 @@ this subclass supplies the PgFederationRuntime and the psycopg driver error type
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import psycopg2
 import psycopg2.errors
@@ -22,6 +22,9 @@ import psycopg2.errors
 from provisa.core.read_refusal import ReadRefused
 from provisa.federation.native_backend import NativeEngineBackend
 from provisa.federation.pg_runtime import PgFederationRuntime
+
+if TYPE_CHECKING:
+    import sqlglot.expressions as exp
 
 _log = logging.getLogger(__name__)
 
@@ -194,13 +197,14 @@ class PgBackend(NativeEngineBackend):
         runtime = getattr(self, "_runtime", None)
         return runtime is not None and runtime.matches_fuzzy
 
-    def transpile_physical(self, pg_sql: str, *, generated: bool) -> str:  # REQ-902
-        """Postgres physical SQL, then collapse JSON_OBJECT colon syntax into flat json_build_object so
-        nested-relationship queries survive pg_duckdb's transparent DuckDB execution path (REQ-902).
-        json_build_object is valid in plain Postgres too, so this is unconditional for the pg engine."""
-        from provisa.transpiler.transpile import transpile
+    def lower_physical(self, pg: str | exp.Expr, *, generated: bool) -> exp.Expr:  # REQ-902
+        """Postgres physical tree, its JSON_OBJECT colon syntax collapsed into flat
+        json_build_object so nested-relationship queries survive pg_duckdb's transparent DuckDB
+        execution path (REQ-902). json_build_object is valid in plain Postgres too, so this is
+        unconditional for the pg engine."""
+        from provisa.transpiler.transpile import lowered
 
-        return transpile(pg_sql, self.dialect, generated=generated, json_build_object=True)
+        return lowered(pg, self.dialect, generated=generated, json_build_object=True)
 
     def _new_runtime(self) -> Any:
         dsn = self.engine.default_materialize_store()

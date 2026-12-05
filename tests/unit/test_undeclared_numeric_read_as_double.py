@@ -198,7 +198,8 @@ def test_the_shape_of_the_governed_statement_says_double_precision():
     """So pgwire's Describe and its Execute agree, and no read path casts afterwards."""
     from types import SimpleNamespace
 
-    from provisa.compiler.result_shape import RegisteredType, derive_result_shape
+    from provisa.compiler.result_shape import RegisteredType
+    from tests.sql_text import derive_result_shape
 
     columns = {
         1: [

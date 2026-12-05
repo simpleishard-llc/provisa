@@ -671,7 +671,7 @@ class TestFederationHints:
 
     async def test_mv_rewrite_skips_stale_mv(self):
         # REQ-275: a statement no fresh view answers is left to its tables
-        from provisa.mv.view_reinject import reinject
+        from tests.sql_text import reinject
 
         sql = 'SELECT "t0"."id" FROM "pg"."public"."orders" AS "t0"'
         assert reinject(sql, [], CompilationContext()) is None
@@ -680,7 +680,7 @@ class TestFederationHints:
         # REQ-276: a governed join a fresh view covers reads the view
         from provisa.compiler.sql_types import TableMeta
         from provisa.mv.models import JoinPattern, MVDefinition, MVStatus, TableIdentity
-        from provisa.mv.view_reinject import reinject
+        from tests.sql_text import reinject
 
         sql = (
             'SELECT "t0"."id", "t1"."name" '

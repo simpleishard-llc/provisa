@@ -32,6 +32,8 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+    import sqlglot.expressions as exp
+
     from provisa.executor.result import QueryResult, ResultStream
     from provisa.executor.session import EngineSession, StoreBrokerSession
     from provisa.federation.engine import FederationEngine
@@ -90,7 +92,7 @@ class EngineBackend:
     def unreconciled(self) -> dict[tuple[str, str], BaseException]:
         """(source_id, table_name) -> why its replica could not be reconciled (REQ-826). A read
         that names such a table is refused where its tables are addressed
-        (``replica_address.address_replicas``) — per table: a sibling table of the same source
+        (``replica_address.addressed_replicas``) — per table: a sibling table of the same source
         is read as usual."""
         return self._unreconciled
 
@@ -116,34 +118,58 @@ class EngineBackend:
             )
         return dialect
 
-    def transpile_physical(self, pg_sql: str, *, generated: bool) -> str:
-        """Transpile governed PostgreSQL-dialect SQL to the engine's physical dialect. Native
-        engines use the plain SQLGlot transpile to their dialect; the Trino backend overrides with
-        its dialect-specific rewrite pipeline. Callers reach this through the seam so they never
-        hardcode a specific engine's dialect. ``generated``: see ``transpiler.transpile``."""
-        from provisa.transpiler.transpile import transpile
+    def statement(self, pg_sql: str) -> exp.Expr:
+        """``pg_sql``, governed PostgreSQL-dialect SQL, as the tree :meth:`lower_physical` lowers
+        (REQ-913): read as PostgreSQL. An engine whose lowering reads some call as its own form
+        reads it so here (DuckDB's)."""
+        import sqlglot
 
-        return transpile(pg_sql, self.dialect, generated=generated, engine_kind=self.engine_kind)
+        # REQ-913: client-statement -- the statement as a caller of the engine seam holds it,
+        # read once where it enters; every step after this reads and writes the tree.
+        return sqlglot.parse_one(pg_sql, read="postgres")
 
-    def transpile_typed(self, pg_sql: str, column_types: Any, *, generated: bool) -> str:
-        """``transpile_physical`` for an engine whose dialect writes a construct by its operands'
+    def lower_physical(self, pg: str | exp.Expr, *, generated: bool) -> exp.Expr:
+        """Governed PostgreSQL-dialect SQL lowered to the engine's physical tree, ready for the one
+        render (:meth:`render_physical`). Native engines take the plain lowering to their dialect;
+        the Trino backend its own pipeline, headed by its routines' writer node. A tree ``pg``
+        (:meth:`statement`) is this call's and is changed in place. ``generated``: see
+        ``transpiler.transpile``."""
+        from provisa.transpiler.transpile import lowered
+
+        return lowered(pg, self.dialect, generated=generated, engine_kind=self.engine_kind)
+
+    def lower_typed(self, pg: str | exp.Expr, column_types: Any, *, generated: bool) -> exp.Expr:
+        """:meth:`lower_physical` for an engine whose dialect writes a construct by its operands'
         types (``typed_columns.TYPED_DIALECTS``: Db2, SAP HANA), handed the registered
-        ``column_types`` of the tables ``pg_sql`` reads (REQ-2236)."""
-        from provisa.transpiler.transpile import transpile
+        ``column_types`` of the tables ``pg`` reads (REQ-2236)."""
+        from provisa.transpiler.transpile import lowered
 
-        return transpile(
-            pg_sql,
+        return lowered(
+            pg,
             self.dialect,
             column_types=column_types,
             generated=generated,
             engine_kind=self.engine_kind,
         )
 
-    def exact_reads(self, state: Any, physical_sql: str) -> str:
-        """``physical_sql`` with each read an engine would round at its source made exact there
-        (REQ-2167). An engine whose reads keep a source's values as they are changes nothing."""
+    def render_physical(self, tree: exp.Expr) -> str:
+        """The engine's physical tree written in its dialect: the one render (REQ-913)."""
+        from provisa.transpiler.transpile import written
+
+        return written(tree, self.dialect)
+
+    def transpile_physical(self, pg_sql: str, *, generated: bool) -> str:
+        """:meth:`lower_physical`, rendered: for a statement no read routes (an ops view written
+        by hand). Callers reach the engine through ``EngineRuntime.transpile_physical``, which
+        addresses what a statement reads first."""
+        return self.render_physical(self.lower_physical(pg_sql, generated=generated))
+
+    def exact_reads(self, state: Any, physical: exp.Expr) -> exp.Expr:
+        """The physical tree with each read an engine would round at its source made exact there
+        (REQ-2167), changed in place. An engine whose reads keep a source's values as they are
+        changes nothing."""
         del state
-        return physical_sql
+        return physical
 
     @property
     def has_otel_catalog(self) -> bool:
@@ -1065,19 +1091,23 @@ class TrinoBackend(EngineBackend):
 
         return frozenset(OPS_TABLES)
 
-    def transpile_physical(self, pg_sql: str, *, generated: bool) -> str:
+    def lower_physical(self, pg: str | exp.Expr, *, generated: bool) -> exp.Expr:
+        """Trino's physical tree, headed by the writer node that writes the routines it calls
+        ahead of it (``pg_forms_geometric.RoutinesHead``)."""
         from provisa.federation.trino_connectors import trino_utc_wall_columns
-        from provisa.transpiler.transpile import transpile_to_trino
+        from provisa.transpiler.pg_forms_geometric import RoutinesHead
+        from provisa.transpiler.transpile import trino_lowered
 
         from provisa.api.app import state
 
         # REQ-2050: an instant Trino reads as a plain TIMESTAMP is an output at UTC with its zone.
-        return transpile_to_trino(
-            pg_sql,
+        tree = trino_lowered(
+            pg,
             generated=generated,
             utc_wall=trino_utc_wall_columns(state),
             label_columns=getattr(state, "prometheus_label_columns", None),
         )
+        return RoutinesHead(this=tree)
 
     def _store_catalog_named(self, state: Any, name: str, dsn: str) -> str:
         """Register (once per process) and return the catalog Trino reads the store ``dsn`` under

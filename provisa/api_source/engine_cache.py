@@ -640,19 +640,16 @@ def rewrite_from_cache(
     return tree.sql(dialect="postgres")
 
 
-def rewrite_all_from_cache(  # REQ-318, REQ-309, REQ-327
-    sql: str,
+def rewrite_all_from_cache(  # REQ-318, REQ-309, REQ-327, REQ-913
+    tree: exp.Expr,
     cache_rewrites: dict[str, tuple["CacheLocation", str]],
-) -> str:
-    """Replace ALL API-backed table references with their cache table equivalents.
+) -> exp.Expr:
+    """Replace ALL API-backed table references of the statement ``tree`` with their cache table
+    equivalents, in place; the statement returned is ``tree``.
 
     cache_rewrites maps physical table name (tbl.name) → (CacheLocation, cache_table_name).
     All matching tables in FROM/JOIN clauses are rewritten; unmatched tables are left as-is.
-    A statement SQLGlot cannot parse raises, as in :func:`rewrite_from_cache`.
     """
-    if not cache_rewrites:
-        return sql
-    tree = sqlglot.parse_one(sql, dialect="postgres")
     for tbl in tree.find_all(exp.Table):
         if tbl.name in cache_rewrites:
             orig_name = tbl.name
@@ -665,7 +662,7 @@ def rewrite_all_from_cache(  # REQ-318, REQ-309, REQ-327
             tbl.set("catalog", exp.to_identifier(loc.catalog))
             tbl.set("db", exp.to_identifier(loc.schema))
             tbl.set("this", exp.to_identifier(cache_tbl, quoted=True))
-    return tree.sql(dialect="postgres")
+    return tree
 
 
 def schedule_drop(  # REQ-318, REQ-309, REQ-327

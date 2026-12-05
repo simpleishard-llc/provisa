@@ -23,7 +23,8 @@ import duckdb
 import pytest
 from sqlglot import exp
 
-from provisa.mv.aggregate_catalog import derive_shape, rewrite_aggregate_query, rewrite_over
+from provisa.mv.aggregate_catalog import derive_shape
+from tests.sql_text import rewrite_aggregate_query, rewrite_over
 from provisa.mv.models import MVDefinition, MVStatus
 
 _RELATION = ("sales_pg", "public", "orders")

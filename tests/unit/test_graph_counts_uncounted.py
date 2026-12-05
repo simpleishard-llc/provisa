@@ -15,6 +15,9 @@ from __future__ import annotations
 
 import logging
 
+import sqlglot
+import sqlglot.expressions as exp
+
 
 from provisa.api.rest.cypher_router import _total, _uncounted, cypher_error
 
@@ -82,7 +85,7 @@ async def test_a_parameterized_table_is_uncounted_and_the_other_labels_are_count
     from provisa.api.app import state
     from provisa.api.rest import cypher_router
     from provisa.compiler import sql_rewrite
-    from provisa.compiler.nf_extractor import apply_dropped_tables
+    from tests.sql_text import apply_dropped_tables
     from provisa.cypher import parser
     from provisa.executor.result import QueryResult
     from provisa.pgwire import _pipeline
@@ -103,9 +106,9 @@ async def test_a_parameterized_table_is_uncounted_and_the_other_labels_are_count
     # The Cypher is handed to the statement builder as it is (stubbed above).
     monkeypatch.setattr(parser, "parse_cypher", lambda cypher: cypher)
 
-    def ast_sql(cypher: str) -> str:
+    def ast_sql(cypher: str) -> exp.Expr:
         table = "assignments_by_breed" if ":AssignmentsByBreed)" in cypher else "breed"
-        return f"SELECT COUNT(*) AS cnt FROM {table}"
+        return sqlglot.parse_one(f"SELECT COUNT(*) AS cnt FROM {table}")
 
     async def _govern(sql, role_id, **kw):
         # The pipeline's own refusal of a read that leaves a required parameter without a value.
@@ -163,9 +166,9 @@ async def test_a_label_governance_refuses_is_uncounted_and_the_other_labels_are_
     monkeypatch.setattr(sql_rewrite, "make_semantic_sql", lambda sql, ctx: sql)
     monkeypatch.setattr(parser, "parse_cypher", lambda cypher: cypher)
 
-    def ast_sql(cypher: str) -> str:
+    def ast_sql(cypher: str) -> exp.Expr:
         table = "kept" if ":Kept)" in cypher else "breed"
-        return f"SELECT COUNT(*) AS cnt FROM {table}"
+        return sqlglot.parse_one(f"SELECT COUNT(*) AS cnt FROM {table}")
 
     refusal = "Relation 'pet_store.stores_1' is not a registered table"
 

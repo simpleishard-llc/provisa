@@ -271,11 +271,11 @@ def test_a_repeated_statement_is_lowered_and_keyed_once_not_per_execution(pgwire
     lowered: list[str] = []
     redacted: list[str] = []
     first_run: list[tuple[int, int]] = []
-    real_normalize, real_redact = sql_rewrite.normalize_table_refs, stage_trace.redact_sql
+    real_normalize, real_redact = sql_rewrite.normalized_tables, stage_trace.redact_sql
 
-    def _normalize(text, ctx):
-        lowered.append(text)
-        return real_normalize(text, ctx)
+    def _normalize(tree, ctx):
+        lowered.append(tree.sql(dialect="postgres"))
+        return real_normalize(tree, ctx)
 
     def _redact(text):
         redacted.append(text)
@@ -290,12 +290,12 @@ def test_a_repeated_statement_is_lowered_and_keyed_once_not_per_execution(pgwire
         finally:
             await conn.close()
 
-    sql_rewrite.normalize_table_refs = _normalize
+    sql_rewrite.normalized_tables = _normalize
     stage_trace.redact_sql = _redact
     try:
         rows = asyncio.run(_run())
     finally:
-        sql_rewrite.normalize_table_refs = real_normalize
+        sql_rewrite.normalized_tables = real_normalize
         stage_trace.redact_sql = real_redact
     assert rows == [[(1, "us-east")], [(3, "eu-west")], [(2, "us-west")]]
     # The first execution lowers the statement (its catalog-physical and its direct form) and

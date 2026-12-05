@@ -19,12 +19,10 @@ import pytest
 
 from provisa.compiler.nf_extractor import (
     drop_joined_table,
-    drop_union_branches_for_table,
-    extract_nf_args,
-    find_api_table_names,
     left_join_table_names,
     where_referenced_tables,
 )
+from tests.sql_text import drop_union_branches_for_table, extract_nf_args, find_api_table_names
 
 
 def _extract(sql, params):

@@ -240,7 +240,8 @@ def test_a_generated_camel_case_parameter_column_is_read_by_the_name_the_store_h
     from provisa.compiler.introspect import ColumnMetadata
     from provisa.compiler.rls import RLSContext
     from provisa.compiler.schema_gen import SchemaInput
-    from provisa.compiler.sql_rewrite import lower_to_catalog_physical, make_semantic_sql
+    from provisa.compiler.sql_rewrite import make_semantic_sql
+    from tests.sql_text import lower_to_catalog_physical
     from provisa.compiler.stage2 import apply_governance, build_governance_context
     from provisa.synthetic.datasets import as_generated
 
@@ -299,7 +300,10 @@ def test_a_generated_camel_case_parameter_column_is_read_by_the_name_the_store_h
     con.execute('INSERT INTO syn."default".get_pet_by_id SELECT i, i % 5 + 1 FROM range(20) t(i)')
 
     def read(sql: str) -> list[tuple]:
-        governed = apply_governance(make_semantic_sql(sql, ctx), gov)
+        governed = apply_governance(
+            make_semantic_sql(sqlglot.parse_one(sql, read="postgres"), ctx).sql(dialect="postgres"),
+            gov,
+        )
         lowered = lower_to_catalog_physical(governed, ctx)
         return con.execute(
             sqlglot.transpile(lowered, read="postgres", write="duckdb")[0]
@@ -357,7 +361,7 @@ async def test_an_unavailable_table_is_refused_as_that_before_the_api_stage(monk
     state = SimpleNamespace(replica_routes=routes)
     with pytest.raises(TableNotAvailable, match="'pet_by_id' is not available in a Test"):
         await _pipeline._optimize_and_route(
-            "SELECT 1",
+            sqlglot.parse_one("SELECT 1", read="postgres"),
             "SELECT 1",
             None,
             None,

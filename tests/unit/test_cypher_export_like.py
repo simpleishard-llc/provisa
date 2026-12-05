@@ -78,7 +78,12 @@ def test_an_exported_like_answers_as_its_sql_does(model, op, pattern):
     )
     [own] = compile_query(document, ctx, {"p": pattern})
     expected = sorted(permits.answer(own.sql, own.params, model, rows))
-    cypher = semantic_sql_to_cypher(make_semantic_sql(own.sql, ctx), lm, ctx, params=own.params)
+    cypher = semantic_sql_to_cypher(
+        make_semantic_sql(own.statement_tree.copy(), ctx).sql(dialect="postgres"),
+        lm,
+        ctx,
+        params=own.params,
+    )
     assert cypher is not None and "=~" in cypher, cypher
     assert sorted(permits.cypher_answer(cypher, model, rows)) == expected, cypher
 

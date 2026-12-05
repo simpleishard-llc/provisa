@@ -143,13 +143,12 @@ async def neo4j_query_v2(  # REQ-345, REQ-346, REQ-347, REQ-349, REQ-350, REQ-35
 
     sql_ast = apply_graph_rewrites(sql_ast, graph_vars, label_map)
 
+    semantic_tree = make_semantic_sql(sql_ast, ctx)
     try:
-        sql_str = sql_ast.sql(dialect="postgres")
+        semantic_sql = semantic_tree.sql(dialect="postgres")
     except Exception as exc:
         log.exception("Cypher SQL render failed")
         return _error_response(f"SQL generation failed: {exc}", "DatabaseError")
-
-    semantic_sql = make_semantic_sql(sql_str, ctx)
     resolved_params = [body.parameters.get(name) for name in ordered_params]
 
     # REQ-544: the statement's `// @provisa cache` opt-in, the request's x-provisa-cache headers

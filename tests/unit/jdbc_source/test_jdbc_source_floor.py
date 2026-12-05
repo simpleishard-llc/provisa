@@ -136,7 +136,7 @@ def _state(table: dict, **kw) -> SimpleNamespace:
 
 
 async def test_a_required_column_left_out_is_refused_naming_the_table_and_column():
-    from provisa.api.data.materialization import _materialize_api_to_engine_cache
+    from tests.sql_text import materialize_api_to_engine_cache as _materialize_api_to_engine_cache
 
     state = _state(_table(("region", True)))
     with patch("provisa.jdbc_source.table.read", AsyncMock()) as ran:
@@ -165,7 +165,7 @@ def shop(tmp_path, monkeypatch):
 
 
 async def test_a_supplied_column_reads_one_select_and_its_rows_land_for_the_statement(shop):
-    from provisa.api.data.materialization import _materialize_api_to_engine_cache
+    from tests.sql_text import materialize_api_to_engine_cache as _materialize_api_to_engine_cache
     from provisa.executor.pool import SourcePool
 
     pool = SourcePool()

@@ -20,7 +20,8 @@ from __future__ import annotations
 import pytest
 import sqlglot
 
-from provisa.compiler.sql_rewrite import iso_to_epoch, translate_epoch_temporal_columns
+from provisa.compiler.sql_rewrite import iso_to_epoch
+from tests.sql_text import translate_epoch_temporal_columns
 
 _MS = {("s", "t"): {"ts": ("ms", "timestamptz")}}
 

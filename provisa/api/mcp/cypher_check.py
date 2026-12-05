@@ -98,7 +98,7 @@ async def check_graph_read(state: Any, role_id: str, query: str) -> GraphRead:
     columns = graph_columns(graph_vars)
     role = effective_domain_access_role(role_id, state.roles)
     violations = validate_sql(
-        make_semantic_sql(sql_ast.sql(dialect="postgres"), surface.context),
+        make_semantic_sql(sql_ast, surface.context),
         surface.context,
         role_governance(state, surface, role_id),
         role,

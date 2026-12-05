@@ -561,6 +561,17 @@ class _Engine:
 
         return transpile_to_duckdb(pg_sql, generated=False)
 
+    def physical_tree(self, pg_sql: str, *, generated: bool = False):
+        """The DuckDB physical tree (``EngineRuntime.physical_tree``, REQ-913)."""
+        from provisa.transpiler.transpile import duckdb_lowered
+
+        return duckdb_lowered(pg_sql, generated=generated)
+
+    def render(self, tree) -> str:
+        from provisa.transpiler.transpile import written
+
+        return written(tree, "duckdb")
+
 
 @pytest.fixture
 def engine_pipeline(pipeline, monkeypatch):
@@ -725,7 +736,11 @@ async def test_the_kept_engine_form_follows_the_optimized_text_and_the_engine(en
 
     async def _rewritten(exec_sql, governed_sql, gov_ctx, ctx, state, role_id, **kwargs):
         out = await _engine_route(exec_sql, governed_sql, gov_ctx, ctx, state, **kwargs)
-        return (exec_sql.replace("$1", "$1 AND 1 = 1"), out[1], True, *out[3:])
+        import sqlglot
+
+        # The optimize stage hands on a tree; the rewrite is stated as text here and read back.
+        rewritten = exec_sql.sql(dialect="postgres").replace("$1", "$1 AND 1 = 1")
+        return (sqlglot.parse_one(rewritten, read="postgres"), out[1], True, *out[3:])
 
     with patch.object(p.mod, "_optimize_and_route_cached", new=AsyncMock(side_effect=_rewritten)):
         rewritten = await p.mod._govern_and_route_compiled(
@@ -738,8 +753,8 @@ async def test_the_kept_engine_form_follows_the_optimized_text_and_the_engine(en
     assert "1 = 1" in rewritten.physical_sql and "1 = 1" not in first.physical_sql
 
     class _Other(_Engine):
-        def transpile_physical(self, pg_sql: str, *, generated: bool = False) -> str:
-            return "/* other engine */ " + pg_sql
+        def render(self, tree) -> str:
+            return "/* other engine */ " + super().render(tree)
 
     p.state.federation_engine = _Other()
     swapped = await p.mod._govern_and_route_compiled(

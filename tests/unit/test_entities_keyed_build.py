@@ -156,3 +156,31 @@ def test_another_source_joins_by_a_name_equal_to_an_authoritative_rows(con):
     [(table, column, raw, hub, score, match)] = _links(con, "support", entity="inquiry")
     assert (table, column, raw, hub, match) == ("tickets", "topic", "PRICE", _key(con, "1"), "name")
     assert 0 < score < 1
+
+
+def test_rung_4_authoritative_rows_are_never_fuzzy_candidates_and_link_by_the_earliest_rung(con):
+    # REQ-2281 (amended 2026-12-04): each authoritative row is resolved by its key (rung 4), so no
+    # later rung sees it: two similar subjects are never fuzzy candidates of each other. A ticket
+    # joined to inquiry 2 by an identity relationship (rung 1) links there, though its topic
+    # equals inquiry 1's subject (rung 5).
+    con.execute("UPDATE inquiries SET subject = 'price quote' WHERE id = 1")
+    con.execute("UPDATE inquiries SET subject = 'price quotes' WHERE id = 2")
+    con.execute("CREATE TABLE tickets (tid INTEGER, inquiry_id INTEGER, topic VARCHAR)")
+    con.execute("INSERT INTO tickets VALUES (7, 2, 'PRICE QUOTE')")
+    space = "inquiries.id"
+    key = _g("store", "inquiries", "id", KEY_ROLE, key_columns=("id",), locators=(("id", space),))
+    subject = _g("store", "inquiries", "subject", "name", key_columns=("id",))
+    topic = _g(
+        "support",
+        "tickets",
+        "topic",
+        "name",
+        key_columns=("tid",),
+        locators=(("inquiry_id", space),),
+    )
+    entity = Entity("inquiry", kind="keyed", canonical=("inquiries.id",), fuzzy_threshold=0.8)
+    _refresh(con, [key, subject, topic], entity=entity)
+    assert [r for r in _links(con, "store", entity="inquiry") if r[5] == "fuzzy"] == []
+    assert [r[3:] for r in _links(con, "support", entity="inquiry")] == [
+        (_key(con, "2"), 1.0, "exact")
+    ]

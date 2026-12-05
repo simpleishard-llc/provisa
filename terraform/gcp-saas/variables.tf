@@ -407,6 +407,16 @@ variable "email_api_key" {
   sensitive   = true
 }
 
+# REQ-2379: the live govdata demos (gleif among them) read AskAmerica live, at demo run time, on
+# the sandbox tier; their configs reference the key as ${env:ASKAMERICA_API_KEY}. No default: a
+# deployment that runs the sandbox tier states it, and a tier started without it refuses those
+# demos naming the variable.
+variable "askamerica_api_key" {
+  description = "AskAmerica API key the sandbox tier's live govdata demos read with (ASKAMERICA_API_KEY)."
+  type        = string
+  sensitive   = true
+}
+
 variable "mail_from_address" {
   description = "Sender for outbound invite mail."
   type        = string

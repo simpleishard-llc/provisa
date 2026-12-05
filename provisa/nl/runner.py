@@ -765,14 +765,18 @@ def non_strict_sql(sql: str, ctx: Any) -> str:
     """Non-strict NL's statement for the model's ``sql``: its semantic SQL, opting out of the
     relationship guard (REQ-603) -- the bypass takes effect only for a role whose flag allows it.
     Strict NL's SQL never carries the opt-out."""
-    from provisa.compiler.sql_rewrite import make_semantic_sql, rewrite_semantic_to_physical
+    import sqlglot
+
+    from provisa.compiler.sql_rewrite import lowered_to_physical, make_semantic_sql
 
     # Queries are always expressed in semantic SQL with {schema}.{table} using the
     # logical domain schema (e.g. pet_store.users), never the physical schema (default).
     # The model may emit bare or physical-schema refs; normalize to physical first to
     # qualify every table, then lift to the semantic domain form for display/execution.
     # _execute_sql re-runs make_semantic_sql, so semantic input round-trips correctly.
-    return f"{GUARD_OPT_OUT}\n{make_semantic_sql(rewrite_semantic_to_physical(sql, ctx), ctx)}"
+    # REQ-913: client-statement -- the model's SQL, read once where it enters the pipeline.
+    physical = lowered_to_physical(sqlglot.parse_one(sql, read="postgres"), ctx)
+    return f"{GUARD_OPT_OUT}\n{make_semantic_sql(physical, ctx).sql(dialect='postgres')}"
 
 
 def _nl_cypher_compiler(

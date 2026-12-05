@@ -93,7 +93,7 @@ def _semantic(meta, query: str):  # noqa: F811
     _schema, ctx, _con = meta
     root = _compiled(meta, query)
     assert root.params == []
-    return root, make_semantic_sql(root.sql, ctx)
+    return root, make_semantic_sql(root.statement_tree.copy(), ctx).sql(dialect="postgres")
 
 
 def _answered(root, rows) -> list[dict]:
