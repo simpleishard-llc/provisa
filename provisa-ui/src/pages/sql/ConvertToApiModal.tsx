@@ -18,6 +18,7 @@ import { useNavigate } from "react-router-dom";
 import { Alert, Button, Code, Group, Loader, Tabs, Text, Title } from "@mantine/core";
 import { ExternalLink } from "lucide-react";
 import { convertSql } from "../../api/admin";
+import { FormFooter } from "../../components/form/FormLayout";
 import { ModalLayout } from "../../components/modal/ModalLayout";
 import { GLYPH } from "../../components/relationships/queryGlyphs";
 import { convertedLinks, type Converted, type ConvertSurface } from "./convertLinks";
@@ -65,6 +66,8 @@ export function ConvertToApiModal({
   }, [sql, role, t]);
 
   const surfaceName = (s: ConvertSurface) => t(`relationshipRow.queryLinks.surfaces.${s}`);
+  const inView = answer.kind === "done" ? answer.converted.find((c) => c.surface === tab) : undefined;
+  const shown = inView !== undefined && "text" in inView ? inView : undefined;
 
   return (
     <ModalLayout
@@ -107,24 +110,9 @@ export function ConvertToApiModal({
           {answer.converted.map((c) => (
             <Tabs.Panel key={c.surface} value={c.surface} pt="sm">
               {"text" in c ? (
-                <>
-                  <Code block style={CODE_STYLE} data-testid={`sql-convert-query-${c.surface}`}>
-                    {c.text}
-                  </Code>
-                  <Group justify="flex-end" mt="sm">
-                    <Button
-                      size="xs"
-                      leftSection={<ExternalLink size={12} />}
-                      data-testid={`sql-convert-open-${c.surface}`}
-                      onClick={() => {
-                        onClose();
-                        navigate(c.link.to, { state: c.link.state });
-                      }}
-                    >
-                      {t("sqlConvert.open", { surface: surfaceName(c.surface) })}
-                    </Button>
-                  </Group>
-                </>
+                <Code block style={CODE_STYLE} data-testid={`sql-convert-query-${c.surface}`}>
+                  {c.text}
+                </Code>
               ) : (
                 <Alert color="gray" data-testid={`sql-convert-none-${c.surface}`}>
                   <Text size="sm">
@@ -142,6 +130,24 @@ export function ConvertToApiModal({
           ))}
         </Tabs>
       )}
+      {/* REQ-1968: the dialog's action row, at the start of its button bar: the open link of the
+          tab in view, when that surface has an equivalent. */}
+      <FormFooter
+        action={
+          shown !== undefined && (
+            <Button
+              leftSection={<ExternalLink size={14} />}
+              data-testid={`sql-convert-open-${shown.surface}`}
+              onClick={() => {
+                onClose();
+                navigate(shown.link.to, { state: shown.link.state });
+              }}
+            >
+              {t("sqlConvert.open", { surface: surfaceName(shown.surface) })}
+            </Button>
+          )
+        }
+      />
     </ModalLayout>
   );
 }
