@@ -30,12 +30,12 @@ from provisa.transpiler.node_names import pg_type_name
 
 from provisa.core.pg_error import PostgresError
 from provisa.pgwire.catalog_data import (
-    _CATALOG_TABLE_NAMES,
-    _INTERCEPT_SCHEMAS,
     _KNOWN_SETTINGS,
     _TABLE_MAP,
 )
-from provisa.pgwire.catalog_pg17 import FUNCTION_RETURNS, RELATIONS
+from provisa.pgcatalog_core.statements import CATALOG_NAMES as _CATALOG_TABLE_NAMES
+from provisa.pgcatalog_core.statements import CATALOG_SCHEMAS as _INTERCEPT_SCHEMAS
+from provisa.pgcatalog_core.pg17 import FUNCTION_RETURNS, RELATIONS
 from provisa.pgwire.catalog_server_answers import ANSWERED as SERVER_ANSWERED
 from provisa.pgwire.catalog_types import one_column_function
 from provisa.core.pg_error import from_engine

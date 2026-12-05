@@ -21,7 +21,7 @@ from __future__ import annotations
 import re
 
 from provisa.compiler.sql_where import META_QUERY_NAME
-from provisa.pgwire.catalog_pg17_tables import create_relation, insert_rows
+from provisa.pgcatalog_core.relations import create_relation, insert_rows
 
 from typing import TYPE_CHECKING
 
@@ -369,7 +369,7 @@ def catalog_constraint_rows(ctx, idx: CatalogIndex) -> list[tuple]:
 
 
 def _populate_pg_constraint(db, ctx, idx: CatalogIndex) -> list[tuple]:
-    create_relation(db, "pg_catalog", "pg_constraint")
+    create_relation(db, "pg_catalog", "pg_constraint", "_pg_constraint")
     constraint_rows = catalog_constraint_rows(ctx, idx)
     if constraint_rows:
         db.executemany(

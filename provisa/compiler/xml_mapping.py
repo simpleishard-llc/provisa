@@ -242,7 +242,7 @@ def _type_name(oid: int, database: str) -> str:
     known = _XML_TYPE_NAMES.get(oid)
     if known is not None:
         return known
-    from provisa.pgwire.catalog_pg17 import TYPES
+    from provisa.pgcatalog_core.pg17 import TYPES
 
     entry = TYPES[oid]
     return _multipart("UDT", database, entry[0], entry[1])

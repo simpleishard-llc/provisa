@@ -3,7 +3,7 @@
 # Canary: 51c9e0a7-2d84-4b3f-9e16-a7c4d2f80b39
 #
 # This source code is licensed under the Business Source License 1.1
-"""Generate provisa/pgwire/catalog_pg17_abbrevs.py from a real PostgreSQL 17: the time zone
+"""Generate provisa/pgcatalog_core/pg17_abbrevs.py from a real PostgreSQL 17: the time zone
 abbreviations pg_timezone_abbrevs lists, PostgreSQL's Default set (REQ-2167). They are its
 configuration, not the IANA release's, so they are read from PostgreSQL itself.
 
@@ -20,7 +20,7 @@ import shlex
 import subprocess
 from pathlib import Path
 
-OUT_PATH = Path("provisa/pgwire/catalog_pg17_abbrevs.py")
+OUT_PATH = Path("provisa/pgcatalog_core/pg17_abbrevs.py")
 
 _ABBREVS_SQL = (
     "select json_agg(json_build_array(abbrev, utc_offset::text, is_dst) order by abbrev) "

@@ -36,7 +36,8 @@ from provisa.transpiler.node_names import pg_type_name
 from provisa.compiler.result_shape import _pg_column_name, name_as_postgres
 from provisa.core.pg_enum import SourceEnum
 from provisa.pgwire.cast_types import record_text
-from provisa.pgwire.catalog_pg17 import RELATION_CLASS, RELATIONS, TYPES
+from provisa.pgcatalog_core.pg17 import RELATION_CLASS, RELATIONS, TYPES
+from provisa.pgcatalog_core.statements import CATALOG_SCHEMAS, addressed, cte_names, relation_of
 from provisa.pgwire.catalog_pin import asked_relations, narrow_kinds
 from provisa.pgwire.catalog_server_answers import as_written, input_check, input_failure
 from provisa.pgwire.catalog_types import one_column_function, scalar_function_row
@@ -46,12 +47,8 @@ from provisa.transpiler.metadata_facts import CatalogFacts
 from provisa.transpiler.metadata_functions import expand
 from provisa.transpiler.metadata_views import catalog_view_name
 
-#: The schemas a client names a catalog in.
-INTERCEPT_SCHEMAS = frozenset(schema for schema, _ in RELATIONS)
-CATALOG_NAMES = frozenset(name for _, name in RELATIONS)
 _META = "meta"
 _PG = "pg_catalog"
-_IS = "information_schema"
 
 #: The set-returning functions a client's catalog SQL reads in FROM, each of its arguments alone or
 #: of what every PostgreSQL ships. Any other function in FROM is refused as a relation (V006).
@@ -204,21 +201,6 @@ def _read(sql: str) -> exp.Expr:
 # --- names ---------------------------------------------------------------------------------------
 
 
-def _relation_of(db: str, name: str) -> tuple[str, str] | None:
-    """The catalog relation a statement's ``db.name`` addresses: a bare name is pg_catalog's first,
-    PostgreSQL's search path having it first."""
-    if db:
-        return (db, name) if (db, name) in RELATIONS else None
-    for schema in (_PG, _IS):
-        if (schema, name) in RELATIONS:
-            return schema, name
-    return None
-
-
-def _cte_names(tree: exp.Expr) -> frozenset[str]:
-    return frozenset(c.alias.lower() for c in tree.find_all(exp.CTE))
-
-
 def _surface_rows() -> dict[tuple[str, str], list[dict[str, object]]]:
     """The rows no view can hold: a process's extension surfaces (REQ-892), which its environment
     enables. Empty unless a deployment opts in."""
@@ -279,21 +261,16 @@ def _with_rows(relation: tuple[str, str], view: str, rows: list[dict[str, object
 
 def _addressed(table: exp.Table, cte_names: frozenset[str], extra: Mapping) -> exp.Expr:
     """``table`` as the view of the relation it names; the table itself when it names none."""
-    db = (table.db or "").lower()
-    name = (table.name or "").lower()
-    if not db and name in cte_names:
-        return table
-    relation = _relation_of(db, name)
-    if relation is None:
-        return table
-    view = catalog_view_name(*relation)
-    # The statement's own name still qualifies its columns (pg_class.oid).
-    alias = table.args.get("alias") or exp.TableAlias(this=exp.to_identifier(name))
-    if relation in extra:
-        return exp.Subquery(this=_with_rows(relation, view, extra[relation]), alias=alias)
-    addressed = exp.table_(view, db=_META)
-    addressed.set("alias", alias)
-    return addressed
+
+    def place(relation: tuple[str, str], alias: exp.TableAlias) -> exp.Expr:
+        view = catalog_view_name(*relation)
+        if relation in extra:
+            return exp.Subquery(this=_with_rows(relation, view, extra[relation]), alias=alias)
+        kept = exp.table_(view, db=_META)
+        kept.set("alias", alias)
+        return kept
+
+    return addressed(table, cte_names, place)
 
 
 #: The two a view holds as text (provisa.api._pg_catalog_views).
@@ -638,7 +615,7 @@ def _from_relations(select: exp.Select) -> list[tuple[exp.Table, tuple[str, str]
         if not isinstance(source, exp.Table):
             continue
         db, name = (source.db or "").lower(), source.name.lower()
-        relation = _VIEW_RELATIONS.get(name) if db == _META else _relation_of(db, name)
+        relation = _VIEW_RELATIONS.get(name) if db == _META else relation_of(db, name)
         if relation is not None:
             found.append((source, relation))
     return found
@@ -1085,7 +1062,7 @@ def _rewriter(request: CatalogRequest, cte_names: frozenset[str]):
                 assert answered is not None
                 return _named(answered, node, column)
             qualifier = node.args.get("db")
-            if qualifier is not None and qualifier.name.lower() in INTERCEPT_SCHEMAS:
+            if qualifier is not None and qualifier.name.lower() in CATALOG_SCHEMAS:
                 return exp.column(node.name, table=node.table)
         return node
 
@@ -1130,7 +1107,7 @@ def address(sql: str, request: CatalogRequest) -> tuple[str, frozenset[str] | No
         read_oid_literals(tree)  # REQ-2236: oidin's error, before any function is given the oid
         _coerce_reg_comparisons(tree)
         _result_regs(tree)
-        routed = tree.transform(_rewriter(request, _cte_names(tree)))
+        routed = tree.transform(_rewriter(request, cte_names(tree)))
         # REQ-2204: a one-column set-returning function's alias names its column on every engine;
         # a scalar function in FROM is its one row.
         routed = routed.transform(

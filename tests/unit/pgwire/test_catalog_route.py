@@ -20,7 +20,7 @@ import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.pgwire.catalog import classify
-from provisa.pgwire.catalog_pg17 import RELATIONS
+from provisa.pgcatalog_core.pg17 import RELATIONS
 from provisa.pgwire.catalog_route import CatalogRequest, addressed_statement
 from provisa.transpiler.metadata_facts import catalog_facts
 from provisa.transpiler.metadata_functions import MetadataFunctionRefused
