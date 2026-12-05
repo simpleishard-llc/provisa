@@ -422,15 +422,15 @@ def _text_line(body: bytes) -> bytes:
 # -- a read of a function -------------------------------------------------------------------------
 
 
-def _bound(sql: str, params: list | None) -> str:
-    """``sql`` with its positional parameters as the literals they are bound to."""
+def _bound(tree: exp.Expr, params: list | None) -> exp.Expr:
+    """The statement ``tree`` (this session's own, parsed from the engine's text) with its
+    positional parameters as the literal nodes of the values they are bound to, in place."""
     if not params:
-        return sql
-    tree = sqlglot.parse_one(sql, read="postgres")
+        return tree
     for node in list(tree.find_all(exp.Parameter, exp.Placeholder)):
         index = int(str(node.this.this if isinstance(node.this, exp.Expr) else node.this))
         node.replace(exp.convert(params[index - 1]))
-    return tree.sql(dialect="postgres")
+    return tree
 
 
 def _wire(value: Any, kind: str) -> Any:
@@ -526,6 +526,8 @@ class FrontSession(Session):
         if re.match(r"^\s*SHOW\s+", sql, re.IGNORECASE):
             name = sql.strip().rstrip(";").split()[-1]
             return SimpleQueryResult(name, _SHOWN.get(name.lower(), ""), BVType.TEXT)
+        # REQ-913: client-statement -- the engine's statement enters the sidecar as PostgreSQL
+        # text; parsed once here, and its read of a function hands residual the tree.
         tree = sqlglot.parse_one(sql, read="postgres")
         functions = [
             t.name
@@ -538,7 +540,7 @@ class FrontSession(Session):
             raise ValueError(
                 f"a statement reads one function's table at a time; this one reads {sorted(set(functions))}"
             )
-        return self._read(functions[0], _bound(sql, params))
+        return self._read(functions[0], _bound(tree, params))
 
     def _cursor_statement(self, sql: str, params: list | None) -> QueryResult | None:
         """DECLARE, FETCH and CLOSE of a cursor (postgres_fdw reads a foreign table through
@@ -573,17 +575,15 @@ class FrontSession(Session):
             return StatusResult("CLOSE CURSOR")
         return None
 
-    def _read(self, function: str, sql: str) -> "ArrowResult":
+    def _read(self, function: str, tree: exp.Expr) -> "ArrowResult":
         table = self.catalog.names[function]
         # Its inputs are the statement's own conditions on its parameters' columns; what it asks
         # of the rows is the function's read context (REQ-2100).
-        given = residual.nf_given(sql, "postgres", function)
+        given = residual.nf_given(tree, function)
         parameters = table["parameters"]
         names = [p["parameter"] for p in parameters]
         args = [_wire(given.get(p["parameter"]), p["type"]) for p in parameters]
-        context = residual.read_context(
-            sql, "postgres", function, [c["name"] for c in table["columns"]]
-        )
+        context = residual.read_context(tree, function, [c["name"] for c in table["columns"]])
         schema = pa.ipc.open_stream(pa.py_buffer(base64.b64decode(table["schema"]))).schema
         catalog = self.catalog
 
@@ -618,9 +618,7 @@ class FrontSession(Session):
             ),
         )
         self.worker.settle_bounds()  # REQ-2267: a sidecar's DuckDB under the bounds as they are now
-        reader = residual.answer(
-            sql, "postgres", function, residual.with_arguments(rows, arguments)
-        )
+        reader = residual.answer(tree, function, residual.with_arguments(rows, arguments))
         return ArrowResult(reader, _cancel=counted_gen.close)
 
 
