@@ -26,7 +26,6 @@ from dataclasses import dataclass
 from collections.abc import Callable
 from typing import Any
 
-import sqlglot
 from sqlglot import expressions as exp
 
 from provisa.core.numeric_type import numeric_size
@@ -82,10 +81,6 @@ def wide_numeric_tables(state: Any) -> Addressed:
     return found
 
 
-def _quoted(name: str) -> str:
-    return '"' + name.replace('"', '""') + '"'
-
-
 def _columns_read(tree: exp.Expr, table: exp.Table) -> set[str] | None:  # pyright: ignore[reportPrivateImportUsage]
     """The columns ``tree`` reads of ``table``, or None when it may read every one (a star of
     it, or a column it does not qualify, which may be any table's)."""
@@ -107,12 +102,20 @@ def _columns_read(tree: exp.Expr, table: exp.Table) -> set[str] | None:  # pyrig
 
 def _source_select(schema: str, table: str, held: WideTable, names: list[str]) -> str:
     """The PostgreSQL statement that reads ``names`` of ``schema.table``, each wide one cast
-    there."""
-    selected = ", ".join(
-        f"{_quoted(c)}::{held.wide[c]} AS {_quoted(c)}" if c in held.wide else _quoted(c)
+    there: built as a tree and written once, the text ``postgres_query`` sends the source."""
+    columns = [
+        exp.alias_(
+            exp.cast(
+                exp.column(c, quoted=True), exp.DataType.build(held.wide[c], dialect="postgres")
+            ),
+            exp.to_identifier(c, quoted=True),
+        )
+        if c in held.wide
+        else exp.column(c, quoted=True)
         for c in names
-    )
-    return f"SELECT {selected} FROM {_quoted(schema)}.{_quoted(table)}"
+    ]
+    source = exp.select(*columns).from_(exp.table_(table, db=schema, quoted=True))
+    return source.sql(dialect="postgres")
 
 
 class NotAttached(RuntimeError):
@@ -120,22 +123,18 @@ class NotAttached(RuntimeError):
 
 
 def exact_numeric_reads(
-    duck_sql: str,
+    physical: exp.Expr,
     wide: Addressed,
     remote_of: Callable[[tuple[str, str, str]], tuple[str, str, str] | None],
-) -> str:
-    """``duck_sql`` with each table holding a wide numeric read through ``postgres_query`` on the
-    remote it stands for (``remote_of``: a view's raw attach alias and remote address)."""
-    if not wide or not any(f'"{name}"' in duck_sql or name in duck_sql for _, _, name in wide):
-        return duck_sql
-    tree = sqlglot.parse_one(duck_sql, read="duckdb")
+) -> exp.Expr:
+    """The DuckDB physical tree with each table holding a wide numeric read through
+    ``postgres_query`` on the remote it stands for (``remote_of``: a view's raw attach alias and
+    remote address), changed in place."""
     targets = [
         t
-        for t in tree.find_all(exp.Table)
+        for t in physical.find_all(exp.Table)
         if (t.catalog, t.db, t.name) in wide and isinstance(t.this, exp.Identifier)
     ]
-    if not targets:
-        return duck_sql
     for table in targets:
         view = (table.catalog, table.db, table.name)
         held = wide[view]
@@ -143,13 +142,19 @@ def exact_numeric_reads(
         if remote is None:
             raise NotAttached(f"{'.'.join(view)} holds an exact numeric but is not attached")
         alias, schema, name = remote
-        read = _columns_read(tree, table)
+        read = _columns_read(physical, table)
         names = [c for c in held.columns if read is None or c in read]
-        source_sql = _source_select(schema, name, held, names).replace("'", "''")
-        replacement = sqlglot.parse_one(
-            f"SELECT * FROM (SELECT * FROM postgres_query('{alias}', '{source_sql}')) "
-            f"AS {_quoted(table.alias_or_name)}",
-            read="duckdb",
-        ).find(exp.Subquery)
+        query = exp.Anonymous(
+            this="postgres_query",
+            expressions=[
+                exp.Literal.string(alias),
+                exp.Literal.string(_source_select(schema, name, held, names)),
+            ],
+        )
+        read_remote = exp.select(exp.Star()).from_(exp.Table(this=query))
+        replacement = exp.Subquery(
+            this=read_remote,
+            alias=exp.TableAlias(this=exp.to_identifier(table.alias_or_name, quoted=True)),
+        )
         table.replace(replacement)
-    return tree.sql(dialect="duckdb")
+    return physical

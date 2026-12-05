@@ -33,6 +33,7 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     import pyarrow as pa
+    import sqlglot.expressions as exp
 
     from provisa.executor.result import QueryResult, ResultStream
     from provisa.federation.engine import FederationEngine
@@ -112,24 +113,31 @@ class EngineRuntime:  # REQ-825, REQ-840
         return self._backend.dialect
 
     def transpile_physical(self, pg_sql: str, *, generated: bool) -> str:
-        """Transpile governed PostgreSQL-dialect SQL to the bound engine's physical dialect —
-        the single seam generic callers use instead of hardcoding a specific engine's dialect.
-        ``generated``: Provisa compiled ``pg_sql`` from a graph IR (Cypher, SPARQL, GraphQL), so a
-        list of lists is a nested list; False is SQL a client wrote (REQ-2236,
-        ``transpiler.transpile``).
+        """Governed PostgreSQL-dialect SQL in the bound engine's physical dialect — the single
+        seam generic callers use instead of hardcoding a specific engine's dialect: the render of
+        :meth:`physical_tree`, the one path (REQ-913)."""
+        return self.render(self.physical_tree(pg_sql, generated=generated))
 
-        REQ-1912: ``pg_sql`` names its tables as the engine addresses them. Each table served
-        from its replica is renamed here to its replica's address, before the dialect transpile:
-        the one place every statement bound for the engine passes, so no surface addresses a
-        replica differently and none reads the source of a table the operator floors."""
+    def render(self, physical: exp.Expr) -> str:
+        """A physical tree (:meth:`physical_tree`) written in the bound engine's dialect: the one
+        render (REQ-913)."""
+        return self._backend.render_physical(physical)
+
+    def physical_tree(self, pg: str | exp.Expr, *, generated: bool) -> exp.Expr:
+        """Governed PostgreSQL-dialect SQL as the bound engine's physical tree (REQ-913): each
+        step a step of the tree, rendered once by :meth:`render`. ``generated``: Provisa compiled
+        ``pg`` from a graph IR (Cypher, SPARQL, GraphQL), so a list of lists is a nested list;
+        False is SQL a client wrote (REQ-2236, ``transpiler.transpile``). A tree ``pg`` is this
+        call's and is changed in place.
+
+        REQ-1912: ``pg`` names its tables as the engine addresses them. Each table served from its
+        replica is renamed here to its replica's address, before the dialect lowering: the one
+        place every statement bound for the engine passes, so no surface addresses a replica
+        differently and none reads the source of a table the operator floors."""
         from provisa.fakes.read_sql import require_fake_engine
 
-        require_fake_engine(pg_sql, self.engine.name, self._backend.computes_fakes)  # REQ-1494
-        from provisa.federation.temp_address import address as address_temp_tables
-
-        # REQ-615: a session's temporary table is read at its address in the engine's store.
-        pg_sql = address_temp_tables(pg_sql, self._state)
-        addressed = self._search_replica_indexes(pg_sql)
+        require_fake_engine(pg, self.engine.name, self._backend.computes_fakes)  # REQ-1494
+        statement = self._addressed(pg)
         from provisa.transpiler.typed_columns import TYPED_DIALECTS
 
         if self._backend.dialect in TYPED_DIALECTS:
@@ -137,41 +145,56 @@ class EngineRuntime:  # REQ-825, REQ-840
             # column types, by the names the addressed statement gives its tables.
             from provisa.federation.typed_transpile import registered_column_types
 
-            physical = self._backend.transpile_typed(
-                addressed,
+            physical = self._backend.lower_typed(
+                statement,
                 registered_column_types(self._state, self.engine),
                 generated=generated,
             )
         else:
-            physical = self._backend.transpile_physical(addressed, generated=generated)
+            physical = self._backend.lower_physical(statement, generated=generated)
         return self._backend.exact_reads(self._state, physical)
 
-    def _search_replica_indexes(self, pg_sql: str) -> str:
-        """``pg_sql`` at its replicas' addresses, each top-k similarity search over a replica
+    def _addressed(self, pg: str | exp.Expr) -> str | exp.Expr:
+        """``pg`` with each of the session's temporary tables at its address in the engine's store
+        (REQ-615) and each replica-served table at its replica's address (REQ-1912), each top-k
+        similarity search over a replica written to read the replica's vector index where this
+        engine reads its store through the store's own SQL (REQ-424). Text that names neither is
+        returned as given, so an engine that keeps its lowering of a statement's text reads it
+        (``transpile.duckdb_lowered``); otherwise the statement is read once (the backend's
+        :meth:`statement`) and every step changes the tree."""
+        from provisa.federation import temp_address
+        from provisa.federation.replica_address import names_a_routed_table
+
+        routes = self._replica_routes()
+        if isinstance(pg, str):
+            # REQ-913: walk-test -- whether the text may name a routed table decides only
+            # whether the statement is read as a tree here.
+            routed = routes is not None and names_a_routed_table(pg, routes)
+            if not routed and not temp_address.applies():
+                return pg
+            tree = self._backend.statement(pg)
+        else:
+            tree = pg
+        temp_address.address(tree, self._state)
+        if routes is not None:
+            self._search_replica_indexes(tree, routes)
+        return tree
+
+    def _search_replica_indexes(self, tree: exp.Expr, routes: Any) -> None:
+        """``tree`` at its replicas' addresses, each top-k similarity search over a replica
         written to read the replica's vector index where this engine reads its store through
         the store's own SQL; the answer then says it is approximate (REQ-424)."""
-        routes = self._replica_routes()
-        if routes is None:
-            return pg_sql
-        from provisa.federation.replica_address import address_replicas
+        from provisa.federation.replica_address import addressed_replicas
+        from provisa.vector.similarity import approximate_index_warning, index_top_k
 
-        from provisa.vector.similarity import approximate_index_warning, index_top_k, mentions
+        if not addressed_replicas(tree, routes):
+            return
+        if not self._backend.indexes_replica_vectors(self._state):
+            return
+        if index_top_k(tree, frozenset(route.target for route in routes.routes.values())):
+            from provisa.core.statement_warnings import warn
 
-        addressed = address_replicas(pg_sql, routes)
-        if (
-            addressed == pg_sql
-            or not mentions(addressed)
-            or not self._backend.indexes_replica_vectors(self._state)
-        ):
-            return addressed
-        from provisa.core.statement_warnings import warn
-
-        searched_sql, searched = index_top_k(
-            addressed, frozenset(route.target for route in routes.routes.values())
-        )
-        if searched:
             warn(approximate_index_warning())
-        return searched_sql
 
     def _replica_routes(self) -> Any:
         """The routes published with the registry (``replica_routing.replica_routes``) for the

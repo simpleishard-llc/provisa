@@ -659,6 +659,7 @@ def _no_column(name: str) -> NoReturn:
     raise AssertionError(f"a template field names no column ({name}): check_template refuses it")
 
 
+_FAKE_PREFIX = "__fake__"
 _FAKED = re.compile(r'"__fake__((?:[^"]|"")+)"')
 
 
@@ -667,12 +668,24 @@ def reads_fakes(sql: str) -> bool:
     return _FAKED.search(sql) is not None
 
 
-def require_fake_engine(sql: str, engine: str, computes_fakes: bool) -> None:
+def require_fake_engine(sql: str | exp.Expr, engine: str, computes_fakes: bool) -> None:
     """Refuse, naming the faked columns, a statement that reads fakes on an engine without the fake
-    functions (REQ-1494: DuckDB and Trino hold them; every other engine refuses by name)."""
+    functions (REQ-1494: DuckDB and Trino hold them; every other engine refuses by name). The
+    statement is its text or its tree."""
     if computes_fakes:
         return
-    names = sorted({m.replace('""', '"') for m in _FAKED.findall(sql)})
+    if isinstance(sql, str):
+        names = sorted({m.replace('""', '"') for m in _FAKED.findall(sql)})
+    else:
+        names = sorted(
+            {
+                ident.name[len(_FAKE_PREFIX) :]
+                for ident in sql.find_all(exp.Identifier)
+                if ident.quoted
+                and ident.name.startswith(_FAKE_PREFIX)
+                and ident.name != _FAKE_PREFIX
+            }
+        )
     if names:
         raise FakeReadRefused(
             f"{', '.join(names)}: faked columns are computed by the engine, and the {engine} "
