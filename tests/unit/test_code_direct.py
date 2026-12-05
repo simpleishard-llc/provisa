@@ -562,13 +562,15 @@ async def test_the_plan_of_a_code_sources_own_read_is_its_complete_dataset(prepa
     from provisa.codesource.proxy import CodeProxy
     from provisa.federation.connector_contract import Read
 
-    read = Read(table=TABLE, name="scores", statement="SELECT id FROM main.scores")
+    read = Read(table=TABLE, name="scores", statement=_tree("SELECT id FROM main.scores"))
     plan = await CodeProxy().plan(_state(), read)
     assert plan.complete_dataset and plan.incomplete_because is None
     # A table read from its landed rows -- a declared landing TTL, or the operator's replica --
     # is no read the code answers whole: the engine reads where it landed.
     landed = Read(
-        table={**TABLE, "cache_ttl": 300}, name="scores", statement="SELECT id FROM main.scores"
+        table={**TABLE, "cache_ttl": 300},
+        name="scores",
+        statement=_tree("SELECT id FROM main.scores"),
     )
     plan = await CodeProxy().plan(_state(), landed)
     assert not plan.complete_dataset and plan.incomplete_because
@@ -727,12 +729,11 @@ async def test_a_code_statement_is_complete_only_when_it_is_read_direct():
 
     target = {**REGIONS, "id": 11, "source_id": "pg", "table_name": "targets"}
     landing = {**TABLE, "cache_ttl": 300}
-    sql = "SELECT s.id FROM main.scores AS s"
-    tree = sqlglot.parse_one(sql, read="postgres")
-    across = await _proxy_plan({"scores-src"}, sql, tree, None, _state((TABLE, target)), (9, 11))
+    tree = sqlglot.parse_one("SELECT s.id FROM main.scores AS s", read="postgres")
+    across = await _proxy_plan({"scores-src"}, tree, None, _state((TABLE, target)), (9, 11))
     assert across == {
         "complete_dataset": False,
         "incomplete": "its tables are read where they landed",
     }
-    landed = await _proxy_plan({"scores-src"}, sql, tree, None, _state((landing,)), (9,))
+    landed = await _proxy_plan({"scores-src"}, tree, None, _state((landing,)), (9,))
     assert landed["complete_dataset"] is False
