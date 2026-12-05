@@ -283,23 +283,216 @@ def _metric_facts(
         _metric_facts(name, ref, metrics[ref], metrics, found)
 
 
+def metric_facts(  # REQ-1319
+    name: str, metric: "Metric", metrics: Mapping[str, "Metric"]
+) -> dict[str, list[str]]:
+    """fact -> the metrics ``name`` is composed of that aggregate over it (itself included when it
+    aggregates columns of its own). More than one fact means the metric is read by drilling across
+    (REQ-1319, amended 2026-12-04, METRICS OF DIFFERENT FACTS COMBINE ACROSS). Unknown names and
+    reference cycles are hard errors naming them."""
+    inlined_metric_expression(name, metric.expression, metrics)
+    found: dict[str, list[str]] = {}
+    _metric_facts(name, name, metric, metrics, found)
+    return found
+
+
 def composed_metric_expression(  # REQ-1318, REQ-1319
     name: str, metric: "Metric", metrics: Mapping[str, "Metric"]
 ) -> Expr:
-    """Metric ``name``'s expression ready to aggregate at one grain: its ``metric()`` references
-    expanded (:func:`inlined_metric_expression`). Every metric it is composed of must aggregate
-    over one fact, so all of them group at the caller's grain in one SELECT; metrics of different
-    facts are refused by name (the expansion would join one fact's rows to the other's)."""
-    inlined = inlined_metric_expression(name, metric.expression, metrics)
-    found: dict[str, list[str]] = {}
-    _metric_facts(name, name, metric, metrics, found)
+    """Metric ``name``'s expression ready to aggregate at one grain in one SELECT: its ``metric()``
+    references expanded (:func:`inlined_metric_expression`). A metric composed of metrics of
+    different facts has no single-SELECT form (it would join one fact's rows to the other's): it
+    is read by drilling across (:func:`expand_metric_query`, :func:`generate_view_metrics_sql`),
+    and asking for it here is refused by name."""
+    found = metric_facts(name, metric, metrics)
     if len(found) > 1:
         said = "; ".join(f"{fact}: {', '.join(names)}" for fact, names in sorted(found.items()))
         raise ValueError(
-            f"metric {name!r}: combines metrics of different facts ({said}); a metric composed "
-            "of metrics reads them from one fact"
+            f"metric {name!r}: combines metrics of different facts ({said}); it is read by "
+            f"drilling across, at metrics.{name} or in a view_metrics spec, not inlined in SQL"
         )
-    return inlined
+    return inlined_metric_expression(name, metric.expression, metrics)
+
+
+class _DrillLegs:  # REQ-1319
+    """The legs of a drill-across read (REQ-1319, amended 2026-12-04, METRICS OF DIFFERENT FACTS
+    COMBINE ACROSS): per fact, the aggregates computed over it, each under its own value column
+    (``v0``, ``v1``, ...). :meth:`term` turns a metric into an expression over those columns,
+    addressed ``<fact>.<vN>``, the subquery each fact's leg is joined under."""
+
+    def __init__(self, metrics: Mapping[str, "Metric"]) -> None:
+        self._metrics = metrics
+        self.by_fact: dict[str, list[tuple[str, Expr]]] = {}
+        self._columns: dict[tuple[str, ...], exp.Column] = {}
+        self.metric_names: dict[str, list[str]] = {}
+
+    def _column(self, fact: str, key: tuple[str, ...], expression: Expr, owner: str) -> exp.Column:
+        if key not in self._columns:
+            alias = f"v{len(self._columns)}"
+            self.by_fact.setdefault(fact, []).append((alias, expression))
+            self._columns[key] = exp.column(alias, table=fact)
+        names = self.metric_names.setdefault(fact, [])
+        if owner not in names:
+            names.append(owner)
+        return self._columns[key].copy()
+
+    def term(self, name: str, metric: "Metric") -> Expr:
+        """``metric`` as an expression over the legs' value columns: a metric of one fact is one
+        value column of that fact's leg; a metric of several is its own expression with each
+        ``metric()`` call replaced by the referenced metric's term and each aggregate over its own
+        columns by a value column of the fact it aggregates (its ``from_fact``, else the first
+        table the aggregate names). A column outside any aggregate is a hard error."""
+        found = metric_facts(name, metric, self._metrics)
+        if len(found) == 1:
+            (fact,) = found
+            inlined = inlined_metric_expression(name, metric.expression, self._metrics)
+            return self._column(fact, ("metric", name), inlined, name)
+        parsed = _parse_expression(name, metric.expression)
+        for col in parsed.find_all(exp.Column):
+            if col.find_ancestor(exp.AggFunc) is None:
+                raise ValueError(
+                    f"metric {name!r}: column {col.sql(dialect=_DIALECT)!r} is outside any "
+                    "aggregate in a metric that combines metrics of different facts"
+                )
+        aggregates = [
+            node
+            for node in parsed.find_all(exp.AggFunc)
+            if node.find_ancestor(exp.AggFunc) is None and node.find(exp.Column) is not None
+        ]
+        for index, node in enumerate(aggregates):
+            first = next(node.find_all(exp.Column))
+            fact = metric.from_fact if metric.from_fact is not None else first.table
+            ref = self._column(fact, ("own", name, str(index)), node.copy(), name)
+            if node is parsed:
+                parsed = ref
+            else:
+                node.replace(ref)
+        for node in list(parsed.find_all(exp.Anonymous)):
+            if node.name.lower() != "metric":
+                continue
+            ref_name = node.expressions[0].this
+            replacement = exp.paren(self.term(ref_name, self._metrics[ref_name]))
+            if node is parsed:
+                parsed = replacement
+            else:
+                node.replace(replacement)
+        return parsed
+
+
+def _resolve_dimension_parts(
+    plan: "_JoinPlan", parts: Sequence[str], base_tables: list[str], *, context: str
+) -> exp.Column:
+    """A dimension named by its dotted parts, resolved in ``plan``: qualified (``table.column`` or
+    a role-playing ``path.table.column``) along the metric dimensions model, or a bare column."""
+    if len(parts) > 1:
+        return plan.resolve_qualified_dimension(parts, base_tables, context=context)
+    return plan.resolve_dimension(parts[0], base_tables, context=context)
+
+
+def _resolve_filter(
+    where: Expr, plan: "_JoinPlan", base_tables: list[str], *, context: str
+) -> Expr:
+    """``where`` with each qualified dimension resolved as it is in the select list, joining
+    along its path (a role-playing dimension filters on the role it names)."""
+    stripped = where.copy()
+    for node in list(stripped.find_all(exp.Dot, exp.Column)):
+        if node.parent is not None and isinstance(node.parent, exp.Dot):
+            continue
+        parts = _dimension_parts(node)
+        if parts is not None and len(parts) > 1:
+            resolved = plan.resolve_qualified_dimension(parts, base_tables, context=context)
+            if node is stripped:
+                stripped = resolved
+            else:
+                node.replace(resolved)
+    return stripped
+
+
+def _drill_across_select(  # REQ-1319
+    legs: _DrillLegs,
+    outputs: Sequence[tuple[str, Expr]],
+    dimensions: Sequence[tuple[Sequence[str], str]],
+    where: Expr | None,
+    tables: Mapping[str, Any],
+    relationships: Sequence[Mapping[str, Any]],
+    *,
+    context: str,
+) -> exp.Select:
+    """The drill-across SELECT (REQ-1319, amended 2026-12-04, METRICS OF DIFFERENT FACTS COMBINE
+    ACROSS): one leg per fact, each aggregating its value columns over its own fact grouped by
+    the requested ``dimensions`` (each ``(parts, output name)``) and filtered by ``where``, both
+    resolved along that fact's own paths; the legs joined on those dimensions; ``outputs`` (each
+    ``(output name, expression over the legs' value columns)``) applied to the joined values.
+
+    The requested dimensions are the ones the legs share: a dimension or filter column a leg's
+    fact does not reach is refused, naming the dimension, the fact and the metrics read from it.
+
+    Join semantics: legs are FULL OUTER JOINed on every requested dimension, matched with IS NOT
+    DISTINCT FROM so a NULL group meets its NULL counterpart, and each output dimension is the
+    COALESCE of the legs' values. A group present in one fact only is kept; a metric whose fact
+    has no rows for that group reads NULL there (the aggregate over no rows, never a substituted
+    value), and the expression over it follows SQL NULL arithmetic. With no dimensions each leg
+    is one row and the legs are CROSS JOINed into the grand total."""
+    subqueries: list[tuple[str, exp.Select]] = []
+    for fact, columns in legs.by_fact.items():
+        names = ", ".join(repr(n) for n in legs.metric_names[fact])
+        leg_context = f"{context}: fact {fact!r} (metrics {names})"
+        base_tables = _metric_base_tables(
+            [(f"{fact} leg", expression) for _, expression in columns], tables, context=context
+        )
+        if fact in base_tables:
+            base_tables.remove(fact)
+            base_tables.insert(0, fact)
+        plan = _JoinPlan(base_tables[0], tables, relationships)
+        for extra in base_tables[1:]:
+            plan.require_table(extra, context=leg_context)
+        select_items: list[exp.Expr] = []
+        group_items: list[exp.Expr] = []
+        for index, (parts, _) in enumerate(dimensions):
+            try:
+                qualified = _resolve_dimension_parts(plan, parts, base_tables, context=leg_context)
+            except ValueError as exc:
+                raise ValueError(
+                    f"{context}: requested grain {'.'.join(parts)} is not reached by fact "
+                    f"{fact!r} (metrics {names}): {exc}"
+                ) from exc
+            select_items.append(exp.alias_(qualified, f"d{index}"))
+            group_items.append(qualified.copy())
+        for alias, expression in columns:
+            select_items.append(exp.alias_(expression.copy(), alias))
+        cond: Expr | None = None
+        if where is not None:
+            try:
+                cond = _resolve_filter(where, plan, base_tables, context=leg_context)
+            except ValueError as exc:
+                raise ValueError(
+                    f"{context}: filter is not reached by fact {fact!r} (metrics {names}): {exc}"
+                ) from exc
+        subqueries.append((fact, plan.build_select(select_items, group_items, cond)))
+
+    out_items: list[exp.Expr] = []
+    for index, (_, out_alias) in enumerate(dimensions):
+        values = [exp.column(f"d{index}", table=fact) for fact, _ in subqueries]
+        merged = values[0] if len(values) == 1 else exp.func("COALESCE", *values)
+        out_items.append(exp.alias_(merged, out_alias))
+    for out_alias, expression in outputs:
+        out_items.append(exp.alias_(expression.copy(), out_alias))
+
+    first_fact, first_select = subqueries[0]
+    out = exp.select(*out_items).from_(first_select.subquery(first_fact))
+    for position, (fact, select) in enumerate(subqueries[1:], start=1):
+        relation = select.subquery(fact)
+        if not dimensions:
+            out = out.join(relation, join_type="cross")
+            continue
+        on: Expr | None = None
+        for index in range(len(dimensions)):
+            prior = [exp.column(f"d{index}", table=f) for f, _ in subqueries[:position]]
+            left = prior[0] if len(prior) == 1 else exp.func("COALESCE", *prior)
+            match = exp.NullSafeEQ(this=left, expression=exp.column(f"d{index}", table=fact))
+            on = match if on is None else exp.and_(on, match)
+        out = out.join(relation, on=on, join_type="full outer")
+    return out
 
 
 def inline_metric_sql(  # REQ-1319
@@ -553,17 +746,11 @@ def expand_metric_query(  # REQ-1317
     if metric is None:
         raise ValueError(f"unknown metric {metric_name!r} (metrics.{metric_name})")
 
-    # REQ-1318/REQ-1319: a metric composed of metrics by metric('name') reads their expressions.
-    parsed_expr = composed_metric_expression(metric_name, metric, metrics)
-    base_tables = _metric_base_tables([(metric_name, parsed_expr)], tables, context="metric query")
-    plan = _JoinPlan(base_tables[0], tables, relationships)
-    for extra in base_tables[1:]:
-        plan.require_table(extra, context=f"metric {metric_name!r}")
-
     relation_names = {metric_name, src.alias} - {""}
+    context = f"metrics.{metric_name}"
 
-    select_items: list[exp.Expr] = []
-    group_items: list[exp.Expr] = []
+    # Each projection: ``value`` (or the metric's name), or a dimension's dotted parts.
+    projections: list[tuple[list[str] | None, str]] = []
     for proj in tree.expressions:
         if isinstance(proj, exp.Star):
             raise ValueError(
@@ -583,24 +770,10 @@ def expand_metric_query(  # REQ-1317
         # table never share an output name.
         default_alias = ".".join(parts) if len(parts) > 2 else parts[-1]
         out_alias = proj.alias if isinstance(proj, exp.Alias) else default_alias
-        if len(parts) == 1 and parts[0] in ("value", metric_name):
-            select_items.append(exp.alias_(parsed_expr.copy(), out_alias))
-        elif len(parts) > 1:
-            # REQ-1319: a dimension named table.column or path.table.column, as the server's
-            # dimension list names it.
-            qualified = plan.resolve_qualified_dimension(
-                parts, base_tables, context=f"metrics.{metric_name}"
-            )
-            select_items.append(exp.alias_(qualified, out_alias))
-            group_items.append(qualified.copy())
-        else:
-            qualified = plan.resolve_dimension(
-                parts[0], base_tables, context=f"metrics.{metric_name}"
-            )
-            select_items.append(exp.alias_(qualified, out_alias))
-            group_items.append(qualified.copy())
+        is_value = len(parts) == 1 and parts[0] in ("value", metric_name)
+        projections.append((None if is_value else parts, out_alias))
 
-    cond: exp.Expr | None = None
+    where_expr: Expr | None = None
     where = tree.args.get("where")
     if where is not None:
         stripped = where.this.copy()
@@ -609,29 +782,93 @@ def expand_metric_query(  # REQ-1317
         for c in list(stripped.find_all(exp.Column)):
             if c.table in relation_names:
                 c.set("table", None)
-        # REQ-1319: a qualified dimension in the filter resolves as it does in the select list,
-        # joining along its path (a role-playing dimension filters on the role it names).
-        for node in list(stripped.find_all(exp.Dot, exp.Column)):
-            if node.parent is not None and isinstance(node.parent, exp.Dot):
-                continue
-            parts = _dimension_parts(node)
-            if parts is not None and len(parts) > 1:
-                resolved = plan.resolve_qualified_dimension(
-                    parts, base_tables, context=f"metrics.{metric_name}"
-                )
-                if node is stripped:
-                    stripped = resolved
-                else:
-                    node.replace(resolved)
-        cond = stripped
+        where_expr = stripped
 
-    out = plan.build_select(select_items, group_items, cond)
+    if len(metric_facts(metric_name, metric, metrics)) > 1:
+        out = _drill_across_metric_query(
+            metric_name, metric, metrics, projections, where_expr, tables, relationships
+        )
+        order = tree.args.get("order")
+        if order is not None:
+            out.set("order", _drill_across_order(order, projections, relation_names))
+    else:
+        # REQ-1318/REQ-1319: a metric composed of metrics of one fact reads their expressions.
+        parsed_expr = composed_metric_expression(metric_name, metric, metrics)
+        base_tables = _metric_base_tables(
+            [(metric_name, parsed_expr)], tables, context="metric query"
+        )
+        plan = _JoinPlan(base_tables[0], tables, relationships)
+        for extra in base_tables[1:]:
+            plan.require_table(extra, context=f"metric {metric_name!r}")
+        select_items: list[exp.Expr] = []
+        group_items: list[exp.Expr] = []
+        for parts, out_alias in projections:
+            if parts is None:
+                select_items.append(exp.alias_(parsed_expr.copy(), out_alias))
+                continue
+            # REQ-1319: a dimension named table.column or path.table.column, as the server's
+            # dimension list names it, or a bare column.
+            qualified = _resolve_dimension_parts(plan, parts, base_tables, context=context)
+            select_items.append(exp.alias_(qualified, out_alias))
+            group_items.append(qualified.copy())
+        cond = (
+            None
+            if where_expr is None
+            else _resolve_filter(where_expr, plan, base_tables, context=context)
+        )
+        out = plan.build_select(select_items, group_items, cond)
+        order = tree.args.get("order")
+        if order is not None:
+            out.set("order", order.copy())
     limit = tree.args.get("limit")
     if limit is not None:
         out.set("limit", limit.copy())
-    order = tree.args.get("order")
-    if order is not None:
-        out.set("order", order.copy())
+    return out
+
+
+def _drill_across_metric_query(  # REQ-1319
+    metric_name: str,
+    metric: "Metric",
+    metrics: Mapping[str, "Metric"],
+    projections: Sequence[tuple[list[str] | None, str]],
+    where: Expr | None,
+    tables: Mapping[str, Any],
+    relationships: Sequence[Mapping[str, Any]],
+) -> exp.Select:
+    """``metrics.<name>`` for a metric of metrics of different facts, read by drilling across
+    (:func:`_drill_across_select`). The output keeps the caller's projection order."""
+    legs = _DrillLegs(metrics)
+    term = legs.term(metric_name, metric)
+    dimensions = [(parts, alias) for parts, alias in projections if parts is not None]
+    values = [(alias, term) for parts, alias in projections if parts is None]
+    select = _drill_across_select(
+        legs, values, dimensions, where, tables, relationships, context=f"metrics.{metric_name}"
+    )
+    by_alias = {item.alias: item for item in select.expressions}
+    select.set("expressions", [by_alias[alias] for _, alias in projections])
+    return select
+
+
+def _drill_across_order(
+    order: exp.Order,
+    projections: Sequence[tuple[list[str] | None, str]],
+    relation_names: set[str],
+) -> exp.Order:
+    """The caller's ORDER BY over a drill-across read: a dimension it names (as selected) orders
+    by that output column, since the legs' tables are not in the outer query's scope."""
+    by_parts = {tuple(parts): alias for parts, alias in projections if parts is not None}
+    out = order.copy()
+    for node in list(out.find_all(exp.Dot, exp.Column)):
+        if node.parent is not None and isinstance(node.parent, exp.Dot):
+            continue
+        parts = _dimension_parts(node)
+        if parts is None:
+            continue
+        if len(parts) == 2 and parts[0] in relation_names:
+            parts = parts[1:]
+        alias = by_parts.get(tuple(parts))
+        if alias is not None:
+            node.replace(exp.column(exp.to_identifier(alias, quoted="." in alias)))
     return out
 
 
@@ -646,13 +883,33 @@ def generate_view_metrics_sql(  # REQ-1318
     One SELECT carrying every spec metric as a column named by the metric, the spec
     dimensions as grouped output columns, and the spec filters ANDed into WHERE.
     Unknown metric or unresolvable dimension is a hard ValueError naming the offender.
+    When a spec metric combines metrics of different facts, every spec metric is read by
+    drilling across (REQ-1319, :func:`_drill_across_select`), each a column of the joined legs.
     """
-    named: list[tuple[str, Expr]] = []
+    resolved: list[tuple[str, "Metric"]] = []
     for name in spec.metrics:
         metric = metrics.get(name)
         if metric is None:
             raise ValueError(f"view_metrics: unknown metric {name!r}")
-        named.append((name, composed_metric_expression(name, metric, metrics)))
+        resolved.append((name, metric))
+
+    if any(len(metric_facts(name, metric, metrics)) > 1 for name, metric in resolved):
+        legs = _DrillLegs(metrics)
+        outputs = [(name, legs.term(name, metric)) for name, metric in resolved]
+        dimensions = [(dim.split("."), dim) for dim in spec.dimensions]
+        drill_filter: Expr | None = None
+        for f in spec.filters or ():
+            try:
+                # REQ-913: admin-rule a view's filter is the administrator's, read once where the view is compiled.
+                cond = sqlglot.parse_one(f, read=_DIALECT)
+            except Exception as exc:
+                raise ValueError(f"view_metrics: unparseable filter {f!r}: {exc}") from exc
+            drill_filter = cond if drill_filter is None else exp.and_(drill_filter, cond)
+        return _drill_across_select(
+            legs, outputs, dimensions, drill_filter, tables, relationships, context="view_metrics"
+        ).sql(dialect=_DIALECT)
+
+    named = [(name, composed_metric_expression(name, metric, metrics)) for name, metric in resolved]
 
     base_tables = _metric_base_tables(named, tables, context="view_metrics")
     plan = _JoinPlan(base_tables[0], tables, relationships)
@@ -687,7 +944,9 @@ def expand_metric_calls_in_sql(  # REQ-1318
 
     Each call is replaced by the metric's (parenthesized) expression text. Returns the
     rewritten SQL and the referenced metric names, in first-reference order. SQL with
-    no ``metric()`` call is returned untouched. Unknown metric name is a hard ValueError.
+    no ``metric()`` call is returned untouched. Unknown metric name is a hard ValueError, as is a
+    metric combining metrics of different facts: free-hand SQL has one FROM, and drilling across
+    needs one per fact (REQ-1319), so that metric is read at ``metrics.<name>`` or in a spec.
     """
     try:
         # REQ-913: admin-rule free-hand view SQL is the administrator's, read once where the view is compiled.
