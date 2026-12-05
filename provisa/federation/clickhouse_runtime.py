@@ -617,6 +617,16 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         """A runtime against embedded chdb — in-process, no server. ``path`` persists the store."""
         return cls(_EmbeddedBackend(path=path))
 
+    @property
+    def engine_kind(self) -> str:
+        """The ClickHouse product this runtime runs on (REQ-2236): chDB when its backend is the
+        embedded engine, a ClickHouse server otherwise (HTTP or native TCP)."""
+        from provisa.transpiler import clickhouse_case_fold
+
+        if isinstance(self._backend, _EmbeddedBackend):
+            return clickhouse_case_fold.EMBEDDED
+        return clickhouse_case_fold.SERVER
+
     # -- source exposure -------------------------------------------------------
 
     def attach_source(self, source: Any, columns: list[tuple[str, str]] | None = None) -> None:
@@ -828,7 +838,12 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
     async def execute(self, physical_or_governed_sql: str, *, generated: bool) -> QueryResult:
         """Execute physical SQL (post-governance) on the engine (transpiled to ClickHouse)."""
         return await self.run(
-            transpile(physical_or_governed_sql, "clickhouse", generated=generated)
+            transpile(
+                physical_or_governed_sql,
+                "clickhouse",
+                generated=generated,
+                engine_kind=self.engine_kind,
+            )
         )
 
     # -- NativeEngineBackend runtime protocol ----------------------------------

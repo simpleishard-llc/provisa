@@ -1101,7 +1101,12 @@ async def deploy_view_to_db(info: StrawberryInfo, table_id: int) -> MutationResu
         )
 
     dialect = state.source_pools.dialect_for(target_source_id) or "postgres"
-    native_sql = transpile(physical_sql, dialect, generated=False)  # REQ-2236: a steward's SQL
+    from provisa.federation.typed_transpile import direct_engine_kind
+
+    # REQ-2236: a steward's SQL, written for the source's product.
+    native_sql = transpile(
+        physical_sql, dialect, generated=False, engine_kind=direct_engine_kind(dialect)
+    )
 
     ddl = f'CREATE OR REPLACE VIEW "{target_schema}"."{view_name}" AS {native_sql}'
     await state.source_pools.execute_ddl(target_source_id, ddl)
