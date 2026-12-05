@@ -26,7 +26,7 @@ import duckdb
 import pytest
 
 from provisa.pgwire.cast_types import result_casts
-from provisa.transpiler.pg_literals import array_elements
+from provisa.pgcatalog_core.array_text import array_elements
 from provisa.transpiler.transpile import transpile_to_duckdb
 
 

@@ -1001,7 +1001,7 @@ def _regtype_binary(oids: dict[str, int]) -> Callable[[Any], bytes]:  # REQ-2167
 
 
 def _register_reg_types() -> None:
-    from provisa.pgwire.catalog_pg17 import PROC_NAMES, TYPES
+    from provisa.pgcatalog_core.pg17 import PROC_NAMES, TYPES
 
     type_names = {oid: entry[-1] for oid, entry in TYPES.items()}
     type_oids = {name: oid for oid, name in type_names.items()}

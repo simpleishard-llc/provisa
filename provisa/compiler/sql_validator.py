@@ -211,6 +211,9 @@ def _validate_sql(
         _relation_aliases_as_read(written)
     else:
         try:
+            # REQ-913: the one read of a statement handed over as text -- a client's statement
+            # judged where it is received (the Cypher router, the MCP check, the dev endpoint),
+            # whose parse error is itself the verdict (V000); a pipeline stage hands its tree.
             # REQ-039: an error is reported against the statement without its view marks.
             written = parse_marked(sql, read=READ)
         except Exception as exc:

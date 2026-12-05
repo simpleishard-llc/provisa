@@ -32,6 +32,13 @@ class ClickHouseBackend(NativeEngineBackend):
 
     bind_style = TYPED_PARAMETERS
 
+    @property
+    def engine_kind(self) -> str:
+        """The ClickHouse product this engine was selected as (REQ-2236, amended 2026-12-05):
+        ``clickhouse`` (chDB) or ``clickhouse-server``. Both are built by one builder with one
+        native store, so the store cannot tell them apart; the selection key can."""
+        return self.engine.selected_key
+
     def _driver_errors(
         self,
     ) -> tuple[tuple[type[BaseException], ...], tuple[type[BaseException], ...]]:

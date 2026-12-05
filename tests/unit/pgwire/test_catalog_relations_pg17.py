@@ -24,7 +24,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from provisa.pgwire.catalog import answer
-from provisa.pgwire.catalog_pg17 import RELATIONS
+from provisa.pgcatalog_core.pg17 import RELATIONS
 from provisa.pgwire.catalog_types import described_type_oid, described_typmod
 from provisa.pgwire.catalog_populate import _build_catalog_db, _populate_pg_description
 from provisa.pgwire.server import ProvisaQueryResult

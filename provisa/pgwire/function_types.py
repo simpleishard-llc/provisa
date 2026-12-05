@@ -11,7 +11,7 @@
 """The PostgreSQL type a call of a pg_catalog function returns (REQ-2167, PGWIRE'S CATALOG
 FUNCTIONS).
 
-A call resolves to the overload its arguments' types name (catalog_pg17_overloads, PostgreSQL
+A call resolves to the overload its arguments' types name (pg17_overloads, PostgreSQL
 17.11's pg_proc): an argument whose type the statement says -- a cast, a literal, a call whose own
 type resolves -- picks among the overloads; one it does not say (a column) matches any. The call
 returns the type every overload it may resolve to returns; where they disagree, or no overload
@@ -28,8 +28,8 @@ import sqlglot.expressions as exp
 from provisa.transpiler.node_names import pg_type_name
 
 from provisa.core.pg_range import MULTIRANGE_TYPES, RANGE_TYPES
-from provisa.pgwire.catalog_pg17 import TYPES
-from provisa.pgwire.catalog_pg17_overloads import FUNCTION_OVERLOADS
+from provisa.pgcatalog_core.pg17 import TYPES
+from provisa.pgcatalog_core.pg17_overloads import FUNCTION_OVERLOADS
 from provisa.transpiler.pg_literals import values_cast
 from provisa.transpiler.xml_syntax import RETURNS_XML, XML_VALUES
 

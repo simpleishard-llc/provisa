@@ -20,6 +20,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+import sqlglot
 from httpx import ASGITransport, AsyncClient
 
 from provisa.compiler.sql_validator import GovernanceRefused, ValidationViolation
@@ -65,7 +66,12 @@ def _plan() -> SimpleNamespace:
         route_reason="one source",
         dialect="postgres",
         sql=f"EXPLAIN (FORMAT JSON) {_STAGES.native}",
+        # REQ-913: a DIRECT plan carries the governed statement as its tree; an ENGINE plan the
+        # physical statement's. EXPLAIN reads the computed columns from it (REQ-2378).
+        governed_tree=sqlglot.parse_one(_STAGES.governed, read="postgres"),
         physical_sql=None,
+        physical_tree=None,
+        source_id="pg",
         sources={"pg"},
         optimizations=["limit_pushdown"],
         semantic_sql=None,
@@ -135,6 +141,7 @@ def _assert_explained(response, language: str) -> None:
     assert statement["dialect"] == "postgres"
     assert statement["analyzed"] is False
     assert statement["plan"][0]["op"] == "Seq Scan orders"
+    assert statement["computed_columns"] == []
     assert statement["tables"] == [_ORDERS_READ]
 
 

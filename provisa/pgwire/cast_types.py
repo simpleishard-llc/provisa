@@ -34,7 +34,7 @@ from buenavista.core import BVType
 from provisa.core.ir_types import interval_parts, interval_value
 from provisa.core.pg_range import RANGE_TYPES
 from provisa.federation.duckdb_pg_xml import xml_out
-from provisa.pgwire.catalog_pg17 import TYPES
+from provisa.pgcatalog_core.pg17 import TYPES
 from provisa.transpiler.node_names import pg_type_name
 from provisa.transpiler.pg_forms_json import jsonb_out
 from provisa.transpiler.pg_held_types import HELD_AS
@@ -506,7 +506,7 @@ _CALLED_INTERVAL = CastType(
 
 def _row_type(name: str) -> CastType | None:
     """A relation's composite type, which a populate function returns; held as its text."""
-    from provisa.pgwire.catalog_pg17 import TYPES
+    from provisa.pgcatalog_core.pg17 import TYPES
 
     for oid, (_, typname, _, typtype, *_) in TYPES.items():
         if typname == name and typtype == "c":

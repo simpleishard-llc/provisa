@@ -1251,13 +1251,13 @@ def indexam_property(am: exp.Expr, name: exp.Expr) -> exp.Expr:
 
 def known_type(name: str) -> bool:
     """Whether PostgreSQL has a type of this name."""
-    from provisa.pgwire.catalog_pg17 import TYPES
+    from provisa.pgcatalog_core.pg17 import TYPES
 
     return any(name.lower().removesuffix("[]") in (e[1], e[-1]) for e in TYPES.values())
 
 
 def _type_display(name: str) -> str:
-    from provisa.pgwire.catalog_pg17 import TYPES
+    from provisa.pgcatalog_core.pg17 import TYPES
 
     lowered = name.lower()
     return next((e[-1] for e in TYPES.values() if lowered in (e[1], e[-1])), lowered)

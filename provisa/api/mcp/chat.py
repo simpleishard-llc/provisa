@@ -349,7 +349,10 @@ _TOOLS: list[Any] = [
             "result is then also delivered as a file the user downloads in the chat, and you "
             "still get its first rows. A result with more rows than the cap, asked for without a "
             "limit, is also delivered as a CSV file the user can download, alongside the first "
-            "rows."
+            "rows. It reads registered tables and the meta and ontology system schemas (a "
+            "term's grounded columns are ontology._term_refs); there is no information_schema "
+            "-- list schemas, tables and columns with list_schemas, list_tables and "
+            "describe_table."
         ),
         "input_schema": {
             "type": "object",
@@ -582,7 +585,9 @@ _TOOLS: list[Any] = [
             "draft (the default), approved, deprecated or retired; its `grounding` is computed: "
             "grounded, grounded_pending (it reaches data only through terms not yet approved) "
             "or not_grounded. Use this before create_glossary_term to avoid creating a "
-            "duplicate."
+            "duplicate. The columns a term is grounded to are not listed here: read them with "
+            "run_sql over ontology._term_refs (term_id, table_id, column_name, schema_name, "
+            "table_name)."
         ),
         "input_schema": {
             "type": "object",
@@ -1670,6 +1675,10 @@ _SYSTEM = (
     + " "
     + model_tool_specs.TAG_SYSTEM_SECTION
     + "\n\n"
+    + polly_pages.CATALOG_READS
+    + "\n\n"
+    + polly_pages.TECHNICAL_TAGS
+    + "\n\n"
     "THE QUERY SURFACES: Provisa has TEN query surfaces under Explore, each its "
     "own route and each with its own exact deep-link format — never assume one surface's names or "
     "state shape transfer to another. Route + navigate `state` key per surface: GraphQL /query "
@@ -2698,14 +2707,36 @@ def _result_text(content: Any) -> str:
     return "".join(str(_block_field(b, "text") or "") for b in content or ())
 
 
+# A round that answered nothing -- blank text and no tool call -- while the turn has rounds left
+# is asked once to answer, not ended: after a refused tool call (run_sql on information_schema,
+# V006) the model ended its turn blank with seven rounds unused, and the user saw only "The model
+# returned no answer". Told this, it tries another tool or says what failed and why. A second
+# blank round ends the turn with _no_answer.
+_ANSWER_NOW = (
+    "Your last reply was empty. Reply now. If a tool call failed, its error is above: call "
+    "another tool that can do what was asked (the catalog is read with list_schemas, "
+    "list_tables, describe_table, search_catalog and list_glossary_terms, and run_sql reads the "
+    "meta and ontology system schemas; there is no information_schema). If no tool can, say "
+    "in plain text what you tried, what failed and why."
+)
+
+
+def _answer_now() -> dict:
+    """The user turn that asks a blank round's model to reply (see _ANSWER_NOW)."""
+    return {"role": "user", "content": _ANSWER_NOW}
+
+
 def _failed_tool_calls(convo: list[Any]) -> list[tuple[str, str, int]]:
     """This turn's failed tool calls -- since the user's question, rounds resumed after a client
-    tool included -- as (tool, error, times), each distinct one once, in the order first seen."""
+    tool included, and the request to reply after a blank round (_ANSWER_NOW) not a question --
+    as (tool, error, times), each distinct one once, in the order first seen."""
     start = 0
     for i in range(len(convo) - 1, -1, -1):
         message = convo[i]
         role = message["role"] if isinstance(message, dict) else message.role
         content = message["content"] if isinstance(message, dict) else message.content
+        if content == _ANSWER_NOW:
+            continue
         if role == "user" and (
             isinstance(content, str)
             or any(_block_field(b, "type") != "tool_result" for b in content)
@@ -2903,8 +2934,10 @@ async def _run_chat_anthropic(
     prior_messages: list[Any] = []
     # REQ-2012: the turn's token usage, summed over every call, tool round trips included.
     usage = polly_usage.Usage()
+    asked_to_answer = False  # _ANSWER_NOW is sent at most once a turn
 
     for round_no in range(max_iterations):
+        ask_to_answer = False
         # REQ-1838: the last round the turn allows calls no tool, so the model answers from what
         # it has rather than the turn ending in silence mid-search.
         tool_choice: Any = {"type": "none"} if round_no == max_iterations - 1 else omit
@@ -2984,9 +3017,18 @@ async def _run_chat_anthropic(
                 text = "".join(b.text for b in resp.content if b.type == "text" and b.text)
                 if _is_answer(text):
                     yield {"type": "text", "text": text}
-                elif resp.stop_reason != "max_tokens":  # that ends with its own note below
+                elif resp.stop_reason == "max_tokens":
+                    pass  # that ends with its own note below
+                elif round_no < max_iterations - 1 and not asked_to_answer:
+                    ask_to_answer = True
+                else:
                     yield _no_answer(convo, str(resp.stop_reason))
 
+        if ask_to_answer:
+            asked_to_answer = True
+            convo.append(_answer_now())
+            prior_messages.append(_answer_now())  # REQ-1850: the resumed convo keeps it
+            continue
         if resp.stop_reason == "max_tokens":
             # REQ-1838: never end the turn silently on this — the user sees exactly the same
             # "said she'd do it, then nothing" symptom whether the cause is a truncated tool call
@@ -3264,6 +3306,7 @@ async def _run_chat_aisuite(
     prior_messages: list[Any] = []  # REQ-1850, same reasoning as the Anthropic loop above
     usage = polly_usage.Usage()
     billed: float | None = None
+    asked_to_answer = False  # _ANSWER_NOW is sent at most once a turn
 
     for round_no in range(max_iterations):
         last_round = round_no == max_iterations - 1
@@ -3328,6 +3371,11 @@ async def _run_chat_aisuite(
                 reasoning = getattr(message, "reasoning", None)
                 if reasoning:
                     yield {"type": "reasoning", "text": reasoning}
+                if not last_round and not asked_to_answer:
+                    asked_to_answer = True
+                    convo.append(_answer_now())
+                    prior_messages.append(_answer_now())  # REQ-1850: the resumed convo keeps it
+                    continue
                 yield _no_answer(convo, str(resp.choices[0].finish_reason))
             break
         if last_round:

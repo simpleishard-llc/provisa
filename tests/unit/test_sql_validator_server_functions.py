@@ -25,7 +25,7 @@ import pytest
 from provisa.compiler.sql_gen import CompilationContext
 from provisa.compiler.sql_validator import validate_sql
 from provisa.compiler.stage2 import GovernanceContext
-from provisa.pgwire.catalog_pg17_acl import REVOKED_FUNCTIONS
+from provisa.pgcatalog_core.pg17_acl import REVOKED_FUNCTIONS
 from provisa.transpiler import metadata_functions, server_functions
 from provisa.transpiler.server_functions import (
     ACTING_PREFIXES,
@@ -297,7 +297,7 @@ def test_no_name_is_listed_twice():
 
 
 def test_every_function_postgresql_revokes_from_public_is_refused():
-    # PostgreSQL's own list of what an ordinary login may not run (catalog_pg17_acl).
+    # PostgreSQL's own list of what an ordinary login may not run (pg17_acl).
     for _, signature, _ in REVOKED_FUNCTIONS:
         name = signature.partition("(")[0]
         assert refused_in_a_governed_statement(name, True) == "server", name

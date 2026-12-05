@@ -321,12 +321,14 @@ FRONT_PROGRAMS = ("front.py", "residual.py", "duckdb_sql.py", "pgfront.py", "pgc
 FRONT_MODULES = {"engine_memory.py": "core/engine_memory.py"}
 #: Provisa's own modules the PostgreSQL protocol (buenavista) imports, relative to the provisa
 #: package: placed in the front end's ``provisa`` package, under the names it imports them by.
+#: REQ-532: the shared PostgreSQL catalog core, which the front end's catalog (pgcatalog.py) reads
+#: as Provisa's own catalog does; standard library and sqlglot only.
 PROTOCOL_MODULES = (
-    "pgwire/catalog_pg17.py",
-    "transpiler/pg_literals.py",
-    # pg_literals' templates (REQ-913) and the mark their refusals carry.
-    "transpiler/form_templates.py",
-    "core/pg_error.py",
+    "pgcatalog_core/pg17.py",
+    "pgcatalog_core/types.py",
+    "pgcatalog_core/relations.py",
+    "pgcatalog_core/statements.py",
+    "pgcatalog_core/array_text.py",
 )
 #: REQ-2194: where the Linux provisa wheels are (PROVISA_WHEELHOUSE, else the build cache's
 #: ``wheels``): the front end writes its DataRows and binary COPY with the encoders
