@@ -24,7 +24,12 @@ from __future__ import annotations
 import sqlglot
 import sqlglot.expressions as exp
 
-from provisa.compiler.params import embed_params_comment, extract_params_comment
+from provisa.compiler.params import (
+    extract_params_comment,
+    params_of,
+    render_with_params,
+    with_params,
+)
 from provisa.compiler.sql_rewrite import make_semantic_sql
 from tests.sql_text import (
     qualify_with_catalogs,
@@ -79,6 +84,13 @@ def _tables(sql: str) -> list[str]:
         t.sql(dialect="postgres").split(" AS ")[0]
         for t in sqlglot.parse_one(sql, read="postgres").find_all(exp.Table)
     ]
+
+
+def _semantic(sql: str) -> str:
+    """``sql`` (a test's literal) through :func:`make_semantic_sql`, written as text."""
+    return make_semantic_sql(sqlglot.parse_one(sql, read="postgres"), _ctx()).sql(
+        dialect="postgres"
+    )
 
 
 def _same(a: str, b: str) -> bool:
@@ -142,13 +154,13 @@ def test_a_mixed_case_quoted_name_matches_only_as_written():
 
 def test_a_reference_under_another_catalog_is_another_table():
     sql = 'SELECT 1 FROM "othercat"."public"."order_rows"'
-    assert _same(make_semantic_sql(sql, _ctx()), sql)
+    assert _same(_semantic(sql), sql)
     assert _same(qualify_with_catalogs(sql, _ctx()), sql)
     assert _same(rewrite_semantic_to_catalog_physical(sql, _ctx()), sql)
 
 
 def test_a_catalog_qualified_reference_of_the_model_is_renamed():
-    out = make_semantic_sql(f'SELECT 1 FROM {_CATALOG_PHYSICAL} AS "o"', _ctx())
+    out = _semantic(f'SELECT 1 FROM {_CATALOG_PHYSICAL} AS "o"')
     assert _tables(out) == [_SEMANTIC], out
     out = rewrite_semantic_to_catalog_physical('SELECT 1 FROM "public"."order_rows" AS "o"', _ctx())
     assert _tables(out) == [_CATALOG_PHYSICAL], out
@@ -179,7 +191,7 @@ def test_a_table_in_a_join_and_a_subquery_is_renamed():
 
 def test_an_unaliased_table_keeps_the_name_its_columns_bind_to():
     sql = 'SELECT "order_rows"."id" FROM "public"."order_rows"'
-    out = make_semantic_sql(sql, _ctx())
+    out = _semantic(sql)
     tree = sqlglot.parse_one(out, read="postgres")
     table = tree.find(exp.Table)
     assert table is not None and table.alias == "order_rows", out
@@ -197,13 +209,37 @@ def test_a_relation_read_in_the_time_travel_call_form_is_renamed():
 
 
 def test_the_params_directive_survives_the_rename():
-    sql = embed_params_comment(
-        'SELECT "o"."id" FROM "public"."order_rows" AS "o" WHERE "o"."id" = $1', [5]
+    # REQ-603, REQ-913: the values ride on the tree as metadata, and the directive is written from
+    # them where the statement leaves as text.
+    tree = with_params(
+        sqlglot.parse_one(
+            'SELECT "o"."id" FROM "public"."order_rows" AS "o" WHERE "o"."id" = $1',
+            read="postgres",
+        ),
+        [5],
     )
-    out = make_semantic_sql(sql, _ctx())
+    renamed = make_semantic_sql(tree, _ctx())
+    assert renamed is tree
+    assert params_of(renamed.copy()) == [5]
+    out = render_with_params(renamed)
     body, params = extract_params_comment(out)
     assert params == [5], out
     assert _tables(body) == [_SEMANTIC]
+
+
+def test_a_tree_without_params_writes_no_directive():
+    tree = make_semantic_sql(sqlglot.parse_one('SELECT 1 FROM "public"."order_rows"'), _ctx())
+    assert params_of(tree) == []
+    assert "provisa-params" not in render_with_params(tree)
+
+
+def test_node_comments_survive_the_rename():
+    # REQ-913: a Cypher statement's comments are node comments on the tree, kept by the rename.
+    tree = sqlglot.parse_one('SELECT "o"."id" FROM "public"."order_rows" AS "o"', read="postgres")
+    tree.comments = ["@provisa cache=true"]
+    out = make_semantic_sql(tree, _ctx()).sql(dialect="postgres")
+    assert out.startswith("/* @provisa cache=true */ SELECT"), out
+    assert _tables(out) == [_SEMANTIC]
 
 
 # -- the rename step itself: a naming function, and names it keeps ---------------------------------

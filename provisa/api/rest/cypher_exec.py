@@ -99,8 +99,7 @@ async def _execute_call_body(
 
     sql_ast, ordered_params, graph_vars = cypher_to_sql(call_body, label_map, params)
     sql_ast = apply_graph_rewrites(sql_ast, graph_vars, label_map)
-    sql_str = sql_ast.sql(dialect="postgres")
-    semantic_sql = make_semantic_sql(sql_str, ctx)
+    semantic_sql = make_semantic_sql(sql_ast, ctx).sql(dialect="postgres")
     # An unsupplied parameter is refused, never bound as NULL.
     resolved_params = bind_params(list(ordered_params), params)
 

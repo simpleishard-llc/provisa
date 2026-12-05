@@ -178,7 +178,7 @@ class Model:
         assert compiled.ast is not None
         sql, _, graph_vars = cypher_to_sql(compiled.ast, self.graph, {})
         sql = apply_graph_rewrites(sql, graph_vars, self.graph)
-        return make_semantic_sql(sql.sql(dialect="postgres"), self.ctx), graph_vars
+        return make_semantic_sql(sql, self.ctx).sql(dialect="postgres"), graph_vars
 
     def violations(self, sql: str) -> list[ValidationViolation]:
         return validate_sql(

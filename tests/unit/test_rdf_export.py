@@ -182,7 +182,7 @@ class Model:
         assert compiled.ast is not None
         sql, _, graph_vars = cypher_to_sql(compiled.ast, self.graph, {})
         sql = apply_graph_rewrites(sql, graph_vars, self.graph)
-        return make_semantic_sql(sql.sql(dialect="postgres"), self.ctx), graph_vars
+        return make_semantic_sql(sql, self.ctx).sql(dialect="postgres"), graph_vars
 
     def rows_of(self, lowered: tuple[str, dict]) -> list[dict]:
         sql, graph_vars = lowered
@@ -459,7 +459,7 @@ def routed(monkeypatch):
         assert compiled.ast is not None
         sql, _, graph_vars = cypher_to_sql(compiled.ast, read.graph, {})
         sql = apply_graph_rewrites(sql, graph_vars, read.graph)
-        return make_semantic_sql(sql.sql(dialect="postgres"), model.ctx), graph_vars
+        return make_semantic_sql(sql, model.ctx).sql(dialect="postgres"), graph_vars
 
     async def answer_rows(query, lowered, role_id, state, *, cache_hint, serve_cached, as_of):
         calls.append(as_of)

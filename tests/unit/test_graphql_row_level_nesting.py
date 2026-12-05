@@ -34,7 +34,7 @@ import sqlglot.expressions as exp
 from graphql import parse
 
 from provisa.api.errors import RowLevelFilterRequired
-from provisa.compiler.params import embed_params_comment
+from provisa.compiler.params import render_with_params, with_params
 from provisa.compiler.sql_gen import compile_query
 from provisa.compiler.sql_rewrite import make_semantic_sql
 from tests.unit.json_encoder.rows import serialize_rows
@@ -85,7 +85,9 @@ def _compiled(ctx, text: str = _FEDERATED_JOIN, variables: dict | None = None):
 
 
 def _semantic(ctx, compiled) -> str:
-    return make_semantic_sql(embed_params_comment(compiled.sql, compiled.params), ctx)
+    return render_with_params(
+        make_semantic_sql(with_params(compiled.statement_tree.copy(), compiled.params), ctx)
+    )
 
 
 def _state(ctx, *names: str) -> SimpleNamespace:

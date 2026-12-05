@@ -73,7 +73,11 @@ def _governed(
 
 def _answer(con, ctx, text: str, ceiling: int | None) -> tuple[list[dict], GovernanceContext]:
     [compiled] = compile_query(parse(text), ctx)
-    governed, gov = _governed(make_semantic_sql(compiled.sql, ctx), compiled.params, ceiling)
+    governed, gov = _governed(
+        make_semantic_sql(compiled.statement_tree.copy(), ctx).sql(dialect="postgres"),
+        compiled.params,
+        ceiling,
+    )
     rows = con.execute(transpile_to_duckdb(governed, generated=False), compiled.params).fetchall()
     return serialize_rows(rows, compiled.columns, compiled.root_field)["data"][
         compiled.root_field

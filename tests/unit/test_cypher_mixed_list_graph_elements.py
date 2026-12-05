@@ -49,7 +49,7 @@ def _rows(model, query: str) -> list[tuple]:
     sql, _params, graph_vars = cypher_to_sql(parse_cypher(query), label_map, {})
     sql = apply_graph_rewrites(sql, graph_vars, label_map)
     physical = lower_to_catalog_physical(
-        expand_view_refs(make_semantic_sql(sql.sql(dialect="postgres"), ctx), view_sql), ctx
+        expand_view_refs(make_semantic_sql(sql, ctx).sql(dialect="postgres"), view_sql), ctx
     )
     con = duckdb.connect()
     con.execute("ATTACH ':memory:' AS \"drop\"")

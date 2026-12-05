@@ -3,7 +3,6 @@
 ["provisa/compiler/params.py", "substitute_positional_placeholders", "str-replace", 2, "ast-913-comments"],
 ["provisa/compiler/result_shape.py", "_pg_function_name", "regex-read", 1, "ast-graphql-compiler"],
 ["provisa/compiler/row_limit.py", "next_row_sql", "parse-text", 1, "ast-one-expression"],
-["provisa/compiler/sql_rewrite.py", "_renamed", "parse-text", 1, "ast-one-expression"],
 ["provisa/compiler/sql_rewrite.py", "fold_catalog_into_schema", "parse-text", 1, "ast-one-expression"],
 ["provisa/compiler/view_expand.py", "parse_marked", "parse-text", 2, "ast-one-expression"],
 ["provisa/executor/direct.py", "execute_direct", "regex-read", 1, "ast-text-decisions"],

@@ -1950,12 +1950,12 @@ async def _execute_cypher(
         sql_ast = apply_graph_rewrites(sql_ast, graph_vars, label_map)
         sql_ast = seam.expand(sql_ast, label_map, model_map, temp)
 
+        semantic_tree = make_semantic_sql(sql_ast, ctx)
         try:
-            sql_str = sql_ast.sql(dialect="postgres")
+            semantic = semantic_tree.sql(dialect="postgres")
         except Exception as exc:
             raise RuntimeError(f"SQL generation failed: {exc}") from exc
 
-        semantic = make_semantic_sql(sql_str, ctx)
         # REQ-2168: a command composed in the statement runs now, as the role, and its rows take
         # its place. Its argument values are in the statement, so it is never kept.
         composed = calls_commands(semantic)
