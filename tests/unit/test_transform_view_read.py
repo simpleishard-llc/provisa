@@ -38,7 +38,8 @@ from sqlglot import exp
 from provisa.compiler.stage2 import GovernanceContext
 from provisa.mv.models import MVDefinition, MVStatus
 from provisa.mv.registry import MVRegistry
-from provisa.mv.view_read import semantic_statement, unnarrowed_view_bodies
+from provisa.mv.view_read import semantic_statement
+from tests.sql_text import unnarrowed_view_bodies
 
 pytestmark = pytest.mark.unit
 

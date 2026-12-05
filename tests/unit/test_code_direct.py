@@ -465,7 +465,7 @@ async def test_the_driver_answers_its_statement_with_its_bound_values(prepared, 
 
 
 def test_a_statement_is_read_direct_when_it_reads_one_code_sources_tables_each_once():
-    from provisa.codesource.direct import direct_tables, parameters
+    from tests.sql_text import direct_tables, direct_parameters as parameters
 
     one = "SELECT id FROM main.scores WHERE _nf_region = 'EU'"
     assert [t["table_name"] for t in direct_tables(_state(), {9}, one)] == ["scores"]
@@ -513,21 +513,27 @@ async def test_a_statement_the_engine_runs_after_all_lands_its_tables_then(monke
         inline[tn] = SimpleNamespace(rows=[], columns=[])
 
     monkeypatch.setattr(materialization, "_mat_pipeline_table", _land)
-    monkeypatch.setattr(
-        "provisa.cache.values_cte.build_values_ctes_sql",
-        lambda sql, entries: f"{sql} /*{sorted(entries)}*/",
-    )
-    sql, params = await materialization.land_direct_reads(
-        "SELECT id FROM main.scores WHERE _nf_as_of = $1 AND id > $2",
+    inlined: list = []
+
+    def _inline(tree, entries):
+        inlined.append(sorted(entries))
+        return tree
+
+    monkeypatch.setattr("provisa.cache.values_cte.with_values_ctes", _inline)
+    tree, params = await materialization.land_direct_reads(
+        sqlglot.parse_one(
+            "SELECT id FROM main.scores WHERE _nf_as_of = $1 AND id > $2", read="postgres"
+        ),
         ["2026", 1],
         _state((TABLE,)),
         {9},
     )
+    sql = tree.sql(dialect="postgres")
     # The parameter's condition is the call's argument, taken out with its bound value.
     assert [(tn, name, args) for tn, name, args, _ in landed] == [
         ("scores", "scores", {"as_of": "2026"})
     ]
-    assert "_nf_as_of" not in sql and sql.endswith("/*['scores']*/")
+    assert "_nf_as_of" not in sql and inlined == [["scores"]]
     assert params == [1]
 
 
@@ -648,10 +654,11 @@ async def test_a_code_statement_is_complete_only_when_it_is_read_direct():
     target = {**REGIONS, "id": 11, "source_id": "pg", "table_name": "targets"}
     landing = {**TABLE, "cache_ttl": 300}
     sql = "SELECT s.id FROM main.scores AS s"
-    across = await _proxy_plan({"scores-src"}, sql, None, _state((TABLE, target)), (9, 11))
+    tree = sqlglot.parse_one(sql, read="postgres")
+    across = await _proxy_plan({"scores-src"}, sql, tree, None, _state((TABLE, target)), (9, 11))
     assert across == {
         "complete_dataset": False,
         "incomplete": "its tables are read where they landed",
     }
-    landed = await _proxy_plan({"scores-src"}, sql, None, _state((landing,)), (9,))
+    landed = await _proxy_plan({"scores-src"}, sql, tree, None, _state((landing,)), (9,))
     assert landed["complete_dataset"] is False

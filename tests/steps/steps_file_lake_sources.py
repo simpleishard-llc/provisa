@@ -134,7 +134,8 @@ def _engine_statement(source_type: str, query: str) -> str:
 
     from graphql import validate
 
-    from provisa.mv.time_travel import lift, read_snapshots, relation_kinds
+    from provisa.mv.time_travel import lift, relation_kinds
+    from tests.sql_text import read_snapshots
 
     state = SimpleNamespace(tables=[], source_types={"lake-src": source_type})
     row = {"id": 10, "source_id": "lake-src", "table_name": "events", "view_sql": None}

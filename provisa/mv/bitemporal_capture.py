@@ -232,22 +232,21 @@ def reads_a_log(table_ids: Any, state: Any, travel: Any) -> bool:
     return any(tid in captured for tid in table_ids)
 
 
-def read_logs(sql: str, state: Any, ctx: Any, travel: Any) -> str:
-    """``sql`` (governed, catalog-physical) with every reference to a table updated in place read
-    from its version log at that reference's time (``travel``: per alias, else the request's;
-    REQ-1163); a reference read at no time reads the table. Each reference keeps its alias, so
-    what governance put around it applies."""
+def read_logs(tree: exp.Expr, state: Any, ctx: Any, travel: Any) -> exp.Expr:  # REQ-2109, REQ-913
+    """The statement ``tree`` (governed, catalog-physical) with every reference to a table updated
+    in place read from its version log at that reference's time (``travel``: per alias, else the
+    request's; REQ-1163), in place; the statement returned is ``tree``. A reference read at no
+    time reads the table. Each reference keeps its alias, so what governance put around it
+    applies."""
     from provisa.mv.time_travel import as_travel  # noqa: PLC0415
 
     travel = as_travel(travel)
     if not travel.travels():
-        return sql
+        return tree
     tables = getattr(state, "tables", None) or []
     captured = captured_table_rows(tables)
     if not captured:
-        return sql
-    import sqlglot  # noqa: PLC0415
-
+        return tree
     from provisa.mv.bitemporal import AsOf, view_read  # noqa: PLC0415
 
     physical = {
@@ -259,7 +258,6 @@ def read_logs(sql: str, state: Any, ctx: Any, travel: Any) -> str:
         for meta in ctx.tables.values()
         if meta.table_id in captured
     }
-    tree = sqlglot.parse_one(sql, read="postgres")
     found = [
         (node, tid)
         for node in tree.find_all(exp.Table)
@@ -267,7 +265,7 @@ def read_logs(sql: str, state: Any, ctx: Any, travel: Any) -> str:
         is not None
     ]
     if not found:
-        return sql
+        return tree
     columns = {row["id"]: [c["column_name"] for c in row.get("columns") or []] for row in tables}
     for node, tid in found:
         alias = node.alias or node.name
@@ -282,4 +280,4 @@ def read_logs(sql: str, state: Any, ctx: Any, travel: Any) -> str:
             view_read(mv.stored_table(), mv.bitemporal, point).subquery("_provisa_log")
         )
         node.replace(exp.Subquery(this=read, alias=exp.TableAlias(this=exp.to_identifier(alias))))
-    return tree.sql(dialect="postgres")
+    return tree

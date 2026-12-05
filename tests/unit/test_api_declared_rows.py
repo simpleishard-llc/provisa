@@ -115,7 +115,7 @@ def no_http():
 
 
 async def _materialize(state) -> tuple[tuple, list[str]]:
-    from provisa.api.data.materialization import _materialize_api_to_engine_cache
+    from tests.sql_text import materialize_api_to_engine_cache as _materialize_api_to_engine_cache
 
     fetched: list[str] = []
 
@@ -136,7 +136,7 @@ async def test_a_landed_declared_api_table_is_not_fetched(declared, no_http):
 
 
 def test_a_landed_declared_api_table_leaves_the_api_stage_nothing_to_do(declared):
-    from provisa.api.data.materialization import would_materialize_optimize
+    from tests.sql_text import would_materialize_optimize
 
     assert not would_materialize_optimize(_READ, _state(frozenset({_KEY})), table_ids=[CUSTOMERS])
 

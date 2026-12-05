@@ -508,14 +508,15 @@ def _definitions(view_sql_map: dict[str, str], state: Any) -> dict[str, str]:
 
 
 def unnarrowed_view_bodies(
-    sql: "str | exp.Expr", view_sql_map: dict[str, str], state: Any, *, as_of: str | None = None
+    statement: "exp.Expr", view_sql_map: dict[str, str], state: Any, *, as_of: str | None = None
 ) -> dict[str, "str | exp.Expr"]:
-    """Optimization: what replaces each view ``sql`` still references, directly or through another
+    """Optimization: what replaces each view the statement tree ``statement`` (read, never
+    changed: REQ-913) still references, directly or through another
     view -- its region's copy, an as-of read of a bitemporal view's append log, its stored rows
     when it is materialized and its build is fresh, else its own SQL. For a governed statement
     these are the views :func:`semantic_statement` kept; for a read that acts for no role (an MV
     refresh builds a view whole) every view."""
-    from provisa.compiler.view_expand import parse_marked, parsed_view, read_views  # noqa: PLC0415
+    from provisa.compiler.view_expand import parsed_view, read_views  # noqa: PLC0415
     from provisa.mv.bitemporal import AsOf, view_read  # noqa: PLC0415
 
     # A bitemporal view is read from its log, as a tree: as of the request's time, else its
@@ -524,8 +525,7 @@ def unnarrowed_view_bodies(
     point = AsOf.from_key(as_of) if as_of else None
     catalog = lowered_view_catalog(state)
     bodies: dict[str, str | exp.Expr] = {}
-    # A tree is read as it is, never changed here (REQ-913).
-    pending = [sql if not isinstance(sql, str) else parse_marked(sql)]
+    pending = [statement]
     while pending:
         tree = pending.pop()
         # A lowered statement: every catalog in it is a real one (no reader's names), its views
@@ -548,29 +548,15 @@ def unnarrowed_view_bodies(
     return bodies
 
 
-def answer_views(
-    sql: str, view_sql_map: dict[str, str], state: Any, *, as_of: str | None = None
-) -> str:
-    """Optimization, applied: ``sql`` -- lowered, its views named under the org's derived catalog
-    (REQ-1266) -- with each view it still references replaced by what
-    :func:`unnarrowed_view_bodies` answers it with. The one stage every statement bound for the
-    engine passes a view through: the query pipeline's raw-SQL and compiled stages, and a
-    statement built from registered tables (``EngineRuntime.engine_physical``)."""
-    from provisa.compiler.view_expand import expand_view_refs  # noqa: PLC0415
-
-    return expand_view_refs(
-        sql,
-        unnarrowed_view_bodies(sql, view_sql_map, state, as_of=as_of),
-        view_catalog=lowered_view_catalog(state),
-    )
-
-
 def answered_views(
     tree: "exp.Expr", view_sql_map: dict[str, str], state: Any, *, as_of: str | None = None
-) -> "exp.Expr":
-    """:func:`answer_views` on a statement's tree (REQ-913): ``tree`` changed in place, each
-    view it references replaced by what :func:`unnarrowed_view_bodies` answers it with; the
-    statement is returned (a statement that is a view's reference alone is replaced)."""
+) -> "exp.Expr":  # REQ-135, REQ-913
+    """Optimization, applied: the statement ``tree`` -- lowered, its views named under the org's
+    derived catalog (REQ-1266) -- with each view it still references replaced by what
+    :func:`unnarrowed_view_bodies` answers it with, in place; the statement returned. The one
+    stage every statement bound for the engine passes a view through: the query pipeline's
+    raw-SQL and compiled stages, and a statement built from registered tables
+    (``EngineRuntime.engine_physical``)."""
     from provisa.compiler.view_expand import expand_view_tree  # noqa: PLC0415
 
     return expand_view_tree(
@@ -580,23 +566,22 @@ def answered_views(
     )
 
 
-def read_views_at(sql: str, state: Any, travel: Any) -> str:
-    """``sql`` with each reference to a bitemporal view that says its own time (``travel``'s
-    per-alias times, REQ-1163) replaced by the view's read over its append log at that time,
-    under the reference's alias. A reference that says none is answered at the request's time by
+def read_views_at(tree: "exp.Expr", state: Any, travel: Any) -> "exp.Expr":  # REQ-1163, REQ-913
+    """The statement ``tree`` with each reference to a bitemporal view that says its own time
+    (``travel``'s per-alias times, REQ-1163) replaced by the view's read over its append log at
+    that time, under the reference's alias, in place; the statement returned is ``tree``. A
+    reference that says none is answered at the request's time by
     :func:`unnarrowed_view_bodies`."""
-    from provisa.compiler.view_expand import parse_marked, view_of, view_table  # noqa: PLC0415
+    from provisa.compiler.view_expand import view_of, view_table  # noqa: PLC0415
     from provisa.mv.bitemporal import AsOf, view_read  # noqa: PLC0415
     from provisa.mv.time_travel import as_travel  # noqa: PLC0415
 
     travel = as_travel(travel)
     reads = _bitemporal_reads(state)
     if not travel.by_alias or not reads:
-        return sql
+        return tree
     from sqlglot import exp  # noqa: PLC0415
 
-    tree = parse_marked(sql)
-    changed = False
     catalog = lowered_view_catalog(state)
     for node in list(tree.find_all(exp.Table)):
         view = view_of(node, reads, view_catalog=catalog)
@@ -609,8 +594,7 @@ def read_views_at(sql: str, state: Any, travel: Any) -> str:
         log, spec = reads[view]
         read = view_read(log, spec, AsOf.from_key(at))
         node.replace(exp.Subquery(this=read, alias=exp.TableAlias(this=exp.to_identifier(alias))))
-        changed = True
-    return tree.sql(dialect="postgres") if changed else sql
+    return tree
 
 
 def _stored_views(state: Any) -> dict[str, str]:

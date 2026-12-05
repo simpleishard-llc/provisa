@@ -82,7 +82,7 @@ async def test_a_parameterized_table_is_uncounted_and_the_other_labels_are_count
     from provisa.api.app import state
     from provisa.api.rest import cypher_router
     from provisa.compiler import sql_rewrite
-    from provisa.compiler.nf_extractor import apply_dropped_tables
+    from tests.sql_text import apply_dropped_tables
     from provisa.cypher import parser
     from provisa.executor.result import QueryResult
     from provisa.pgwire import _pipeline

@@ -127,7 +127,7 @@ async def _apply_pipeline_transforms(  # REQ-040, REQ-041, REQ-134, REQ-198, REQ
     # The view the pipeline's optimize stage would read in place of the governed statement
     # (pgwire._pipeline._view_answering): shown as the view's catalog among the sources.
     lowered = lowered_to_catalog_physical(governed.governed_tree.copy(), ctx)
-    hit = reinject(lowered.sql(dialect="postgres"), fresh_mvs, ctx)
+    hit = reinject(lowered, fresh_mvs, ctx)
     mv_applied = hit is not None
     if hit is not None:
         compiled.sources = {hit.mv.target_catalog}

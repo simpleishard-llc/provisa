@@ -30,7 +30,8 @@ from provisa.compiler.stage2 import GovernanceContext
 from provisa.mv.bitemporal import BitemporalSpec, as_of_view_map, parse_as_of, view_read
 from provisa.mv.models import MVDefinition, MVStatus
 from provisa.mv.registry import MVRegistry
-from provisa.mv.view_read import semantic_statement, unnarrowed_view_bodies
+from provisa.mv.view_read import semantic_statement
+from tests.sql_text import unnarrowed_view_bodies
 
 
 def _read_sql(log: str, spec, as_of=None, dialect: str = "duckdb") -> str:

@@ -252,7 +252,7 @@ async def test_a_catalog_statements_route_is_never_kept_for_its_shape(monkeypatc
     token = current_request.set(_REQUEST)
     try:
         answer = await _pipeline._optimize_and_route_cached(
-            "SELECT 1",
+            sqlglot.parse_one("SELECT 1", read="postgres"),
             "SELECT 1",
             MagicMock(),
             MagicMock(),
@@ -350,7 +350,7 @@ async def _routed(sql: str, table_ids: tuple[int, ...], *, catalog_statement: bo
     token = current_request.set(_REQUEST) if catalog_statement else None
     try:
         return await _optimize_and_route(
-            sql,
+            sqlglot.parse_one(sql, read="postgres"),
             sql,
             gov,
             ctx,

@@ -27,7 +27,7 @@ import pytest
 from provisa.compiler.sql_types import CompilationContext, TableMeta
 from provisa.compiler.stage2 import GovernanceContext, apply_governance
 from provisa.mv.models import JoinPattern, MVDefinition, MVStatus, TableIdentity
-from provisa.mv.view_reinject import reinject
+from tests.sql_text import reinject
 from provisa.pgwire._pipeline import _resolve_session_settings
 from provisa.security.masking import MaskingRule, MaskType
 

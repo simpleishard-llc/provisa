@@ -34,7 +34,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    import sqlglot.expressions as exp
 
 #: The arguments time travel takes, by the names GraphQL's fields take them.
 ARGS = ("as_of", "as_recorded")
@@ -253,13 +256,14 @@ def lift_statement(
     )
 
 
-def read_snapshots(sql: str, ctx: Any, travel: Any) -> str:
-    """``sql`` (governed, catalog-physical) with each reference to an Iceberg or Delta table that
-    is read at a recorded time read from the snapshot current then (REQ-372: a snapshot is a
-    commit time), with the engine's ``FOR TIMESTAMP AS OF``. Unchanged when nothing travels."""
+def read_snapshots(tree: "exp.Expr", ctx: Any, travel: Any) -> "exp.Expr":  # REQ-372, REQ-913
+    """The statement ``tree`` (governed, catalog-physical) with each reference to an Iceberg or
+    Delta table that is read at a recorded time read from the snapshot current then (REQ-372: a
+    snapshot is a commit time), with the engine's ``FOR TIMESTAMP AS OF``, in place; the statement
+    returned is ``tree``. Unchanged when nothing travels."""
     travel = as_travel(travel)
     if not travel.travels():
-        return sql
+        return tree
     from provisa.core.source_type_descriptor import types_with  # noqa: PLC0415
 
     lake = {
@@ -268,14 +272,11 @@ def read_snapshots(sql: str, ctx: Any, travel: Any) -> str:
         if m.source_type in types_with("time_travel")
     }
     if not lake:
-        return sql
-    import sqlglot  # noqa: PLC0415
+        return tree
     from sqlglot import exp  # noqa: PLC0415
 
     from provisa.mv.bitemporal import AsOf  # noqa: PLC0415
 
-    tree = sqlglot.parse_one(sql, read="postgres")
-    changed = False
     for node in tree.find_all(exp.Table):
         if (node.catalog.lower(), node.db.lower(), node.name.lower()) not in lake:
             continue
@@ -286,8 +287,7 @@ def read_snapshots(sql: str, ctx: Any, travel: Any) -> str:
         if recorded is None:
             continue  # a request's valid time alone: no snapshot is chosen by it
         node.set("version", exp.Version(this="TIMESTAMP", kind="AS OF", expression=recorded))
-        changed = True
-    return tree.sql(dialect="postgres") if changed else sql
+    return tree
 
 
 def relation_kinds(state: Any, tables: list[dict]) -> dict[int, str]:

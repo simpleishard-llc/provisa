@@ -28,7 +28,7 @@ from tests.sql_text import lower_to_catalog_physical
 from provisa.compiler.sql_types import CompilationContext, TableMeta
 from provisa.compiler.stage2 import GovernanceContext, apply_governance
 from provisa.mv.models import JoinPattern, MVDefinition, MVStatus, TableIdentity
-from provisa.mv.view_reinject import reinject
+from tests.sql_text import reinject
 from provisa.security.masking import MaskingRule, MaskType
 
 _AGGREGATE_SQL = (
