@@ -25,10 +25,14 @@ import duckdb
 from provisa.core import engine_memory
 
 from provisa.federation.duckdb_runtime import DuckDBFederationRuntime, ReservedCatalog
-from provisa.federation.native_backend import NativeEngineBackend
+from provisa.federation.native_backend import NativeEngineBackend, runtime_args
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     import sqlglot.expressions as exp
+
+    from provisa.transpiler.bind_style import BoundStatement
 
 
 class DuckDBBackend(NativeEngineBackend):
@@ -129,7 +133,11 @@ class DuckDBBackend(NativeEngineBackend):
     result_formats = frozenset({"parquet"})
 
     def ctas_redirect(
-        self, state: Any, physical_sql: str, output_format: str, params: list | None
+        self,
+        state: Any,
+        physical: exp.Expr,
+        output_format: str,
+        values: Sequence[object],  # object-ok: the statement's bound values
     ) -> dict:
         """REQ-1194: DuckDB runs the statement and writes its result to the results bucket
         itself (``COPY (query) TO 's3://...'`` through httpfs)."""
@@ -140,6 +148,7 @@ class DuckDBBackend(NativeEngineBackend):
         config = redirect.RedirectConfig.from_env()
         redirect.ensure_results_bucket_sync(config)
         target = result_sink.new_target(config)
+        physical_sql, params = runtime_args(self.bound_physical(physical, values))
         rows = self._runtime_for(state).write_result(
             result_sink.duckdb_copy(physical_sql, target),
             params,
@@ -151,13 +160,14 @@ class DuckDBBackend(NativeEngineBackend):
     local_result_formats = frozenset({"parquet", "csv", "ndjson", "json"})
 
     def write_result_file(
-        self, state: Any, physical_sql: str, output_format: str, params: list | None, path: str
+        self, state: Any, statement: BoundStatement, output_format: str, path: str
     ) -> int:
         """REQ-1195: DuckDB runs the statement and writes its result to ``path``, a file in the
         org's folder on this host (``COPY (query) TO '<path>'``)."""
         from provisa.federation import result_sink
 
         result_sink.require_format(self.engine.name, output_format, self.local_result_formats)
+        physical_sql, params = runtime_args(statement)
         return self._runtime_for(state).write_result(
             result_sink.duckdb_copy_file(physical_sql, path, output_format.lower()),
             params,

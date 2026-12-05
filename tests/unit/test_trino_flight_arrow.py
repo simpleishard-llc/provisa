@@ -35,6 +35,7 @@ import pyarrow as pa
 import pyarrow.flight as fl
 import pytest
 
+from tests.bound_statements import native
 import provisa.executor.trino as trino_policy
 import provisa.executor.trino_flight as trf
 from provisa.executor.errors import FederationError, SystemCatalogUnavailable
@@ -432,7 +433,7 @@ class TestValuesAreTheTrinoClients:
 
     def test_read_through_the_driver(self, zaychik):
         server, conn = zaychik
-        result = trf.execute_trino_flight(conn, "SELECT *", context=_CONTEXT)
+        result = trf.execute_trino_flight(conn, native("SELECT *"), context=_CONTEXT)
         assert isinstance(result, ArrowResult)
         assert result.column_types == [c[0] for c in _CORPUS]
         assert _same(result.rows, trf.trino_rows(_corpus_table()))
@@ -440,7 +441,7 @@ class TestValuesAreTheTrinoClients:
 
     def test_streamed_read_through_the_driver(self, zaychik):
         server, conn = zaychik
-        result = trf.execute_trino_flight_sync(conn, "SELECT *", context=_CONTEXT)
+        result = trf.execute_trino_flight_sync(conn, native("SELECT *"), context=_CONTEXT)
         assert isinstance(result, ArrowStreamResult)
         assert result.column_types == [c[0] for c in _CORPUS]
         assert _same(result.rows, trf.trino_rows(_corpus_table()))
@@ -461,7 +462,7 @@ class TestSessionReachesTrino:
 
     def test_the_proxy_receives_the_context_with_the_statement(self, zaychik):
         server, conn = zaychik
-        trf.execute_trino_flight(conn, "SELECT *", context=_CONTEXT)
+        trf.execute_trino_flight(conn, native("SELECT *"), context=_CONTEXT)
         assert server.calls.contexts == [json.loads(base64.b64decode(_CONTEXT.header()))]
 
     def test_backend_session_merges_fte_hints_caller_hints_and_the_timeout(self, monkeypatch):
@@ -506,7 +507,7 @@ class TestErrorsAreTrinos:
             _trino_error("SYNTAX_ERROR", "USER_ERROR", "line 1:8: mismatched input 'FROMM'")
         )
         with pytest.raises(FederationError) as raised:
-            trf.execute_trino_flight(conn, "SELECT x FROMM t", context=_CONTEXT)
+            trf.execute_trino_flight(conn, native("SELECT x FROMM t"), context=_CONTEXT)
         err = raised.value
         assert (err.error_name, err.error_type) == ("SYNTAX_ERROR", "USER_ERROR")
         assert err.message == "line 1:8: mismatched input 'FROMM'"
@@ -522,7 +523,7 @@ class TestErrorsAreTrinos:
             )
         )
         with pytest.raises(SystemCatalogUnavailable):
-            trf.execute_trino_flight(conn, "SELECT 1", context=_CONTEXT)
+            trf.execute_trino_flight(conn, native("SELECT 1"), context=_CONTEXT)
 
     def test_coordinator_loss_is_retried(self, zaychik, no_wait):
         server, conn = zaychik
@@ -532,7 +533,7 @@ class TestErrorsAreTrinos:
             )
         )
         server.failures.append("unavailable")
-        result = trf.execute_trino_flight(conn, "SELECT *", context=_CONTEXT)
+        result = trf.execute_trino_flight(conn, native("SELECT *"), context=_CONTEXT)
         assert server.statements == 3
         assert _same(result.rows, trf.trino_rows(_corpus_table()))
 
@@ -546,7 +547,7 @@ class TestErrorsAreTrinos:
             )
         )
         with pytest.raises(MemoryError, match="Query exceeded Trino memory limit"):
-            trf.execute_trino_flight(conn, "SELECT *", context=_CONTEXT)
+            trf.execute_trino_flight(conn, native("SELECT *"), context=_CONTEXT)
         assert server.statements == 1
 
     def test_an_unreachable_coordinator_is_a_connection_error(self, zaychik, monkeypatch):
@@ -554,7 +555,7 @@ class TestErrorsAreTrinos:
         server, conn = zaychik
         server.failures.append("unavailable")
         with pytest.raises(trf.EngineUnreachable) as raised:
-            trf.execute_trino_flight(conn, "SELECT *", context=_CONTEXT)
+            trf.execute_trino_flight(conn, native("SELECT *"), context=_CONTEXT)
         from provisa.federation import trino_lifecycle
 
         assert trino_lifecycle.classify_error(raised.value) == "connection"
@@ -569,7 +570,7 @@ class TestErrorsAreTrinos:
         )
         context = trf.TrinoContext(source="provisa/org-1", server="http://169.254.169.254:80")
         with pytest.raises(trf.CoordinatorRefused, match="not one this proxy is declared"):
-            trf.execute_trino_flight(conn, "SELECT 1", context=context)
+            trf.execute_trino_flight(conn, native("SELECT 1"), context=context)
         assert server.statements == 1  # never retried
         assert server.calls.contexts[-1]["server"] == "http://169.254.169.254:80"
 
@@ -578,7 +579,7 @@ class TestErrorsAreTrinos:
         server, conn = zaychik
         server.shutdown()  # the proxy goes away under a connection made while it was up
         with pytest.raises(trf.EngineUnreachable):
-            trf.execute_trino_flight(conn, "SELECT 1", context=_CONTEXT)
+            trf.execute_trino_flight(conn, native("SELECT 1"), context=_CONTEXT)
 
 
 # -- gap 6: parameters ---------------------------------------------------------------------------
@@ -630,14 +631,27 @@ class TestParametersBindAsTheTrinoClientBindsThem:
             "TIMESTAMP '2024-01-02 03:04:05.000000'"
         )
 
+    @staticmethod
+    def _immediate(sql: str, values: list) -> str:
+        # REQ-913: the engine writes the statement from its tree at execute time.
+        import sqlglot
+
+        from provisa.federation.engine import build_trino_engine
+
+        tree = sqlglot.parse_one(sql, read="postgres")
+        return trf.statement_text(build_trino_engine().backend.bound_physical(tree, values))
+
     def test_values_are_bound_by_execute_immediate_in_placeholder_order(self):
-        assert trf.bound_statement(
-            "SELECT * FROM t WHERE b = $2 AND a = $1 OR c = $2", [1, "x"]
-        ) == ("EXECUTE IMMEDIATE 'SELECT * FROM t WHERE b = ? AND a = ? OR c = ?' USING 'x',1,'x'")
+        assert self._immediate("SELECT * FROM t WHERE b = $2 AND a = $1 OR c = $2", [1, "x"]) == (
+            "EXECUTE IMMEDIATE 'SELECT * FROM t WHERE b = ? AND a = ? OR c = ?' USING 'x',1,'x'"
+        )
 
     def test_embedded_params_comment_supplies_the_values(self):
+        from provisa.compiler.params import extract_params_comment
+
         sql = "-- provisa-params: $1='2024-01-02' $2=7\nSELECT * FROM t WHERE d = $1 AND n = $2"
-        assert trf.bound_statement(sql, None) == (
+        statement, values = extract_params_comment(sql)
+        assert self._immediate(statement, values) == (
             "EXECUTE IMMEDIATE 'SELECT * FROM t WHERE d = ? AND n = ?' USING '2024-01-02',7"
         )
 
@@ -709,14 +723,14 @@ class TestBackendReadsThroughTheProxy:
     def test_an_unbound_terminal_is_refused(self):
         backend = self._backend()
         with pytest.raises(RuntimeError, match="connection not available"):
-            backend.execute_sync(self._state(engine_conn_kwargs=None), "SELECT 1")
+            backend.execute_sync(self._state(engine_conn_kwargs=None), native("SELECT 1"))
 
     @pytest.mark.asyncio
     async def test_execute_reads_through_the_proxy(self, zaychik, monkeypatch):
         monkeypatch.setattr(trino_policy, "_trino_query_timeout", lambda: 120)
         server, conn = zaychik
         backend = self._backend()
-        result = await backend.execute(self._state(flight_client=conn), "SELECT *")
+        result = await backend.execute(self._state(flight_client=conn), native("SELECT *"))
         assert isinstance(result, ArrowResult)
         assert _same(result.rows, trf.trino_rows(_corpus_table()))
         (context,) = server.calls.contexts

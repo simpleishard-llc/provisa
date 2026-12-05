@@ -20,11 +20,13 @@ import psycopg2
 import psycopg2.errors
 
 from provisa.core.read_refusal import ReadRefused
-from provisa.federation.native_backend import NativeEngineBackend
+from provisa.federation.native_backend import NativeEngineBackend, runtime_args
 from provisa.federation.pg_runtime import PgFederationRuntime
 
 if TYPE_CHECKING:
     import sqlglot.expressions as exp
+
+    from provisa.transpiler.bind_style import BoundStatement
 
 _log = logging.getLogger(__name__)
 
@@ -88,12 +90,13 @@ class PgBackend(NativeEngineBackend):
         return dbapi_errors(psycopg2)
 
     def write_result_file(
-        self, state: Any, physical_sql: str, output_format: str, params: list | None, path: str
+        self, state: Any, statement: BoundStatement, output_format: str, path: str
     ) -> int:
         """REQ-1195: Postgres runs the statement and its CSV result is streamed into ``path``."""
         from provisa.federation import result_sink
 
         result_sink.require_format(self.engine.name, output_format, self.local_result_formats)
+        physical_sql, params = runtime_args(statement)
         return self._runtime_for(state).write_result_csv(physical_sql, params, path)
 
     def require_readable_store(self, store_dsn: str) -> None:

@@ -2195,8 +2195,7 @@ class ProvisaFlightServer(
                 # REQ-1882: the sync engine terminal runs on this handler thread (not a raw cursor,
                 # and not a second thread).
                 res = engine.execute_engine_sync(
-                    physical_sql,
-                    resolved_params or [],
+                    plan.engine_statement(engine),
                     authorization=plan_authorization(plan),
                 )
                 # REQ-1897: write-through to the raw-SQL response cache (stored as the drain ends,
@@ -2670,8 +2669,9 @@ class ProvisaFlightServer(
             release()
             raise
         try:
-            arrow_schema, batch_gen = self._state.federation_engine.execute_engine_stream(
-                plan.physical_sql, params
+            engine = self._state.federation_engine
+            arrow_schema, batch_gen = engine.execute_engine_stream(
+                plan.engine_statement(engine, params)
             )
             if plan.columns is not None:
                 # REQ-2131: the engine reads the calls' input columns; each batch of 1000 rows goes

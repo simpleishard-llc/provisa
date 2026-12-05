@@ -1259,7 +1259,7 @@ async def _native_tables_rdbms(  # REQ-012, REQ-252
         return [AvailableTableType(name=row[0], comment=row[1] or None) for row in result.rows]
 
     if t == "sqlserver":
-        # `$1`: SQLServerDriver binds the canonical $N placeholders (bind_positionally); a `?`
+        # `$1`: SQLServerDriver writes the canonical $N placeholders in its QMARK style; a `?`
         # written here bound no value, and SQL Server refused it (07002 COUNT field incorrect).
         result = await pool.execute(
             source_id,

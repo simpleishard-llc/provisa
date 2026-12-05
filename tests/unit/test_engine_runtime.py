@@ -126,8 +126,8 @@ async def test_direct_route_uses_native_terminal(monkeypatch):
 async def test_engine_route_uses_engine_terminal(monkeypatch):
     seen = {}
 
-    def _fake_trino(transport, sql, params, **kwargs):
-        seen.update(transport=transport, sql=sql, kwargs=kwargs)
+    def _fake_trino(transport, statement, **kwargs):
+        seen.update(transport=transport, statement=statement, kwargs=kwargs)
         return QueryResult(rows=[(2,)], column_names=["y"])
 
     # REQ-2194: the engine terminal reads through the Zaychik Flight transport.
@@ -146,7 +146,7 @@ async def test_engine_route_uses_engine_terminal(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_direct_route_falls_to_engine_when_source_absent(monkeypatch):
-    def _fake_trino(transport, sql, params, **kwargs):
+    def _fake_trino(transport, statement, **kwargs):
         return QueryResult(rows=[(3,)], column_names=["z"])
 
     monkeypatch.setattr("provisa.executor.trino_flight.execute_trino_flight", _fake_trino)

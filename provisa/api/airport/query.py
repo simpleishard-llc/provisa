@@ -136,8 +136,7 @@ def governed_table_scan_stream(
                 await ensure_rows_resident(state, plan.pk_bounds, reader_role=plan.role_id)
                 return await pushdown_row_materialize(
                     state,
-                    plan.physical_sql,
-                    state.federation_engine.dialect,
+                    plan.physical_tree,
                     plan.exec_params,
                     reader_role=plan.role_id,
                 )
@@ -262,8 +261,7 @@ def governed_table_scan_schema(
             await ensure_rows_resident(state, plan.pk_bounds, reader_role=plan.role_id)
             return await pushdown_row_materialize(
                 state,
-                plan.physical_sql,
-                state.federation_engine.dialect,
+                plan.physical_tree,
                 plan.exec_params,
                 reader_role=plan.role_id,
             )
@@ -336,7 +334,7 @@ def _declared_engine_stream(state: AppState, plan) -> tuple[pa.Schema, Iterator[
     schema-only probe open, so what is advertised is what is streamed."""
     from provisa.federation.runtime_support import declared_arrow_stream
 
-    schema, batch_gen = state.federation_engine.execute_engine_stream(plan.physical_sql, [])
+    schema, batch_gen = state.federation_engine.execute_engine_stream(plan.physical_sql)
     kept = plan.result_shape
     return declared_arrow_stream(schema, batch_gen, None if kept is None else kept.now())
 

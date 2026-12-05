@@ -1184,8 +1184,7 @@ class ProvisaServicer:  # REQ-045, REQ-143
             await ensure_rows_resident(state, plan.pk_bounds, reader_role=plan.role_id)
             await pushdown_row_materialize(
                 state,
-                plan.physical_sql,
-                state.federation_engine.dialect,
+                plan.physical_tree,
                 plan.exec_params,
                 reader_role=plan.role_id,
             )
@@ -1205,8 +1204,7 @@ class ProvisaServicer:  # REQ-045, REQ-143
             permits = acquire_plan_permits(state, plan)
             try:
                 stream = state.federation_engine.execute_engine_sync(
-                    plan.physical_sql,
-                    plan.exec_params,
+                    plan.engine_statement(state.federation_engine),
                     session_hints=plan.session_hints,
                     authorization=plan_authorization(plan),
                 )

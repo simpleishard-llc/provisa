@@ -28,10 +28,10 @@ import pytest
 import sqlglot
 import sqlglot.expressions as exp
 
-from provisa.compiler.params import ParametersDoNotFit, bind_positionally
+from provisa.compiler.params import ParametersDoNotFit
 from provisa.executor import trino_write
 from provisa.executor.drivers.oracle_arrow import _CAST_IN_DATABASE
-from provisa.executor.trino_flight import bound_statement, render_param
+from provisa.executor.trino_flight import render_param
 from provisa.federation.clickhouse_runtime import _parameter_type
 from provisa.transpiler import bind_style
 from provisa.transpiler.bind_style import BindStyle, BoundStatement
@@ -48,9 +48,13 @@ STATEMENT = (
 VALUES: list[Any] = [10, "it's", 2.5]
 
 
-def _qmark(text: str, values: list[Any]) -> tuple[str, Any]:
-    # trino_write.execute_ctas_redirect's binding of the Trino statement
-    return bind_positionally(text, values, "?")
+#: The statement as the Trino client runs it with VALUES (``EXECUTE IMMEDIATE ... USING``): each
+#: parameter ``?`` in the order the text holds it, its value a literal of the client's.
+_TRINO_IMMEDIATE = (
+    "EXECUTE IMMEDIATE 'WITH x AS (SELECT a, b FROM t WHERE a = ?) SELECT a % 2 AS m, b FROM x "
+    "JOIN u ON u.k = ? WHERE b LIKE ''a%:z'' ESCAPE ''\\'' AND x.a <> ? AND x.b = ? ORDER BY a "
+    "LIMIT 5' USING 'it''s',10,DOUBLE '2.5','it''s'"
+)
 
 
 _CH_TYPED = bind_style.clickhouse_typed(_parameter_type)
@@ -210,7 +214,7 @@ def test_a_placeholder_in_a_string_literal_stays_text(dialect: str, style: BindS
 def test_trino_execute_immediate_is_the_flight_drivers_statement() -> None:
     style = bind_style.trino_execute_immediate(render_param)
     bound = _bound("trino", style, VALUES, wrap=bind_style.execute_immediate)
-    assert bound.text == bound_statement(_text("trino"), VALUES)
+    assert bound.text == _TRINO_IMMEDIATE
     assert bound.values == ()
 
 
@@ -218,7 +222,7 @@ def test_trino_execute_immediate_without_values_is_the_statement() -> None:
     sql = "SELECT a FROM t WHERE b = 'x'"
     style = bind_style.trino_execute_immediate(render_param)
     bound = _bound("trino", style, [], sql, wrap=bind_style.execute_immediate)
-    assert bound.text == bound_statement(_text("trino", sql), [])
+    assert bound.text == _text("trino", sql)
 
 
 def test_trino_execute_immediate_keeps_a_literal_placeholder() -> None:
@@ -311,9 +315,8 @@ def test_trino_ctas_is_the_redirects_form() -> None:
         f"WITH (format = 'PARQUET', location = '{location}') "
         f"AS {_text('trino', WRAPPED)}"
     )
-    text, values = _qmark(ctas, WRAPPED_VALUES)
-    assert bound.text == text
-    assert list(bound.values) == values
+    assert bound.text == ctas.replace("@1", "?").replace("@2", "?")
+    assert bound.values == (3, "x", 3)
 
 
 def test_execute_immediate_over_ctas_writes_the_ctas_inside() -> None:
@@ -386,11 +389,13 @@ ROUTINES = "SELECT point(1, 2) <-> point($1, 4) AS d FROM t WHERE a = $1"
 def test_trino_routines_are_written_ahead_of_the_bound_statement() -> None:
     text = _text("trino", ROUTINES)
     assert text.startswith("WITH FUNCTION ")
+    assert text.count("@1") == 2  # the dialect writes $1 as @1, each time it is used
     bound = _bound("trino", bind_style.QMARK, [5], ROUTINES)
-    assert (bound.text, list(bound.values)) == _qmark(text, [5])
+    assert (bound.text, bound.values) == (text.replace("@1", "?"), (5, 5))
     style = bind_style.trino_execute_immediate(render_param)
     inline = _bound("trino", style, [5], ROUTINES, wrap=bind_style.execute_immediate)
-    assert inline.text == bound_statement(text, [5])
+    quoted = text.replace("@1", "?").replace("'", "''")
+    assert inline.text == f"EXECUTE IMMEDIATE '{quoted}' USING 5,5"
 
 
 def test_trino_routines_go_inside_the_ctas() -> None:
@@ -409,4 +414,4 @@ def test_trino_routines_go_inside_the_ctas() -> None:
         f"WITH (format = 'PARQUET', location = '{location}') "
         f"AS {_text('trino', ROUTINES)}"
     )
-    assert (bound.text, list(bound.values)) == _qmark(ctas, [5])
+    assert (bound.text, bound.values) == (ctas.replace("@1", "?"), (5, 5))

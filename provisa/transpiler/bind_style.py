@@ -62,7 +62,9 @@ class BindStyle:
     style that writes a parameter by its number but takes the values as a list (DuckDB's ``$N``);
     ``key`` names the value of parameter ``n`` for a style that takes them by name. ``inline``
     is set for a driver with no way to send values beside a statement (pyexasol): each value is
-    written into the statement as a literal node of the dialect, and none is sent.
+    written into the statement as a literal node of the dialect, and none is sent. ``own`` is set
+    for an engine runtime that binds a parameter as its dialect writes it (``$1`` in DuckDB and
+    PostgreSQL): each parameter is written by the dialect's own generator, the values a list.
 
     The escapes are written only into a statement written with values: a driver runs a statement
     with none as its text, unformatted (:meth:`BoundStatement.args`)."""
@@ -76,6 +78,7 @@ class BindStyle:
     as_list: bool = False
     key: Callable[[int], str] = field(default=lambda n: f"p{n}", compare=False)
     inline: bool = False
+    own: bool = False
 
 
 def _pyformat(n: int, _value: object) -> str:  # object-ok: any bound value
@@ -134,6 +137,9 @@ def _at_named(n: int, _value: object) -> str:  # object-ok: any bound value
 BIGQUERY = BindStyle("bigquery", positional=False, placeholder=_at_named)
 #: pyexasol, which sends no values beside a statement: each value written as a literal.
 INLINE = BindStyle("inline", positional=False, placeholder=_dollar, inline=True)
+#: A native engine runtime (``NativeEngineBackend``): each parameter as the engine's dialect
+#: writes it, the values a list (``$1`` the first).
+DIALECT = BindStyle("dialect", positional=False, placeholder=_dollar, as_list=True, own=True)
 
 
 @functools.cache
@@ -287,6 +293,13 @@ class ExecuteImmediate(exp.Expression):
     arg_types: ClassVar[dict[str, bool]] = {"this": True}
 
 
+class Explained(exp.Expression):
+    """A statement run as the engine's EXPLAIN of it: ``prefix`` is the dialect's EXPLAIN text
+    (``explain.explain_prefix``), ``this`` the statement (:class:`Statement`)."""
+
+    arg_types: ClassVar[dict[str, bool]] = {"this": True, "prefix": True}
+
+
 # -- wrappers -----------------------------------------------------------------------------------
 
 #: The column names a factored select gives the wrapped statement's columns.
@@ -346,6 +359,12 @@ def trino_ctas(tree: exp.Expr, table: exp.Table, file_format: str, location: str
     return exp.Create(
         this=table, kind="TABLE", properties=properties, expression=Statement(this=tree)
     )
+
+
+def explained(tree: exp.Expr, prefix: str) -> Explained:
+    """``tree`` run as the engine's EXPLAIN of it, ``prefix`` the dialect's EXPLAIN
+    (``explain.explain_prefix``): the EXPLAIN ``explain.wrap_explain`` writes."""
+    return Explained(this=Statement(this=tree), prefix=prefix)
 
 
 def execute_immediate(tree: exp.Expr) -> ExecuteImmediate:
@@ -411,7 +430,19 @@ class _Binding:
             raise ParametersDoNotFit(f"parameter {node.sql(dialect='postgres')} has no number")
         self.numbered = True
         self._unmixed()
+        if self.style.own:
+            return self._own(int(number.this), node, generator)
         return self.write(int(number.this), generator)
+
+    def _own(self, number: int, node: exp.Expr, generator: Generator) -> str:
+        """``node`` as the dialect's own generator writes it, its value checked to be given."""
+        if not 1 <= number <= len(self.values):
+            raise ParametersDoNotFit(
+                f"placeholder ${number} has no value ({len(self.values)} value(s) were sent)"
+            )
+        base = type(generator).__bases__[0]
+        handler = base.TRANSFORMS.get(type(node)) or getattr(base, f"{node.key}_sql")
+        return handler(generator, node)
 
     def placeholder(self, node: exp.Placeholder, generator: Generator) -> str:
         name = node.this
@@ -420,10 +451,14 @@ class _Binding:
                 raise ParametersDoNotFit(f"placeholder :{name} has no number")
             self.numbered = True
             self._unmixed()
+            if self.style.own:
+                return self._own(int(name), node, generator)
             return self.write(int(name), generator)
         # A bare ``?`` takes the next value, as a positional driver binds it.
         self.bare += 1
         self._unmixed()
+        if self.style.own:
+            return self._own(self.bare, node, generator)
         return self.write(self.bare, generator)
 
     def _unmixed(self) -> None:
@@ -509,6 +544,12 @@ def _result_property_sql(self: Any, node: ResultProperty) -> str:  # noqa: ANN40
     return f"{self.property_name(node)} = {self.sql(node, 'value')}"
 
 
+def _explained_sql(self: Any, node: Explained) -> str:  # noqa: ANN401
+    # REQ-913: writer -- the dialect's EXPLAIN prefix (explain.explain_prefix), which SQLGlot
+    # cannot write for every engine, written once at emission ahead of its statement.
+    return node.text("prefix") + self.sql(node, "this")
+
+
 def _execute_immediate_sql(self: Any, node: ExecuteImmediate) -> str:  # noqa: ANN401
     binding: _Binding = self.binding
     literal = binding.style.literal
@@ -542,6 +583,7 @@ def _generator_class(base: type[Generator], percent: bool, colons: bool) -> type
         BareIdentifier: lambda _self, e: e.name,
         ResultProperty: _result_property_sql,
         ExecuteImmediate: _execute_immediate_sql,
+        Explained: _explained_sql,
     }
     attributes: dict[str, Any] = {
         "TRANSFORMS": transforms,

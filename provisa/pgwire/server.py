@@ -2930,8 +2930,7 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
                                 else None
                             ),
                             open_rows=lambda: state.federation_engine.execute_engine_sync(
-                                engine_plan.physical_sql,
-                                engine_plan.exec_params,
+                                engine_plan.engine_statement(state.federation_engine),
                                 session_hints=engine_plan.session_hints,
                                 authorization=plan_authorization(engine_plan),
                             ),

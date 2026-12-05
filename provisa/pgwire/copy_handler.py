@@ -490,7 +490,8 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
         )
         # Arrow Flight is an advertised, engine-specific transport (REQ-825): route through the
         # bound engine, which fails closed if the engine lacks ARROW or the proxy is unconfigured.
-        table = state.federation_engine.execute_engine_arrow(plan.physical_sql, plan.exec_params)
+        engine = state.federation_engine
+        table = engine.execute_engine_arrow(plan.engine_statement(engine))
         names = table.column_names
         rows = [[row.get(n) for n in names] for row in table.to_pylist()]
         tags = [_arrow_binary_tag(f.type) for f in table.schema]

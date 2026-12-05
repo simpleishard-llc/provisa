@@ -32,6 +32,15 @@ def bound(
     return lowered_statement(sql, dialect, generated=False).bound(style, values)
 
 
+def physical_bound(physical: Any, values: Sequence[Any]) -> BoundStatement:
+    """A physical tree written as a native engine's driver takes it (``EngineRuntime.bound``):
+    each parameter as the dialect writes it, the values a list. For a stand-in engine."""
+    from provisa.transpiler.bind_style import DIALECT
+    from provisa.transpiler.transpile import Lowered
+
+    return Lowered(physical, "postgres").bound(DIALECT, values)
+
+
 def native(sql: str) -> BoundStatement:
     """``sql`` as its author wrote it in the driver's own SQL, with no values."""
     return BoundStatement.native(sql)

@@ -57,7 +57,7 @@ class TestExecuteTrinoSpanEmission:
         conn = self._make_conn()
         execute_trino_flight(
             conn,
-            "SELECT 1",
+            native("SELECT 1"),
             span_attrs={
                 "provisa.table": "pets",
                 "provisa.domain": "pet-store",
@@ -74,7 +74,7 @@ class TestExecuteTrinoSpanEmission:
         conn = self._make_conn()
         execute_trino_flight(
             conn,
-            "SELECT 1",
+            native("SELECT 1"),
             span_attrs={
                 "provisa.table": "pets",
                 "provisa.domain": "pet-store",
@@ -94,7 +94,7 @@ class TestExecuteTrinoSpanEmission:
         conn = self._make_conn()
         execute_trino_flight(
             conn,
-            "SELECT 1",
+            native("SELECT 1"),
             span_attrs={
                 "provisa.table": "pets",
                 "provisa.domain": "pet-store",
@@ -111,7 +111,7 @@ class TestExecuteTrinoSpanEmission:
         from provisa.executor.trino_flight import execute_trino_flight
 
         conn = self._make_conn()
-        execute_trino_flight(conn, "SELECT 1", span_attrs=None)
+        execute_trino_flight(conn, native("SELECT 1"), span_attrs=None)
         spans = otel_spans.get_finished_spans()
         names = [s.name for s in spans]
         assert any("trino.execute" in n for n in names), (
