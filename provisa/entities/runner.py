@@ -191,14 +191,17 @@ class EngineStore(_Addressed):
         target = _quote(schema) if self._catalog is None else _quote(self._catalog, schema)
         await self.run(f"CREATE SCHEMA IF NOT EXISTS {target}")
 
+    def _physical(self, pg_sql: str) -> str:
+        """``pg_sql``, a statement the entity builders write as text, read once where it enters
+        the engine seam (``EngineRuntime.statement``), then lowered as a tree (REQ-913)."""
+        return self._runtime.engine_physical(self._runtime.statement(pg_sql))
+
     async def run(self, pg_sql: str) -> None:
-        await self._runtime.execute_engine(
-            self._runtime.engine_physical(pg_sql), authorization=self._auth
-        )
+        await self._runtime.execute_engine(self._physical(pg_sql), authorization=self._auth)
 
     async def read(self, pg_sql: str) -> list[tuple]:
         result = await self._runtime.execute_engine(
-            self._runtime.engine_physical(pg_sql), authorization=self._auth
+            self._physical(pg_sql), authorization=self._auth
         )
         return [tuple(r) for r in result.rows]
 
@@ -269,7 +272,8 @@ class BrokerStore(_Addressed):
             return
         address = self._address(table.schema_name, table.table_name)
         fresh = [self._duckdb(sql) for sql in statements("SELECT * FROM _mv_fresh")]
-        await asyncio.to_thread(self._stream, address, self._runtime.engine_physical(select), fresh)
+        physical = self._runtime.engine_physical(self._runtime.statement(select))
+        await asyncio.to_thread(self._stream, address, physical, fresh)
 
     def _stream(self, address: Any, select: str, fresh: list[str]) -> None:
         """The engine's SELECT, as Arrow batches, into the broker's write under one lock hold."""

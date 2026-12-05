@@ -47,8 +47,10 @@ class _FakeEngine:
         self._rows = rows
         self._cols = column_names or []
 
-    def engine_physical(self, pg_sql):
-        return pg_sql  # an engine that addresses catalog.schema.table as written
+    def engine_physical(self, tree) -> str:
+        return tree.sql(
+            dialect="postgres"
+        )  # an engine that addresses catalog.schema.table as written
 
     def address_replicas(self, sql):
         return sql  # this stand-in's tables are all read where the statement names them
@@ -63,8 +65,10 @@ class _CountEngine:
     def __init__(self, counts):
         self._counts = counts
 
-    def engine_physical(self, pg_sql):
-        return pg_sql  # an engine that addresses catalog.schema.table as written
+    def engine_physical(self, tree) -> str:
+        return tree.sql(
+            dialect="postgres"
+        )  # an engine that addresses catalog.schema.table as written
 
     def address_replicas(self, sql):
         return sql  # this stand-in's tables are all read where the statement names them
@@ -609,8 +613,8 @@ class TestDetectHotTablesByCount:
         from provisa.cache.hot_tables import detect_hot_tables_by_count
 
         class _BoomEngine:
-            def engine_physical(self, pg_sql):
-                return pg_sql
+            def engine_physical(self, tree) -> str:
+                return tree.sql(dialect="postgres")
 
             def address_replicas(self, sql):
                 return sql  # this stand-in's tables are all read where the statement names them

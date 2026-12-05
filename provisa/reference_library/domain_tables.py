@@ -424,8 +424,11 @@ class OwnedStore:
             duck = transpile(pg_sql, "duckdb", generated=False)
             await asyncio.to_thread(self._broker.execute, duck)
             return
+        # REQ-913: the domain-table statements are written as text; read once where they enter
+        # the engine seam (``EngineRuntime.statement``), then lowered as a tree.
         await self._engine.execute_engine(
-            self._engine.engine_physical(pg_sql), authorization=self._auth
+            self._engine.engine_physical(self._engine.statement(pg_sql)),
+            authorization=self._auth,
         )
 
 

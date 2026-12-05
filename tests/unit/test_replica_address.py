@@ -288,7 +288,9 @@ def test_the_transpile_seam_addresses_replicas_before_the_dialect_transpile():
         '<engine dialect> SELECT * FROM "provisa_admin"."org_acme_replicas"."src__public__orders" '
         'AS "o"'
     )
-    assert runtime.engine_physical('SELECT * FROM "src"."public"."orders" AS "o"') == (
+    assert runtime.engine_physical(
+        runtime.statement('SELECT * FROM "src"."public"."orders" AS "o"')
+    ) == (
         '<engine dialect> SELECT * FROM "provisa_admin"."org_acme_replicas"."src__public__orders" '
         'AS "o"'
     )

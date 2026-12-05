@@ -55,8 +55,8 @@ def _view(semantic: str | None = "SELECT id, home FROM sales.orders") -> MVDefin
 class _Engine(RendersTrees):
     dialect = "duckdb"
 
-    def engine_physical(self, sql: str) -> str:
-        return f"/*as the engine executes it*/ {sql}"
+    def engine_physical(self, tree) -> str:
+        return f"/*as the engine executes it*/ {tree.sql(dialect='postgres')}"
 
 
 @pytest.fixture

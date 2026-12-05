@@ -75,10 +75,15 @@ class FakeRuntime:
         self.con = con
         self.executed: list[str] = []
 
-    def engine_physical(self, pg_sql: str) -> str:
+    def statement(self, pg_sql: str):
+        import sqlglot
+
+        return sqlglot.parse_one(pg_sql, read="postgres")
+
+    def engine_physical(self, tree) -> str:
         from provisa.transpiler.transpile import transpile
 
-        return transpile(pg_sql, "duckdb", generated=False)
+        return transpile(tree, "duckdb", generated=False)
 
     async def execute_engine(self, sql, params=None, *, authorization=None):
         assert authorization is not None

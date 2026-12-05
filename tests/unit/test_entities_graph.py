@@ -129,8 +129,13 @@ class FakeRuntime:
         self.con = con
         self.executed: list[str] = []
 
-    def engine_physical(self, pg_sql: str) -> str:
-        return _duck(pg_sql)
+    def statement(self, pg_sql: str):
+        import sqlglot
+
+        return sqlglot.parse_one(pg_sql, read="postgres")
+
+    def engine_physical(self, tree) -> str:
+        return _duck(tree)
 
     async def execute_engine(self, sql, params=None, *, authorization=None):
         assert authorization is not None
@@ -160,7 +165,7 @@ class Signals:
         return self.by_domain.get(domain_id)
 
 
-def _duck(sql: str) -> str:
+def _duck(sql) -> str:
     from provisa.transpiler.transpile import transpile
 
     return transpile(sql, "duckdb", generated=False)

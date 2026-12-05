@@ -50,7 +50,6 @@
 ["provisa/mv/bitemporal_inherit.py", "_identity_output", "parse-text", 1, "ast-pipeline-builders"],
 ["provisa/mv/bitemporal_tables.py", "read_versions", "parse-text", 1, "ast-pipeline-builders"],
 ["provisa/mv/change_refresh.py", "code_call", "parse-text", 1, "ast-pipeline-builders"],
-["provisa/mv/input_signals.py", "_table_watermark", "fstring", 1, "ast-pipeline-builders"],
 ["provisa/mv/time_travel.py", "Travel.cache_sql", "fstring", 1, "ast-pipeline-builders"],
 ["provisa/mv/time_travel.py", "bind_travel_params", "parse-text", 1, "ast-pipeline-builders"],
 ["provisa/mv/time_travel.py", "lift", "parse-text", 1, "ast-pipeline-builders"],

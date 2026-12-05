@@ -28,6 +28,7 @@ from typing import Any
 
 import duckdb
 import pytest
+from sqlglot import exp
 
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.entities.build import Grounding
@@ -153,7 +154,7 @@ def test_on_a_pg_engine_a_derived_view_is_read_by_its_definition_folded(monkeypa
     """PostgreSQL has no catalogs: a view is named by its three-part lowered name, answered by
     its definition, and only then is every catalog folded into its schema."""
     runtime = EngineRuntime(build_engine("pg"), _state(monkeypatch))
-    ref = asyncio.run(runtime.read_ref(_NEIGHBORHOOD))
-    lowered = runtime.engine_physical(f"SELECT name FROM {ref}")
+    table = asyncio.run(runtime.read_table(_NEIGHBORHOOD))
+    lowered = runtime.engine_physical(exp.select("name").from_(table))
     assert DERIVED_SOURCE_ID not in lowered
     assert '"petstore_main"."neighborhoods"' in lowered

@@ -272,13 +272,19 @@ class EngineTextSource:
             return await self._sections(target)
         from provisa.mv.models import TableIdentity
 
-        ref = await self._runtime.read_ref(
+        from sqlglot import exp
+
+        table = await self._runtime.read_table(
             TableIdentity(target.source_id, target.schema_name, target.table_name)
         )
-        text = _quote(target.column_name)
-        sql = f"SELECT {text} FROM {ref} WHERE {text} IS NOT NULL"
+        text = exp.column(target.column_name, quoted=True)
+        read = (
+            exp.select(text)
+            .from_(table)
+            .where(exp.Not(this=exp.Is(this=text.copy(), expression=exp.Null())))
+        )
         result = await self._runtime.execute_engine(
-            self._runtime.engine_physical(sql), authorization=self._auth
+            self._runtime.engine_physical(read), authorization=self._auth
         )
         return [TextRow(str(r[0]), content_key(str(r[0]))) for r in result.rows]
 

@@ -44,8 +44,8 @@ ROWS = [(1, '{"a": 1}', "2026-01-05T00:00:00+00:00")]
 
 
 class _Engine:
-    def engine_physical(self, sql: str) -> str:
-        return sql
+    def engine_physical(self, tree) -> str:
+        return tree.sql(dialect="postgres")
 
     async def execute_engine(self, sql: str, *args, **kwargs):
         from provisa.executor.result import QueryResult

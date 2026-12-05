@@ -201,7 +201,9 @@ async def test_a_refresh_names_its_preflight_inputs_as_the_view_does(monkeypatch
     )
     # The one pipeline's plan for the view reads its served input at its replica (the
     # transpile seam); the build hands that statement on (REQ-1922).
-    build_through_a_stand_in_pipeline(monkeypatch, lambda view: rt.engine_physical(view.sql))
+    build_through_a_stand_in_pipeline(
+        monkeypatch, lambda view: rt.engine_physical(rt.statement(view.sql))
+    )
     select = await _build_refresh_sql(mv, rt)
     assert "org_acme_replicas" in select.sql()
 

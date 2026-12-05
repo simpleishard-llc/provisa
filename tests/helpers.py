@@ -110,8 +110,13 @@ class RegisteredNames(RendersTrees):
     #: The engine it stands for names a catalog in its SQL (REQ-1730).
     engine = SimpleNamespace(catalog_qualified=True)
 
-    def engine_physical(self, sql: str) -> str:
-        return sql
+    def statement(self, pg_sql: str):
+        import sqlglot
+
+        return sqlglot.parse_one(pg_sql, read="postgres")
+
+    def engine_physical(self, tree) -> str:
+        return tree.sql(dialect="postgres")
 
     def read_address(self, catalog, schema: str, table: str):
         return (catalog, schema, table)
@@ -121,6 +126,13 @@ class RegisteredNames(RendersTrees):
 
     async def read_ref(self, table) -> str:
         return f'"{table.source_id}"."{table.schema_name}"."{table.table_name}"'
+
+    async def read_table(self, table):
+        from sqlglot import exp
+
+        return exp.table_(
+            table.table_name, db=table.schema_name, catalog=table.source_id, quoted=True
+        )
 
 
 def src_table(name: str):

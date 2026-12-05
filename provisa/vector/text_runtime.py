@@ -51,10 +51,6 @@ REFRESH_MINUTES = 15
 _REASON = "natural_language embeddings"
 
 
-def _quote(*parts: str) -> str:
-    return ".".join('"' + p.replace('"', '""') + '"' for p in parts)
-
-
 class _Named:
     """A table address as the entity store takes one."""
 
@@ -129,13 +125,19 @@ async def read_texts(state: Any, target: "ScanTarget", keys: list[str]) -> list[
         rows = await EngineTextSource(state).read(target)
         return [KeyedText(str(r.section_id), r.text, r.content_key) for r in rows]
     runtime = state.federation_engine
-    ref = await runtime.read_ref(
+    from sqlglot import exp
+
+    table = await runtime.read_table(
         TableIdentity(target.source_id, target.schema_name, target.table_name)
     )
-    text = _quote(target.column_name)
-    cols = ", ".join(_quote(k) for k in keys)
+    text = exp.column(target.column_name, quoted=True)
+    read = (
+        exp.select(*(exp.column(k, quoted=True) for k in keys), text)
+        .from_(table)
+        .where(exp.Not(this=exp.Is(this=text.copy(), expression=exp.Null())))
+    )
     result = await runtime.execute_engine(
-        runtime.engine_physical(f"SELECT {cols}, {text} FROM {ref} WHERE {text} IS NOT NULL"),
+        runtime.engine_physical(read),
         authorization=system_auth(_REASON),
     )
     width = len(keys)
