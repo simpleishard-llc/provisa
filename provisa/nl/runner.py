@@ -996,14 +996,14 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
     embed_fn = make_embed_fn(app_state)
     # REQ-1319: metrics visible to this role join the matcher vocabulary; REQ-1320: table
     # modeling roles ground the star shape in the prompt and metric resolution.
-    _metrics = [
-        m for m in (getattr(app_state, "metrics", {}) or {}).values() if role in m.visible_to
-    ]
+    _registry = getattr(app_state, "metrics", {}) or {}
+    _metrics = [m for m in _registry.values() if role in m.visible_to]
     if scope is not None and surface is not None:
         from provisa.nl.scope import metrics_within
 
-        # REQ-2253: a metric over a table outside the selected domains is no vocabulary.
-        _metrics = metrics_within(_metrics, surface.context, scope)
+        # REQ-2253: a metric over a table outside the selected domains is no vocabulary. Its
+        # metric('name') references resolve in the whole registry, seen by the role or not.
+        _metrics = metrics_within(_metrics, surface.context, scope, _registry)
     _table_roles = {
         t["table_name"]: t["modeling_role"]
         for t in getattr(app_state, "tables", [])

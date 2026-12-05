@@ -174,19 +174,44 @@ def _metrics() -> list[Metric]:
     ]
 
 
+def _registry() -> dict[str, Metric]:
+    return {m.name: m for m in _metrics()}
+
+
 def test_a_metric_of_metrics_reading_an_unselected_table_is_out_of_scope():
     _schema, ctx = _schema_and_ctx()
-    kept = {m.name for m in metrics_within(_metrics(), ctx, frozenset({"sales"}))}
+    kept = {m.name for m in metrics_within(_metrics(), ctx, frozenset({"sales"}), _registry())}
     assert "revenue_per_head" not in kept
     assert "per_head_doubled" not in kept
 
 
 def test_a_metric_of_metrics_reading_only_selected_tables_is_in_scope():
     _schema, ctx = _schema_and_ctx()
-    kept = [m.name for m in metrics_within(_metrics(), ctx, frozenset({"sales"}))]
+    kept = [m.name for m in metrics_within(_metrics(), ctx, frozenset({"sales"}), _registry())]
     assert kept == ["revenue", "client_count", "revenue_per_client"]
-    every = [m.name for m in metrics_within(_metrics(), ctx, frozenset({"sales", "hr"}))]
+    every = [
+        m.name for m in metrics_within(_metrics(), ctx, frozenset({"sales", "hr"}), _registry())
+    ]
     assert every == [m.name for m in _metrics()]
+
+
+def test_a_visible_metric_referencing_an_invisible_one_is_filtered_not_refused():
+    _schema, ctx = _schema_and_ctx()
+    # The role sees revenue and revenue_per_head, not headcount, which revenue_per_head references:
+    # the reference resolves in the whole registry, and the selection decides what is returned.
+    visible = [m for m in _metrics() if m.name in {"revenue", "revenue_per_head"}]
+    kept = [m.name for m in metrics_within(visible, ctx, frozenset({"sales"}), _registry())]
+    assert kept == ["revenue"]
+    both = [m.name for m in metrics_within(visible, ctx, frozenset({"sales", "hr"}), _registry())]
+    assert both == ["revenue", "revenue_per_head"]
+
+
+def test_a_reference_unknown_to_the_whole_registry_is_refused_by_name():
+    _schema, ctx = _schema_and_ctx()
+    ghost = Metric(name="ghost_ratio", expression="metric('revenue') / metric('nonexistent')")
+    registry = {**_registry(), ghost.name: ghost}
+    with pytest.raises(ValueError, match="nonexistent"):
+        metrics_within([ghost], ctx, frozenset({"sales"}), registry)
 
 
 def test_schema_within_drops_every_type_of_an_unselected_domain():
