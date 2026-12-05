@@ -680,7 +680,9 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         else:  # file engine — ClickHouse infers the columns
             # REQ-913: writer, the connector's table ENGINE clause (bind_table) is written as given.
             self._backend.command(f"CREATE TABLE IF NOT EXISTS {staged} ENGINE = {clause}")
+        # naming-ok: the staged engine table named above, recorded for its source
         self._made_for(source.id, ("table", (self._staging, f"{schema}__{source.table_name}")))
+        # naming-ok: the staged engine table named above, as a table node
         staged_node = table_node(self._staging, f"{schema}__{source.table_name}")
         self._backend.command(_create_view(schema, source.table_name, staged_node))
         self._made_for(source.id, ("view", (schema, source.table_name)))

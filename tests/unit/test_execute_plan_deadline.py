@@ -33,6 +33,7 @@ from provisa.executor.result import QueryResult
 from provisa.pgwire import _pipeline
 from provisa.transpiler.bind_style import DOLLAR
 from provisa.transpiler.router import Route
+from provisa.transpiler.transpile import lowered_statement
 
 pytestmark = pytest.mark.asyncio
 
@@ -89,6 +90,8 @@ def _plan(*, surface: str | None = "http"):
         audit=audit,
         role_id="analyst",
         stamp=_pipeline._mint_stamp(),
+        # REQ-913: the DIRECT statement kept as its tree, written for the driver at the terminal.
+        direct=lowered_statement("SELECT 1", "postgres", generated=False),
     )
 
 

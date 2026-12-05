@@ -8,13 +8,11 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""ClickHouseDriver.execute() must substitute the governed pipeline's `@N`/`$N` positional
-placeholders before sending SQL to ClickHouse — confirmed live (federated_join via GraphQL,
-perf-bench) that ClickHouse rejects `@N` outright as a syntax error when it reaches the wire
-unsubstituted; the driver previously discarded `params` entirely on the assumption the SQL
-"arrives fully formed," which only held for the single-source path it was first written
-against. Mirrors tests/unit/test_executor_trino.py's TestExecuteTrinoParameterSubstitution
-pattern for the equivalent Trino bug class.
+"""ClickHouseDriver.execute() sends a statement's values beside it: the DIRECT terminal writes
+the statement for clickhouse-connect's client-side ``%(pN)s`` binding (REQ-913, its literal ``%``
+doubled), and the driver hands the client the text and ``{"pN": value}`` as written. Confirmed
+live (federated_join via GraphQL, perf-bench): a placeholder that reached the wire unbound was a
+ClickHouse syntax error.
 """
 
 from __future__ import annotations
@@ -24,7 +22,14 @@ import asyncio
 import pyarrow as pa
 
 from provisa.executor.drivers.clickhouse import ClickHouseDriver
-from tests.bound_statements import native
+from provisa.transpiler.bind_style import CLICKHOUSE_CONNECT
+from tests.bound_statements import bound, native
+
+
+def _clickhouse(sql: str, values: list):
+    """``sql`` written for clickhouse-connect, as the DIRECT terminal writes it."""
+    return bound(sql, values, style=CLICKHOUSE_CONNECT, dialect="clickhouse")
+
 
 #: A server new enough to write every type as Arrow (REQ-2194).
 _SERVER_VERSION = "26.8.46.6"
@@ -89,39 +94,32 @@ class TestClickHouseDriverParameterSubstitution:
         assert client.last_sql == "SELECT 42 AS n"
         assert client.last_parameters is None
 
-    def test_at_param_replaced_and_bound(self):
+    def test_a_parameter_is_written_as_the_clients_named_placeholder_and_bound(self):
         driver, client = _make_driver(rows=[("x",)], cols=["v"])
-        asyncio.run(driver.execute("SELECT @1 AS v", params=["x"]))
-        assert client.last_sql is not None
-        assert "@1" not in client.last_sql
+        asyncio.run(driver.execute(_clickhouse("SELECT $1 AS v", ["x"])))
+        assert client.last_sql == "SELECT %(p1)s AS v"
         assert client.last_parameters == {"p1": "x"}
 
-    def test_dollar_param_replaced_and_bound(self):
-        driver, client = _make_driver(rows=[], cols=["v"])
-        asyncio.run(driver.execute("SELECT $1 AS v", params=["x"]))
-        assert client.last_sql is not None
-        assert "$1" not in client.last_sql
-        assert client.last_parameters == {"p1": "x"}
-
-    def test_multiple_params_all_replaced(self):
+    def test_multiple_params_all_bound(self):
         driver, client = _make_driver(rows=[], cols=["a", "b"])
-        asyncio.run(driver.execute("SELECT @1, @2", params=["lo", "hi"]))
-        assert client.last_sql is not None
-        assert "@1" not in client.last_sql
-        assert "@2" not in client.last_sql
+        asyncio.run(driver.execute(_clickhouse("SELECT $1, $2", ["lo", "hi"])))
+        assert client.last_sql == "SELECT %(p1)s, %(p2)s"
         assert client.last_parameters == {"p1": "lo", "p2": "hi"}
 
-    def test_replacement_order_no_prefix_collision(self):
-        """@10 must not be corrupted by a naive forward-order @1 replacement first."""
+    def test_a_tenth_parameter_is_not_taken_for_the_first(self):
+        """$10 is written as its own placeholder, never as $1 followed by a 0."""
         driver, client = _make_driver(rows=[], cols=["a"])
-        params = list(range(10))  # 10 values -> placeholders @1..@10
-        asyncio.run(driver.execute("SELECT @1, @10", params=params))
-        assert client.last_sql is not None
-        assert client.last_sql.count("%(p1)s") == 1
-        assert "@10" not in client.last_sql
+        params = list(range(10))  # 10 values -> $1..$10
+        asyncio.run(driver.execute(_clickhouse("SELECT $1, $10", params)))
+        assert client.last_sql == "SELECT %(p1)s, %(p10)s"
         assert client.last_parameters is not None
         assert client.last_parameters["p1"] == 0
         assert client.last_parameters["p10"] == 9
+
+    def test_a_literal_percent_is_doubled_for_the_clients_formatting(self):
+        driver, client = _make_driver(rows=[], cols=["v"])
+        asyncio.run(driver.execute(_clickhouse("SELECT $1 AS v WHERE 'a%' LIKE 'a%'", ["x"])))
+        assert client.last_sql == "SELECT %(p1)s AS v WHERE 'a%%' LIKE 'a%%'"
 
 
 class TestClickHouseDriverSessions:

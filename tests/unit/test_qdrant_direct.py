@@ -25,7 +25,14 @@ from provisa.core.statement_warnings import collecting
 from provisa.federation.mail_write import WriteRefused
 from provisa.qdrant.direct import NotExpressible, QdrantDriver, _columns, analyse, condition
 from provisa.qdrant.fetch import QdrantConnection
-from tests.bound_statements import native
+from provisa.transpiler.bind_style import DOLLAR
+from tests.bound_statements import bound, native
+
+
+def _qdrant(sql: str, values: list):
+    """``sql`` written for the Qdrant driver's ``$N`` binding, as the DIRECT terminal writes it."""
+    return bound(sql, values, style=DOLLAR, dialect="qdrant")
+
 
 _TABLE = {
     "id": 9,
@@ -211,7 +218,9 @@ async def test_a_filtered_similarity_search_reads_the_nearest_matching_points(qd
 
 async def test_a_key_read_is_one_retrieve(qdrant):
     driver, _ = qdrant
-    result = await driver.execute('SELECT "title" FROM "default"."docs" WHERE "id" = $1', [3])
+    result = await driver.execute(
+        _qdrant('SELECT "title" FROM "default"."docs" WHERE "id" = $1', [3])
+    )
     assert result.rows == [("c",)]
 
 
@@ -220,8 +229,10 @@ async def test_an_insert_writes_new_points_and_refuses_an_id_held(qdrant):
     model = type("M", (), {"id": "stub", "dimensions": 2})()
     with patch("provisa.qdrant.table.registered_model", AsyncMock(return_value=model)):
         done = await driver.execute(
-            'INSERT INTO "default"."docs" ("id", "title", "body_vec") VALUES ($1, $2, $3)',
-            [7, "g", "[0.5, 0.5]"],
+            _qdrant(
+                'INSERT INTO "default"."docs" ("id", "title", "body_vec") VALUES ($1, $2, $3)',
+                [7, "g", "[0.5, 0.5]"],
+            )
         )
         assert done.rowcount == 1
         assert client.retrieve("docs", ids=[7], with_vectors=True)[0].vector == {
@@ -291,7 +302,9 @@ async def test_an_update_and_a_delete_act_on_the_points_their_filter_selects(qdr
         2: "fr",
         3: "fr",
     }
-    deleted = await driver.execute('DELETE FROM "default"."docs" WHERE "lang" = $1', ["fr"])
+    deleted = await driver.execute(
+        _qdrant('DELETE FROM "default"."docs" WHERE "lang" = $1', ["fr"])
+    )
     assert deleted.rowcount == 2
     assert [p.id for p in client.scroll("docs")[0]] == [1]
 
@@ -555,7 +568,7 @@ async def test_an_insert_in_its_physical_form_reads_the_aliased_targets_columns(
     # the physical rewrite aliases the target; sqlglot then keeps the column list on the alias
     driver, client = qdrant
     done = await driver.execute(
-        'INSERT INTO "default"."docs" AS "docs" ("id", "title") VALUES ($1, $2)', [8, "h"]
+        _qdrant('INSERT INTO "default"."docs" AS "docs" ("id", "title") VALUES ($1, $2)', [8, "h"])
     )
     assert done.rowcount == 1
     assert client.retrieve("docs", ids=[8])[0].payload == {"title": "h"}

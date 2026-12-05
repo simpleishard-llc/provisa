@@ -61,8 +61,8 @@ class _Pools:
     def __init__(self, driver: DuckDBDriver) -> None:
         self._driver = driver
 
-    async def open_stream(self, _source_id: str, sql: str, params: list | None):
-        return await self._driver.open_stream(sql, params)
+    async def open_stream(self, _source_id: str, statement):
+        return await self._driver.open_stream(statement)
 
 
 def _runtime() -> EngineRuntime:
@@ -72,7 +72,7 @@ def _runtime() -> EngineRuntime:
 def _native_stream(driver: DuckDBDriver, sql: str):
     loop = asyncio.new_event_loop()
     stream = _runtime().execute_native_stream(
-        _Pools(driver), "src", sql, [], run=loop.run_until_complete
+        _Pools(driver), "src", native(sql), run=loop.run_until_complete
     )
     return stream, loop
 
@@ -189,13 +189,13 @@ def test_a_row_driver_stays_a_row_stream():
             return None
 
     class _RowPools:
-        async def open_stream(self, _source_id, _sql, _params):
+        async def open_stream(self, _source_id, _statement):
             return _RowStream()
 
     loop = asyncio.new_event_loop()
     try:
         stream = _runtime().execute_native_stream(
-            _RowPools(), "src", "SELECT id FROM t", [], run=loop.run_until_complete
+            _RowPools(), "src", native("SELECT id FROM t"), run=loop.run_until_complete
         )
         assert type(stream) is StreamingQueryResult and not is_arrow(stream)
         assert stream.rows == [(1,), (2,)]

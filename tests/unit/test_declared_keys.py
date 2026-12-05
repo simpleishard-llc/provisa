@@ -297,7 +297,9 @@ class _Catalog:
     def has(self, _source_id):
         return True
 
-    async def execute(self, _source_id, sql, _params=None):
+    async def execute(self, _source_id, statement):
+        sql = statement.text  # a catalog statement with its names written in: nothing bound
+        assert statement.values == ()
         self.statements.append(sql)
         found = [rows for marker, rows in self.answers.items() if marker in sql]
         assert len(found) == 1, sql
