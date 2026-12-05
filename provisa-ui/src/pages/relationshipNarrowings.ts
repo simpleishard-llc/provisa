@@ -10,13 +10,13 @@
 
 // REQ-2277 rule 9: what narrows the Relationships list -- the domains in view, the search (over
 // every text a relationship's row shows, and its alias: a tour step names it so, demoTour.ts) and
-// the Rel type column filter -- each named so the page can say why a linked relationship is not listed.
+// the Rel type and Kind column filters -- each named so the page can say why a linked relationship is not listed.
 
 import type { TFunction } from "i18next";
 import { filterNarrowing, searchNarrowing, type Narrowing } from "../components/list/leftOut";
 import { domainToSqlName } from "../naming";
 import type { Relationship } from "../types/admin";
-import { SHAPE_CODE } from "../components/relationships/relationship-types";
+import { SHAPE_CODE, kindLabel } from "../components/relationships/relationship-types";
 import { relationshipInCheckedDomains } from "./relationshipDomainFilter";
 import { matchesFilter as matchesColumnFilter, type FilterSpec } from "./sql/columnFilter";
 
@@ -51,6 +51,8 @@ export function relationshipNarrowings(
     rowTexts,
     relTypeFilter,
     clearRelTypeFilter,
+    kindFilter,
+    clearKindFilter,
   }: {
     /** The navbar's narrowing (none or every domain checked is none). */
     checkedDomains: ReadonlySet<string> | null;
@@ -62,10 +64,13 @@ export function relationshipNarrowings(
     rowTexts: (r: Relationship) => string[];
     relTypeFilter: FilterSpec | null;
     clearRelTypeFilter: () => void;
+    kindFilter: FilterSpec | null;
+    clearKindFilter: () => void;
   },
 ): {
   listNarrowings: (Narrowing<Relationship> | null)[];
   relTypeNarrowing: Narrowing<Relationship> | null;
+  kindNarrowing: Narrowing<Relationship> | null;
 } {
   const narrowTo = checkedDomains ? new Set([...checkedDomains].map(domainToSqlName)) : null;
   const targetOf = (r: Relationship) => tables.find((tb) => tb.id === r.targetTableId);
@@ -102,5 +107,15 @@ export function relationshipNarrowings(
       relTypeFilter === null || matchesColumnFilter("text", relTypeFilter, SHAPE_CODE[r.shape]),
     clearRelTypeFilter,
   );
-  return { listNarrowings, relTypeNarrowing };
+  // REQ-2371 (amended 2026-12-05): the Kind column filters by the kind its cell names.
+  const kindNarrowing = filterNarrowing<Relationship>(
+    t,
+    kindFilter !== null,
+    t("relationshipRow.relationKind"),
+    (r) =>
+      kindFilter === null ||
+      matchesColumnFilter("text", kindFilter, kindLabel(t, r.relationKind)),
+    clearKindFilter,
+  );
+  return { listNarrowings, relTypeNarrowing, kindNarrowing };
 }
