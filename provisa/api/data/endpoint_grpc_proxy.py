@@ -417,9 +417,8 @@ async def grpc_proxy(type_name: str, request: Request):  # REQ-045, REQ-266
 
         try:
             plan = await _govern_and_route_compiled(
-                compiled.sql,
+                compiled.pipeline_statement(),
                 role_id,
-                exec_params=compiled.params or None,
                 state=state,
                 cache_hint=cache_hint,
                 serve_cached=True,  # REQ-1897: _execute_plan serves the pre-route HIT
@@ -485,9 +484,8 @@ async def grpc_proxy(type_name: str, request: Request):  # REQ-045, REQ-266
 
     try:
         plan = await _govern_and_route_compiled(
-            compiled.sql,
+            compiled.pipeline_statement(),
             role_id,
-            exec_params=compiled.params or None,
             state=state,
             cache_hint=cache_hint,
             # REQ-1897: an opted-in request whose entry exists is answered before routing; the

@@ -211,9 +211,8 @@ async def _handle_normalized(document, ctx, state, variables, role_id):
             force_redirect=True, redirect_format="parquet", threshold=None, role=role_id
         )
         plan = await _govern_and_route_compiled(
-            nt.compiled.sql,
+            nt.compiled.pipeline_statement(),
             role_id,
-            exec_params=nt.compiled.params or None,
             state=state,
             deliver=delivery,
             cache_hint=NO_CACHE_HINT,
@@ -724,9 +723,8 @@ async def _execute_one_field(  # REQ-027, REQ-028, REQ-029, REQ-137, REQ-140, RE
         "session_props": query_session_props,
     }
     plan = await _govern_and_route_compiled(
-        compiled.sql,
+        compiled.pipeline_statement(),
         role_id,
-        exec_params=compiled.params or None,
         deliver=delivery,
         # REQ-1224: a buffered transport — the terminal inlines a result under the threshold and
         # lands one over it. An aggregate's answer is always small.

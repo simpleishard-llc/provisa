@@ -21,6 +21,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 
 from dataclasses import dataclass, field, replace
+from typing import Any
 
 import sqlglot.expressions as exp
 from graphql import DocumentNode, FieldNode, OperationDefinitionNode, SelectionSetNode
@@ -54,6 +55,9 @@ class MutationResult:
     table_name: str
     source_id: str
     returning_columns: list[str]
+    # REQ-913: the statement as built, of which ``sql`` is the rendering: the tree the pipeline
+    # takes (:meth:`pipeline_statement`), never parsed back from ``sql``.
+    statement: Any = field(repr=False, compare=False)
     # REQ-194: how the field answers (mutation_answer): "count", Provisa's {affected_rows};
     # "response", Hasura's mutation_response; "row", Hasura's one row (or null).
     answer: str = "count"
@@ -67,6 +71,13 @@ class MutationResult:
     # The GraphQL type names a __typename answers: the row's and the mutation response's.
     row_type: str = ""
     response_type: str = ""
+
+    def pipeline_statement(self) -> Any:  # noqa: ANN401 -- a sqlglot statement
+        """The statement the query pipeline takes (REQ-913): a copy of :attr:`statement`
+        carrying this mutation's bound values as its provisa-params."""
+        from provisa.compiler.params import with_params
+
+        return with_params(self.statement.copy(), list(self.params))
 
 
 #: REQ-194: a Hasura-preset table's mutation root fields: (operation, form, prefix, suffix).
@@ -258,6 +269,7 @@ def compile_upsert(  # REQ-212, REQ-036
 
     return MutationResult(
         sql=sql,
+        statement=statement,
         params=collector.params,
         mutation_type="upsert",
         table_name=table.table_name,
@@ -293,6 +305,7 @@ def compile_insert(  # REQ-032, REQ-033, REQ-034, REQ-036
 
     return MutationResult(
         sql=sql,
+        statement=statement,
         params=collector.params,
         mutation_type="insert",
         table_name=table.table_name,
@@ -334,6 +347,7 @@ def compile_update(  # REQ-032, REQ-033, REQ-034, REQ-035, REQ-036
 
     return MutationResult(
         sql=sql,
+        statement=statement,
         params=collector.params,
         mutation_type="update",
         table_name=table.table_name,
@@ -366,6 +380,7 @@ def compile_delete(  # REQ-032, REQ-033, REQ-035, REQ-036
 
     return MutationResult(
         sql=sql,
+        statement=statement,
         params=collector.params,
         mutation_type="delete",
         table_name=table.table_name,
@@ -508,6 +523,7 @@ def compile_hasura(  # REQ-194
 
     return MutationResult(
         sql=sql,
+        statement=statement,
         params=collector.params,
         mutation_type=op,
         table_name=table.table_name,

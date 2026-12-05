@@ -198,8 +198,8 @@ class _Surface:
         self.calls.append(cypher)
         return ["_id"], [["1"]]
 
-    async def write(self, sql: str, bound: list):
-        self.calls.append(sql)
+    async def write(self, statement, bound: list):
+        self.calls.append(statement.sql(dialect="postgres"))
         return [], [], 1
 
 

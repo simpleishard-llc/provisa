@@ -5808,11 +5808,10 @@ async def govern_batch_final_plan_with_fn(
     )
 
 
-async def _govern_and_route_compiled(  # REQ-262, REQ-263, REQ-265, REQ-266, REQ-1044
-    sql: str,
+async def _govern_and_route_compiled(  # REQ-262, REQ-263, REQ-265, REQ-266, REQ-1044, REQ-913
+    statement: sqlglot.exp.Expr,
     role_id: str,
     *,
-    exec_params: list | None = None,
     state: Any | None = None,
     api_args: dict | None = None,
     deliver: Delivery | None = None,
@@ -5829,6 +5828,10 @@ async def _govern_and_route_compiled(  # REQ-262, REQ-263, REQ-265, REQ-266, REQ
 ) -> _Plan:
     """Governance + routing for already-physical SQL, with the org's tier ceilings bound.
 
+    ``statement`` (REQ-913): the compiled statement as the surface built it, a SQLGlot tree
+    carrying its bound values as its provisa-params (``compiler.params.with_params``), never text
+    the pipeline parses back. It is not changed: governance works on its own copy.
+
     ``explain`` (REQ-1519, REQ-2222): describe this statement instead of running it, as on
     :func:`_govern_and_route`: False wraps the final routed SQL in the dialect's EXPLAIN, True in
     its EXPLAIN ANALYZE.
@@ -5838,9 +5841,9 @@ async def _govern_and_route_compiled(  # REQ-262, REQ-263, REQ-265, REQ-266, REQ
     case the relationship guard is skipped. Every other compiled statement (Cypher over Bolt, HTTP
     and Flight) has its joins checked against the approved relationships like a raw statement.
 
-    ``compiled``: the compiler's ``CompiledQuery`` the SQL came from, when the caller has one —
-    the prepare stage reads it (materialized-view rewrite, Kafka windows) and ``sql`` is then its
-    prepared SQL; its API arguments and graphql_remote extra selections are the API stage's, and
+    ``compiled``: the compiler's ``CompiledQuery`` the statement came from, when the caller has
+    one (``statement`` is then its ``statement_tree``) — the prepare stage reads it
+    (materialized-view rewrite, Kafka windows) and the statement is then its prepared tree; its API arguments and graphql_remote extra selections are the API stage's, and
     its API tables are filled before routing. ``extra_selections`` names those selections for a
     statement of the same query given without it (a nodes statement). ``as_of``, ``steward_hint`` and ``session_props``: the request's as-of time
     (REQ-1163), route hint and engine session properties.
@@ -5852,8 +5855,14 @@ async def _govern_and_route_compiled(  # REQ-262, REQ-263, REQ-265, REQ-266, REQ
     :func:`route_governed`."""
     if state is None:
         from provisa.api.app import state  # type: ignore[assignment]
+    from provisa.compiler.params import params_of
     from provisa.core.statement_warnings import collecting
     from provisa.pgwire import request_prekey
+
+    exec_params = params_of(statement) or None
+    # REQ-913: the statement's text is its key (kept plans, the pre-key, the audit record), written
+    # from the tree; nothing parses it back.
+    sql = statement.sql(dialect="postgres")
 
     # REQ-1897 (amended 2026-11-23, REQUEST PRE-KEY): an exact repeat is answered from the
     # response cache by its pre-key, never governed or routed again. A request whose API tables
@@ -5892,13 +5901,20 @@ async def _govern_and_route_compiled(  # REQ-262, REQ-263, REQ-265, REQ-266, REQ
     with collecting() as found, request_prekey.recording(pending):
         if compiled is not None:
             prepared = _prepare_compiled_stage(compiled, role_id, state)
-            sql, compiled = prepared.sql, prepared
+            if prepared is not compiled:
+                from provisa.compiler.params import with_params
+
+                # The prepare step wrote a new statement (sql_types.CompiledQuery.built): its tree,
+                # carrying the request's values.
+                statement = with_params(prepared.statement_tree, exec_params or [])
+                sql = prepared.sql
+            compiled = prepared
             api_args = prepared.api_args or None
             extra_selections = prepared.gql_remote_extra_selections or None
         plan = await _govern_and_route_compiled_planned(
-            sql,
+            statement,
             role_id,
-            exec_params=exec_params,
+            text=sql,
             state=state,
             api_args=api_args,
             deliver=deliver,
@@ -5950,11 +5966,11 @@ def _compiled_pre_key(
     )
 
 
-async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-266
-    sql: str,
+async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-266, REQ-913
+    statement: sqlglot.exp.Expr,
     role_id: str,
     *,
-    exec_params: list | None = None,
+    text: str,
     state: Any | None = None,
     api_args: dict | None = None,
     deliver: Delivery | None = None,
@@ -5970,15 +5986,18 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
     sdl_joins: bool,
     explain: bool | None = None,
 ) -> _Plan:
-    """Governance + routing for already-physical SQL. ``sdl_joins``: see
-    :func:`_govern_and_route_compiled`.
+    """Governance + routing for already-physical SQL. ``statement`` and ``sdl_joins``: see
+    :func:`_govern_and_route_compiled`; ``text`` is the statement written as text, its key.
 
     Used by the compiled transport paths after language-specific compilation. ``columns``: the
     output columns the compiler named, which the approval hook is told of (REQ-203)."""
     if state is None:
         from provisa.api.app import state  # type: ignore[assignment]
     from provisa.audit.pipeline import begin_audit, write_denial
+    from provisa.compiler.params import params_of
 
+    sql = text
+    exec_params = params_of(statement) or None
     if role_id not in state.contexts:
         await write_denial(sql, role_id, None, None, state)  # REQ-1386: policy_denials
         raise PermissionError(f"No schema for role {role_id!r}")
@@ -6021,15 +6040,12 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
         _governed = _slot.cached()
         if _governed is None:
             _governed = await _govern_compiled(
-                sql,
+                statement,
                 role_id,
                 state,
                 _session_vars,
-                exec_params,
                 sdl_joins=sdl_joins,
                 as_of=as_of,
-                # REQ-913: the compiler's tree of this statement, when it built one.
-                tree=api_compiled.tree_of(sql) if api_compiled is not None else None,
             )
             # A write is not kept: its admission checks (view writes, unbound branch writes) run
             # per call.
@@ -6295,39 +6311,31 @@ class _GovernedCompiled:
 
 
 async def _govern_compiled(
-    sql: str,
+    statement: sqlglot.exp.Expr,
     role_id: str,
     state: Any,
     session_vars: dict[str, str],
-    exec_params: list | None = None,
     *,
     sdl_joins: bool,
     as_of: str | None = None,
-    tree: Any | None = None,
 ) -> _GovernedCompiled:
-    """The value-independent half of the compiled stage: parse, metric expansion, write admission,
-    validation, governance. ``sdl_joins``: see :func:`_govern_and_route_compiled`.
-
-    ``tree``: the statement as the GraphQL compiler built it (``CompiledQuery.tree_of(sql)``,
-    REQ-913), governed in place of a parse of ``sql``; None for a statement that arrives as
-    text (Cypher, SPARQL, a surface's own SQL), which is read once here."""
+    """The value-independent half of the compiled stage: metric expansion, write admission,
+    validation, governance. ``statement`` and ``sdl_joins``: see
+    :func:`_govern_and_route_compiled` -- the statement as its surface built it, with its bound
+    values as its provisa-params (REQ-913), governed in place of any parse of text."""
     import sqlglot as _sg
 
     from provisa.audit.pipeline import resolve_table_ids
+    from provisa.compiler.params import params_of
     from provisa.compiler.sql_validator import READ, as_postgres
     from provisa.compiler.stage2 import govern, governed_tree
 
-    if tree is not None:
-        # REQ-913: the compiler's own tree, never parsed back from its text. Governed on a copy:
-        # the compiled query (and its tree) is kept and served again, and governance rewrites
-        # the statement in place (as_postgres, metric expansion).
-        _compiled_tree = tree.copy()
-    else:
-        # REQ-1882: sqlglot tokenization off-loaded — see _off_loop's own docstring. This is the
-        # compiled path's own parse of a statement handed over as text, the same class of
-        # blocking call the raw-SQL path's prepare_front_end/_govern_and_route_planned already
-        # off-load above. REQ-913: read once, as written (the reading validation judges).
-        _compiled_tree = await _off_loop(lambda: _sg.parse_one(sql, read=READ))
+    exec_params = params_of(statement) or None
+    sql = statement.sql(dialect="postgres")
+    # REQ-913: the surface's own tree, never parsed back from its text. Governed on a copy: the
+    # surface keeps its statement (a kept translation, a kept compiled query) and serves it again,
+    # and governance rewrites the statement in place (as_postgres, metric expansion).
+    _compiled_tree = statement.copy()
     # Nothing is defined through a query protocol: the compiled path's statements (Flight, gRPC,
     # Cypher, GraphQL, REST) meet the same refusal the raw-SQL path's do, at the same point —
     # parsed, not yet governed (provisa/compiler/definitions.py).
@@ -6638,11 +6646,12 @@ async def _route_compiled(
 
         from provisa.compiler.directives import NO_CACHE_HINT
 
-        async def _read_compiled(read_sql: str) -> _Plan:
+        async def _read_compiled(read: Any) -> _Plan:
+            from provisa.compiler.params import with_params
+
             return await _govern_and_route_compiled(
-                read_sql,
+                with_params(read, exec_params or []),
                 role_id,
-                exec_params=exec_params,
                 state=state,
                 cache_hint=NO_CACHE_HINT,
                 sdl_joins=True,

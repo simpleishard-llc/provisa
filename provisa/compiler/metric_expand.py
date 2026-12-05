@@ -80,7 +80,16 @@ def _dimension_parts(node: exp.Expr) -> list[str] | None:
 def metric_semantic_sql(
     name: str, dimensions: Sequence[str], filters: str | None = None
 ) -> str:  # REQ-1319
-    """The semantic-SQL addressing form for a metric at the requested grain.
+    """The semantic-SQL addressing form for a metric at the requested grain, as text: the
+    statement of :func:`metric_semantic_statement` written for a surface that hands it on as text
+    (a Flight ticket, an NL target)."""
+    return metric_semantic_statement(name, dimensions, filters).sql(dialect=_DIALECT)
+
+
+def metric_semantic_statement(
+    name: str, dimensions: Sequence[str], filters: str | None = None
+) -> exp.Select:  # REQ-1319, REQ-913
+    """The semantic-SQL addressing form for a metric at the requested grain, as a tree.
 
     ``SELECT <dims>, value FROM metrics.<name> [WHERE <filters>] GROUP BY <dims>``
     (no dims → ``SELECT value FROM metrics.<name>``). Every identifier is validated
@@ -101,7 +110,7 @@ def metric_semantic_sql(
         query = query.where(sqlglot.parse_one(filters, read=_DIALECT))
     if dims:
         query = query.group_by(*(dim.copy() for dim in dims))
-    return query.sql(dialect=_DIALECT)
+    return query
 
 
 @functools.lru_cache(maxsize=1024)
