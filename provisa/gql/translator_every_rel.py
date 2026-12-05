@@ -496,7 +496,7 @@ class _EveryRelMixin:  # mixin for _Translator
         outer = [c for h in hops for c in h.outer]
         joins[start:] = [
             {
-                "table": exp.alias_(exp.Subquery(this=body), alias=alias),
+                "table": exp.alias_(exp.Subquery(this=body), alias=alias, table=True),
                 "on": exp.and_(*outer) if outer else exp.true(),
                 "join_type": "LEFT",
             }
