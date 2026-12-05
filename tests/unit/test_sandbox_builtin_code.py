@@ -245,3 +245,106 @@ async def test_a_visitor_sandbox_cloned_from_the_template_prepares_its_builtin_s
 async def test_a_template_with_no_builtin_source_opens_a_sandbox_with_none(tier, opening):
     await opening.prepare(opening.demo, _VISITOR, "visitor", environments_rows=False)
     assert not (org_files.folder(_VISITOR) / "code").exists()
+
+
+# -- boot: a stale built-in record over an empty folder -------------------------------------------
+
+
+def _booting(tmp_path, monkeypatch, mapping: dict, url: str, model_db=None):
+    """A template org's boot (``attach._prepare_dev``) with graphql-demo's stored ``mapping``:
+    the connector it names its dev-mode sources to, and the state it prepares."""
+    ctx = _context(tmp_path, _TEMPLATE)
+
+    async def _ctx(_state):
+        return ctx
+
+    monkeypatch.setattr(code_source, "context_for", _ctx)
+    monkeypatch.setattr("provisa.core.request_context.require_current_org", lambda: _TEMPLATE)
+    connector = DuckDBCodeHostConnector("graphql_remote")
+    state = SimpleNamespace(
+        runtime_sources={_SOURCE: {"type": "graphql_remote", "mapping": mapping, "path": url}},
+        federation_engine=SimpleNamespace(
+            engine=SimpleNamespace(scan_connectors={"graphql_remote": connector})
+        ),
+        tables=[
+            {
+                "source_id": _SOURCE,
+                "schema_name": "graphql_remote",
+                "table_name": "authors",
+                "id": 1,
+                "cache_ttl": None,
+                "columns": [],
+            }
+        ],
+        model_db=model_db,
+        config=SimpleNamespace(graphql_remote=GraphQLRemoteConfig()),
+    )
+    return connector, state
+
+
+async def test_a_template_booting_on_an_empty_builtin_folder_writes_its_code_afresh(
+    tier,
+    remote,  # noqa: F811
+    control_plane,
+    no_vault,
+    monkeypatch,
+):
+    """The template's stored graphql-demo record keeps the hash its save recorded and boot comes
+    before any rebuild; its code folder is empty. Boot writes the built-in's code as a save does,
+    records it in the model store and prepares it (it exited 3 with content_changed)."""
+    from provisa.codesource import builtin
+    from provisa.core.schema_org import metadata
+
+    mapping = await _saved_mapping(tier.tmp, remote.url)
+    shutil.rmtree(builtin.code_directory(_TEMPLATE, _SOURCE))
+    builtin.code_directory(_TEMPLATE, _SOURCE)  # made again, empty
+    code_source.forget(_SOURCE)
+    stale = dict(mapping)
+
+    plane = control_plane.org()
+    sources = metadata.tables["sources"]
+    token = set_current_org(ORG)
+    try:
+        async with plane.acquire() as conn:
+            await conn.execute_core(
+                insert(sources).values(
+                    id=_SOURCE, type="graphql_remote", path=remote.url, mapping=stale
+                )
+            )
+        connector, state = _booting(tier.tmp, monkeypatch, stale, remote.url, model_db=plane)
+        await attach._prepare_dev(state)
+
+        assert connector.dev_ready(_SOURCE)
+        assert stale["content_hash"] == mapping["content_hash"]  # the same code, written again
+        async with plane.acquire() as conn:
+            row = (
+                await conn.execute_core(select(sources.c.mapping).where(sources.c.id == _SOURCE))
+            ).fetchone()
+        assert row is not None
+        assert row[0]["content_hash"] == mapping["content_hash"]
+    finally:
+        reset_current_org(token)
+
+
+async def test_a_template_booting_on_changed_builtin_code_is_still_refused(
+    tier,
+    remote,  # noqa: F811
+    no_vault,
+    monkeypatch,
+):
+    """Built-in code that is present and not what its save recorded stays refused by both hashes:
+    only an empty or absent folder is written afresh at boot."""
+    from provisa.codesource import builtin
+    from provisa.codesource.bundle import BundleRefused
+
+    mapping = await _saved_mapping(tier.tmp, remote.url)
+    directory = builtin.code_directory(_TEMPLATE, _SOURCE)
+    (directory / "edited.py").write_text("# not what the save wrote\n")
+    code_source.forget(_SOURCE)
+    stored = dict(mapping)
+
+    _connector, state = _booting(tier.tmp, monkeypatch, stored, remote.url)
+    with pytest.raises(BundleRefused) as refused:
+        await attach._prepare_dev(state)
+    assert refused.value.code == "codesource.content_changed"
+    assert stored == mapping  # nothing rewritten
