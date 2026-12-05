@@ -6329,7 +6329,12 @@ async def _govern_compiled(
 
     from provisa.audit.pipeline import resolve_table_ids
     from provisa.compiler.params import params_of
-    from provisa.compiler.sql_validator import READ, as_postgres, relation_aliases_as_read
+    from provisa.compiler.sql_validator import (
+        READ,
+        as_postgres,
+        calls_as_read,
+        relation_aliases_as_read,
+    )
     from provisa.compiler.stage2 import govern, governed_tree
 
     exec_params = params_of(statement) or None
@@ -6342,6 +6347,10 @@ async def _govern_compiled(
     # translator builds its FROM items with SQLGlot's alias_, a bare Identifier, which every stage
     # after this one names a relation by as a parse gives it.
     relation_aliases_as_read(_compiled_tree)
+    # Its calls likewise: the translator builds a call SQLGlot types (transform, trunc,
+    # json_extract_scalar) by its name alone, which a parse of its text reads as the typed node
+    # each engine renders by its own name.
+    _compiled_tree = calls_as_read(_compiled_tree)
     # Nothing is defined through a query protocol: the compiled path's statements (Flight, gRPC,
     # Cypher, GraphQL, REST) meet the same refusal the raw-SQL path's do, at the same point —
     # parsed, not yet governed (provisa/compiler/definitions.py).

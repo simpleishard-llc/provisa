@@ -107,19 +107,37 @@ def as_postgres(tree: Any) -> Any:  # REQ-913
     parsed once, as written, and both readings are of that one parse. The statement returned is
     ``tree``, or the call built where the statement is one."""
     renamed = _EXPLODE_NAMES | _STRING_TO_ARRAY_NAMES
-    for node in list(tree.find_all(exp.Anonymous)):
-        name = node.name.upper()
-        if name in renamed:
-            build = Postgres.Parser.FUNCTIONS[name]
-            args = [a.copy() for a in node.expressions]
-            # As sqlglot's parser calls a builder: one that takes the dialect is called with it.
-            try:
-                built = build(args)
-            except TypeError:
-                built = build(args, dialect="postgres")
-            if node is tree:
-                return built
-            node.replace(built)
+    functions = {name: Postgres.Parser.FUNCTIONS[name] for name in renamed}
+    return _calls_built(tree, functions, Postgres)
+
+
+def calls_as_read(tree: Any) -> Any:  # REQ-913
+    """``tree`` with each call it holds as an :class:`exp.Anonymous` built as :data:`READ`'s
+    parser builds that call, in place: a built tree (the Cypher translator's) may name a call
+    SQLGlot types -- ``transform``, ``json_extract_scalar``, ``trunc`` -- by its name alone, which
+    writes the same text but which a parse of that text reads as the typed node (a Transform), the
+    node each engine renders by its own name. The statement returned is ``tree``, or the call built
+    where the statement is one."""
+    return _calls_built(tree, READ.Parser.FUNCTIONS, READ)
+
+
+def _calls_built(tree: Any, functions: Mapping[str, Any], dialect: type[Postgres]) -> Any:
+    """``tree`` with each Anonymous call ``functions`` names (by its upper-cased name) built by
+    that builder, as sqlglot's parser builds a call it reads, in place. An inner call is built
+    before the call holding it, so the outer one takes the inner one's built node."""
+    for node in reversed(list(tree.find_all(exp.Anonymous, bfs=False))):
+        build = functions.get(node.name.upper())
+        if build is None:
+            continue
+        args = list(node.expressions)
+        # As sqlglot's parser calls a builder: one that takes the dialect is called with it.
+        try:
+            built = build(args)
+        except TypeError:
+            built = build(args, dialect=dialect())
+        if node is tree:
+            return built
+        node.replace(built)
     return tree
 
 
