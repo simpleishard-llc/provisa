@@ -208,10 +208,14 @@ class _Printer:
         return nm, classes[0]
 
     def _type_of(self, var: str, labels: list[str]) -> str:
-        """The node type ``labels`` name: one type's own label, or a domain and a table label
-        (``Ontology:Terms``, as the graph schema names a node) naming one type of the two."""
+        """The node type ``labels`` name: a table label naming one type, or a domain and a table
+        label (``Ontology:Terms``, as the graph schema names a node) naming one type of the two.
+        A label is the served one (``nodes_by_table``), never the type name the label map and the
+        vocabulary key a type by: that name follows the deployment's naming (``domain_prefix``)."""
         if len(labels) == 1:
-            return labels[0]
+            types = self.lm.nodes_by_table.get(labels[0], [])
+            if len(types) == 1:
+                return types[0]
         if len(labels) == 2:
             for domain, table in (labels, labels[::-1]):
                 if domain in self.lm.domains:
