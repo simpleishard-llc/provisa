@@ -30,6 +30,9 @@ interface MetricDetailPanelProps {
   /** REQ-1319: the role Explore runs as; the Query it line offers the surfaces it is served. */
   actingRole: string | null;
   dependentViews: string[];
+  /** REQ-1319 (amended 2026-12-04): the metric's domains the user does not reach; while any is
+   * named, Edit and Delete are disabled, as the server refuses them. */
+  outOfReach: string[];
   onEdit: () => void;
   /** Opens the create form filled from this metric, under a new name. */
   onDuplicate: () => void;
@@ -41,32 +44,44 @@ interface MetricDetailPanelProps {
 // (PanelActions); the form's Save and Cancel take their place while it is open.
 function MetricActions({
   m,
+  outOfReach,
   onEdit,
   onDuplicate,
   onDelete,
 }: {
   m: Metric;
+  outOfReach: string[];
   onEdit: () => void;
   onDuplicate: () => void;
   /** REQ-2198: resolves once the metric is deleted and the list read again (PanelDelete). */
   onDelete: () => Promise<boolean | void>;
 }) {
   const { t } = useTranslation();
+  // REQ-1319 (amended 2026-12-04): editing a metric needs the edit right in every one of its
+  // domains; the tip says which the user lacks.
+  const blocked =
+    outOfReach.length > 0
+      ? t("metricsPage.needsEveryDomain", { domains: outOfReach.join(", ") })
+      : null;
   return (
     <PanelActions>
       <fieldset className="panel-action-set">
         <Group gap="xs">
-          <Tip text={t("metricsPage.editMetric", { name: m.name })} named>
-            <ActionIcon
-              aria-label={t("metricsPage.editMetric", { name: m.name })}
-              data-testid={`metric-detail-edit-${m.name}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                onEdit();
-              }}
-            >
-              <Pencil size={14} />
-            </ActionIcon>
+          <Tip text={blocked ?? t("metricsPage.editMetric", { name: m.name })} named={!blocked}>
+            {/* A disabled button takes no pointer: the tip is held by its wrapper. */}
+            <span>
+              <ActionIcon
+                aria-label={t("metricsPage.editMetric", { name: m.name })}
+                data-testid={`metric-detail-edit-${m.name}`}
+                disabled={blocked !== null}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onEdit();
+                }}
+              >
+                <Pencil size={14} />
+              </ActionIcon>
+            </span>
           </Tip>
           <PanelDuplicate
             name={m.name}
@@ -81,6 +96,8 @@ function MetricActions({
             testId={`metric-detail-delete-${m.name}`}
             confirmTestId="metric-delete-modal"
             onDelete={onDelete}
+            disabled={blocked !== null}
+            tip={blocked ?? undefined}
           />
         </Group>
       </fieldset>
@@ -95,6 +112,7 @@ export function MetricDetailPanel({
   m,
   actingRole,
   dependentViews,
+  outOfReach,
   onEdit,
   onDuplicate,
   onDelete,
@@ -104,7 +122,13 @@ export function MetricDetailPanel({
   return (
     <Stack gap="sm" data-testid={`metric-detail-${m.name}`}>
       {!readOnly && (
-        <MetricActions m={m} onEdit={onEdit} onDuplicate={onDuplicate} onDelete={onDelete} />
+        <MetricActions
+          m={m}
+          outOfReach={outOfReach}
+          onEdit={onEdit}
+          onDuplicate={onDuplicate}
+          onDelete={onDelete}
+        />
       )}
       <MetricQueryLinks metric={m.name} dimensions={m.dimensions} actingRole={actingRole} />
       {/* Every value of the metric, under its form's labels. */}
@@ -142,6 +166,15 @@ export function MetricDetailPanel({
           {
             label: t("metricsPage.builderFact"),
             value: m.fromFact ?? t("metricsPage.detail.handAuthored"),
+          },
+          // REQ-1319 (amended 2026-12-04): its domains, derived from the tables it reads.
+          {
+            label: t("metricsPage.fieldDomains"),
+            value: (
+              <Text component="span" size="sm" data-testid={`metric-domains-${m.name}`}>
+                {m.domains.length ? m.domains.join(", ") : t("metricsPage.detail.noDomains")}
+              </Text>
+            ),
           },
           // REQ-1319: what it can be grouped by, the server's list, before it is queried.
           {

@@ -2038,6 +2038,9 @@ class MetricType:  # REQ-1317: a governed, named aggregate definition (grain bou
     # REQ-1319: the dimensions it may be grouped by, as table.column, stated by the server once
     # (compiler/metric_dimensions.py) for every surface to read.
     dimensions: list[str] = strawberry.field(default_factory=list)
+    # REQ-1319 (amended 2026-12-04): its domains, derived from the tables it reads and through the
+    # metrics it references, theirs (domain_guard.derived_metric_domains); never declared.
+    domains: list[str] = strawberry.field(default_factory=list)
 
 
 @strawberry.type

@@ -22,7 +22,8 @@
         "visibleTo": "Visível para",
         "dependentViews": "Exibições de métricas dependentes"
       },
-      "noDimensions": "Nenhuma"
+      "noDimensions": "Nenhuma",
+      "noDomains": "Nenhum"
     },
     "createTitle": "Nova métrica",
     "editTitle": "Editar métrica",
@@ -54,7 +55,9 @@
     "queryLink": "Consultar {{name}} em {{surface}}",
     "fieldDimensions": "Dimensões",
     "queryGrain": "Agrupar por (opcional)",
-    "queryGrainHint": "Sem seleção, uma única linha de total"
+    "queryGrainHint": "Sem seleção, uma única linha de total",
+    "fieldDomains": "Domínios",
+    "needsEveryDomain": "Editá-la exige o direito de edição em cada um dos seus domínios; falta-lhe {{domains}}"
   },
   "sqlJoinCanvas": {
     "removeMetric": "Remover métrica {{metricName}}",

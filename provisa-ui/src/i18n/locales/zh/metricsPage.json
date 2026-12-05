@@ -22,7 +22,8 @@
         "visibleTo": "可见对象",
         "dependentViews": "依赖的指标视图"
       },
-      "noDimensions": "无"
+      "noDimensions": "无",
+      "noDomains": "无"
     },
     "createTitle": "新建指标",
     "editTitle": "编辑指标",
@@ -54,7 +55,9 @@
     "queryLink": "在 {{surface}} 中查询 {{name}}",
     "fieldDimensions": "维度",
     "queryGrain": "分组依据（可选）",
-    "queryGrainHint": "不选则返回一行总计"
+    "queryGrainHint": "不选则返回一行总计",
+    "fieldDomains": "域",
+    "needsEveryDomain": "编辑它需要在其每个域中都拥有编辑权限；您缺少 {{domains}}"
   },
   "sqlJoinCanvas": {
     "removeMetric": "移除指标 {{metricName}}",
