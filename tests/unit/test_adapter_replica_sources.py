@@ -323,17 +323,21 @@ async def test_elasticsearch_scrolls_a_page_of_the_batch_size_at_a_time():
 
 
 async def test_a_clickhouse_source_streams_arrow_batches_and_closes_its_driver(monkeypatch):
+    from provisa.transpiler.bind_style import CLICKHOUSE_CONNECT
+
     events = []
 
     class _Driver:
+        bind_style = CLICKHOUSE_CONNECT
+
         def configure(self, extra):
             events.append("configure")
 
         async def connect(self, *args):
             events.append("connect")
 
-        def iter_arrow_batches(self, sql):
-            events.append(sql)
+        def iter_arrow_batches(self, statement):
+            events.append(statement.text)
             yield pa.record_batch({"id": pa.array([1, 2, 3])})
             yield pa.record_batch({"id": pa.array([4])})
 
