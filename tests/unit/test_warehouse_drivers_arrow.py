@@ -146,7 +146,7 @@ def test_databricks_hands_the_executor_its_arrow_table():
 
     cursor = _ArrowCursor(_TABLE)
     driver = DatabricksDriver()
-    result = driver._run(SimpleNamespace(cursor=lambda: cursor), "SELECT id, price FROM t", None)
+    result = driver._run(SimpleNamespace(cursor=lambda: cursor), native("SELECT id, price FROM t"))
     _assert_arrow_unbuilt(result)
     assert cursor.closed
     _assert_rows(result)
@@ -156,7 +156,7 @@ def test_databricks_statement_without_result_has_no_columns():
     from provisa.executor.drivers.databricks import DatabricksDriver
 
     cursor = _ArrowCursor(None)
-    result = DatabricksDriver()._run(SimpleNamespace(cursor=lambda: cursor), "SET x = 1", None)
+    result = DatabricksDriver()._run(SimpleNamespace(cursor=lambda: cursor), native("SET x = 1"))
     assert result.rows == [] and result.column_names == []
 
 
@@ -171,7 +171,7 @@ def test_bigquery_hands_the_executor_its_arrow_table():
 
     job = SimpleNamespace(to_arrow=lambda: _TABLE, result=_result)
     driver = BigQueryDriver()
-    driver._client = SimpleNamespace(query=lambda sql: job)
+    driver._client = SimpleNamespace(query=lambda sql, job_config=None: job)
     result = asyncio.run(driver.execute(native("SELECT id, price FROM t")))
     _assert_arrow_unbuilt(result)
     _assert_rows(result)
@@ -194,5 +194,5 @@ async def test_direct_terminal_counts_an_arrow_result_without_building_rows():
 
     pool = SimpleNamespace(execute=_execute)
     with patch("provisa.executor.direct._retry_budget", return_value=0.0):
-        result = await execute_direct(pool, "src1", "SELECT id, price FROM t")  # type: ignore[arg-type]
+        result = await execute_direct(pool, "src1", native("SELECT id, price FROM t"))  # type: ignore[arg-type]
     assert result is arrow and result._rows is None

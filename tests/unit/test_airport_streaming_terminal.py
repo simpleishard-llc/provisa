@@ -39,6 +39,7 @@ from provisa.api.airport.query import (
     governed_table_scan_stream,
 )
 from provisa.core.connection_loop import connection_loop
+from tests.bound_statements import native
 
 
 class _RowStream:
@@ -105,6 +106,8 @@ def _plan(route, **kwargs):
         tier_plan=None,
         warnings=[],  # REQ-1350: what the statement's answer says about itself (nothing here)
         answered_in=None,  # REQ-1922: this node's region answers (residency puts it on the plan)
+        # REQ-913: the DIRECT statement written for the source's driver at the terminal.
+        bound_statement=lambda pools, values=None: native("SELECT id FROM orders"),
         **kwargs,
     )
 
@@ -129,7 +132,7 @@ def airport(monkeypatch, main_loop):
     engine = types.SimpleNamespace(
         dialect="trino",
         execute_engine_stream=lambda sql, params: (engine_schema, reader),
-        execute_native_stream=lambda pools, source_id, sql, params, run=None: direct_stream,
+        execute_native_stream=lambda pools, source_id, statement, run=None: direct_stream,
     )
     pools = types.SimpleNamespace(has=lambda s: True, supports_stream=lambda s: True)
     state = types.SimpleNamespace(federation_engine=engine, source_pools=pools)

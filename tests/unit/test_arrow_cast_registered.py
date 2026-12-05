@@ -69,8 +69,11 @@ class _Pools:
     def supports_stream(self, _source_id: str) -> bool:
         return True
 
-    async def open_stream(self, _source_id: str, sql: str, params: list | None):
-        return await self._driver.open_stream(sql, params)
+    def bind_style(self, _source_id: str):
+        return self._driver.bind_style
+
+    async def open_stream(self, _source_id: str, statement):
+        return await self._driver.open_stream(statement)
 
 
 @pytest.fixture
@@ -113,6 +116,8 @@ def _flight_plan(sql: str, shape):
         source_id="src",
         sql=sql,
         exec_params=[],
+        # REQ-913: the DIRECT statement written for the source's driver at the terminal.
+        bound_statement=lambda pools, values=None: native(sql),
     )
 
 
@@ -204,6 +209,7 @@ def _airport_plan(sql: str, shape):
         tier_plan=None,
         warnings=[],
         answered_in=None,
+        bound_statement=lambda pools, values=None: native(sql),
     )
 
 
@@ -379,7 +385,7 @@ def _bigquery(fields, pages, pulled: list[int], cancelled: list[int]):
 
     job = types.SimpleNamespace(result=lambda: _RowIterator(), cancel=lambda: cancelled.append(1))
     driver = BigQueryDriver()
-    driver._client = types.SimpleNamespace(query=lambda sql: job)
+    driver._client = types.SimpleNamespace(query=lambda sql, job_config=None: job)
     return driver
 
 
@@ -424,13 +430,13 @@ def test_bigquery_through_the_direct_terminal_is_arrow_and_reads_as_rows():
     driver = _bigquery(fields, pages, [], [])
 
     class _BQPools:
-        async def open_stream(self, _source_id, sql, params):
-            return await driver.open_stream(sql, params)
+        async def open_stream(self, _source_id, statement):
+            return await driver.open_stream(statement)
 
     loop = asyncio.new_event_loop()
     try:
         stream = EngineRuntime.__new__(EngineRuntime).execute_native_stream(
-            _BQPools(), "bq", "SELECT id FROM t", [], run=loop.run_until_complete
+            _BQPools(), "bq", native("SELECT id FROM t"), run=loop.run_until_complete
         )
         assert isinstance(stream, ArrowStreamResult) and stream.schema == schema
         assert list(stream.iter_rows()) == [(1,), (2,)]

@@ -245,7 +245,9 @@ async def test_a_sqlite_file_url_reads_through_the_pool_in_its_chosen_dialect(or
     try:
         assert pool.dialect_for("shop") == "sqlite"
         assert pool.vector_capability("shop") is None  # nothing is checked on connect
-        result = await pool.execute("shop", "SELECT id, amount FROM orders WHERE id = $1", [2])
+        result = await pool.execute(
+            "shop", pool.bound("shop", "SELECT id, amount FROM orders WHERE id = $1", [2])
+        )
         assert result.rows == [(2, 3.25)]
         driver = pool.get("shop")
         assert await driver.schema_names() == ["main"]

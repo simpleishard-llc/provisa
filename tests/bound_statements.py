@@ -35,3 +35,56 @@ def bound(
 def native(sql: str) -> BoundStatement:
     """``sql`` as its author wrote it in the driver's own SQL, with no values."""
     return BoundStatement.native(sql)
+
+
+def style_of(source_type: str) -> BindStyle:
+    """The bind style of the driver a source of ``source_type`` runs on (its class attribute)."""
+    from provisa.executor.drivers.registry import create_driver
+
+    return create_driver(source_type).bind_style
+
+
+def dialect_of(source_type: str) -> str:
+    """The SQLGlot dialect a source of ``source_type`` is written in, as ``SourcePool.add`` reads
+    it: its descriptor's, else the type's own name (trino)."""
+    from provisa.core.source_type_descriptor import dialects
+
+    return dialects().get(source_type, source_type)
+
+
+class Binds:
+    """What a stand-in ``SourcePool`` answers of how its source's driver takes a statement
+    (``SourcePool.bind_style``, ``lowered``, ``bound``, ``authored``): the driver of
+    ``source_type``, or ``style`` in ``dialect`` when given."""
+
+    def __init__(
+        self,
+        source_type: str | None = None,
+        *,
+        style: BindStyle | None = None,
+        dialect: str | None = None,
+    ) -> None:
+        if style is None:
+            if source_type is None:
+                raise TypeError("a stand-in pool binds as a source type's driver or a given style")
+            style = style_of(source_type)
+        if dialect is None:
+            if source_type is None:
+                raise TypeError("a stand-in pool with a given style names its dialect")
+            dialect = dialect_of(source_type)
+        self._binds_style = style
+        self._binds_dialect = dialect
+
+    def bind_style(self, _source_id: str) -> BindStyle:
+        return self._binds_style
+
+    def lowered(self, _source_id: str, pg_sql: Any) -> Any:  # noqa: ANN401 -- a Lowered
+        return lowered_statement(pg_sql, self._binds_dialect, generated=False)
+
+    def bound(self, source_id: str, pg_sql: Any, values: Sequence[Any]) -> BoundStatement:  # noqa: ANN401
+        return self.lowered(source_id, pg_sql).bound(self._binds_style, values)
+
+    def authored(
+        self, _source_id: str, pieces: Sequence[str], values: Sequence[Any]
+    ) -> BoundStatement:
+        return BoundStatement.authored(pieces, values, self._binds_style)

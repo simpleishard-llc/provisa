@@ -29,6 +29,7 @@ from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.executor import source_operation as ops
 from provisa.executor.result import QueryResult
 from provisa.otel_compat import MemoryUdfTraceSink
+from provisa.transpiler.bind_style import BoundStatement
 
 SF = "sf"
 DDL = (
@@ -59,7 +60,8 @@ class _Pool:
             rows=[tuple(row.get(n) for n in names) for row in found], column_names=names
         )
 
-    async def execute(self, source_id: str, sql: str, params: list | None = None) -> QueryResult:
+    async def execute(self, source_id: str, statement: BoundStatement) -> QueryResult:
+        sql = statement.text
         self.statements.append(sql)
         if sql.startswith("SHOW DYNAMIC TABLES"):
             return self._rows(self.dynamic)

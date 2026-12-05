@@ -295,7 +295,7 @@ def test_bigquery_reads_its_job_a_page_at_a_time_and_cancels_one_closed_early():
     cancelled: list[int] = []
     job = SimpleNamespace(result=lambda: _Result(), cancel=lambda: cancelled.append(1))
     driver = BigQueryDriver()
-    driver._client = SimpleNamespace(query=lambda sql: job)
+    driver._client = SimpleNamespace(query=lambda sql, job_config=None: job)
     assert driver.supports_streaming
 
     async def run():
