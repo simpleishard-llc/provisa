@@ -77,23 +77,23 @@ async def test_on_one_node_a_write_to_a_duckdb_file_goes_through_and_reads_see_i
     await driver.connect("", 0, duck, "", "")
     # The engine's attach of the same file, held read-only and let go while the write runs.
     engine = duckdb.connect()
-    engine.execute(native(f"ATTACH '{duck}' AS shop (READ_ONLY)"))
+    engine.execute(f"ATTACH '{duck}' AS shop (READ_ONLY)")
 
     @contextmanager
     def engine_paused():
-        engine.execute(native("DETACH shop"))
+        engine.execute("DETACH shop")
         try:
             yield
         finally:
-            engine.execute(native(f"ATTACH '{duck}' AS shop (READ_ONLY)"))
+            engine.execute(f"ATTACH '{duck}' AS shop (READ_ONLY)")
 
     token = file_locks.register(duck, engine_paused)
     try:
         await driver.execute(native("INSERT INTO orders VALUES (2)"))
         assert (await driver.execute(native("SELECT count(*) FROM orders"))).rows == [(2,)]
-        assert engine.execute(native("SELECT count(*) FROM shop.orders")).fetchone() == (2,)
+        assert engine.execute("SELECT count(*) FROM shop.orders").fetchone() == (2,)
         with pytest.raises(duckdb.Error, match="read-only"):
-            engine.execute(native("INSERT INTO shop.orders VALUES (3)"))
+            engine.execute("INSERT INTO shop.orders VALUES (3)")
     finally:
         file_locks.unregister(duck, token)
         engine.close()

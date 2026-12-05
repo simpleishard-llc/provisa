@@ -60,24 +60,31 @@ def test_values_with_no_placeholder_to_bind_them_are_refused():
 
 
 async def test_sql_server_listings_bind_their_schema():
-    """Every SQL Server listing statement is written with `$N`, which SQLServerDriver binds."""
+    """Every SQL Server listing statement is written for SQLServerDriver's ``?`` binding
+    (REQ-913: ``SourcePool.authored``), one value per placeholder."""
     from types import SimpleNamespace
 
     from provisa.api.admin import introspect
+    from tests.bound_statements import Binds
 
-    bound: list[tuple[str, list]] = []
+    sent: list = []
 
-    class _Pool:
+    class _Pool(Binds):
+        def __init__(self) -> None:
+            super().__init__("sqlserver")
+
         def has(self, _sid):
             return True
 
-        async def execute(self, _sid, sql, params=None):
-            bound.append(bind_positionally(sql, params, "?"))
+        async def execute(self, _sid, statement):
+            sent.append(statement)
             return SimpleNamespace(rows=[])
 
-    await introspect._native_tables_rdbms("ss", "sqlserver", "dbo", _Pool())
-    await introspect.native_columns("ss", "sqlserver", "dbo", "widgets", _Pool())
-    statement, _ = introspect._SCHEMA_COLUMNS_SQL["sqlserver"]
-    await _Pool().execute("ss", statement, ["dbo"])
+    pool = _Pool()
+    await introspect._native_tables_rdbms("ss", "sqlserver", "dbo", pool)
+    await introspect.native_columns("ss", "sqlserver", "dbo", "widgets", pool)
+    pieces = introspect._SCHEMA_COLUMNS_SQL["sqlserver"]
+    await pool.execute("ss", pool.authored("ss", pieces, ["dbo"]))
 
-    assert [params for _sql, params in bound] == [["dbo"], ["dbo", "widgets"], ["dbo"]]
+    assert [statement.values for statement in sent] == [("dbo",), ("dbo", "widgets"), ("dbo",)]
+    assert [statement.text.count("?") for statement in sent] == [1, 2, 1]

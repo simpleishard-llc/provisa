@@ -34,6 +34,8 @@ from provisa.core.ir_types import infinite_date, infinite_timestamp, interval_va
 from provisa.core.json_refusal import JsonRefused, JsonResponseRefused, JsonValueRefused
 from provisa.executor.result import QueryResult
 from provisa.executor.serialize import result_records
+from provisa.transpiler.bind_style import PYFORMAT
+from tests.bound_statements import bound
 from tests.unit.json_encoder.rows import encoded, serialize_aggregate, serialize_rows
 
 
@@ -671,7 +673,8 @@ class TestPostgresJsonIsText:
         await driver.connect("127.0.0.1", embedded_postgres.port, DATABASE, ROLE, PASSWORD)
         try:
             literals = ", ".join("$%d::jsonb" % (i + 1) for i in range(len(_PG_JSON_TEXTS)))
-            result = await driver.execute(f"SELECT {literals}", list(_PG_JSON_TEXTS))
+            statement = bound(f"SELECT {literals}", list(_PG_JSON_TEXTS), style=PYFORMAT)
+            result = await driver.execute(statement)
         finally:
             await driver.close()
         assert list(result.rows[0]) == [

@@ -41,7 +41,12 @@ def test_the_literal_reaches_the_database_unchanged():
 
 
 def test_the_sqlalchemy_driver_keeps_a_literal_colon_as_text():
-    from provisa.executor.drivers.sqlalchemy_driver import _to_named_params
+    """REQ-913: the statement is written for SQLAlchemy ``text()`` at the one render, its quoted
+    colon written ``\\:``; the driver runs it with its one ``:p1`` bind."""
+    from provisa.executor.drivers.sqlalchemy_driver import _executable
+    from provisa.transpiler.bind_style import NAMED
+    from tests.bound_statements import bound
 
-    sql, bind = _to_named_params("SELECT 1 WHERE v LIKE '%:02%' AND x = $1", [5])
-    assert _binds(sql) == list(bind) == ["p1"]
+    statement = bound("SELECT 1 WHERE v LIKE '%:02%' AND x = $1", [5], style=NAMED)
+    executable, bind = _executable(statement, NAMED)
+    assert list(executable.compile().params) == list(bind) == ["p1"]

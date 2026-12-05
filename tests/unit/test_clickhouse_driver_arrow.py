@@ -36,7 +36,8 @@ import pytest
 from provisa.core.sync_pool import BlockingPool
 from provisa.executor.drivers.clickhouse import ClickHouseDriver, ClickHouseServerTooOld
 from provisa.executor.result import ArrowResult, is_arrow
-from tests.bound_statements import native
+from provisa.transpiler.bind_style import CLICKHOUSE_CONNECT
+from tests.bound_statements import bound, native
 
 _ZONE = "Europe/Berlin"
 _ID = uuid.UUID("61f0c404-5cb3-11e7-907b-a6006ad3dba0")
@@ -145,9 +146,12 @@ def test_a_result_is_arrow_with_each_ambiguous_column_typed_by_describe():
 
 def test_positional_params_are_bound_through_the_arrow_read():
     client = _Client(pa.table({"v": pa.array(["x"])}))
-    asyncio.run(_driver(client).execute("SELECT @1 AS v, @2 AS w", params=["x", 7]))
+    statement = bound(
+        "SELECT $1 AS v, $2 AS w", ["x", 7], style=CLICKHOUSE_CONNECT, dialect="clickhouse"
+    )
+    asyncio.run(_driver(client).execute(statement))
     sql, parameters, _settings = client.arrow_calls[0]
-    assert "@1" not in sql and "@2" not in sql
+    assert sql == "SELECT %(p1)s AS v, %(p2)s AS w"
     assert parameters == {"p1": "x", "p2": 7}
 
 

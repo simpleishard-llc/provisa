@@ -28,10 +28,14 @@ from provisa.federation.runtime import (
     UnsupportedCapabilityError,
 )
 from provisa.transpiler.router import Route, RouteDecision
+from tests.bound_statements import Binds
 
 
-class _FakePools:
+class _FakePools(Binds):
+    """The pools of PostgreSQL sources ``present``."""
+
     def __init__(self, present: set[str]) -> None:
+        super().__init__("postgresql")
         self._present = present
 
     def has(self, source_id: str) -> bool:
@@ -95,13 +99,12 @@ async def test_direct_route_uses_native_terminal(monkeypatch):
     seen = {}
 
     async def _fake_direct(
-        pools, source_id, sql, params, span_attrs=None, *, reports_generated=False
+        pools, source_id, statement, span_attrs=None, *, reports_generated=False
     ):
         seen.update(
             pools=pools,
             source_id=source_id,
-            sql=sql,
-            params=params,
+            statement=statement,
             span_attrs=span_attrs,
             reports_generated=reports_generated,
         )
@@ -111,10 +114,12 @@ async def test_direct_route_uses_native_terminal(monkeypatch):
     rt = EngineRuntime(build_trino_engine(), _state(present={"pg"}))
     decision = RouteDecision(route=Route.DIRECT, source_id="pg", dialect="postgres", reason="")
 
-    result = await rt.execute(decision, "SELECT 1", [], source_pools=rt._state.source_pools)
+    result = await rt.execute(decision, "SELECT $1", [7], source_pools=rt._state.source_pools)
 
     assert result.rows == [(1,)]
     assert seen["source_id"] == "pg"
+    # REQ-913: the PostgreSQL statement lowered for the source, written for its driver.
+    assert (seen["statement"].text, seen["statement"].values) == ("SELECT %(p1)s", (7,))
 
 
 @pytest.mark.asyncio

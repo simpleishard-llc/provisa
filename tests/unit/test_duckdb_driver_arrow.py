@@ -22,7 +22,8 @@ from provisa.core.ir_types import infinity_of
 from provisa.core.pg_error import PostgresError
 from provisa.executor.drivers.duckdb_driver import DuckDBDriver
 from provisa.executor.result import ArrowResult
-from tests.bound_statements import native
+from provisa.transpiler.bind_style import DOLLAR
+from tests.bound_statements import bound, native
 
 _VALUES_SQL = (
     "SELECT '7d9f1c2e-1111-2222-3333-444455556666'::UUID AS u, MAP {'k': 1} AS m, "
@@ -68,7 +69,10 @@ def test_a_read_with_no_rows_keeps_its_columns(driver):
 
 
 def test_a_read_binds_its_values(driver):
-    res = asyncio.run(driver.execute("SELECT $1::INTEGER + 1 AS n, $2 AS s", [41, "x"]))
+    statement = bound(
+        "SELECT $1::INTEGER + 1 AS n, $2 AS s", [41, "x"], style=DOLLAR, dialect="duckdb"
+    )
+    res = asyncio.run(driver.execute(statement))
     assert res.rows == [(42, "x")]
 
 

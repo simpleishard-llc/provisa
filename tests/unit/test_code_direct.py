@@ -36,7 +36,9 @@ from provisa.codesource import source as code_source
 from provisa.codesource import worker as w
 from provisa.codesource.manifest import PYTHON_RULES, read_manifest
 from provisa.python.source import HOST, READER
+from provisa.transpiler.bind_style import INLINE
 from provisa.transpiler.router import Route, decide_route
+from tests.bound_statements import bound
 
 pytestmark = pytest.mark.unit
 
@@ -455,10 +457,17 @@ async def test_the_driver_answers_its_statement_with_its_bound_values(prepared, 
     monkeypatch.setattr("provisa.api.app.state", _state())
     driver = CodeDriver()
     driver.bind_source("scores-src")
-    sql = "SELECT id FROM main.scores WHERE region = $1 ORDER BY id"
-    first = await driver.execute(sql, ["EU"])
+    # REQ-913: a code source takes no values beside a statement; each is written in as a literal.
+    statement = bound(
+        "SELECT id FROM main.scores WHERE region = $1 ORDER BY id",
+        ["EU"],
+        style=INLINE,
+        dialect="duckdb",
+    )
+    assert statement.values == () and "'EU'" in statement.text
+    first = await driver.execute(statement)
     # The terminal may run it again (the row after its limit): it answers the same.
-    again = await driver.execute(sql, ["EU"])
+    again = await driver.execute(statement)
     assert first.rows == again.rows == [(1,), (3,)]
     assert first.column_names == ["id"]
 
