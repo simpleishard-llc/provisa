@@ -12032,5 +12032,7 @@
   "hi/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "hi/yourData.json::yourData.rest": "REST",
   "hi/yourData.json::yourData.sql": "SQL",
-  "hi/yourData.json::yourData.title": "Your data"
+  "hi/yourData.json::yourData.title": "Your data",
+  "hi/relationshipRow.json::relationshipRow.queryLinks.mcp": "Read {{name}} in MCP",
+  "hi/relationshipRow.json::relationshipRow.queryLinks.aggregate.mcp": "Count {{name}} in MCP"
 }

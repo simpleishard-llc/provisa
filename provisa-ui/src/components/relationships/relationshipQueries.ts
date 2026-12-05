@@ -15,15 +15,16 @@
 // relationship's own field in its read_mask (REQ-1929: REST and gRPC read a relationship nested),
 // JSON:API reads its source with it included, and OData reads its source entity set with its navigation property expanded (amended 2026-11-29). Each by
 // the names the acting role is served and with a row limit; a surface that does not serve the
-// relationship to the role has no query.
+// relationship to the role has no query. MCP asks the Explore MCP chat to run the SQL query with
+// run_sql, wherever SQL is offered (REQ-1319, amended 2026-12-05: MCP on every Query it row).
 
 import type { MetaReader } from "../../api/metaGraph";
 import { rootKey } from "../../api/metaGraph";
 import { quoteIdent, tableSqlRef } from "../../naming";
 import { allPrefixes, compactIri, withUsedPrefixes, type SparqlVocabulary } from "../graph/sparql";
 import { grpcExample } from "../../pages/data-products/tableExamples";
-import type { ServedCommand } from "../commands/commandQueries";
-import { explorerHandoff } from "../../lib/explorerHandoff";
+import type { McpAsk, ServedCommand } from "../commands/commandQueries";
+import { explorerHandoff, type ExplorerHold } from "../../lib/explorerHandoff";
 import { SERVICE_ROOT } from "../../api/odata";
 import type { ODataEntitySet } from "../../pages/odata/metadata";
 import { buildQueryUrl, EMPTY_QUERY } from "../../pages/odata/queryUrl";
@@ -116,11 +117,23 @@ export const RELATIONSHIP_SURFACES = [
   "grpc",
   "jsonapi",
   "odata",
+  "mcp",
 ] as const;
 export type RelationshipSurface = (typeof RELATIONSHIP_SURFACES)[number];
-/** Every surface a Query it link opens: a relationship's and a table's, and MCP, where a command
- *  is called as its tool. */
-export type QuerySurface = RelationshipSurface | "mcp";
+/** Every surface a Query it link opens: a relationship's, a table's, a command's and a metric's. */
+export type QuerySurface = RelationshipSurface;
+
+/** The Explore MCP chat's tool that runs a SQL read (api/mcp/chat.py _TOOLS). */
+export const RUN_SQL_TOOL = "run_sql";
+
+/** REQ-1319 (amended 2026-12-05): MCP's query of what a Query it row reads in SQL -- the Explore
+ *  MCP chat asked, in the user's language (``mcpAsk``), to run that same SQL with run_sql. Sent at
+ *  once, or, where the SQL is held (it carries parameter placeholders to fill in), left in the
+ *  chat's draft for Send. */
+export function sqlMcpLink(sql: string, mcpAsk: McpAsk, hold: ExplorerHold | null): QueryLink {
+  const ask = mcpAsk(RUN_SQL_TOOL, JSON.stringify({ sql }));
+  return { to: "/explore", state: hold === null ? { mcpQuestion: ask } : { mcpDraft: ask } };
+}
 
 const keys = (stored: string): string[] =>
   stored
@@ -383,17 +396,20 @@ const grpcLink = (
     : { to: "/grpc", state: { grpcMethod: call.method, grpcBody: call.body, autoRun: true } };
 
 /** Each surface's query of ``rel`` as an Explore hand-off, run at once, in the order shown; a
- * surface the role is not served the relationship on is left out. */
+ * surface the role is not served the relationship on is left out. ``mcpAsk`` words the MCP
+ * chat's request. */
 export function relationshipQueryLinks(
   rel: RelationshipQueryRef,
   surfaces: RelationshipSurfaces,
+  mcpAsk: McpAsk,
 ): { surface: RelationshipSurface; link: QueryLink }[] {
   const { reader, graph, vocabulary, odata } = surfaces;
   const run = (to: string, key: string, text: string | null): QueryLink | null =>
     text === null ? null : { to, state: explorerHandoff(to, { [key]: text }, null) };
+  const sql = reader && readsTables(rel, reader) ? relationshipSql(rel) : null;
   const built: Record<RelationshipSurface, QueryLink | null> = {
     cypher: graph ? run("/graph", "query", relationshipCypher(rel, graph)) : null,
-    sql: reader && readsTables(rel, reader) ? run("/sql", "sql", relationshipSql(rel)) : null,
+    sql: run("/sql", "sql", sql),
     sparql:
       graph && vocabulary
         ? run("/sparql", "query", relationshipSparql(rel, graph, vocabulary))
@@ -404,6 +420,7 @@ export function relationshipQueryLinks(
     jsonapi: reader ? run("/jsonapi", "jsonapiUrl", relationshipJsonApi(rel, reader, graph)) : null,
     odata:
       reader && odata ? run("/odata", "odataUrl", relationshipOData(rel, reader, odata)) : null,
+    mcp: sql === null ? null : sqlMcpLink(sql, mcpAsk, null),
   };
   return RELATIONSHIP_SURFACES.flatMap((surface) => {
     const link = built[surface];

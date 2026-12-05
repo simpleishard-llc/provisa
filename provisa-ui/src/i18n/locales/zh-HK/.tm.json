@@ -12032,5 +12032,7 @@
   "zh-HK/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "zh-HK/yourData.json::yourData.rest": "REST",
   "zh-HK/yourData.json::yourData.sql": "SQL",
-  "zh-HK/yourData.json::yourData.title": "Your data"
+  "zh-HK/yourData.json::yourData.title": "Your data",
+  "zh-HK/relationshipRow.json::relationshipRow.queryLinks.mcp": "Read {{name}} in MCP",
+  "zh-HK/relationshipRow.json::relationshipRow.queryLinks.aggregate.mcp": "Count {{name}} in MCP"
 }

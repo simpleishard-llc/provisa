@@ -111,7 +111,7 @@ export function ConvertToApiModal({
                   <Code block style={CODE_STYLE} data-testid={`sql-convert-query-${c.surface}`}>
                     {c.text}
                   </Code>
-                  <Group justify="flex-end" mt="sm">
+                  <Group mt="sm">
                     <Button
                       size="xs"
                       leftSection={<ExternalLink size={12} />}

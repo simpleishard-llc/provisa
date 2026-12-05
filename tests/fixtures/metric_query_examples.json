@@ -1,5 +1,5 @@
 {
-  "about": "REQ-1319 (amended 2026-12-04): a metric's Query it examples, one per surface, each the metric's grand total opened at once with no arguments dialog, as the client builds them (provisa-ui/src/pages/metrics/__tests__/metricQueries.test.ts and MetricQueryLinks.test.tsx assert metricQueryLink answers exactly these) and the server compiles them (tests/unit/test_metric_query_examples.py runs each through its surface's translator against the fixture model below). served is provisa.query_metric as /data/graph-schema lists it for the fixture role (served_commands), its root fields domain-prefixed. grouped is the same query on each surface with the optional grain picked (REQ-1319, amended 2026-12-04, Query it offers an optional dimension picker): grouped by its dimensions, each table.column as the server lists them (compiler/metric_dimensions.py), expanding to grouped.expanded. GraphQL has no example: a metric's GraphQL query is its SQL converted to GraphQL (REQ-2377), which no conversion builds yet, so it is not offered. mcp_ask is the English commandQuery.mcpAsk.",
+  "about": "REQ-1319 (amended 2026-12-04): a metric's Query it examples, one per surface, each the metric's grand total opened at once with no arguments dialog, as the client builds them (provisa-ui/src/pages/metrics/__tests__/metricQueries.test.ts and MetricQueryLinks.test.tsx assert metricQueryLink answers exactly these) and the server compiles them (tests/unit/test_metric_query_examples.py runs each through its surface's translator against the fixture model below). served is provisa.query_metric as /data/graph-schema lists it for the fixture role (served_commands), its root fields domain-prefixed. grouped is the same query on each surface with the optional grain picked (REQ-1319, amended 2026-12-04, Query it offers an optional dimension picker): grouped by its dimensions, each table.column as the server lists them (compiler/metric_dimensions.py), expanding to grouped.expanded. GraphQL calls provisa.query_metric on its served GraphQL field (REQ-1319, amended 2026-12-05: offered wherever that field is served, the binding REST, gRPC and JSON:API use), not the metric's SQL converted to GraphQL. mcp_ask is the English commandQuery.mcpAsk.",
   "metric": {
     "name": "fact_pet_inquiries_id_count",
     "expression": "COUNT(fact_pet_inquiries.id)",
@@ -38,6 +38,13 @@
       "to": "/sql",
       "state": {
         "sql": "SELECT value FROM metrics.fact_pet_inquiries_id_count",
+        "autoRun": true
+      }
+    },
+    "graphql": {
+      "to": "/query",
+      "state": {
+        "query": "query { m__provisaQueryMetric(metric: \"fact_pet_inquiries_id_count\", dimensions: \"\") }",
         "autoRun": true
       }
     },
@@ -98,6 +105,13 @@
         "to": "/sql",
         "state": {
           "sql": "SELECT fact_pet_inquiries.species, value FROM metrics.fact_pet_inquiries_id_count GROUP BY fact_pet_inquiries.species",
+          "autoRun": true
+        }
+      },
+      "graphql": {
+        "to": "/query",
+        "state": {
+          "query": "query { m__provisaQueryMetric(metric: \"fact_pet_inquiries_id_count\", dimensions: \"fact_pet_inquiries.species\") }",
           "autoRun": true
         }
       },
