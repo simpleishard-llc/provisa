@@ -137,5 +137,6 @@ def test_the_control_plane_compose_passes_it_through_to_the_sandbox_tier():
     start = text.index("\nwrite_control_plane_compose() {")
     fn = text[start : text.index("\n}\n", start)]
     sandbox = fn[fn.index("\n  provisa-sandbox:\n") :]
-    sandbox = sandbox[: sandbox.index("\n  provisa-sandbox-regions:\n")]
+    # The next service line carries a YAML anchor (provisa-sandbox-regions: &regions_node).
+    sandbox = sandbox[: sandbox.index("\n  provisa-sandbox-regions:")]
     assert re.search(r"^      ASKAMERICA_API_KEY:\s*$", sandbox, re.M)
