@@ -29,7 +29,6 @@
 ["provisa/federation/duckdb_runtime.py", "DuckDBFederationRuntime.attach_region_ops", "fstring", 1, "ast-pipeline-builders"],
 ["provisa/federation/duckdb_runtime.py", "DuckDBFederationRuntime.attach_source", "fstring", 3, "ast-pipeline-builders"],
 ["provisa/federation/duckdb_runtime.py", "DuckDBFederationRuntime.introspect_columns", "fstring", 1, "ast-pipeline-builders"],
-["provisa/federation/mail_write.py", "MailWriteDriver.execute", "parse-text", 1, "ast-pipeline-builders"],
 ["provisa/federation/mail_write.py", "holds", "fstring", 2, "ast-pipeline-builders"],
 ["provisa/federation/pg_runtime.py", "PgFederationRuntime._create_live_view", "fstring", 1, "ast-pipeline-builders"],
 ["provisa/federation/pg_runtime.py", "PgFederationRuntime._point_databricks_view", "fstring", 1, "ast-pipeline-builders"],
