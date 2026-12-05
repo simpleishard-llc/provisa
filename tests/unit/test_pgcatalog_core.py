@@ -90,8 +90,14 @@ def _answer(db, sql: str) -> list[tuple]:
 
 
 def test_the_code_hosts_types_are_the_cores(catalog):
-    db, _ = catalog
-    listed = db.execute("SELECT * FROM pgc.pg_type WHERE typtype <> 'c' ORDER BY oid").fetchall()
+    db, oids = catalog
+    # Every type but a hosted table's own rowtype (typrelid that table) is the core's: the core's
+    # PostgreSQL 17 types include its catalog relations' composite rowtypes (typtype 'c').
+    hosted = [oid for placed in oids.values() for oid in placed]
+    listed = db.execute(
+        f"SELECT * FROM pgc.pg_type WHERE typrelid NOT IN ({', '.join(map(str, hosted))}) "
+        "ORDER BY oid"
+    ).fetchall()
     assert listed == sorted(
         pg_type_row(pg_type_fields(oid), array=ARRAYS.get(oid, 0)) for oid in TYPES
     )
