@@ -41,7 +41,7 @@ from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
 from provisa.pgwire._pipeline import _Described, _kept_result_shape
 from provisa.pgwire.server import ProvisaSession
 from provisa.transpiler.native_subtype import SubtypeOperationRefused
-from provisa.transpiler.pg_money import MONEY, lowered, money_type
+from provisa.transpiler.pg_money import MONEY, lowered_tree, money_type
 from provisa.transpiler.transpile import transpile, transpile_to_duckdb
 from tests.pgwire_describe_parity import RuntimeEngine
 from tests.role_state import with_surfaces
@@ -83,6 +83,20 @@ def _problem(connection: Any, sql: str, shown: str, expected: tuple) -> str | No
     raw = binary.get_value(0, 0) if binary.ntuples else None
     hexed = None if raw is None else raw.hex()
     return None if hexed == wire else f"binary {hexed}, PostgreSQL {wire}"
+
+
+def lowered(sql: str, dialect: str) -> str:
+    """``sql`` as pg_money.lowered_tree writes it for ``dialect``, or as written where it writes
+    nothing."""
+    import sqlglot
+
+    tree = sqlglot.parse_one(sql, read="postgres")
+    kept = tree.copy()
+    written = lowered_tree(sql, tree, dialect)
+    if written == kept:
+        return sql
+    # ClickHouse's function names are spelled as it spells them (throwIf): kept as written
+    return written.sql(dialect="postgres", normalize_functions=dialect != "clickhouse" and "upper")
 
 
 # One test over all of them: conn builds a DuckDB runtime per test (pg_function_families).

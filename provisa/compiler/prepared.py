@@ -299,6 +299,7 @@ def _parse(raw_sql: str) -> Any:
     from provisa.compiler.sql_validator import READ
 
     refuse_out_of_order(raw_sql)
+    # REQ-913: client-statement -- the client's statement, read once where it enters the pipeline.
     return sqlglot.parse_one(raw_sql, read=READ)
 
 

@@ -18,6 +18,7 @@ from provisa.compiler.normalize import (
     compile_normalized,
     discover_entity_paths,
 )
+from tests.unit.join_side_trees import side
 
 
 def _col(name, data_type="varchar(100)", nullable=False):
@@ -134,7 +135,7 @@ class TestPrecondition:
         # turn the customer edge into a computed (source_expr) join
         for key, jm in list(ctx.joins.items()):
             if key[1] == "customer":
-                ctx.joins[key] = dataclasses.replace(jm, source_expr="CONCAT({alias}.x)")
+                ctx.joins[key] = dataclasses.replace(jm, source_expr=side("CONCAT({alias}.x)"))
                 break
         with pytest.raises(NormalizeError, match="computed"):
             check_normalizable(parse(_QUERY), ctx)

@@ -538,10 +538,15 @@ def test_a_cast_alone_stays_the_engines():
 
 
 def test_a_statement_with_no_rewrite_is_returned_as_written():
-    from provisa.transpiler.pg_functions import typed_calls
+    import sqlglot
+
+    from provisa.transpiler.pg_functions import readable_tree, typed_calls_tree
+    from provisa.transpiler.transpile import DuckDBInput
 
     sql = "select  length( a ) , sum(b)  from t"
-    assert typed_calls(sql) == sql
+    tree = sqlglot.parse_one(sql, read=DuckDBInput)
+    kept = tree.copy()
+    assert typed_calls_tree(sql, readable_tree(sql, tree)) == kept
 
 
 def test_a_bytea_substring_before_its_start_uses_up_the_length():

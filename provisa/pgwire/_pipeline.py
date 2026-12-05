@@ -115,6 +115,9 @@ class _Plan:
     source_id: str | None  # the DIRECT route's source; None on the engine's
     dialect: str
     exec_params: list | None = field(default=None)
+    # REQ-913: the governed statement ``sql`` was written from, on a DIRECT plan: what the
+    # terminal's own checks read (refuse_client_settings, refuse_server_reads), never ``sql``.
+    governed_tree: Any = field(default=None, repr=False)
     # the engine-specific: catalog-qualified postgres SQL (pre-transpile, for NF args extraction)
     exec_sql: str | None = field(default=None)
     # the engine-specific: fully qualified SQL ready to run
@@ -2508,6 +2511,7 @@ async def _two_step_plan(
     return _Plan(
         route=Route.DIRECT,
         sql=governed.governed_semantic,
+        governed_tree=governed.tree,
         source_id=two.target_source,
         dialect=state.source_dialects.get(two.target_source) or "postgres",
         exec_params=params,
@@ -2680,6 +2684,7 @@ async def _code_write_plan(
     return _Plan(
         route=Route.DIRECT,
         sql=governed.governed_semantic,
+        governed_tree=governed.tree,
         source_id=write.table["source_id"],
         dialect="postgres",
         exec_params=params,
@@ -2721,14 +2726,12 @@ async def _keyed_write_plan(
     planned by ``read`` -- the key-read path a code table's write takes -- then each write by key
     routed by ``route_write`` (the statement, its bound values) at the terminal. None when the
     write is not led by WITH or its source runs one."""
-    import sqlglot
-
     from provisa.pgwire.keyed_writes import leads_with_a_write, split
     from provisa.transpiler.router import Route
 
     if "with_write" not in governed.gov_ctx.write_refused_forms.get(table_id, frozenset()):
         return None
-    tree = sqlglot.parse_one(governed.governed_semantic, read="postgres")
+    tree = governed.tree.copy()  # REQ-913: the governed statement, a copy of its own
     if not leads_with_a_write(tree):
         return None
     two = split(tree)
@@ -2740,6 +2743,7 @@ async def _keyed_write_plan(
     return _Plan(
         route=Route.DIRECT,
         sql=governed.governed_semantic,
+        governed_tree=governed.tree,
         source_id=target_source,
         dialect=state.source_dialects.get(target_source) or "postgres",
         exec_params=params,
@@ -3742,6 +3746,7 @@ async def route_governed(
             route=decision.route,
             stages=_stages,
             sql=sql_to_run,
+            governed_tree=governed.tree,
             result_shape=_kept_result_shape(
                 governed.memo, governed_semantic, gov_ctx.table_map, ctx, state
             ),
@@ -5401,10 +5406,13 @@ async def _run_plan_terminal(plan: _Plan, state: Any) -> QueryResult:  # REQ-027
 
         from provisa.transpiler.metadata_functions import refuse_server_reads
 
-        refuse_client_settings(plan.sql)  # REQ-2190: what a catalog view trusts is this terminal's
+        # A plan the planner built for a source carries the statement it governed.
+        assert plan.governed_tree is not None, "a DIRECT plan without its governed statement"
+        # REQ-2190: what a catalog view trusts is this terminal's
+        refuse_client_settings(plan.governed_tree)
         # REQ-2190: a clear refusal by name. What holds is the client role, below: the database
         # refuses a function no list names.
-        refuse_server_reads(plan.sql)
+        refuse_server_reads(plan.governed_tree)
         tenant_db = state.model_db
         if tenant_db is None:
             raise RuntimeError("Admin model_db not available")
@@ -7023,6 +7031,7 @@ async def _route_compiled(
             route=decision.route,
             stages=_stages,
             sql=sql_to_run,
+            governed_tree=governed_tree,
             result_shape=_kept_result_shape(memo, governed_sql, gov_ctx.table_map, ctx, state),
             exec_sql=physical_sql,
             source_id=_direct_sid,

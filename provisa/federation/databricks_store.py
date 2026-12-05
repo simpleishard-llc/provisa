@@ -31,10 +31,18 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+import sqlglot.expressions as exp
+
 from provisa.core.change_signal import APPEND, select_landing_shape
 from provisa.core.ir_types import to_ir
 from provisa.federation.databricks_uc import ensure_external_link
 from provisa.federation.landed_keys import FK_PREFIX, KeyTarget, Parts
+from provisa.federation.sql_nodes import column as column_node
+from provisa.federation.sql_nodes import columns as column_nodes
+from provisa.federation.sql_nodes import create_schema, drop_table, placeholders
+from provisa.federation.sql_nodes import schema as schema_node
+from provisa.federation.sql_nodes import table as table_node
+from provisa.transpiler.form_templates import fill
 
 if TYPE_CHECKING:
     from provisa.federation.landed_keys import ForeignKeyEdge
@@ -80,28 +88,47 @@ def _ddl_type(ir_type: str) -> str:
     return sql_type
 
 
+def _dbx(node: exp.Expr) -> str:
+    """``node`` written for Databricks, where it is executed (REQ-913)."""
+    return node.sql("databricks", normalize_functions=False)
+
+
 def _qualified(catalog: str, schema: str, table: str) -> str:
-    return f"`{catalog}`.`{schema}`.`{table}`"
+    return _dbx(table_node(catalog, schema, table))
+
+
+def _info_schema(catalog: str, view: str) -> exp.Table:
+    """``catalog``'s own ``information_schema.view``."""
+    return exp.table_(
+        view, db="information_schema", catalog=exp.to_identifier(catalog, quoted=True)
+    )
 
 
 def _ensure_namespace(cur: Any, catalog: str, schema: str) -> None:
     """Create the Unity Catalog + schema that hold the landed replica (idempotent). A self-only
     Databricks engine lands each source into a UC catalog named for the source (matching the
     compiler's physical name ``source_id.schema.table``), so the governed query resolves natively."""
-    cur.execute(f"CREATE CATALOG IF NOT EXISTS `{catalog}`")
-    cur.execute(f"CREATE SCHEMA IF NOT EXISTS `{catalog}`.`{schema}`")
+    cur.execute(_dbx(exp.Create(this=table_node(catalog), kind="CATALOG", exists=True)))
+    cur.execute(_dbx(create_schema(table_node(catalog, schema))))
 
 
 def _existing_columns(cur: Any, catalog: str, schema: str, table: str) -> list[str]:
     """The store table's current column names, or ``[]`` if it does not exist."""
     # The catalog's own information_schema: unqualified, it is the session catalog's, which never
     # holds another catalog's tables -- the probe then reports every landed table as absent.
-    cur.execute(
-        f"SELECT column_name FROM `{catalog}`.information_schema.columns "
-        "WHERE table_catalog = ? AND table_schema = ? AND table_name = ? "
-        "ORDER BY ordinal_position",
-        [catalog, schema, table],
+    listing = (
+        exp.select("column_name")
+        .from_(_info_schema(catalog, "columns"))
+        .where(
+            exp.and_(
+                exp.column("table_catalog").eq(exp.Placeholder()),
+                exp.column("table_schema").eq(exp.Placeholder()),
+                exp.column("table_name").eq(exp.Placeholder()),
+            )
+        )
+        .order_by(exp.column("ordinal_position"))
     )
+    cur.execute(_dbx(listing), [catalog, schema, table])
     return [r[0] for r in cur.fetchall()]
 
 
@@ -120,18 +147,29 @@ def _create_ddl(
     Unity Catalog holds it as an informational constraint, and refuses one over a nullable column
     ("its child column(s) `id` is nullable", confirmed live), so each key column is NOT NULL."""
     keys = list(pk_columns or [])
-    cols = ", ".join(
-        f"`{name}` {_ddl_type(ir_type)}{' NOT NULL' if name in keys else ''}"
+    defs: list[exp.Expr] = [
+        exp.ColumnDef(
+            this=exp.to_identifier(name, quoted=True),
+            kind=exp.DataType.build(_ddl_type(ir_type), dialect="databricks"),
+            constraints=(
+                [exp.ColumnConstraint(kind=exp.NotNullColumnConstraint())] if name in keys else []
+            ),
+        )
         for name, ir_type in columns
-    )
-    constraint = (
-        f", CONSTRAINT `{_pk_name(table)}` PRIMARY KEY ({', '.join(f'`{c}`' for c in keys)})"
-        if keys
-        else ""
-    )
-    return (
-        f"CREATE TABLE IF NOT EXISTS {_qualified(catalog, schema, table)} ({cols}{constraint}) "
-        "USING DELTA"
+    ]
+    if keys:
+        defs.append(_primary_key(table, keys))
+    # USING DELTA is SQLGlot's file-format property of a Databricks table.
+    properties = exp.Properties(expressions=[exp.FileFormatProperty(this=exp.var("DELTA"))])
+    target = exp.Schema(this=table_node(catalog, schema, table), expressions=defs)
+    return _dbx(exp.Create(this=target, kind="TABLE", exists=True, properties=properties))
+
+
+def _primary_key(table: str, keys: list[str] | tuple[str, ...]) -> exp.Constraint:
+    """``CONSTRAINT `provisa_pk_<table>` PRIMARY KEY (keys)``."""
+    return exp.Constraint(
+        this=exp.to_identifier(_pk_name(table), quoted=True),
+        expressions=[exp.PrimaryKey(expressions=[exp.to_identifier(k, quoted=True) for k in keys])],
     )
 
 
@@ -157,7 +195,7 @@ def reconcile_databricks_native(
         return "created"
     if have == want and existing_primary_key(cur, parts) == tuple(pk_columns or ()):
         return "kept"
-    cur.execute(f"DROP TABLE IF EXISTS {_qualified(catalog, schema, table)}")
+    cur.execute(_dbx(drop_table(table_node(catalog, schema, table))))
     cur.execute(_create_ddl(catalog, schema, table, columns, pk_columns))
     return "recreated"
 
@@ -285,14 +323,30 @@ def _land_via_copy_into(
         ensure_external_link(
             stage.uc_host, stage.uc_token, location=object_url, credential=stage.credential
         )
-        qualified = _qualified(catalog, schema, table)
+        target = table_node(catalog, schema, table)
         if replace:
-            cur.execute(f"TRUNCATE TABLE {qualified}")
-        collist = ", ".join(f"`{name}`" for name, _ in columns)
-        cur.execute(
-            f"COPY INTO {qualified} FROM (SELECT {collist} FROM '{object_url}') "
-            f"FILEFORMAT = PARQUET COPY_OPTIONS ('force' = 'true')"
+            cur.execute(_dbx(exp.TruncateTable(expressions=[target.copy()])))
+        # The staged object is read by its path, a string literal in the FROM of COPY INTO.
+        staged = exp.select(*column_nodes(name for name, _ in columns)).from_(
+            exp.Table(this=exp.Literal.string(object_url))
         )
+        copy = exp.Copy(
+            this=target,
+            kind=True,
+            files=[staged.subquery()],
+            params=[
+                exp.CopyParameter(this=exp.var("FILEFORMAT"), expression=exp.var("PARQUET")),
+                exp.CopyParameter(
+                    this=exp.var("COPY_OPTIONS"),
+                    expressions=[
+                        exp.Property(
+                            this=exp.Literal.string("force"), value=exp.Literal.string("true")
+                        )
+                    ],
+                ),
+            ],
+        )
+        cur.execute(_dbx(copy))
     finally:
         _unstage(stage, object_url)
 
@@ -336,18 +390,18 @@ def land_databricks_native(
             replace=replace,
         )
         return qualified
+    target = table_node(catalog, schema, table)
     if replace:
-        cur.execute(f"TRUNCATE TABLE {qualified}")
+        cur.execute(_dbx(exp.TruncateTable(expressions=[target.copy()])))
     if rows:
         colnames = [name for name, _ in columns]
-        collist = ", ".join(f"`{cn}`" for cn in colnames)
-        row_ph = "(" + ", ".join("?" * len(colnames)) + ")"
-        placeholders = ", ".join([row_ph] * len(rows))
         params: list[Any] = []
         for r in rows:
             for name, ir_type in columns:
                 params.append(_coerce(r.get(name), ir_type))
-        cur.execute(f"INSERT INTO {qualified} ({collist}) VALUES {placeholders}", params)
+        values = exp.Values(expressions=[placeholders(len(colnames)) for _ in rows])
+        insert = exp.Insert(this=schema_node(target, colnames), expression=values)
+        cur.execute(_dbx(insert), params)
     return qualified
 
 
@@ -374,56 +428,80 @@ def tag_key(tag_id: str) -> str:
     return f"{TAG_PREFIX}{_tag_safe(tag_id.lower())}"
 
 
-def _lit(value: str) -> str:
-    """A Databricks SQL string literal body: backslash is the escape character, a quote doubles."""
-    return value.replace("\\", "\\\\").replace("'", "''")
-
-
-def _where(parts: Parts, alias: str = "") -> str:
+def _where(parts: Parts, alias: str | None = None) -> exp.Expr:
+    """``table_schema = '<schema>' AND table_name = '<table>'`` (columns of ``alias`` when
+    given)."""
     _, schema, table = parts
-    return f"{alias}table_schema = '{_lit(schema)}' AND {alias}table_name = '{_lit(table)}'"
+    return exp.and_(
+        exp.column("table_schema", table=alias).eq(exp.Literal.string(schema)),
+        exp.column("table_name", table=alias).eq(exp.Literal.string(table)),
+    )
 
 
 def object_exists(cur: Any, parts: Parts) -> bool:
     catalog = parts[0]
-    cur.execute(
-        f"SELECT 1 FROM `{catalog}`.information_schema.tables WHERE {_where(parts)}",
+    probe = (
+        exp.select(exp.Literal.number(1))
+        .from_(_info_schema(catalog, "tables"))
+        .where(_where(parts))
     )
+    cur.execute(_dbx(probe))
     return bool(cur.fetchall())
 
 
 def existing_primary_key(cur: Any, parts: Parts) -> tuple[str, ...]:
     catalog = parts[0]
-    cur.execute(
-        "SELECT k.column_name FROM "
-        f"`{catalog}`.information_schema.table_constraints c "
-        f"JOIN `{catalog}`.information_schema.key_column_usage k "
-        "ON k.constraint_catalog = c.constraint_catalog "
-        "AND k.constraint_schema = c.constraint_schema "
-        "AND k.constraint_name = c.constraint_name "
-        f"WHERE c.constraint_type = 'PRIMARY KEY' AND {_where(parts, 'c.')} "
-        "ORDER BY k.ordinal_position"
+    on = exp.and_(
+        *(
+            exp.column(key, table="k").eq(exp.column(key, table="c"))
+            for key in ("constraint_catalog", "constraint_schema", "constraint_name")
+        )
     )
+    query = (
+        exp.select(exp.column("column_name", table="k"))
+        .from_(_info_schema(catalog, "table_constraints").as_("c"))
+        .join(_info_schema(catalog, "key_column_usage").as_("k"), on=on)
+        .where(
+            exp.and_(
+                exp.column("constraint_type", table="c").eq(exp.Literal.string("PRIMARY KEY")),
+                _where(parts, "c"),
+            )
+        )
+        .order_by(exp.column("ordinal_position", table="k"))
+    )
+    cur.execute(_dbx(query))
     return tuple(str(r[0]) for r in cur.fetchall())
 
 
 def existing_foreign_keys(cur: Any, parts: Parts) -> frozenset[str]:
     catalog = parts[0]
-    cur.execute(
-        f"SELECT constraint_name FROM `{catalog}`.information_schema.table_constraints "
-        f"WHERE constraint_type = 'FOREIGN KEY' AND {_where(parts)}"
+    query = (
+        exp.select("constraint_name")
+        .from_(_info_schema(catalog, "table_constraints"))
+        .where(
+            exp.and_(
+                exp.column("constraint_type").eq(exp.Literal.string("FOREIGN KEY")),
+                _where(parts),
+            )
+        )
     )
+    cur.execute(_dbx(query))
     return frozenset(str(r[0]) for r in cur.fetchall())
 
 
 def existing_comments(cur: Any, parts: Parts) -> tuple[str, dict[str, str]]:
     catalog = parts[0]
-    cur.execute(f"SELECT comment FROM `{catalog}`.information_schema.tables WHERE {_where(parts)}")
+    cur.execute(
+        _dbx(exp.select("comment").from_(_info_schema(catalog, "tables")).where(_where(parts)))
+    )
     rows = cur.fetchall()
     table_comment = str(rows[0][0] or "") if rows else ""
     cur.execute(
-        f"SELECT column_name, comment FROM `{catalog}`.information_schema.columns "
-        f"WHERE {_where(parts)}"
+        _dbx(
+            exp.select("column_name", "comment")
+            .from_(_info_schema(catalog, "columns"))
+            .where(_where(parts))
+        )
     )
     return table_comment, {str(c): str(comment or "") for c, comment in cur.fetchall()}
 
@@ -438,14 +516,24 @@ def existing_tags(cur: Any, parts: Parts) -> ObjectTags:
     """The Provisa-prefixed tags on the table and its columns (a tag of any other origin is not
     read, so it can never be touched)."""
     catalog, schema, table = parts
-    where = f"schema_name = '{_lit(schema)}' AND table_name = '{_lit(table)}'"
+    where = exp.and_(
+        exp.column("schema_name").eq(exp.Literal.string(schema)),
+        exp.column("table_name").eq(exp.Literal.string(table)),
+    )
     cur.execute(
-        f"SELECT tag_name, tag_value FROM `{catalog}`.information_schema.table_tags WHERE {where}"
+        _dbx(
+            exp.select("tag_name", "tag_value")
+            .from_(_info_schema(catalog, "table_tags"))
+            .where(where)
+        )
     )
     table_tags = {str(k): str(v or "") for k, v in cur.fetchall() if str(k).startswith(TAG_PREFIX)}
     cur.execute(
-        f"SELECT column_name, tag_name, tag_value FROM `{catalog}`.information_schema.column_tags "
-        f"WHERE {where}"
+        _dbx(
+            exp.select("column_name", "tag_name", "tag_value")
+            .from_(_info_schema(catalog, "column_tags"))
+            .where(where.copy())
+        )
     )
     columns: dict[str, dict[str, str]] = {}
     for column, k, v in cur.fetchall():
@@ -454,8 +542,9 @@ def existing_tags(cur: Any, parts: Parts) -> ObjectTags:
     return ObjectTags(table=table_tags, columns=columns)
 
 
-def _q(parts: Parts) -> str:
-    return _qualified(*parts)
+def _alter(parts: Parts, *actions: exp.Expr) -> str:
+    """``ALTER TABLE <parts> <actions>``, written for Databricks."""
+    return _dbx(exp.Alter(this=table_node(*parts), kind="TABLE", actions=list(actions)))
 
 
 def constraint_statements(
@@ -477,15 +566,30 @@ def constraint_statements(
         current = existing_primary_keys.get(target.replica, ())
         if current == target.primary_key:
             continue
-        fq = _q(target.replica)
         if current:
-            stmts.append(f"ALTER TABLE {fq} DROP PRIMARY KEY CASCADE")
+            # SQLGlot holds DROP PRIMARY KEY CASCADE as a constant action of its ALTER node.
+            stmts.append(
+                _alter(target.replica, exp.Command(this="DROP", expression="PRIMARY KEY CASCADE"))
+            )
             replaced.add(target.replica)
         for column in target.primary_key:
-            stmts.append(f"ALTER TABLE {fq} ALTER COLUMN `{column}` SET NOT NULL")
-        cols = ", ".join(f"`{c}`" for c in target.primary_key)
+            stmts.append(
+                _dbx(
+                    fill(
+                        "ALTER TABLE __t ALTER COLUMN __c SET NOT NULL",
+                        t=table_node(*target.replica),
+                        c=exp.to_identifier(column, quoted=True),
+                        dialect="databricks",
+                    )
+                )
+            )
         stmts.append(
-            f"ALTER TABLE {fq} ADD CONSTRAINT `{_pk_name(target.replica[2])}` PRIMARY KEY ({cols})"
+            _alter(
+                target.replica,
+                exp.AddConstraint(
+                    expressions=[_primary_key(target.replica[2], target.primary_key)]
+                ),
+            )
         )
     wanted: dict[Parts, set[str]] = {}
     for edge in edges:
@@ -497,16 +601,29 @@ def constraint_statements(
             and referenced not in replaced
         ):
             continue
-        cols = ", ".join(f"`{c}`" for c in edge.holder_columns)
-        ref_cols = ", ".join(f"`{c}`" for c in edge.referenced_columns)
-        stmts.append(
-            f"ALTER TABLE {_q(holder)} ADD CONSTRAINT `{edge.name}` FOREIGN KEY ({cols}) "
-            f"REFERENCES {_q(referenced)} ({ref_cols})"
+        reference = exp.Reference(
+            this=exp.Schema(
+                this=table_node(*referenced),
+                expressions=[exp.to_identifier(c, quoted=True) for c in edge.referenced_columns],
+            )
         )
+        foreign = exp.ForeignKey(
+            expressions=[exp.to_identifier(c, quoted=True) for c in edge.holder_columns],
+            reference=reference,
+        )
+        constraint = exp.Constraint(
+            this=exp.to_identifier(edge.name, quoted=True), expressions=[foreign]
+        )
+        stmts.append(_alter(holder, exp.AddConstraint(expressions=[constraint])))
     for holder, names in existing_foreign_keys.items():
         for name in sorted(names):
             if name.startswith(FK_PREFIX) and name not in wanted.get(holder, set()):
-                stmts.append(f"ALTER TABLE {_q(holder)} DROP CONSTRAINT `{name}`")
+                stmts.append(
+                    _alter(
+                        holder,
+                        exp.Drop(tables=[table_node(name)], kind="CONSTRAINT"),
+                    )
+                )
     return stmts
 
 
@@ -524,15 +641,49 @@ def comment_statements(
     for identity in sorted(targets):
         target = targets[identity]
         current_table, current_columns = existing.get(target.replica, ("", {}))
-        fq = _q(target.replica)
         if needs(current_table, target.description):
-            stmts.append(f"COMMENT ON TABLE {fq} IS '{_lit(target.description)}'")
+            comment = exp.Comment(
+                this=table_node(*target.replica),
+                kind="TABLE",
+                expression=exp.Literal.string(target.description),
+            )
+            stmts.append(_dbx(comment))
         for column, description in sorted((target.column_descriptions or {}).items()):
             if needs(current_columns.get(column, ""), description):
                 stmts.append(
-                    f"ALTER TABLE {fq} ALTER COLUMN `{column}` COMMENT '{_lit(description)}'"
+                    _alter(
+                        target.replica,
+                        exp.AlterColumn(
+                            this=exp.to_identifier(column, quoted=True),
+                            comment=exp.Literal.string(description),
+                        ),
+                    )
                 )
     return stmts
+
+
+def _set_tags(tag: str, value: str) -> exp.AlterSet:
+    """``SET TAGS ('tag' = 'value')``: SQLGlot's tag assignment of an ALTER."""
+    pair = exp.EQ(this=exp.Literal.string(tag), expression=exp.Literal.string(value))
+    return exp.AlterSet(tag=[exp.Paren(this=pair)])
+
+
+def _column_tags(parts: Parts, column: str, clause: str) -> str:
+    """``ALTER TABLE <parts> ALTER COLUMN <column> <clause>``: the table and column are quoted
+    nodes, ``clause`` a SET TAGS or UNSET TAGS of quoted literals."""
+    # REQ-913: writer, SQLGlot reads ALTER COLUMN SET/UNSET TAGS only as a command; names are nodes.
+    return f"ALTER TABLE {_qualified(*parts)} ALTER COLUMN {_dbx(column_node(column))} {clause}"
+
+
+def _unset_tags(tag: str) -> str:
+    # REQ-913: writer, SQLGlot reads UNSET TAGS only as a command; the tag is a quoted literal.
+    return f"UNSET TAGS ({_dbx(exp.Literal.string(tag))})"
+
+
+def _set_tags_clause(tag: str, value: str) -> str:
+    pair = exp.EQ(this=exp.Literal.string(tag), expression=exp.Literal.string(value))
+    # REQ-913: writer, the SET TAGS clause of ALTER COLUMN, a command to SQLGlot; a literal pair.
+    return f"SET TAGS {_dbx(exp.Paren(this=pair))}"
 
 
 def tag_statements(
@@ -553,22 +704,21 @@ def tag_statements(
             for column, tags in (target.column_tags or {}).items()
         }
         current = existing.get(target.replica, ObjectTags(table={}, columns={}))
-        fq = f"ALTER TABLE {_q(target.replica)}"
+        parts = target.replica
         for tag, value in sorted(wanted_table.items()):
             if current.table.get(tag) != value:
-                stmts.append(f"{fq} SET TAGS ('{tag}' = '{_lit(value)}')")
+                stmts.append(_alter(parts, _set_tags(tag, value)))
         for tag in sorted((set(current.table) & known) - set(wanted_table)):
-            stmts.append(f"{fq} UNSET TAGS ('{tag}')")
+            # REQ-913: writer, SQLGlot reads UNSET TAGS only as a command; the table is a node.
+            stmts.append(f"ALTER TABLE {_qualified(*parts)} {_unset_tags(tag)}")
         for column in sorted(set(wanted_columns) | set(current.columns)):
             wanted = wanted_columns.get(column, {})
             have = current.columns.get(column, {})
             for tag, value in sorted(wanted.items()):
                 if have.get(tag) != value:
-                    stmts.append(
-                        f"{fq} ALTER COLUMN `{column}` SET TAGS ('{tag}' = '{_lit(value)}')"
-                    )
+                    stmts.append(_column_tags(parts, column, _set_tags_clause(tag, value)))
             for tag in sorted((set(have) & known) - set(wanted)):
-                stmts.append(f"{fq} ALTER COLUMN `{column}` UNSET TAGS ('{tag}')")
+                stmts.append(_column_tags(parts, column, _unset_tags(tag)))
     return stmts
 
 

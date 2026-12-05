@@ -145,12 +145,12 @@ def test_the_whole_body_is_the_union_of_its_tables() -> None:
     branches = body.split(" UNION ALL ")
     assert len(branches) == 2
     assert branches[0] == (
-        'SELECT \'sales.customers\' AS "_source_table", CAST("name" AS varchar) AS '
-        '"customer_name", ARRAY["email"] AS "email_address", CAST(NULL AS varchar) AS '
+        'SELECT \'sales.customers\' AS "_source_table", CAST("name" AS VARCHAR) AS '
+        '"customer_name", ARRAY["email"] AS "email_address", CAST(NULL AS VARCHAR) AS '
         '"loyalty_tier" FROM sales.customers'
     )
     assert branches[1] == (
-        'SELECT \'crm.clients\' AS "_source_table", CAST("full_name" AS varchar) AS '
+        'SELECT \'crm.clients\' AS "_source_table", CAST("full_name" AS VARCHAR) AS '
         '"customer_name", ARRAY["mail1", "mail2"] AS "email_address", "tier" AS '
         '"loyalty_tier" FROM crm.clients'
     )
@@ -224,8 +224,8 @@ def test_a_readers_body_reads_only_what_it_is_served() -> None:
         _customer(), {CUSTOMERS: frozenset({"id", "name"}), CLIENTS: frozenset()}.__getitem__
     )
     assert body == (
-        'SELECT \'sales.customers\' AS "_source_table", CAST("name" AS varchar) AS '
-        '"customer_name", CAST(NULL AS varchar[]) AS "email_address", CAST(NULL AS varchar) AS '
+        'SELECT \'sales.customers\' AS "_source_table", CAST("name" AS VARCHAR) AS '
+        '"customer_name", CAST(NULL AS VARCHAR[]) AS "email_address", CAST(NULL AS VARCHAR) AS '
         '"loyalty_tier" FROM sales.customers'
     )
     partly = reader_body(

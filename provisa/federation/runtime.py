@@ -225,11 +225,11 @@ class EngineRuntime:  # REQ-825, REQ-840
 
         return await registered_table_key(self.engine, self._state, table)
 
-    async def read_ref(self, table: "TableIdentity") -> str:
-        """The quoted engine name a statement reads the registered ``table`` by: its registered
-        address resolved from the registry, then the address seam — its replica's address when it
-        is served from its replica (REQ-1912). For a statement built from registered tables
-        rather than lowered by the query pipeline.
+    async def read_key(self, table: "TableIdentity") -> tuple[str | None, str, str]:
+        """The engine name ``(catalog | None, schema, table)`` a statement reads the registered
+        ``table`` by: its registered address resolved from the registry, then the address seam —
+        its replica's address when it is served from its replica (REQ-1912). For a statement
+        built from registered tables rather than lowered by the query pipeline.
 
         A view has no engine address (REQ-135): it is named as a lowered statement names it --
         three parts, under the org's derived catalog, never folded -- and
@@ -242,11 +242,12 @@ class EngineRuntime:  # REQ-825, REQ-840
         ):
             from provisa.mv.view_read import lowered_view_catalog
 
-            return quoted_name(
-                (lowered_view_catalog(self._state), table.schema_name, table.table_name)
-            )
-        address = self.read_address(*await self.registered_key(table))
-        return quoted_name(address)
+            return (lowered_view_catalog(self._state), table.schema_name, table.table_name)
+        return self.read_address(*await self.registered_key(table))
+
+    async def read_ref(self, table: "TableIdentity") -> str:
+        """:meth:`read_key` as a quoted SQL reference."""
+        return quoted_name(await self.read_key(table))
 
     def engine_physical(self, pg_sql: str) -> str:
         """Catalog-physical (``"catalog"."schema"."table"``) PostgreSQL-dialect SQL as the bound

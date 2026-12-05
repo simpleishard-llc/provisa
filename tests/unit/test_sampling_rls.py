@@ -14,6 +14,8 @@ from __future__ import annotations
 
 
 from provisa.compiler.rls import RLSContext
+import sqlglot
+
 from provisa.compiler.sampling import DEFAULT_SAMPLE_SIZE, apply_sampling, get_sample_size
 from provisa.compiler.sql_gen import ColumnRef, CompilationContext, CompiledQuery, TableMeta
 from provisa.security.rights import Capability, has_capability
@@ -26,8 +28,11 @@ from tests.helpers import governed_for_role
 
 
 def _compiled(sql: str, root_field: str = "orders", params: list | None = None) -> CompiledQuery:
+    """A compiled read of ``sql`` as the compiler hands one on: with its tree (REQ-913)."""
+    tree = sqlglot.parse_one(sql, read="postgres")
     return CompiledQuery(
         sql=sql,
+        built=(sql, tree),
         params=params or [],
         root_field=root_field,
         columns=[ColumnRef(alias=None, column="id", field_name="id", nested_in=None)],
@@ -151,13 +156,7 @@ class TestApplySamplingWithRLS:
     def test_rls_query_with_large_limit_capped(self):
         rls_query = self._rls_injected()
         # Manually append a big LIMIT to the RLS-injected SQL
-        rls_with_limit = CompiledQuery(
-            sql=rls_query.sql + " LIMIT 5000",
-            params=rls_query.params,
-            root_field=rls_query.root_field,
-            columns=rls_query.columns,
-            sources=rls_query.sources,
-        )
+        rls_with_limit = _compiled(rls_query.sql + " LIMIT 5000", params=rls_query.params)
         result = apply_sampling(rls_with_limit, 100)
         assert "LIMIT 100" in result.sql
         assert "5000" not in result.sql
@@ -165,13 +164,7 @@ class TestApplySamplingWithRLS:
 
     def test_rls_query_with_small_limit_preserved(self):
         rls_query = self._rls_injected()
-        rls_with_limit = CompiledQuery(
-            sql=rls_query.sql + " LIMIT 10",
-            params=rls_query.params,
-            root_field=rls_query.root_field,
-            columns=rls_query.columns,
-            sources=rls_query.sources,
-        )
+        rls_with_limit = _compiled(rls_query.sql + " LIMIT 10", params=rls_query.params)
         result = apply_sampling(rls_with_limit, 100)
         assert "LIMIT 10" in result.sql
         assert "\"region\" = 'us-east'" in result.sql

@@ -13,6 +13,7 @@ engine; a files or Splunk source, which has such a server too, is not written.""
 
 from __future__ import annotations
 
+import sqlglot
 from types import SimpleNamespace
 
 import pytest
@@ -107,6 +108,7 @@ def test_a_read_is_never_routed_to_the_server(source_type):
         source_dialects={"s": "postgres"},
         operator_floor={},
         statement="SELECT 1",
+        tree=sqlglot.parse_one("SELECT 1", read="postgres"),
     )
     assert decision.route is Route.ENGINE
 
@@ -120,6 +122,7 @@ def test_a_write_routes_direct(source_type):
         operator_floor={},
         is_mutation=True,
         statement="SELECT 1",
+        tree=sqlglot.parse_one("SELECT 1", read="postgres"),
     )
     assert decision.route is Route.DIRECT
     assert decision.source_id == "s"

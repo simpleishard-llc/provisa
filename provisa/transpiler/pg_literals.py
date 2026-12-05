@@ -34,7 +34,6 @@ from __future__ import annotations
 import decimal
 import re
 
-import sqlglot
 import sqlglot.expressions as exp
 from provisa.transpiler.form_templates import decimal as decimal_type
 from provisa.transpiler.form_templates import fill
@@ -368,19 +367,9 @@ def literal_input(node: exp.Expression) -> exp.Expression:  # pyright: ignore[re
     return node
 
 
-def postgres_literals(pg_sql: str) -> str:
-    """``pg_sql`` (PostgreSQL's dialect) with its literal input and untyped NULL result columns
-    written so DuckDB reads them as PostgreSQL does."""
-    lowered = pg_sql.lower()
-    if "::" not in pg_sql and "cast" not in lowered and "null" not in lowered:
-        return pg_sql
-    tree = postgres_literals_tree(sqlglot.parse_one(pg_sql, read="postgres"))
-    return tree.sql(dialect="postgres", copy=False)
-
-
 def postgres_literals_tree(tree: exp.Expr) -> exp.Expr:
     """``tree`` with its literal input and untyped NULL result columns written so DuckDB reads
-    them as PostgreSQL does (:func:`postgres_literals`), in place."""
+    them as PostgreSQL does, in place."""
     tree = tree.transform(literal_input, copy=False)
     if isinstance(tree, exp.Select):
         for select in tree.selects:

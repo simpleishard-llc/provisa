@@ -80,7 +80,6 @@ async def test_a_floored_source_the_engine_attaches_is_read_through_its_own_driv
 async def test_a_natively_nested_column_is_landed_as_json_the_source_produces():
     """REQ-1965: the land reads a native array, struct or map column through the source's own
     to-JSON expression, by name, so the store receives JSON and no native value."""
-    from provisa.transpiler.native_json import source_projection
 
     columns = [
         SimpleNamespace(name="id", native_filter_type=None, native_type=None),
@@ -101,13 +100,20 @@ async def test_a_natively_nested_column_is_landed_as_json_the_source_produces():
         SimpleNamespace(name="_nf_limit", native_filter_type="query_param", native_type=None),
     ]
 
-    assert source_projection(columns, "duckdb") == (
-        '"id", to_json("tags") AS "tags", '
-        'to_json(list_transform("amounts", LAMBDA x1 : CAST(x1 AS VARCHAR))) AS "amounts"'
+    assert _select_list(columns, "duckdb") == (
+        '"id", TO_JSON("tags") AS "tags", '
+        'TO_JSON(LIST_TRANSFORM("amounts", LAMBDA x1 : CAST(x1 AS TEXT))) AS "amounts"'
     )
-    assert source_projection(columns, "postgres") == (
-        '"id", to_jsonb("tags") AS "tags", '
-        'to_jsonb(CASE WHEN "amounts" IS NULL THEN NULL ELSE ARRAY(SELECT CAST(x AS TEXT) '
+    assert _select_list(columns, "postgres") == (
+        '"id", TO_JSONB("tags") AS "tags", '
+        'TO_JSONB(CASE WHEN "amounts" IS NULL THEN NULL ELSE ARRAY(SELECT CAST(x AS TEXT) '
         'FROM UNNEST("amounts") WITH ORDINALITY AS u(x, i) ORDER BY i) END) AS "amounts"'
     )
-    assert source_projection(columns[:1], "duckdb") == "*"  # nothing nested: the table as it is
+    assert _select_list(columns[:1], "duckdb") == "*"  # nothing nested: the table as it is
+
+
+def _select_list(columns, dialect: str) -> str:
+    """native_json.source_projection's nodes, written in ``dialect``."""
+    from provisa.transpiler.native_json import source_projection
+
+    return ", ".join(node.sql(dialect=dialect) for node in source_projection(columns, dialect))

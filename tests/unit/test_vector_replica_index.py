@@ -114,7 +114,7 @@ class _Cursor:
     def fetchone(self):
         if self._last.startswith("SELECT array_length"):
             return None if self._dims is None else (self._dims,)
-        if self._last.startswith("SELECT count(*)"):
+        if self._last.upper().startswith("SELECT COUNT(*)"):
             return (2, 1, 1)
         raise AssertionError(f"unexpected fetch after {self._last!r}")
 

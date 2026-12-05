@@ -18,6 +18,7 @@ attached source's is. No in-process engine, no terminal of its own."""
 
 from __future__ import annotations
 
+import sqlglot
 import contextlib
 import json
 import threading
@@ -1263,7 +1264,7 @@ def test_clickhouse_mounts_one_database_per_adapter_schema(endpoint):
     details = build_clickhouse_engine().connectors["govdata"].details(_attachable("sec"))
     assert details["local_schema"] == "ch_pgwire_test_askamerica_sec"
     assert details["attach_ddl"] == [
-        'CREATE DATABASE IF NOT EXISTS "ch_pgwire_test_askamerica_sec" ENGINE = PostgreSQL('
+        'CREATE DATABASE IF NOT EXISTS "ch_pgwire_test_askamerica_sec" ENGINE=PostgreSQL('
         "'127.0.0.1:5440', 'provisa', 'provisa', 'aa-key', 'sec')"
     ]
 
@@ -1308,6 +1309,7 @@ def test_a_statement_reading_it_alone_is_the_engines():
         source_dialects={},
         operator_floor={},
         statement="SELECT 1",
+        tree=sqlglot.parse_one("SELECT 1", read="postgres"),
     )
     assert decision.route == Route.ENGINE
 
@@ -1321,6 +1323,7 @@ def test_a_join_with_another_source_is_the_engines():
         source_dialects={"sales-pg": "postgres"},
         operator_floor={},
         statement="SELECT 1",
+        tree=sqlglot.parse_one("SELECT 1", read="postgres"),
     )
     assert decision.route == Route.ENGINE
 
@@ -1535,7 +1538,7 @@ def test_a_single_schema_sibling_attaches_on_postgres_exactly_as_before(endpoint
 def test_a_single_schema_sibling_attaches_on_clickhouse_exactly_as_before(endpoint, stype):
     assert build_clickhouse_engine().connectors[stype].details(_sibling(stype)) == {
         "attach_ddl": [
-            'CREATE DATABASE IF NOT EXISTS "ch_pgwire_my_src" ENGINE = PostgreSQL('
+            'CREATE DATABASE IF NOT EXISTS "ch_pgwire_my_src" ENGINE=PostgreSQL('
             "'127.0.0.1:5440', 'provisa', 'provisa', '', 'my_src')"
         ],
         "local_schema": "ch_pgwire_my_src",

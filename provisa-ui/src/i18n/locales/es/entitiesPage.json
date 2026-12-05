@@ -122,6 +122,15 @@
     "linkCount_one": "{{count}} vínculo",
     "linkCount_other": "{{count}} vínculos",
     "hiddenReferences": "Referencias en dominios que no puede leer: {{count}}",
+    "rungCount": "{{rung}}: {{count}}",
+    "rung": {
+      "locator": "Localizador de fila {{space}}",
+      "identifier": "Identificador {{space}}",
+      "key": "Clave autoritativa {{space}}",
+      "name": "Coincidencia por nombre",
+      "probabilistic": "Coincidencia probabilística",
+      "unresolved": "Sin resolver"
+    },
     "edgesTitle": "Aristas",
     "edgesIntro": "Las relaciones registradas que declaran las aristas de esta entidad. Las aristas se derivan de los tipos de relación; cámbielas en la página Relaciones.",
     "noEdges": "Ninguna relación declara una arista de esta entidad.",

@@ -11,6 +11,7 @@
 """Aggregate and alias tests for sql_gen — split from test_sql_gen.py for size."""
 
 import pytest
+import sqlglot
 from graphql import parse, validate
 
 from provisa.compiler.introspect import ColumnMetadata
@@ -685,7 +686,9 @@ class TestStddevVariance:
         """)
         assert not validate(schema, doc)
         q = compile_query(doc, ctx)[0]
-        assert "VARIANCE(" in q.sql.upper()
+        # REQ-913: built as a tree; PostgreSQL writes VARIANCE as VAR_SAMP, its other name.
+        assert q.statement_tree.find(sqlglot.exp.Variance) is not None
+        assert "VAR_SAMP(" in q.sql.upper()
 
 
 class TestAggregateGating:

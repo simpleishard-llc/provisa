@@ -35,6 +35,7 @@ the Provisa server for big datasets.
 
 from __future__ import annotations
 
+import sqlglot
 import re
 import time
 from pathlib import Path
@@ -365,6 +366,7 @@ def route_through_federation(shared_data):
         source_dialects=shared_data["source_dialects"],
         operator_floor={},
         statement="SELECT 1",
+        tree=sqlglot.parse_one("SELECT 1", read="postgres"),
     )
     shared_data["decision"] = decision
     assert decision.route == Route.ENGINE, (
@@ -473,6 +475,7 @@ def execute_query(shared_data):
         source_dialects=shared_data["source_dialects"],
         operator_floor={},
         statement="SELECT 1",
+        tree=sqlglot.parse_one("SELECT 1", read="postgres"),
     )
     shared_data["decision"] = decision
 

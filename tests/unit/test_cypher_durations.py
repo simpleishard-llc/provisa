@@ -16,6 +16,7 @@ has nanoseconds, the case keeps it to microseconds, the engine's precision."""
 
 from __future__ import annotations
 
+import sqlglot
 import datetime
 
 import duckdb
@@ -187,9 +188,10 @@ def test_a_duration_is_read_on_a_source_only_where_its_sql_holds_intervals():
     from provisa.transpiler.dialect_capabilities import DURATION, unsupported
 
     sql = "SELECT d + CAST('1 months 0 days 0 microseconds' AS INTERVAL) FROM t"
-    assert unsupported(sql, "postgres") is None
-    assert unsupported(sql, "duckdb") is None
-    assert unsupported(sql, "mysql") == DURATION
+    tree = sqlglot.parse_one(sql, read="postgres")
+    assert unsupported(sql, tree, "postgres") is None
+    assert unsupported(sql, tree, "duckdb") is None
+    assert unsupported(sql, tree, "mysql") == DURATION
 
 
 @pytest.mark.parametrize(

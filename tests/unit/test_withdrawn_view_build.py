@@ -321,7 +321,9 @@ async def test_a_build_that_is_fresh_or_running_is_not_started_again(builds, sta
 
 async def test_a_bitemporal_withdrawn_view_answers_as_building_until_its_log_exists(builds):
     from provisa.federation.replica_state import ReplicaBuilding
-    from provisa.mv.bitemporal import BitemporalSpec, view_read_sql
+    from sqlglot import exp
+
+    from provisa.mv.bitemporal import BitemporalSpec, view_read
 
     # REQ-2109: a bitemporal view's reads travel on its valid time.
     spec = BitemporalSpec(key=("id",), columns=("id", "day"), valid_column="day")
@@ -334,8 +336,10 @@ async def test_a_bitemporal_withdrawn_view_answers_as_building_until_its_log_exi
     assert builds == ["view-big_orders"]
 
     mv.status, mv.last_refresh_at = MVStatus.FRESH, 1.0  # the build the preview started, done
-    stored = '"store"."views"."mv_big_orders"'
-    assert table_read._view_body(state, _withdrawn_view()) == view_read_sql(stored, spec)
+    stored = exp.table_("mv_big_orders", db="views", catalog="store", quoted=True)
+    assert table_read._view_body(state, _withdrawn_view()) == view_read(stored, spec).sql(
+        dialect="postgres"
+    )
     await asyncio.sleep(0)
     assert builds == ["view-big_orders"]  # and not started again
 

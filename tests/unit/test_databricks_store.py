@@ -265,7 +265,7 @@ def test_create_ddl_declares_not_null_key_columns_and_an_inline_primary_key():
     )
     assert (
         "CREATE TABLE IF NOT EXISTS `c`.`s`.`t` (`id` BIGINT NOT NULL, `s` STRING, "
-        "`amt` DECIMAL(38,9), `j` STRING, CONSTRAINT `provisa_pk_t` PRIMARY KEY (`id`)) USING DELTA"
+        "`amt` DECIMAL(38, 9), `j` STRING, CONSTRAINT `provisa_pk_t` PRIMARY KEY (`id`)) USING DELTA"
         in cur.joined()
     )
 

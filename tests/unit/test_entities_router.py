@@ -338,8 +338,8 @@ def _links():
     from provisa.entities.references import Link
 
     return [
-        Link("crm", "customers", "email", "Bob@X.com", "k1", 1.0),
-        Link("billing", "accounts", "email", "bob@x.com", "k1", 1.0),
+        Link("crm", "customers", "email", "Bob@X.com", "k1", 1.0, "identifier", "email_address"),
+        Link("billing", "accounts", "email", "bob@x.com", "k1", 1.0, "identifier", "email_address"),
     ]
 
 
@@ -370,7 +370,19 @@ async def test_a_reader_of_one_domain_sees_its_reference_and_a_count_of_the_othe
         ("governed", "party", ["crm"], "entity_steward"),
     ]
     assert out["references"] == {
-        "crm": {"customers": {"email": [{"raw_value": "Bob@X.com", "hub_key": "k1", "score": 1.0}]}}
+        "crm": {
+            "customers": {
+                "email": [
+                    {
+                        "raw_value": "Bob@X.com",
+                        "hub_key": "k1",
+                        "score": 1.0,
+                        "rung": "identifier",
+                        "rung_key_space": "email_address",
+                    }
+                ]
+            }
+        }
     }
     assert out["hidden_count"] == 1
 
@@ -388,7 +400,7 @@ async def test_a_masked_input_columns_links_are_shown_as_the_caller_reads_them(p
         return _links()
 
     async def governed(name, domains, role_id):
-        return [Link("crm", "customers", "email", "****", "k1", 1.0)]
+        return [Link("crm", "customers", "email", "****", "k1", 1.0, "identifier", "email_address")]
 
     monkeypatch.setattr(_entity_tables, "entity_links", links)
     monkeypatch.setattr(_entity_tables, "governed_links", governed)
@@ -397,7 +409,19 @@ async def test_a_masked_input_columns_links_are_shown_as_the_caller_reads_them(p
     )
     out = await entities_router.entity_references(_request("entity_steward"), "party")  # type: ignore[arg-type]
     assert out["references"] == {
-        "crm": {"customers": {"email": [{"raw_value": "****", "hub_key": "k1", "score": 1.0}]}}
+        "crm": {
+            "customers": {
+                "email": [
+                    {
+                        "raw_value": "****",
+                        "hub_key": "k1",
+                        "score": 1.0,
+                        "rung": "identifier",
+                        "rung_key_space": "email_address",
+                    }
+                ]
+            }
+        }
     }
 
 

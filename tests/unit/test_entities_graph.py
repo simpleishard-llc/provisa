@@ -595,6 +595,7 @@ def _lei_label_map(rels: list[dict]):
     """A Cypher label map of the lei hub and the relationships ``rels`` (edge_build_rows rows)
     through the gleif edge table, built as the schema build's cross-domain path builds a
     junction-backed relationship from its row (``label_map._junction_from_rel_dict``)."""
+    from provisa.compiler.introspect import ColumnMetadata
     from provisa.gql.label_map import (
         CypherLabelMap,
         NodeMapping,
@@ -627,9 +628,18 @@ def _lei_label_map(rels: list[dict]):
             "domain_id": None,
         }
     }
+    # The registered columns of the hub and the edge table, as the schema build's column_types
+    # cache holds them: the junction pairs each edge key with the hub key by registered type.
+    column_types = {
+        t.id: [
+            ColumnMetadata(column_name=c["column_name"], data_type=c["data_type"], is_nullable=True)
+            for c in t.row(["r"])["columns"]
+        ]
+        for t in (hub, edges)
+    }
     mapped: dict[str, RelationshipMapping] = {}
     for r in rels:
-        via = _junction_from_rel_dict(r, tables, {}, {"derived": "store"})
+        via = _junction_from_rel_dict(r, tables, column_types, {"derived": "store"})
         assert via is not None
         rel_type = junction_rel_type(via)
         mapped[rel_type] = RelationshipMapping(

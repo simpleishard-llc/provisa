@@ -20,6 +20,8 @@ from __future__ import annotations
 
 from typing import cast
 
+from sqlglot import exp
+
 from graphql import (
     GraphQLArgument,
     GraphQLBoolean as _GraphQLBoolean,
@@ -166,6 +168,11 @@ def build_function_sql(
     Returns (sql, params) tuple.
     Example: SELECT * FROM "public"."process_order"($1, $2)
     """
-    placeholders = ", ".join(f"${i + 1}" for i in range(len(arg_values)))
-    sql = f'SELECT * FROM "{func.schema_name}"."{func.function_name}"({placeholders})'
-    return sql, list(arg_values)
+    call = exp.Anonymous(
+        this=exp.to_identifier(func.function_name, quoted=True),
+        expressions=[exp.Parameter(this=exp.Literal.number(i + 1)) for i in range(len(arg_values))],
+    )
+    read = exp.select(exp.Star()).from_(
+        exp.Table(this=call, db=exp.to_identifier(func.schema_name, quoted=True))
+    )
+    return read.sql(dialect="postgres"), list(arg_values)

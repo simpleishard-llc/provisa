@@ -917,7 +917,8 @@ class TestDecimalCursor:
         where, _, _ = apply_cursor_pagination(
             {"first": 1, "after": page["pageInfo"]["endCursor"]}, ["amount", "id"], collector, None
         )
-        assert where == '("amount", "id") > ($1, $2)'
+        assert where is not None
+        assert where.sql(dialect="postgres") == '("amount", "id") > ($1, $2)'
         assert collector.params == [Decimal("0.10000000000000000001"), 7]
         assert isinstance(collector.params[0], Decimal)
 

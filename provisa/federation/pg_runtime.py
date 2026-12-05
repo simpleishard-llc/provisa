@@ -561,6 +561,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
                 self._raw_attached.add(source.id)
             cols = ", ".join(f"{pg_ident(n)} {t}" for n, t in source.columns)
             ft = pg_ident(f"{details['server']}__{source.table_name}")
+            # REQ-913: writer, SQLGlot reads CREATE FOREIGN TABLE only as a command; names pg_ident.
             cur.execute(
                 f"CREATE FOREIGN TABLE IF NOT EXISTS {ft} ({cols}) "
                 f"SERVER {pg_ident(details['server'])} {details['table_options']}"
