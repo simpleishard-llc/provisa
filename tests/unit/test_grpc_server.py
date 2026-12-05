@@ -19,6 +19,7 @@ import grpc
 import grpc.aio
 import pytest
 
+from tests.sql_text import compiled_query
 from provisa.executor.result import QueryResult
 from provisa.grpc.server import ProvisaServicer, _nodes_field, _rpc_role
 from tests.bound_statements import native
@@ -151,7 +152,7 @@ class TestHandleQuery:
             ),
             patch(
                 "provisa.api.generated_plan.compile_generated_graphql",
-                return_value=[SimpleNamespace(sql="SELECT id, amount FROM orders", params=[])],
+                return_value=[compiled_query("SELECT id, amount FROM orders", params=[])],
             ),
             patch(
                 "provisa.pgwire._pipeline._govern_and_route_compiled",
@@ -196,7 +197,7 @@ class TestHandleQuery:
             ) as lowering,
             patch(
                 "provisa.api.generated_plan.compile_generated_graphql",
-                return_value=[SimpleNamespace(sql="SELECT id, amount FROM orders", params=[])],
+                return_value=[compiled_query("SELECT id, amount FROM orders", params=[])],
             ),
             patch(
                 "provisa.pgwire._pipeline._govern_and_route_compiled",
@@ -252,7 +253,7 @@ class TestHandleQuery:
             ),
             patch(
                 "provisa.api.generated_plan.compile_generated_graphql",
-                return_value=[SimpleNamespace(sql="SELECT id, amount FROM orders", params=[])],
+                return_value=[compiled_query("SELECT id, amount FROM orders", params=[])],
             ),
             patch(
                 "provisa.pgwire._pipeline._govern_and_route_compiled",
@@ -305,7 +306,7 @@ class TestHandleQuery:
             ),
             patch(
                 "provisa.api.generated_plan.compile_generated_graphql",
-                return_value=[SimpleNamespace(sql="SELECT id, amount FROM orders", params=[])],
+                return_value=[compiled_query("SELECT id, amount FROM orders", params=[])],
             ),
             patch(
                 "provisa.pgwire._pipeline._govern_and_route_compiled",
@@ -382,7 +383,7 @@ class TestHandleQuery:
             ),
             patch(
                 "provisa.api.generated_plan.compile_generated_graphql",
-                return_value=[SimpleNamespace(sql="SELECT id, amount FROM orders", params=[])],
+                return_value=[compiled_query("SELECT id, amount FROM orders", params=[])],
             ),
             patch(
                 "provisa.pgwire._pipeline._govern_and_route_compiled",
@@ -488,7 +489,7 @@ class TestHandleQuery:
             ),
             patch(
                 "provisa.api.generated_plan.compile_generated_graphql",
-                return_value=[SimpleNamespace(sql="SELECT id, amount FROM orders", params=[])],
+                return_value=[compiled_query("SELECT id, amount FROM orders", params=[])],
             ),
             patch(
                 "provisa.pgwire._pipeline._govern_and_route_compiled",

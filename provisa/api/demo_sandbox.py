@@ -577,6 +577,10 @@ async def _prepare(
 
         await seed_secrets(_admin_pool(), org_id, demo.directory)
         await org_files.prepare(org_id, state.admin_db, _stop_org_servers)
+        # REQ-2267: the code its built-in sources' cloned records name, read from its own folder.
+        from provisa.codesource.builtin import copy_code
+
+        await asyncio.to_thread(copy_code, demo.template_org, org_id)
     # The demo version it is opened from: its examples and tour are that version's, whatever is
     # published after (demo_directory_of).
     from provisa.core.demo_bundles import SANDBOX_DEMO_DIRECTORY

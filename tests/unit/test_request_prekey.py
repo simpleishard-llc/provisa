@@ -27,6 +27,7 @@ from unittest.mock import patch
 
 import pytest
 
+from tests.sql_text import entry_statement
 from provisa.compiler.directives import CacheHint
 from provisa.compiler.rls import RLSContext
 from provisa.transpiler.router import Route
@@ -57,9 +58,8 @@ class _Counter:
 
 async def _compiled(p, params, *, cache_hint: CacheHint = _OPT_IN, role_id: str = "analyst"):
     plan = await p.mod._govern_and_route_compiled(
-        _PLAIN,
+        entry_statement(_PLAIN, params),
         role_id,
-        exec_params=params,
         state=p.state,
         cache_hint=cache_hint,
         serve_cached=True,
@@ -229,9 +229,8 @@ async def test_cached_one_row_p50_before_and_after(pipe, capsys):  # noqa: F811
 
     def _cmp():
         return pipe.mod._govern_and_route_compiled(
-            _PLAIN,
+            entry_statement(_PLAIN, [7]),
             "analyst",
-            exec_params=[7],
             state=pipe.state,
             cache_hint=_OPT_IN,
             serve_cached=True,

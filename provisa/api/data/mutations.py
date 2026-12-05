@@ -84,9 +84,8 @@ async def _related_rows(  # REQ-001, REQ-361, REQ-1176
         document, ctx, {**(variables or {}), _JOIN_KEYS_VARIABLE: src_values}
     )
     plan = await _govern_and_route_compiled(
-        compiled.sql,
+        compiled.pipeline_statement(),
         role_id,
-        exec_params=compiled.params or None,
         state=state,
         cache_hint=NO_CACHE_HINT,
         compiled=compiled,
@@ -462,9 +461,8 @@ async def _handle_mutation(
     for mutation in mutations:
         try:
             plan = await _govern_and_route_compiled(
-                mutation.sql,
+                mutation.pipeline_statement(),
                 role_id,
-                exec_params=list(mutation.params) if mutation.params else None,
                 state=state,
                 cache_hint=NO_CACHE_HINT,
                 sdl_joins=True,

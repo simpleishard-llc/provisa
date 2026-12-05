@@ -595,12 +595,12 @@ class _UnionMixin:  # mixin for _Translator
                 _none(edge_properties_column(rel_col)),
                 *held_keys,
             ).where(exp.false())
-            return exp.alias_(exp.Subquery(this=nothing), alias=alias)  # pyright: ignore[reportReturnType]
+            return exp.alias_(exp.Subquery(this=nothing), alias=alias, table=True)  # pyright: ignore[reportReturnType]
 
         union: exp.Expression = branches[0]  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         for b in branches[1:]:
             union = exp.Union(this=union, expression=b, distinct=False)
-        return exp.alias_(exp.Subquery(this=union), alias=alias)  # pyright: ignore[reportReturnType]
+        return exp.alias_(exp.Subquery(this=union), alias=alias, table=True)  # pyright: ignore[reportReturnType]
 
     def _build_domain_union(self, var: str, domain_name: str) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """Build UNION ALL subquery over all types in a domain."""
@@ -728,7 +728,7 @@ class _UnionMixin:  # mixin for _Translator
                 ]
                 empty = exp.select(*typed).where(exp.false())
                 self._union_columns[var] = empty.named_selects
-                return exp.alias_(exp.Subquery(this=empty), alias=var)  # pyright: ignore[reportReturnType]
+                return exp.alias_(exp.Subquery(this=empty), alias=var, table=True)  # pyright: ignore[reportReturnType]
             # All types exist but none have the required properties — return zero rows without
             # scanning any tables (metadata resolved this at translation time).
             zero_items: list[exp.Expr] = [
@@ -738,10 +738,10 @@ class _UnionMixin:  # mixin for _Translator
             ] + [exp.alias_(exp.null(), alias=exp.Identifier(this=p, quoted=True)) for p in props]
             zero_row = exp.select(*zero_items).where(exp.false())
             self._union_columns[var] = zero_row.named_selects
-            return exp.alias_(exp.Subquery(this=zero_row), alias=var)  # pyright: ignore[reportReturnType]
+            return exp.alias_(exp.Subquery(this=zero_row), alias=var, table=True)  # pyright: ignore[reportReturnType]
 
         self._union_columns[var] = branches[0].named_selects
         union: exp.Expression = branches[0]  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         for branch in branches[1:]:
             union = exp.Union(this=union, expression=branch, distinct=False)
-        return exp.alias_(exp.Subquery(this=union), alias=var)  # pyright: ignore[reportReturnType]
+        return exp.alias_(exp.Subquery(this=union), alias=var, table=True)  # pyright: ignore[reportReturnType]

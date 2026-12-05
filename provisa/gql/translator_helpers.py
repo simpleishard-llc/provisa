@@ -224,9 +224,9 @@ def _node_table_expr(nm: "NodeMapping", alias: str) -> "exp.Expression":  # pyri
         if (phys := nm.physical_properties.get(cql)) and phys != sql_al
     ]
     if not alias_exprs:
-        return exp.alias_(phys_table, alias=alias)  # pyright: ignore[reportReturnType]
+        return exp.alias_(phys_table, alias=alias, table=True)  # pyright: ignore[reportReturnType]
     subq = exp.Select(expressions=[exp.Star(), *alias_exprs]).from_(phys_table)
-    return exp.alias_(exp.Subquery(this=subq), alias=alias)  # pyright: ignore[reportReturnType]
+    return exp.alias_(exp.Subquery(this=subq), alias=alias, table=True)  # pyright: ignore[reportReturnType]
 
 
 def _tgt_col_expr_for_rm(rm: "RelationshipMapping", alias: str) -> exp.Expr:

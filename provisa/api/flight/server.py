@@ -2089,21 +2089,16 @@ class ProvisaFlightServer(
 
             from provisa.compiler.sql_rewrite import make_semantic_sql
 
-            semantic_tree = make_semantic_sql(sql_ast, ctx)
-            try:
-                semantic_sql = semantic_tree.sql(dialect="postgres")
-            except Exception as exc:
-                raise _flight_error(f"Cypher SQL render failed: {exc}", exc) from exc
-
             translation = CypherTranslation(
-                semantic_sql=semantic_sql,
+                # REQ-913: the translator's tree, which the pipeline governs as it is.
+                semantic=make_semantic_sql(sql_ast, ctx),
                 ordered_params=tuple(ordered_params),
                 param_names=tuple(param_names),
                 graph_vars=graph_vars,
             )
             kept.record(translation)
 
-        semantic_sql, graph_vars = translation.semantic_sql, translation.graph_vars
+        graph_vars = translation.graph_vars
         try:
             resolved_params = translation.bind(params)
         except CypherParamError as exc:
@@ -2112,9 +2107,8 @@ class ProvisaFlightServer(
         try:
             plan = self._run_on_loop(
                 _govern_and_route_compiled(
-                    semantic_sql,
+                    translation.statement(resolved_params),
                     role_id,
-                    exec_params=resolved_params or None,
                     state=self._state,
                     # REQ-544: the Cypher request's own `// @provisa cache` opt-in.
                     cache_hint=cache_hint_for("cypher", query_text),
@@ -2717,10 +2711,10 @@ class ProvisaFlightServer(
         try:
             plan = self._run_on_loop(
                 _govern_and_route_compiled(
-                    compiled.sql,
+                    # The bound values ride on the statement: part of the plan (and so of its
+                    # cache key, REQ-1897).
+                    compiled.pipeline_statement(),
                     role_id,
-                    # The bound values are part of the plan (and so of its cache key, REQ-1897).
-                    exec_params=list(compiled.params) or None,
                     state=self._state,
                     # REQ-544: the GraphQL request's own @cached opt-in.
                     cache_hint=cache_hint_for("graphql", str(request.get("query", ""))),

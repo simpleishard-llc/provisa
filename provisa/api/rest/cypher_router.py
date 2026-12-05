@@ -347,19 +347,7 @@ def _leading_node(tree: Any) -> Any:
         node = node.this
 
 
-def _rendered(tree: Any) -> str | Response:
-    """The semantic statement ``tree`` written as the text the pipeline takes, or the failure to
-    write it as this transport answers it."""
-    try:
-        return tree.sql(dialect="postgres")
-    except Exception as exc:
-        log.exception("Cypher SQL render failed")
-        return cypher_error(
-            500, "cypher.sql_generation_failed", f"SQL generation failed: {exc}", error=str(exc)
-        )
-
-
-async def _governed_plan(semantic_sql: str, role_id: str, **route: Any) -> Any:
+async def _governed_plan(statement: Any, role_id: str, **route: Any) -> Any:
     """The Cypher read's plan, governed and routed by the one pipeline, or the failure as this
     transport answers it. A refusal by name -- the app's coded errors (ApiError: a row-level
     table read without a filter its source can apply, REQ-1915) and a read the deployment cannot
@@ -368,7 +356,7 @@ async def _governed_plan(semantic_sql: str, role_id: str, **route: Any) -> Any:
     from provisa.pgwire._pipeline import _govern_and_route_compiled
 
     try:
-        return await _govern_and_route_compiled(semantic_sql, role_id, **route)
+        return await _govern_and_route_compiled(statement, role_id, **route)
     except (ComplexityLimitExceeded, ApiError, ReadRefused):
         raise  # REQ-1174 (413), REQ-1350, REQ-1915: answered by the app's handlers
     except PermissionError as exc:
@@ -465,7 +453,7 @@ async def _run_plan(plan: Any, state: AppState) -> QueryResult | Response:
 
 
 def access_violations(
-    semantic_sql: str, surface: Any, role_id: str, state: "AppState"
+    semantic: str | exp.Expr, surface: Any, role_id: str, state: "AppState"
 ) -> Response | None:
     """The 403 naming each access violation of a graph statement the role sent, or None: the
     validation every graph surface over HTTP runs before the pipeline (Cypher's, SPARQL's)."""
@@ -478,7 +466,7 @@ def access_violations(
     ctx = surface.context
     governance = role_governance(state, surface, role_id)
     violations = validate_sql(
-        semantic_sql,
+        semantic,
         ctx,
         governance,
         role,
@@ -984,26 +972,24 @@ async def planned_read(  # REQ-345, REQ-2222
             return _sql_result
         sql_tree, ordered_params, graph_vars = _sql_result
 
-        # Stage 3: Semantic conversion + access validation (transport responsibility)
-        _semantic = _rendered(make_semantic_sql(sql_tree, ctx))
-        if isinstance(_semantic, Response):
-            return _semantic
-        semantic_sql = _semantic
+        # Stage 3: Semantic conversion + access validation (transport responsibility). REQ-913:
+        # the semantic statement stays the translator's tree, which the pipeline governs as it is.
+        semantic = make_semantic_sql(sql_tree, ctx)
         # REQ-2168: a command composed in the statement runs now, as the role, and its rows take
         # its place. Its argument values are in the statement, so it is never kept.
         from provisa.api.data.cypher_commands import calls_commands, put_command_rows
 
-        composed = calls_commands(semantic_sql)
+        composed = calls_commands(semantic)
         if composed and explain is not None:
             return _not_explainable("a composed command runs while the statement is translated")
         if composed:
-            semantic_sql = await put_command_rows(semantic_sql, role_id, state)
-        _refusal = access_violations(semantic_sql, surface, role_id, state)
+            semantic = await put_command_rows(semantic, role_id, state)
+        _refusal = access_violations(semantic, surface, role_id, state)
         if _refusal is not None:
             return _refusal
 
         translation = CypherTranslation(
-            semantic_sql=semantic_sql,
+            semantic=semantic,
             ordered_params=tuple(ordered_params),
             param_names=tuple(param_names),
             graph_vars=graph_vars,
@@ -1011,7 +997,7 @@ async def planned_read(  # REQ-345, REQ-2222
         if not composed and not involved:
             kept.record(translation)
 
-    semantic_sql, graph_vars = translation.semantic_sql, translation.graph_vars
+    graph_vars = translation.graph_vars
     from provisa.api.rest.cypher_drawing import graph_columns
 
     # A read that returns nodes, relationships or paths is drawn: answered inline, never delivered
@@ -1036,9 +1022,8 @@ async def planned_read(  # REQ-345, REQ-2222
     except ValueError as exc:
         return cypher_error(400, "cypher.refused", str(exc), reason=str(exc))
     plan = await _governed_plan(
-        semantic_sql,
+        translation.statement(resolved_params),
         role_id,
-        exec_params=resolved_params or None,
         deliver=delivery,
         # A drawing is never delivered to a file: the redirect threshold is a rule for rows.
         buffered=not drawn and explain is None,
@@ -1543,12 +1528,12 @@ async def _graph_counts(request: Request) -> JSONResponse:
         if isinstance(result, Response):
             return _uncounted(cypher, result)
         sql_tree, _, _ = result
-        semantic_sql = _rendered(make_semantic_sql(sql_tree, ctx))
-        if isinstance(semantic_sql, Response):
-            return _uncounted(cypher, semantic_sql)
         try:
             plan = await _govern_and_route_compiled(
-                semantic_sql, role_id, exec_params=None, cache_hint=NO_CACHE_HINT, sdl_joins=False
+                make_semantic_sql(sql_tree, ctx),
+                role_id,
+                cache_hint=NO_CACHE_HINT,
+                sdl_joins=False,
             )
         except ParameterRequired as exc:
             # A parameterized table: a count gives no parameter, so the read is refused -- said,

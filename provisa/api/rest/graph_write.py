@@ -35,15 +35,16 @@ from fastapi.responses import Response
 from provisa.executor.result import QueryResult
 
 
-async def governed_statement(sql: str, bound: list, role_id: str, state: Any) -> QueryResult:
-    """One translated write statement through the one pipeline, admitted for ``role_id``."""
+async def governed_statement(statement: Any, bound: list, role_id: str, state: Any) -> QueryResult:
+    """One translated write statement (its tree, carrying ``bound`` as its provisa-params,
+    REQ-913) through the one pipeline, admitted for ``role_id``."""
     from provisa.compiler.directives import NO_CACHE_HINT
+    from provisa.compiler.params import with_params
     from provisa.pgwire._pipeline import _execute_plan, _govern_and_route_compiled
 
     plan = await _govern_and_route_compiled(
-        sql,
+        with_params(statement, bound),
         role_id,
-        exec_params=bound or None,
         state=state,
         cache_hint=NO_CACHE_HINT,
         sdl_joins=False,
@@ -82,8 +83,8 @@ async def run_graph_writes(
 
     wrote: list[QueryResult] = []
 
-    async def write(sql: str, bound: list) -> tuple[list[str], list[list[Any]], int | None]:
-        done = await governed_statement(sql, bound, role_id, state)
+    async def write(statement: Any, bound: list) -> tuple[list[str], list[list[Any]], int | None]:
+        done = await governed_statement(statement, bound, role_id, state)
         wrote.append(done)
         return done.column_names, [list(row) for row in done.rows], done.rowcount
 

@@ -92,14 +92,16 @@ def _cut_at(name: str, limit: int, mode: PathMode) -> exp.Expression:  # pyright
     reaches no new pair, no later hop can, so a cycle the limit stops is not a cut."""
     past = (
         exp.select(exp.Literal.number(1))
-        .from_(exp.alias_(exp.Table(this=exp.Identifier(this=name)), alias="_past"))
+        .from_(exp.alias_(exp.Table(this=exp.Identifier(this=name)), alias="_past", table=True))
         .where(exp.GT(this=_col("hops", "_past"), expression=exp.Literal.number(limit)))
     )
     if mode == PathMode.REACH:
         same_ends = [exp.EQ(this=_col(c, "_within"), expression=_col(c, "_past")) for c in _ENDS]
         within = (
             exp.select(exp.Literal.number(1))
-            .from_(exp.alias_(exp.Table(this=exp.Identifier(this=name)), alias="_within"))
+            .from_(
+                exp.alias_(exp.Table(this=exp.Identifier(this=name)), alias="_within", table=True)
+            )
             .where(exp.LTE(this=_col("hops", "_within"), expression=exp.Literal.number(limit)))
             .where(*same_ends)
         )
@@ -233,7 +235,7 @@ class PathExprMixin:  # REQ-2135
                 expression=_col("to_id", step_alias),
             ),
         )
-        step_table = exp.alias_(exp.Subquery(this=step), alias=step_alias)
+        step_table = exp.alias_(exp.Subquery(this=step), alias=step_alias, table=True)
         if tgt_node.variable is not None and tgt_node.variable in joined:
             return [
                 {
@@ -315,7 +317,9 @@ class PathExprMixin:  # REQ-2135
     def _as_select(step: exp.Select | exp.Union) -> exp.Select:
         if isinstance(step, exp.Select):
             return step
-        return exp.select(*_ENDS).from_(exp.alias_(exp.Subquery(this=step), alias="_alt"))
+        return exp.select(*_ENDS).from_(
+            exp.alias_(exp.Subquery(this=step), alias="_alt", table=True)
+        )
 
     def _hops(self, rels: list[RelationshipMapping], inverse: bool) -> exp.Select | exp.Union:
         """One row per edge of these relationships, walked source to target or, inverse, back."""
@@ -347,9 +351,9 @@ class PathExprMixin:  # REQ-2135
                     exp.alias_(_col("to_type", "_r"), alias="to_type"),
                     exp.alias_(_col("to_id", "_r"), alias="to_id"),
                 )
-                .from_(exp.alias_(exp.Subquery(this=result), alias="_l"))
+                .from_(exp.alias_(exp.Subquery(this=result), alias="_l", table=True))
                 .join(
-                    exp.alias_(exp.Subquery(this=step), alias="_r"),
+                    exp.alias_(exp.Subquery(this=step), alias="_r", table=True),
                     on=_meets("_l", "_r"),
                     join_type="INNER",
                 )
@@ -377,14 +381,14 @@ class PathExprMixin:  # REQ-2135
                 step = (
                     exp.select(*_ENDS)
                     .distinct()
-                    .from_(exp.alias_(exp.Subquery(this=step), alias="_reach"))
+                    .from_(exp.alias_(exp.Subquery(this=step), alias="_reach", table=True))
                 )
             return step
         name = f"_path{len(self._recursive_ctes)}"
         bound = limit + 1 if by_limit else limit
         cte = exp.Union(
             this=exp.select(*_ENDS, exp.alias_(exp.Literal.number(1), alias="hops")).from_(
-                exp.alias_(exp.Subquery(this=body), alias="_b0")
+                exp.alias_(exp.Subquery(this=body), alias="_b0", table=True)
             ),
             expression=exp.select(
                 _col("from_type", "_t"),
@@ -396,9 +400,9 @@ class PathExprMixin:  # REQ-2135
                     alias="hops",
                 ),
             )
-            .from_(exp.alias_(exp.Table(this=exp.Identifier(this=name)), alias="_t"))
+            .from_(exp.alias_(exp.Table(this=exp.Identifier(this=name)), alias="_t", table=True))
             .join(
-                exp.alias_(exp.Subquery(this=body.copy()), alias="_s"),
+                exp.alias_(exp.Subquery(this=body.copy()), alias="_s", table=True),
                 on=_meets("_t", "_s"),
                 join_type="INNER",
             )
@@ -423,7 +427,7 @@ class PathExprMixin:  # REQ-2135
             step = (
                 exp.select(*_ENDS)
                 .distinct()
-                .from_(exp.alias_(exp.Subquery(this=step), alias="_reach"))
+                .from_(exp.alias_(exp.Subquery(this=step), alias="_reach", table=True))
             )
         return step
 

@@ -709,7 +709,7 @@ def _cut_across_union(union: "exp.Select | exp.Union") -> exp.Select:
     return (
         exp.select(*columns, exp.alias_(cut, alias=CUT_COLUMN))
         .distinct()
-        .from_(exp.alias_(exp.Subquery(this=union), alias="_cutu"))
+        .from_(exp.alias_(exp.Subquery(this=union), alias="_cutu", table=True))
     )
 
 
@@ -1178,7 +1178,9 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                     else exp.Star()
                 )
                 wrapper = exp.select(star)
-                wrapper = wrapper.from_(exp.alias_(exp.Subquery(this=stage_query), alias="_inner"))
+                wrapper = wrapper.from_(
+                    exp.alias_(exp.Subquery(this=stage_query), alias="_inner", table=True)
+                )
                 for join in exposed:
                     wrapper = wrapper.join(join["table"], join_type=join["join_type"])
                 stage_query = wrapper.where(with_where_expr)
@@ -1273,7 +1275,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         for item in parts.return_clause.items:
             assert item.alias is not None
             self._term_vars[item.alias] = exp.column(item.alias, table="_parts")
-        return cast(exp.Expression, exp.alias_(exp.Subquery(this=sql), alias="_parts"))  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        return cast(exp.Expression, exp.alias_(exp.Subquery(this=sql), alias="_parts", table=True))  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
 
     def _build_final_from(
         self,
@@ -1501,7 +1503,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 or sub_sql.args.get("with_") is not None
             ):
                 sub_sql = exp.select(exp.Star()).from_(
-                    exp.alias_(exp.Subquery(this=sub_sql), alias=f"_ub{i}")
+                    exp.alias_(exp.Subquery(this=sub_sql), alias=f"_ub{i}", table=True)
                 )
             result = exp.Union(this=result, expression=sub_sql, distinct=not is_all)
         if CUT_COLUMN in self._graph_vars and not all(a for _, a in self._ast.union_parts):
@@ -1518,7 +1520,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         needs_outer = bool(self._ast.union_parts) or bool(self._extra_path_branches)
         if needs_outer and has_ordering:
             outer = exp.select(exp.Star()).from_(
-                exp.alias_(exp.Subquery(this=result), alias="_union")
+                exp.alias_(exp.Subquery(this=result), alias="_union", table=True)
             )
             if order_exprs:
                 outer = outer.order_by(*order_exprs)
@@ -1621,7 +1623,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             if self._ast.skip is not None:
                 result = result.offset(self._row_count(self._ast.skip, "SKIP"))
             result = exp.select(exp.Star()).from_(
-                exp.alias_(exp.Subquery(this=result), alias="_ub_first")
+                exp.alias_(exp.Subquery(this=result), alias="_ub_first", table=True)
             )
             self._ast.limit = None
             self._ast.skip = None

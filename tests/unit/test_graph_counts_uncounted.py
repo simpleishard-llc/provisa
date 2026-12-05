@@ -19,6 +19,7 @@ import sqlglot
 import sqlglot.expressions as exp
 
 
+from tests.sql_text import entry_parts
 from provisa.api.rest.cypher_router import _total, _uncounted, cypher_error
 
 
@@ -110,7 +111,8 @@ async def test_a_parameterized_table_is_uncounted_and_the_other_labels_are_count
         table = "assignments_by_breed" if ":AssignmentsByBreed)" in cypher else "breed"
         return sqlglot.parse_one(f"SELECT COUNT(*) AS cnt FROM {table}")
 
-    async def _govern(sql, role_id, **kw):
+    async def _govern(statement, role_id, **kw):
+        sql, _ = entry_parts(statement)
         # The pipeline's own refusal of a read that leaves a required parameter without a value.
         if "assignments_by_breed" in sql:
             apply_dropped_tables(sql, {"assignments_by_breed": ["breed_name"]})
@@ -172,7 +174,8 @@ async def test_a_label_governance_refuses_is_uncounted_and_the_other_labels_are_
 
     refusal = "Relation 'pet_store.stores_1' is not a registered table"
 
-    async def _govern(sql, role_id, **kw):
+    async def _govern(statement, role_id, **kw):
+        sql, _ = entry_parts(statement)
         if "kept" in sql:
             raise GovernanceRefused([ValidationViolation("V006", refusal)])
         return SimpleNamespace(sql=sql)

@@ -313,7 +313,7 @@ class TermsMixin:  # REQ-2135
         self._term_vars[triple.object] = _col("o", tr)
         return [
             {
-                "table": exp.alias_(exp.Subquery(this=union), alias=tr),
+                "table": exp.alias_(exp.Subquery(this=union), alias=tr, table=True),
                 "on": on,
                 "join_type": "LEFT" if clause.optional else "INNER",
             }

@@ -1469,9 +1469,9 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
                 ),
                 taken,
             )
-            .from_(exp.alias_(exp.Table(this=exp.Identifier(this=cte_name)), alias="t"))
+            .from_(exp.alias_(exp.Table(this=exp.Identifier(this=cte_name)), alias="t", table=True))
             .join(
-                exp.alias_(exp.Subquery(this=hops), alias="_hop"),
+                exp.alias_(exp.Subquery(this=hops), alias="_hop", table=True),
                 on=exp.And(
                     this=exp.EQ(this=col("from_type", "_hop"), expression=col("cur_type", "t")),
                     expression=exp.EQ(this=col("from_id", "_hop"), expression=col("cur_id", "t")),

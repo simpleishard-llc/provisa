@@ -275,7 +275,7 @@ class TestServicerFillsRelations:
         servicer, pb2 = _servicer(model)
         govern, sent = await _run(servicer, _request(paths), _context(), result)
 
-        assert "customers" in govern.await_args.args[0]
+        assert "customers" in govern.await_args.args[0].sql(dialect="postgres")
         first, second = [pb2.Orders.FromString(m) for m in sent]
         assert first.id == 7 and first.customer.name == "Ann"
         assert not first.HasField("note")
@@ -382,7 +382,7 @@ async def test_proxy_row_read_nests_the_masked_relations():
             _ProxyRequest(body, {"x-provisa-role": "admin"}),  # type: ignore[arg-type]
         )
 
-    assert "customers" in govern.await_args.args[0]
+    assert "customers" in govern.await_args.args[0].sql(dialect="postgres")
     assert json.loads(response.body) == [
         {"id": 7, "customer": {"prefs": {"theme": "dark"}}},
         {"id": 8, "customer": None},

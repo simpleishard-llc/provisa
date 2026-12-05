@@ -119,8 +119,18 @@ async def _apply_pipeline_transforms(  # REQ-040, REQ-041, REQ-134, REQ-198, REQ
     from provisa.mv.view_reinject import reinject
     from provisa.pgwire._pipeline import _govern_compiled
 
+    # REQ-913: the compiler's own tree, never a parse of its text (sql_gen.compiled_statement).
+    statement = compiled.statement_tree
+    if statement is None:
+        raise RuntimeError(
+            f"compiled statement for {compiled.root_field!r} carries no tree (REQ-913)"
+        )
     governed = await _govern_compiled(
-        compiled.sql, role_id, state, current_session_vars.get(), sdl_joins=True
+        statement,
+        role_id,
+        state,
+        current_session_vars.get(),
+        sdl_joins=True,
     )
     compiled.sql = governed.governed_sql
     # REQ-913: the governed statement's tree beside its text, so what reads it next (the semantic

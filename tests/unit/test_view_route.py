@@ -27,6 +27,7 @@ import pytest
 import sqlglot
 from sqlglot import exp
 
+from tests.sql_text import entry_statement
 from provisa.compiler.directives import NO_CACHE_HINT
 from provisa.compiler.sql_gen import TableMeta
 from provisa.mv.models import MVDefinition, MVStatus
@@ -120,7 +121,7 @@ async def _plan(monkeypatch, *, kept: bool):
         _pipeline, "_optimize_and_route", new=AsyncMock(side_effect=_decision("DIRECT"))
     ):
         return await _pipeline._govern_and_route_compiled(
-            'SELECT "id" FROM "sales"."order_totals"',
+            entry_statement('SELECT "id" FROM "sales"."order_totals"'),
             "analyst",
             state=state,
             cache_hint=NO_CACHE_HINT,
