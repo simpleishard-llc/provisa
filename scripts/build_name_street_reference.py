@@ -473,7 +473,7 @@ STREET_ENDINGS = (
 
 
 def _write(name: str, values: set[str]) -> None:
-    kept = sorted(v for v in (normalise(x) for x in values) if v)
+    kept = sorted({v for v in (normalise(x) for x in values) if v})
     path = REFERENCE_DIR / f"{name}.txt.gz"
     # mtime 0: the file is the same bytes for the same list, so a rebuild changes nothing.
     with gzip.GzipFile(path, "wb", mtime=0) as out:
