@@ -358,8 +358,8 @@ async def test_a_floored_sqlite_source_is_read_by_its_table_alone(monkeypatch):
     monkeypatch.setattr("provisa.core.operator_floor.floor_setting", lambda source: "replicate")
     ran: list[str] = []
 
-    async def execute_native(pools, source_id, sql, params):
-        ran.append(sql)
+    async def execute_native(pools, source_id, statement):
+        ran.append(statement.text)
         return SimpleNamespace(column_names=["id"], rows=[(1,)])
 
     state = SimpleNamespace(source_dialects={"tx": "sqlite"}, source_pools=object())

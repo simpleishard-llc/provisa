@@ -42,7 +42,8 @@ from provisa.google_workspace.calendar_write import GoogleWriter
 from provisa.google_workspace.workspace_api import WorkspaceApi
 from provisa.microsoft365.calendar_write import GraphWriter
 from provisa.microsoft365.graph import Answer, Graph
-from tests.bound_statements import native
+from provisa.transpiler.bind_style import DOLLAR
+from tests.bound_statements import bound, native
 
 pytestmark = pytest.mark.asyncio
 
@@ -127,9 +128,12 @@ def _driver(writer: _Writer, accounts=(ADA,), provider=cm.GOOGLE) -> MailWriteDr
 async def test_an_insert_creates_each_row_as_its_account():
     writer = _Writer([])
     result = await _driver(writer).execute(
-        'INSERT INTO "default"."events" (account, calendar_id, title, start_at, end_at) '
-        "VALUES ('ada@example.test', 'primary', 'Lunch', '2026-10-13 12:00:00+00', $1)",
-        ["2026-10-13 13:00:00+00"],
+        bound(
+            'INSERT INTO "default"."events" (account, calendar_id, title, start_at, end_at) '
+            "VALUES ('ada@example.test', 'primary', 'Lunch', '2026-10-13 12:00:00+00', $1)",
+            ["2026-10-13 13:00:00+00"],
+            style=DOLLAR,
+        )
     )
     assert result.rowcount == 1
     assert writer.done == [

@@ -30,6 +30,7 @@ import pytest
 import sqlglot
 
 from provisa.cache.store import NoopCacheStore
+from tests.bound_statements import Binds, native
 
 _otel_missing = importlib.util.find_spec("opentelemetry") is None
 _skip_otel = pytest.mark.skipif(_otel_missing, reason="opentelemetry SDK not installed")
@@ -709,11 +710,14 @@ class TestNonEngineTerminalsAreReported:
     without ever appearing in the report — the report read zero rows on a node that had served
     hundreds of audited queries."""
 
-    class _Pool:
+    class _Pool(Binds):
+        def __init__(self) -> None:
+            super().__init__("postgresql")
+
         def has(self, source_id):
             return True
 
-        async def execute(self, source_id, sql, params):
+        async def execute(self, source_id, statement):
             from provisa.executor.result import QueryResult
 
             return QueryResult(rows=[(1,)], column_names=["id"])
@@ -723,7 +727,7 @@ class TestNonEngineTerminalsAreReported:
     async def test_direct_terminal_emits_an_attributed_query_span(self, otel_spans):
         from provisa.executor.direct import execute_direct
 
-        await execute_direct(self._Pool(), "pg", "SELECT 1", None, self._ATTRS)
+        await execute_direct(self._Pool(), "pg", native("SELECT 1"), self._ATTRS)
         target = next(
             (s for s in otel_spans.get_finished_spans() if s.name == "provisa.query.direct"), None
         )
@@ -734,7 +738,7 @@ class TestNonEngineTerminalsAreReported:
     async def test_unattributed_direct_execution_keeps_the_plain_span_name(self, otel_spans):
         from provisa.executor.direct import execute_direct
 
-        await execute_direct(self._Pool(), "pg", "SELECT 1")
+        await execute_direct(self._Pool(), "pg", native("SELECT 1"))
         names = [s.name for s in otel_spans.get_finished_spans()]
         assert "direct.execute" in names
         assert "provisa.query.direct" not in names
@@ -744,7 +748,7 @@ class TestNonEngineTerminalsAreReported:
 
         captured: dict = {}
 
-        async def _fake(pool, source_id, sql, params=None, span_attrs=None):
+        async def _fake(pool, source_id, statement, span_attrs=None):
             captured["span_attrs"] = span_attrs
 
         runtime = EngineRuntime.__new__(EngineRuntime)

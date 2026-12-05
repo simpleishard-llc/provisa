@@ -39,7 +39,7 @@ class _Engine:
         self.reads.append("engine")
         return SimpleNamespace(column_names=["n"], rows=[(1,)])
 
-    async def execute_native(self, pools, source_id, sql, params):
+    async def execute_native(self, pools, source_id, statement):
         self.reads.append("driver")
         return SimpleNamespace(column_names=["n"], rows=[(1,)])
 

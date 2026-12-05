@@ -302,8 +302,8 @@ class _Driver:
         self.rows = rows
         self.asked: list[str] = []
 
-    async def execute(self, sql, params=None):
-        self.asked.append(sql)
+    async def execute(self, statement):
+        self.asked.append(statement.text)
         return types.SimpleNamespace(rows=self.rows)
 
 

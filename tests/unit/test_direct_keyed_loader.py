@@ -24,8 +24,8 @@ class _Engine:
         self.native: list[tuple[str, str]] = []
         self.engine_sql: list[str] = []
 
-    async def execute_native(self, pools, source_id, sql, params):
-        self.native.append((source_id, sql))
+    async def execute_native(self, pools, source_id, statement):
+        self.native.append((source_id, statement.text))
         return SimpleNamespace(column_names=["id", "status"], rows=[(1, "a"), (2, "b")])
 
     async def execute_engine(self, sql, authorization=None):  # pragma: no cover - the failure

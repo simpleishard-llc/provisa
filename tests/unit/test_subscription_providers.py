@@ -21,6 +21,7 @@ import pytest
 
 from provisa.subscriptions.base import ChangeEvent
 from provisa.subscriptions.registry import get_provider
+from tests.bound_statements import Binds
 
 # ---------------------------------------------------------------------------
 # ChangeEvent
@@ -243,12 +244,15 @@ class TestMongoProvider:
 # ---------------------------------------------------------------------------
 
 
-class FakeSourcePool:
+class FakeSourcePool(Binds):
+    """A PostgreSQL source's pool answering each poll with the next batch."""
+
     def __init__(self, batches):
+        super().__init__("postgresql")
         self._batches = batches
         self._call_count = 0
 
-    async def execute(self, source_id, sql, params=None):
+    async def execute(self, source_id, statement):
         from provisa.executor.result import QueryResult
 
         if self._call_count < len(self._batches):

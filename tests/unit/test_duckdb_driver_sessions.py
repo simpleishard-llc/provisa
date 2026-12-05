@@ -29,7 +29,8 @@ import pytest
 from provisa.core import request_deadline
 from provisa.core.connection_loop import connection_loop
 from provisa.executor.drivers.duckdb_driver import DuckDBDriver
-from tests.bound_statements import native
+from provisa.transpiler.bind_style import DOLLAR
+from tests.bound_statements import bound, native
 
 
 def _driver(max_pool: int = 4) -> DuckDBDriver:
@@ -47,14 +48,16 @@ def test_concurrent_requests_each_read_their_own_result():
 
     def _request(i: int) -> None:
         try:
+            statement = bound(
+                "SELECT $1 AS me, count(*) AS c FROM t WHERE n % 8 = $1",
+                [i],
+                style=DOLLAR,
+                dialect="duckdb",
+            )
             start.wait(timeout=30)
             with connection_loop() as cl:
                 for _ in range(rounds):
-                    result = cl.run(
-                        driver.execute(
-                            "SELECT $1 AS me, count(*) AS c FROM t WHERE n % 8 = $1", [i]
-                        )
-                    )
+                    result = cl.run(driver.execute(statement))
                     assert result.column_names == ["me", "c"]
                     assert result.rows == [(i, 25000)], f"request {i} read {result.rows}"
         except BaseException as exc:
@@ -94,7 +97,7 @@ def test_a_statement_is_interrupted_at_the_request_deadline():
     slow = "SELECT count(*) FROM t a, t b, t c WHERE hash(a.n, b.n, c.n) = 0"
     started = time.monotonic()
     with request_deadline.within(0.5), pytest.raises(TimeoutError):
-        asyncio.run(driver.execute(slow))
+        asyncio.run(driver.execute(native(slow)))
     assert time.monotonic() - started < 10, "the statement ran on past its deadline"
     # the connection that was interrupted is still usable, or was replaced
     assert asyncio.run(driver.execute(native("SELECT 1"))).rows == [(1,)]
