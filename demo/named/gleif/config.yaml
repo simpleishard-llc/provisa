@@ -64,7 +64,7 @@ tables:
   domain_id: gleif
   schema: ref
   table: current_gleif_entities
-  alias: entities
+  alias: legal_entities
   enable_aggregates: true
   enable_group_by: true
   description: Every legal entity GLEIF registers, one row a Legal Entity Identifier (LEI), as it
@@ -260,9 +260,9 @@ relationships:
   relation_kind: related
   alias: PARENT_OF
   cardinality: one-to-many
-  source_table_id: entities
+  source_table_id: legal_entities
   source_column: lei
-  target_table_id: entities
+  target_table_id: legal_entities
   target_column: lei
   via_table: parents
   via_source_column: parent_lei
@@ -274,9 +274,9 @@ relationships:
   relation_kind: related
   alias: ULTIMATE_PARENT_OF
   cardinality: one-to-many
-  source_table_id: entities
+  source_table_id: legal_entities
   source_column: lei
-  target_table_id: entities
+  target_table_id: legal_entities
   target_column: lei
   via_table: parents
   via_source_column: parent_lei
@@ -284,14 +284,14 @@ relationships:
   via_type_column: relationship_type
   via_type_value: IS_ULTIMATELY_CONSOLIDATED_BY
   via_label_source: fixed
-- {id: entity-relationship-records, relation_kind: related, alias: REPORTS, cardinality: one-to-many, source_table_id: entities, source_column: lei, target_table_id: relationship_records, target_column: start_node_id}
-- {id: entity-ancestry, relation_kind: related, alias: HAS_ANCESTRY, cardinality: one-to-many, source_table_id: entities, source_column: lei, target_table_id: ownership_ancestry, target_column: lei}
-- {id: entity-organisation, relation_kind: related, alias: KNOWN_AS, cardinality: one-to-many, source_table_id: entities, source_column: lei, target_table_id: organisation_parents, target_column: lei}
-- {id: entity-sec-filer, relation_kind: related, alias: FILES_AS, cardinality: one-to-many, source_table_id: entities, source_column: lei, target_table_id: sec_filers, target_column: lei}
-- {id: family-to-parent, relation_kind: related, alias: FAMILY_OF, cardinality: many-to-one, source_table_id: view_families, source_column: parent_lei, target_table_id: entities, target_column: lei}
+- {id: entity-relationship-records, relation_kind: related, alias: REPORTS, cardinality: one-to-many, source_table_id: legal_entities, source_column: lei, target_table_id: relationship_records, target_column: start_node_id}
+- {id: entity-ancestry, relation_kind: related, alias: HAS_ANCESTRY, cardinality: one-to-many, source_table_id: legal_entities, source_column: lei, target_table_id: ownership_ancestry, target_column: lei}
+- {id: entity-organisation, relation_kind: related, alias: KNOWN_AS, cardinality: one-to-many, source_table_id: legal_entities, source_column: lei, target_table_id: organisation_parents, target_column: lei}
+- {id: entity-sec-filer, relation_kind: related, alias: FILES_AS, cardinality: one-to-many, source_table_id: legal_entities, source_column: lei, target_table_id: sec_filers, target_column: lei}
+- {id: family-to-parent, relation_kind: related, alias: FAMILY_OF, cardinality: many-to-one, source_table_id: view_families, source_column: parent_lei, target_table_id: legal_entities, target_column: lei}
 # The crosswalk and the aliases: GLEIF is the canonical source, and each source's spelling of an
 # organisation is an alias of its LEI, rolled up to the ultimate parent through organisation_parents.
-- {id: entity-crosswalk, relation_kind: related, alias: KEYED_IN, cardinality: one-to-many, source_table_id: entities, source_column: lei, target_table_id: org_crosswalk, target_column: lei}
-- {id: entity-aliases, relation_kind: related, alias: SPELLED_AS, cardinality: one-to-many, source_table_id: entities, source_column: lei, target_table_id: name_aliases, target_column: lei}
+- {id: entity-crosswalk, relation_kind: related, alias: KEYED_IN, cardinality: one-to-many, source_table_id: legal_entities, source_column: lei, target_table_id: org_crosswalk, target_column: lei}
+- {id: entity-aliases, relation_kind: related, alias: SPELLED_AS, cardinality: one-to-many, source_table_id: legal_entities, source_column: lei, target_table_id: name_aliases, target_column: lei}
 - {id: organisation-crosswalk, relation_kind: related, alias: KEYED_IN, cardinality: one-to-many, source_table_id: organisation_parents, source_column: canonical_entity_id, target_table_id: org_crosswalk, target_column: canonical_entity_id}
 - {id: organisation-aliases, relation_kind: related, alias: SPELLED_AS, cardinality: one-to-many, source_table_id: organisation_parents, source_column: lei, target_table_id: name_aliases, target_column: lei}

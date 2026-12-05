@@ -250,7 +250,7 @@ _ULTIMATE = "'IS_ULTIMATELY_CONSOLIDATED_BY'"
 GLEIF = (
     Question(
         "How many legal entities does GLEIF register, and how many corporate families are there?",
-        'SELECT COUNT(*) AS a FROM "gleif"."entities"',
+        'SELECT COUNT(*) AS a FROM "gleif"."legal_entities"',
     ),
     Question(
         "Which ultimate parents have the most subsidiaries?",
