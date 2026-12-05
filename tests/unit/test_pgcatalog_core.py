@@ -122,6 +122,14 @@ def test_the_code_host_serves_every_postgresql_17_relation_with_its_columns(cata
         assert [row[0] for row in described] == [c for c, _, _ in columns], (schema, name)
 
 
+@pytest.mark.parametrize("sql", ["SELECT version()", "SELECT pg_catalog.version()"])
+def test_version_is_the_code_hosts_not_duckdbs(catalog, sql):
+    # REQ-2100: a client reads the server's version from version(); sqlglot parses it as
+    # CurrentVersion, which DuckDB would answer with its own.
+    db, _ = catalog
+    assert _answer(db, sql) == [(pgcatalog.VERSION,)]
+
+
 def test_provisas_listed_types_are_the_cores():
     from provisa.pgwire.catalog_data import _PG_TYPE_ROWS
 

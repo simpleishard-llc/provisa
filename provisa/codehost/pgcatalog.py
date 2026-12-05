@@ -229,6 +229,8 @@ _ANSWERED = {
 }  # fmt: skip
 _CONSTANTS = {
     "version": exp.Literal.string(VERSION),
+    # sqlglot parses PostgreSQL's version() as CurrentVersion, named current_version.
+    "current_version": exp.Literal.string(VERSION),
     "current_database": exp.Literal.string(DATABASE),
     "current_catalog": exp.Literal.string(DATABASE),
     "current_user": exp.Literal.string(OWNER),
