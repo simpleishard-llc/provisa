@@ -1046,7 +1046,9 @@ push_askamerica_env() {
     echo "== askamerica key: up to date"
     return 0
   fi
-  echo "== askamerica key: ${key:+<stale>}${key:-<unset>} -> <set>"
+  local was="<unset>"
+  [ -z "$key" ] || was="<stale>"
+  echo "== askamerica key: $was -> <set>"
   set_node_env ASKAMERICA_API_KEY "$want_key"
   echo "== askamerica key: set; the stack is recreated at the restart"
   request_recreate
