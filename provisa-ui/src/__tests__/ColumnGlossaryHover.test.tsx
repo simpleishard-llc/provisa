@@ -63,6 +63,7 @@ const REVENUE_DETAIL: GlossaryTermDetail = {
       table_name: "orders",
       alias: null,
       domain_id: "pet-store",
+      held_as_class: false,
     },
   ],
   edges_out: [{ term_id: 2, rel_type: "KIND_OF", name: "Income", domains: [] }],

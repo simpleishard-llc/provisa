@@ -225,12 +225,12 @@ export function TermEditForm({
   for (const r of relationships)
     if (r.cardinality === "many-to-one" && r.viaTableId === null)
       keys.add(columnKey(r.sourceTableId, r.sourceColumn));
-  // What the term would be after Save: a class (tables), a property (columns) or a concept.
+  // What the term would be after Save: a class (tables), a property (columns) or a concept. A
+  // Class keeps the refs the server says it may (REQ-2141, KEYS ON THE CLASS: its tables' keys,
+  // the foreign keys referring to them, its names); any other ref it keeps makes it a property.
   const keepsColumns =
     term.refs.some(
-      (r) =>
-        !keys.has(columnKey(r.table_id, r.column_name)) &&
-        draft.moves[columnKey(r.table_id, r.column_name)] === undefined,
+      (r) => !r.held_as_class && draft.moves[columnKey(r.table_id, r.column_name)] === undefined,
     ) ||
     draft.claims.length > 0 ||
     draft.commandColumns.length > 0; // REQ-1159: a command's output column is a column too

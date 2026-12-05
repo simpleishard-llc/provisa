@@ -91,6 +91,10 @@ export interface GlossaryRef {
   table_name: string;
   alias: string | null;
   domain_id: string;
+  /** REQ-2141 (KEYS ON THE CLASS): a Class may keep this ref -- a key of a table the term is or
+   * could be the Class of, a foreign key referring to one, or a name. The server's rule
+   * (glossary.class_held_refs); a term holding any other ref is refused a table grounding. */
+  held_as_class: boolean;
 }
 
 export interface GlossaryEdge {

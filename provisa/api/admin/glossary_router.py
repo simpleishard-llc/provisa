@@ -396,6 +396,11 @@ async def get_term(request: Request, term_id: int) -> dict:
             raise ApiError(404, "glossary.term_not_found", f"term {term_id} not found")
         await _require_term_readable(_conn, term_id, request)
         grounds = await glossary_repo.term_tables(_conn, term_id)
+        # REQ-2141 (KEYS ON THE CLASS): whether a Class may keep each ref -- the one rule the term
+        # editor reads to offer a table grounding (issue #383).
+        held = await glossary_repo.class_held_refs(_conn, term_id)
+        for r in term["refs"]:
+            r["held_as_class"] = (r["table_id"], r["column_name"]) in held
         # REQ-1327: whether every curation route would accept this caller on this term, so the UI
         # offers edit and delete only where they would succeed.
         term["curatable"] = (

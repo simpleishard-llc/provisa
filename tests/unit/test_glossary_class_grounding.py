@@ -1118,3 +1118,30 @@ async def test_the_detail_says_whether_the_caller_may_change_the_term(control_pl
         # without glossary_rw nothing is curatable, whatever the term
         monkeypatch.setattr(glossary_router, "_holds_glossary_rw", lambda request: False)
         assert (await glossary_router.get_term(_request(), ids["ledger"]))["curatable"] is False
+
+
+@pytest.mark.asyncio
+async def test_the_detail_says_which_refs_a_class_may_keep(control_plane, monkeypatch):
+    """Issue #383 (REQ-2141, KEYS ON THE CLASS): a term holding only its tables' keys, with no
+    table grounded, may still be grounded -- each ref says so, and the term editor reads it in
+    place of its own copy of the rule. A Property's attribute column may not be kept."""
+    async with _surface(control_plane, monkeypatch) as (db, ids, _notified):
+        async with db.acquire() as conn:
+            customer = await glossary_repo.get_term_by_ref(conn, ids["customers"], "id")
+            note = await glossary_repo.get_term_by_ref(conn, ids["customers"], "note")
+            assert customer is not None and note is not None
+            await conn.execute_core(  # planted past the rules: customers' key kept, its class gone
+                registered_tables.update()
+                .where(registered_tables.c.id == ids["customers"])
+                .values(class_term_id=None)
+            )
+        keys_only = await glossary_router.get_term(_request(), customer["id"])
+        assert keys_only["table_count"] == 0
+        assert [
+            (r["table_name"], r["column_name"], r["held_as_class"]) for r in keys_only["refs"]
+        ] == [("customers", "id", True)]
+        await _ground(customer["id"], ids["customers"])  # the server agrees: it grounds
+        prop = await glossary_router.get_term(_request(), note["id"])
+        held = {(r["table_name"], r["column_name"]): r["held_as_class"] for r in prop["refs"]}
+        assert held[("customers", "note")] is False
+        assert held[("accounts", "note")] is False

@@ -2811,14 +2811,14 @@ async def _term_table_ids(conn: "Connection", term_id: int) -> set[int]:
     return {r.id for r in rows}
 
 
-async def _non_key_refs(
-    conn: "Connection", term_id: int, *, also_grounding: int | None = None
-) -> list[str]:
-    """The column refs ``term_id`` holds that a Class may not (REQ-2141): every ref but the names
-    it holds (:func:`_class_targets`, REQ-1387 amended 2026-12-01) and the key
-    refs that target it -- its tables' primary keys (with ``also_grounding``, a table it is about
-    to ground) and the foreign keys referring to them. As source.schema.table.column."""
-    assume = {} if also_grounding is None else {also_grounding: term_id}
+async def _refs_held_as_class(
+    conn: "Connection", term_id: int, *, assume: "dict[int, int]"
+) -> list[tuple[Any, bool]]:
+    """Each column ref ``term_id`` holds (table_id, column_name and its table's address), with
+    whether a Class may hold it (REQ-2141, KEYS ON THE CLASS): a name it holds
+    (:func:`_class_targets`, REQ-1387 amended 2026-12-01) or a key ref that targets it -- its
+    tables' primary keys and the foreign keys referring to them. ``assume`` maps a table to the
+    Class it is about to have."""
     rows = (
         await conn.execute_core(
             select(
@@ -2836,9 +2836,45 @@ async def _non_key_refs(
     for r in rows:
         if r.table_id not in targets:
             targets[r.table_id] = await _class_targets(conn, r.table_id, assume=assume)
-        if targets[r.table_id].get(r.column_name) != term_id:
-            out.append(f"{_address(r)}.{r.column_name}")
+        out.append((r, targets[r.table_id].get(r.column_name) == term_id))
     return out
+
+
+async def _non_key_refs(
+    conn: "Connection", term_id: int, *, also_grounding: int | None = None
+) -> list[str]:
+    """The column refs ``term_id`` holds that a Class may not (REQ-2141; :func:`_refs_held_as_class`),
+    with ``also_grounding`` a table it is about to ground. As source.schema.table.column."""
+    assume = {} if also_grounding is None else {also_grounding: term_id}
+    return [
+        f"{_address(r)}.{r.column_name}"
+        for r, held in await _refs_held_as_class(conn, term_id, assume=assume)
+        if not held
+    ]
+
+
+async def class_held_refs(conn: "Connection", term_id: int) -> set[tuple[int, str]]:
+    """The (table id, column) refs of ``term_id`` it may keep as a Class (REQ-2141, KEYS ON THE
+    CLASS): those it holds were it the Class of every table its refs are on that no other term
+    is the Class of. The rest stop it being grounded in a table (glossary.term_is_property), so
+    the term editor offers a table grounding only when there are none (issue #383)."""
+    ref_tables = select(glossary_term_refs.c.table_id).where(
+        glossary_term_refs.c.term_id == term_id
+    )
+    unclassed = (
+        await conn.execute_core(
+            select(registered_tables.c.id).where(
+                registered_tables.c.id.in_(ref_tables),
+                registered_tables.c.class_term_id.is_(None),
+            )
+        )
+    ).fetchall()
+    assume = {r.id: term_id for r in unclassed}
+    return {
+        (r.table_id, r.column_name)
+        for r, held in await _refs_held_as_class(conn, term_id, assume=assume)
+        if held
+    }
 
 
 async def _term_table_addresses(conn: "Connection", term_id: int) -> list[str]:
