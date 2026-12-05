@@ -476,6 +476,11 @@ def build_rows(
             hub_table_id=hub.id,
             link_table_id=lambda d: served_links[d].id,
             registered=held,
+            owned={
+                (c["table_id"], c["column_name"])
+                for c in columns
+                if c["entity"] == entity["name"] and c["owned"]
+            },
         ):
             rels.append(
                 rel.as_row(

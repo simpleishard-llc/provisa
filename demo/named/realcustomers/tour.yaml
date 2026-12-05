@@ -114,7 +114,8 @@ steps:
     ORDER BY crm_records DESC, customer
 # Each CRM record, the customer it resolved to and GLEIF's record of it: a record carrying an LEI
 # joins GLEIF exactly (score 1); one without may join GLEIF's record by its name, or stays the
-# CRM's alone.
+# CRM's alone. The CRM's table relates to the customer through its name, the customer term's own
+# grounding, so the record's LEI link is read through the customer it resolved to.
 - key: realcustomersLeiAnswer
   sql: >-
     SELECT c.customer_name, c.lei AS crm_lei, h.display_name AS customer, g.raw_value AS gleif_lei,
@@ -122,7 +123,7 @@ steps:
     FROM "crm"."customers" AS c
     JOIN "crm"."crm_entity_links" AS l ON l.raw_value = c.customer_name AND l.source_ref = 'customers.customer_name'
     JOIN "entities"."customer" AS h ON h.hub_key = l.hub_key
-    LEFT JOIN "crm"."crm_entity_links" AS i ON i.raw_value = c.lei AND i.source_ref = 'customers.lei'
+    LEFT JOIN "crm"."crm_entity_links" AS i ON i.hub_key = h.hub_key AND i.source_ref = 'customers.lei'
     LEFT JOIN "reference"."reference_entity_links" AS g ON g.hub_key = h.hub_key AND g.source_ref = 'gleif_entities.lei'
     ORDER BY customer, c.customer_name
 # The same in GraphQL: what each account is billed, by product, through the junction.

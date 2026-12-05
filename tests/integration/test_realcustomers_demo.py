@@ -77,12 +77,13 @@ BY_ENTITY_SQL = (
     "GROUP BY h.hub_key, h.display_name"
 )
 #: The customers by entity, in Cypher: each hub row is a node labelled by its entity.
-BY_ENTITY_CYPHER = "MATCH (c:Customer) RETURN c.display_name AS name ORDER BY name"
+BY_ENTITY_CYPHER = "MATCH (c:Customer) RETURN c.displayName AS name ORDER BY name"
 #: HSBC Bank USA's GLEIF parents, walked up the customers' CHILD_OF hierarchy (gleif/gleif_parents.csv).
+#: The demo names its fields by the default convention, so a hub row's display_name is displayName.
 PARENT_CHAIN_CYPHER = (
     "MATCH (c:Customer)-[:CHILD_OF*1..6]->(p:Customer) "
-    "WHERE c.display_name = 'HSBC BANK USA, NATIONAL ASSOCIATION' "
-    "RETURN p.display_name AS parent"
+    "WHERE c.displayName = 'HSBC BANK USA, NATIONAL ASSOCIATION' "
+    "RETURN p.displayName AS parent"
 )
 #: HSBC Bank USA's direct and indirect parents in the extract, nearest first.
 HSBC_PARENTS = [

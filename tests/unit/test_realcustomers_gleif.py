@@ -161,3 +161,18 @@ def test_gleifs_parents_state_child_of_edges_between_customers():
     )
     assert d.edge_type == EdgeType("CHILD_OF", "customer", "customer", hierarchical=True)
     assert d.inverted is False
+
+
+def test_the_parent_chain_cypher_reads_the_hubs_display_name():
+    """The demo names its fields by the default convention: a hub row's display_name is the Cypher
+    property displayName, and a property the label map does not hold reads as null."""
+    from provisa.cypher.parser import parse_cypher
+    from provisa.gql.translator import cypher_to_sql
+    from tests.integration.test_realcustomers_demo import PARENT_CHAIN_CYPHER
+    from tests.unit.test_named_demo_tour import _surface
+
+    _, _, label_map = _surface(_config())
+    sql = cypher_to_sql(parse_cypher(PARENT_CHAIN_CYPHER, label_map), label_map, {})[0].sql()
+    assert "NULL" not in sql, sql
+    assert "c.\"display_name\" = 'HSBC BANK USA, NATIONAL ASSOCIATION'" in sql, sql
+    assert 'p."display_name" AS parent' in sql, sql

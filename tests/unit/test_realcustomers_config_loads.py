@@ -20,8 +20,10 @@ the entity owns them (REQ-2281, amended 2026-12-04) and its sources span them al
 from __future__ import annotations
 
 import contextlib
+import re
 from pathlib import Path
 
+import duckdb
 import pytest
 import yaml
 from sqlalchemy import insert
@@ -81,3 +83,110 @@ def test_no_term_of_the_customers_groundings_is_a_kind_of_customer():
     assert named == {"customer lei", "legal name", "gleif entity", "gleif parent"}
     for name in named:
         assert not [e for e in terms[name].get("edges", []) if e["rel_type"] == "KIND_OF"], name
+
+
+def _apply_env(monkeypatch) -> None:
+    @contextlib.asynccontextmanager
+    async def _unbound():
+        yield
+
+    monkeypatch.setattr(secrets_store, "bound_to_request_org", _unbound)
+    from provisa.core import secrets_providers
+
+    monkeypatch.setattr(secrets_providers, "_many_organisations", lambda: False)
+    from provisa.core.demo_bundles import store_namespaces
+
+    for name, value in store_namespaces(CONFIG.parent).items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("PROVISA_NAMED_DEMO_DIR", str(CONFIG.parent))
+
+
+def _demo_sources() -> duckdb.DuckDBPyConnection:
+    """The demo's three databases and GLEIF extract, as tables of schema ``src`` in DuckDB."""
+    con = duckdb.connect()
+    con.execute("CREATE SCHEMA src")
+    con.execute("SET schema = 'src'")
+    for f in sorted((CONFIG.parent / "db").glob("[123]0-*.sql")):
+        text = "\n".join(
+            line for line in f.read_text().splitlines() if not line.startswith(("\\", "--"))
+        )
+        # A self reference (accounts.parent_account_id) is inserted in one statement, out of order.
+        con.execute(re.sub(r"REFERENCES \w+ \(\w+\)", "", text))
+    for t in ("gleif_entities", "gleif_parents"):
+        csv = CONFIG.parent / "gleif" / f"{t}.csv"
+        con.execute(f"CREATE TABLE src.{t} AS SELECT * FROM read_csv('{csv}', all_varchar=true)")
+    con.execute("SET schema = 'main'")
+    return con
+
+
+async def test_the_crm_relates_to_the_customer_through_its_name_not_its_lei(
+    monkeypatch, control_plane
+):
+    """REQ-2281 (amended 2026-12-04): crm.customers grounds the customer term by its name and owns
+    the LEI sales recorded on two records only, so its table relates to the customer hub through
+    customer_name, reaching every record."""
+    from provisa.entities import served, store
+
+    _apply_env(monkeypatch)
+    async with control_plane.org().acquire() as conn:
+        await conn.execute_core(insert(sources).values(id=DERIVED_SOURCE_ID, type="trino"))
+        await apply_config(parse_config_dict(read_config_with_includes(CONFIG)), conn)
+        held = await groundings.entity_sources(conn)
+        listed = await store.list_entities(conn)
+    _, rels = served.build_rows(
+        listed, held, registered=[], naming_rules=[], role_ids=[], built=lambda _t: True
+    )
+    by_table = {
+        r["via_type_value"].split(".")[0]: r["via_type_value"]
+        for r in rels
+        if r["via_type_column"] == "source_ref"
+    }
+    assert by_table["customers"] == "customers.customer_name"
+    assert by_table["gleif_entities"] == "gleif_entities.lei"
+
+
+async def test_gleifs_parents_walk_hsbc_bank_usa_up_its_chain(monkeypatch, control_plane):
+    """The demo built as a deployment builds it (its entities, then the entity graph), on DuckDB:
+    HSBC Bank USA, matched to GLEIF by its LEI, walks CHILD_OF up to HSBC Holdings."""
+    from provisa.entities.plans import load_edge_plan, load_plans
+    from provisa.entities.runner import EngineStore, ScanBook, refresh_edges, refresh_plan
+    from provisa.entities.served import edge_table, hub_table
+    from tests.unit.test_entities_runner import FakeRuntime, Signals
+
+    _apply_env(monkeypatch)
+    con = _demo_sources()
+
+    async def table_ref(row: dict) -> str:
+        return f'"src"."{row["table_name"]}"'
+
+    async with control_plane.org().acquire() as conn:
+        await conn.execute_core(insert(sources).values(id=DERIVED_SOURCE_ID, type="trino"))
+        await apply_config(parse_config_dict(read_config_with_includes(CONFIG)), conn)
+        plans = await load_plans(conn, table_ref)
+        edge_plan = await load_edge_plan(conn, table_ref)
+    store = EngineStore(FakeRuntime(con), catalog=None, reason="test")
+    book = ScanBook()
+    for plan in plans:
+        await refresh_plan(plan, store, book=book, now="2026-12-05 10:00:00", signals=Signals())
+    await refresh_edges(edge_plan, store, book=book, now="2026-12-05 11:00:00", signals=Signals())
+    [customer] = [p for p in plans if p.entity.name == "customer"]
+    hub = store.ref(hub_table("customer", customer.term_id))
+    name = dict(con.execute(f"SELECT hub_key, display_name FROM {hub}").fetchall())
+    parent = {
+        a: b
+        for a, t, b in con.execute(
+            f"SELECT from_key, type, to_key FROM {store.ref(edge_table('reference'))}"
+        ).fetchall()
+        if t == "CHILD_OF"
+    }
+    [at] = [k for k, v in name.items() if v == "HSBC BANK USA, NATIONAL ASSOCIATION"]
+    chain = []
+    while at in parent:
+        at = parent[at]
+        chain.append(name[at])
+    assert chain == [
+        "HSBC USA INC.",
+        "HSBC NORTH AMERICA HOLDINGS INC.",
+        "HSBC OVERSEAS HOLDINGS (UK) LIMITED",
+        "HSBC HOLDINGS PLC",
+    ]

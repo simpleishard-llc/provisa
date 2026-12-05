@@ -714,7 +714,8 @@ async def entity_sources(conn: "Connection", name: str | None = None) -> list[di
     the column that dates its rows, its column and its role, key space (an identifier's kind, an
     attribute's name) and attribute rule, its table's key columns (``key_columns``: what locates
     its rows) and the identity relationships' columns joining its rows to another source's
-    (``locators``, :func:`row_locators`). A foreign key (:func:`foreign_keys`) is no source, and
+    (``locators``, :func:`row_locators`), and whether it grounds a Property the entity owns rather
+    than a term of its kind-of closure (``owned``, :func:`owned_groundings`). A foreign key (:func:`foreign_keys`) is no source, and
     neither is a grounding whose table has no key (:func:`unresolvable_tables`)."""
     stmt = select(entities.c.name, entities.c.term_id).where(entities.c.retired.is_(False))
     if name is not None:
@@ -722,6 +723,7 @@ async def entity_sources(conn: "Connection", name: str | None = None) -> list[di
     out: list[dict] = []
     for e in (await conn.execute_core(stmt.order_by(entities.c.name))).fetchall():
         confirmed = await _confirmed(conn, e.term_id)
+        closure = set(await kind_of_closure(conn, e.term_id))
         keys = await table_keys(conn, sorted({g["table_id"] for g in confirmed}))
         keyed = [g for g in confirmed if keys[g["table_id"]]]
         locators = await row_locators(conn, keyed)
@@ -745,6 +747,8 @@ async def entity_sources(conn: "Connection", name: str | None = None) -> list[di
                     "text_array": g["text_array"],
                     "key_columns": keys[g["table_id"]],
                     "locators": locators.get(g["table_id"], ()),
+                    # REQ-2281 (amended 2026-12-04): a Property the entity owns, not of its closure.
+                    "owned": g["term_id"] not in closure,
                 }
             )
     return out
