@@ -12,7 +12,7 @@ Rules on this page: 411, of which 268 are only the name of a rewrite function. A
 
 The rows below are made on the Conformance (functions) legs of T-SQL (SQL Server, Fabric, Synapse): `mssql` on mcr.microsoft.com/mssql/server@sha256:4525e3efac9f3e241cb003bb2ff2a82818b502f37e12049d788b1a9fa7e13b7f; `fabric` on none (this run&#x27;s own Fabric capacity, workspace and warehouse, created and deleted by the leg, tests/integration/fabric_capacity.py) (not judged by the last run); `synapse` on none (this run&#x27;s own Synapse workspace and storage account, created and deleted by the leg, tests/integration/synapse_provision.py) (not judged by the last run). They were last verified by run 46338523532 at 315dabb20f, on mssql. Each row prints this provenance, read from scripts/conformance/function_legs.yaml and scripts/conformance/expected/functions.json, never written by hand.
 
-288 of the grid's 650 features are native on T-SQL (SQL Server, Fabric, Synapse) and left out.
+290 of the grid's 652 features are native on T-SQL (SQL Server, Fabric, Synapse) and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: mssql, fabric, synapse. Verified on: mssql, last by run 46338523532 at 315dabb20f.</em></td><td><pre><code>array_ndims($a::anyarray)
