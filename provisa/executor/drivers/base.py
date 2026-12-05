@@ -177,10 +177,10 @@ class DirectDriver(ABC):  # REQ-027, REQ-052
     async def close(self) -> None:
         """Close connection/pool."""
 
-    async def execute_ddl(self, sql: str) -> None:
-        """Execute a DDL statement (CREATE/DROP/ALTER). No return value."""
+    async def execute_ddl(self, statement: BoundStatement) -> None:
+        """Execute a DDL statement (CREATE/DROP/ALTER) written for this driver. No return value."""
         # Default: run it as execute() does and discard the result
-        await self.execute(BoundStatement.native(sql))
+        await self.execute(statement)
 
     @property
     @abstractmethod

@@ -183,9 +183,9 @@ class SourcePool:  # REQ-052, REQ-053
         """Open a lazily-drained DIRECT read on a source's driver (a :class:`DirectResultStream`)."""
         return await self._drivers[source_id].open_stream(statement)
 
-    async def execute_ddl(self, source_id: str, sql: str) -> None:  # REQ-031
-        driver = self._drivers[source_id]
-        await driver.execute_ddl(sql)
+    async def execute_ddl(self, source_id: str, statement: BoundStatement) -> None:  # REQ-031
+        """Run ``statement``, a DDL statement written for the source's driver (:meth:`bound`)."""
+        await self._drivers[source_id].execute_ddl(statement)
 
     async def remove(self, source_id: str) -> None:  # REQ-550
         """Close and remove a driver for a source."""
