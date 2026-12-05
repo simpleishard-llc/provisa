@@ -190,8 +190,15 @@ async def test_a_catalog_read_answers_by_the_callers_scope(monkeypatch, name, kw
         ),
         patch(
             "provisa.core.repositories.metric.list_all",
-            new=AsyncMock(return_value=[{"name": "m", "visible_to": ["*"]}]),
+            new=AsyncMock(
+                return_value=[
+                    {"name": "m", "visible_to": ["*"], "expression": "SUM(t.x)", "from_fact": None}
+                ]
+            ),
         ),
+        # The metrics read lists the model's tables and relationships (REQ-1319 dimensions).
+        patch("provisa.core.repositories.table.list_all", new=AsyncMock(return_value=[])),
+        patch("provisa.core.repositories.relationship.list_all", new=AsyncMock(return_value=[])),
         pytest.raises(_ScopeAsked),
     ):
         pool.return_value = MagicMock(acquire=MagicMock(return_value=acquired))

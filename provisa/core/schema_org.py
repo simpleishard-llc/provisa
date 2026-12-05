@@ -1186,6 +1186,9 @@ entity_aliases = Table(
     Column("created_by", Text),
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     Column("tenant_id", Uuid),
+    # REQ-2281 (amended 2026-12-04): the alias and canonical name as written, folded on read.
+    Column("alias_text", Text),
+    Column("canonical_text", Text),
     CheckConstraint(
         "(canonical IS NULL) = negative", name="entity_aliases_negative_has_no_canonical"
     ),

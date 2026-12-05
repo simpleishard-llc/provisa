@@ -99,10 +99,16 @@ def _table_metas(ctx: Any) -> list[Any]:
 
 
 def metrics_within(metrics: list[Any], ctx: Any, scope: Scope) -> list[Any]:
-    """The metrics whose every referenced table is one of ``scope``'s domains."""
+    """The metrics whose every table read is one of ``scope``'s domains.
+
+    The tables a metric reads are its fact's, its expression's, and through each metric it
+    references by ``metric('name')``, that metric's, to any depth (``metric_read_tables``), so a
+    metric made only of references is scoped by the tables they read. The references resolve
+    among ``metrics``; an unknown name or a cycle is refused by name.
+    """
     if scope is None:
         return metrics
-    from provisa.compiler.metric_expand import metric_reference_tables
+    from provisa.compiler.metric_expand import metric_read_tables
     from provisa.compiler.sql_rewrite import semantic_table_name
 
     in_scope: set[str] = set()
@@ -113,10 +119,14 @@ def metrics_within(metrics: list[Any], ctx: Any, scope: Scope) -> list[Any]:
                 for n in (tm.table_name, tm.original_table_name, semantic_table_name(tm))
                 if n
             )
+    registry = {m.name: m for m in metrics}
     return [
         m
         for m in metrics
-        if all(t.lower() in in_scope for t in metric_reference_tables(m.name, m.expression))
+        if all(
+            t.lower() in in_scope
+            for t in metric_read_tables(m.name, m.expression, m.from_fact, registry)
+        )
     ]
 
 

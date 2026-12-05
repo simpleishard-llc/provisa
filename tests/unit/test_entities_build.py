@@ -251,6 +251,24 @@ def test_equal_normalized_names_resolve_to_one_hub_row_at_a_lower_score(con):
     assert _values(con, "name") == [(key, None, "alphabet", False, None)]
 
 
+def test_names_in_other_scripts_resolve_by_their_own_letters(con):
+    # A name in another script is a name: two different ones are two hub rows, never one row
+    # merged under an empty or suffix-only fold, and each keeps its own spelling.
+    con.execute("CREATE TABLE vendors (vname VARCHAR)")
+    con.execute("INSERT INTO vendors VALUES ('トヨタ Inc'), ('中国银行 Inc'), ('Газпром')")
+    _refresh(con, [_g("ap", "vendors", "vname", "name")])
+    assert sorted(d for _k, d, *_ in _hub(con)) == ["Газпром", "トヨタ Inc", "中国银行 Inc"]
+
+
+def test_an_accented_name_resolves_with_its_plain_spelling(con):
+    con.execute("UPDATE customers SET name = 'Société Générale SA'")
+    con.execute("CREATE TABLE vendors (vname VARCHAR)")
+    con.execute("INSERT INTO vendors VALUES ('SOCIETE GENERALE')")
+    _refresh(con, [_g("crm", "customers", "name", "name"), _g("ap", "vendors", "vname", "name")])
+    [(key, *_)] = _hub(con)
+    assert _values(con, "name") == [(key, None, "societe generale", False, None)]
+
+
 def test_a_name_reaching_an_identified_row_scores_below_the_identifier(con):
     con.execute("CREATE TABLE gleif (lei VARCHAR, legal_name VARCHAR)")
     con.execute("INSERT INTO gleif VALUES ('5493 0012', 'Google LLC')")

@@ -25,7 +25,7 @@ import {
 } from "@mantine/core";
 import { Select } from "../../components/Select";
 import { DateTimePicker } from "@mantine/dates";
-import { Play, Copy, Check, X, Sparkles, GitBranch } from "lucide-react";
+import { Play, Copy, Check, X, Sparkles, GitBranch, ArrowRightLeft } from "lucide-react";
 import { format as formatSql } from "sql-formatter";
 import CodeMirror from "@uiw/react-codemirror";
 import { oneDark } from "@codemirror/theme-one-dark";
@@ -45,6 +45,7 @@ import {
 import "../../components/editor-hover-controls.css";
 import { EditorTabStrip } from "../../components/EditorTabStrip";
 import { statementHasOwnLimit, statementLabel } from "./sqlHelpers";
+import { ConvertToApiModal } from "./ConvertToApiModal";
 
 interface SqlEditorPanelProps {
   // Tab strip
@@ -157,6 +158,8 @@ export function SqlEditorPanel({
   const viewDomains = useViewDomains();
   // Why the last "Update view" was not saved: the server's refusal, or the error it raised.
   const [viewSaveError, setViewSaveError] = React.useState("");
+  // REQ-2377: the statement Convert to API was pressed for; null while its answer is closed.
+  const [converting, setConverting] = React.useState<string | null>(null);
 
   // The NL box's SQL, from Enter or the button. nlToSql answers a failure as its error.
   const generateSql = async () => {
@@ -367,7 +370,24 @@ export function SqlEditorPanel({
             onClick={handleCopy}
             testId="sql-copy"
           />
+          {/* REQ-2377: the statement's equivalent on each other API, or what has none. */}
+          <CanvasButton
+            label={t("sqlEditorPanel.convertToApi")}
+            icon={<ArrowRightLeft size={CONTROL_ICON} />}
+            pressed={converting !== null}
+            onClick={() => setConverting(sqlText.trim())}
+            disabled={!sqlText.trim()}
+            testId="sql-convert-api"
+          />
         </CanvasControls>
+        {converting !== null && (
+          <ConvertToApiModal
+            opened
+            onClose={() => setConverting(null)}
+            sql={converting}
+            role={role}
+          />
+        )}
       </div>
 
       {/* Toolbar */}

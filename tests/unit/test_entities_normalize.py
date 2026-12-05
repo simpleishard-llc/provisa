@@ -95,3 +95,35 @@ def test_rules_reach_trino_through_provisas_transpiler():
     sql = normalize_sql('"v"', ("collapse_whitespace", "strip_punctuation"), dialect="trino")
     assert "'g'" not in sql
     assert "REGEXP_REPLACE" in sql.upper()
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("Alphabet Inc.", "alphabet"),
+        ("AT&T Inc.", "att"),
+        # A name in another script keeps its letters: it is a name, never NULL.
+        ("トヨタ自動車株式会社", "トヨタ自動車株式会社"),
+        ("Газпром PJSC", "газпром pjsc"),
+        # Its Latin legal suffix drops as an ASCII name's does, and nothing else of it does.
+        ("トヨタ Inc", "トヨタ"),
+        # Accented Latin letters fold to their plain letter, composed or decomposed.
+        ("Société Générale SA", "societe generale"),
+        ("Société Générale", "societe generale"),
+        ("ÖBB AG", "obb"),
+        ("Ørsted A/S", "orsted as"),
+        ("Straße GmbH", "strasse"),
+        # CJK and fullwidth punctuation drops as ASCII punctuation does.
+        ("「株式会社」トヨタ！", "株式会社トヨタ"),
+        ("---", None),
+    ],
+)
+def test_fold_name_keeps_every_scripts_letters(raw, expected):
+    assert _run(normalize_sql('"v"', ("trim", "fold_name"), dialect="duckdb"), raw) == expected
+
+
+def test_names_in_other_scripts_sharing_a_suffix_stay_different():
+    # Before: both folded to 'inc', so two unrelated companies compared equal by name.
+    fold = normalize_sql('"v"', ("trim", "fold_name"), dialect="duckdb")
+    assert _run(fold, "トヨタ Inc") != _run(fold, "中国银行 Inc")
+    assert _run(fold, "Газпром PJSC") != _run(fold, "Лукойл PJSC")

@@ -2002,18 +2002,6 @@ async def _run_sql(state: Any, role: str, sql: str, args: dict) -> dict:
     return result
 
 
-def _capped_rows(rows: list[dict]) -> dict:
-    """A command's rows for the chat, capped at run_sql's row ceiling (mcp.max_rows) with
-    run_sql's summary: the rows shown, their count, the total, and whether rows were left out."""
-    window = rows[: mcp_tools._max_rows()]
-    return {
-        "rows": window,
-        "row_count": len(window),
-        "total_rows": len(rows),
-        "truncated": len(window) < len(rows),
-    }
-
-
 async def _render_graph(state: Any, role: str, cypher: str, layout: str, *, request: Any) -> dict:
     """render_graph for the chat: the statement checked as a Graph page navigate is, run under
     the role, and drawn as a PNG the chat panel shows with its download and its way to the Graph
@@ -2262,7 +2250,8 @@ async def _dispatch_tool(
         return result
     if name == "call_command":  # REQ-2246
         ran = await command_tools.call_served(state, role, args["name"], args["arguments"])
-        return _capped_rows(ran["rows"])
+        # Capped at run_sql's row ceiling (mcp.max_rows) with run_sql's summary.
+        return mcp_tools.capped_rows(ran["rows"], mcp_tools._max_rows())
     if name == "render_graph":
         return await _render_graph(
             state, role, args["cypher"], args.get("layout", "force"), request=request

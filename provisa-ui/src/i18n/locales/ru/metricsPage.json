@@ -22,7 +22,8 @@
         "visibleTo": "Видимость",
         "dependentViews": "Зависимые представления метрик"
       },
-      "noDimensions": "Нет"
+      "noDimensions": "Нет",
+      "noDomains": "Нет"
     },
     "createTitle": "Новая метрика",
     "editTitle": "Редактировать метрику",
@@ -54,7 +55,9 @@
     "queryLink": "Запросить {{name}} в {{surface}}",
     "fieldDimensions": "Измерения",
     "queryGrain": "Группировать по (необязательно)",
-    "queryGrainHint": "Ничего не выбрано — одна итоговая строка"
+    "queryGrainHint": "Ничего не выбрано — одна итоговая строка",
+    "fieldDomains": "Домены",
+    "needsEveryDomain": "Для изменения нужно право на изменение в каждом из её доменов; у вас его нет в {{domains}}"
   },
   "sqlJoinCanvas": {
     "removeMetric": "Убрать метрику {{metricName}}",
