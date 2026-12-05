@@ -20,7 +20,7 @@ Uses the engine CTAS for initial creation, DELETE+INSERT for refresh.
 
 from __future__ import annotations
 
-from provisa.compiler.sql_literals import sql_literal
+from provisa.compiler.sql_literals import literal_expr
 
 import asyncio
 import json
@@ -33,9 +33,10 @@ from datetime import date, datetime, timezone
 import sqlglot.expressions as exp
 
 from provisa.federation.execution_auth import SystemAuth, mint_system_token
-from provisa.mv.bitemporal import append_sql, create_sql, system_columns_ddl, system_ts_literal
+from provisa.mv.bitemporal import append_trees, create_tree, system_columns_ddl, timestamp_node
 from provisa.mv.store_shape import output_columns, shape_probe, view_key
 from provisa.mv.store_sql import (
+    beneath_head,
     count_rows,
     create_as,
     create_schema,
@@ -50,26 +51,29 @@ from provisa.mv.registry import MVRegistry
 from provisa.observability.ops_schema import MV_REFRESH_LINEAGE_SPAN
 from provisa.otel_compat import detached_trace_context
 from provisa.otel_compat import get_tracer as _get_tracer
-from provisa.transpiler.pg_forms_geometric import around
 
 log = logging.getLogger(__name__)
 _tracer = _get_tracer(__name__)
 
 
-def _now_ts_literal() -> str:
-    """One system-time stamp for a refresh, as an engine-agnostic SQL literal. Refreshes are
-    serialized per MV and spaced by refresh_interval, so successive stamps strictly increase —
-    which is what the append-only reconstruction relies on to order versions (REQ-1162)."""
-    ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f")
-    return f"TIMESTAMP '{ts}'"
+def _stamp(system_ts: datetime | None) -> exp.Expr:
+    """A refresh's system-time stamp as a TIMESTAMP literal node: ``system_ts`` (a calendar
+    boundary, REQ-1166/1167), else the wall clock in UTC. Refreshes are serialized per MV and
+    spaced by refresh_interval, so successive stamps strictly increase — which is what the
+    append-only reconstruction relies on to order versions (REQ-1162)."""
+    return timestamp_node(system_ts if system_ts is not None else datetime.now(timezone.utc))
 
 
 # -- REQ-1901: MV writes into an embedded DuckDB-file store go through its broker ----------------
 # The broker stages the engine-computed fresh rows as ``_mv_fresh`` and runs these statements on its
 # own store connection; they are the same CTAS / DELETE+INSERT / bitemporal-append statements the
 # engine path runs, with the SELECT replaced by the staged rows.
-_FRESH = "SELECT * FROM _mv_fresh"
 _FRESH_TABLE = "_mv_fresh"
+
+
+def _fresh() -> exp.Select:
+    """The broker's staged fresh rows (``_mv_fresh``), read whole."""
+    return select_all(exp.table_(_FRESH_TABLE))
 
 
 def _mv_store_broker(engine):
@@ -193,17 +197,21 @@ def _replace_plan(mv: MVDefinition, target: str):
 
 
 def _bitemporal_plan(
-    mv: MVDefinition, target: str, now_ts: str, inherited: InheritedBuild | None = None
+    mv: MVDefinition, target: str, now_ts: exp.Expr, inherited: InheritedBuild | None = None
 ):
     spec = mv.bitemporal
     assert spec is not None
     # The broker's store is DuckDB: the statements below run there.
-    watermark = inherited.watermark_sql("duckdb") if inherited is not None else None
-    scope = inherited.scope_sql(spec, "duckdb") if inherited is not None else None
+    watermark = inherited.watermark_node() if inherited is not None else None
+    scope = inherited.scope(spec) if inherited is not None else None
+    table = mv.stored_table()
+
+    def _created() -> str:
+        return create_tree(table, _fresh(), spec, now_ts, watermark).sql(dialect="duckdb")
 
     def plan(existing: list[str] | None, fresh_cols: list[str]) -> list[str]:
         if existing is None:
-            return [create_sql(target, _FRESH, spec, now_ts, watermark)]
+            return [_created()]
         sys_names = {c for c, _ in system_columns_ddl(spec)}
         business = [c for c in existing if c not in sys_names]
         if fresh_cols != business:
@@ -219,35 +227,29 @@ def _bitemporal_plan(
                 # inherited_build rebuilds every date when the shape changed; a scoped build here
                 # would reset the log to the rebuilt dates alone.
                 raise RuntimeError(f"MV {mv.id}: a scoped build cannot rebuild its log")
-            return [
-                drop_table(mv.stored_table()).sql(dialect="duckdb"),
-                create_sql(target, _FRESH, spec, now_ts, watermark),
-            ]
-        return list(
-            append_sql(
-                target,
-                _FRESH,
-                spec,
-                fresh_cols,
-                now_ts,
-                "duckdb",
-                watermark_sql=watermark,
-                scope=scope,
+            return [drop_table(table).sql(dialect="duckdb"), _created()]
+        return [
+            statement.sql(dialect="duckdb")
+            for statement in append_trees(
+                table, _fresh(), spec, fresh_cols, now_ts, watermark=watermark, scope=scope
             )
-        )
+        ]
 
     return plan
 
 
 def _write_via_broker(
-    engine, broker, mv: MVDefinition, select_sql: str, plan, authorization: SystemAuth
+    engine, broker, mv: MVDefinition, select: exp.Expr, plan, authorization: SystemAuth
 ) -> int:
-    """Stream the MV SELECT from the engine as Arrow batches into the broker's write; return the
-    target's row count. The reader is consumed batch by batch inside the broker's lock hold. The
-    stream carries the refresh's SystemAuth (REQ-1760), verified by the terminal."""
+    """Stream the MV SELECT (its physical tree) from the engine as Arrow batches into the broker's
+    write; return the target's row count. The reader is consumed batch by batch inside the
+    broker's lock hold. The stream carries the refresh's SystemAuth (REQ-1760), verified by the
+    terminal."""
     import pyarrow as pa  # noqa: PLC0415
 
-    schema, batches = engine.execute_engine_stream(select_sql, authorization=authorization)
+    schema, batches = engine.execute_engine_stream(
+        engine.render(select), authorization=authorization
+    )
     try:
         reader = pa.RecordBatchReader.from_batches(schema, batches)
         return broker.write_mv(
@@ -264,10 +266,10 @@ async def _refresh_bitemporal(
     engine,
     mv: MVDefinition,
     target: str,
-    select_sql: str,
+    select: exp.Expr,
     table_exists: bool,
     existing_cols: list[str],
-    system_ts: str | None = None,
+    system_ts: datetime | None = None,
     authorization: SystemAuth | None = None,
     inherited: InheritedBuild | None = None,
 ) -> None:
@@ -276,28 +278,33 @@ async def _refresh_bitemporal(
     DELETE of history ever runs. A view-definition column change is the one exception — the append
     log's business shape no longer matches, so the log is rebuilt (history reset) and surfaced.
 
-    ``system_ts`` is the append stamp as a SQL literal. None = wall-clock (a live refresh). A CALENDAR
-    boundary (``window.end`` via ``system_ts_literal``) makes the seal DETERMINISTIC and addressable
-    as-of that window — the periodic-snapshot binding (REQ-1166/1167).
+    ``select`` is the build's physical tree (``view_build_sql``); each statement built over it is
+    written once by the engine's ``render`` (REQ-913).
+
+    ``system_ts`` is the append stamp. None = wall-clock (a live refresh). A CALENDAR boundary
+    (``window.end``) makes the seal DETERMINISTIC and addressable as-of that window — the
+    periodic-snapshot binding (REQ-1166/1167).
 
     ``inherited`` is an inherited view's build (REQ-2109): its watermark stamps the append, its
     rebuilt dates confine the tombstones."""
     spec = mv.bitemporal
     assert spec is not None
-    now_ts = system_ts or _now_ts_literal()
-    watermark = inherited.watermark_sql(engine.dialect) if inherited is not None else None
-    scope = inherited.scope_sql(spec, engine.dialect) if inherited is not None else None
+    now_ts = _stamp(system_ts)
+    watermark = inherited.watermark_node() if inherited is not None else None
+    scope = inherited.scope(spec) if inherited is not None else None
+    table = mv.stored_table()
+    created = create_tree(table, select, spec, now_ts, watermark)
     if not table_exists:
-        await engine.execute_engine(
-            create_sql(target, select_sql, spec, now_ts, watermark), authorization=authorization
-        )
+        await engine.execute_engine(engine.render(created), authorization=authorization)
         return
 
     sys_names = {c for c, _ in system_columns_ddl(spec)}
     existing_business = [c for c in existing_cols if c not in sys_names]
     new_cols = list(
         (
-            await engine.execute_engine(shape_probe(select_sql), authorization=authorization)
+            await engine.execute_engine(
+                engine.render(shape_probe(select)), authorization=authorization
+            )
         ).column_names
     )
     if new_cols != existing_business:
@@ -313,28 +320,19 @@ async def _refresh_bitemporal(
             len(existing_business),
             len(new_cols),
         )
-        await engine.execute_engine(
-            drop_table(mv.stored_table()).sql(dialect=engine.dialect), authorization=authorization
-        )
-        await engine.execute_engine(
-            create_sql(target, select_sql, spec, now_ts, watermark), authorization=authorization
-        )
+        await engine.execute_engine(engine.render(drop_table(table)), authorization=authorization)
+        await engine.execute_engine(engine.render(created), authorization=authorization)
         return
 
-    for stmt in append_sql(
-        target,
-        select_sql,
-        spec,
-        new_cols,
-        now_ts,
-        engine.dialect,
-        watermark_sql=watermark,
-        scope=scope,
+    for stmt in append_trees(
+        table, select, spec, new_cols, now_ts, watermark=watermark, scope=scope
     ):
-        await engine.execute_engine(stmt, authorization=authorization)
+        await engine.execute_engine(engine.render(stmt), authorization=authorization)
 
 
-async def apply_bitemporal_append(engine, mv: MVDefinition, *, system_ts: str | None = None) -> str:
+async def apply_bitemporal_append(
+    engine, mv: MVDefinition, *, system_ts: datetime | None = None
+) -> str:
     """Append one bitemporal refresh for ``mv`` and return the target ref (REQ-1162). The reusable
     entry point for BOTH refresh paths: the scheduled materializer (wall-clock stamp) and the
     event-loop periodic-snapshot generate (calendar ``window.end`` stamp via ``system_ts``). Ensures
@@ -346,20 +344,20 @@ async def apply_bitemporal_append(engine, mv: MVDefinition, *, system_ts: str | 
     target = _target_ref(mv)
     authorization = SystemAuth(mint_system_token(), reason=f"mv_bitemporal_append:{mv.id}")
     inherited = await _inherited(engine, mv, target, authorization, full=False)
-    if inherited is not None and inherited.select_sql is None:
+    if inherited is not None and inherited.select is None:
         return target  # REQ-2109: no input row changed since its watermark — nothing appended
-    select_sql = (
-        inherited.select_sql
-        if inherited is not None and inherited.select_sql is not None
+    select = (
+        inherited.select
+        if inherited is not None and inherited.select is not None
         else await _build_refresh_sql(mv, engine, authorization=authorization)
     )
     broker = _mv_store_broker(engine)
     if broker is not None:
         # REQ-1901: embedded DuckDB-file store — the broker writes the append (see refresh_mv).
         _require_broker_target(mv)
-        plan = _bitemporal_plan(mv, target, system_ts or _now_ts_literal(), inherited)
+        plan = _bitemporal_plan(mv, target, _stamp(system_ts), inherited)
         await _in_executor(
-            lambda: _write_via_broker(engine, broker, mv, select_sql, plan, authorization)
+            lambda: _write_via_broker(engine, broker, mv, select, plan, authorization)
         )
         return target
     await engine.execute_engine(
@@ -371,7 +369,7 @@ async def apply_bitemporal_append(engine, mv: MVDefinition, *, system_ts: str | 
         engine,
         mv,
         target,
-        select_sql,
+        select,
         existing is not None,
         existing if existing is not None else [],
         system_ts=system_ts,
@@ -382,7 +380,7 @@ async def apply_bitemporal_append(engine, mv: MVDefinition, *, system_ts: str | 
 
 
 def _emit_column_lineage_span(
-    mv: MVDefinition, select_sql: str, refresh_epoch: str, input_signals=None
+    mv: MVDefinition, select: str | exp.Expr, refresh_epoch: str, input_signals=None
 ) -> None:  # REQ-862
     """Emit a span capturing this refresh's column-level lineage and version stamps.
 
@@ -401,7 +399,7 @@ def _emit_column_lineage_span(
     )
 
     try:
-        derivations = resolve_column_lineage(select_sql, dialect="postgres")
+        derivations = resolve_column_lineage(select, dialect="postgres")
     except SqlglotError as exc:
         log.warning("MV %s: column lineage unresolved (%s)", mv.id, exc)
         derivations = []
@@ -462,8 +460,8 @@ def _mv_definition_version(mv: MVDefinition) -> str:  # REQ-862
 
 async def _build_refresh_sql(
     mv: MVDefinition, engine=None, authorization: SystemAuth | None = None
-) -> str:
-    """Build the SELECT SQL for an MV refresh.
+) -> exp.Expr:
+    """Build the SELECT for an MV refresh, as its physical tree (REQ-913).
 
     A SQL-defined or join-pattern view is a view: its definition in the model's terms is built
     through the one pipeline (REQ-1921/1922, ``mv.governed_build``), so every table it reads is
@@ -478,9 +476,9 @@ async def _build_refresh_sql(
 
 async def join_pattern_sql(
     mv: MVDefinition,
-    ref: "Callable[[str], Awaitable[str]]",
+    ref: "Callable[[str], Awaitable[exp.Table]]",
     columns_of: "Callable[[str], Awaitable[list[str]]]",
-) -> str:
+) -> exp.Select:
     """The SELECT of join-pattern ``mv``: its left table's columns, and each other table's
     prefixed ``"{table}__{col}"`` (the convention the MV rewriter rewrites refs to). ``ref(table)``
     names a table the SELECT reads (it is aliased to its registered name) and ``columns_of(table)``
@@ -497,44 +495,65 @@ async def join_pattern_sql(
                 f"tables it was bound to ({', '.join(sorted(bound))})"
             )
 
-    async def _from(table: str) -> str:
-        return f'{await ref(table)} AS "{table}"'
+    def _col(table: str, column: str) -> exp.Column:
+        return exp.column(column, table=table, quoted=True)
 
-    async def _prefixed(table: str) -> str:
-        cols = await columns_of(table)
-        return ", ".join(f'"{table}"."{c}" AS "{table}__{c}"' for c in cols)
+    async def _from(table: str) -> exp.Expr:
+        node = await ref(table)
+        return node.as_(exp.to_identifier(table, quoted=True))
 
+    async def _prefixed(table: str) -> list[exp.Expr]:
+        return [
+            exp.alias_(_col(table, c), exp.to_identifier(f"{table}__{c}", quoted=True))
+            for c in await columns_of(table)
+        ]
+
+    def _on(left: tuple[str, str], right: tuple[str, str]) -> exp.EQ:
+        return exp.EQ(this=_col(*left), expression=_col(*right))
+
+    left_all = exp.Column(this=exp.Star(), table=exp.to_identifier(jp.left_table, quoted=True))
     right_cols = await _prefixed(jp.right_table)
+    join_kind = jp.join_type.upper()
 
     if jp.is_junction:  # REQ-1586: left -> via -> right, one MV row per edge
         # JoinPattern.__post_init__ admits no junction without a via table and both via keys.
         assert jp.via_table is not None
+        assert jp.via_left_column is not None and jp.via_right_column is not None
         # The junction's own columns are the edge's attributes; they are materialized
         # under the same "{table}__{col}" convention the rewriter rewrites refs to.
-        via_cols = await _prefixed(jp.via_table)
-        join_kw = jp.join_type.upper()
-        sql = (
-            f'SELECT "{jp.left_table}".*, {via_cols}, {right_cols} '
-            f"FROM {await _from(jp.left_table)} "
-            f"{join_kw} JOIN {await _from(jp.via_table)} "
-            f'ON "{jp.left_table}"."{jp.left_column}" = '
-            f'"{jp.via_table}"."{jp.via_left_column}" '
-            f"{join_kw} JOIN {await _from(jp.right_table)} "
-            f'ON "{jp.via_table}"."{jp.via_right_column}" = '
-            f'"{jp.right_table}"."{jp.right_column}"'
+        select = (
+            exp.select(left_all, *await _prefixed(jp.via_table), *right_cols)
+            .from_(await _from(jp.left_table))
+            .join(
+                await _from(jp.via_table),
+                on=_on((jp.left_table, jp.left_column), (jp.via_table, jp.via_left_column)),
+                join_type=join_kind,
+            )
+            .join(
+                await _from(jp.right_table),
+                on=_on((jp.via_table, jp.via_right_column), (jp.right_table, jp.right_column)),
+                join_type=join_kind,
+            )
         )
         if jp.via_type_column:
             # __post_init__ declares the discriminator column and its value together.
             assert jp.via_type_value is not None
-            literal = sql_literal(jp.via_type_value, "postgres")
-            sql += f' WHERE "{jp.via_table}"."{jp.via_type_column}" = {literal}'
-        return sql
+            select = select.where(
+                exp.EQ(
+                    this=_col(jp.via_table, jp.via_type_column),
+                    expression=literal_expr(jp.via_type_value),
+                )
+            )
+        return select
 
     return (
-        f'SELECT "{jp.left_table}".*, {right_cols} FROM {await _from(jp.left_table)} '
-        f"{jp.join_type.upper()} JOIN {await _from(jp.right_table)} "
-        f'ON "{jp.left_table}"."{jp.left_column}" = '
-        f'"{jp.right_table}"."{jp.right_column}"'
+        exp.select(left_all, *right_cols)
+        .from_(await _from(jp.left_table))
+        .join(
+            await _from(jp.right_table),
+            on=_on((jp.left_table, jp.left_column), (jp.right_table, jp.right_column)),
+            join_type=join_kind,
+        )
     )
 
 
@@ -599,18 +618,21 @@ async def _post_refresh_delta_capture(  # REQ-877
 
 
 async def _probe_source_count(
-    engine, select_sql: str, authorization: SystemAuth | None = None
+    engine, select: exp.Expr, authorization: SystemAuth | None = None
 ) -> int:  # REQ-235
     """Run a COUNT(*) probe over the build's own statement (REQ-2108: a DIRECT build's is its
     staged rows, so the source is read once) to estimate result size."""
-    res = await engine.execute_engine(
-        around(select_sql, lambda s: f"SELECT COUNT(*) FROM ({s}) _probe"),
-        authorization=authorization,
+    probe = beneath_head(
+        select,
+        lambda s: exp.select(exp.Count(this=exp.Star())).from_(
+            exp.Subquery(this=s, alias=exp.TableAlias(this=exp.to_identifier("_probe")))
+        ),
     )
+    res = await engine.execute_engine(engine.render(probe), authorization=authorization)
     return res.rows[0][0]
 
 
-async def _evaluate_preflight(engine, mv: MVDefinition, select_sql: str):
+async def _evaluate_preflight(engine, mv: MVDefinition, select: exp.Expr):
     """Evaluate the MV's preflight check before materializing (REQ-1165). Returns a
     :class:`~provisa.mv.preflight.Verdict`, or ``None`` when the MV declares no check.
 
@@ -619,7 +641,7 @@ async def _evaluate_preflight(engine, mv: MVDefinition, select_sql: str):
     non-SQL check opens one lazy Arrow stream per input and short-circuits through the compiled
     hook. The two strategies must reach the same verdict for a dataset (REQ-964). The input nodes
     are the SQL-lineage inputs of the view as its definition names them — the names the check is
-    written against. ``select_sql`` has had its replica-served inputs renamed to their replicas
+    written against. ``select`` (the build's physical tree) has had its replica-served inputs renamed to their replicas
     (REQ-1912), so it stands in only for a join-pattern view, which has no SQL of its own; each
     input is addressed where the engine reads it at the read (``preflight_eval``)."""
     source = getattr(mv, "preprocess", None)
@@ -631,7 +653,7 @@ async def _evaluate_preflight(engine, mv: MVDefinition, select_sql: str):
     from provisa.mv.preflight_eval import evaluate_streams  # noqa: PLC0415
 
     ctx = NodeContext(node=mv.id, kind="mv", claimed=[], prior_hash=None)
-    inputs = sorted(extract_inputs(mv.sql or select_sql, "postgres"))
+    inputs = sorted(extract_inputs(mv.sql or select, "postgres"))
     return await evaluate_streams(
         engine,
         source,
@@ -669,7 +691,7 @@ class SealedBuildNotDone(ValueError):
         super().__init__(f"MV {mv_id!r} was not sealed at {day}'s close: {self.REASONS[reason]}")
 
 
-async def _sealed_stamp(mv: MVDefinition, day: date, store) -> str:  # REQ-2120
+async def _sealed_stamp(mv: MVDefinition, day: date, store) -> datetime:  # REQ-2120
     """The append stamp of ``mv``'s build sealed at business day ``day``'s close: the end of its
     calendar's window for that date (REQ-2111: the day's close in its zone), as the event loop's
     periodic seal stamps it (``events.handlers.make_mv_bitemporal_generate``). The calendar is
@@ -692,14 +714,14 @@ async def _sealed_stamp(mv: MVDefinition, day: date, store) -> str:  # REQ-2120
         raise ValueError(
             f"MV {mv.id!r}: calendar {mv.calendar!r} has no {mv.grain} window on {day}"
         )
-    return system_ts_literal(sealed.end)
+    return sealed.end
 
 
-async def _create_keyed(engine, mv: MVDefinition, select_sql: str, authorization) -> bool:
+async def _create_keyed(engine, mv: MVDefinition, select: exp.Expr, authorization) -> bool:
     """Create the view's store table through the engine's reconcile, keyed by ``view_key``, as
     the event loop's reconcile keeps it (REQ-970). False when the engine gives no column types to
     create it from -- the reconcile then skips the view too, so neither keys its table."""
-    columns = await output_columns(engine, select_sql, authorization=authorization)
+    columns = await output_columns(engine, select, authorization=authorization)
     if not columns:
         return False
     await engine.reconcile_mv_table(
@@ -917,7 +939,7 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
         # REQ-2109: a view inheriting its versions rebuilds only the valid dates its input changed
         # since its watermark; with none changed nothing is appended.
         inherited = await _inherited(engine, mv, target, authorization, full)
-        if inherited is not None and inherited.select_sql is None:
+        if inherited is not None and inherited.select is None:
             if coordinated:
                 assert ledger is not None and writer is not None
                 from provisa.mv.coordination import commit_refresh  # noqa: PLC0415
@@ -938,13 +960,13 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
             return
         # The build's SELECT, built once: the size guard probes it and the build reads it (a
         # column transform's rows are computed for it, REQ-2131 -- once a refresh, not twice).
-        select_sql = (
-            inherited.select_sql
-            if inherited is not None and inherited.select_sql is not None
+        select = (
+            inherited.select
+            if inherited is not None and inherited.select is not None
             else await _build_refresh_sql(mv, engine, authorization=authorization)
         )
         # Size guard: probe source count before materializing
-        source_count = await _probe_source_count(engine, select_sql, authorization=authorization)
+        source_count = await _probe_source_count(engine, select, authorization=authorization)
         if source_count > mv.max_rows:
             log.warning(
                 "MV %s source has %d rows (max_rows=%d) — skipping materialization",
@@ -964,7 +986,7 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
         from provisa.mv.governed_build import lineage_sql  # noqa: PLC0415
 
         # REQ-862
-        _emit_column_lineage_span(mv, lineage_sql(mv, select_sql), str(start), input_signals)
+        _emit_column_lineage_span(mv, lineage_sql(mv, select), str(start), input_signals)
 
         # REQ-1165: preflight CHECK — gate the materialization before any write. A SQL-expressible
         # check pushes down as a count probe over the SELECT (engine-side, no rows to Python); a
@@ -973,7 +995,7 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
         # neither writes the target, mirroring the size-guard skip above.
         # NOTE: preflight_eval.evaluate_streams (mv/preflight_eval.py) is a separate module with
         # its own execute_engine call site, not yet migrated to REQ-1760 — out of scope here.
-        verdict = await _evaluate_preflight(engine, mv, select_sql)
+        verdict = await _evaluate_preflight(engine, mv, select)
         if verdict is not None and not verdict.is_continue:
             if coordinated:
                 assert ledger is not None and writer is not None
@@ -1002,12 +1024,12 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
                 engine, mv, ledger, target, table_exists=table_exists, authorization=authorization
             )
             plan = (
-                _bitemporal_plan(mv, target, system_ts or _now_ts_literal(), inherited)
+                _bitemporal_plan(mv, target, _stamp(system_ts), inherited)
                 if mv.bitemporal is not None
                 else _replace_plan(mv, target)
             )
             row_count = await _in_executor(
-                lambda: _write_via_broker(engine, broker, mv, select_sql, plan, authorization)
+                lambda: _write_via_broker(engine, broker, mv, select, plan, authorization)
             )
             if mv.bitemporal is None and hasattr(engine, "reconcile_mv_metadata"):
                 await engine.reconcile_mv_metadata(
@@ -1040,7 +1062,7 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
                     engine,
                     mv,
                     target,
-                    select_sql,
+                    select,
                     table_exists,
                     existing_cols,
                     system_ts=system_ts,
@@ -1054,7 +1076,7 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
                 if table_exists:
                     new_cols = (
                         await engine.execute_engine(
-                            shape_probe(select_sql),
+                            engine.render(shape_probe(select)),
                             authorization=authorization,
                         )
                     ).column_names
@@ -1077,18 +1099,20 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
                     # -- its columns and its key (declared, or its GROUP BY's) -- and then filled.
                     # A CREATE TABLE AS built it with no key, which that reconcile took for drift:
                     # it dropped and re-created the table empty while the view read as fresh.
-                    table_exists = await _create_keyed(engine, mv, select_sql, authorization)
+                    table_exists = await _create_keyed(engine, mv, select, authorization)
                 if table_exists:
                     await engine.execute_engine(
                         delete_all(mv.stored_table()).sql(dialect=engine.dialect),
                         authorization=authorization,
                     )
                     await engine.execute_engine(
-                        f"INSERT INTO {target} {select_sql}", authorization=authorization
+                        engine.render(insert_select(mv.stored_table(), select)),
+                        authorization=authorization,
                     )
                 else:
                     await engine.execute_engine(
-                        f"CREATE TABLE {target} AS {select_sql}", authorization=authorization
+                        engine.render(create_as(mv.stored_table(), select)),
+                        authorization=authorization,
                     )
                 # REQ-1652/1654/1655: the MV's keys, descriptions and tags converge onto the store table
                 # it was just created in (or refreshed into) -- on a store that can hold them.

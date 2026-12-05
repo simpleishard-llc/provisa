@@ -27,7 +27,7 @@ UTC = timezone.utc
 @pytest.mark.asyncio
 async def test_periodic_fire_stamps_window_end():
     """A fire carrying a calendar window seals at window.end — a DETERMINISTIC, addressable stamp."""
-    seen: list[str | None] = []
+    seen: list[datetime | None] = []
 
     async def _append(system_ts):
         seen.append(system_ts)
@@ -38,7 +38,7 @@ async def test_periodic_fire_stamps_window_end():
         window_id="2026-01",
     )
     result = await gen([], prior_hash=None, ctx=ctx, forced=False)
-    assert seen == ["TIMESTAMP '2026-02-01 00:00:00.000000'"]  # window.end, not wall-clock
+    assert seen == [datetime(2026, 2, 1, tzinfo=UTC)]  # window.end, not wall-clock
     assert result is not None
     event_type, payload, content_hash = result
     assert event_type == "replace"  # ripples downstream (append is always a new version)

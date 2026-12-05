@@ -40,7 +40,7 @@ from provisa.federation.replica_address import (
 )
 from provisa.federation.replica_guard import ReplicaUnavailable
 from provisa.federation.runtime import EngineRuntime
-from tests.helpers import build_through_a_stand_in_pipeline
+from tests.helpers import engine_plan, build_through_a_stand_in_pipeline
 
 pytestmark = pytest.mark.unit
 
@@ -202,10 +202,10 @@ async def test_a_refresh_names_its_preflight_inputs_as_the_view_does(monkeypatch
     # The one pipeline's plan for the view reads its served input at its replica (the
     # transpile seam); the build hands that statement on (REQ-1922).
     build_through_a_stand_in_pipeline(monkeypatch, lambda view: rt.engine_physical(view.sql))
-    select_sql = await _build_refresh_sql(mv, rt)
-    assert "org_acme_replicas" in select_sql
+    select = await _build_refresh_sql(mv, rt)
+    assert "org_acme_replicas" in select.sql()
 
-    verdict = await _evaluate_preflight(rt, mv, select_sql)
+    verdict = await _evaluate_preflight(rt, mv, select)
 
     assert verdict is not None and verdict.is_continue  # the check found its input by name
     (scan,) = rt.statements
@@ -363,7 +363,6 @@ def _model(monkeypatch, *tables: tuple[str, str, str]) -> SimpleNamespace:
     from provisa.api.app import state
     from provisa.federation import query_residency, registry_view
     from provisa.pgwire import _pipeline
-    from provisa.transpiler.router import Route
 
     monkeypatch.setattr(
         state,
@@ -400,9 +399,7 @@ def _model(monkeypatch, *tables: tuple[str, str, str]) -> SimpleNamespace:
 
     async def _govern_and_route(sql, _role, **_kw):
         calls.routed.append(sql)
-        return SimpleNamespace(
-            route=Route.ENGINE, physical_sql="SELECT 1", exec_params=None, columns=None
-        )
+        return engine_plan("SELECT 1")
 
     async def _resident(_state, plan):
         calls.resident.append(plan.physical_sql)
@@ -426,7 +423,7 @@ async def test_a_join_pattern_reads_a_replica_served_table_at_its_replica(monkey
     [semantic] = calls.routed
     assert 'FROM "src"."orders" AS "orders" ' in semantic
     assert 'JOIN "src"."customers" AS "customers" ON ' in semantic
-    assert calls.resident == ["SELECT 1"] and sql == "SELECT 1"
+    assert calls.resident == ["SELECT 1"] and sql.sql() == "SELECT 1"
 
 
 async def test_a_join_pattern_view_keeps_reading_its_table_after_another_source_registers_it(

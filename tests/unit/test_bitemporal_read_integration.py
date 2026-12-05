@@ -17,17 +17,24 @@ rows — the live create->materialize->query path, minus only the HTTP/control-p
 from __future__ import annotations
 
 import duckdb
+from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
 
-from tests.helpers import hold_registered_tables, build_through_a_stand_in_pipeline
+from tests.helpers import RendersTrees, hold_registered_tables, build_through_a_stand_in_pipeline
 
 import provisa.mv.refresh as refresh_mod
 from provisa.compiler.sql_gen import CompiledQuery
 from provisa.compiler.view_expand import VIEW_CATALOG, expand_views
 from provisa.executor.result import QueryResult
-from provisa.mv.bitemporal import BitemporalSpec, as_of_view_map, parse_as_of, view_read
+from provisa.mv.bitemporal import (
+    BitemporalSpec,
+    as_of_view_map,
+    parse_as_of,
+    timestamp_node,
+    view_read,
+)
 from provisa.mv.models import MVDefinition
 from provisa.mv.refresh import refresh_mv
 from provisa.mv.registry import MVRegistry
@@ -58,7 +65,7 @@ STEP3 = [(1, "west", 15, "2026-02-01"), (3, "north", 30, "2026-02-01")]  # id=2 
 TS = ["2026-01-01 00:00:00.000000", "2026-02-01 00:00:00.000000", "2026-03-01 00:00:00.000000"]
 
 
-class DuckEngine:
+class DuckEngine(RendersTrees):
     # The engine it stands for names a catalog in its SQL (REQ-1730).
     engine = SimpleNamespace(catalog_qualified=True)
 
@@ -69,7 +76,7 @@ class DuckEngine:
         self.con = con
 
     def engine_physical(self, sql):
-        return self.address_replicas(sql)
+        return sql
 
     def address_replicas(self, sql):
         return sql  # this stand-in's tables are all read where the statement names them
@@ -113,8 +120,8 @@ async def _materialize(monkeypatch, mode: str):
     registry.register(mv)
 
     # Deterministic system-time stamps so as-of boundaries are known.
-    stamps = iter(f"TIMESTAMP '{t}'" for t in TS)
-    monkeypatch.setattr(refresh_mod, "_now_ts_literal", lambda: next(stamps))
+    stamps = iter(timestamp_node(datetime.fromisoformat(t)) for t in TS)
+    monkeypatch.setattr(refresh_mod, "_stamp", lambda _system_ts: next(stamps))
 
     for rows in (STEP1, STEP2, STEP3):
         con.execute("DELETE FROM base")

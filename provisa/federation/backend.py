@@ -92,7 +92,7 @@ class EngineBackend:
     def unreconciled(self) -> dict[tuple[str, str], BaseException]:
         """(source_id, table_name) -> why its replica could not be reconciled (REQ-826). A read
         that names such a table is refused where its tables are addressed
-        (``replica_address.address_replicas``) — per table: a sibling table of the same source
+        (``replica_address.addressed_replicas``) — per table: a sibling table of the same source
         is read as usual."""
         return self._unreconciled
 

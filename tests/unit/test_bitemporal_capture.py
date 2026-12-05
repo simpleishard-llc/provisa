@@ -14,11 +14,23 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+from tests.helpers import RendersTrees
 import duckdb
 import pytest
 
 from provisa.mv import bitemporal_capture as capture
-from provisa.mv.bitemporal import AsOf, append_sql, create_sql, request_as_of, view_read
+from datetime import datetime
+
+import sqlglot
+
+from provisa.mv.bitemporal import (
+    AsOf,
+    append_trees,
+    create_tree,
+    request_as_of,
+    timestamp_node,
+    view_read,
+)
 from provisa.mv.bitemporal_tables import versioned_table_rows
 from provisa.mv.registry import MVRegistry
 from sqlglot import exp
@@ -86,7 +98,9 @@ def _mv(lateness: float = 0.0):
     return mv
 
 
-class _Engine:
+class _Engine(RendersTrees):
+    dialect = "duckdb"
+
     def __init__(self, con):
         self.con = con
 
@@ -100,7 +114,8 @@ def engine(con, monkeypatch):
     from provisa.mv import governed_build, refresh
 
     async def _build_sql(mv, _engine):
-        return mv.semantic_sql  # the governed build of the administrator's read, as written
+        # The governed build of the administrator's read, as written, as its tree.
+        return sqlglot.parse_one(mv.semantic_sql, read="postgres")
 
     async def _store(_engine, statement, _auth):
         # The log is kept in DuckDB here: a tree is written as the broker's store writes it.
@@ -124,21 +139,16 @@ async def _capture(con, engine, at: str, *, full: bool = False, lateness: float 
     mv = _mv(lateness)
     existing = _columns(con)
     build = await capture.capture_build(engine, mv, None, existing, full=full)
-    assert build.select_sql is not None
-    now = f"TIMESTAMP '{at}'"
+    assert build.select is not None
+    now = timestamp_node(datetime.fromisoformat(at))
+    log = exp.to_table(_LOG)
     if existing is None:
-        con.execute(create_sql(_LOG, build.select_sql, mv.bitemporal, now))
+        con.execute(create_tree(log, build.select, mv.bitemporal, now).sql(dialect="duckdb"))
         return
-    for stmt in append_sql(
-        _LOG,
-        build.select_sql,
-        mv.bitemporal,
-        _COLUMNS,
-        now,
-        "duckdb",
-        scope=build.scope_sql(mv.bitemporal, "duckdb"),
+    for stmt in append_trees(
+        log, build.select, mv.bitemporal, _COLUMNS, now, scope=build.scope(mv.bitemporal)
     ):
-        con.execute(stmt)
+        con.execute(stmt.sql(dialect="duckdb"))
 
 
 def _read(con, as_of=None, as_recorded=None) -> dict[str, int]:

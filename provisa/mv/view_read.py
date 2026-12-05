@@ -356,7 +356,8 @@ def _views_read_here(
     from provisa.compiler.view_expand import parse_marked, parsed_view, read_views  # noqa: PLC0415
 
     read: dict[str, str] = {}
-    pending = [parse_marked(sql)]
+    # A tree is read as it is, never changed here (REQ-913).
+    pending = [sql if not isinstance(sql, str) else parse_marked(sql)]
     while pending:
         tree = pending.pop()
         for view in sorted(read_views(tree, view_sql_map, names=names) - read.keys()):
@@ -507,7 +508,7 @@ def _definitions(view_sql_map: dict[str, str], state: Any) -> dict[str, str]:
 
 
 def unnarrowed_view_bodies(
-    sql: str, view_sql_map: dict[str, str], state: Any, *, as_of: str | None = None
+    sql: "str | exp.Expr", view_sql_map: dict[str, str], state: Any, *, as_of: str | None = None
 ) -> dict[str, "str | exp.Expr"]:
     """Optimization: what replaces each view ``sql`` still references, directly or through another
     view -- its region's copy, an as-of read of a bitemporal view's append log, its stored rows
@@ -523,7 +524,8 @@ def unnarrowed_view_bodies(
     point = AsOf.from_key(as_of) if as_of else None
     catalog = lowered_view_catalog(state)
     bodies: dict[str, str | exp.Expr] = {}
-    pending = [parse_marked(sql)]
+    # A tree is read as it is, never changed here (REQ-913).
+    pending = [sql if not isinstance(sql, str) else parse_marked(sql)]
     while pending:
         tree = pending.pop()
         # A lowered statement: every catalog in it is a real one (no reader's names), its views
@@ -559,6 +561,21 @@ def answer_views(
     return expand_view_refs(
         sql,
         unnarrowed_view_bodies(sql, view_sql_map, state, as_of=as_of),
+        view_catalog=lowered_view_catalog(state),
+    )
+
+
+def answered_views(
+    tree: "exp.Expr", view_sql_map: dict[str, str], state: Any, *, as_of: str | None = None
+) -> "exp.Expr":
+    """:func:`answer_views` on a statement's tree (REQ-913): ``tree`` changed in place, each
+    view it references replaced by what :func:`unnarrowed_view_bodies` answers it with; the
+    statement is returned (a statement that is a view's reference alone is replaced)."""
+    from provisa.compiler.view_expand import expand_view_tree  # noqa: PLC0415
+
+    return expand_view_tree(
+        tree,
+        unnarrowed_view_bodies(tree, view_sql_map, state, as_of=as_of),
         view_catalog=lowered_view_catalog(state),
     )
 

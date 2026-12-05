@@ -51,7 +51,7 @@ class _DuckEngine:
     engine = SimpleNamespace(catalog_qualified=True)
 
     def engine_physical(self, sql):
-        return self.address_replicas(sql)
+        return sql
 
     def address_replicas(self, sql):
         return sql  # this stand-in's tables are all read where the statement names them

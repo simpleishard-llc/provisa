@@ -318,9 +318,11 @@ def test_a_qdrant_read_is_planned_by_its_proxy_and_qdrant_runs_its_similarity():
 
 
 def _part(sql: str) -> str:
+    import sqlglot
+
     from provisa.federation.live_only import cut
 
-    return cut(sql, _TABLE).sql
+    return cut(sqlglot.parse_one(sql, read="postgres"), _TABLE).sql
 
 
 _COLUMNS = '"id", "title", "lang", "pages", "score", "body_vec"'
@@ -500,8 +502,11 @@ async def test_a_part_is_read_live_as_rows_for_the_engine(qdrant):
         answer = await read(
             _state(driver),
             cut(
-                f'SELECT d."id" FROM (SELECT d."id" FROM "default"."docs" AS d '
-                f'WHERE d."pages" >= 3 ORDER BY {_SIM} DESC LIMIT 1) AS d',
+                sqlglot.parse_one(
+                    f'SELECT d."id" FROM (SELECT d."id" FROM "default"."docs" AS d '
+                    f'WHERE d."pages" >= 3 ORDER BY {_SIM} DESC LIMIT 1) AS d',
+                    read="postgres",
+                ),
                 _TABLE,
             ),
         )
@@ -522,8 +527,11 @@ async def test_a_part_qdrant_cannot_state_is_refused_naming_the_table(qdrant):
 
     driver, _ = qdrant
     part = cut(
-        'SELECT d."id" FROM "default"."docs" AS d JOIN "pg"."orders" AS o ON o."doc_id" = d."id" '
-        "WHERE d.\"title\" LIKE 'a%'",
+        sqlglot.parse_one(
+            'SELECT d."id" FROM "default"."docs" AS d JOIN "pg"."orders" AS o '
+            'ON o."doc_id" = d."id" WHERE d."title" LIKE \'a%\'',
+            read="postgres",
+        ),
         _TABLE,
     )
     with pytest.raises(LiveReadRefused, match="'docs' is read live .*no Qdrant filter form"):

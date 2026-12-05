@@ -23,7 +23,7 @@ Two faces:
 
 * the WRITER asks :func:`replica_address` for the ``(schema, table)`` it writes;
 * the READER's statement, already lowered to the engine's own table names, passes through
-  :func:`address_replicas`, which renames each table that is served from its replica to that
+  :func:`addressed_replicas`, which renames each table that is served from its replica to that
   same address. The set of such tables is the published :class:`ReplicaRoutes`.
 """
 
@@ -297,18 +297,6 @@ class ReplicaRoutes:
         return bool(self.routes) or bool(self.ambiguous)
 
 
-def address_replicas(pg_sql: str, routes: ReplicaRoutes) -> str:
-    """:func:`addressed_replicas` for a caller that holds the statement as text (a view's
-    preflight read): ``pg_sql`` read once, its routed tables renamed, written once; returned as
-    written where it names no routed table."""
-    if not routes or not names_a_routed_table(pg_sql, routes):
-        return pg_sql
-    import sqlglot
-
-    tree = sqlglot.parse_one(pg_sql, read="postgres")
-    return tree.sql(dialect="postgres") if addressed_replicas(tree, routes) else pg_sql
-
-
 def addressed_replicas(tree: exp.Expr, routes: ReplicaRoutes) -> bool:
     """Rename each table of ``tree`` that is served from its replica to its replica's address, in
     place; whether one was.
@@ -370,7 +358,7 @@ def read_address(key: TableKey, routes: ReplicaRoutes) -> TableKey:
     """Where the table an engine statement names ``key`` is read: its replica's address when it
     is served from its replica, ``key`` itself when it is read live.
 
-    The one lookup :func:`address_replicas` applies to each table of a query; a caller whose
+    The one lookup :func:`addressed_replicas` applies to each table of a query; a caller whose
     statement is not a query the rewrite parses (``ANALYZE``, a catalog listing of one table)
     asks it directly. Raises exactly what the rewrite raises."""
     if key in routes.ambiguous:

@@ -2449,8 +2449,9 @@ def _written(tree: exp.Expr, target_dialect: str, identify: bool) -> str:
     # In place, the tree being this call's; a root a step lifted out of its parent keeps its copy,
     # for the generator reads a root's parent.
     result = tree.sql(dialect=target_dialect, identify=identify, copy=tree.parent is not None)
-    if target_dialect == "trino" and not isinstance(tree, pg_forms_geometric.RoutinesHead):
-        # A tree headed by its writer node writes its routines itself.
+    if target_dialect == "trino" and tree.find(pg_forms_geometric.RoutinesHead) is None:
+        # A tree holding its writer node writes its routines itself: at its root, or beneath a
+        # statement built over a physical tree (CREATE TABLE AS, INSERT, ``store_sql``).
         result = pg_forms_geometric.routines_head(tree) + result
     _traced(target_dialect, result)
     return result
