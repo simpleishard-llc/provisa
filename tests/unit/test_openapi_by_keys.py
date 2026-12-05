@@ -107,7 +107,7 @@ def _swagger_array(name: str, **declared) -> dict:
 
 
 def _loader(spec: dict) -> bk.KeyFetch | None:
-    return oc.plan_spec(spec).tables["listUsers"].lookup
+    return oc.plan_spec(spec).tables["list_users"].lookup
 
 
 # -- detection: a collection operation's array query parameter on the key -----------------------
@@ -366,7 +366,7 @@ def ps(monkeypatch):
 async def _load(spec: dict, api) -> dict:
     code = oc.OpenAPICode(source_id="users-src", spec=spec, base_url=api.url)
     keys = {f"h{i}": {"id": i} for i in (1, 3, 9)}
-    return await code._load("listUsers", code.plan.tables["listUsers"], keys)
+    return await code._load("list_users", code.plan.tables["list_users"], keys)
 
 
 def _names(loaded: dict) -> dict:
