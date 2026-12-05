@@ -24,7 +24,7 @@ from __future__ import annotations
 import duckdb
 import pytest
 
-from provisa.compiler.sql_rewrite import lower_to_catalog_physical
+from tests.sql_text import lower_to_catalog_physical
 from provisa.compiler.sql_types import CompilationContext, TableMeta
 from provisa.compiler.stage2 import GovernanceContext, apply_governance
 from provisa.mv.models import JoinPattern, MVDefinition, MVStatus, TableIdentity

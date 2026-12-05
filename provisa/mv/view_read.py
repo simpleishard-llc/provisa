@@ -462,15 +462,15 @@ def _class_bodies(
 ) -> dict[str, str]:
     """``definitions`` with each Class table ``sql`` reads given the body made for this reader
     (REQ-2163): a branch for each of its tables the reader is served a column of, each column it
-    is not served there read as null (provisa.compiler.ontology_classes.reader_body). Lowered to
+    is not served there read as null (provisa.compiler.ontology_classes.reader_tree). Lowered to
     the physical plan as every view's entry is, once per reader's visibility of its tables."""
     classes = getattr(state, "class_tables", None) or {}
     names = view_names(definitions, gov.table_map)
     read = [view for view in views_read(sql, definitions, names) if view in classes]
     if not read:
         return definitions
-    from provisa.compiler.ontology_classes import reader_body  # noqa: PLC0415
-    from provisa.compiler.sql_rewrite import lower_to_catalog_physical  # noqa: PLC0415
+    from provisa.compiler.ontology_classes import reader_tree  # noqa: PLC0415
+    from provisa.compiler.sql_rewrite import lowered_to_catalog_physical  # noqa: PLC0415
 
     bodies = dict(definitions)
     for view in read:
@@ -482,9 +482,9 @@ def _class_bodies(
         key = (view, seen)
         if key not in memo:
             served = dict(seen)
-            memo[key] = lower_to_catalog_physical(
-                reader_body(row, served.__getitem__), state.view_context
-            )
+            memo[key] = lowered_to_catalog_physical(
+                reader_tree(row, served.__getitem__), state.view_context
+            ).sql(dialect="postgres")
         bodies[view] = memo[key]
     return bodies
 

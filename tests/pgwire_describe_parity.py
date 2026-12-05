@@ -103,14 +103,14 @@ def _registered(registry: dict[str, list[tuple[str, str]]]) -> tuple[Any, Any, A
 def registered_shape(sql: str, registry: dict[str, list[tuple[str, str]]]) -> list[tuple[str, str]]:
     """``sql``'s result shape derived from ``registry`` (table -> [(column, registered type)]) by
     the real derivation pgwire's Describe uses."""
-    from provisa.compiler.result_shape import derive_result_shape
+    from tests.sql_text import derive_result_shape
 
     return derive_result_shape(sql, *_registered(registry))
 
 
 def registered_parameters(sql: str, registry: dict[str, list[tuple[str, str]]]) -> dict[int, str]:
     """``sql``'s uncast parameters typed from ``registry``, as pgwire's Describe types them."""
-    from provisa.compiler.parameter_types import parameter_types
+    from tests.sql_text import parameter_types
 
     return parameter_types(sql, *_registered(registry))
 

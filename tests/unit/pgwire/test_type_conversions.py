@@ -291,6 +291,8 @@ def _fixture_ctx() -> Any:
 
 @pytest.fixture
 def registered(pgwire):
+    import sqlglot
+
     from provisa.pgwire._pipeline import _kept_result_shape
     from provisa.pgwire.server import ProvisaSession
 
@@ -314,7 +316,8 @@ def registered(pgwire):
 
     async def _govern(text, role_id, params=None, wire_formats=None, *, deliver, as_of=None):
         plan = _engine_plan(transpile_to_duckdb(text, generated=False))
-        plan.result_shape = _kept_result_shape({}, text, table_map, ctx, state)
+        tree = sqlglot.parse_one(text, read="postgres")
+        plan.result_shape = _kept_result_shape({}, tree, table_map, ctx, state)
         return plan
 
     async def _no_cache(plan, st):
@@ -355,7 +358,7 @@ def test_a_described_registered_column_is_sent_as_its_registered_type():
     # derived from registered metadata types each column, whatever the engine answers.
     from buenavista.postgres import BVTYPE_TO_OID
 
-    from provisa.compiler.result_shape import derive_result_shape
+    from tests.sql_text import derive_result_shape
     from provisa.executor.result import QueryResult
     from provisa.pgwire.server import ProvisaQueryResult
 
@@ -390,7 +393,7 @@ def test_a_statement_s_description_types_a_registered_column_as_its_registered_t
     # CHAR KEEP THEIR TYPE; REQ-2167).
     from buenavista.postgres import BVTYPE_TO_OID
 
-    from provisa.compiler.result_shape import derive_result_shape
+    from tests.sql_text import derive_result_shape
     from provisa.pgwire.server import _StatementDescription
 
     columns = list(REGISTERED)

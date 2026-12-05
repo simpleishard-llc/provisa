@@ -31,7 +31,7 @@ from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.schema_gen import SchemaInput, generate_schema
 from provisa.compiler.sql_gen import compile_query
-from provisa.compiler.sql_rewrite import rewrite_semantic_to_physical
+from tests.sql_text import rewrite_semantic_to_physical
 
 _V = ["admin"]
 

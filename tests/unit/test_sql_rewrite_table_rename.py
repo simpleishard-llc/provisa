@@ -25,8 +25,8 @@ import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.compiler.params import embed_params_comment, extract_params_comment
-from provisa.compiler.sql_rewrite import (
-    make_semantic_sql,
+from provisa.compiler.sql_rewrite import make_semantic_sql
+from tests.sql_text import (
     qualify_with_catalogs,
     rewrite_semantic_to_catalog_physical,
     rewrite_semantic_to_physical,

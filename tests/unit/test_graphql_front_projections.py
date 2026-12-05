@@ -28,7 +28,8 @@ from graphql import FieldNode, parse
 
 from provisa.compiler.params import embed_params_comment
 from provisa.compiler.sql_gen import compile_query
-from provisa.compiler.sql_rewrite import lower_to_catalog_physical, make_semantic_sql
+from provisa.compiler.sql_rewrite import make_semantic_sql
+from tests.sql_text import lower_to_catalog_physical
 from provisa.compiler.view_expand import expand_view_refs
 from provisa.cypher.parser import parse_cypher
 from provisa.cypher.printer import print_cypher

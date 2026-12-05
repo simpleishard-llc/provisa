@@ -31,7 +31,7 @@ from provisa.compiler.parser import parse_query  # noqa: E402
 from provisa.compiler.schema_gen import SchemaInput, generate_schema  # noqa: E402
 from provisa.compiler.sql_gen import compile_query  # noqa: E402
 from provisa.compiler.context import build_context  # noqa: E402
-from provisa.compiler.sql_rewrite import rewrite_semantic_to_catalog_physical  # noqa: E402
+from tests.sql_text import rewrite_semantic_to_catalog_physical  # noqa: E402
 from provisa.federation.duckdb_runtime import DuckDBFederationRuntime  # noqa: E402
 from provisa.federation.replica_address import address_replicas  # noqa: E402
 from tests.integration.replica_seed import (  # noqa: E402

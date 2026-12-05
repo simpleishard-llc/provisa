@@ -27,7 +27,7 @@ import sqlglot
 import sqlglot.expressions as exp
 import trino
 
-from provisa.compiler.native_subtype import mark_subtype_operations
+from tests.sql_text import mark_subtype_operations
 from provisa.core.pg_error import from_engine
 from provisa.transpiler.transpile import transpile
 from tests.unit import range_corpus as corpus

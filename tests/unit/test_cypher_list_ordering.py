@@ -20,7 +20,8 @@ from __future__ import annotations
 import duckdb
 import pytest
 
-from provisa.compiler.sql_rewrite import lower_to_catalog_physical, make_semantic_sql
+from provisa.compiler.sql_rewrite import make_semantic_sql
+from tests.sql_text import lower_to_catalog_physical
 from provisa.compiler.view_expand import expand_view_refs
 from provisa.cypher.parser import parse_cypher
 from provisa.gql.graph_rewriter import apply_graph_rewrites

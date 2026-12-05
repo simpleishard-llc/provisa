@@ -28,7 +28,8 @@ from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.schema_gen import SchemaInput, generate_schema
-from provisa.compiler.sql_rewrite import lower_to_catalog_physical, make_semantic_sql
+from provisa.compiler.sql_rewrite import make_semantic_sql
+from tests.sql_text import lower_to_catalog_physical
 from provisa.api.rest.cypher_router import access_violations
 from provisa.compiler.sql_validator import ValidationViolation, validate_sql
 from provisa.compiler.stage2 import apply_governance, build_governance_context

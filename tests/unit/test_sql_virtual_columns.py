@@ -23,7 +23,7 @@ from __future__ import annotations
 import duckdb
 import pytest
 
-from provisa.compiler.sql_rewrite import rewrite_semantic_to_physical
+from tests.sql_text import rewrite_semantic_to_physical
 from provisa.compiler.sql_types import CompilationContext, TableMeta
 
 _EVENTS = TableMeta(

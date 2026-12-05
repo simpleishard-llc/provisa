@@ -22,7 +22,6 @@ from __future__ import annotations
 
 from typing import Any
 
-import sqlglot
 import sqlglot.expressions as exp
 from sqlglot.errors import SqlglotError
 
@@ -134,15 +133,16 @@ def _write_types(
     return types
 
 
-def parameter_types(
-    governed_sql: str, table_map: dict[str, int], ctx: Any, column_types: dict
+def parameter_types(  # REQ-913
+    governed: exp.Expr, table_map: dict[str, int], ctx: Any, column_types: dict
 ) -> dict[int, str]:
-    """``$N`` -> its type, for each uncast parameter of ``governed_sql`` the statement types;
-    the arguments are :func:`~provisa.compiler.result_shape.derive_result_shape`'s."""
-    if "$" not in governed_sql:
+    """``$N`` -> its type, for each uncast parameter of the governed statement ``governed`` (read
+    and never changed) the statement types; the arguments are
+    :func:`~provisa.compiler.result_shape.derive_result_shape`'s."""
+    if governed.find(exp.Parameter, exp.Placeholder) is None:
         return {}
+    tree = governed
     try:
-        tree = sqlglot.parse_one(governed_sql, read="postgres")
         if isinstance(tree, exp.Query):
             return _query_types(tree, table_map, ctx, column_types)
         if isinstance(tree, (exp.Insert, exp.Update, exp.Delete)):

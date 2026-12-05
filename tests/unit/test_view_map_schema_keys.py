@@ -250,7 +250,7 @@ def _two_catalogs_context():  # noqa: ANN202
 def test_lowering_keeps_the_catalog_a_reference_names() -> None:
     """Lowered, a reference naming its catalog stays that catalog's table: rewritten to the view's
     catalog, the expansion after governance read it as the view."""
-    from provisa.compiler.sql_rewrite import normalize_table_refs
+    from tests.sql_text import normalize_table_refs
 
     ctx = _two_catalogs_context()
     assert '"pg"."views"."v1"' in normalize_table_refs(_PG_TABLE, ctx)

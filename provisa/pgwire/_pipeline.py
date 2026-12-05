@@ -573,7 +573,7 @@ async def _optimize_and_route(
     if decision.route == Route.ENGINE and not is_mutation:
         # REQ-2000: a live-only table the engine reads is read live for this statement -- its
         # part of it -- and handed to the engine; it has no replica.
-        _live, _live_inline = await _read_live_parts(exec_sql, governed_sql, ctx, state, table_ids)
+        _live, _live_inline = await _read_live_parts(exec_sql, governed_tree, ctx, state, table_ids)
         exec_sql = build_values_ctes_sql(exec_sql, _live_inline)
         if _live:
             exec_sql = rewrite_all_from_cache(exec_sql, _live)
@@ -608,7 +608,7 @@ def _view_answering(
 
 
 async def _read_live_parts(
-    exec_sql: str, governed_sql: str, ctx, state, table_ids: tuple[int, ...]
+    exec_sql: str, governed_tree: Any, ctx, state, table_ids: tuple[int, ...]
 ) -> tuple[dict, dict]:
     """The live-only tables an engine-answered statement reads, each read live for it
     (``federation.live_only``), by the name the statement gives it: the cache rewrites of those
@@ -621,9 +621,10 @@ async def _read_live_parts(
     tables = live_only_tables(state, table_ids)
     if not tables:
         return {}, {}
-    from provisa.compiler.sql_rewrite import rewrite_semantic_to_physical
+    from provisa.compiler.sql_rewrite import lowered_to_physical
 
-    physical = rewrite_semantic_to_physical(governed_sql, ctx)
+    # REQ-913: lowered on a copy of the governed tree, written once for the live read's cut.
+    physical = lowered_to_physical(governed_tree.copy(), ctx).sql(dialect="postgres")
     named = {apply_sql_name(tn): tn for tn in find_api_table_names(exec_sql)}
     rewrites: dict = {}
     inline: dict = {}
@@ -1368,7 +1369,7 @@ async def _wake_before_governing(state: Any) -> None:
 _BINDS_PARAMS_BY_NUMBER = frozenset({"duckdb", "postgres"})
 
 
-async def propagate_literal_predicates(sql: str, state: Any) -> str:  # REQ-1880
+async def propagate_literal_predicates(tree: Any, state: Any) -> bool:  # REQ-1880, REQ-913
     """Carry each literal WHERE predicate onto a table the query reaches through an INNER equi-join
     or a correlated select-list subquery (a GraphQL nested relationship), when that table's
     connector pushes a literal predicate down but has no join/parameterized-path pushdown
@@ -1378,16 +1379,15 @@ async def propagate_literal_predicates(sql: str, state: Any) -> str:  # REQ-1880
     The ONE place every engine-bound surface applies this: the raw-SQL path, the compiled path
     (GraphQL-via-plan/Cypher/Flight/gRPC/JSON:API) and the GraphQL engine terminal each call it on
     the already-governed catalog-physical SQL, before the catalog fold/transpile. A pure rewrite:
-    each added predicate is implied by the query's own predicates, so results are unchanged."""
-    import sqlglot
+    each added predicate is implied by the query's own predicates, so results are unchanged.
+    Changes the statement ``tree`` in place; whether it changed."""
     import sqlglot.expressions as exp
 
-    tree = sqlglot.parse_one(sql, read="postgres")
     if tree.find(exp.Join) is None and tree.find(exp.Subquery) is None:
-        return sql
+        return False
     referenced = {(t.db.lower(), t.name.lower()) for t in tree.find_all(exp.Table) if t.db}
     if not referenced:
-        return sql
+        return False
     from provisa.federation.registry_view import registered_sources, registered_tables
 
     sources_by_id = {s.id: s for s in await registered_sources(state)}
@@ -1407,7 +1407,7 @@ async def propagate_literal_predicates(sql: str, state: Any) -> str:  # REQ-1880
         if cap.predicate_pushdown and not cap.join_pushdown:
             eligible.add(phys)
     if not eligible:
-        return sql
+        return False
     from provisa.compiler.sql_rewrite import propagate_literal_join_predicates
 
     # A bind parameter ($N) may be copied only where the engine's runtime binds BY NUMBER —
@@ -1417,15 +1417,13 @@ async def propagate_literal_predicates(sql: str, state: Any) -> str:  # REQ-1880
     # as do Trino/ClickHouse/warehouse drivers (compiler.params.substitute_positional_placeholders),
     # where a reused $1 would shift every later parameter.
     by_number = state.federation_engine.engine.name in _BINDS_PARAMS_BY_NUMBER
-    return propagate_literal_join_predicates(
-        sql, "postgres", eligible, column_types, allow_params=by_number
-    )
+    return propagate_literal_join_predicates(tree, eligible, column_types, allow_params=by_number)
 
 
-async def _read_document_paths(sql: str, tree: Any, state: Any) -> str:  # REQ-039
-    """``sql`` (on a Trino route) with each read of a path column of a MongoDB table Trino reads
+async def _read_document_paths(tree: Any, state: Any) -> bool:  # REQ-039, REQ-913
+    """The statement ``tree`` (on a Trino route), in place, with each read of a path column of a MongoDB table Trino reads
     live -- through the source's own catalog, not a replica -- read as its path in the document
-    (``sql_rewrite.read_document_paths``)."""
+    (``sql_rewrite.read_document_paths``). Whether it changed."""
     import sqlglot.expressions as exp
 
     from provisa.compiler.sql_rewrite import read_document_paths
@@ -1437,7 +1435,7 @@ async def _read_document_paths(sql: str, tree: Any, state: Any) -> str:  # REQ-0
         if t.catalog and t.db
     }
     if not referenced:
-        return sql
+        return False
     catalogs = getattr(state, "source_catalogs", {})
     from provisa.core.source_type_descriptor import types_with
 
@@ -1454,7 +1452,7 @@ async def _read_document_paths(sql: str, tree: Any, state: Any) -> str:  # REQ-0
         columns = {c.name.lower(): c.path for c in t.columns if c.path}
         if columns:
             paths[phys] = columns
-    return read_document_paths(sql, "postgres", paths)
+    return read_document_paths(tree, paths)
 
 
 async def _off_loop(fn, *args, **kwargs):
@@ -1727,13 +1725,14 @@ class _KeptResultShape:
     def __init__(
         self,
         memo: dict[str, Any],
-        governed_sql: str,
+        governed_tree: Any,
         table_map: dict[str, int],
         ctx: Any,
         state: Any,
     ) -> None:
         self._memo = memo
-        self._args = (governed_sql, table_map, ctx, state)
+        # REQ-913: the governed statement itself, read and never changed.
+        self._args = (governed_tree, table_map, ctx, state)
 
     def _derive(self) -> list[tuple[str, str]] | None:
         from provisa.compiler.result_shape import (
@@ -1745,10 +1744,10 @@ class _KeptResultShape:
         described = self._memo.get("result_shape")  # pgwire's Describe: whole, or not there
         if described is not None:
             return described
-        governed_sql, table_map, ctx, state = self._args
+        governed_tree, table_map, ctx, state = self._args
         try:
             shape = derive_result_shape(
-                governed_sql, table_map, ctx, state.schema_build_cache["column_types"], each=True
+                governed_tree, table_map, ctx, state.schema_build_cache["column_types"], each=True
             )
         except UnderivableColumn as underivable:
             self._memo["read_shape_underivable"] = [str(underivable)]
@@ -1784,16 +1783,15 @@ class _KeptResultShape:
         The tables are the ones the statement reads, not every table of the role (``table_map``
         maps them all): a statement reading none of the subtyped ones -- a table-less SELECT, as
         a temporary table's CREATE is planned (compiler.temp_tables) -- is not derived."""
-        import sqlglot
         import sqlglot.expressions as exp
 
         from provisa.compiler.result_shape import _resolve_table
 
-        sql, table_map, _ctx, state = self._args
+        governed_tree, table_map, _ctx, state = self._args
         column_types = state.schema_build_cache["column_types"]
         read = {
             table_id
-            for table in sqlglot.parse_one(sql, read="postgres").find_all(exp.Table)
+            for table in governed_tree.find_all(exp.Table)
             if (table_id := _resolve_table(table, table_map)) is not None
         }
         if not any(_typed_by_model(c) for tid in read for c in column_types.get(tid, [])):
@@ -1812,9 +1810,9 @@ def _typed_by_model(column: Any) -> bool:
 
 
 def _kept_result_shape(
-    memo: dict[str, Any], governed_sql: str, table_map: dict[str, int], ctx: Any, state: Any
+    memo: dict[str, Any], governed_tree: Any, table_map: dict[str, int], ctx: Any, state: Any
 ) -> _KeptResultShape:
-    return _KeptResultShape(memo, governed_sql, table_map, ctx, state)
+    return _KeptResultShape(memo, governed_tree, table_map, ctx, state)
 
 
 @dataclass
@@ -3094,11 +3092,11 @@ async def route_governed(
 
     # REQ-863 pipeline order: governance → post-governance optimization → routing.
     # Lower the ONE accepted reference model — the semantic domain.table the catalog
-    # advertises — to catalog-physical for the engine: lower_to_catalog_physical, the same
+    # advertises — to catalog-physical for the engine: lowered_to_catalog_physical, the same
     # lowering the GQL/Cypher path uses (_govern_and_route_compiled). It normalizes the refs
     # first: an UNQUOTED semantic ref like `pet_store.inquiries` is invisible to the literal-match
     # rename, so it is parsed, qualified and quoted before it is lowered.
-    from provisa.compiler.sql_rewrite import lower_to_catalog_physical, lowered_to_catalog_physical
+    from provisa.compiler.sql_rewrite import lowered_to_catalog_physical
 
     # REQ-031: an UPDATE/DELETE/INSERT/MERGE always routes DIRECT — the engine terminal takes no
     # writes. decide_route only applies that rule when told; the raw-SQL surfaces (pgwire, /data/sql)
@@ -3249,7 +3247,7 @@ async def route_governed(
         from provisa.pgwire import request_prekey
 
         _result_shape = _kept_result_shape(
-            governed.memo, governed_semantic, gov_ctx.table_map, ctx, state
+            governed.memo, governed.tree, gov_ctx.table_map, ctx, state
         )
         _hit, _cache_missed = await _cached_before_routing(
             state,
@@ -3504,7 +3502,8 @@ async def route_governed(
             raise
         # REQ-1880: carry a literal WHERE predicate onto a table whose connector pushes literal
         # predicates but not join/parameterized paths -- see propagate_literal_predicates.
-        _qualified = await propagate_literal_predicates(_qualified, state)
+        # REQ-913: every step below changes the one tree read above, written once by transpile.
+        await propagate_literal_predicates(_tree, state)
         # REQ-1881: wrap ClickHouse LowCardinality(String)-family column references in
         # from_utf8(...) when this route lands on Trino AND the referenced table's own registered
         # source is clickhouse-typed. Trino's ClickHouse JDBC connector/driver reports these
@@ -3546,10 +3545,8 @@ async def route_governed(
                 if _affected_lowcard_cols:
                     from provisa.compiler.sql_rewrite import wrap_lowcardinality_columns
 
-                    _qualified = wrap_lowcardinality_columns(
-                        _qualified, "postgres", _affected_lowcard_cols
-                    )
-            _qualified = await _read_document_paths(_qualified, _tree, state)
+                    wrap_lowcardinality_columns(_tree, _affected_lowcard_cols)
+            await _read_document_paths(_tree, state)
         # REQ-1730: this ENGINE route's own catalog-qualification (unlike Route.DIRECT's own
         # `strip_catalog`, applied unconditionally a few lines below in the other branch) was never
         # engine-aware — every engine got a catalog.schema.table physical reference regardless of
@@ -3561,23 +3558,26 @@ async def route_governed(
         # native schema_name would otherwise collide), unlike Route.DIRECT's single live-attached
         # source, where the catalog is genuinely redundant and a plain drop is safe.
         if not state.federation_engine.engine.catalog_qualified:
-            from provisa.compiler.sql_rewrite import fold_catalog_into_schema
+            from provisa.compiler.sql_rewrite import catalog_folded_into_schema
 
-            _qualified = fold_catalog_into_schema(_qualified)
+            catalog_folded_into_schema(_tree)
         if state.federation_engine.dialect == "clickhouse":
             # REQ-2267: ClickHouse materialises governed inner subqueries without the outer WHERE's
             # _nf_* conditions.  Push them in so the sidecar receives them on its PostgreSQL COPY
             # and calls the function with the right arguments.
             from provisa.compiler.sql_rewrite import push_nf_into_subqueries
 
-            _qualified = push_nf_into_subqueries(_qualified)
+            push_nf_into_subqueries(_tree)
         # REQ-910: a write on this route (a source the engine writes through its connector) loses
         # the target alias the engine's write grammar does not take.
-        from provisa.compiler.sql_rewrite import unalias_write_target
+        from provisa.compiler.sql_rewrite import write_target_unaliased
 
-        _qualified = unalias_write_target(_qualified)
-        # REQ-2236: SQL a client wrote.
-        return state.federation_engine.transpile_physical(_qualified, generated=False)
+        write_target_unaliased(_tree)
+        # REQ-2236: SQL a client wrote. REQ-913: written once for the engine stages that still
+        # read text (temp-table and replica addressing).
+        return state.federation_engine.transpile_physical(
+            _tree.sql(dialect="postgres"), generated=False
+        )
 
     await _await_source_servers(decision, _sources, state)
     if decision.route == Route.ENGINE:
@@ -3593,16 +3593,28 @@ async def route_governed(
         # stage the compiled path runs (_route_compiled). _qualified is catalog-physical; a view
         # ref is source-less so it survives the rewrites unchanged and still matches its key.
         if _view_map:
-            from provisa.mv.view_read import answer_views, read_views_at
+            from provisa.compiler.view_expand import expand_view_tree, parse_marked
+            from provisa.mv.view_read import (
+                lowered_view_catalog,
+                read_views_at,
+                unnarrowed_view_bodies,
+            )
 
             # REQ-1163: a bitemporal view reference that says its own time is read at it; the
             # rest at the request's.
             _qualified = read_views_at(_qualified, state, _travel)
-            _qualified = answer_views(_qualified, _view_map, state, as_of=_travel.default)
+            # REQ-913: read once (the view stage still writes text), expanded and lowered on that
+            # tree, written once for the stages below that read text.
+            _view_tree = expand_view_tree(
+                parse_marked(_qualified),
+                unnarrowed_view_bodies(_qualified, _view_map, state, as_of=_travel.default),
+                # Lowered: its views are named under the org's derived catalog (REQ-1266).
+                view_catalog=lowered_view_catalog(state),
+            )
             # View bodies are stored in semantic form; after expansion, lower any
             # newly-introduced semantic refs to catalog-physical (same pass the outer SQL
-            # went through at line 456 before routing).
-            _qualified = lower_to_catalog_physical(_qualified, ctx)
+            # went through before routing).
+            _qualified = lowered_to_catalog_physical(_view_tree, ctx).sql(dialect="postgres")
         # REQ-2109: a table updated in place is read from its version log under as_of.
         from provisa.mv.bitemporal_capture import read_logs
 
@@ -3633,7 +3645,7 @@ async def route_governed(
             stages=_stages,
             sql=governed_semantic,
             result_shape=_kept_result_shape(
-                governed.memo, governed_semantic, gov_ctx.table_map, ctx, state
+                governed.memo, governed.tree, gov_ctx.table_map, ctx, state
             ),
             source_id=None,
             dialect=state.federation_engine.dialect,
@@ -3748,7 +3760,7 @@ async def route_governed(
             sql=sql_to_run,
             governed_tree=governed.tree,
             result_shape=_kept_result_shape(
-                governed.memo, governed_semantic, gov_ctx.table_map, ctx, state
+                governed.memo, governed.tree, gov_ctx.table_map, ctx, state
             ),
             source_id=_direct_sid,
             dialect=dialect,
@@ -6042,7 +6054,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
         from provisa.pgwire import request_prekey
 
         _result_shape = _kept_result_shape(
-            _memo, governed_sql, gov_ctx.table_map, state.contexts[role_id], state
+            _memo, _governed_tree, gov_ctx.table_map, state.contexts[role_id], state
         )
         # The approval hook is asked per call (REQ-203): while one is set, no pre-key records.
         _pending = request_prekey.take()
@@ -6852,13 +6864,12 @@ async def _route_compiled(
         except ValueError:
             raise
         # REQ-1880: same literal-predicate carry the raw-SQL path applies (one helper, both paths).
-        _exec_sql = await propagate_literal_predicates(_exec_sql, state)
+        # REQ-913: every step below changes the one tree read above.
+        await propagate_literal_predicates(_tree2, state)
         if state.federation_engine.dialect == "trino":
             # REQ-039, REQ-151: the raw-SQL path's same read of a MongoDB path column at its path
             # in the document Trino's live catalog holds (one helper, both paths).
-            _exec_sql = await _read_document_paths(
-                _exec_sql, _sg2.parse_one(_exec_sql, dialect="postgres"), state
-            )
+            await _read_document_paths(_tree2, state)
         # REQ-1730: mirrors _govern_and_route_planned's identical fold — PostgreSQL cannot express
         # a catalog.schema.table reference (no cross-database queries), so an engine that declares
         # catalog_qualified=False needs the catalog folded into the schema name here too, or a
@@ -6867,9 +6878,9 @@ async def _route_compiled(
         # against the pg engine, which the raw-SQL/pgwire path handles fine because only that path
         # applied this fold before now.
         if not state.federation_engine.engine.catalog_qualified:
-            from provisa.compiler.sql_rewrite import fold_catalog_into_schema
+            from provisa.compiler.sql_rewrite import catalog_folded_into_schema
 
-            _exec_sql = fold_catalog_into_schema(_exec_sql)
+            catalog_folded_into_schema(_tree2)
         if state.federation_engine.dialect == "clickhouse":
             # REQ-2267: same push the raw-SQL/pgwire path applies in route_governed — the
             # compiled path (GraphQL, Cypher, REST, gRPC, Flight SQL) also runs through
@@ -6877,7 +6888,9 @@ async def _route_compiled(
             # from a ClickHouse code source.  One helper (_push_nf_into_select), both paths.
             from provisa.compiler.sql_rewrite import push_nf_into_subqueries
 
-            _exec_sql = push_nf_into_subqueries(_exec_sql)
+            push_nf_into_subqueries(_tree2)
+        # REQ-913: written once, for the plan and the engine stages that still read text.
+        _exec_sql = _tree2.sql(dialect="postgres")
         # REQ-2236: the compiled path's statement is Provisa's own, from a graph IR.
         return _exec_sql, state.federation_engine.transpile_physical(_exec_sql, generated=True)
 
@@ -6926,7 +6939,7 @@ async def _route_compiled(
             route=Route.ENGINE,
             stages=_stages,
             sql=governed_sql,
-            result_shape=_kept_result_shape(memo, governed_sql, gov_ctx.table_map, ctx, state),
+            result_shape=_kept_result_shape(memo, governed_tree, gov_ctx.table_map, ctx, state),
             source_id=None,
             dialect=state.federation_engine.dialect,
             exec_params=exec_params,
@@ -7032,7 +7045,7 @@ async def _route_compiled(
             stages=_stages,
             sql=sql_to_run,
             governed_tree=governed_tree,
-            result_shape=_kept_result_shape(memo, governed_sql, gov_ctx.table_map, ctx, state),
+            result_shape=_kept_result_shape(memo, governed_tree, gov_ctx.table_map, ctx, state),
             exec_sql=physical_sql,
             source_id=_direct_sid,
             dialect=dialect,
@@ -7272,7 +7285,7 @@ async def describe_pgwire_statement(  # REQ-589
     if shape is None:
         shape = await _off_loop(
             derive_result_shape,
-            governed.governed_semantic,
+            governed.tree,
             governed.gov_ctx.table_map,
             governed.ctx,
             state.schema_build_cache["column_types"],
@@ -7294,7 +7307,7 @@ async def describe_pgwire_statement(  # REQ-589
         governed.memo["result_shape"] = shape
     parameters = await _off_loop(
         parameter_types,
-        governed.governed_semantic,
+        governed.tree,
         governed.gov_ctx.table_map,
         governed.ctx,
         state.schema_build_cache["column_types"],
