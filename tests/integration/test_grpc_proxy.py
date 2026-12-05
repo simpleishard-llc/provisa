@@ -14,7 +14,6 @@ boundary is about translation logic, not DB execution.
 from __future__ import annotations
 
 from contextlib import contextmanager
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -28,6 +27,8 @@ from graphql import (
     GraphQLSchema,
     GraphQLString,
 )
+
+from tests.sql_text import compiled_query
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -128,7 +129,7 @@ class TestTranslation:
     @contextmanager
     def _lowered():
         """The request lowered to GraphQL and compiled to the statement the pipeline governs."""
-        compiled = SimpleNamespace(sql="SELECT id, name FROM pets", params=[])
+        compiled = compiled_query("SELECT id, name FROM pets", params=[])
         with (
             patch(
                 "provisa.api.data.endpoint_grpc_proxy.grpc_table_to_graphql",
@@ -214,7 +215,7 @@ class TestTranslation:
             ) as lowering,
             patch(
                 "provisa.api.generated_plan.compile_generated_graphql",
-                return_value=[SimpleNamespace(sql="SELECT id, name FROM pets", params=[])],
+                return_value=[compiled_query("SELECT id, name FROM pets", params=[])],
             ),
             govern,
             execute,
