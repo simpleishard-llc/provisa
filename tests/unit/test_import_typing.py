@@ -48,7 +48,7 @@ class _Pool(Binds):
         for (schema, table), cols in _SCHEMA.items():
             if list(statement.values) != [schema, table]:
                 continue
-            if "information_schema.columns" in statement.text:
+            if statement.text.startswith("SELECT column_name, data_type FROM"):
                 return SimpleNamespace(rows=cols)
             # PostgreSQL's catalog row: name, data_type, udt_name, format_type, typtype.
             return SimpleNamespace(rows=[(n, t, t, t, "b") for n, t in cols])

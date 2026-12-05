@@ -41,8 +41,15 @@ class _Engine:
     def address_replicas(self, sql):
         return sql  # this stand-in's tables are all read where the statement names them
 
-    async def execute_engine(self, sql, *a, **k):
-        self.sql = sql
+    dialect = "postgres"
+
+    def bound(self, physical, values, wrap=None):
+        from tests.bound_statements import physical_bound
+
+        return physical_bound(physical, values, self.dialect)
+
+    async def execute_engine(self, statement, *a, **k):
+        self.sql = statement.text
         return self._result
 
 
