@@ -1557,13 +1557,12 @@ class TestTheLastRoundAnswers:
 @pytest.mark.asyncio
 class TestABlankAnswerIsNeverShownAsIs:
     """REQ-1838: DeepSeek's final reply was blank twice in bake-off run 38635124027 ("\\n\\n" after
-    one call, "" after eight) and the user would have seen an empty turn."""
+    one call, "" after eight) and the user would have seen an empty turn. A blank round with
+    rounds left is first asked once to reply (_ANSWER_NOW); a second blank round ends the turn."""
 
     async def test_anthropic(self, monkeypatch):
-        _install_fake_anthropic(
-            monkeypatch,
-            [SimpleNamespace(content=[_block(type="text", text="\n\n")], stop_reason="end_turn")],
-        )
+        blank = SimpleNamespace(content=[_block(type="text", text="\n\n")], stop_reason="end_turn")
+        holder = _install_fake_anthropic(monkeypatch, [blank, blank])
         events = [
             ev
             async for ev in chat_mod.run_chat(
@@ -1571,8 +1570,11 @@ class TestABlankAnswerIsNeverShownAsIs:
             )
         ]
         assert [e for e in events if e["type"] == "text"] == [chat_mod._blank_ending("end_turn")]
+        calls = holder["client"].messages.calls
+        assert len(calls) == 2
+        assert calls[1]["messages"][-1]["content"][-1]["text"] == chat_mod._ANSWER_NOW
 
-    async def _aisuite(self, monkeypatch, tmp_path, message):
+    async def _aisuite(self, monkeypatch, tmp_path, message, retried=None):
         import os
 
         cfg = tmp_path / "provisa.yaml"
@@ -1581,7 +1583,10 @@ class TestABlankAnswerIsNeverShownAsIs:
         monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
         _install_fake_aisuite(
             monkeypatch,
-            [SimpleNamespace(choices=[SimpleNamespace(message=message, finish_reason="stop")])],
+            [
+                SimpleNamespace(choices=[SimpleNamespace(message=m, finish_reason="stop")])
+                for m in (message, retried or message)
+            ],
         )
         convo = [{"role": "user", "content": "q"}]
         return [ev async for ev in chat_mod.run_chat(_state(), "analyst", convo)]
@@ -1600,6 +1605,7 @@ class TestABlankAnswerIsNeverShownAsIs:
             monkeypatch,
             tmp_path,
             SimpleNamespace(content="", tool_calls=None, reasoning="The top path is /products."),
+            retried=SimpleNamespace(content="", tool_calls=None),
         )
         assert [e for e in events if e["type"] == "reasoning"] == [
             {"type": "reasoning", "text": "The top path is /products."}
@@ -1620,6 +1626,7 @@ class TestABlankAnswerIsNeverShownAsIs:
             monkeypatch,
             [
                 SimpleNamespace(content=calls, stop_reason="tool_use"),
+                SimpleNamespace(content=[_block(type="text", text="")], stop_reason="end_turn"),
                 SimpleNamespace(content=[_block(type="text", text="")], stop_reason="end_turn"),
             ],
         )
@@ -1666,14 +1673,17 @@ class TestABlankAnswerIsNeverShownAsIs:
                         )
                     ]
                 ),
-                SimpleNamespace(
-                    choices=[
-                        SimpleNamespace(
-                            message=SimpleNamespace(content="", tool_calls=None),
-                            finish_reason="stop",
-                        )
-                    ]
-                ),
+                *[
+                    SimpleNamespace(
+                        choices=[
+                            SimpleNamespace(
+                                message=SimpleNamespace(content="", tool_calls=None),
+                                finish_reason="stop",
+                            )
+                        ]
+                    )
+                ]
+                * 2,
             ],
         )
 

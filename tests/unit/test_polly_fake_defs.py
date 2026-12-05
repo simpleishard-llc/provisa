@@ -256,6 +256,8 @@ async def test_the_whole_request_saves_four_fakes_and_states_the_two_refusals(de
                     for table, column, fake in asked
                 ]
             ),
+            # blank, then blank again once asked to reply (chat._ANSWER_NOW)
+            SimpleNamespace(content=[_block(type="text", text="")], stop_reason="end_turn"),
             SimpleNamespace(content=[_block(type="text", text="")], stop_reason="end_turn"),
         ],
     )
