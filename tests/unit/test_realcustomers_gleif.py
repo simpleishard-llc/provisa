@@ -118,19 +118,21 @@ def test_gleifs_parents_state_child_of_edges_between_customers():
         t["table"]: tuple(c["name"] for c in t["columns"] if c.get("is_primary_key"))
         for t in _config()["tables"]
     }
-    # Each grounding lands on the customer term or on the narrower term it names (REQ-2141: the
-    # customer term is crm.customers' Class), a kind of customer (the KIND_OF closure).
+    # Each grounding lands on the customer term or on the term it names (REQ-2141: the customer
+    # term is crm.customers' Class): a Property on the customer's table or on a reference table
+    # related to it, or a reference table's own Class. None is a kind of customer; the entity owns
+    # them (REQ-2281, amended 2026-12-04), so its term covers them (groundings.entity_span).
     customer_term = 1
     term_ids = {"customer": customer_term}
     for g in block.groundings:
         if g.term is not None:
             term_ids.setdefault(g.term, len(term_ids) + 1)
-    narrower = {
+    kinds_of_customer = {
         t["name"]
         for t in _config()["glossary_terms"]
         if {"to": "customer", "rel_type": "KIND_OF"} in t.get("edges", [])
     }
-    assert set(term_ids) - {"customer"} <= narrower
+    assert not set(term_ids) & kinds_of_customer
     sources = [
         {
             "entity": "customer",

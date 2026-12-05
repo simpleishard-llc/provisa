@@ -11,8 +11,9 @@
 """The realcustomers demo's config (REQ-2281, REQ-2141) loaded as a deployment loads it, into a
 control plane of the test's own: its entity blocks are declared without refusal. A term is either a
 Class, grounding tables, or a Property, owning column refs (REQ-2141), so each grounding of the
-customer entity lands on the customer term or on a narrower term (a kind of customer) that may hold
-it, and the entity's sources span them all."""
+customer entity lands on the customer term, on a Property term of the customer's table or of a
+reference table related to it, or on a reference table's own Class. None is a kind of customer:
+the entity owns them (REQ-2281, amended 2026-12-04) and its sources span them all."""
 
 # Requirements: REQ-2281, REQ-2141
 
@@ -22,6 +23,7 @@ import contextlib
 from pathlib import Path
 
 import pytest
+import yaml
 from sqlalchemy import insert
 
 from provisa.core import secrets_store
@@ -71,3 +73,11 @@ async def test_the_customer_entity_spans_crm_billing_and_gleif(loaded):
         ("gleif_entities", "legal_name", "name", None),
         ("gleif_parents", "child_lei", "identifier", "lei"),
     } <= loaded
+
+
+def test_no_term_of_the_customers_groundings_is_a_kind_of_customer():
+    terms = {t["name"]: t for t in yaml.safe_load(CONFIG.read_text())["glossary_terms"]}
+    named = {g["term"] for g in terms["customer"]["entity"]["groundings"] if g.get("term")}
+    assert named == {"customer lei", "legal name", "gleif entity", "gleif parent"}
+    for name in named:
+        assert not [e for e in terms[name].get("edges", []) if e["rel_type"] == "KIND_OF"], name
