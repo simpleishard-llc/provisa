@@ -375,6 +375,10 @@ def _rint(value: exp.Expr, dialect: str) -> exp.Expr:
     return _case(half, doubled, _numeric_round(value, dialect))
 
 
+#: The dialects whose round of a cents double rounds the double, not its cast to a decimal.
+_ROUNDS_THE_DOUBLE = frozenset({"clickhouse", "exasol"})
+
+
 def _numeric_round(value: exp.Expr, dialect: str) -> exp.Expr:
     """ROUND(``value``, 0) of a double as PostgreSQL has it: round(numeric, integer) of the value
     cast to numeric, for PostgreSQL has no round(double precision, integer). The statement is
@@ -384,8 +388,12 @@ def _numeric_round(value: exp.Expr, dialect: str) -> exp.Expr:
     On ClickHouse the double is rounded as it is: round takes a Float64 there, and ClickHouse
     evaluates every branch whatever the guard says, so the cast of the cents of money's least
     divided by a half (-1.8e19, refused by _rounded's guard) to its Decimal raised CH407 where
-    PostgreSQL raises 22003 (run 47365655667)."""
-    if dialect == "clickhouse":
+    PostgreSQL raises 22003 (run 47365655667).
+
+    On Exasol too: its DECIMAL holds 36 digits at most, and round's grid row writes the rounded
+    decimal as a DECIMAL(38, 0), which Exasol refuses. Its ROUND of a DOUBLE is a DOUBLE, whole
+    and exact up to money's int8 cents, and _rint rounds an exact half to even itself."""
+    if dialect in _ROUNDS_THE_DOUBLE:
         return exp.Round(this=value, decimals=exp.Literal.number(0))
     return exp.Round(
         this=exp.Cast(this=value, to=exp.DataType.build("DECIMAL")),
