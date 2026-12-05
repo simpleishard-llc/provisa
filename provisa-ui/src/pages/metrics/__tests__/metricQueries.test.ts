@@ -64,9 +64,9 @@ const reader: MetaReader = {
 describe("a metric's query on each surface", () => {
   it("is the grand-total example the server compiles", () => {
     const built = Object.fromEntries(
-      metricSurfaces(EXAMPLES.served, reader).map((s) => [
+      metricSurfaces(EXAMPLES.served, reader, null).map((s) => [
         s,
-        metricQueryLink(s, METRIC, [], EXAMPLES.served, reader, ASK),
+        metricQueryLink(s, METRIC, [], EXAMPLES.served, reader, ASK, null),
       ]),
     );
     expect(built).toEqual(EXAMPLES.links);
@@ -74,9 +74,9 @@ describe("a metric's query on each surface", () => {
 
   it("is the grouped example the server compiles when a grain is picked (REQ-1319)", () => {
     const built = Object.fromEntries(
-      metricSurfaces(EXAMPLES.served, reader).map((s) => [
+      metricSurfaces(EXAMPLES.served, reader, null).map((s) => [
         s,
-        metricQueryLink(s, METRIC, EXAMPLES.grouped.dimensions, EXAMPLES.served, reader, ASK),
+        metricQueryLink(s, METRIC, EXAMPLES.grouped.dimensions, EXAMPLES.served, reader, ASK, null),
       ]),
     );
     expect(built).toEqual(EXAMPLES.grouped.links);
@@ -93,11 +93,11 @@ describe("a metric's query on each surface", () => {
     );
   });
 
-  it("is not offered on GraphQL though provisa.query_metric is served there (REQ-2377)", () => {
-    // A metric's GraphQL query is its SQL converted to GraphQL, not the command call, and no
-    // SQL-to-GraphQL conversion exists yet (REQ-2377): GraphQL is left out until it does.
+  it("is not offered on GraphQL where its SQL has no GraphQL equivalent (REQ-2377)", () => {
+    // A metric's GraphQL query is its SQL converted to GraphQL, not the command call: though
+    // provisa.query_metric is served on GraphQL, a metric whose SQL does not convert has no link.
     expect(reader.schema.rootType(EXAMPLES.served.graphql_field ?? "")).not.toBeNull();
-    expect(metricSurfaces(EXAMPLES.served, reader)).toEqual([
+    expect(metricSurfaces(EXAMPLES.served, reader, null)).toEqual([
       "cypher",
       "sql",
       "rest",
@@ -108,8 +108,27 @@ describe("a metric's query on each surface", () => {
     expect(EXAMPLES.links).not.toHaveProperty("graphql");
   });
 
+  it("is offered on GraphQL as its SQL converted to GraphQL where that exists (REQ-2377)", () => {
+    const converted = "{ orders_aggregate { aggregate { sum { amount } } } }";
+    expect(metricSurfaces(EXAMPLES.served, reader, converted)).toEqual([
+      "cypher",
+      "sql",
+      "graphql",
+      "rest",
+      "grpc",
+      "jsonapi",
+      "mcp",
+    ]);
+    expect(metricQueryLink("graphql", METRIC, [], EXAMPLES.served, reader, ASK, converted)).toEqual(
+      { to: "/query", state: { query: converted, autoRun: true } },
+    );
+    expect(() =>
+      metricQueryLink("graphql", METRIC, [], EXAMPLES.served, reader, ASK, null),
+    ).toThrow(/no GraphQL equivalent/);
+  });
+
   it("is offered on SQL and MCP alone while the role is not served provisa.query_metric", () => {
-    expect(metricSurfaces(null, reader)).toEqual(["sql", "mcp"]);
+    expect(metricSurfaces(null, reader, null)).toEqual(["sql", "mcp"]);
   });
 
   it("is not offered on GraphQL, gRPC, REST or JSON:API where its command has no field", () => {
@@ -119,7 +138,7 @@ describe("a metric's query on each surface", () => {
       graphql_field: null,
       names: { ...EXAMPLES.served.names, rest: null, grpc: null },
     };
-    expect(metricSurfaces(noField, reader)).toEqual(["cypher", "sql", "mcp"]);
+    expect(metricSurfaces(noField, reader, null)).toEqual(["cypher", "sql", "mcp"]);
   });
 
   it("calls provisa.query_metric on gRPC by the gRPC name it is served", () => {
@@ -127,7 +146,7 @@ describe("a metric's query on each surface", () => {
       ...EXAMPLES.served,
       names: { ...EXAMPLES.served.names, grpc: "served_grpc_name" },
     };
-    const link = metricQueryLink("grpc", METRIC, [], renamed, reader, ASK);
+    const link = metricQueryLink("grpc", METRIC, [], renamed, reader, ASK, null);
     expect(link.state).toMatchObject({
       grpcCommand: "served_grpc_name",
       grpcBody: { name: "served_grpc_name" },

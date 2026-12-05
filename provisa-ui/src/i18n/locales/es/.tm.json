@@ -12019,5 +12019,10 @@
   "es/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "es/yourData.json::yourData.rest": "REST",
   "es/yourData.json::yourData.sql": "SQL",
-  "es/yourData.json::yourData.title": "Your data"
+  "es/yourData.json::yourData.title": "Your data",
+  "es/sqlEditorPanel.json::sqlEditorPanel.convertToApi": "Convert to API",
+  "es/sqlConvert.json::sqlConvert.title": "Convert to API",
+  "es/sqlConvert.json::sqlConvert.converting": "Converting the statement…",
+  "es/sqlConvert.json::sqlConvert.open": "Open in {{surface}}",
+  "es/sqlConvert.json::sqlConvert.noEquivalent": "No {{surface}} equivalent. This part of the statement has none:"
 }
