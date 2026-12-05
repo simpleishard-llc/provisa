@@ -43,6 +43,7 @@ from typing import Any, cast
 import sqlglot
 from sqlglot import exp
 
+from provisa.transpiler.bind_style import DOLLAR, BoundStatement
 from provisa.core import canonical_mail as cm
 from provisa.executor.drivers.base import DirectDriver
 from provisa.executor.result import QueryResult
@@ -204,6 +205,10 @@ class MailWriteDriver(DirectDriver):
     one account (an async context manager); ``accounts`` answers the source's accounts now;
     ``provider`` is ``canonical_mail.GOOGLE`` or ``MICROSOFT``."""
 
+    #: REQ-913: the statement written in PostgreSQL's ``$N``, the values a list; read here as
+    #: the writes it states.
+    bind_style = DOLLAR
+
     def __init__(
         self,
         provider: str,
@@ -225,14 +230,16 @@ class MailWriteDriver(DirectDriver):
     async def close(self) -> None:
         self._connected = False
 
-    async def execute(self, sql: str, params: list | None = None) -> QueryResult:
-        statement = sqlglot.parse_one(sql, read="postgres")
-        if isinstance(statement, exp.Insert):
-            count = await self._insert(statement, params)
-        elif isinstance(statement, exp.Update):
-            count = await self._change(statement, params, delete=False)
-        elif isinstance(statement, exp.Delete):
-            count = await self._change(statement, params, delete=True)
+    async def execute(self, statement: BoundStatement) -> QueryResult:
+        text, *values = statement.args(self.bind_style)
+        params = list(values[0]) if values else None
+        tree = sqlglot.parse_one(text, read="postgres")
+        if isinstance(tree, exp.Insert):
+            count = await self._insert(tree, params)
+        elif isinstance(tree, exp.Update):
+            count = await self._change(tree, params, delete=False)
+        elif isinstance(tree, exp.Delete):
+            count = await self._change(tree, params, delete=True)
         else:
             raise WriteRefused("a mail source takes INSERT, UPDATE and DELETE only")
         return QueryResult(rows=[], column_names=[], rowcount=count)

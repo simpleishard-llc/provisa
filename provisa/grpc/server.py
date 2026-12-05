@@ -1300,7 +1300,7 @@ class ProvisaServicer:  # REQ-045, REQ-143
                     from provisa.federation.runtime_support import _STREAM_BATCH_ROWS
 
                     ds = await state.source_pools.open_stream(
-                        plan.source_id, plan.sql, plan.exec_params or []
+                        plan.source_id, plan.bound_statement(state.source_pools)
                     )
                     _said = self._emit_trailing_metadata(context, plan.warnings)
                     encoder = _encoder_for(ds.column_names)
@@ -1350,7 +1350,7 @@ class ProvisaServicer:  # REQ-045, REQ-143
                     return
 
                 result = await state.federation_engine.execute_native(
-                    state.source_pools, plan.source_id, plan.sql, plan.exec_params or []
+                    state.source_pools, plan.source_id, plan.bound_statement(state.source_pools)
                 )
                 # REQ-1949: the rows are all read here, so the cut is settled before anything
                 # is said or sent.

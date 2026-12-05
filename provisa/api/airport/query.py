@@ -166,8 +166,7 @@ def governed_table_scan_stream(
                 stream = state.federation_engine.execute_native_stream(
                     state.source_pools,
                     plan.source_id,
-                    plan.sql,
-                    plan.exec_params or [],
+                    plan.bound_statement(state.source_pools),
                     run=run_on_connection_loop,
                 )
             else:
@@ -177,8 +176,7 @@ def governed_table_scan_stream(
                     state.federation_engine.execute_native(
                         state.source_pools,
                         plan.source_id,
-                        plan.sql,
-                        plan.exec_params or [],
+                        plan.bound_statement(state.source_pools),
                     )
                 )
             if is_arrow(stream):
@@ -300,8 +298,7 @@ def governed_table_scan_schema(
                 stream = state.federation_engine.execute_native_stream(
                     state.source_pools,
                     plan.source_id,
-                    plan.sql,
-                    plan.exec_params or [],
+                    plan.bound_statement(state.source_pools),
                     run=run_on_connection_loop,
                 )
                 if isinstance(stream, ArrowStreamResult):
@@ -320,8 +317,7 @@ def governed_table_scan_schema(
                 state.federation_engine.execute_native(
                     state.source_pools,
                     plan.source_id,
-                    plan.sql,
-                    plan.exec_params or [],
+                    plan.bound_statement(state.source_pools),
                 )
             )
         if is_arrow(result):

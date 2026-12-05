@@ -53,6 +53,7 @@ from psycopg.types.datetime import IntervalLoader
 from psycopg.types.string import TextLoader
 from psycopg_pool import ConnectionPool
 
+from provisa.transpiler.bind_style import PYFORMAT, BoundStatement
 from provisa.core import request_deadline
 from provisa.core.ir_types import interval_value
 from provisa.core.pg_money import cash_in
@@ -63,22 +64,19 @@ from provisa.executor.result import QueryResult
 if TYPE_CHECKING:
     from provisa.pgwire.pg_passthrough import BorrowedPgConnection
 
-_PLACEHOLDER = re.compile(r"\$(\d+)")
-
 # asyncpg's default per-connection statement cache size, which this driver replaced.
 _PREPARED_MAX = 100
 
 
-def _exec_args(sql: str, params: list | None) -> tuple[str, dict[str, Any] | None]:
-    """Rewrite PG-native ``$N`` placeholders to psycopg's ``%(pN)s``.
-
-    psycopg sends them to the server as ``$N`` bound parameters (never interpolated); with params
-    present it %-parses the statement, so a literal ``%`` (``LIKE 'a%'``) is escaped first. A named
-    dict binds a repeated ``$N`` to the same value."""
-    if not params:
-        return sql, None
-    converted = _PLACEHOLDER.sub(lambda m: f"%(p{m.group(1)})s", sql.replace("%", "%%"))
-    return converted, {f"p{i + 1}": v for i, v in enumerate(params)}
+def _exec_args(statement: BoundStatement) -> tuple[str, dict[str, Any] | None]:
+    """The statement's text and psycopg's named values (None: run unformatted). psycopg sends
+    each ``%(pN)s`` to the server as a ``$N`` bound parameter, never interpolated."""
+    text, *values = statement.args(PYFORMAT)
+    if not values:
+        return text, None
+    (named,) = values
+    assert isinstance(named, dict)  # PYFORMAT binds by name (BoundStatement.parameters)
+    return text, named
 
 
 class _PgIntervalLoader(IntervalLoader):
@@ -204,7 +202,8 @@ def _wait_s(default: float) -> float:
 # A trailing ``LIMIT n [OFFSET m]`` — the last clause of the outermost query, so it bounds the whole
 # result (a subquery's LIMIT is followed by its closing parenthesis, never by the end of the text).
 _TRAILING_LIMIT = re.compile(
-    r"\bLIMIT\s+(?:\$(\d+)|(\d+))(?:\s+OFFSET\s+(?:\$\d+|\d+))?\s*;?\s*\Z", re.IGNORECASE
+    r"\bLIMIT\s+(?:%\(p(\d+)\)s|(\d+))(?:\s+OFFSET\s+(?:%\(p\d+\)s|\d+))?\s*;?\s*\Z",
+    re.IGNORECASE,
 )
 # The one server-side cursor a pooled connection holds at a time. A fixed name, so DECLARE / FETCH
 # / CLOSE are the same text for every stream on the connection and are prepared once.
@@ -255,18 +254,19 @@ def _in_session_zone(conn: psycopg.Connection[Any], sql: str) -> Generator[None]
 _FETCH_CHUNK_ROWS = 50_000
 
 
-def _row_bound(sql: str, params: list) -> int | None:
-    """The most rows ``sql`` can return, when its own text says so: its trailing LIMIT — a literal,
-    or a bound parameter whose value is here. None when the statement states no bound."""
-    match = _TRAILING_LIMIT.search(sql)
+def _row_bound(statement: BoundStatement) -> int | None:
+    """The most rows ``statement`` can return, when its own text says so: its trailing LIMIT — a
+    literal, or a bound parameter whose value is here. None when the statement states no bound.
+    (REQ-913: a read-only test of the written text, which only decides how it is fetched.)"""
+    match = _TRAILING_LIMIT.search(statement.text)
     if match is None:
         return None
     if match.group(2) is not None:
         return int(match.group(2))
     index = int(match.group(1)) - 1
-    if 0 <= index < len(params) and isinstance(params[index], int):
-        return params[index]
-    return None
+    values = statement.values
+    value = values[index] if 0 <= index < len(values) else None
+    return value if isinstance(value, int) else None
 
 
 class _PgDirectStream(DirectResultStream):  # REQ-1190
@@ -285,10 +285,9 @@ class _PgDirectStream(DirectResultStream):  # REQ-1190
     prepared-statement cache applies to them as to any other statement. Closing commits the
     read-only transaction and returns the connection to the pool."""
 
-    def __init__(self, driver: PostgreSQLDriver, sql: str, params: list) -> None:
+    def __init__(self, driver: PostgreSQLDriver, statement: BoundStatement) -> None:
         self._driver = driver
-        self._sql = sql
-        self._params = params
+        self._statement = statement
         self._conn: psycopg.Connection[Any] | None = None
         self._first: list[tuple] | None = None
         self.column_names = []
@@ -297,14 +296,14 @@ class _PgDirectStream(DirectResultStream):  # REQ-1190
     def _open(self, first_batch: int) -> None:
         from provisa.federation.runtime_support import _STREAM_BATCH_ROWS
 
-        bound = _row_bound(self._sql, self._params)
+        bound = _row_bound(self._statement)
         if bound is not None and bound <= _STREAM_BATCH_ROWS:
             self._open_bounded()
         else:
             self._open_cursor(first_batch)
 
     def _open_bounded(self) -> None:
-        sql, args = _exec_args(self._sql, self._params)
+        sql, args = _exec_args(self._statement)
         with self._driver._borrow() as conn, _in_session_zone(conn, sql):
             with conn.cursor() as cur:
                 with request_deadline.cancel_on_deadline(conn.cancel):
@@ -325,8 +324,8 @@ class _PgDirectStream(DirectResultStream):  # REQ-1190
             # A server-side cursor lives inside a transaction; the connection is autocommit, so the
             # transaction is opened explicitly and committed in close().
             conn.execute(_q("BEGIN"))
-            _tell_zone(conn, self._sql)
-            sql, args = _exec_args(self._sql, self._params)
+            sql, args = _exec_args(self._statement)
+            _tell_zone(conn, sql)
             with request_deadline.cancel_on_deadline(conn.cancel):
                 conn.execute(_declare(sql), args)
                 cur = conn.execute(_fetch(first_batch))
@@ -410,16 +409,17 @@ class _RowFetcher:
 #: REQ-2167: a table's columns filled from a sequence -- an identity column, a serial one, or one
 #: whose default calls nextval -- with their places among its live columns. The table is named as
 #: an INSERT names it, resolved on the same search path.
+#: Written in the driver's own bind style (PYFORMAT): ``%(pN)s``, a literal ``%`` doubled.
 _GENERATED_COLUMNS = """
 SELECT name, position FROM (
     SELECT a.attname::text AS name,
            row_number() OVER (ORDER BY a.attnum)::int AS position,
            a.attidentity <> ''
            OR pg_get_serial_sequence(a.attrelid::regclass::text, a.attname) IS NOT NULL
-           OR coalesce(pg_get_expr(d.adbin, d.adrelid), '') LIKE 'nextval(%' AS generated
+           OR coalesce(pg_get_expr(d.adbin, d.adrelid), '') LIKE 'nextval(%%' AS generated
     FROM pg_attribute a
     LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
-    WHERE a.attrelid = to_regclass(concat_ws('.', quote_ident($1::text), quote_ident($2::text)))
+    WHERE a.attrelid = to_regclass(concat_ws('.', quote_ident(%(p1)s::text), quote_ident(%(p2)s::text)))
       AND a.attnum > 0 AND NOT a.attisdropped
 ) columns WHERE generated ORDER BY position
 """
@@ -429,6 +429,8 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
     # Bounded wait for a pooled connection when all are checked out (request deadline permitting).
     _ACQUIRE_TIMEOUT = 10.0
     generated_keys = "returning"  # REQ-2167
+    #: REQ-913: psycopg's ``%(pN)s`` by name; it %-parses a statement sent with values.
+    bind_style = PYFORMAT
     # Rows pulled when a stream opens (so its column metadata is known up front); later batches use
     # the caller's fetch size.
     _FIRST_BATCH_ROWS = 1000
@@ -580,8 +582,8 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
             return [self._typnames[o] for o in oids]
 
     # Async only for the DirectDriver awaitable contract; executes synchronously in-thread.
-    async def execute(self, sql: str, params: list | None = None) -> QueryResult:
-        exec_sql, args = _exec_args(sql, params)
+    async def execute(self, statement: BoundStatement) -> QueryResult:
+        exec_sql, args = _exec_args(statement)
         with self._borrow() as conn, _in_session_zone(conn, exec_sql):
             with conn.cursor() as cur:
                 with request_deadline.cancel_on_deadline(conn.cancel):
@@ -643,7 +645,7 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
     async def generated_columns(self, schema: str | None, table: str):  # REQ-2167
         from provisa.executor.drivers.base import GeneratedColumn
 
-        found = await self.execute(_GENERATED_COLUMNS, [schema, table])
+        found = await self.execute(BoundStatement(_GENERATED_COLUMNS, (schema, table), PYFORMAT))
         return tuple(GeneratedColumn(name, position) for name, position in found.rows)
 
     @property
@@ -653,10 +655,8 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
         return not self._use_pgbouncer
 
     # Async only for the DirectDriver awaitable contract; opens synchronously in-thread.
-    async def open_stream(
-        self, sql: str, params: list | None = None
-    ) -> _PgDirectStream:  # REQ-1190
-        stream = _PgDirectStream(self, sql, list(params or []))
+    async def open_stream(self, statement: BoundStatement) -> _PgDirectStream:  # REQ-1190
+        stream = _PgDirectStream(self, statement)
         stream._open(self._FIRST_BATCH_ROWS)
         return stream
 

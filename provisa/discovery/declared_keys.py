@@ -21,6 +21,8 @@ pool, is not read: :func:`declared_keys` answers None, never an empty declaratio
 
 from __future__ import annotations
 
+from provisa.transpiler.bind_style import BoundStatement
+
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
@@ -71,7 +73,9 @@ WHERE table_schema = {schema} AND table_name = {table} AND is_nullable = 'NO'
 
 
 async def _info_schema_not_null(pool: Any, source_id: str, args: dict[str, str]) -> frozenset[str]:
-    rows = (await pool.execute(source_id, _INFO_SCHEMA_NOT_NULL.format(**args), [])).rows
+    rows = (
+        await pool.execute(source_id, BoundStatement.native(_INFO_SCHEMA_NOT_NULL.format(**args)))
+    ).rows
     return frozenset(row[0] for row in rows)
 
 
@@ -120,11 +124,13 @@ def _info_schema_reader(dialect: str, paired: str) -> Reader:
 
     async def read(pool: Any, source_id: str, schema: str, table: str) -> DeclaredKeys:
         args = {"schema": sql_literal(schema, dialect), "table": sql_literal(table, dialect)}
-        keys = await pool.execute(source_id, _INFO_SCHEMA_KEYS.format(**args), [])
+        keys = await pool.execute(
+            source_id, BoundStatement.native(_INFO_SCHEMA_KEYS.format(**args))
+        )
         primary = [(name, col) for kind, name, col in keys.rows if kind == "PRIMARY KEY"]
         unique = [(name, col) for kind, name, col in keys.rows if kind == "UNIQUE"]
         foreign = await pool.execute(
-            source_id, _INFO_SCHEMA_FOREIGN.format(paired=paired, **args), []
+            source_id, BoundStatement.native(_INFO_SCHEMA_FOREIGN.format(paired=paired, **args))
         )
         return DeclaredKeys(
             primary_key=tuple(col for _name, col in primary),
@@ -180,11 +186,15 @@ WHERE n.nspname = {schema} AND t.relname = {table}
 
 async def _pg_catalog(pool: Any, source_id: str, schema: str, table: str) -> DeclaredKeys:
     args = {"schema": sql_literal(schema, "postgres"), "table": sql_literal(table, "postgres")}
-    keys = await pool.execute(source_id, _PG_CATALOG_KEYS.format(**args), [])
+    keys = await pool.execute(source_id, BoundStatement.native(_PG_CATALOG_KEYS.format(**args)))
     primary = [(name, col) for kind, name, col in keys.rows if kind == "PRIMARY KEY"]
     unique = [(name, col) for kind, name, col in keys.rows if kind == "UNIQUE"]
-    foreign = await pool.execute(source_id, _PG_CATALOG_FOREIGN.format(**args), [])
-    required = await pool.execute(source_id, _PG_CATALOG_NOT_NULL.format(**args), [])
+    foreign = await pool.execute(
+        source_id, BoundStatement.native(_PG_CATALOG_FOREIGN.format(**args))
+    )
+    required = await pool.execute(
+        source_id, BoundStatement.native(_PG_CATALOG_NOT_NULL.format(**args))
+    )
     return DeclaredKeys(
         primary_key=tuple(col for _name, col in primary),
         unique=_grouped(unique),
@@ -219,10 +229,10 @@ ORDER BY constraint_name, ordinal_position
 
 async def _mysql(pool: Any, source_id: str, schema: str, table: str) -> DeclaredKeys:
     args = {"schema": sql_literal(schema, "mysql"), "table": sql_literal(table, "mysql")}
-    keys = await pool.execute(source_id, _MYSQL_KEYS.format(**args), [])
+    keys = await pool.execute(source_id, BoundStatement.native(_MYSQL_KEYS.format(**args)))
     primary = [(name, col) for kind, name, col in keys.rows if kind == "PRIMARY KEY"]
     unique = [(name, col) for kind, name, col in keys.rows if kind == "UNIQUE"]
-    foreign = await pool.execute(source_id, _MYSQL_FOREIGN.format(**args), [])
+    foreign = await pool.execute(source_id, BoundStatement.native(_MYSQL_FOREIGN.format(**args)))
     return DeclaredKeys(
         primary_key=tuple(col for _name, col in primary),
         unique=_grouped(unique),
@@ -240,22 +250,32 @@ def _quoted(name: str) -> str:
 
 async def _sqlite(pool: Any, source_id: str, _schema: str, table: str) -> DeclaredKeys:
     # table_info: cid, name, type, notnull, dflt_value, pk (its position in the key, 0 if none).
-    info = await pool.execute(source_id, f"PRAGMA table_info({_quoted(table)})", [])
+    info = await pool.execute(
+        source_id, BoundStatement.native(f"PRAGMA table_info({_quoted(table)})")
+    )
     primary = [name for _pos, name in sorted((row[5], row[1]) for row in info.rows if row[5])]
     # index_list: seq, name, unique, origin ('u' a UNIQUE constraint), partial.
-    indexes = await pool.execute(source_id, f"PRAGMA index_list({_quoted(table)})", [])
+    indexes = await pool.execute(
+        source_id, BoundStatement.native(f"PRAGMA index_list({_quoted(table)})")
+    )
     unique: list[UniqueKey] = []
     for row in indexes.rows:
         if row[2] and row[3] == "u":
-            columns = await pool.execute(source_id, f"PRAGMA index_info({_quoted(row[1])})", [])
+            columns = await pool.execute(
+                source_id, BoundStatement.native(f"PRAGMA index_info({_quoted(row[1])})")
+            )
             unique.append(UniqueKey(row[1], tuple(r[2] for r in columns.rows)))
     # foreign_key_list: id, seq, table, from, to, ... ; ``to`` empty means the target's key.
-    foreign_rows = await pool.execute(source_id, f"PRAGMA foreign_key_list({_quoted(table)})", [])
+    foreign_rows = await pool.execute(
+        source_id, BoundStatement.native(f"PRAGMA foreign_key_list({_quoted(table)})")
+    )
     foreign = []
     for row in foreign_rows.rows:
         target = row[4]
         if not target:
-            target_info = await pool.execute(source_id, f"PRAGMA table_info({_quoted(row[2])})", [])
+            target_info = await pool.execute(
+                source_id, BoundStatement.native(f"PRAGMA table_info({_quoted(row[2])})")
+            )
             keyed = sorted((r[5], r[1]) for r in target_info.rows if r[5])
             target = keyed[row[1]][1]
         foreign.append(ForeignKey(row[3], row[2], target))
@@ -281,7 +301,7 @@ ORDER BY constraint_index
 
 async def _duckdb(pool: Any, source_id: str, schema: str, table: str) -> DeclaredKeys:
     args = {"schema": sql_literal(schema, "duckdb"), "table": sql_literal(table, "duckdb")}
-    rows = await pool.execute(source_id, _DUCKDB_CONSTRAINTS.format(**args), [])
+    rows = await pool.execute(source_id, BoundStatement.native(_DUCKDB_CONSTRAINTS.format(**args)))
     primary: tuple[str, ...] = ()
     unique: list[UniqueKey] = []
     foreign: list[ForeignKey] = []

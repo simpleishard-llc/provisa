@@ -106,9 +106,14 @@ def _insert(sql: str, dialect: str) -> exp.Insert | None:
 def inserted_table(sql: str, dialect: str) -> tuple[str | None, str] | None:
     """The (schema, table) an INSERT writes, None for any other statement."""
     insert = _insert(sql, dialect)
-    if insert is None:
+    return None if insert is None else inserted_table_of(insert)
+
+
+def inserted_table_of(tree: exp.Expr) -> tuple[str | None, str] | None:
+    """The (schema, table) the INSERT ``tree`` writes, None for any other statement."""
+    if not isinstance(tree, exp.Insert):
         return None
-    target = insert.this
+    target = tree.this
     table = target.this if isinstance(target, exp.Schema) else target
     if not isinstance(table, exp.Table):
         return None
@@ -179,7 +184,16 @@ def returning_rewrite(
     An INSERT with ON CONFLICT is not rewritten: the source draws a value for a row it then skips
     or updates, which nothing it returns shows, so the session's value is left as it was."""
     insert = _insert(sql, "postgres")
-    if insert is None or insert.args.get("conflict") is not None:
+    if insert is None:
+        return None
+    key = returning_added(insert, columns)
+    return None if key is None else (insert.sql(dialect="postgres"), key)
+
+
+def returning_added(insert: exp.Expr, columns: tuple[GeneratedColumn, ...]) -> GeneratedKey | None:
+    """:func:`returning_rewrite` on the INSERT tree ``insert``, changed in place: how its result
+    is read, or None (``insert`` unchanged) when it is no INSERT or no row generates one."""
+    if not isinstance(insert, exp.Insert) or insert.args.get("conflict") is not None:
         return None
     generating = _generating(insert, columns)
     if generating is None:
@@ -194,14 +208,13 @@ def returning_rewrite(
         insert.set("returning", exp.Returning(expressions=added))
     else:
         returning.set("expressions", [*returning.expressions, *added])
-    key = GeneratedKey(
+    return GeneratedKey(
         RETURNING,
         added=len(added),
         client_returns=returning is not None,
         rows=rows,
         every=every,
     )
-    return insert.sql(dialect="postgres"), key
 
 
 def answered_lastval(sql: str, value: int) -> str | None:

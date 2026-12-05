@@ -52,6 +52,7 @@ if TYPE_CHECKING:
     from provisa.compiler.directives import CacheHint
     from provisa.compiler.pk_bounds import FilterBound, PkBound
     from provisa.executor.redirect import Delivery
+    from provisa.transpiler.bind_style import BoundStatement
     from provisa.transpiler.router import Route
 
 log = logging.getLogger(__name__)
@@ -323,6 +324,32 @@ class _Plan:
     # (_attach_live_caps), so every terminal acquires them without another loop dispatch.
     live_caps: tuple[tuple[str, int], ...] = field(default=())
     live_caps_org: str | None = field(default=None)
+    # REQ-913: the DIRECT statement lowered for its source and kept as its tree
+    # (``transpile.Lowered``): ``sql`` is its render, and the terminal writes it for the source's
+    # driver with ``exec_params`` at execute time (:meth:`bound_statement`), so no value reaches
+    # what is kept. None on a plan that runs no statement on a source's driver.
+    direct: Any = field(default=None, repr=False)
+    # REQ-1519: a DIRECT plan built to EXPLAIN its statement: whether to EXPLAIN ANALYZE it; the
+    # source's EXPLAIN is written before the bound statement (``sql`` already carries it).
+    direct_explain: bool | None = field(default=None)
+
+    def bound_statement(
+        self, pools: Any, values: list | None = None
+    ) -> "BoundStatement":  # REQ-913
+        """The DIRECT statement written for its source's driver with the plan's values (or
+        ``values``): the one render of :attr:`direct` in the driver's bind style
+        (``SourcePool.bind_style``)."""
+        assert self.direct is not None, "a DIRECT plan without its lowered statement"
+        assert self.source_id is not None  # a DIRECT plan names its source
+        given = self.exec_params if values is None else values
+        bound = self.direct.bound(pools.bind_style(self.source_id), given or ())
+        if self.direct_explain is None:
+            return bound
+        from provisa.executor.explain import wrap_explain
+
+        return dataclasses.replace(
+            bound, text=wrap_explain(bound.text, self.dialect, analyze=self.direct_explain)
+        )
 
 
 # --------------------------------------------------------------------------- #
@@ -3087,7 +3114,6 @@ async def route_governed(
     from provisa.audit.pipeline import begin_audit
     from provisa.transpiler.router import Route
     from provisa.federation.typed_transpile import direct_column_types
-    from provisa.transpiler.transpile import transpile
 
     if not stamp_is_valid(governed.stamp):
         raise PermissionError(
@@ -3724,12 +3750,13 @@ async def route_governed(
         # unresolved semantic ref (e.g. "pet_store"."inquiries") to the source.
         # The unoptimized lowering is a function of the governed text, the role's compilation
         # context and the destination — not of the bound values — so it is kept with the governed
-        # statement like its catalog-physical form (see _kept_lowering).
+        # statement like its catalog-physical form (see _kept_lowering). REQ-913: kept as its
+        # lowered tree and that tree's render; the values are bound at the terminal.
         _direct_key = (
             f"direct_sql\x00{_direct_sid}\x00{dialect}\x00{_flat}\x00{_cap}\x00{zone_cache_key()}"
         )
-        _direct = None if _optimized else governed.memo.get(_direct_key)
-        if _direct is None:
+        _kept_direct = None if _optimized else governed.memo.get(_direct_key)
+        if _kept_direct is None:
             if _optimized:
                 from provisa.compiler.sql_rewrite import strip_catalog_tree
 
@@ -3745,8 +3772,10 @@ async def route_governed(
                 from provisa.compiler.stage2 import apply_row_cap
 
                 _physical = apply_row_cap(_physical, _cap)
-            # REQ-913: the statement written once, in the source's dialect.
-            _direct = transpile(
+            # REQ-913: the statement lowered once for the source's dialect, kept as its tree.
+            from provisa.transpiler.transpile import lowered_statement
+
+            _lowered_direct = lowered_statement(
                 _physical,
                 dialect,
                 pgvector=_similarity.mentions(governed_semantic)
@@ -3758,9 +3787,10 @@ async def route_governed(
                 # As a source of PostgreSQL's dialect is sent it (direct_physical).
                 json_build_object=dialect == "postgres",
             )
+            _kept_direct = (_lowered_direct, _lowered_direct.text())
             if not _optimized:
-                governed.memo[_direct_key] = _direct
-        sql_to_run = _direct
+                governed.memo[_direct_key] = _kept_direct
+        _direct, sql_to_run = _kept_direct
 
         async def _engine_landing() -> str:
             # Written only when the probe lands it: the key its physical tree is kept under.
@@ -3788,6 +3818,8 @@ async def route_governed(
             route=decision.route,
             stages=_stages,
             sql=sql_to_run,
+            direct=_direct,
+            direct_explain=explain,
             governed_tree=governed.tree,
             result_shape=_kept_result_shape(
                 governed.memo, governed.tree, gov_ctx.table_map, ctx, state
@@ -4459,8 +4491,12 @@ async def rows_were_cut(plan: _Plan, state: Any) -> bool:
         after = next_row_sql(plan.physical_sql, limit, state.federation_engine.dialect)
         asking = dataclasses.replace(plan, physical_sql=after)
     else:
-        after = next_row_sql(plan.sql, limit, plan.dialect)
-        asking = dataclasses.replace(plan, sql=after)
+        from provisa.compiler.row_limit import next_row_tree
+
+        # REQ-913: asked of the DIRECT statement's own tree, written again at the terminal.
+        direct = plan.direct.edited(lambda tree: next_row_tree(tree, limit))
+        after = None if direct is None else direct.text()
+        asking = dataclasses.replace(plan, sql=after, direct=direct)
     if after is None:
         raise NextRowNotAskable(
             f"the statement as run is no longer bounded by an outermost LIMIT {limit}"
@@ -5364,7 +5400,10 @@ async def _run_plan_terminal(plan: _Plan, state: Any) -> QueryResult:  # REQ-027
 
         deliv = cast(Delivery, plan.auto_deliver)
         result = await engine.execute_native(
-            state.source_pools, plan.source_id, plan.sql, plan.exec_params, plan.span_attrs
+            state.source_pools,
+            plan.source_id,
+            plan.bound_statement(state.source_pools),
+            plan.span_attrs,
         )
         if len(result.rows) <= deliv.config.threshold:
             return result
@@ -5517,8 +5556,7 @@ async def _run_plan_terminal(plan: _Plan, state: Any) -> QueryResult:  # REQ-027
         result = await engine.execute_native(
             state.source_pools,
             plan.source_id,
-            plan.sql,
-            plan.exec_params,
+            plan.bound_statement(state.source_pools),
             plan.span_attrs,
             **reported,
         )
@@ -6602,7 +6640,6 @@ async def _route_compiled(
     )
     from provisa.transpiler.router import Route
     from provisa.federation.typed_transpile import direct_column_types
-    from provisa.transpiler.transpile import transpile
 
     _compiled_tree = compiled_tree
     _table_ids = table_ids
@@ -7049,25 +7086,27 @@ async def _route_compiled(
             # The physical statement as the plan reports it, written before the dialect's
             # transpile takes the tree.
             physical_sql = physical.sql(dialect="postgres")
-            _direct = (
-                transpile(
-                    physical,
-                    dialect,
-                    pgvector=_similarity.mentions(physical_sql)
-                    and state.source_pools.vector_capability(_direct_sid) == "pgvector",
-                    quote_identifiers=_quoted,
-                    # REQ-2236: Db2 and SAP HANA write by their operands' registered types.
-                    column_types=direct_column_types(state, _direct_sid, dialect),
-                    # REQ-2236: the compiled path's statement is Provisa's own, from a graph IR.
-                    generated=True,
-                    # As a source of PostgreSQL's dialect is sent it (direct_physical).
-                    json_build_object=dialect == "postgres",
-                ),
-                physical_sql,
+            from provisa.transpiler.transpile import lowered_statement
+
+            # REQ-913: lowered once for the source's dialect and kept as its tree; the values are
+            # bound at the terminal (_Plan.bound_statement).
+            _lowered_direct = lowered_statement(
+                physical,
+                dialect,
+                pgvector=_similarity.mentions(physical_sql)
+                and state.source_pools.vector_capability(_direct_sid) == "pgvector",
+                quote_identifiers=_quoted,
+                # REQ-2236: Db2 and SAP HANA write by their operands' registered types.
+                column_types=direct_column_types(state, _direct_sid, dialect),
+                # REQ-2236: the compiled path's statement is Provisa's own, from a graph IR.
+                generated=True,
+                # As a source of PostgreSQL's dialect is sent it (direct_physical).
+                json_build_object=dialect == "postgres",
             )
+            _direct = (_lowered_direct, _lowered_direct.text(), physical_sql)
             if not _optimized:
                 memo[_direct_key] = _direct
-        sql_to_run, physical_sql = _direct
+        _lowered_direct, sql_to_run, physical_sql = _direct
 
         async def _engine_landing() -> str:
             return (await _engine_forms(_exec_tree))[2]
@@ -7084,6 +7123,8 @@ async def _route_compiled(
             route=decision.route,
             stages=_stages,
             sql=sql_to_run,
+            direct=_lowered_direct,
+            direct_explain=explain,
             governed_tree=governed_tree,
             result_shape=_kept_result_shape(memo, governed_tree, gov_ctx.table_map, ctx, state),
             exec_sql=physical_sql,
@@ -7146,7 +7187,7 @@ async def reporting_generated(plan: _Plan, state: Any) -> _Plan:  # REQ-2167
     generate (pgwire.generated_keys), the columns that would be read from the source's own
     catalog. Any other plan, and one for a source with no way to report one, is unchanged."""
     from provisa.pgwire.generated_keys import LAST_INSERT_ID, GeneratedKey
-    from provisa.pgwire.generated_keys import inserted_table, returning_rewrite
+    from provisa.pgwire.generated_keys import inserted_table_of
     from provisa.transpiler.router import Route
 
     if not (
@@ -7159,7 +7200,8 @@ async def reporting_generated(plan: _Plan, state: Any) -> _Plan:  # REQ-2167
     driver = state.source_pools.get(plan.source_id)
     if driver.generated_keys is None:
         return plan
-    target = inserted_table(plan.sql, plan.dialect or "postgres")
+    assert plan.direct is not None, "a DIRECT plan without its lowered statement"
+    target = inserted_table_of(plan.direct.tree)
     if target is None:
         return plan
     columns = await driver.generated_columns(*target)
@@ -7168,10 +7210,23 @@ async def reporting_generated(plan: _Plan, state: Any) -> _Plan:  # REQ-2167
     if driver.generated_keys == LAST_INSERT_ID:
         plan.generated_key = GeneratedKey(LAST_INSERT_ID)
         return plan
-    rewritten = returning_rewrite(plan.sql, columns)
-    if rewritten is not None:
-        plan.sql, plan.generated_key = rewritten
+    # REQ-913: the RETURNING added on the DIRECT statement's own tree, written again here and
+    # bound at the terminal.
+    keys: list[Any] = []
+    direct = plan.direct.edited(lambda tree: tree if _added(tree, columns, keys) else None)
+    if direct is not None:
+        plan.direct, plan.sql, plan.generated_key = direct, direct.text(), keys[0]
     return plan
+
+
+def _added(tree: Any, columns: Any, keys: list[Any]) -> bool:  # REQ-2167
+    """Whether :func:`generated_keys.returning_added` changed ``tree``; its key kept in ``keys``."""
+    from provisa.pgwire.generated_keys import returning_added
+
+    key = returning_added(tree, columns)
+    if key is not None:
+        keys.append(key)
+    return key is not None
 
 
 async def govern_pgwire_plan(  # REQ-028, REQ-266
@@ -7220,17 +7275,9 @@ async def govern_pgwire_plan(  # REQ-028, REQ-266
     from provisa.pgwire.function_call import maybe_invoke_registered_function
 
     # A registered-function call's arguments are VALUES handed to the function executor, not SQL
-    # sent to a source, so detection sees the value-substituted text (REQ-872). Everything else is
-    # governed with its $N placeholders and the values bound (REQ-589).
-    fn_sql = sql
-    if params:
-        from provisa.compiler.params import substitute_positional_placeholders
-        from provisa.compiler.sql_literals import sql_literal
-
-        fn_sql = substitute_positional_placeholders(
-            sql, params, lambda i: sql_literal(params[i - 1], "postgres")
-        )
-    fn_result = await maybe_invoke_registered_function(fn_sql, role_id, _state)
+    # sent to a source: detection reads each $N argument as its bound value (REQ-872). Everything
+    # else is governed with its $N placeholders and the values bound (REQ-589).
+    fn_result = await maybe_invoke_registered_function(sql, role_id, _state, params)
     if fn_result is not None:
         return fn_result
 

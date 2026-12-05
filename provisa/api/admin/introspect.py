@@ -27,6 +27,7 @@ import json
 from sqlalchemy import select
 
 from provisa.codesource.languages import CODE_SOURCE_TYPES
+from provisa.transpiler.bind_style import BoundStatement
 from provisa.core.org_settings import graphql_remote_max_rows
 from provisa.core.schema_org import kafka_topics, sources
 
@@ -78,6 +79,7 @@ _PG_USER_DEFINED = "USER-DEFINED"
 # The PostgreSQL forks, whose pg_catalog states what information_schema's markers hide (REQ-1965):
 # the element type of an array (format_type) and whether a user-defined type is a composite.
 _PG_CATALOG_KINDS = ("postgresql", "greenplum", "yugabytedb")
+#: REQ-913: written around its two values, the schema and the table (BoundStatement.authored).
 _PG_COLUMN_TYPES_SQL = (
     "SELECT c.column_name, c.data_type, c.udt_name, "
     "pg_catalog.format_type(a.atttypid, a.atttypmod), t.typtype "
@@ -86,13 +88,17 @@ _PG_COLUMN_TYPES_SQL = (
     "JOIN pg_catalog.pg_class r ON r.relnamespace = n.oid AND r.relname = c.table_name "
     "JOIN pg_catalog.pg_attribute a ON a.attrelid = r.oid AND a.attname = c.column_name "
     "JOIN pg_catalog.pg_type t ON t.oid = a.atttypid "
-    "WHERE c.table_schema = $1 AND c.table_name = $2 ORDER BY c.ordinal_position"
+    "WHERE c.table_schema = ",
+    " AND c.table_name = ",
+    " ORDER BY c.ordinal_position",
 )
 # The other kinds that speak the wire protocol list only information_schema's own columns; an
 # array's element is read from udt_name (``_int4``).
 _PG_WIRE_COLUMN_TYPES_SQL = (
     "SELECT column_name, data_type, udt_name, NULL, NULL FROM information_schema.columns "
-    "WHERE table_schema = $1 AND table_name = $2 ORDER BY ordinal_position"
+    "WHERE table_schema = ",
+    " AND table_name = ",
+    " ORDER BY ordinal_position",
 )
 # Redshift is a Postgres 8.0 fork — same wire protocol and catalog shape as _PG_SYSTEM_SCHEMAS,
 # plus its own pg_internal schema (holds temp tables), which upstream Postgres doesn't have.
@@ -413,9 +419,11 @@ async def native_schemas(  # REQ-012, REQ-250, REQ-252
         pg_exclude = "','".join(sorted(_PG_SYSTEM_SCHEMAS))
         result = await pool.execute(
             source_id,
-            f"SELECT schema_name FROM information_schema.schemata "
-            f"WHERE schema_name NOT IN ('{pg_exclude}') "
-            f"ORDER BY schema_name",
+            BoundStatement.native(
+                f"SELECT schema_name FROM information_schema.schemata "
+                f"WHERE schema_name NOT IN ('{pg_exclude}') "
+                f"ORDER BY schema_name"
+            ),
         )
         return [row[0] for row in result.rows]
 
@@ -429,9 +437,11 @@ async def native_schemas(  # REQ-012, REQ-250, REQ-252
         rs_exclude = "','".join(sorted(_REDSHIFT_SYSTEM_SCHEMAS))
         result = await pool.execute(
             source_id,
-            f"SELECT schema_name FROM information_schema.schemata "
-            f"WHERE schema_name NOT IN ('{rs_exclude}') "
-            f"ORDER BY schema_name",
+            BoundStatement.native(
+                f"SELECT schema_name FROM information_schema.schemata "
+                f"WHERE schema_name NOT IN ('{rs_exclude}') "
+                f"ORDER BY schema_name"
+            ),
         )
         return [row[0] for row in result.rows]
 
@@ -442,8 +452,10 @@ async def native_schemas(  # REQ-012, REQ-250, REQ-252
         oracle_exclude = "','".join(sorted(_ORACLE_SYSTEM_SCHEMAS))
         result = await pool.execute(
             source_id,
-            f"SELECT username FROM all_users WHERE username NOT IN ('{oracle_exclude}') "
-            f"ORDER BY username",
+            BoundStatement.native(
+                f"SELECT username FROM all_users WHERE username NOT IN ('{oracle_exclude}') "
+                f"ORDER BY username"
+            ),
         )
         return [row[0] for row in result.rows]
 
@@ -455,9 +467,11 @@ async def native_schemas(  # REQ-012, REQ-250, REQ-252
         # same constraint as the snowflake/databricks/bigquery branches below.
         result = await pool.execute(
             source_id,
-            "SELECT name FROM system.databases "
-            "WHERE name NOT IN ('system', 'INFORMATION_SCHEMA', 'information_schema') "
-            "ORDER BY name",
+            BoundStatement.native(
+                "SELECT name FROM system.databases "
+                "WHERE name NOT IN ('system', 'INFORMATION_SCHEMA', 'information_schema') "
+                "ORDER BY name"
+            ),
         )
         return [row[0] for row in result.rows]
 
@@ -466,14 +480,16 @@ async def native_schemas(  # REQ-012, REQ-250, REQ-252
         # so a tidb source fell through to `return None` below, then available_schemas' engine-
         # catalog fallback silently returned [] (the catalog does not exist pre-registration,
         # discovery_fallback swallows the failure) — the schema picker was permanently empty.
-        result = await pool.execute(source_id, "SHOW DATABASES")
+        result = await pool.execute(source_id, BoundStatement.native("SHOW DATABASES"))
         return [row[0] for row in result.rows if row[0] not in _MYSQL_SYSTEM_DBS]
 
     if t == "sqlserver":
         ss_exclude = "','".join(sorted(_SQLSERVER_SYSTEM_SCHEMAS))
         result = await pool.execute(
             source_id,
-            f"SELECT name FROM sys.schemas WHERE name NOT IN ('{ss_exclude}') ORDER BY name",
+            BoundStatement.native(
+                f"SELECT name FROM sys.schemas WHERE name NOT IN ('{ss_exclude}') ORDER BY name"
+            ),
         )
         return [row[0] for row in result.rows]
 
@@ -492,8 +508,10 @@ async def native_schemas(  # REQ-012, REQ-250, REQ-252
         hana_exclude = "','".join(sorted(_SAPHANA_SYSTEM_SCHEMAS))
         result = await pool.execute(
             source_id,
-            f"SELECT SCHEMA_NAME FROM SYS.SCHEMAS WHERE SCHEMA_NAME NOT IN ('{hana_exclude}') "
-            "ORDER BY SCHEMA_NAME",
+            BoundStatement.native(
+                f"SELECT SCHEMA_NAME FROM SYS.SCHEMAS WHERE SCHEMA_NAME NOT IN ('{hana_exclude}') "
+                "ORDER BY SCHEMA_NAME"
+            ),
         )
         return [row[0] for row in result.rows]
 
@@ -508,8 +526,10 @@ async def native_schemas(  # REQ-012, REQ-250, REQ-252
         # the attached file itself, matching what native_tables' "duckdb" branch below then reads.
         result = await pool.execute(
             source_id,
-            "SELECT schema_name FROM information_schema.schemata "
-            "WHERE catalog_name = current_database() ORDER BY schema_name",
+            BoundStatement.native(
+                "SELECT schema_name FROM information_schema.schemata "
+                "WHERE catalog_name = current_database() ORDER BY schema_name"
+            ),
         )
         return [row[0] for row in result.rows]
 
@@ -524,7 +544,9 @@ async def native_schemas(  # REQ-012, REQ-250, REQ-252
     if t == "trino":
         result = await pool.execute(
             source_id,
-            "SELECT schema_name FROM information_schema.schemata ORDER BY schema_name",
+            BoundStatement.native(
+                "SELECT schema_name FROM information_schema.schemata ORDER BY schema_name"
+            ),
         )
         return [row[0] for row in result.rows if row[0] not in _TRINO_SYSTEM_SCHEMAS]
 
@@ -537,7 +559,9 @@ async def native_schemas(  # REQ-012, REQ-250, REQ-252
     if t == "snowflake":
         result = await pool.execute(
             source_id,
-            "SELECT schema_name FROM information_schema.schemata ORDER BY schema_name",
+            BoundStatement.native(
+                "SELECT schema_name FROM information_schema.schemata ORDER BY schema_name"
+            ),
         )
         return [row[0] for row in result.rows if row[0] != "INFORMATION_SCHEMA"]
 
@@ -550,7 +574,9 @@ async def native_schemas(  # REQ-012, REQ-250, REQ-252
             return None
         result = await pool.execute(
             source_id,
-            f"SELECT schema_name FROM `{catalog}`.information_schema.schemata ORDER BY schema_name",
+            BoundStatement.native(
+                f"SELECT schema_name FROM `{catalog}`.information_schema.schemata ORDER BY schema_name"
+            ),
         )
         return [row[0] for row in result.rows if row[0] != "information_schema"]
 
@@ -561,7 +587,10 @@ async def native_schemas(  # REQ-012, REQ-250, REQ-252
         if not project:
             return None
         result = await pool.execute(
-            source_id, f"SELECT schema_name FROM `{project}`.INFORMATION_SCHEMA.SCHEMATA"
+            source_id,
+            BoundStatement.native(
+                f"SELECT schema_name FROM `{project}`.INFORMATION_SCHEMA.SCHEMATA"
+            ),
         )
         return sorted(row[0] for row in result.rows)
 
@@ -575,7 +604,7 @@ async def native_schemas(  # REQ-012, REQ-250, REQ-252
         # for trino/snowflake/databricks/bigquery/saphana. Verified live against a stock HS2
         # (apache/hive:4.0.0): `SHOW SCHEMAS` returns one `database_name` column, same rows as
         # `SHOW DATABASES` (HS2 treats them as synonyms), no system schemas to exclude.
-        result = await pool.execute(source_id, "SHOW SCHEMAS")
+        result = await pool.execute(source_id, BoundStatement.native("SHOW SCHEMAS"))
         return [row[0] for row in result.rows]
 
     if t == "exasol":
@@ -587,8 +616,10 @@ async def native_schemas(  # REQ-012, REQ-250, REQ-252
         # above exclude their own catalog schemas.
         result = await pool.execute(
             source_id,
-            "SELECT schema_name FROM EXA_SCHEMAS "
-            "WHERE schema_name NOT IN ('SYS', 'EXA_STATISTICS') ORDER BY schema_name",
+            BoundStatement.native(
+                "SELECT schema_name FROM EXA_SCHEMAS "
+                "WHERE schema_name NOT IN ('SYS', 'EXA_STATISTICS') ORDER BY schema_name"
+            ),
         )
         return [row[0] for row in result.rows]
 
@@ -598,7 +629,9 @@ async def native_schemas(  # REQ-012, REQ-250, REQ-252
         fab_exclude = "','".join(sorted(_SQLSERVER_SYSTEM_SCHEMAS))
         result = await pool.execute(
             source_id,
-            f"SELECT name FROM sys.schemas WHERE name NOT IN ('{fab_exclude}') ORDER BY name",
+            BoundStatement.native(
+                f"SELECT name FROM sys.schemas WHERE name NOT IN ('{fab_exclude}') ORDER BY name"
+            ),
         )
         return [row[0] for row in result.rows]
 
@@ -1145,11 +1178,14 @@ async def _native_tables_rdbms(  # REQ-012, REQ-252
         # tables and their comments are read from the pg_catalog it keeps.
         result = await pool.execute(
             source_id,
-            "SELECT c.relname, d.description FROM pg_class c "
-            "JOIN pg_namespace n ON n.oid = c.relnamespace "
-            "LEFT JOIN pg_description d ON d.objoid = c.oid AND d.objsubid = 0 "
-            "WHERE n.nspname = $1 AND c.relkind = 'r' ORDER BY c.relname",
-            [schema_name],
+            pool.authored(
+                source_id,
+                (
+                    "SELECT c.relname, d.description FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace LEFT JOIN pg_description d ON d.objoid = c.oid AND d.objsubid = 0 WHERE n.nspname = ",
+                    " AND c.relkind = 'r' ORDER BY c.relname",
+                ),
+                [schema_name],
+            ),
         )
         return [AvailableTableType(name=row[0], comment=row[1]) for row in result.rows]
 
@@ -1162,11 +1198,14 @@ async def _native_tables_rdbms(  # REQ-012, REQ-252
         # table select without this).
         result = await pool.execute(
             source_id,
-            "SELECT table_name, obj_description("
-            "(quote_ident(table_schema)||'.'||quote_ident(table_name))::regclass, 'pg_class') "
-            "FROM information_schema.tables "
-            "WHERE table_schema = $1 AND table_type = 'BASE TABLE' ORDER BY table_name",
-            [schema_name],
+            pool.authored(
+                source_id,
+                (
+                    "SELECT table_name, obj_description((quote_ident(table_schema)||'.'||quote_ident(table_name))::regclass, 'pg_class') FROM information_schema.tables WHERE table_schema = ",
+                    " AND table_type = 'BASE TABLE' ORDER BY table_name",
+                ),
+                [schema_name],
+            ),
         )
         return [AvailableTableType(name=row[0], comment=row[1]) for row in result.rows]
 
@@ -1176,10 +1215,14 @@ async def _native_tables_rdbms(  # REQ-012, REQ-252
         # group above.
         result = await pool.execute(
             source_id,
-            "SELECT t.table_name, c.comments FROM all_tables t "
-            "LEFT JOIN all_tab_comments c ON c.owner = t.owner AND c.table_name = t.table_name "
-            "WHERE t.owner = $1 ORDER BY t.table_name",
-            [schema_name],
+            pool.authored(
+                source_id,
+                (
+                    "SELECT t.table_name, c.comments FROM all_tables t LEFT JOIN all_tab_comments c ON c.owner = t.owner AND c.table_name = t.table_name WHERE t.owner = ",
+                    " ORDER BY t.table_name",
+                ),
+                [schema_name],
+            ),
         )
         return [AvailableTableType(name=row[0], comment=row[1]) for row in result.rows]
 
@@ -1191,8 +1234,10 @@ async def _native_tables_rdbms(  # REQ-012, REQ-252
         # same constraint noted for the snowflake/databricks/bigquery branches elsewhere here.
         result = await pool.execute(
             source_id,
-            f"SELECT name, comment FROM system.tables "
-            f"WHERE database = '{schema_name}' AND engine NOT LIKE '%View%' ORDER BY name",
+            BoundStatement.native(
+                f"SELECT name, comment FROM system.tables "
+                f"WHERE database = '{schema_name}' AND engine NOT LIKE '%View%' ORDER BY name"
+            ),
         )
         return [AvailableTableType(name=row[0], comment=row[1] or None) for row in result.rows]
 
@@ -1202,9 +1247,14 @@ async def _native_tables_rdbms(  # REQ-012, REQ-252
         # speaks the same wire protocol.
         result = await pool.execute(
             source_id,
-            "SELECT TABLE_NAME, TABLE_COMMENT FROM information_schema.TABLES "
-            "WHERE TABLE_SCHEMA = $1 AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME",
-            [schema_name],
+            pool.authored(
+                source_id,
+                (
+                    "SELECT TABLE_NAME, TABLE_COMMENT FROM information_schema.TABLES WHERE TABLE_SCHEMA = ",
+                    " AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME",
+                ),
+                [schema_name],
+            ),
         )
         return [AvailableTableType(name=row[0], comment=row[1] or None) for row in result.rows]
 
@@ -1213,9 +1263,14 @@ async def _native_tables_rdbms(  # REQ-012, REQ-252
         # written here bound no value, and SQL Server refused it (07002 COUNT field incorrect).
         result = await pool.execute(
             source_id,
-            "SELECT TABLE_NAME, NULL FROM INFORMATION_SCHEMA.TABLES "
-            "WHERE TABLE_SCHEMA = $1 AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME",
-            [schema_name],
+            pool.authored(
+                source_id,
+                (
+                    "SELECT TABLE_NAME, NULL FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = ",
+                    " AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME",
+                ),
+                [schema_name],
+            ),
         )
         return [AvailableTableType(name=row[0], comment=None) for row in result.rows]
 
@@ -1228,9 +1283,14 @@ async def _native_tables_rdbms(  # REQ-012, REQ-252
         # both HANA storage engines — a view's TABLE_TYPE is neither).
         result = await pool.execute(
             source_id,
-            "SELECT TABLE_NAME, COMMENTS FROM SYS.TABLES WHERE SCHEMA_NAME = $1 "
-            "AND TABLE_TYPE IN ('COLUMN', 'ROW') ORDER BY TABLE_NAME",
-            [schema_name],
+            pool.authored(
+                source_id,
+                (
+                    "SELECT TABLE_NAME, COMMENTS FROM SYS.TABLES WHERE SCHEMA_NAME = ",
+                    " AND TABLE_TYPE IN ('COLUMN', 'ROW') ORDER BY TABLE_NAME",
+                ),
+                [schema_name],
+            ),
         )
         return [AvailableTableType(name=row[0], comment=row[1] or None) for row in result.rows]
 
@@ -1240,10 +1300,14 @@ async def _native_tables_rdbms(  # REQ-012, REQ-252
         # carries "system"/"temp" catalogs alongside it.
         result = await pool.execute(
             source_id,
-            "SELECT table_name, NULL FROM information_schema.tables "
-            "WHERE table_catalog = current_database() AND table_schema = ? "
-            "AND table_type = 'BASE TABLE' ORDER BY table_name",
-            [schema_name],
+            pool.authored(
+                source_id,
+                (
+                    "SELECT table_name, NULL FROM information_schema.tables WHERE table_catalog = current_database() AND table_schema = ",
+                    " AND table_type = 'BASE TABLE' ORDER BY table_name",
+                ),
+                [schema_name],
+            ),
         )
         return [AvailableTableType(name=row[0], comment=None) for row in result.rows]
 
@@ -1253,9 +1317,14 @@ async def _native_tables_rdbms(  # REQ-012, REQ-252
     if t == "trino":
         result = await pool.execute(
             source_id,
-            "SELECT table_name, NULL FROM information_schema.tables "
-            "WHERE table_schema = $1 AND table_type = 'BASE TABLE' ORDER BY table_name",
-            [schema_name],
+            pool.authored(
+                source_id,
+                (
+                    "SELECT table_name, NULL FROM information_schema.tables WHERE table_schema = ",
+                    " AND table_type = 'BASE TABLE' ORDER BY table_name",
+                ),
+                [schema_name],
+            ),
         )
         return [AvailableTableType(name=row[0], comment=None) for row in result.rows]
 
@@ -1267,7 +1336,9 @@ async def _native_tables_rdbms(  # REQ-012, REQ-252
     # native_tables/native_columns below — schema_name here is always one native_schemas itself
     # already returned from `SHOW SCHEMAS`, never raw user input).
     if t == "hiveserver2":
-        result = await pool.execute(source_id, f"SHOW TABLES IN {schema_name}")
+        result = await pool.execute(
+            source_id, BoundStatement.native(f"SHOW TABLES IN {schema_name}")
+        )
         return [AvailableTableType(name=row[0], comment=None) for row in result.rows]
 
     # REQ-1731 gap: see native_schemas's exasol branch — same missing-dispatch-branch symptom,
@@ -1280,8 +1351,10 @@ async def _native_tables_rdbms(  # REQ-012, REQ-252
     if t == "exasol":
         result = await pool.execute(
             source_id,
-            f"SELECT table_name FROM EXA_ALL_TABLES WHERE table_schema = '{schema_name}' "
-            "ORDER BY table_name",
+            BoundStatement.native(
+                f"SELECT table_name FROM EXA_ALL_TABLES WHERE table_schema = '{schema_name}' "
+                "ORDER BY table_name"
+            ),
         )
         return [AvailableTableType(name=row[0], comment=None) for row in result.rows]
 
@@ -1533,8 +1606,10 @@ async def _sized_numeric(
 
     result = await pool.execute(
         source_id,
-        f"SELECT max(scale({ident(column)})) FROM (SELECT {ident(column)} FROM "
-        f"{ident(schema_name)}.{ident(table_name)} LIMIT {_NUMERIC_SCALE_SAMPLE_ROWS}) sampled",
+        BoundStatement.native(
+            f"SELECT max(scale({ident(column)})) FROM (SELECT {ident(column)} FROM "
+            f"{ident(schema_name)}.{ident(table_name)} LIMIT {_NUMERIC_SCALE_SAMPLE_ROWS}) sampled"
+        ),
     )
     scale = result.rows[0][0] if result.rows else None
     if scale is None:
@@ -1557,10 +1632,9 @@ async def native_column_typings(  # REQ-1965
 
     kind = source_type.lower()
     if kind in _POSTGRES_WIRE and pool.has(source_id):
+        pieces = _PG_COLUMN_TYPES_SQL if kind in _PG_CATALOG_KINDS else _PG_WIRE_COLUMN_TYPES_SQL
         result = await pool.execute(
-            source_id,
-            _PG_COLUMN_TYPES_SQL if kind in _PG_CATALOG_KINDS else _PG_WIRE_COLUMN_TYPES_SQL,
-            [schema_name, table_name],
+            source_id, pool.authored(source_id, pieces, [schema_name, table_name])
         )
         typings = [(row[0], _pg_column_typing(kind, *row[1:5])) for row in result.rows]
         return [
@@ -1625,9 +1699,15 @@ async def native_columns(  # REQ-1732
     if t == "trino":
         result = await pool.execute(
             source_id,
-            "SELECT column_name, data_type FROM information_schema.columns "
-            "WHERE table_schema = $1 AND table_name = $2 ORDER BY ordinal_position",
-            [schema_name, table_name],
+            pool.authored(
+                source_id,
+                (
+                    "SELECT column_name, data_type FROM information_schema.columns WHERE table_schema = ",
+                    " AND table_name = ",
+                    " ORDER BY ordinal_position",
+                ),
+                [schema_name, table_name],
+            ),
         )
         return [(row[0], row[1]) for row in result.rows]
     if t == "clickhouse":
@@ -1637,9 +1717,11 @@ async def native_columns(  # REQ-1732
         # system.tables, never raw user input, same constraint as the branches above.
         result = await pool.execute(
             source_id,
-            f"SELECT name, type FROM system.columns "
-            f"WHERE database = '{schema_name}' AND table = '{table_name}' "
-            f"ORDER BY position",
+            BoundStatement.native(
+                f"SELECT name, type FROM system.columns "
+                f"WHERE database = '{schema_name}' AND table = '{table_name}' "
+                f"ORDER BY position"
+            ),
         )
         return [(row[0], row[1]) for row in result.rows]
     if t in _POSTGRES_WIRE:
@@ -1659,9 +1741,15 @@ async def native_columns(  # REQ-1732
 
         result = await pool.execute(
             source_id,
-            "SELECT COLUMN_NAME, DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS "
-            "WHERE TABLE_SCHEMA = $1 AND TABLE_NAME = $2 ORDER BY ORDINAL_POSITION",
-            [schema_name, table_name],
+            pool.authored(
+                source_id,
+                (
+                    "SELECT COLUMN_NAME, DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ",
+                    " AND TABLE_NAME = ",
+                    " ORDER BY ORDINAL_POSITION",
+                ),
+                [schema_name, table_name],
+            ),
         )
         return [(row[0], to_ir(row[1], "sqlserver")) for row in result.rows]
     if t == "oracle":
@@ -1669,9 +1757,15 @@ async def native_columns(  # REQ-1732
         # native_tables_rdbms's ALL_TABLES/ALL_TAB_COMMENTS pairing above.
         result = await pool.execute(
             source_id,
-            "SELECT column_name, data_type, data_precision, data_scale FROM all_tab_columns "
-            "WHERE owner = $1 AND table_name = $2 ORDER BY column_id",
-            [schema_name, table_name],
+            pool.authored(
+                source_id,
+                (
+                    "SELECT column_name, data_type, data_precision, data_scale FROM all_tab_columns WHERE owner = ",
+                    " AND table_name = ",
+                    " ORDER BY column_id",
+                ),
+                [schema_name, table_name],
+            ),
         )
         return [(row[0], _oracle_spelling(*row[1:4])) for row in result.rows]
     if t == "jdbc":  # REQ-2191: as its dialect reads them
@@ -1681,9 +1775,15 @@ async def native_columns(  # REQ-1732
         # ATTACH connector, so this is the only path. SYS.TABLE_COLUMNS is HANA's own catalog view.
         result = await pool.execute(
             source_id,
-            "SELECT COLUMN_NAME, DATA_TYPE_NAME FROM SYS.TABLE_COLUMNS "
-            "WHERE SCHEMA_NAME = $1 AND TABLE_NAME = $2 ORDER BY POSITION",
-            [schema_name, table_name],
+            pool.authored(
+                source_id,
+                (
+                    "SELECT COLUMN_NAME, DATA_TYPE_NAME FROM SYS.TABLE_COLUMNS WHERE SCHEMA_NAME = ",
+                    " AND TABLE_NAME = ",
+                    " ORDER BY POSITION",
+                ),
+                [schema_name, table_name],
+            ),
         )
         return [(row[0], row[1]) for row in result.rows]
     if t == "duckdb":
@@ -1696,19 +1796,30 @@ async def native_columns(  # REQ-1732
         # pool connection (REQ-1746) — this mirrors that, scoped the same way to current_database().
         result = await pool.execute(
             source_id,
-            "SELECT column_name, data_type FROM information_schema.columns "
-            "WHERE table_catalog = current_database() AND table_schema = ? AND table_name = ? "
-            "ORDER BY ordinal_position",
-            [schema_name, table_name],
+            pool.authored(
+                source_id,
+                (
+                    "SELECT column_name, data_type FROM information_schema.columns WHERE table_catalog = current_database() AND table_schema = ",
+                    " AND table_name = ",
+                    " ORDER BY ordinal_position",
+                ),
+                [schema_name, table_name],
+            ),
         )
         return [(row[0], row[1]) for row in result.rows]
     if t in ("mysql", "mariadb", "tidb", "singlestore"):
         # `$N` — see _native_tables_rdbms's mysql/mariadb branch for why.
         result = await pool.execute(
             source_id,
-            "SELECT COLUMN_NAME, DATA_TYPE FROM information_schema.COLUMNS "
-            "WHERE TABLE_SCHEMA = $1 AND TABLE_NAME = $2 ORDER BY ORDINAL_POSITION",
-            [schema_name, table_name],
+            pool.authored(
+                source_id,
+                (
+                    "SELECT COLUMN_NAME, DATA_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ",
+                    " AND TABLE_NAME = ",
+                    " ORDER BY ORDINAL_POSITION",
+                ),
+                [schema_name, table_name],
+            ),
         )
         return [(row[0], row[1]) for row in result.rows]
     if t == "snowflake":
@@ -1718,9 +1829,11 @@ async def native_columns(  # REQ-1732
         # instead, same as the databricks/bigquery/fabric branches below.
         result = await pool.execute(
             source_id,
-            f"SELECT column_name, data_type FROM information_schema.columns "
-            f"WHERE table_schema = '{schema_name}' AND table_name = '{table_name}' "
-            "ORDER BY ordinal_position",
+            BoundStatement.native(
+                f"SELECT column_name, data_type FROM information_schema.columns "
+                f"WHERE table_schema = '{schema_name}' AND table_name = '{table_name}' "
+                "ORDER BY ordinal_position"
+            ),
         )
         return [(row[0], row[1]) for row in result.rows]
     if t == "databricks":
@@ -1731,9 +1844,11 @@ async def native_columns(  # REQ-1732
             return None
         result = await pool.execute(
             source_id,
-            f"SELECT column_name, data_type FROM `{catalog}`.information_schema.columns "
-            f"WHERE table_schema = '{schema_name}' AND table_name = '{table_name}' "
-            "ORDER BY ordinal_position",
+            BoundStatement.native(
+                f"SELECT column_name, data_type FROM `{catalog}`.information_schema.columns "
+                f"WHERE table_schema = '{schema_name}' AND table_name = '{table_name}' "
+                "ORDER BY ordinal_position"
+            ),
         )
         return [(row[0], row[1]) for row in result.rows]
     if t == "bigquery":
@@ -1744,8 +1859,10 @@ async def native_columns(  # REQ-1732
             return None
         result = await pool.execute(
             source_id,
-            f"SELECT column_name, data_type FROM `{project}`.`{schema_name}`.INFORMATION_SCHEMA.COLUMNS "
-            f"WHERE table_name = '{table_name}' ORDER BY ordinal_position",
+            BoundStatement.native(
+                f"SELECT column_name, data_type FROM `{project}`.`{schema_name}`.INFORMATION_SCHEMA.COLUMNS "
+                f"WHERE table_name = '{table_name}' ORDER BY ordinal_position"
+            ),
         )
         return [(row[0], row[1]) for row in result.rows]
     if t == "hiveserver2":
@@ -1754,7 +1871,9 @@ async def native_columns(  # REQ-1732
         # information_schema); returns (col_name, data_type, comment) rows. schema_name/table_name
         # here are always values native_schemas/this same dispatch already returned from HS2 itself
         # (SHOW SCHEMAS / SHOW TABLES IN), never raw user input — same constraint noted above.
-        result = await pool.execute(source_id, f"DESCRIBE {schema_name}.{table_name}")
+        result = await pool.execute(
+            source_id, BoundStatement.native(f"DESCRIBE {schema_name}.{table_name}")
+        )
         return [(row[0], row[1]) for row in result.rows]
     if t == "exasol":
         # REQ-1731 gap: see _native_tables_rdbms's exasol branch — same missing-dispatch symptom,
@@ -1765,17 +1884,25 @@ async def native_columns(  # REQ-1732
         # already returned from EXA_SCHEMAS/EXA_ALL_TABLES.
         result = await pool.execute(
             source_id,
-            "SELECT column_name, column_type FROM EXA_ALL_COLUMNS "
-            f"WHERE column_schema = '{schema_name}' AND column_table = '{table_name}' "
-            "ORDER BY column_ordinal_position",
+            BoundStatement.native(
+                "SELECT column_name, column_type FROM EXA_ALL_COLUMNS "
+                f"WHERE column_schema = '{schema_name}' AND column_table = '{table_name}' "
+                "ORDER BY column_ordinal_position"
+            ),
         )
         return [(row[0], row[1]) for row in result.rows]
     if t in ("fabric", "synapse"):
         result = await pool.execute(
             source_id,
-            "SELECT COLUMN_NAME, DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS "
-            "WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION",
-            [schema_name, table_name],
+            pool.authored(
+                source_id,
+                (
+                    "SELECT COLUMN_NAME, DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ",
+                    " AND TABLE_NAME = ",
+                    " ORDER BY ORDINAL_POSITION",
+                ),
+                [schema_name, table_name],
+            ),
         )
         return [(row[0], row[1]) for row in result.rows]
     return None
@@ -1789,64 +1916,54 @@ async def native_columns(  # REQ-1732
 # (bound, or written in for a driver that binds none — the names come from this same dispatch's
 # schema list, as in ``native_columns``). Each returns rows of (table, column) in column order.
 
-_PARAM_DOLLAR = (
-    "SELECT table_name, column_name FROM information_schema.columns "
-    "WHERE table_schema = $1 ORDER BY table_name, ordinal_position"
+_PARAM_LOWER = (
+    "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = ",
+    " ORDER BY table_name, ordinal_position",
 )
-_PARAM_DOLLAR_UPPER = (
-    "SELECT TABLE_NAME, COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS "
-    "WHERE TABLE_SCHEMA = $1 ORDER BY TABLE_NAME, ORDINAL_POSITION"
+_PARAM_UPPER = (
+    "SELECT TABLE_NAME, COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ",
+    " ORDER BY TABLE_NAME, ORDINAL_POSITION",
 )
-# Fabric's and Synapse's driver (MssqlWarehouseDriver) hands the statement to pyodbc as written.
-_PARAM_QMARK_UPPER = (
-    "SELECT TABLE_NAME, COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS "
-    "WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME, ORDINAL_POSITION"
-)
-#: kind -> (statement, whether the schema is bound as its one parameter).
-_SCHEMA_COLUMNS_SQL: dict[str, tuple[str, bool]] = {
-    "trino": (_PARAM_DOLLAR, True),
-    **{kind: (_PARAM_DOLLAR, True) for kind in _POSTGRES_WIRE},
-    "sqlserver": (_PARAM_DOLLAR_UPPER, True),
-    "fabric": (_PARAM_QMARK_UPPER, True),
-    "synapse": (_PARAM_QMARK_UPPER, True),
+#: kind -> its statement: written around the schema, bound as its one value
+#: (BoundStatement.authored, REQ-913), or with the schema written in (``{schema}``) for a driver
+#: that binds none.
+_SCHEMA_COLUMNS_SQL: dict[str, tuple[str, str] | str] = {
+    "trino": _PARAM_LOWER,
+    **{kind: _PARAM_LOWER for kind in _POSTGRES_WIRE},
+    "sqlserver": _PARAM_UPPER,
+    "fabric": _PARAM_UPPER,
+    "synapse": _PARAM_UPPER,
     "oracle": (
-        "SELECT table_name, column_name FROM all_tab_columns "
-        "WHERE owner = $1 ORDER BY table_name, column_id",
-        True,
+        "SELECT table_name, column_name FROM all_tab_columns WHERE owner = ",
+        " ORDER BY table_name, column_id",
     ),
     "saphana": (
-        "SELECT TABLE_NAME, COLUMN_NAME FROM SYS.TABLE_COLUMNS "
-        "WHERE SCHEMA_NAME = $1 ORDER BY TABLE_NAME, POSITION",
-        True,
+        "SELECT TABLE_NAME, COLUMN_NAME FROM SYS.TABLE_COLUMNS WHERE SCHEMA_NAME = ",
+        " ORDER BY TABLE_NAME, POSITION",
     ),
     "duckdb": (
         "SELECT table_name, column_name FROM information_schema.columns "
-        "WHERE table_catalog = current_database() AND table_schema = ? "
-        "ORDER BY table_name, ordinal_position",
-        True,
+        "WHERE table_catalog = current_database() AND table_schema = ",
+        " ORDER BY table_name, ordinal_position",
     ),
     **{
         kind: (
-            "SELECT TABLE_NAME, COLUMN_NAME FROM information_schema.COLUMNS "
-            "WHERE TABLE_SCHEMA = $1 ORDER BY TABLE_NAME, ORDINAL_POSITION",
-            True,
+            "SELECT TABLE_NAME, COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ",
+            " ORDER BY TABLE_NAME, ORDINAL_POSITION",
         )
         for kind in ("mysql", "mariadb", "tidb", "singlestore")
     },
     "clickhouse": (
         "SELECT table, name FROM system.columns WHERE database = '{schema}' "
-        "ORDER BY table, position",
-        False,
+        "ORDER BY table, position"
     ),
     "snowflake": (
         "SELECT table_name, column_name FROM information_schema.columns "
-        "WHERE table_schema = '{schema}' ORDER BY table_name, ordinal_position",
-        False,
+        "WHERE table_schema = '{schema}' ORDER BY table_name, ordinal_position"
     ),
     "exasol": (
         "SELECT column_table, column_name FROM EXA_ALL_COLUMNS "
-        "WHERE column_schema = '{schema}' ORDER BY column_table, column_ordinal_position",
-        False,
+        "WHERE column_schema = '{schema}' ORDER BY column_table, column_ordinal_position"
     ),
 }
 #: Kinds whose statement is qualified by the source's stored catalog or project.
@@ -1884,11 +2001,15 @@ async def native_schema_columns(  # REQ-464
     if not pool.has(source_id):
         return None
     if t in _SCHEMA_COLUMNS_SQL:
-        statement, bound = _SCHEMA_COLUMNS_SQL[t]
-        if bound:
-            result = await pool.execute(source_id, statement, [schema_name])
+        statement = _SCHEMA_COLUMNS_SQL[t]
+        if isinstance(statement, tuple):
+            result = await pool.execute(
+                source_id, pool.authored(source_id, statement, [schema_name])
+            )
         else:
-            result = await pool.execute(source_id, statement.format(schema=schema_name))
+            result = await pool.execute(
+                source_id, BoundStatement.native(statement.format(schema=schema_name))
+            )
         return _grouped(result.rows)
     if t in _SCHEMA_COLUMNS_QUALIFIED_SQL:
         if config_conn is None:
@@ -1898,7 +2019,9 @@ async def native_schema_columns(  # REQ-464
             return None
         result = await pool.execute(
             source_id,
-            _SCHEMA_COLUMNS_QUALIFIED_SQL[t].format(database=database, schema=schema_name),
+            BoundStatement.native(
+                _SCHEMA_COLUMNS_QUALIFIED_SQL[t].format(database=database, schema=schema_name)
+            ),
         )
         return _grouped(result.rows)
     return None
@@ -1909,8 +2032,9 @@ _PK_SQL = (
     "JOIN information_schema.key_column_usage kcu "
     "ON tc.constraint_name = kcu.constraint_name "
     "AND tc.table_schema = kcu.table_schema AND tc.table_name = kcu.table_name "
-    "WHERE tc.table_schema = {schema} AND tc.table_name = {table} "
-    "AND tc.constraint_type = 'PRIMARY KEY' ORDER BY kcu.ordinal_position"
+    "WHERE tc.table_schema = ",
+    " AND tc.table_name = ",
+    " AND tc.constraint_type = 'PRIMARY KEY' ORDER BY kcu.ordinal_position",
 )
 
 
@@ -1928,14 +2052,9 @@ async def native_primary_keys(  # REQ-1912
     t = source_type.lower()
     if not pool.has(source_id):
         return None
-    if t in _POSTGRES_WIRE:
+    if t in _POSTGRES_WIRE or t == "sqlserver":
         result = await pool.execute(
-            source_id, _PK_SQL.format(schema="$1", table="$2"), [schema_name, table_name]
-        )
-        return [row[0] for row in result.rows]
-    if t == "sqlserver":
-        result = await pool.execute(
-            source_id, _PK_SQL.format(schema="?", table="?"), [schema_name, table_name]
+            source_id, pool.authored(source_id, _PK_SQL, [schema_name, table_name])
         )
         return [row[0] for row in result.rows]
     return None
@@ -2214,9 +2333,11 @@ async def native_tables(  # REQ-012, REQ-250, REQ-252, REQ-295, REQ-307, REQ-314
 
         result = await pool.execute(
             source_id,
-            f"SELECT table_name FROM information_schema.tables "
-            f"WHERE table_schema = '{schema_name}' AND table_type = 'BASE TABLE' "
-            "ORDER BY table_name",
+            BoundStatement.native(
+                f"SELECT table_name FROM information_schema.tables "
+                f"WHERE table_schema = '{schema_name}' AND table_type = 'BASE TABLE' "
+                "ORDER BY table_name"
+            ),
         )
         # REQ-2230: a Dynamic Table is offered as a table, and says what it is.
         from provisa.executor.snowflake_objects import dynamic_tables
@@ -2240,8 +2361,10 @@ async def native_tables(  # REQ-012, REQ-250, REQ-252, REQ-295, REQ-307, REQ-314
             return None
         result = await pool.execute(
             source_id,
-            f"SELECT table_name FROM `{catalog}`.information_schema.tables "
-            f"WHERE table_schema = '{schema_name}' ORDER BY table_name",
+            BoundStatement.native(
+                f"SELECT table_name FROM `{catalog}`.information_schema.tables "
+                f"WHERE table_schema = '{schema_name}' ORDER BY table_name"
+            ),
         )
         return [AvailableTableType(name=row[0], comment=None) for row in result.rows]
 
@@ -2253,8 +2376,10 @@ async def native_tables(  # REQ-012, REQ-250, REQ-252, REQ-295, REQ-307, REQ-314
             return None
         result = await pool.execute(
             source_id,
-            f"SELECT table_name FROM `{project}`.`{schema_name}`.INFORMATION_SCHEMA.TABLES "
-            "ORDER BY table_name",
+            BoundStatement.native(
+                f"SELECT table_name FROM `{project}`.`{schema_name}`.INFORMATION_SCHEMA.TABLES "
+                "ORDER BY table_name"
+            ),
         )
         return [AvailableTableType(name=row[0], comment=None) for row in result.rows]
 
@@ -2266,9 +2391,14 @@ async def native_tables(  # REQ-012, REQ-250, REQ-252, REQ-295, REQ-307, REQ-314
         kinds = "'BASE TABLE', 'VIEW'" if t == "synapse" else "'BASE TABLE'"
         result = await pool.execute(
             source_id,
-            "SELECT TABLE_NAME, NULL FROM INFORMATION_SCHEMA.TABLES "
-            f"WHERE TABLE_SCHEMA = ? AND TABLE_TYPE IN ({kinds}) ORDER BY TABLE_NAME",
-            [schema_name],
+            pool.authored(
+                source_id,
+                (
+                    "SELECT TABLE_NAME, NULL FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = ",
+                    f" AND TABLE_TYPE IN ({kinds}) ORDER BY TABLE_NAME",
+                ),
+                [schema_name],
+            ),
         )
         return [AvailableTableType(name=row[0], comment=None) for row in result.rows]
 
@@ -2361,8 +2491,8 @@ _PG_ROUTINE_SQL = (
     "ARRAY(SELECT format_type(t, NULL) FROM unnest(p.proargtypes) AS t) AS arg_types, "
     "obj_description(p.oid, 'pg_proc') AS description "
     "FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
-    "WHERE n.nspname = $1 AND p.prokind IN ('f', 'p') "
-    "ORDER BY p.proname"
+    "WHERE n.nspname = ",
+    " AND p.prokind IN ('f', 'p') ORDER BY p.proname",
 )
 
 
@@ -2403,7 +2533,9 @@ async def native_routines(  # REQ-887
 
     t = source_type.lower()
     if t == "postgresql":
-        result = await pool.execute(source_id, _PG_ROUTINE_SQL, [schema_name])
+        result = await pool.execute(
+            source_id, pool.authored(source_id, _PG_ROUTINE_SQL, [schema_name])
+        )
         return [_row_to_routine(row) for row in result.rows]
 
     # Other vendors (mysql, sqlserver, oracle) not yet wired — no fallback.

@@ -2517,8 +2517,7 @@ class ProvisaFlightServer(
                         return self._state.federation_engine.execute_native_stream(
                             self._state.source_pools,
                             plan.source_id,
-                            plan.sql,
-                            plan.exec_params or [],
+                            plan.bound_statement(self._state.source_pools),
                             run=current_connection_loop().run,
                         )
 
@@ -2603,12 +2602,13 @@ class ProvisaFlightServer(
             raise
 
     async def _native_read_in_slot(self, plan, params: list):  # REQ-1905
-        """A buffered read of the plan's own source, holding a stream slot for the read. Called by
-        the response cache only on a MISS, so a HIT takes no slot."""
+        """A buffered read of the plan's own source with ``params``, holding a stream slot for the
+        read. Called by the response cache only on a MISS, so a HIT takes no slot."""
         release = self._acquire_stream_slot()
         try:
+            pools = self._state.source_pools
             return await self._state.federation_engine.execute_native(
-                self._state.source_pools, plan.source_id, plan.sql, params
+                pools, plan.source_id, plan.bound_statement(pools, params)
             )
         finally:
             release()

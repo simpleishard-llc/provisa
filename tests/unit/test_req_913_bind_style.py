@@ -12,16 +12,14 @@
 parameter node in the target driver's bind style at the one render, and the wrappers a driver
 runs a statement in are tree wrappers applied before it.
 
-Each test binds one statement both ways: on the tree (``transpile_bound``) and with the driver's
-current text rewrite over ``transpile``'s text. The two give the same text and the same values in
-the same order. A ``$1`` inside a string literal is text, which the tree leaves as it is and the
-text rewrites do not."""
+Each driver's statement is written on the tree (``transpile_bound``): its text and its values in
+the order the driver binds them. The drivers keep no text rewrite (amended 2026-12-04, ORDER AND
+NATIVE STATEMENTS): a ``$1`` inside a string literal or a comment is text, never a placeholder."""
 
 # Requirements: REQ-913
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Any
 
@@ -30,19 +28,11 @@ import pytest
 import sqlglot
 import sqlglot.expressions as exp
 
-from provisa.compiler.params import (
-    ParametersDoNotFit,
-    bind_positionally,
-    substitute_positional_placeholders,
-)
+from provisa.compiler.params import ParametersDoNotFit, bind_positionally
 from provisa.executor import trino_write
-from provisa.executor.drivers.athena import _to_pyformat
-from provisa.executor.drivers.oracle_arrow import _CAST_IN_DATABASE, _cast_select
-from provisa.executor.drivers.postgresql import _exec_args
-from provisa.executor.drivers.sqlalchemy_driver import _to_named_params
-from provisa.executor.drivers.zoned import _zoned_select
+from provisa.executor.drivers.oracle_arrow import _CAST_IN_DATABASE
 from provisa.executor.trino_flight import bound_statement, render_param
-from provisa.federation.clickhouse_runtime import _parameter_type, bind_parameters
+from provisa.federation.clickhouse_runtime import _parameter_type
 from provisa.transpiler import bind_style
 from provisa.transpiler.bind_style import BindStyle, BoundStatement
 from provisa.transpiler.transpile import transpile, transpile_bound
@@ -57,65 +47,109 @@ STATEMENT = (
 )
 VALUES: list[Any] = [10, "it's", 2.5]
 
-#: Each driver's text rewrite of ``transpile``'s text, as the driver writes it today.
-Rewrite = Callable[[str, list[Any]], tuple[str, Any]]
-
-
-def _psycopg(text: str, values: list[Any]) -> tuple[str, Any]:
-    return _exec_args(text, values)
-
-
-def _athena(text: str, values: list[Any]) -> tuple[str, Any]:
-    # SQLGlot's athena dialect writes a parameter @N, which _to_pyformat (written for $N) does not
-    # read; the statement it binds is the one with its parameters written $N.
-    return _to_pyformat(text.replace("@", "$"), values)
-
-
-def _sqlalchemy(text: str, values: list[Any]) -> tuple[str, Any]:
-    return _to_named_params(text, values)
-
-
-def _clickhouse_connect(text: str, values: list[Any]) -> tuple[str, Any]:
-    # clickhouse.ClickHouseDriver.execute
-    bound = substitute_positional_placeholders(text, values, lambda i: f"%(p{i})s")
-    return bound, {f"p{i}": v for i, v in enumerate(values, start=1)}
-
-
-def _clickhouse_typed(text: str, values: list[Any]) -> tuple[str, Any]:
-    return bind_parameters(text, values)
-
 
 def _qmark(text: str, values: list[Any]) -> tuple[str, Any]:
-    # sqlserver.SQLServerDriver, trino_write.execute_ctas_redirect
+    # trino_write.execute_ctas_redirect's binding of the Trino statement
     return bind_positionally(text, values, "?")
 
 
-def _mysql(text: str, values: list[Any]) -> tuple[str, Any]:
-    # mysql.MySQLDriver
-    return bind_positionally(text.replace("%", "%%"), values, "%s")
+_CH_TYPED = bind_style.clickhouse_typed(_parameter_type)
+_SNOWFLAKE_TEXT = (
+    'WITH "x" AS (SELECT "a", "b" FROM "t" WHERE "a" = :p2) SELECT "a" % 2 AS "m", "b" FROM "x" '
+    'JOIN "u" ON "u"."k" = :p1 WHERE "b" LIKE \'a%\\:z\' AND "x"."a" <> :p3 AND "x"."b" = :p2 '
+    'ORDER BY "a" LIMIT 5'
+)
+_PERCENT_NAMED = (
+    "WITH x AS (SELECT a, b FROM t WHERE a = %(p2)s) SELECT a %% 2 AS m, b FROM x JOIN u ON "
+    "u.k = %(p1)s WHERE b LIKE 'a%%:z' AND x.a <> %(p3)s AND x.b = %(p2)s ORDER BY a LIMIT 5"
+)
+_BY_NUMBER = (10, "it's", 2.5)
+_BY_OCCURRENCE = ("it's", 10, 2.5, "it's")
 
-
-def _oracle(text: str, values: list[Any]) -> tuple[str, Any]:
-    # oracle.OracleDriver
-    return bind_positionally(text, values, lambda k: f":{k}")
-
-
-DRIVERS: list[tuple[str, str, BindStyle, Rewrite]] = [
-    ("psycopg", "postgres", bind_style.PYFORMAT, _psycopg),
-    ("pyathena", "athena", bind_style.PYFORMAT, _athena),
-    ("sqlalchemy", "postgres", bind_style.NAMED, _sqlalchemy),
-    ("sqlalchemy-snowflake", "snowflake", bind_style.NAMED, _sqlalchemy),
-    ("clickhouse-connect", "clickhouse", bind_style.CLICKHOUSE_CONNECT, _clickhouse_connect),
+#: Each driver: its dialect, its bind style, and the statement written for it with VALUES.
+DRIVERS: list[tuple[str, str, BindStyle, str, tuple[Any, ...]]] = [
+    ("psycopg", "postgres", bind_style.PYFORMAT, _PERCENT_NAMED, _BY_NUMBER),
+    ("pyathena", "athena", bind_style.PYFORMAT, _PERCENT_NAMED, _BY_NUMBER),
+    (
+        "sqlalchemy",
+        "postgres",
+        bind_style.NAMED,
+        "WITH x AS (SELECT a, b FROM t WHERE a = :p2) SELECT a % 2 AS m, b FROM x JOIN u ON "
+        "u.k = :p1 WHERE b LIKE 'a%\\:z' AND x.a <> :p3 AND x.b = :p2 ORDER BY a LIMIT 5",
+        _BY_NUMBER,
+    ),
+    ("sqlalchemy-snowflake", "snowflake", bind_style.NAMED, _SNOWFLAKE_TEXT, _BY_NUMBER),
+    # clickhouse-connect formats the statement with Python's % when values are sent: the
+    # literal % is doubled, as for psycopg.
+    ("clickhouse-connect", "clickhouse", bind_style.CLICKHOUSE_CONNECT, _PERCENT_NAMED, _BY_NUMBER),
     (
         "clickhouse-server",
         "clickhouse",
-        bind_style.clickhouse_typed(_parameter_type),
-        _clickhouse_typed,
+        _CH_TYPED,
+        "WITH x AS (SELECT a, b FROM t WHERE a = {p2:String}) SELECT a % 2 AS m, b FROM x JOIN u "
+        "ON u.k = {p1:Int64} WHERE b LIKE 'a%:z' AND x.a <> {p3:Float64} AND x.b = {p2:String} "
+        "ORDER BY a LIMIT 5",
+        _BY_NUMBER,
     ),
-    ("pyodbc", "tsql", bind_style.QMARK, _qmark),
-    ("trino", "trino", bind_style.QMARK, _qmark),
-    ("mysql", "mysql", bind_style.FORMAT, _mysql),
-    ("oracledb", "oracle", bind_style.NUMERIC, _oracle),
+    (
+        "pyodbc",
+        "tsql",
+        bind_style.QMARK,
+        "WITH x AS (SELECT a AS a, b AS b FROM t WHERE a = ?) SELECT TOP 5 a % 2 AS m, b FROM x "
+        "JOIN u ON u.k = ? WHERE b LIKE 'a%:z' AND x.a <> ? AND x.b = ? ORDER BY CASE WHEN a IS "
+        "NULL THEN 1 ELSE 0 END, a",
+        _BY_OCCURRENCE,
+    ),
+    (
+        "trino",
+        "trino",
+        bind_style.QMARK,
+        "WITH x AS (SELECT a, b FROM t WHERE a = ?) SELECT a % 2 AS m, b FROM x JOIN u ON u.k = ? "
+        "WHERE b LIKE 'a%:z' ESCAPE '\\' AND x.a <> ? AND x.b = ? ORDER BY a LIMIT 5",
+        _BY_OCCURRENCE,
+    ),
+    (
+        "mysql",
+        "mysql",
+        bind_style.FORMAT,
+        "WITH x AS (SELECT a, b FROM t WHERE a = %s) SELECT a %% 2 AS m, b FROM x JOIN u ON "
+        "u.k = %s WHERE b LIKE 'a%%:z' AND x.a <> %s AND x.b = %s ORDER BY CASE WHEN a IS NULL "
+        "THEN 1 ELSE 0 END, a LIMIT 5",
+        _BY_OCCURRENCE,
+    ),
+    (
+        "oracledb",
+        "oracle",
+        bind_style.NUMERIC,
+        'WITH "x" AS (SELECT "a", "b" FROM "t" WHERE "a" = :1) SELECT MOD("a", 2) AS "m", "b" '
+        'FROM "x" JOIN "u" ON "u"."k" = :2 WHERE "b" LIKE \'a%:z\' AND "x"."a" <> :3 AND '
+        '"x"."b" = :4 ORDER BY "a" FETCH FIRST 5 ROWS ONLY',
+        _BY_OCCURRENCE,
+    ),
+    (
+        "duckdb",
+        "duckdb",
+        bind_style.DOLLAR,
+        "WITH x AS (SELECT a, b FROM t WHERE a = $2) SELECT a % 2 AS m, b FROM x JOIN u ON "
+        "u.k = $1 WHERE b LIKE 'a%:z' ESCAPE '\\' AND x.a <> $3 AND x.b = $2 ORDER BY a LIMIT 5",
+        _BY_NUMBER,
+    ),
+    (
+        "databricks",
+        "databricks",
+        bind_style.DATABRICKS,
+        "WITH x AS (SELECT a, b FROM t WHERE a = :p2) SELECT a % 2 AS m, b FROM x JOIN u ON "
+        "u.k = :p1 WHERE b LIKE 'a%:z' AND x.a <> :p3 AND x.b = :p2 ORDER BY a NULLS LAST LIMIT 5",
+        _BY_NUMBER,
+    ),
+    (
+        "bigquery",
+        "bigquery",
+        bind_style.BIGQUERY,
+        "WITH x AS (SELECT a, b FROM t WHERE a = @p2) SELECT MOD(a, 2) AS m, b FROM x JOIN u ON "
+        "u.k = @p1 WHERE b LIKE 'a%:z' AND x.a <> @p3 AND x.b = @p2 ORDER BY a NULLS LAST LIMIT 5",
+        _BY_NUMBER,
+    ),
 ]
 
 
@@ -133,20 +167,18 @@ def _bound(
     return transpile_bound(_tree(sql), dialect, style, values, generated=False, **kw)
 
 
-def _driver_values(style: BindStyle, driver: Any) -> list[Any] | dict[str, Any]:
-    return list(driver) if style.positional else dict(driver)
-
-
 @pytest.mark.parametrize(
-    ("dialect", "style", "rewrite"), [d[1:] for d in DRIVERS], ids=[d[0] for d in DRIVERS]
+    ("dialect", "style", "text", "values"),
+    [d[1:] for d in DRIVERS],
+    ids=[d[0] for d in DRIVERS],
 )
-def test_bound_statement_is_the_drivers_rewrite(
-    dialect: str, style: BindStyle, rewrite: Rewrite
+def test_the_statement_is_written_for_each_drivers_bind_style(
+    dialect: str, style: BindStyle, text: str, values: tuple[Any, ...]
 ) -> None:
     bound = _bound(dialect, style, VALUES)
-    text, driver = rewrite(_text(dialect), VALUES)
     assert bound.text == text
-    assert bound.parameters == _driver_values(style, driver)
+    assert bound.values == values
+    assert bound.args(style) == (text, bound.parameters)
 
 
 def test_positional_values_follow_the_written_text() -> None:
@@ -166,17 +198,13 @@ IN_A_LITERAL = "SELECT a FROM t WHERE a = $1 AND b = '$1' AND c = 'x@1'"
 
 
 @pytest.mark.parametrize(
-    ("dialect", "style", "rewrite"), [d[1:] for d in DRIVERS], ids=[d[0] for d in DRIVERS]
+    ("dialect", "style"), [d[1:3] for d in DRIVERS], ids=[d[0] for d in DRIVERS]
 )
-def test_a_placeholder_in_a_string_literal_stays_text(
-    dialect: str, style: BindStyle, rewrite: Rewrite
-) -> None:
+def test_a_placeholder_in_a_string_literal_stays_text(dialect: str, style: BindStyle) -> None:
     bound = _bound(dialect, style, [7], IN_A_LITERAL)
     assert "'$1'" in bound.text
     assert "'x@1'" in bound.text
-    # The driver's text rewrite matches but for the literal it rewrote as a placeholder.
-    text, _ = rewrite(_text(dialect, IN_A_LITERAL), [7])
-    assert "'$1'" not in text or "'x@1'" not in text
+    assert len(bound.values) == 1
 
 
 def test_trino_execute_immediate_is_the_flight_drivers_statement() -> None:
@@ -228,13 +256,16 @@ def test_oracle_cast_select_is_the_arrow_drivers_form() -> None:
         WRAPPED,
         wrap=lambda tree: bind_style.oracle_cast_select(tree, forms),
     )
-    text, values = _oracle(_cast_select(_text("oracle", WRAPPED), described), WRAPPED_VALUES)
-    assert bound.text == text
-    assert list(bound.values) == values
+    assert bound.text == (
+        'WITH provisa_read (c0, c1, c2, c3, c4) AS (SELECT "a", "b", "c", "d", "e" FROM "t" '
+        'WHERE "a" = :1 AND "f" = :2 AND "g" = :3) SELECT c0, CAST(c1 AS TIMESTAMP WITH LOCAL '
+        "TIME ZONE) AS c1, JSON_SERIALIZE(c2 RETURNING CLOB) AS c2, XMLSERIALIZE(CONTENT c3 AS "
+        "CLOB) AS c3, CAST(c4 AS VARCHAR2(4000)) AS c4 FROM provisa_read"
+    )
+    assert bound.values == (3, "x", 3)
 
 
 def test_oracle_cast_select_without_casts_is_the_statement() -> None:
-    described = [SimpleNamespace(type_code=oracledb.DB_TYPE_NUMBER, name="A")]
     bound = _bound(
         "oracle",
         bind_style.NUMERIC,
@@ -242,9 +273,7 @@ def test_oracle_cast_select_without_casts_is_the_statement() -> None:
         WRAPPED,
         wrap=lambda tree: bind_style.oracle_cast_select(tree, [None]),
     )
-    assert (
-        bound.text == _oracle(_cast_select(_text("oracle", WRAPPED), described), WRAPPED_VALUES)[0]
-    )
+    assert bound.text == _bound("oracle", bind_style.NUMERIC, WRAPPED_VALUES, WRAPPED).text
 
 
 def test_zoned_select_is_the_zoned_drivers_form() -> None:
@@ -257,11 +286,12 @@ def test_zoned_select_is_the_zoned_drivers_form() -> None:
         WRAPPED,
         wrap=lambda tree: bind_style.zoned_select(tree, zoned),
     )
-    zoned_text = _zoned_select(_text("oracle", WRAPPED), described)
-    assert zoned_text is not None
-    text, values = _oracle(zoned_text, WRAPPED_VALUES)
-    assert bound.text == text
-    assert list(bound.values) == values
+    assert bound.text == (
+        'WITH provisa_zoned (c0, c1, c2, c3, c4) AS (SELECT "a", "b", "c", "d", "e" FROM "t" '
+        'WHERE "a" = :1 AND "f" = :2 AND "g" = :3) SELECT c0, CAST(c1 AS TIMESTAMP WITH LOCAL '
+        "TIME ZONE) AS c1, c2, c3, c4 FROM provisa_zoned"
+    )
+    assert bound.values == (3, "x", 3)
 
 
 def test_trino_ctas_is_the_redirects_form() -> None:
@@ -341,14 +371,13 @@ def test_bare_placeholders_bind_in_order() -> None:
 
 
 def test_a_statement_without_parameters_writes_as_transpile_writes_it() -> None:
+    # A statement with no values is run by its driver as its text, unformatted: no escape.
     sql = "SELECT a % 2 FROM t WHERE b LIKE 'a%'"
-    for _name, dialect, style, _rewrite in DRIVERS:
+    for _name, dialect, style, _text_, _values in DRIVERS:
         bound = _bound(dialect, style, [], sql)
-        expected = _text(dialect, sql)
-        if style.percent_escaped:
-            expected = expected.replace("%", "%%")
-        assert bound.text == expected
+        assert bound.text == _text(dialect, sql)
         assert bound.values == ()
+        assert bound.args(style) == (bound.text,)
 
 
 ROUTINES = "SELECT point(1, 2) <-> point($1, 4) AS d FROM t WHERE a = $1"

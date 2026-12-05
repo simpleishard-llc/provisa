@@ -327,17 +327,21 @@ async def _insert_rows(
             exp.Parameter(this=exp.Literal.number(i)) for i in range(1, len(col_names) + 1)
         ]
     )
-    sql = exp.insert(
+    insert = exp.insert(
         exp.Values(expressions=[placeholders]),
         exp.table_(table, db=schema, quoted=True),
         columns=[exp.to_identifier(c, quoted=True) for c in col_names],
-    ).sql(dialect="postgres")
+    )
+    # REQ-913: lowered once for the source; each row's values bound at its own render.
+    pools = _state.source_pools  # type: ignore[union-attr]
+    lowered = pools.lowered(source_id, insert)
+    style = pools.bind_style(source_id)
 
     inserted = 0
     for row in rows:
         values = list(row[: len(col_names)])
         values.extend([None] * (len(col_names) - len(values)))  # a short CSV row: NULL columns
-        await execute_direct(_state.source_pools, source_id, sql, values)  # type: ignore[union-attr]
+        await execute_direct(pools, source_id, lowered.bound(style, values))
         inserted += 1
     return inserted
 

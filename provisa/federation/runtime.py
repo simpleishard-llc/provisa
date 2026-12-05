@@ -39,6 +39,7 @@ if TYPE_CHECKING:
     from provisa.federation.engine import FederationEngine
     from provisa.federation.execution_auth import ExecutionAuthorization
     from provisa.mv.models import TableIdentity
+    from provisa.transpiler.bind_style import BoundStatement
     from provisa.transpiler.router import RouteDecision
 
 log = logging.getLogger(__name__)
@@ -403,13 +404,13 @@ class EngineRuntime:  # REQ-825, REQ-840
         self,
         source_pools: Any,
         source_id: str,
-        sql: str,
-        params: list | None = None,
+        statement: "BoundStatement",
         span_attrs: dict[str, str] | None = None,
         *,
         reports_generated: bool = False,
     ) -> QueryResult:
-        """DIRECT terminal (REQ-825): execute on a single reachable source's native driver.
+        """DIRECT terminal (REQ-825): execute on a single reachable source's native driver the
+        statement written for it (REQ-913: ``transpile.Lowered.bound``).
 
         ``span_attrs`` carries the governed plan's OTel attributes so the DIRECT terminal is
         observable on the same footing as ENGINE (REQ-1425). ``reports_generated``: the write's
@@ -420,8 +421,7 @@ class EngineRuntime:  # REQ-825, REQ-840
         return await execute_direct(
             source_pools,
             source_id,
-            sql,
-            params,
+            statement,
             span_attrs,
             reports_generated=reports_generated,
         )
@@ -430,8 +430,7 @@ class EngineRuntime:  # REQ-825, REQ-840
         self,
         source_pools: Any,
         source_id: str,
-        sql: str,
-        params: list | None,
+        statement: "BoundStatement",
         *,
         run: Callable[[Coroutine[Any, Any, Any]], Any],
     ) -> ResultStream:
@@ -456,7 +455,7 @@ class EngineRuntime:  # REQ-825, REQ-840
         from provisa.executor.result import ArrowStreamResult, StreamingQueryResult
         from provisa.federation.runtime_support import _STREAM_BATCH_ROWS
 
-        ds = run(open_direct_stream(source_pools, source_id, sql, params))
+        ds = run(open_direct_stream(source_pools, source_id, statement))
 
         released = [False]
 
@@ -1011,7 +1010,9 @@ class EngineRuntime:  # REQ-825, REQ-840
         extra_table_attrs: list[dict[str, str]] | None = None,
         authorization: "ExecutionAuthorization | None" = None,
     ) -> QueryResult:
-        """Dispatch a decided route to its terminal: DIRECT native driver, else ENGINE (REQ-825)."""
+        """Dispatch a decided route to its terminal: DIRECT native driver, else ENGINE (REQ-825).
+        On the DIRECT route ``sql`` is PostgreSQL SQL, lowered for the source and written for its
+        driver with ``params`` (``SourcePool.bound``, REQ-913)."""
         from provisa.transpiler.router import Route
 
         if (
@@ -1019,8 +1020,9 @@ class EngineRuntime:  # REQ-825, REQ-840
             and decision.source_id
             and source_pools.has(decision.source_id)
         ):
+            statement = source_pools.bound(decision.source_id, sql, params or [])
             return await self.execute_native(
-                source_pools, decision.source_id, sql, params, span_attrs
+                source_pools, decision.source_id, statement, span_attrs
             )
         return await self.execute_engine(
             sql,
