@@ -8781,7 +8781,7 @@
     registered as a command, not only a function: it is invoked in the form its source''s dialect requires
     (CALL in PostgreSQL, MySQL, MariaDB and Db2; EXEC in SQL Server and Sybase; a procedure call in Oracle),
     never as SELECT * FROM. A procedure is exposed as a mutation. Its result is the result set it returns;
-    a procedure that returns none gives its OUT parameters as one row, or an empty result when it has none.'
+    a procedure that returns none gives its OUT parameters as one row, or an empty result when it has none. (Amended 2026-12-05, maintainer question, recommended option applied, A READ COMMAND IS A READ:) A command of kind query whose result is a typed list or object (provisa.list_metrics and the other built-in reads included) is a read field, not an action: it is never called an action in the schema, errors or UI, and it shares a GraphQL query with table fields, each root field answered by its own path and merged into one response, as GraphQL allows. Only a mutation command is an action field, and a request may still not mix action fields with table mutations.'
   use_case: Tracked DB functions expose stored procedures as GraphQL mutations so clients use one API
     for all writes.
   code:
