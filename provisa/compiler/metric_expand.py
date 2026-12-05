@@ -138,12 +138,18 @@ def _expression_tables(metric_name: str, parsed: Expr) -> list[str]:
 
 
 def metric_reference_tables(metric_name: str, expression: str) -> list[str]:  # REQ-1319
-    """The semantic tables a metric expression references, in first-reference order.
+    """The semantic tables a metric expression's own columns reference, in first-reference order.
 
     Public wrapper over the expansion path's reference extraction so schema projection
-    (the GraphQL ``metrics`` block) shares one parser with query expansion (REQ-1317).
+    (the GraphQL ``metrics`` block) shares one parser with query expansion (REQ-1317). A metric
+    composed of other metrics by ``metric('name')`` (REQ-1318) may name no column of its own and
+    then references no table directly: its tables are its referenced metrics'
+    (:func:`metric_read_tables`).
     """
-    return _expression_tables(metric_name, _parse_expression(metric_name, expression))
+    parsed = _parse_expression(metric_name, expression)
+    if _metric_calls(parsed) and not any(True for _ in parsed.find_all(exp.Column)):
+        return []
+    return _expression_tables(metric_name, parsed)
 
 
 def _metric_calls(parsed: Expr) -> list[str]:
@@ -207,6 +213,93 @@ def metric_read_tables(  # REQ-1319
 
     visit(name, expression, from_fact, ())
     return seen
+
+
+def _inline_metric_calls(
+    name: str,
+    current: str,
+    parsed: Expr,
+    metrics: Mapping[str, "Metric"],
+    path: tuple[str, ...],
+) -> Expr:
+    """``parsed`` (metric ``current``'s expression) with every ``metric('ref')`` call replaced by
+    ref's parenthesized expression, itself expanded, to any depth. An unknown name or a reference
+    cycle is a hard error naming it, as :func:`metric_read_tables` refuses them."""
+    for node in list(parsed.find_all(exp.Anonymous)):
+        if node.name.lower() != "metric":
+            continue
+        args = node.expressions
+        if len(args) != 1 or not (isinstance(args[0], exp.Literal) and args[0].is_string):
+            raise ValueError(
+                f"metric() takes exactly one string literal argument, got "
+                f"{node.sql(dialect=_DIALECT)!r}"
+            )
+        ref = args[0].this
+        trail = (*path, current)
+        if ref in trail:
+            raise ValueError(
+                f"metric {name!r}: references form a cycle: {' -> '.join((*trail, ref))}"
+            )
+        referenced = metrics.get(ref)
+        if referenced is None:
+            raise ValueError(f"metric {current!r}: unknown metric {ref!r} in metric() call")
+        body = _inline_metric_calls(
+            name, ref, _parse_expression(ref, referenced.expression), metrics, trail
+        )
+        replacement = exp.paren(body)
+        if node is parsed:
+            parsed = replacement
+        else:
+            node.replace(replacement)
+    return parsed
+
+
+def inlined_metric_expression(  # REQ-1318, REQ-1319
+    name: str, expression: str, metrics: Mapping[str, "Metric"]
+) -> Expr:
+    """Metric ``name``'s ``expression`` with every metric it references by ``metric('ref')``
+    expanded in place, to any depth, so it reads only semantic columns. Unknown names and
+    reference cycles are hard errors naming them."""
+    return _inline_metric_calls(name, name, _parse_expression(name, expression), metrics, ())
+
+
+def _metric_facts(
+    name: str,
+    current: str,
+    metric: "Metric",
+    metrics: Mapping[str, "Metric"],
+    found: dict[str, list[str]],
+) -> None:
+    """Record, in ``found`` (fact -> metrics), the fact each metric ``current`` is composed of
+    aggregates over: a metric's ``from_fact``, else the first table its own columns name. A metric
+    of only ``metric()`` calls has no fact of its own. Called after :func:`inlined_metric_expression`
+    has refused unknown names and cycles."""
+    parsed = _parse_expression(current, metric.expression)
+    own = [col.table for col in parsed.find_all(exp.Column) if col.table]
+    fact = metric.from_fact if metric.from_fact is not None else (own[0] if own else None)
+    if fact is not None and current not in found.setdefault(fact, []):
+        found[fact].append(current)
+    for ref in _metric_calls(parsed):
+        _metric_facts(name, ref, metrics[ref], metrics, found)
+
+
+def composed_metric_expression(  # REQ-1318, REQ-1319
+    name: str, metric: "Metric", metrics: Mapping[str, "Metric"]
+) -> Expr:
+    """Metric ``name``'s expression ready to aggregate at one grain: its ``metric()`` references
+    expanded (:func:`inlined_metric_expression`). Every metric it is composed of must aggregate
+    over one fact, so all of them group at the caller's grain in one SELECT; metrics of different
+    facts are refused by name (the expansion would join one fact's rows to the other's)."""
+    inlined = inlined_metric_expression(name, metric.expression, metrics)
+    found: dict[str, list[str]] = {}
+    _metric_facts(name, name, metric, metrics, found)
+    if len(found) > 1:
+        said = "; ".join(f"{fact}: {', '.join(names)}" for fact, names in sorted(found.items()))
+        raise ValueError(
+            f"metric {name!r}: combines metrics of different facts ({said}); a metric composed "
+            "of metrics reads them from one fact"
+        )
+    return inlined
 
 
 def inline_metric_sql(  # REQ-1319
@@ -460,7 +553,8 @@ def expand_metric_query(  # REQ-1317
     if metric is None:
         raise ValueError(f"unknown metric {metric_name!r} (metrics.{metric_name})")
 
-    parsed_expr = _parse_expression(metric_name, metric.expression)
+    # REQ-1318/REQ-1319: a metric composed of metrics by metric('name') reads their expressions.
+    parsed_expr = composed_metric_expression(metric_name, metric, metrics)
     base_tables = _metric_base_tables([(metric_name, parsed_expr)], tables, context="metric query")
     plan = _JoinPlan(base_tables[0], tables, relationships)
     for extra in base_tables[1:]:
@@ -558,7 +652,7 @@ def generate_view_metrics_sql(  # REQ-1318
         metric = metrics.get(name)
         if metric is None:
             raise ValueError(f"view_metrics: unknown metric {name!r}")
-        named.append((name, _parse_expression(name, metric.expression)))
+        named.append((name, composed_metric_expression(name, metric, metrics)))
 
     base_tables = _metric_base_tables(named, tables, context="view_metrics")
     plan = _JoinPlan(base_tables[0], tables, relationships)
@@ -616,7 +710,8 @@ def expand_metric_calls_in_sql(  # REQ-1318
         metric = metrics.get(name)
         if metric is None:
             raise ValueError(f"view_sql: unknown metric {name!r} in metric() call")
-        node.replace(exp.paren(_parse_expression(name, metric.expression)))
+        # A metric composed of metrics is expanded through them (REQ-1319).
+        node.replace(exp.paren(composed_metric_expression(name, metric, metrics)))
         if name not in referenced:
             referenced.append(name)
         hit = True
