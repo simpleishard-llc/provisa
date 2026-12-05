@@ -1,0 +1,110 @@
+# Copyright (c) 2026 SimpleIsHard LLC
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""The compiled pipeline entry governs a built JSON_OBJECT as a parse of its text reads it
+(REQ-913).
+
+The Cypher translator builds every JSON object (a node, its properties, an edge) as an Anonymous
+``JSON_OBJECT(k1, v1, k2, v2, ...)``. A parse of that text reads it through sqlglot's JSON_OBJECT
+function parser as a JSONObject of key/value pairs; READ's FUNCTIONS table has no JSON_OBJECT
+builder, so calls_as_read left the built call Anonymous. pg_functions then took an Anonymous
+json_object of two arguments for PostgreSQL's ``json_object(keys text[], values text[])``, and
+DuckDB was handed ``CAST(n."num" AS TEXT[])`` (TCK graph observation: "Unimplemented type for
+cast (BIGINT -> VARCHAR[])", "Type VARCHAR with value 'e:1' can't be cast to the destination
+type VARCHAR[]").
+"""
+
+# Requirements: REQ-913
+
+from __future__ import annotations
+
+import pytest
+import sqlglot
+import sqlglot.expressions as exp
+
+from provisa.compiler.params import with_params
+from provisa.compiler.sql_validator import READ, calls_as_read, relation_aliases_as_read
+from provisa.cypher.parser import parse_cypher
+from provisa.gql.label_map import CypherLabelMap, NodeMapping
+from provisa.gql.translator import cypher_to_sql
+from provisa.transpiler.transpile import duckdb_lowered
+
+_T = NodeMapping(
+    label="T",
+    type_name="T",
+    domain_label=None,
+    table_label="T",
+    table_id=1,
+    source_id="s",
+    id_column="id",
+    pk_columns=[],
+    catalog_name="c",
+    schema_name="public",
+    table_name="t",
+    properties={"num": "num"},
+)
+_LABELS = CypherLabelMap(nodes={"T": _T}, relationships={})
+
+
+def _translated(query: str) -> exp.Expr:
+    sql_ast, _, _ = cypher_to_sql(parse_cypher(query), _LABELS, {})
+    return with_params(sql_ast, [])
+
+
+def _on_duckdb(tree: exp.Expr) -> str:
+    return duckdb_lowered(tree, generated=True).sql(dialect="duckdb")
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "MATCH (n:T) RETURN properties(n) AS p",  # one property: JSON_OBJECT of two arguments
+        "MATCH (n:T) RETURN n",
+        "RETURN {a: 1} AS m",
+    ],
+)
+def test_the_governed_tree_renders_on_duckdb_as_the_parse_of_its_text(query):
+    statement = _translated(query)
+    parsed = sqlglot.parse_one(statement.sql(dialect="postgres"), read=READ)
+    read = statement.copy()
+    relation_aliases_as_read(read)
+    read = calls_as_read(read)
+    assert _on_duckdb(read) == _on_duckdb(parsed)
+
+
+def test_a_built_json_object_of_one_pair_is_the_parse_s_key_value_object():
+    built = exp.select(
+        exp.Anonymous(
+            this="JSON_OBJECT", expressions=[exp.Literal.string("num"), exp.column("num")]
+        ).as_("p")
+    )
+    read = calls_as_read(built)
+    parsed = sqlglot.parse_one("SELECT JSON_OBJECT('num', num) AS p", read=READ)
+    assert read == parsed
+    assert "TEXT[]" not in _on_duckdb(read)
+
+
+def test_a_built_empty_json_object_is_the_parse_s():
+    read = calls_as_read(exp.select(exp.Anonymous(this="JSON_OBJECT", expressions=[]).as_("p")))
+    assert read == sqlglot.parse_one("SELECT JSON_OBJECT() AS p", read=READ)
+
+
+def test_a_built_json_object_of_arrays_stays_postgresql_s_call():
+    # json_object(keys text[], values text[]): a parse reads it as PostgreSQL's plain call.
+    built = exp.select(
+        exp.Anonymous(
+            this="json_object",
+            expressions=[
+                exp.Array(expressions=[exp.Literal.string("a")]),
+                exp.Array(expressions=[exp.Literal.string("b")]),
+            ],
+        ).as_("p")
+    )
+    read = calls_as_read(built.copy())
+    assert read == sqlglot.parse_one("SELECT json_object(ARRAY['a'], ARRAY['b']) AS p", read=READ)

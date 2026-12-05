@@ -6333,6 +6333,7 @@ async def _govern_compiled(
         READ,
         as_postgres,
         calls_as_read,
+        lambdas_as_read,
         relation_aliases_as_read,
     )
     from provisa.compiler.stage2 import govern, governed_tree
@@ -6351,6 +6352,9 @@ async def _govern_compiled(
     # json_extract_scalar) by its name alone, which a parse of its text reads as the typed node
     # each engine renders by its own name.
     _compiled_tree = calls_as_read(_compiled_tree)
+    # Its lambdas likewise: the translator reads a member of a lambda's variable (x -> x."a") as
+    # a column of a relation x, which a parse reads as a Dot over the variable.
+    lambdas_as_read(_compiled_tree)
     # Nothing is defined through a query protocol: the compiled path's statements (Flight, gRPC,
     # Cypher, GraphQL, REST) meet the same refusal the raw-SQL path's do, at the same point —
     # parsed, not yet governed (provisa/compiler/definitions.py).

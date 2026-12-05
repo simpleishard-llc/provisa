@@ -118,7 +118,45 @@ def calls_as_read(tree: Any) -> Any:  # REQ-913
     writes the same text but which a parse of that text reads as the typed node (a Transform), the
     node each engine renders by its own name. The statement returned is ``tree``, or the call built
     where the statement is one."""
-    return _calls_built(tree, READ.Parser.FUNCTIONS, READ)
+    return _calls_built(tree, {**READ.Parser.FUNCTIONS, **_PARSED_CALLS}, READ)
+
+
+def lambdas_as_read(tree: exp.Expr) -> None:  # REQ-913
+    """Each lambda's reads of its own variables in ``tree`` held as a parse holds them, in place:
+    a built lambda (the Cypher translator's ``x -> x."a"``) may read a member of its variable as a
+    column of a relation named ``x``, which writes the same text but which a parse of that text
+    reads as a Dot over the variable (sqlglot's parser, _replace_lambda), so no scope check takes
+    the variable for a relation. An inner lambda is read before the lambda holding it, as the
+    parser reads it."""
+    parser = READ.Parser()
+    for node in reversed(list(tree.find_all(exp.Lambda, bfs=False))):
+        node.set("this", parser._replace_lambda(node.this, node.expressions))
+
+
+def _json_object_as_read(args: list[exp.Expr]) -> exp.Expr:  # REQ-913
+    """A built ``JSON_OBJECT(k1, v1, k2, v2, ...)`` as :data:`READ`'s parser reads its text
+    (pg_syntax._pg_json_object): of an array (``'{...}'``, ``ARRAY[...]``) PostgreSQL's plain
+    call; any other SQL's object of key/value pairs, a JSONObject. Its pairs are refused as the
+    parse refuses them: a key with no value."""
+    first: exp.Expr | None = args[0] if args else None
+    while isinstance(first, exp.Binary):  # the call's first token, as of_array reads it
+        first = first.this
+    if isinstance(first, exp.Array) or (
+        isinstance(first, exp.Literal) and first.is_string and first.this.startswith("{")
+    ):
+        return exp.Anonymous(this="json_object", expressions=args)
+    if len(args) % 2:
+        raise ValueError(f"JSON_OBJECT: the key {args[-1].sql()} has no value")
+    pairs = [
+        exp.JSONKeyValue(this=key, expression=value)
+        for key, value in zip(args[::2], args[1::2], strict=True)
+    ]
+    return exp.JSONObject(expressions=pairs, return_type=False, encoding=False)
+
+
+# The calls READ reads with a function parser of its own (FUNCTION_PARSERS), which a built tree
+# names as an Anonymous: each built as that parser builds the call's text (calls_as_read).
+_PARSED_CALLS: Mapping[str, Any] = {"JSON_OBJECT": _json_object_as_read}
 
 
 def _calls_built(tree: Any, functions: Mapping[str, Any], dialect: type[Postgres]) -> Any:
