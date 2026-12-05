@@ -267,7 +267,24 @@ def relation_aliases_as_read(tree: exp.Expr) -> None:  # REQ-913
     """Each relation's alias in ``tree`` held as a parse holds it: a built tree may carry it as a
     bare identifier (SQLGlot's ``alias_`` on a table, as the Cypher translator builds its FROM
     items), which writes the same text but which a parse of that text reads as a TableAlias, the
-    node the scope checks name a relation by."""
+    node the scope checks name a relation by.
+
+    A scalar subquery a select list names is no relation: SQLGlot's ``alias_`` (``.as_``) holds
+    its name on the subquery itself, where a parse of ``(SELECT ...) AS x`` holds an Alias over the
+    subquery, the node every stage reads a result column's name from (name_as_postgres renamed
+    the built one ``?column?``)."""
+    # Innermost first: an outer projection is rebuilt over its inner ones already read.
+    for node in reversed(list(tree.find_all(exp.Subquery, bfs=False))):
+        alias = node.args.get("alias")
+        if (
+            alias is None
+            or node.arg_key != "expressions"
+            or not isinstance(node.parent, exp.Select)
+        ):
+            continue
+        name = alias.this if isinstance(alias, exp.TableAlias) else alias
+        node.set("alias", None)
+        node.replace(exp.Alias(this=node.copy(), alias=name))
     for node in tree.find_all(*_ALIASED_RELATIONS):
         alias = node.args.get("alias")
         if isinstance(alias, exp.Identifier):
