@@ -37,7 +37,6 @@
 ["provisa/federation/pg_runtime.py", "PgFederationRuntime.write_result_csv", "fstring", 1, "ast-pipeline-builders"],
 ["provisa/federation/pg_runtime.py", "_psycopg2_exec_args", "str-replace", 1, "ast-pipeline-builders"],
 ["provisa/federation/query_residency.py", "home_view_read", "fstring", 1, "ast-pipeline-builders"],
-["provisa/federation/replica_source.py", "EngineTableSource.batches", "fstring", 1, "ast-pipeline-builders"],
 ["provisa/federation/replica_target.py", "pg_statement_copy", "fstring", 1, "ast-pipeline-builders"],
 ["provisa/federation/row_filter.py", "replace_filtered_rows", "parse-text", 2, "ast-pipeline-builders"],
 ["provisa/federation/row_filter.py", "spool_filtered_rows", "parse-text", 1, "ast-pipeline-builders"],

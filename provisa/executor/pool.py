@@ -150,16 +150,6 @@ class SourcePool:  # REQ-052, REQ-053
         its driver with ``values``."""
         return self.lowered(source_id, pg_sql).bound(self.bind_style(source_id), values)
 
-    def authored(
-        self,
-        source_id: str,
-        pieces: Sequence[str],
-        values: Sequence[object],  # object-ok: the statement's bound values
-    ) -> BoundStatement:  # REQ-913
-        """A statement written by its author in the source's own SQL around its values, each
-        value's placeholder in the driver's bind style (``BoundStatement.authored``)."""
-        return BoundStatement.authored(pieces, values, self.bind_style(source_id))
-
     def get(self, source_id: str) -> DirectDriver:  # REQ-550
         """Get driver for a source. Raises KeyError if not registered."""
         return self._drivers[source_id]
