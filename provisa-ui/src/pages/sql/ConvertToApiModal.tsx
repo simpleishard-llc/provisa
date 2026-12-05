@@ -1,0 +1,147 @@
+// Copyright (c) 2026 Kenneth Stott
+// Canary: be152771-bba1-41dd-9822-7dbc0761b951
+//
+// This source code is licensed under the Business Source License 1.1
+// found in the LICENSE file in the root directory of this source tree.
+//
+// NOTICE: Use of this software for training artificial intelligence or
+// machine learning models is strictly prohibited without explicit written
+// permission from the copyright holder.
+
+// REQ-2377: the SQL explorer's Convert to API answer: the editor's statement on each other API,
+// a tab per surface. A surface with an equivalent shows it and a link that opens it in that
+// surface's explorer; one with none says which part of the statement has none and why.
+
+import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { useNavigate } from "react-router-dom";
+import { Alert, Button, Code, Group, Loader, Tabs, Text, Title } from "@mantine/core";
+import { ExternalLink } from "lucide-react";
+import { convertSql } from "../../api/admin";
+import { ModalLayout } from "../../components/modal/ModalLayout";
+import { GLYPH } from "../../components/relationships/queryGlyphs";
+import { convertedLinks, type Converted, type ConvertSurface } from "./convertLinks";
+
+const CODE_STYLE = { whiteSpace: "pre-wrap", wordBreak: "break-word" } as const;
+
+type Answer =
+  | { kind: "loading" }
+  | { kind: "error"; message: string }
+  | { kind: "done"; converted: Converted[] };
+
+export function ConvertToApiModal({
+  opened,
+  onClose,
+  sql,
+  role,
+}: {
+  opened: boolean;
+  onClose: () => void;
+  /** The statement to convert: the editor's text when the button was pressed. The modal is
+   *  mounted for one statement and converts it once. */
+  sql: string;
+  role: string;
+}) {
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+  const [answer, setAnswer] = useState<Answer>({ kind: "loading" });
+  const [tab, setTab] = useState<ConvertSurface>("graphql");
+
+  // One conversion per mount: the editor mounts the modal for the statement it converts.
+  useEffect(() => {
+    let live = true;
+    convertSql(sql, role)
+      .then((conversion) => {
+        if (!live) return;
+        const mcpAsk = (tool: string, args: string) => t("commandQuery.mcpAsk", { tool, args });
+        setAnswer({ kind: "done", converted: convertedLinks(conversion, mcpAsk) });
+      })
+      .catch((e: unknown) => {
+        if (live) setAnswer({ kind: "error", message: e instanceof Error ? e.message : String(e) });
+      });
+    return () => {
+      live = false;
+    };
+  }, [sql, role, t]);
+
+  const surfaceName = (s: ConvertSurface) => t(`relationshipRow.queryLinks.surfaces.${s}`);
+
+  return (
+    <ModalLayout
+      opened={opened}
+      onClose={onClose}
+      title={
+        <Title order={4} component="span">
+          {t("sqlConvert.title")}
+        </Title>
+      }
+      size="xl"
+      data-testid="sql-convert-modal"
+    >
+      {answer.kind === "loading" && (
+        <Group gap="xs" role="status">
+          <Loader size="xs" />
+          <Text size="sm">{t("sqlConvert.converting")}</Text>
+        </Group>
+      )}
+      {answer.kind === "error" && (
+        <Alert color="red" role="alert" data-testid="sql-convert-error">
+          {answer.message}
+        </Alert>
+      )}
+      {answer.kind === "done" && (
+        <Tabs value={tab} onChange={(v) => v && setTab(v as ConvertSurface)}>
+          <Tabs.List>
+            {answer.converted.map((c) => (
+              <Tabs.Tab
+                key={c.surface}
+                value={c.surface}
+                leftSection={GLYPH[c.surface]}
+                data-testid={`sql-convert-tab-${c.surface}`}
+                c={"text" in c ? undefined : "dimmed"}
+              >
+                {surfaceName(c.surface)}
+              </Tabs.Tab>
+            ))}
+          </Tabs.List>
+          {answer.converted.map((c) => (
+            <Tabs.Panel key={c.surface} value={c.surface} pt="sm">
+              {"text" in c ? (
+                <>
+                  <Code block style={CODE_STYLE} data-testid={`sql-convert-query-${c.surface}`}>
+                    {c.text}
+                  </Code>
+                  <Group justify="flex-end" mt="sm">
+                    <Button
+                      size="xs"
+                      leftSection={<ExternalLink size={12} />}
+                      data-testid={`sql-convert-open-${c.surface}`}
+                      onClick={() => {
+                        onClose();
+                        navigate(c.link.to, { state: c.link.state });
+                      }}
+                    >
+                      {t("sqlConvert.open", { surface: surfaceName(c.surface) })}
+                    </Button>
+                  </Group>
+                </>
+              ) : (
+                <Alert color="gray" data-testid={`sql-convert-none-${c.surface}`}>
+                  <Text size="sm">
+                    {t("sqlConvert.noEquivalent", { surface: surfaceName(c.surface) })}
+                  </Text>
+                  <Code block style={CODE_STYLE} mt="xs">
+                    {c.clause}
+                  </Code>
+                  <Text size="sm" mt="xs">
+                    {c.reason}
+                  </Text>
+                </Alert>
+              )}
+            </Tabs.Panel>
+          ))}
+        </Tabs>
+      )}
+    </ModalLayout>
+  );
+}

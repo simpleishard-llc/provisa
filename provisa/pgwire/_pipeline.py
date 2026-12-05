@@ -612,11 +612,7 @@ async def _optimize_and_route(
         forced=()
         if is_mutation
         else _forced_engine(routed, _view, _rewrites, ctx, state, table_ids),
-        **(
-            {}
-            if is_mutation
-            else await _proxy_plan(routed, governed_sql, governed_tree, ctx, state, table_ids)
-        ),
+        **({} if is_mutation else await _proxy_plan(routed, governed_tree, ctx, state, table_ids)),
     )
     if routed == {"provisa-admin"} and current_catalog_request.get() is not None:
         # REQ-2190: a catalog statement reads the meta domain, and the store that holds meta answers
@@ -752,14 +748,14 @@ def _forced_engine(
 
 async def _proxy_plan(
     routed: set[str],
-    governed_sql: str,
     governed_tree: Any,
     ctx: Any,
     state: Any,
     table_ids: tuple[int, ...],
 ) -> dict[str, Any]:
     """The trusted_to_answer gate's input (REQ-863, REQ-1756): whether the one source's proxy
-    plans the statement's read as its complete dataset, and if not, why."""
+    plans the statement's read as its complete dataset, and if not, why. The proxy reads the
+    governed statement's tree (REQ-913, connector_contract.Read) and never changes it."""
     if len(routed) != 1:
         return {}
     (sid,) = routed
@@ -790,7 +786,7 @@ async def _proxy_plan(
         Read(
             table=tables[0],
             name=tables[0]["table_name"],
-            statement=governed_sql,
+            statement=governed_tree,
             source_id=sid,
         ),
         ctx,

@@ -251,6 +251,24 @@ def test_equal_normalized_names_resolve_to_one_hub_row_at_a_lower_score(con):
     assert _values(con, "name") == [(key, None, "alphabet", False, None)]
 
 
+def test_names_in_other_scripts_resolve_by_their_own_letters(con):
+    # A name in another script is a name: two different ones are two hub rows, never one row
+    # merged under an empty or suffix-only fold, and each keeps its own spelling.
+    con.execute("CREATE TABLE vendors (vname VARCHAR)")
+    con.execute("INSERT INTO vendors VALUES ('トヨタ Inc'), ('中国银行 Inc'), ('Газпром')")
+    _refresh(con, [_g("ap", "vendors", "vname", "name")])
+    assert sorted(d for _k, d, *_ in _hub(con)) == ["Газпром", "トヨタ Inc", "中国银行 Inc"]
+
+
+def test_an_accented_name_resolves_with_its_plain_spelling(con):
+    con.execute("UPDATE customers SET name = 'Société Générale SA'")
+    con.execute("CREATE TABLE vendors (vname VARCHAR)")
+    con.execute("INSERT INTO vendors VALUES ('SOCIETE GENERALE')")
+    _refresh(con, [_g("crm", "customers", "name", "name"), _g("ap", "vendors", "vname", "name")])
+    [(key, *_)] = _hub(con)
+    assert _values(con, "name") == [(key, None, "societe generale", False, None)]
+
+
 def test_a_name_reaching_an_identified_row_scores_below_the_identifier(con):
     con.execute("CREATE TABLE gleif (lei VARCHAR, legal_name VARCHAR)")
     con.execute("INSERT INTO gleif VALUES ('5493 0012', 'Google LLC')")
@@ -1602,3 +1620,183 @@ def test_a_closed_entitys_row_links_by_its_earliest_rung(con):
     [link] = _links(con, "tax")
     assert link[3] == _hub_of(con, "reg", "LEI-2")
     assert link[5] == "exact"
+
+
+# -- REQ-2281 (amended 2026-12-04, A HIGHER-CONFIDENCE MATCH IS FINAL; THE RUNG IS RECORDED) -------
+#
+# Each link stores the rung that resolved its record beside its score: an identifier (with its key
+# space), a row locator (identity relationship or crosswalk, with its space), an authoritative key
+# (with its table), a name match or a probabilistic match; a record alone in its hub row is
+# unresolved. An exact identifier match is told from an exact name match by its rung.
+
+
+def _rungs(con, domain, entity="party"):
+    return con.execute(
+        "SELECT source_column, raw_value, match, rung, rung_key_space "
+        f"FROM \"links_{domain}\" WHERE entity = '{entity}' ORDER BY source_column, raw_value, "
+        "match, rung"
+    ).fetchall()
+
+
+def _every_link_has_a_rung(con, *domains):
+    for d in domains:
+        [(missing,)] = con.execute(
+            f'SELECT COUNT(*) FROM "links_{d}" WHERE rung IS NULL'
+        ).fetchall()
+        assert missing == 0, d
+
+
+def test_a_row_locator_records_the_locator_rung_and_its_space(con):
+    _people(con, "persons", [(1, "Acme Corp", None, None), (2, "Acme Corp", None, None)])
+    con.execute("CREATE TABLE notes (id INTEGER, person_id INTEGER, note VARCHAR)")
+    con.execute("INSERT INTO notes VALUES (10, 1, 'first'), (11, 2, 'second')")
+    space = "persons.id"
+    groundings = [
+        _p("crm", "persons", "pname", "name", locators=(("id", space),)),
+        _p(
+            "crm",
+            "notes",
+            "note",
+            "attribute",
+            "note",
+            survivorship="most_complete",
+            locators=(("person_id", space),),
+        ),
+    ]
+    _refresh(con, groundings)
+    assert {r[3:] for r in _rungs(con, "crm")} == {("locator", space)}
+
+
+def test_a_crosswalk_records_the_locator_rung_and_its_other_key_space_the_identifier_rung(con):
+    _people(con, "persons", [(1, "Acme Corp", None, None), (2, "Acme Corp", None, None)])
+    con.execute("CREATE TABLE xwalk (crm_id INTEGER, lei VARCHAR)")
+    con.execute("INSERT INTO xwalk VALUES (1, 'LEI-1'), (2, 'LEI-2')")
+    con.execute("CREATE TABLE gleif (lei VARCHAR, legal_name VARCHAR)")
+    con.execute("INSERT INTO gleif VALUES ('LEI-1', 'Acme Corp'), ('LEI-2', 'Acme Corp')")
+    space = "persons.id"
+    groundings = [
+        _p("crm", "persons", "pname", "name", locators=(("id", space),)),
+        _g("mdm", "xwalk", "lei", "identifier", "lei", locators=(("crm_id", space),)),
+        _g("ref", "gleif", "lei", "identifier", "lei"),
+        _g("ref", "gleif", "legal_name", "name"),
+    ]
+    _refresh(con, groundings)
+    assert {r[3:] for r in _rungs(con, "crm")} == {("locator", space)}
+    assert {r[3:] for r in _rungs(con, "mdm")} == {("locator", space)}
+    assert {r[3:] for r in _rungs(con, "ref")} == {("identifier", "lei")}
+
+
+def test_an_identifier_records_the_identifier_rung_naming_its_key_space(con):
+    _people(con, "people", [(1, "Acme Corp", "a@x.com", None)])
+    _people(con, "staff", [(1, "ACME CORP", "A@X.COM", None)])
+    _people(con, "suppliers", [(1, "Acme Corp", None, "LEI-9")])
+    _people(con, "lei_records", [(1, "Acme Corp", None, "LEI-9")])
+    groundings = [
+        _p("crm", "people", "email", "identifier", "email_address"),
+        _p("crm", "people", "pname", "name"),
+        _p("hr", "staff", "email", "identifier", "email_address"),
+        _p("hr", "staff", "pname", "name"),
+        _p("ap", "suppliers", "lei", "identifier", "lei"),
+        _p("ap", "suppliers", "pname", "name"),
+        _p("ref", "lei_records", "lei", "identifier", "lei"),
+        _p("ref", "lei_records", "pname", "name"),
+    ]
+    _refresh(con, groundings)
+    for d in ("crm", "hr"):
+        assert {r[3:] for r in _rungs(con, d)} == {("identifier", "email_address")}
+    for d in ("ap", "ref"):
+        assert {r[3:] for r in _rungs(con, d)} == {("identifier", "lei")}
+
+
+def test_an_exact_identifier_match_is_told_from_an_exact_name_match(con):
+    # The CRM and HR rows are one hub row by their email, the AP and Ref rows by their equal
+    # name: the rung each link records tells the identifier match from the name match.
+    _people(con, "people", [(1, "Alpha", "a@x.com", None)])
+    _people(con, "staff", [(1, "Beta", "a@x.com", None)])
+    _people(con, "suppliers", [(1, "Gamma", None, None)])
+    _people(con, "lei_records", [(1, "gamma", None, None)])
+    groundings = [
+        _p("crm", "people", "email", "identifier", "email_address"),
+        _p("hr", "staff", "email", "identifier", "email_address"),
+        _p("ap", "suppliers", "pname", "name"),
+        _p("ref", "lei_records", "pname", "name"),
+    ]
+    _refresh(con, groundings)
+    assert _rungs(con, "crm") == [("email", "a@x.com", "exact", "identifier", "email_address")]
+    [(column, raw, _match, rung, space)] = _rungs(con, "ap")
+    assert (column, raw, rung, space) == ("pname", "Gamma", "name", None)
+
+
+def test_equal_names_record_the_name_rung_and_the_rest_unresolved_or_probabilistic(con):
+    _people(con, "people", [(1, "Acme Widgets", None, None)])
+    _people(con, "suppliers", [(1, "acme widgets", None, None)])
+    _people(con, "staff", [(1, "Acme Widget", None, None)])
+    groundings = [
+        _p("crm", "people", "pname", "name"),
+        _p("ap", "suppliers", "pname", "name"),
+        _p("hr", "staff", "pname", "name"),
+    ]
+    _refresh(con, groundings, entity=Entity(name="party", fuzzy_threshold=0.8))
+    assert {r[2:] for r in _rungs(con, "crm")} == {("name", "name", None)}
+    assert {r[2:] for r in _rungs(con, "ap")} == {("name", "name", None)}
+    # HR's row no rung resolved: its own link is unresolved, its fuzzy candidate probabilistic.
+    assert {r[2:] for r in _rungs(con, "hr")} == {
+        ("exact", "unresolved", None),
+        ("fuzzy", "probabilistic", None),
+    }
+
+
+def test_a_name_too_common_to_merge_is_a_probabilistic_candidate(con, common):
+    _refresh(con, common, entity=Entity(name="party", name_frequency_threshold=0.2))
+    rungs = {(r[2], r[3]) for d in ("crm", "ap") for r in _rungs(con, d)}
+    assert ("candidate", "probabilistic") in rungs
+    assert all(rung == "probabilistic" for match, rung in rungs if match == "candidate")
+
+
+def test_a_closed_entitys_row_records_the_earliest_rung_it_linked_by(con):
+    con.execute("CREATE TABLE registry (lei VARCHAR, legal_name VARCHAR)")
+    con.execute("INSERT INTO registry VALUES ('LEI-1', 'Alpha'), ('LEI-2', 'Beta')")
+    con.execute("CREATE TABLE returns (rid INTEGER, reg_lei VARCHAR, lei VARCHAR)")
+    con.execute("INSERT INTO returns VALUES (1, 'LEI-2', 'LEI-1'), (2, NULL, 'LEI-1')")
+    space = "registry.lei"
+    groundings = [
+        _g("reg", "registry", "lei", "identifier", "lei", locators=(("lei", space),)),
+        _g("reg", "registry", "legal_name", "name", locators=(("lei", space),)),
+        _g(
+            "tax",
+            "returns",
+            "lei",
+            "identifier",
+            "lei",
+            key_columns=("rid",),
+            locators=(("reg_lei", space),),
+        ),
+    ]
+    entity = Entity("party", canonical=("registry.lei",), closed=True)
+    _refresh(con, groundings, entity=entity)
+    # Return 1 reaches LEI-2 through the identity relationship first; return 2 reaches LEI-1
+    # through its LEI alone.
+    rungs = con.execute('SELECT rung, rung_key_space FROM "links_tax" ORDER BY rung').fetchall()
+    assert rungs == [("identifier", "lei"), ("locator", space)]
+
+
+def test_a_closed_entitys_unmatched_row_is_probabilistic_with_a_candidate_else_unresolved(
+    con, reference
+):
+    con.execute("INSERT INTO crm VALUES ('Betta AG', 'Germany')")
+    entity = Entity("party", identifier_rules=WITH_QID, canonical=CANONICAL, closed=True)
+    _refresh(con, reference, entity=entity)
+    rungs = {r[1]: r[2:] for r in _rungs(con, "crm") if r[0] == "cname"}
+    assert rungs["Betta AG"] == ("unmatched", "probabilistic", None)
+    assert rungs["Delta LLC"] == ("unmatched", "unresolved", None)
+    assert rungs["ALPHABET INC"] == ("name", "name", None)
+    # The canonical rows sharing an LEI are resolved by it; Beta GmbH and Gamma Corp stand alone.
+    ref = {r[1]: r[3:] for r in _rungs(con, "ref") if r[0] in ("legal_name", "label")}
+    assert ref["Alphabet Inc."] == ref["Alphabet"] == ("identifier", "lei")
+    assert ref["Beta GmbH"] == ref["Gamma Corp"] == ("unresolved", None)
+
+
+def test_every_link_records_a_rung(con, common):
+    entity = Entity(name="party", name_frequency_threshold=0.2, fuzzy_threshold=0.5)
+    _refresh(con, common, entity=entity)
+    _every_link_has_a_rung(con, "crm", "ap")

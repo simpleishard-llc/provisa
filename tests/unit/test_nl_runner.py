@@ -51,10 +51,10 @@ async def test_embedded_job_store_roundtrips_without_a_server(monkeypatch):
 
 
 class _ValidLLM(LLMClient):
-    """Always returns a syntactically valid Cypher query."""
+    """Always returns a syntactically valid Cypher query that names its label (REQ-2376)."""
 
     async def complete(self, prompt: str) -> str:
-        return "MATCH (n) RETURN n LIMIT 1"
+        return "MATCH (n:Sales:Orders) RETURN n LIMIT 1"
 
 
 class _InvalidLLM(LLMClient):
@@ -128,7 +128,7 @@ async def test_one_branch_exhausted_others_complete():
             call_count["n"] += 1
             if "sql" in prompt.lower() or "SELECT" in prompt:
                 return "INVALID@@"
-            return "MATCH (n) RETURN n LIMIT 1"
+            return "MATCH (n:Sales:Orders) RETURN n LIMIT 1"
 
     async def _fake_execute(q, target, role, app_state, *, deliver):
         return {"columns": [], "rows": []}
@@ -184,7 +184,7 @@ async def test_non_strict_cypher_is_generated_on_its_own():
     job = await store.get(job_id)
     assert job.state == "complete"
     assert job.branches["sql"].query is None
-    assert job.branches["cypher"].query == "MATCH (n) RETURN n LIMIT 1"
+    assert job.branches["cypher"].query == "MATCH (n:Sales:Orders) RETURN n LIMIT 1"
     assert job.branches["cypher"].result == {"columns": ["x"], "rows": [{"x": 1}]}
 
 

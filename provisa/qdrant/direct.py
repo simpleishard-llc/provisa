@@ -24,9 +24,9 @@ is lowered only where Qdrant's API states it exactly:
 * ``ORDER BY cosine_similarity(<vector>, q) DESC LIMIT k`` over a cosine vector: ``query_points``,
   the filter applied before the nearest ``k`` are chosen, through Qdrant's own (approximate) index.
 
-:func:`route_reason` says, before a statement is routed, why one is not expressible; such a
-statement is the engine's, over the collection's replica, so no rule of the role's is skipped.
-The driver runs what was routed to it.
+:meth:`QdrantDriver.reason` says, before a statement is routed, why one is not expressible; such
+a statement is the engine's, over the collection's part read live (``federation.live_only``), so
+no rule of the role's is skipped. The driver runs what was routed to it.
 
 Writes: INSERT (refusing an id the collection holds), ``INSERT … ON CONFLICT (id) DO UPDATE SET
 c = EXCLUDED.c`` (an upsert), UPDATE and DELETE whose condition is a filter. A text written to a
@@ -44,10 +44,9 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
 
-import sqlglot
 from sqlglot import exp
 
-from provisa.transpiler.bind_style import DOLLAR, BoundStatement
+from provisa.transpiler.bind_style import TREE, BoundStatement
 from provisa.compiler.governed_relation import inline
 from provisa.executor.drivers.base import DirectDriver
 from provisa.executor.result import QueryResult
@@ -542,12 +541,12 @@ def _upsert_clause(tree: exp.Insert, id_column: dict) -> list[str] | None:
 
 
 class QdrantDriver(DirectDriver):  # REQ-2000
-    """A Qdrant source's DIRECT driver: the statements :func:`route_reason` accepted, run through
+    """A Qdrant source's DIRECT driver: the statements :meth:`reason` accepted, run through
     Qdrant's client; its writes, through the same client."""
 
     #: REQ-913: the statement written in PostgreSQL's ``$N``, the values a list; read here as
     #: the Qdrant calls it states.
-    bind_style = DOLLAR
+    bind_style = TREE
 
     def __init__(self) -> None:
         self._source_id: str | None = None
@@ -608,14 +607,15 @@ class QdrantDriver(DirectDriver):  # REQ-2000
             f"{collection!r} is not a registered table of source {self._source_id!r}"
         )
 
-    async def reason(self, sql: str, table: dict) -> str | None:
-        """Why the governed ``sql`` on ``table`` is not run in Qdrant, or None when it is."""
+    async def reason(self, tree: exp.Expr, table: dict) -> str | None:
+        """Why the governed statement ``tree`` on ``table`` is not run in Qdrant, or None when it
+        is. ``tree`` is the caller's (REQ-913): read here, never changed (``analyse`` reads it
+        through a copy)."""
         if table.get("query_template"):
             # a search table names no collection of its own: it is read under its arguments,
             # and its collection is never asked for its vectors here
             return "a search table is read under its arguments"
         try:
-            tree = sqlglot.parse_one(sql, read="postgres")
             distances = await asyncio.to_thread(self.distance_of, table["table_name"])
             analyse(tree, table, distances)
         except NotExpressible as refused:
@@ -623,9 +623,8 @@ class QdrantDriver(DirectDriver):  # REQ-2000
         return None
 
     async def execute(self, statement: BoundStatement) -> QueryResult:
-        text, *values = statement.args(self.bind_style)
-        params = list(values[0]) if values else None
-        tree = sqlglot.parse_one(text, read="postgres")
+        # The statement's own tree copy (REQ-913): read as it is, never parsed from its text.
+        tree, params = statement.read_tree(self.bind_style)
         if isinstance(tree, exp.Insert):
             return await self._insert(tree, params)
         if isinstance(tree, exp.Update):
@@ -893,15 +892,3 @@ def _point_vectors(vectors: dict[str, list[float]]) -> Any:
     if list(vectors) == [""]:
         return vectors[""]
     return {name: v for name, v in vectors.items() if name}
-
-
-async def route_reason(
-    state: Any, source_id: str, physical_sql: str, table_ids: tuple
-) -> str | None:
-    """Why a governed read on a Qdrant source is not run in Qdrant (the engine answers it, over
-    the collection's part read live, ``federation.live_only``), or None when it is (REQ-2000)."""
-    tables = [t for t in getattr(state, "tables", None) or [] if t.get("id") in set(table_ids)]
-    if len(tables) != 1:
-        return "the statement reads more than one table"
-    driver = state.source_pools.get(source_id)
-    return await driver.reason(physical_sql, tables[0])

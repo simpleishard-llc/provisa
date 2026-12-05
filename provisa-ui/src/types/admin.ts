@@ -834,6 +834,9 @@ export interface Metric {
   // REQ-1319: the dimensions it may be grouped by, as table.column, stated by the server once
   // (compiler/metric_dimensions.py) and narrowed to the columns the caller is answered.
   dimensions: string[];
+  // REQ-1319 (amended 2026-12-04): its domains, derived by the server from the tables it reads and
+  // through the metrics it references, theirs; never declared.
+  domains: string[];
 }
 
 // REQ-2243: a governed metric a dataset uses, as its reader may see it (no expression).

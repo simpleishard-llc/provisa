@@ -27,6 +27,7 @@ from pathlib import Path
 import psutil
 import pyarrow as pa
 import pytest
+import sqlglot
 
 from provisa.codehost import residual
 from provisa.codesource import worker as w
@@ -105,7 +106,8 @@ def _read(worker, rows: int, frame: list[int]) -> tuple[int, int, int]:
 
     answered = batches = widest = 0
     reader = pa.RecordBatchReader.from_batches(SCHEMA, residual.batches(w.pulled(ipcs())))
-    for batch in residual.answer("SELECT n, s FROM big ORDER BY s DESC", "duckdb", "big", reader):
+    statement = sqlglot.parse_one("SELECT n, s FROM big ORDER BY s DESC", read="duckdb")
+    for batch in residual.answer(statement, "big", reader):
         answered += batch.num_rows
         batches += 1
         widest = max(widest, batch.nbytes)

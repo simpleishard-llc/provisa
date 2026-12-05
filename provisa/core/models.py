@@ -1926,6 +1926,16 @@ class UniqueConstraint(BaseModel):  # REQ-1093
     columns: list[str]
 
 
+class ComputedColumn(BaseModel):  # REQ-2378
+    """A computed column of a registered table: a name and a scalar SQL (PostgreSQL) expression
+    over that row's own columns, which may name another computed column of the same table. It is
+    read-only. Checked against the table's columns when the table is saved
+    (provisa.core.computed_columns.check)."""
+
+    name: str
+    expression: str
+
+
 class LiveOutputConfig(BaseModel):  # REQ-565, REQ-286
     """Single output destination for a live query (SSE fanout or Kafka output).
 
@@ -2143,6 +2153,8 @@ class Table(
     # source introspection and editable in the admin "Uniques" panel. Distinct from
     # is_alternate_key (FK-derived, per-column); this is the declared-constraint source of truth.
     unique_constraints: list[UniqueConstraint] = Field(default_factory=list)
+    # REQ-2378: computed columns -- each a scalar SQL expression over the row's own columns.
+    computed_columns: list[ComputedColumn] = Field(default_factory=list)
     # REQ-119: JSONB field promotions → PG generated columns. Each entry:
     # {jsonb_column, field (dot-path), target_column, target_type}.
     promotions: list[dict] = Field(default_factory=list)
@@ -2525,6 +2537,18 @@ class Table(
             check(
                 self.table_name,
                 self.landing_filter,
+                [c.name for c in self.columns if not c.native_filter_type],
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_computed_columns(self) -> "Table":  # REQ-2378
+        if self.computed_columns:
+            from provisa.core.computed_columns import check
+
+            check(
+                self.table_name,
+                [(c.name, c.expression) for c in self.computed_columns],
                 [c.name for c in self.columns if not c.native_filter_type],
             )
         return self

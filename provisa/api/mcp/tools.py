@@ -24,6 +24,7 @@ from __future__ import annotations
 import json
 import os
 import types
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +41,42 @@ def _max_rows() -> int:
     from provisa.core import settings_registry
 
     return settings_registry.value("mcp.max_rows")
+
+
+def _page_size(limit: int | None) -> int:
+    """The rows one page holds: ``limit`` held to the row ceiling (``_max_rows``), the ceiling
+    itself when no limit was asked. A limit that holds no row is refused by name."""
+    cap = _max_rows()
+    page = cap if limit is None else min(int(limit), cap)
+    if page <= 0:
+        raise ValueError("limit must be a positive integer")
+    return page
+
+
+def capped_rows(
+    rows: Sequence[Any],
+    page: int,
+    *,
+    columns: list[str] | None = None,
+    offset: int | None = None,
+    shape: Callable[[Sequence[Any]], list] = list,
+) -> dict:
+    """The one row cap and summary every MCP row answer gives (run_sql, run_cypher, the chat's
+    call_command): ``page`` rows from ``offset``, written by ``shape``, with their count, the
+    total, and whether rows were left out. ``columns`` and ``offset`` are written only when given,
+    in the place each answer has always had them."""
+    start = 0 if offset is None else offset
+    window = rows[start : start + page]
+    answer: dict[str, Any] = {}
+    if columns is not None:
+        answer["columns"] = columns
+    answer["rows"] = shape(window)
+    answer["row_count"] = len(window)
+    if offset is not None:
+        answer["offset"] = offset
+    answer["total_rows"] = len(rows)
+    answer["truncated"] = (start + len(window)) < len(rows)
+    return answer
 
 
 def require_role(role: str, state: Any) -> str:
@@ -1074,10 +1111,7 @@ async def run_sql(
     require_role(role, state)
     if offset < 0:
         raise ValueError("offset must be >= 0")
-    cap = _max_rows()
-    page = cap if limit is None else min(int(limit), cap)
-    if page <= 0:
-        raise ValueError("limit must be a positive integer")
+    page = _page_size(limit)
 
     # ONE pipeline: execute the (possibly multi-statement) batch statement-aware, governing+executing
     # each statement (last result returned) — a registered command per statement still routes through
@@ -1105,20 +1139,17 @@ async def run_sql(
     from provisa.executor.result import QueryResult
     from provisa.executor.serialize import result_records
 
-    total = len(result.rows)
-    window = result.rows[offset : offset + page]
     cols = list(result.column_names)
-    return {
-        "columns": cols,
+    return capped_rows(
+        result.rows,
+        page,
+        columns=cols,
+        offset=offset,
         # Each value as every JSON surface writes it (REQ-1867).
-        "rows": result_records(
-            QueryResult(rows=window, column_names=cols, column_types=result.column_types)
+        shape=lambda window: result_records(
+            QueryResult(rows=list(window), column_names=cols, column_types=result.column_types)
         ),
-        "row_count": len(window),
-        "offset": offset,
-        "total_rows": total,
-        "truncated": (offset + len(window)) < total,
-    }
+    )
 
 
 def cytoscape_elements(rows: list) -> dict:
@@ -1197,23 +1228,15 @@ async def run_cypher(
     from provisa.cypher.parser import writes_in
 
     require_role(role, state)
-    cap = _max_rows()
-    page = cap if limit is None else min(int(limit), cap)
-    if page <= 0:
-        raise ValueError("limit must be a positive integer")
+    page = _page_size(limit)
     user_id, claims = principal
     async with graph_session.session_for(state, user_id, claims, writes=writes_in(cypher)):
         columns, rows, _redirect = await _execute_cypher(cypher, params or {}, role, roles=[role])
-    window = rows[:page]
-    records = [dict(zip(columns, r)) for r in window]
-    return {
-        "columns": columns,
-        "rows": records,
-        "row_count": len(window),
-        "total_rows": len(rows),
-        "truncated": len(window) < len(rows),
-        "elements": cytoscape_elements(records),
-    }
+    answer = capped_rows(
+        rows, page, columns=columns, shape=lambda window: [dict(zip(columns, r)) for r in window]
+    )
+    answer["elements"] = cytoscape_elements(answer["rows"])
+    return answer
 
 
 #: render_graph's renderer: provisa-ui/graph-render bundled (the image builds it there; in a

@@ -22,7 +22,8 @@
         "visibleTo": "किन्हें दिखेगा",
         "dependentViews": "आश्रित मेट्रिक व्यू"
       },
-      "noDimensions": "कोई नहीं"
+      "noDimensions": "कोई नहीं",
+      "noDomains": "कोई नहीं"
     },
     "createTitle": "नया मेट्रिक",
     "editTitle": "मेट्रिक संपादित करें",
@@ -54,7 +55,9 @@
     "queryLink": "{{surface}} में {{name}} क्वेरी करें",
     "fieldDimensions": "आयाम",
     "queryGrain": "इसके अनुसार समूह बनाएँ (वैकल्पिक)",
-    "queryGrainHint": "कुछ न चुनने पर एक कुल पंक्ति मिलती है"
+    "queryGrainHint": "कुछ न चुनने पर एक कुल पंक्ति मिलती है",
+    "fieldDomains": "डोमेन",
+    "needsEveryDomain": "इसे संपादित करने के लिए इसके हर डोमेन में संपादन अधिकार चाहिए; आपके पास {{domains}} नहीं है"
   },
   "sqlJoinCanvas": {
     "removeMetric": "मेट्रिक {{metricName}} हटाएँ",

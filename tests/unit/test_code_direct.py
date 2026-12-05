@@ -36,7 +36,7 @@ from provisa.codesource import source as code_source
 from provisa.codesource import worker as w
 from provisa.codesource.manifest import PYTHON_RULES, read_manifest
 from provisa.python.source import HOST, READER
-from provisa.transpiler.bind_style import INLINE
+from provisa.transpiler.bind_style import TREE
 from provisa.transpiler.router import Route, decide_route
 from tests.bound_statements import bound
 
@@ -55,9 +55,14 @@ def _bounded():
 COLUMNS = ["id", "region", "score", "signup", "name"]
 
 
+def _tree(sql: str, dialect: str = "duckdb") -> sqlglot.exp.Expr:
+    """The statement as the residual reads it: a tree, parsed once where its text enters."""
+    return sqlglot.parse_one(sql, read=dialect)
+
+
 def _context(where: str, tail: str = "", select: str = "id") -> dict:
     return residual.read_context(
-        f"SELECT {select} FROM s.scores AS t WHERE {where} {tail}", "duckdb", "scores", COLUMNS
+        _tree(f"SELECT {select} FROM s.scores AS t WHERE {where} {tail}"), "scores", COLUMNS
     )
 
 
@@ -114,7 +119,7 @@ def test_the_limit_is_given_with_the_offset_folded_in_when_it_limits_the_rows_al
     ],
 )
 def test_a_limit_on_anything_but_the_tables_own_rows_is_not_given(sql):
-    assert residual.read_context(sql, "duckdb", "scores", COLUMNS)["limit"] is None
+    assert residual.read_context(_tree(sql, "duckdb"), "scores", COLUMNS)["limit"] is None
 
 
 def test_its_columns_are_the_ones_the_statement_names_every_one_for_a_star():
@@ -127,15 +132,15 @@ def test_its_columns_are_the_ones_the_statement_names_every_one_for_a_star():
 
 def test_an_argument_is_the_statements_condition_on_the_tables_parameter():
     sql = "SELECT id FROM s.scores AS t WHERE t._nf_as_of = '2026' AND _nf_top = 3 AND id > 1"
-    assert residual.nf_given(sql, "duckdb", "scores") == {"as_of": "2026", "top": 3}
+    assert residual.nf_given(_tree(sql, "duckdb"), "scores") == {"as_of": "2026", "top": 3}
 
 
 def test_an_argument_pinned_to_byte_order_is_its_literal():
     """An engine that attached the host sends a text literal as ``'a' COLLATE "C"`` (DuckDB's
     postgres scanner): it is still the parameter's value, and still a filter on a column."""
     sql = 'SELECT "id" FROM "s"."scores" WHERE "_nf_as_of" = \'2026\' COLLATE "C" AND "region" = \'EU\' COLLATE "C"'
-    assert residual.nf_given(sql, "postgres", "scores") == {"as_of": "2026"}
-    context = residual.read_context(sql, "postgres", "scores", ["id", "region"])
+    assert residual.nf_given(_tree(sql, "postgres"), "scores") == {"as_of": "2026"}
+    context = residual.read_context(_tree(sql, "postgres"), "scores", ["id", "region"])
     assert [(f["column"], f["op"], f["value"]) for f in context["filters"]] == [
         ("region", "eq", "EU")
     ]
@@ -143,7 +148,7 @@ def test_an_argument_pinned_to_byte_order_is_its_literal():
 
 def test_an_argument_under_another_collation_is_not_given():
     sql = "SELECT id FROM s.scores WHERE _nf_as_of = '2026' COLLATE \"de_DE\""
-    assert residual.nf_given(sql, "postgres", "scores") == {}
+    assert residual.nf_given(_tree(sql, "postgres"), "scores") == {}
 
 
 def test_an_argument_is_read_through_the_governed_relation_it_stands_outside():
@@ -155,7 +160,7 @@ def test_an_argument_is_read_through_the_governed_relation_it_stands_outside():
         '"ask"."_nf_prompt" AS "_nf_prompt" FROM ask AS "ask") AS "ask" '
         'WHERE "_nf_model" = \'m\' AND "ask"."_nf_prompt" = \'p\''
     )
-    assert residual.nf_given(sql, "duckdb", "ask") == {"model": "m", "prompt": "p"}
+    assert residual.nf_given(_tree(sql, "duckdb"), "ask") == {"model": "m", "prompt": "p"}
 
 
 def test_an_argument_is_read_through_every_level_of_the_relation():
@@ -164,7 +169,7 @@ def test_an_argument_is_read_through_every_level_of_the_relation():
         '(SELECT "t"."a" AS "a", "t"."_nf_x" AS "_nf_x" FROM t AS "t") AS "t") AS "t" '
         "WHERE \"_nf_x\" = '1'"
     )
-    assert residual.nf_given(sql, "duckdb", "t") == {"x": "1"}
+    assert residual.nf_given(_tree(sql, "duckdb"), "t") == {"x": "1"}
 
 
 def test_each_table_of_a_join_is_given_only_its_own_arguments():
@@ -174,13 +179,13 @@ def test_each_table_of_a_join_is_given_only_its_own_arguments():
         'FROM b AS "b") AS "b" ON "a"."id" = "b"."id" '
         'WHERE "a"."_nf_x" = \'1\' AND "b"."_nf_x" = \'2\' AND "_nf_y" = \'3\''
     )
-    assert residual.nf_given(sql, "duckdb", "a") == {"x": "1"}
-    assert residual.nf_given(sql, "duckdb", "b") == {"x": "2", "y": "3"}
+    assert residual.nf_given(_tree(sql, "duckdb"), "a") == {"x": "1"}
+    assert residual.nf_given(_tree(sql, "duckdb"), "b") == {"x": "2", "y": "3"}
 
 
 def test_a_condition_on_a_parameter_the_relation_does_not_expose_is_not_its_argument():
     sql = 'SELECT a FROM (SELECT "t"."a" AS "a" FROM t AS "t") AS "t" WHERE "t"."_nf_x" = \'1\''
-    assert residual.nf_given(sql, "duckdb", "t") == {}
+    assert residual.nf_given(_tree(sql, "duckdb"), "t") == {}
 
 
 # -- the residual ----------------------------------------------------------------------------------
@@ -206,9 +211,10 @@ def _rows() -> pa.Table:
 
 def test_the_statement_is_applied_to_the_rows_with_exact_numerics():
     answer = residual.answer(
-        'SELECT t.id, t.amount FROM "s"."scores" AS t WHERE t.amount > 5 ORDER BY t.amount DESC '
-        "LIMIT 1",
-        "duckdb",
+        _tree(
+            'SELECT t.id, t.amount FROM "s"."scores" AS t WHERE t.amount > 5 ORDER BY t.amount DESC '
+            "LIMIT 1",
+        ),
         "scores",
         _rows(),
     ).read_all()
@@ -217,9 +223,10 @@ def test_the_statement_is_applied_to_the_rows_with_exact_numerics():
 
 def test_an_aggregate_and_a_schema_qualified_column_are_the_rows():
     answer = residual.answer(
-        "SELECT s.scores.region, count(*) AS n FROM s.scores GROUP BY s.scores.region "
-        "ORDER BY region",
-        "duckdb",
+        _tree(
+            "SELECT s.scores.region, count(*) AS n FROM s.scores GROUP BY s.scores.region "
+            "ORDER BY region",
+        ),
         "scores",
         _rows(),
     ).read_all()
@@ -230,8 +237,9 @@ def test_a_parameters_column_holds_its_value_on_every_row():
     arguments = pa.table({"as_of": pa.array(["2026"]), "x": pa.array([None], pa.utf8())})
     rows = residual.with_arguments(_rows(), arguments)
     answer = residual.answer(
-        "SELECT id FROM scores WHERE _nf_as_of = '2026' AND _nf_x IS NULL ORDER BY id",
-        "duckdb",
+        _tree(
+            "SELECT id FROM scores WHERE _nf_as_of = '2026' AND _nf_x IS NULL ORDER BY id",
+        ),
         "scores",
         rows,
     ).read_all()
@@ -404,8 +412,10 @@ async def test_a_direct_read_gives_the_function_its_inputs_and_context_and_appli
     answer = await read(
         _state(),
         "scores-src",
-        'SELECT "id", "amount", "asked" FROM "main"."scores" WHERE "region" = \'EU\' '
-        'AND "score" >= 0.5 AND "_nf_as_of" = \'2026-10\' ORDER BY "amount" DESC',
+        _tree(
+            'SELECT "id", "amount", "asked" FROM "main"."scores" WHERE "region" = \'EU\' '
+            'AND "score" >= 0.5 AND "_nf_as_of" = \'2026-10\' ORDER BY "amount" DESC'
+        ),
     )
     assert answer.column("id").to_pylist() == [1, 3]
     assert answer.column("amount").to_pylist() == [Decimal("10.50"), Decimal("7.00")]
@@ -433,8 +443,8 @@ async def test_whatever_part_of_its_context_a_function_applies_the_read_answers_
     def answered(how: str) -> list:
         return f"SELECT id FROM main.scores WHERE ({where}) AND _nf_mode = '{how}' ORDER BY score DESC LIMIT 1"
 
-    unpushed = await read(_state(), "scores-src", answered("ignore"))
-    pushed = await read(_state(), "scores-src", answered(mode))
+    unpushed = await read(_state(), "scores-src", _tree(answered("ignore")))
+    pushed = await read(_state(), "scores-src", _tree(answered(mode)))
     assert pushed.column("id").to_pylist() == unpushed.column("id").to_pylist()
     assert unpushed.num_rows == 1
 
@@ -445,8 +455,10 @@ async def test_a_statement_over_two_of_the_sources_tables_is_joined_in_duckdb(pr
     answer = await read(
         _state(),
         "scores-src",
-        "SELECT s.id, r.label FROM main.scores AS s JOIN main.regions AS r "
-        "ON r.region = s.region WHERE r.label <> 'Europe' ORDER BY s.id",
+        _tree(
+            "SELECT s.id, r.label FROM main.scores AS s JOIN main.regions AS r "
+            "ON r.region = s.region WHERE r.label <> 'Europe' ORDER BY s.id"
+        ),
     )
     assert answer.to_pylist() == [{"id": 2, "label": "United States"}]
 
@@ -457,19 +469,71 @@ async def test_the_driver_answers_its_statement_with_its_bound_values(prepared, 
     monkeypatch.setattr("provisa.api.app.state", _state())
     driver = CodeDriver()
     driver.bind_source("scores-src")
-    # REQ-913: a code source takes no values beside a statement; each is written in as a literal.
+    # REQ-913: a code source reads the statement as its tree; each value is written into a copy
+    # of it as a literal node.
     statement = bound(
-        "SELECT id FROM main.scores WHERE region = $1 ORDER BY id",
-        ["EU"],
-        style=INLINE,
+        "SELECT id FROM main.scores WHERE region = $1 AND _nf_as_of = $2 ORDER BY id",
+        ["EU", "2026-10"],
+        style=TREE,
         dialect="duckdb",
     )
-    assert statement.values == () and "'EU'" in statement.text
+    assert statement.tree is not None and statement.values == ("EU", "2026-10")
+    kept = statement.tree.sql(dialect="duckdb")
     first = await driver.execute(statement)
     # The terminal may run it again (the row after its limit): it answers the same.
     again = await driver.execute(statement)
     assert first.rows == again.rows == [(1,), (3,)]
     assert first.column_names == ["id"]
+    # The statement's own tree is unchanged: its values went into a copy.
+    assert statement.tree.sql(dialect="duckdb") == kept
+
+
+async def test_a_dev_mode_read_parses_no_statement_text(prepared, monkeypatch):
+    """REQ-913: the driver reads the statement's tree end to end -- its arguments, its read
+    context and DuckDB's run over the rows -- and no step parses SQL text."""
+    from provisa.codesource.direct import CodeDriver
+
+    monkeypatch.setattr("provisa.api.app.state", _state())
+    driver = CodeDriver()
+    driver.bind_source("scores-src")
+    statement = bound(
+        'SELECT "id", "asked" FROM "main"."scores" WHERE "region" = $1 AND "score" >= 0.5 '
+        'AND "_nf_as_of" = $2 ORDER BY "amount" DESC',
+        ["EU", "2026-10"],
+        style=TREE,
+        dialect="duckdb",
+    )
+
+    def _no_parse(*_args, **_kwargs):
+        raise AssertionError("a dev-mode code read parsed SQL text")
+
+    for name in ("parse_one", "parse", "maybe_parse", "transpile"):
+        monkeypatch.setattr(sqlglot, name, _no_parse)
+    monkeypatch.setattr(sqlglot.Dialect, "parse", _no_parse)
+    answer = await driver.execute(statement)
+    assert [r[0] for r in answer.rows] == [1, 3]
+    # The function was given its argument and its filters from the tree's literal nodes.
+    assert {r[1] for r in answer.rows} == {
+        "as_of=2026-10;filters=region eq EU,score gte 0.5;order=amount desc;limit=None"
+    }
+
+
+def test_a_date_or_timestamp_value_is_an_argument_and_a_filter():
+    """REQ-913: a value written into the tree as its literal node (``exp.convert``: a date as
+    DateStrToDate, a timestamp as TimeStrToTime) is read as the CAST its text was read as."""
+    import datetime
+
+    from provisa.codesource.direct import with_values
+
+    tree = with_values(
+        # A TREE statement's parameters are $N nodes (BoundStatement.tree), as PostgreSQL reads them.
+        _tree("SELECT id FROM s.scores WHERE signup >= $1 AND _nf_as_of = $2", "postgres"),
+        [datetime.date(2026, 1, 2), datetime.datetime(2026, 1, 2, 3, 4)],
+    )
+    assert residual.nf_given(tree, "scores") == {"as_of": datetime.datetime(2026, 1, 2, 3, 4)}
+    assert residual.read_context(tree, "scores", COLUMNS)["filters"] == [
+        {"column": "signup", "op": "gte", "value": {"$day": "2026-01-02"}}
+    ]
 
 
 def test_a_statement_is_read_direct_when_it_reads_one_code_sources_tables_each_once():
@@ -498,13 +562,15 @@ async def test_the_plan_of_a_code_sources_own_read_is_its_complete_dataset(prepa
     from provisa.codesource.proxy import CodeProxy
     from provisa.federation.connector_contract import Read
 
-    read = Read(table=TABLE, name="scores", statement="SELECT id FROM main.scores")
+    read = Read(table=TABLE, name="scores", statement=_tree("SELECT id FROM main.scores"))
     plan = await CodeProxy().plan(_state(), read)
     assert plan.complete_dataset and plan.incomplete_because is None
     # A table read from its landed rows -- a declared landing TTL, or the operator's replica --
     # is no read the code answers whole: the engine reads where it landed.
     landed = Read(
-        table={**TABLE, "cache_ttl": 300}, name="scores", statement="SELECT id FROM main.scores"
+        table={**TABLE, "cache_ttl": 300},
+        name="scores",
+        statement=_tree("SELECT id FROM main.scores"),
     )
     plan = await CodeProxy().plan(_state(), landed)
     assert not plan.complete_dataset and plan.incomplete_because
@@ -571,7 +637,7 @@ async def test_a_direct_read_answers_the_governed_statement_alone(prepared):
     from provisa.compiler.rls import RLSContext
     from provisa.compiler.sql_gen import CompilationContext, TableMeta
     from provisa.security.masking import MaskingRule, MaskType
-    from provisa.transpiler.transpile import transpile
+    from provisa.transpiler.transpile import lowered
     from tests.helpers import governed_for_role
 
     ctx = CompilationContext()
@@ -599,7 +665,8 @@ async def test_a_direct_read_answers_the_governed_statement_alone(prepared):
             }
         },
     )
-    answer = await read(_state(), "scores-src", transpile(governed, "duckdb", generated=False))
+    # REQ-913: the DIRECT terminal hands the driver the statement lowered for DuckDB, a tree.
+    answer = await read(_state(), "scores-src", lowered(governed, "duckdb", generated=False))
     assert answer.to_pylist() == [{"id": 1, "region": "**"}, {"id": 3, "region": "**"}]
 
 
@@ -662,12 +729,11 @@ async def test_a_code_statement_is_complete_only_when_it_is_read_direct():
 
     target = {**REGIONS, "id": 11, "source_id": "pg", "table_name": "targets"}
     landing = {**TABLE, "cache_ttl": 300}
-    sql = "SELECT s.id FROM main.scores AS s"
-    tree = sqlglot.parse_one(sql, read="postgres")
-    across = await _proxy_plan({"scores-src"}, sql, tree, None, _state((TABLE, target)), (9, 11))
+    tree = sqlglot.parse_one("SELECT s.id FROM main.scores AS s", read="postgres")
+    across = await _proxy_plan({"scores-src"}, tree, None, _state((TABLE, target)), (9, 11))
     assert across == {
         "complete_dataset": False,
         "incomplete": "its tables are read where they landed",
     }
-    landed = await _proxy_plan({"scores-src"}, sql, tree, None, _state((landing,)), (9,))
+    landed = await _proxy_plan({"scores-src"}, tree, None, _state((landing,)), (9,))
     assert landed["complete_dataset"] is False

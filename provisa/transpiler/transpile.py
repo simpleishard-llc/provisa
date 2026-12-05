@@ -2439,7 +2439,9 @@ class Lowered:  # REQ-913
         wrap: Callable[[exp.Expr], exp.Expr] | None = None,
     ) -> BoundStatement:
         """The statement written for a driver of ``style`` with ``values`` (``$1`` first),
-        ``wrap`` (a :mod:`bind_style` tree wrapper) applied first."""
+        ``wrap`` (a :mod:`bind_style` tree wrapper) applied first. For a ``TREE`` style it also
+        carries its own copy of the written tree (:attr:`BoundStatement.tree`), independent of
+        :attr:`tree`; the text is still written once, for the trace and the span."""
         tree = self.tree.copy()
         if wrap is not None:
             tree = wrap(tree)

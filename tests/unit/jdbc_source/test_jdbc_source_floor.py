@@ -100,7 +100,7 @@ def test_the_landed_rows_are_kept_under_the_arguments_that_read_them():
     ],
 )
 def test_a_row_limit_is_the_reads_only_when_the_statement_alone_sets_it(sql, limit):
-    assert floor.row_limit(sql, "orders") == limit
+    assert floor.row_limit(sqlglot.parse_one(sql, read="postgres"), "orders") == limit
 
 
 def test_a_table_its_replica_serves_is_read_from_the_replica():
@@ -224,9 +224,36 @@ async def test_a_row_limit_is_met_by_reading_the_cursor_in_batches_and_stopping(
     driver.open_stream = counting  # type: ignore[method-assign]
     try:
         state = _state(_table(), source_pools=pool)
-        read = await floor.read(state, _table(), None, "SELECT id FROM orders LIMIT 3")
+        tree = sqlglot.parse_one("SELECT id FROM orders LIMIT 3", read="postgres")
+        kept = tree.copy()
+        read = await floor.read(state, _table(), None, tree)
         assert [r["id"] for r in read.rows] == [1, 2, 3]
         assert fetched == [1000]  # one batch of 2500 rows read, then the cursor closed
+        assert tree == kept  # REQ-913: the caller's tree is read, never changed
+    finally:
+        await pool.close_all()
+
+
+async def test_the_row_limit_is_read_from_the_tree_before_the_reads_first_await(shop):
+    """REQ-913: the floor reads the statement's tree (connector_contract.Read.statement) for its
+    limit before it awaits anything, so a later change to the caller's tree cannot reach it."""
+    from provisa.executor.pool import SourcePool
+
+    pool = SourcePool()
+    hints = {"url": "sqlite:///{files}/shop.db", "sql_dialect": "sqlite"}
+    await pool.add("shop", "jdbc", "", 0, "", "", "", extra=hints)
+    driver = pool.get("shop")
+    opened = driver.open_stream
+    tree = sqlglot.parse_one("SELECT id FROM orders LIMIT 2", read="postgres")
+
+    async def changing(statement):
+        tree.set("limit", None)  # the caller's tree changes once the read has begun
+        return await opened(statement)
+
+    driver.open_stream = changing  # type: ignore[method-assign]
+    try:
+        read = await floor.read(_state(_table(), source_pools=pool), _table(), None, tree)
+        assert [r["id"] for r in read.rows] == [1, 2]
     finally:
         await pool.close_all()
 
