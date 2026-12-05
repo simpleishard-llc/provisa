@@ -416,9 +416,9 @@ def test_jdbc_binds_by_position_in_the_order_the_placeholders_appear():
     def _p(n: int) -> exp.Parameter:
         return exp.Parameter(this=exp.Literal.number(n))
 
-    where = exp.or_(
-        exp.and_(exp.column("a").eq(_p(2)), exp.column("b").eq(_p(1))),
-        exp.column("c").eq(_p(2)),
+    where = exp.Or(
+        this=exp.And(this=exp.column("a").eq(_p(2)), expression=exp.column("b").eq(_p(1))),
+        expression=exp.column("c").eq(_p(2)),
     )
     tree = exp.select("*").from_("t").where(where)
     bound = bound_text(tree, "postgres", False, QMARK, [10, 20])
