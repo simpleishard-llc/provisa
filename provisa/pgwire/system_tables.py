@@ -17,10 +17,10 @@ Split out of catalog.py to keep that module within its size budget.
 
 from __future__ import annotations
 
-from provisa.pgwire.catalog_pg17_tables import create_relation
+from provisa.pgcatalog_core.relations import create_relation
 
 
-#: The system tables served with PostgreSQL 17's columns as they stand (catalog_pg17.RELATIONS).
+#: The system tables served with PostgreSQL 17's columns as they stand (pg17.RELATIONS).
 _PG17_SHAPED_TABLES = (
     "pg_description",
     "pg_index",
@@ -36,7 +36,7 @@ _PG17_SHAPED_TABLES = (
 
 def _populate_empty_system_tables(db) -> None:
     for name in _PG17_SHAPED_TABLES:
-        create_relation(db, "pg_catalog", name)
+        create_relation(db, "pg_catalog", name, f"_{name}")
     db.execute(
         "CREATE TABLE _pg_attrdef (oid INTEGER, adrelid INTEGER, adnum SMALLINT, adbin VARCHAR)"
     )

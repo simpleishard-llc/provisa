@@ -158,6 +158,24 @@ describe("ConvertToApiModal", () => {
     );
   });
 
+  it("draws the open link in the dialog's action row, for the tab in view only (REQ-1968)", async () => {
+    convertSql.mockResolvedValue(CONVERSION);
+    renderWithProviders(
+      <ConvertToApiModal opened onClose={() => {}} sql="select 1" role="analyst" />,
+    );
+    const open = await screen.findByTestId("sql-convert-open-graphql");
+    const row = open.closest(".form-footer");
+    expect(row).not.toBeNull();
+    expect(screen.getByTestId("modal-footer-bar")).toContainElement(row as HTMLElement);
+    expect(screen.queryByTestId("sql-convert-open-rest")).toBeNull();
+    fireEvent.click(screen.getByTestId("sql-convert-tab-grpc"));
+    await screen.findByTestId("sql-convert-none-grpc");
+    await waitFor(() => expect(screen.queryByTestId("sql-convert-open-graphql")).toBeNull());
+    expect(screen.queryByTestId("sql-convert-open-grpc")).toBeNull();
+    // With no action the bar is empty, so the dialog draws no button bar at all.
+    expect(screen.getByTestId("modal-footer-bar")).toBeEmptyDOMElement();
+  });
+
   it("says why the conversion could not be asked for", async () => {
     convertSql.mockRejectedValue(new Error("the server is down"));
     renderWithProviders(

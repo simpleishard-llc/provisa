@@ -1,8 +1,8 @@
 Third-party notices
 ===================
 
-provisa/profiler/reference/*.txt.gz
------------------------------------
+provisa/profiler/reference/{countries,country_codes,currency_codes,language_codes,cities}.txt.gz
+----------------------------------------------------------------------------------------
 The reference lists the profiler's classification kinds test column values against (countries,
 country codes, currency codes, language codes and cities) are derived from the GeoNames
 geographical database (https://www.geonames.org/), files countryInfo.txt, iso-languagecodes.txt
@@ -11,3 +11,28 @@ Attribution 4.0 International License (https://creativecommons.org/licenses/by/4
 
 Changes: the values were normalised (trimmed, case-folded, inner spaces collapsed), reduced to the
 columns named in scripts/build_classification_reference.py, sorted and deduplicated.
+
+provisa/profiler/reference/{given_names,family_names}.txt.gz
+--------------------------------------------------------------
+Given names and family names, the native labels (P1705) of the Wikidata (https://www.wikidata.org/)
+items that are a given name or a family name borne by two or more people, read through QLever's
+Wikidata endpoint (https://qlever.dev/api/wikidata). Wikidata's data is dedicated to the public
+domain under Creative Commons CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/).
+
+family_names.txt.gz also holds the surnames of 300 people or more of the US Census Bureau's
+"Frequently Occurring Surnames from the 2010 Census"
+(https://www2.census.gov/topics/genealogy/2010surnames/names.zip), a work of the US Government,
+in the public domain in the United States (17 U.S.C. 105).
+
+provisa/profiler/reference/street_types.txt.gz
+----------------------------------------------
+The street suffixes and their abbreviations of USPS Publication 28, Postal Addressing Standards,
+Appendix C1 (https://pe.usps.com/text/pub28/28apc_002.htm), a work of the US Government, in the
+public domain in the United States (17 U.S.C. 105), and common English street words outside it.
+
+provisa/profiler/reference/{street_prefixes,street_endings}.txt.gz
+-------------------------------------------------------------------
+Compiled for Provisa; no third-party source.
+
+Changes to every list: the values were normalised (trimmed, case-folded, inner spaces collapsed),
+reduced as scripts/build_name_street_reference.py states, sorted and deduplicated.
