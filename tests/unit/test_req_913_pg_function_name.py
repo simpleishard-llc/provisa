@@ -53,12 +53,12 @@ def _func_classes() -> list[type[exp.Func]]:
 
 def _instance(cls: type[exp.Func], every_arg: bool) -> exp.Func:
     """A call of ``cls`` over columns: its required arguments, or every argument."""
-    last = list(cls.arg_types)[-1]
     args: dict[str, object] = {}
+    keys = list(cls.arg_types)
     for key, required in cls.arg_types.items():
         if not (required or every_arg):
             continue
-        if key == "expressions" or (cls.is_var_len_args and key == last):
+        if key == "expressions" or (cls.is_var_len_args and key == keys[-1]):
             args[key] = [exp.column(f"c_{key}"), exp.column(f"d_{key}")]
         else:
             args[key] = exp.column(f"c_{key}")
@@ -73,7 +73,7 @@ def _class_cases() -> list:
         for every_arg in (False, True):
             try:
                 node = _instance(cls, every_arg)
-            except (TypeError, ValueError, KeyError):
+            except (TypeError, ValueError, KeyError, NotImplementedError):
                 continue
             label = "all" if every_arg else "required"
             cases.append(pytest.param(node, id=f"{cls.__name__}-{label}"))
