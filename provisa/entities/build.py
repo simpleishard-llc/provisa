@@ -15,7 +15,7 @@ engine's dialect, so they are the same on every engine.
 SOURCES (amended 2026-12-01). An entity's sources are the groundings of its term and of every term
 that is a kind of it, each with a role (:mod:`provisa.entities.model`). A source row is located by
 its table's key, declared or inferred (amended 2026-12-02, REQ-2141): ``row_key`` is the entity,
-the table and the row's key values hashed (:func:`row_key_sql`), so two rows holding the same
+the table and the row's key values hashed (:func:`provisa.entities.sql_tree.row_key_expr`), so two rows holding the same
 values are still two rows, and a foreign key holding a row's key locates that row. A table with no
 key is unresolvable and never reaches a build (``groundings.unresolvable_tables``).
 
@@ -119,18 +119,40 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
+from sqlglot import exp
+
 from provisa.compiler.naming import entity_stage_name
 from provisa.entities.blocking import effective_keys
 from provisa.entities.model import KEY_ROLE, Entity, EntityRefused
-from provisa.entities.normalize import effective_rules, normalize_sql
+from provisa.entities.normalize import effective_rules, normalize_expr
+from provisa.entities.sql_tree import (
+    aliased,
+    cast,
+    col,
+    create_table,
+    delete,
+    derived,
+    eq,
+    func,
+    in_list,
+    insert,
+    lit,
+    names,
+    null_of,
+    quoted_col,
+    row_key_expr,
+    select,
+    union_all,
+    value_expr,
+)
 from provisa.entities.weights import m_sql, pair_score_sql, score_sql, similarity_sql, weight_sql
 
 
 @dataclass(frozen=True)
 class Grounding:
     """A grounding of an entity's term (or of a term that is a kind of it) with its confirmed
-    role: its domain, its registered table name (what links record), the SQL reference that reads
-    the table on the serving engine, its column, its role, its key space (an identifier's kind, an
+    role: its domain, its registered table name (what links record), the table node the serving
+    engine reads the table by (``EngineRuntime.read_table``, REQ-913), its column, its role, its key space (an identifier's kind, an
     attribute's name; None for a name), the formatting rules the column adds, the column that
     dates its table's rows when the table declares one (its watermark column, REQ-260), an
     attribute's own survivorship rule, its table's key columns (what locates its rows, REQ-2281
@@ -140,7 +162,7 @@ class Grounding:
 
     domain_id: str
     table_name: str
-    table_ref: str
+    table_ref: exp.Table
     column_name: str
     role: str
     key_space: str | None = None
@@ -331,10 +353,6 @@ def _lit(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
-def _ident(name: str) -> str:
-    return '"' + name.replace('"', '""') + '"'
-
-
 def _in_list(values: Iterable[str]) -> str:
     return ", ".join(_lit(v) for v in sorted(values))
 
@@ -352,9 +370,9 @@ def _cols(columns: tuple[tuple[str, str], ...], prefix: str = "") -> str:
     return ", ".join(f"{prefix}{name}" for name, _ in columns)
 
 
-def _transpile(sql: str, dialect: str) -> str:
+def _transpile(sql: str | exp.Expr, dialect: str) -> str:
     if dialect == "postgres":
-        return sql
+        return sql if isinstance(sql, str) else sql.sql(dialect="postgres")
     from provisa.transpiler.transpile import transpile, transpile_to_trino
 
     # Provisa's transpiler, not sqlglot's: PostgreSQL's regexp_replace flag is no other engine's.
@@ -390,76 +408,84 @@ def hub_key_sql(entity_name: str, node: str, *, dialect: str = "postgres") -> st
     return _transpile(_key(entity_name, node), dialect)
 
 
-def row_key_sql(entity_name: str, table_name: str, columns: Iterable[str], name_of=_ident) -> str:
-    """The key of a source row of ``table_name``: the entity, the table and the row's key
-    ``columns`` (its table's key, each as ``name_of`` names it) as text, hashed. A grounded edge
-    source reads its rows by the same key, and a foreign key holding a row's single-column key
-    locates that row by it (:mod:`provisa.entities.graph`)."""
-    parts = " || '␟' || ".join(
-        f"COALESCE(CAST({name_of(c)} AS TEXT), '')" for c in sorted(set(columns))
-    )
-    return f"md5({_lit(f'{entity_name}|{table_name}|')} || {parts})"
+def _not_null(value: exp.Expr) -> exp.Is:
+    return exp.Is(this=value, expression=exp.Null(), negate=True)
 
 
-def value_sql(entity: Entity, grounding: Grounding, raw: str) -> str:
-    """``raw``'s normalized value as ``grounding``'s role compares it: an alias of a name is
-    matched as the name it stands for."""
-    rules = effective_rules(
-        entity.rules_for(grounding.role, grounding.key_space), grounding.column_rules
-    )
-    n = normalize_sql(raw, rules)
-    if grounding.role != "name" or not entity.aliases:
-        return n
-    whens = " ".join(
-        f"WHEN {_lit(alias)} THEN {_lit(canonical)}"
-        for alias, canonical in sorted(entity.aliases.items())
-    )
-    return f"CASE {n} {whens} ELSE {n} END"
+def _from_r() -> exp.Table:
+    """The CTE ``r`` a table's observations read its rows from."""
+    return exp.Table(this=exp.to_identifier("r"))
 
 
-def _negative(entity: Entity, grounding: Grounding, raw: str) -> str:
+def _negative(entity: Entity, grounding: Grounding, raw: exp.Expr) -> exp.Expr | None:
     """The predicate dropping a name, identifier or column alias a negative alias names (as a name
-    folds it)."""
+    folds it); None where none is dropped."""
     if not entity.negative_aliases or grounding.role not in ("name", "identifier", "alias"):
-        return ""
-    folded = normalize_sql(raw, effective_rules(entity.name_rules, grounding.column_rules))
-    return f" AND ({folded} IS NULL OR {folded} NOT IN ({_in_list(entity.negative_aliases)}))"
+        return None
+    rules = effective_rules(entity.name_rules, grounding.column_rules)
+    held = exp.Or(
+        this=exp.Is(this=normalize_expr(raw.copy(), rules), expression=exp.Null()),
+        expression=exp.Not(
+            this=in_list(normalize_expr(raw.copy(), rules), entity.negative_aliases)
+        ),
+    )
+    return exp.Paren(this=held)
 
 
-def _alias_pieces(grounding: Grounding) -> str:
+def _carried(*names: str) -> list[exp.Expr]:
+    return [col(n) for n in ("row_key", "seen_at", *names)]
+
+
+def _alias_pieces(grounding: Grounding) -> exp.Select:
     """REQ-2281 (amended 2026-12-03): the rows of ``r`` as one row per alias ``grounding``'s
     column holds (``row_key``, ``seen_at``, ``raw_value``): an array's elements, the text split on
     the separator with each piece trimmed and empty pieces dropped, or the text itself."""
-    column = _ident(grounding.column_name)
+    column = grounding.column_name
     if grounding.array:
-        return (
-            "SELECT row_key, seen_at, CAST(piece AS TEXT) AS raw_value FROM (SELECT row_key, "
-            f"seen_at, unnest({column}) AS piece FROM r WHERE {column} IS NOT NULL) p"
+        pieces = select(
+            [*_carried(), aliased(func("unnest", quoted_col(column)), "piece")],
+            _from_r(),
+            where=_not_null(quoted_col(column)),
+        )
+        return select(
+            [*_carried(), aliased(cast(col("piece"), "TEXT"), "raw_value")], derived(pieces, "p")
         )
     if grounding.separator is not None:
-        split = f"string_to_array(CAST({column} AS TEXT), {_lit(grounding.separator)})"
-        return (
-            "SELECT row_key, seen_at, raw_value FROM (SELECT row_key, seen_at, TRIM(piece) AS "
-            f"raw_value FROM (SELECT row_key, seen_at, unnest({split}) AS piece FROM r "
-            f"WHERE {column} IS NOT NULL) p) t WHERE raw_value <> ''"
+        split = func("string_to_array", cast(quoted_col(column), "TEXT"), lit(grounding.separator))
+        pieces = select(
+            [*_carried(), aliased(func("unnest", split), "piece")],
+            _from_r(),
+            where=_not_null(quoted_col(column)),
         )
-    return f"SELECT row_key, seen_at, CAST({column} AS TEXT) AS raw_value FROM r"
+        trimmed = select(
+            [*_carried(), aliased(exp.Trim(this=col("piece")), "raw_value")], derived(pieces, "p")
+        )
+        return select(
+            _carried("raw_value"),
+            derived(trimmed, "t"),
+            where=exp.NEQ(this=col("raw_value"), expression=lit("")),
+        )
+    return select([*_carried(), aliased(cast(quoted_col(column), "TEXT"), "raw_value")], _from_r())
 
 
-def _observed_norm(entity: Entity, grounding: Grounding) -> str:
-    """The SQL normalizing one grounding's ``raw_value``: an alias by the entity's name rules
-    (REQ-2281 amended 2026-12-03), an attribute as its text alone, else its role's rules."""
+def _text_alone(raw: exp.Expr) -> exp.Expr:
+    """A value compared as its text alone: NULL where empty."""
+    return func("nullif", raw, lit(""))
+
+
+def _observed_norm(entity: Entity, grounding: Grounding) -> exp.Expr:
+    """One grounding's ``raw_value`` normalized: an alias by the entity's name rules (REQ-2281
+    amended 2026-12-03), an attribute as its text alone, else its role's rules."""
+    raw = col("raw_value")
     if grounding.role == "alias":
-        return normalize_sql(
-            "raw_value", effective_rules(entity.name_rules, grounding.column_rules)
-        )
+        return normalize_expr(raw, effective_rules(entity.name_rules, grounding.column_rules))
     if grounding.role in ("attribute", KEY_ROLE):
         # An authoritative key is its text alone (REQ-2281 amended 2026-12-03).
-        return "NULLIF(raw_value, '')"
-    return value_sql(entity, grounding, "raw_value")
+        return _text_alone(raw)
+    return value_expr(entity, grounding.role, grounding.key_space, grounding.column_rules, raw)
 
 
-def _table_observations(entity: Entity, groundings: list[Grounding]) -> str:
+def _table_observations(entity: Entity, groundings: list[Grounding]) -> exp.Select:
     """Every observation of one table's grounded columns, and of its row locators, in the
     observation table's columns. Its rows are located by its key (REQ-2281 amended 2026-12-02);
     a table with no key is refused by name, never keyed by its values. An alias column observes
@@ -480,32 +506,50 @@ def _table_observations(entity: Entity, groundings: list[Grounding]) -> str:
             *(c for c, _ in first.locators),
         }
     )
-    listed = ", ".join(_ident(c) for c in columns)
     dated = (
-        "CAST(NULL AS TIMESTAMP)"
+        null_of("TIMESTAMP")
         if first.dating_column is None
-        else f"CAST(MAX({_ident(first.dating_column)}) AS TIMESTAMP)"
+        else cast(func("max", quoted_col(first.dating_column)), "TIMESTAMP")
     )
-    rows = (
-        f"SELECT {listed}, {dated} AS seen_at, "
-        f"{row_key_sql(entity.name, first.table_name, first.key_columns)} AS row_key "
-        f"FROM {first.table_ref} GROUP BY {listed}"
+    rows = select(
+        [
+            *(quoted_col(c) for c in columns),
+            aliased(dated, "seen_at"),
+            aliased(row_key_expr(entity.name, first.table_name, first.key_columns), "row_key"),
+        ],
+        first.table_ref.copy(),
     )
+    rows.set("group", exp.Group(expressions=[quoted_col(c) for c in columns]))
 
-    def observed(column: str, role: str, key_space: str | None, norm: str, extra: str) -> str:
+    def observed(
+        column: str, role: str, key_space: str | None, norm: exp.Expr, extra: exp.Expr | None
+    ) -> exp.Select:
         pieces = (
             _alias_pieces(by_column[column])
             if role == "alias"
-            else f"SELECT row_key, seen_at, CAST({_ident(column)} AS TEXT) AS raw_value FROM r"
+            else select(
+                [*_carried(), aliased(cast(quoted_col(column), "TEXT"), "raw_value")], _from_r()
+            )
         )
-        return (
-            f"SELECT {_lit(entity.name)} AS entity, row_key, "
-            f"{_lit(f'{first.table_name}.{column}')} AS source_ref, "
-            f"{_lit(first.table_name)} AS source_table, {_lit(column)} AS source_column, "
-            f"{_lit(role)} AS role, "
-            f"{'CAST(NULL AS TEXT)' if key_space is None else _lit(key_space)} AS key_space, "
-            f"raw_value, norm_value, seen_at FROM (SELECT row_key, seen_at, raw_value, "
-            f"{norm} AS norm_value FROM ({pieces}) r0) r1 WHERE norm_value IS NOT NULL{extra}"
+        normalized = select(
+            [*_carried("raw_value"), aliased(norm, "norm_value")], derived(pieces, "r0")
+        )
+        kept: exp.Expr = _not_null(col("norm_value"))
+        if extra is not None:
+            kept = exp.And(this=kept, expression=extra)
+        return select(
+            [
+                aliased(lit(entity.name), "entity"),
+                col("row_key"),
+                aliased(lit(f"{first.table_name}.{column}"), "source_ref"),
+                aliased(lit(first.table_name), "source_table"),
+                aliased(lit(column), "source_column"),
+                aliased(lit(role), "role"),
+                aliased(null_of("TEXT") if key_space is None else lit(key_space), "key_space"),
+                *(col(c) for c in ("raw_value", "norm_value", "seen_at")),
+            ],
+            derived(normalized, "r1"),
+            where=kept,
         )
 
     by_column = {g.column_name: g for g in groundings}
@@ -516,42 +560,58 @@ def _table_observations(entity: Entity, groundings: list[Grounding]) -> str:
             # An authoritative key's space is its table: no other source's key is in it.
             first.table_name if g.role == KEY_ROLE else g.key_space,
             _observed_norm(entity, g),
-            _negative(entity, g, "raw_value"),
+            _negative(entity, g, col("raw_value")),
         )
         for g in sorted(groundings, key=lambda g: g.column_name)
     ]
     # A row locator's value is compared as its text alone: equal values in one space are one row.
     parts.extend(
-        observed(column, LOCATOR, space, "NULLIF(raw_value, '')", "")
+        observed(column, LOCATOR, space, _text_alone(col("raw_value")), None)
         for column, space in first.locators
     )
-    return f"SELECT * FROM (WITH r AS ({rows}) {' UNION ALL '.join(parts)}) t"
+    observations = union_all(parts)
+    observations.set(
+        "with_",
+        exp.With(
+            expressions=[exp.CTE(this=rows, alias=exp.TableAlias(this=exp.to_identifier("r")))]
+        ),
+    )
+    return select([exp.Star()], derived(observations, "t"))
 
 
-def observation_select(entity: Entity, groundings: list[Grounding], domain_id: str) -> str | None:
+def _table_order(table: exp.Table) -> tuple[str, ...]:
+    return tuple(part.name for part in table.parts)
+
+
+def observation_select(
+    entity: Entity, groundings: list[Grounding], domain_id: str
+) -> exp.Select | None:
     """The SELECT computing domain ``domain_id``'s observations of ``entity`` from its sources;
     None when the domain grounds none. It reads the sources only."""
-    by_table: dict[tuple[str, str], list[Grounding]] = {}
+    by_table: dict[tuple[str, exp.Table], list[Grounding]] = {}
     for g in groundings:
         if g.domain_id == domain_id:
             by_table.setdefault((g.table_name, g.table_ref), []).append(g)
     if not by_table:
         return None
-    union = " UNION ALL ".join(
-        _table_observations(entity, gs) for _, gs in sorted(by_table.items())
-    )
-    return f"SELECT {_cols(OBS_COLUMNS)} FROM ({union}) x"
+    ordered = sorted(by_table.items(), key=lambda item: (item[0][0], _table_order(item[0][1])))
+    union = union_all([_table_observations(entity, gs) for _, gs in ordered])
+    return select(names(OBS_COLUMNS), derived(union, "x"))
 
 
-def observation_store_statements(entity: Entity, ref: str, fresh: str | None) -> list[str]:
-    """Replace ``entity``'s rows of observation table ``ref`` with the rows ``fresh`` selects
+def observation_store_statements(
+    entity: Entity, table: exp.Table, fresh: exp.Query | None
+) -> list[exp.Expr]:
+    """Replace ``entity``'s rows of observation table ``table`` with the rows ``fresh`` selects
     (None: none, as when the domain's last grounding of the entity is gone). Its rows of other
     entities stay."""
-    out = [_create(ref, OBS_COLUMNS), f"DELETE FROM {ref} WHERE entity = {_lit(entity.name)}"]
+    out: list[exp.Expr] = [
+        create_table(table.copy(), OBS_COLUMNS),
+        delete(table.copy(), eq(col("entity"), lit(entity.name))),
+    ]
     if fresh is not None:
-        out.append(
-            f"INSERT INTO {ref} ({_cols(OBS_COLUMNS)}) SELECT {_cols(OBS_COLUMNS)} FROM ({fresh}) f"
-        )
+        rows = select(names(OBS_COLUMNS), derived(fresh, "f"))
+        out.append(insert(table.copy(), OBS_COLUMNS, rows))
     return out
 
 
@@ -842,7 +902,7 @@ class Resolution:
         observations every later statement reads (``obs``): the column aliases' rows dropped, and
         a name that is an alias mapped to one name matched as that name. An alias mapped to two
         different names resolves to neither. A steward's alias overrides a column alias of the
-        same alias: its names are folded already (:func:`value_sql`)."""
+        same alias: its names are folded already (:func:`provisa.entities.sql_tree.value_expr`)."""
         raw, als, obs = self._st("raw"), self._st("als"), self._st("obs")
         steward = (
             f" AND a.norm_value NOT IN ({_in_list(self.entity.aliases)})"
@@ -1511,5 +1571,5 @@ def broader_statements(
     return out
 
 
-def transpiled(statements: Iterable[str], dialect: str) -> list[str]:
+def transpiled(statements: Iterable[str | exp.Expr], dialect: str) -> list[str]:
     return [_transpile(sql, dialect) for sql in statements]

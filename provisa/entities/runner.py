@@ -43,7 +43,6 @@ from sqlglot import exp
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.entities.build import (
     MAX_ROUNDS,
-    _lit,
     BuildTargets,
     Resolution,
     broader_statements,
@@ -59,6 +58,7 @@ from provisa.entities.graph import (
     edge_statements,
     find_cycle,
 )
+from provisa.entities.sql_tree import col, delete, eq, lit
 from provisa.entities.plans import DeclaredEdges, EdgePlan, EntityPlan, GroundedColumn
 from provisa.entities.references import REFERENCE_LINKS, Link
 from provisa.entities.weights import NameWeight
@@ -515,9 +515,11 @@ async def refresh_plan(
             if token is not None and book.tokens.get(key) == token:
                 continue
             obs = obs_table(domain_id)
-            await store.write_links(
+            await store.write_tree(
                 obs,
-                lambda fresh, ref=store.ref(obs): observation_store_statements(entity, ref, fresh),
+                lambda fresh, node=_node(store, obs): observation_store_statements(
+                    entity, node, fresh
+                ),
                 observation_select(entity, plan.groundings, domain_id),
             )
             if token is None:
@@ -529,8 +531,8 @@ async def refresh_plan(
             # The domain grounds the entity no more: its observations and links of it go.
             obs = obs_table(domain_id)
             if await store.exists(obs):
-                for sql in observation_store_statements(entity, store.ref(obs), None):
-                    await store.run(sql)
+                for statement in observation_store_statements(entity, _node(store, obs), None):
+                    await store.run_tree(statement)
             for gone in (
                 link_table(domain_id),
                 veto_table(domain_id),
@@ -539,7 +541,7 @@ async def refresh_plan(
                 aliases_table(domain_id),
             ):
                 if await store.exists(gone):
-                    await store.run(f"DELETE FROM {store.ref(gone)} WHERE entity = {_lit(name)}")
+                    await store.run_tree(delete(_node(store, gone), eq(col("entity"), lit(name))))
             book.tokens.pop((name, domain_id), None)
         book.fed[name] = set(feeding)
         resolution = Resolution(

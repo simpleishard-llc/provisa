@@ -271,13 +271,9 @@ async def refresh_entities(names: "set[str] | None" = None, *, edges: bool | Non
 
     runtime = state.federation_engine
 
-    async def table_ref(column: dict) -> str:
-        return await runtime.read_ref(
-            TableIdentity(column["source_id"], column["schema_name"], column["table_name"])
-        )
-
     async def table_node(column: dict) -> "exp.Table":
-        # REQ-913: the edge statements are built as trees, naming their source table as a node.
+        # REQ-913: the observation and edge statements are built as trees, naming their source
+        # table as a node.
         return await runtime.read_table(
             TableIdentity(column["source_id"], column["schema_name"], column["table_name"])
         )
@@ -285,7 +281,7 @@ async def refresh_entities(names: "set[str] | None" = None, *, edges: bool | Non
     assert state.model_db is not None, "an org's entities are its model"
     with_edges = names is None if edges is None else edges
     async with state.model_db.acquire() as conn:
-        plans = await load_plans(conn, table_ref)
+        plans = await load_plans(conn, table_node)
     book = scan_book()
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
     for plan in plans:

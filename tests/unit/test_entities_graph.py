@@ -205,7 +205,7 @@ def _grounded(table: str, column: str, role: str, key_space: str | None, domain=
         Grounding(
             domain,
             table,
-            f'"src"."{table}"',
+            exp.table_(table, db="src", quoted=True),
             column,
             role,
             key_space,

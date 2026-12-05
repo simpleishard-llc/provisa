@@ -12,7 +12,7 @@
 
 A view has no engine address: the query pipeline answers a reference to it with its definition
 (``mv.view_read.unnarrowed_view_bodies``). An entity build names its grounded tables itself
-(``EngineRuntime.read_ref``) and lowers its statements through ``EngineRuntime.engine_physical``;
+(``EngineRuntime.read_table``) and lowers its statements through ``EngineRuntime.engine_physical``;
 that lowering answers a view the same way, so the build reads the view's inputs instead of a
 ``__derived__`` catalog no engine holds (DuckDB: "Catalog Error: Table with name ... does not
 exist because schema "__derived__..." does not exist").
@@ -119,7 +119,7 @@ def test_an_entity_grounded_on_a_derived_view_builds_from_the_views_rows(monkeyp
     grounding = Grounding(
         "pet_store",
         "neighborhood",
-        asyncio.run(runtime.read_ref(_NEIGHBORHOOD)),
+        asyncio.run(runtime.read_table(_NEIGHBORHOOD)),
         "name",
         "name",
         key_columns=("id",),

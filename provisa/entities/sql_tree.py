@@ -171,8 +171,10 @@ def row_key_expr(
     columns: Iterable[str],
     name_of: Callable[[str], exp.Expr] = quoted_col,
 ) -> exp.Expr:
-    """``build.row_key_sql`` as a node: the entity, the table and the row's key ``columns`` as
-    text, hashed (REQ-2281 amended 2026-12-02)."""
+    """The key of a source row of ``table_name``: the entity, the table and the row's key
+    ``columns`` (each as ``name_of`` names it) as text, hashed (REQ-2281 amended 2026-12-02). A
+    grounded edge source reads its rows by the same key, and a foreign key holding a row's
+    single-column key locates that row by it (:mod:`provisa.entities.graph`)."""
     parts: list[exp.Expr] = []
     for c in sorted(set(columns)):
         if parts:
@@ -188,7 +190,7 @@ def value_expr(
     column_rules: Iterable[str],
     raw: exp.Expr,
 ) -> exp.Expr:
-    """``build.value_sql`` as a node: ``raw``'s normalized value as a value of ``role`` (of kind
+    """``raw``'s normalized value as a value of ``role`` (of kind
     ``key_space``) compares it; an alias of a name is matched as the name it stands for."""
     rules = effective_rules(entity.rules_for(role, key_space), column_rules)
     normalized = normalize_expr(raw, rules)

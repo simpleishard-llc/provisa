@@ -81,7 +81,9 @@ class EntityPlan:
         return {g.domain_id for g in self.grounded}
 
 
-def _grounding(row: dict, table_ref: str, rules: dict[tuple[str, str], list[str]]) -> Grounding:
+def _grounding(
+    row: dict, table_ref: "exp.Table", rules: dict[tuple[str, str], list[str]]
+) -> Grounding:
     return Grounding(
         domain_id=row["domain_id"],
         table_name=row["table_name"],
@@ -100,11 +102,11 @@ def _grounding(row: dict, table_ref: str, rules: dict[tuple[str, str], list[str]
 
 
 async def load_plans(
-    conn: "Connection", table_ref: Callable[[dict], Awaitable[str]]
+    conn: "Connection", table_node: Callable[[dict], Awaitable["exp.Table"]]
 ) -> list[EntityPlan]:
     """Every entity in service, and each built-in text entity holding a name
-    (:func:`builtin_plans`), as a build reads it. ``table_ref(row)`` is the SQL reference that
-    reads the row's table on the serving engine (its source, schema and table)."""
+    (:func:`builtin_plans`), as a build reads it. ``table_node(row)`` is the table node the
+    serving engine reads the row's table by (its source, schema and table; REQ-913)."""
     from provisa.entities.groundings import entity_sources, kind_of_closure
 
     rules = await store.column_rules(conn)
@@ -119,7 +121,7 @@ async def load_plans(
                 table_id=c["table_id"],
                 source_id=c["source_id"],
                 schema_name=c["schema_name"],
-                grounding=_grounding(c, await table_ref(c), rules),
+                grounding=_grounding(c, await table_node(c), rules),
             )
             for c in sources
             if c["entity"] == name

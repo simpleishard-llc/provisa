@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import duckdb
 import pytest
+from sqlglot import exp
 
 from provisa.entities.blocking import effective_keys, parse_key, phonetic_sql, validate_keys
 from provisa.entities.build import (
@@ -86,7 +87,7 @@ def _g(domain, table, column, role, key_space=None, **kw) -> Grounding:
     return Grounding(
         domain_id=domain,
         table_name=table,
-        table_ref=f'"{table}"',
+        table_ref=exp.table_(table, quoted=True),
         column_name=column,
         role=role,
         key_space=key_space,
@@ -133,7 +134,7 @@ def _refresh(
         _run(
             con,
             observation_store_statements(
-                entity, TARGETS.obs_ref(d), observation_select(entity, listed, d)
+                entity, exp.table_(f"obs_{d}", quoted=True), observation_select(entity, listed, d)
             ),
         )
     resolution = Resolution(entity, listed, list(exclusions), TARGETS, feeding, now=at, found=found)
@@ -761,7 +762,9 @@ def test_every_statement_reaches_trino_through_provisas_transpiler():
     names = [_g("crm", "customers", "name", "name")]
     select = observation_select(PARTY, names, "crm")
     assert select is not None
-    sql = transpiled(observation_store_statements(PARTY, '"obs_crm"', select), "trino")
+    sql = transpiled(
+        observation_store_statements(PARTY, exp.table_("obs_crm", quoted=True), select), "trino"
+    )
     assert all("'g'" not in s for s in sql)
     assert any("REGEXP_REPLACE" in s.upper() for s in sql)
 

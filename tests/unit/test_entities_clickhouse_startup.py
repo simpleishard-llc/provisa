@@ -26,6 +26,7 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
+from sqlglot import exp
 
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.entities.served import hub_table
@@ -161,7 +162,7 @@ def test_an_entity_refresh_on_clickhouse_is_refused_by_name(clickhouse, chdb_run
         Grounding(
             "crm",
             "customers",
-            f'"{db}"."customers"',
+            exp.table_("customers", db=db, quoted=True),
             "email",
             "identifier",
             "email_address",

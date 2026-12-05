@@ -19,6 +19,7 @@ from pathlib import Path
 
 import duckdb
 import pytest
+from sqlglot import exp
 
 from provisa.entities.build import Exclusion, Grounding
 from provisa.entities.model import Entity
@@ -35,7 +36,7 @@ CRM = GroundedColumn(
     Grounding(
         "crm",
         "customers",
-        '"src"."customers"',
+        exp.table_("customers", db="src", quoted=True),
         "email",
         "identifier",
         "email_address",
@@ -49,7 +50,7 @@ BILLING = GroundedColumn(
     Grounding(
         "billing",
         "accounts",
-        '"src"."accounts"',
+        exp.table_("accounts", db="src", quoted=True),
         "email",
         "identifier",
         "email_address",
@@ -386,7 +387,12 @@ def test_a_column_alias_is_read_back_from_each_store_with_its_conflicts(con, tmp
                 "pg",
                 "public",
                 Grounding(
-                    "crm", "companies", '"src"."companies"', "cname", "name", key_columns=("id",)
+                    "crm",
+                    "companies",
+                    exp.table_("companies", db="src", quoted=True),
+                    "cname",
+                    "name",
+                    key_columns=("id",),
                 ),
             ),
             GroundedColumn(
@@ -396,7 +402,7 @@ def test_a_column_alias_is_read_back_from_each_store_with_its_conflicts(con, tmp
                 Grounding(
                     "crm",
                     "companies",
-                    '"src"."companies"',
+                    exp.table_("companies", db="src", quoted=True),
                     "aka",
                     "alias",
                     array=True,

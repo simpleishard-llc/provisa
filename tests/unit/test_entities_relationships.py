@@ -13,25 +13,39 @@ on one of its grounded columns."""
 
 from __future__ import annotations
 
+from sqlglot import exp
+
 from provisa.entities.build import LINK_COLUMNS, Grounding
 from provisa.entities.plans import GroundedColumn
 from provisa.entities.relationships import JOIN_ROLE_ORDER, generated_relationships
 
 CRM = GroundedColumn(
-    7, "pg", "public", Grounding("crm", "customers", '"customers"', "email", "identifier", "email")
+    7,
+    "pg",
+    "public",
+    Grounding(
+        "crm", "customers", exp.table_("customers", quoted=True), "email", "identifier", "email"
+    ),
 )
 BILLING = GroundedColumn(
     9,
     "pg",
     "public",
-    Grounding("billing", "accounts", '"accounts"', "email", "identifier", "email"),
+    Grounding(
+        "billing", "accounts", exp.table_("accounts", quoted=True), "email", "identifier", "email"
+    ),
 )
 HUB = -100
 LINKS = {"crm": -201, "billing": -202}
 
 
 def _gleif(column: str, role: str) -> GroundedColumn:
-    return GroundedColumn(11, "pg", "ref", Grounding("crm", "gleif", '"gleif"', column, role, None))
+    return GroundedColumn(
+        11,
+        "pg",
+        "ref",
+        Grounding("crm", "gleif", exp.table_("gleif", quoted=True), column, role, None),
+    )
 
 
 def _gen(registered=()):
@@ -182,7 +196,10 @@ def test_a_keyed_entitys_authoritative_table_joins_its_hub_through_its_key():
     # before any name or identifier it also holds; the junction reads only the key's links.
     def inquiry(column: str, role: str) -> GroundedColumn:
         return GroundedColumn(
-            21, "pg", "public", Grounding("crm", "inquiries", '"inquiries"', column, role, None)
+            21,
+            "pg",
+            "public",
+            Grounding("crm", "inquiries", exp.table_("inquiries", quoted=True), column, role, None),
         )
 
     [rel] = generated_relationships(

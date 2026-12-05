@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import duckdb
 import pytest
+from sqlglot import exp
 
 from provisa.entities.build import Grounding
 from provisa.entities.model import KEY_ROLE, Entity
@@ -31,7 +32,7 @@ def _g(domain, table, column, role, key_space=None, **kw) -> Grounding:
     return Grounding(
         domain_id=domain,
         table_name=table,
-        table_ref=f'"{table}"',
+        table_ref=exp.table_(table, quoted=True),
         column_name=column,
         role=role,
         key_space=key_space,
