@@ -49,9 +49,10 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
+from sqlglot import exp
 
 from provisa.compiler.naming import library_table_alias
-from provisa.compiler.sql_literals import sql_literal
+from provisa.compiler.sql_literals import literal_expr, sql_literal
 from provisa.core.models import DERIVED_SOURCE_ID
 
 if TYPE_CHECKING:
@@ -338,21 +339,30 @@ def plan(
     return [Step(d, d in now) for d in sorted(touched)]
 
 
-def statements(target: str, kind: str, document_id: int, rows: DocumentRows) -> list[str]:
+def statements(
+    target: exp.Table, kind: str, document_id: int, rows: DocumentRows
+) -> list[exp.Expr]:
     """The statements refreshing document ``document_id``'s rows in the stored table ``target``
-    of a ``kind`` table: its rows deleted, then written."""
+    of a ``kind`` table: its rows deleted, then written. Built as trees (REQ-913): each value a
+    literal node, so the store lowers them with no text read."""
     key = "id" if kind == DOCUMENTS else "document_id"
-    out = [f"DELETE FROM {target} WHERE {key} = {int(document_id)}"]
+    out: list[exp.Expr] = [
+        exp.Delete(this=target.copy()).where(
+            exp.EQ(this=exp.column(key), expression=exp.Literal.number(int(document_id)))
+        )
+    ]
     if kind == DOCUMENTS:
         columns, written = DOCUMENT_COLUMNS, [rows.document] if rows.document is not None else []
     else:
         columns, written = SECTION_COLUMNS, list(rows.sections) if rows.document is not None else []
     if written:
-        names = ", ".join(c for c, _ in columns)
-        values = ", ".join(
-            "(" + ", ".join(sql_literal(v, "postgres") for v in row) + ")" for row in written
+        into = exp.Schema(
+            this=target.copy(), expressions=[exp.to_identifier(c) for c, _ in columns]
         )
-        out.append(f"INSERT INTO {target} ({names}) VALUES {values}")
+        values = exp.Values(
+            expressions=[exp.Tuple(expressions=[literal_expr(v) for v in row]) for row in written]
+        )
+        out.append(exp.Insert(this=into, expression=values))
     return out
 
 
@@ -415,20 +425,19 @@ class OwnedStore:
 
         return await _target_columns(self._engine, mv, mv.stored_ref(), self._auth) is not None
 
-    async def run(self, pg_sql: str) -> None:
+    async def run(self, statement: exp.Expr) -> None:
+        """``statement``, a PostgreSQL-dialect tree (:func:`statements`), lowered and run with no
+        text read (REQ-913)."""
         if self._broker is not None:
             import asyncio
 
             from provisa.transpiler.transpile import transpile
 
-            duck = transpile(pg_sql, "duckdb", generated=False)
+            duck = transpile(statement, "duckdb", generated=False)
             await asyncio.to_thread(self._broker.execute, duck)
             return
-        # REQ-913: the domain-table statements are written as text; read once where they enter
-        # the engine seam (``EngineRuntime.statement``), then lowered as a tree.
         await self._engine.execute_engine(
-            self._engine.engine_physical(self._engine.statement(pg_sql)),
-            authorization=self._auth,
+            self._engine.engine_physical(statement), authorization=self._auth
         )
 
 
@@ -453,8 +462,8 @@ async def apply(
             if mv is None or not await store.built(mv):
                 continue
             written = rows if step.write else DocumentRows(None, ())
-            for sql in statements(mv.stored_ref(), kind, document_id, written):
-                await store.run(sql)
+            for statement in statements(mv.stored_table(), kind, document_id, written):
+                await store.run(statement)
     return steps
 
 

@@ -40,6 +40,8 @@ from provisa.vector.text_embedding import (
 )
 
 if TYPE_CHECKING:
+    from sqlglot import exp
+
     from provisa.core.database import Connection
     from provisa.entities.text.scope import ScanTarget
     from provisa.vector.text_search import NotSearched, SearchColumn
@@ -51,34 +53,24 @@ REFRESH_MINUTES = 15
 _REASON = "natural_language embeddings"
 
 
-class _Named:
-    """A table address as the entity store takes one."""
-
-    def __init__(self, schema_name: str, table_name: str) -> None:
-        self.schema_name = schema_name
-        self.table_name = table_name
-
-
 class MaterializationStore:
     """The org's materialization store, as the entity hubs and link tables are written to it
-    (``provisa.api._entity_tables.entity_store``)."""
+    (``provisa.api._entity_tables.entity_store``): each statement a tree (REQ-913)."""
 
     def __init__(self, inner: Any) -> None:
         self._inner = inner
 
-    def ref(self, schema_name: str, table_name: str) -> str:
-        return self._inner.ref(_Named(schema_name, table_name))
+    def table(self, schema_name: str, table_name: str) -> "exp.Table":
+        return self._inner.table(schema_name, table_name)
 
-    def schema_ref(self, schema_name: str) -> str:
-        # A table reference is the schema's reference and the quoted table name; with a table
-        # name holding no dot, the last part is the table's alone.
-        return self.ref(schema_name, "t").rsplit(".", 1)[0]
+    def schema(self, schema_name: str) -> "exp.Table":
+        return self._inner.schema(schema_name)
 
-    async def run(self, pg_sql: str) -> None:
-        await self._inner.run(pg_sql)
+    async def run(self, statement: "exp.Expr") -> None:
+        await self._inner.run_tree(statement)
 
-    async def read(self, pg_sql: str) -> list[tuple]:
-        return await self._inner.read(pg_sql)
+    async def read(self, statement: "exp.Expr") -> list[tuple]:
+        return await self._inner.read_tree(statement)
 
 
 def companion_store(state: Any) -> MaterializationStore:

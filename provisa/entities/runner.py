@@ -38,6 +38,8 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from sqlglot import exp
+
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.entities.build import (
     MAX_ROUNDS,
@@ -114,6 +116,10 @@ def _quote(*parts: str) -> str:
     return ".".join('"' + p.replace('"', '""') + '"' for p in parts)
 
 
+def _id(name: str) -> exp.Identifier:
+    return exp.to_identifier(name, quoted=True)
+
+
 class FuzzyMatchUnavailable(RuntimeError):
     """A refresh that scores names by similarity -- a fuzzy entity's candidates, a closed entity's
     unmatched rows' best candidates (REQ-2281 MATCHING) -- on an engine that computes no edit
@@ -133,9 +139,13 @@ class EntityStore(Protocol):
     def matches_fuzzy(self) -> bool: ...
     def ref(self, table: ServedTable) -> str: ...
     def stage_ref(self, entity_name: str) -> str: ...
+    def table(self, schema_name: str, table_name: str) -> exp.Table: ...
+    def schema(self, schema_name: str) -> exp.Table: ...
     async def prepare(self) -> None: ...
     async def run(self, pg_sql: str) -> None: ...
     async def read(self, pg_sql: str) -> list[tuple]: ...
+    async def run_tree(self, statement: exp.Expr) -> None: ...
+    async def read_tree(self, statement: exp.Expr) -> list[tuple]: ...
     async def write_links(
         self, table: ServedTable, statements: Callable[[str | None], list[str]], select: str | None
     ) -> None: ...
@@ -184,16 +194,30 @@ class EngineStore(_Addressed):
     def stage_ref(self, entity_name: str) -> str:
         return self._ref(self._stage(entity_name))
 
+    def _catalog_id(self) -> exp.Identifier | None:
+        return None if self._catalog is None else _id(self._catalog)
+
+    def table(self, schema_name: str, table_name: str) -> exp.Table:
+        """:meth:`ref` of the store table ``schema_name.table_name`` as a node (REQ-913)."""
+        address = self._address(schema_name, table_name)
+        return exp.Table(
+            this=_id(address.table), db=_id(address.schema), catalog=self._catalog_id()
+        )
+
+    def schema(self, schema_name: str) -> exp.Table:
+        """The store schema the tables of ``schema_name`` are written in, as a schema name node
+        (``CREATE SCHEMA``'s): the address's schema does not depend on the table's name."""
+        return exp.Table(db=_id(self._address(schema_name, "_").schema), catalog=self._catalog_id())
+
     async def prepare(self) -> None:
         # In the engine's dialect like every other statement here: ClickHouse names a schema a
         # DATABASE, and refused the PostgreSQL text as a syntax error (r516 B3).
-        schema = self._stage("_").schema
-        target = _quote(schema) if self._catalog is None else _quote(self._catalog, schema)
-        await self.run(f"CREATE SCHEMA IF NOT EXISTS {target}")
+        schema = exp.Table(db=_id(self._stage("_").schema), catalog=self._catalog_id())
+        await self.run_tree(exp.Create(this=schema, kind="SCHEMA", exists=True))
 
     def _physical(self, pg_sql: str) -> str:
-        """``pg_sql``, a statement the entity builders write as text, read once where it enters
-        the engine seam (``EngineRuntime.statement``), then lowered as a tree (REQ-913)."""
+        """``pg_sql``, a statement the entity builders still write as text, read once where it
+        enters the engine seam (``EngineRuntime.statement``), then lowered as a tree (REQ-913)."""
         return self._runtime.engine_physical(self._runtime.statement(pg_sql))
 
     async def run(self, pg_sql: str) -> None:
@@ -202,6 +226,18 @@ class EngineStore(_Addressed):
     async def read(self, pg_sql: str) -> list[tuple]:
         result = await self._runtime.execute_engine(
             self._physical(pg_sql), authorization=self._auth
+        )
+        return [tuple(r) for r in result.rows]
+
+    async def run_tree(self, statement: exp.Expr) -> None:
+        """``statement``, a PostgreSQL-dialect tree, lowered with no text read (REQ-913)."""
+        await self._runtime.execute_engine(
+            self._runtime.engine_physical(statement), authorization=self._auth
+        )
+
+    async def read_tree(self, statement: exp.Expr) -> list[tuple]:
+        result = await self._runtime.execute_engine(
+            self._runtime.engine_physical(statement), authorization=self._auth
         )
         return [tuple(r) for r in result.rows]
 
@@ -242,7 +278,22 @@ class BrokerStore(_Addressed):
         return self._ref(self._stage(entity_name))
 
     @staticmethod
-    def _duckdb(pg_sql: str) -> str:
+    def _alias() -> exp.Identifier:
+        from provisa.federation.materialize_broker import _MAT_STORE_ALIAS
+
+        return exp.to_identifier(_MAT_STORE_ALIAS)
+
+    def table(self, schema_name: str, table_name: str) -> exp.Table:
+        """:meth:`ref` of the store table ``schema_name.table_name`` as a node (REQ-913)."""
+        address = self._address(schema_name, table_name)
+        return exp.Table(this=_id(address.table), db=_id(address.schema), catalog=self._alias())
+
+    def schema(self, schema_name: str) -> exp.Table:
+        """The store schema the tables of ``schema_name`` are written in, as a schema name node."""
+        return exp.Table(db=_id(self._address(schema_name, "_").schema), catalog=self._alias())
+
+    @staticmethod
+    def _duckdb(pg_sql: str | exp.Expr) -> str:
         from provisa.transpiler.transpile import transpile
 
         return transpile(pg_sql, "duckdb", generated=False)
@@ -261,6 +312,15 @@ class BrokerStore(_Addressed):
     async def read(self, pg_sql: str) -> list[tuple]:
         return [
             tuple(r) for r in await asyncio.to_thread(self._broker.execute, self._duckdb(pg_sql))
+        ]
+
+    async def run_tree(self, statement: exp.Expr) -> None:
+        """``statement``, a PostgreSQL-dialect tree, written as DuckDB SQL with no text read."""
+        await asyncio.to_thread(self._broker.execute, self._duckdb(statement))
+
+    async def read_tree(self, statement: exp.Expr) -> list[tuple]:
+        return [
+            tuple(r) for r in await asyncio.to_thread(self._broker.execute, self._duckdb(statement))
         ]
 
     async def write_links(
