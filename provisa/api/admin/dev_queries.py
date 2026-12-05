@@ -364,11 +364,8 @@ async def compile_query(  # REQ-001, REQ-002, REQ-007, REQ-009, REQ-038, REQ-039
             compiled, pre_mv_sources, mv_applied, directives, decision, sampling
         )
 
+        # REQ-913: the governed tree (_govern), Kafka window filters edited on it (kafka/window.py).
         statement = compiled.statement_tree
-        if statement is None:
-            # Kafka window filters (kafka/window.py) are still written into the statement's text,
-            # so a statement they changed has no tree: read once here (REQ-913 follow-up).
-            statement = sqlglot.parse_one(compiled.sql, read="postgres")
         # REQ-603: the statement shown carries its values as the provisa-params directive, written
         # from the tree's metadata where the statement leaves as text.
         raw_semantic_sql = render_with_params(
