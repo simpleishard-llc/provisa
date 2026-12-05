@@ -176,6 +176,8 @@ class SqlRead:
     #: The text of the clauses held, to name a refusal by.
     where_sql: str = ""
     order_sql: str = ""
+    group_by_sql: str = ""
+    having_sql: str = ""
     extra: dict[str, str] = field(default_factory=dict)
 
     @property
@@ -426,6 +428,7 @@ def _direction(ordered: exp.Ordered) -> str:
 def parse_statement(sql: str) -> exp.Expr:
     """``sql``'s one statement, or :class:`NoEquivalent`."""
     try:
+        # REQ-913: client-statement the client's statement text, parsed once where it enters.
         trees = sqlglot.parse(sql, read="postgres")
     except ParseError as exc:
         raise NoEquivalent("the statement", f"does not parse: {exc}") from exc
@@ -567,8 +570,12 @@ def read_tree(
         aggregates=tuple(aggregates),
         group_by=tuple(group_by),
         having=tuple(having),
-        where_sql=f"WHERE {_text(where.this)}" if where is not None else "",
+        where_sql=_text(where) if where is not None else "",
         order_sql=_text(order_node) if order_node is not None else "",
+        group_by_sql=(
+            _text(exp.Group(expressions=[exp.column(p) for p in group_by])) if group_by else ""
+        ),
+        having_sql=_text(having_node) if having_node is not None else "",
     )
 
 
@@ -731,7 +738,7 @@ def graphql_query(read: SqlRead, schema: GraphQLSchema, ctx: CompilationContext)
         root = fields.get(name)
         if root is None:
             raise NoEquivalent(
-                f"GROUP BY {', '.join(read.group_by)}",
+                read.group_by_sql,
                 "the table serves no group-by on GraphQL",
             )
         row_type = _unwrap(root.type)
@@ -801,13 +808,13 @@ def _group_by_args(
     read: SqlRead, root: Any, ctx: CompilationContext
 ) -> list[tuple[str, str]]:  # object-ok
     meta = read.meta
-    clause = f"GROUP BY {', '.join(read.group_by)}"
+    clause = read.group_by_sql
     by_type = _argument_type(root, "by", clause)
     args = [("by", _value([_gql(ctx, meta, c) for c in read.group_by], by_type, clause))]
     if read.where is not None:
         args.append(_where_arg(read, root, ctx))
     if read.having:
-        having_sql = "HAVING " + " AND ".join(h.sql for h in read.having)
+        having_sql = read.having_sql
         having_type = _argument_type(root, "having", having_sql)
         value: dict[str, Any] = {}
         input_type = _unwrap(having_type)
@@ -890,9 +897,7 @@ def _plain_order(read: SqlRead, surface: str) -> list[OrderKey]:
 
 def _no_having(read: SqlRead, surface: str) -> None:
     if read.having:
-        raise NoEquivalent(
-            "HAVING " + " AND ".join(h.sql for h in read.having), f"{surface} has none"
-        )
+        raise NoEquivalent(read.having_sql, f"{surface} has none")
 
 
 def _aggregate_funcs(read: SqlRead) -> list[str]:
@@ -945,7 +950,7 @@ def _exact_aggregates(
     }
     if not asked:
         raise NoEquivalent(
-            f"GROUP BY {', '.join(read.group_by)}",
+            read.group_by_sql,
             f"{surface} selects aggregates beside a group-by's keys; the statement selects none",
         )
     served = _served_pairs(read, schema, ctx, funcs, cols)
