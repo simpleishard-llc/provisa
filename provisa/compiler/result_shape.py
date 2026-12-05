@@ -309,7 +309,7 @@ def _pg_spelled_name(cls: type[exp.Func], args: _ProbeArgs) -> tuple[str, int]:
     try:
         probe = cls(**{key: list(v) if isinstance(v, tuple) else v for key, v in args})
         tokens = _PG_TOKENIZER.tokenize(probe.sql(dialect="postgres"))
-    except (SqlglotError, TypeError, ValueError, KeyError, NotImplementedError) as err:
+    except Exception as err:  # re-raised naming the class: sqlglot fails a write many ways
         raise UnnamedCall(
             f"cannot name a {cls.__name__} call as PostgreSQL spells it: {err}"
         ) from err

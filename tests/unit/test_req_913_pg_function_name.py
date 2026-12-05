@@ -70,6 +70,8 @@ def _class_cases() -> list:
     that cannot take columns (a base class, a call over a table) is no call to name."""
     cases = []
     for cls in _func_classes():
+        if cls in (exp.Anonymous, exp.Case):
+            continue  # named before a call is: by its own name, and as a CASE
         for every_arg in (False, True):
             try:
                 node = _instance(cls, every_arg)
@@ -92,12 +94,15 @@ def _quiet_sqlglot():
 @pytest.mark.parametrize("node", _class_cases())
 def test_every_function_class_named_as_before(node: exp.Func) -> None:
     try:
-        expected = _text_name(node)
-    except Exception:  # noqa: BLE001  the oracle could not write it: the probe must raise
+        written = node.sql(dialect="postgres")
+    except Exception:  # noqa: BLE001  sqlglot cannot write it: the probe must raise
+        written = ""
+    if not written:
+        # No PostgreSQL text: the text reading named it ?column?, a guess; the probe raises.
         with pytest.raises(UnnamedCall, match=type(node).__name__):
             _pg_function_name(node)
         return
-    assert _pg_function_name(node) == expected
+    assert _pg_function_name(node) == _text_name(node)
 
 
 #: Calls as a client writes them, each with the literals, keywords, types and JSON paths that
