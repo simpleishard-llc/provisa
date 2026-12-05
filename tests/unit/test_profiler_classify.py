@@ -73,6 +73,41 @@ _VALID = {
         "fe80::1ff:fe23:4567:890a",
         "2001:DB8::8a2e:370:7334",
     ],
+    "full_name": [
+        "John Smith",
+        "Smith, John",
+        "Mary Ann Johnson",
+        "John F. Kennedy",
+        "Jean-Luc Picard",
+        "Shaquille O'Neal",
+        "José María García López",
+        "Søren Kierkegaard",
+        "Wei Zhang",
+        "Владимир Путин",
+        "Paris Hilton",  # a given name that is also a place
+        "Rose Brown",  # a given name that is also a word
+    ],
+    "street_address": [
+        "123 Main St",
+        "123 Main St Apt 4",
+        "221B Baker Street",
+        "1600 Pennsylvania Avenue NW",
+        "12 Rue de Rivoli",
+        "Calle Mayor, 3",
+        "Hauptstraße 5",
+        "Via Roma 10",
+        "Keizersgracht 123",
+    ],
+    "postal_address": [
+        "123 Main St Apt 4, Springfield, IL 62701",
+        "1600 Pennsylvania Avenue NW, Washington, DC 20500",
+        "10 Downing Street, London SW1A 2AA",
+        "12 Rue de Rivoli, 75001 Paris",
+        "Hauptstraße 5, 10115 Berlin",
+        "Keizersgracht 123, 1015 CJ Amsterdam",
+        "123 Main St, Apt 4, Paris",
+        "Calle Mayor 3\nMadrid",
+    ],
 }
 _INVALID = {
     "us_ssn": [
@@ -192,6 +227,27 @@ _INVALID = {
         "g001:db8::1",
         "1:2:3:4:5:6:7:8:9",
     ],
+    "full_name": [
+        "Acme Corporation",  # an organisation's word
+        "Bank of America",
+        "Smith & Sons Ltd",
+        "Main Street",  # a street's name as often as a person's: undecided, so not passed
+        "Paris",  # one word
+        "John Smith 3rd",  # a digit
+        "pending review",  # no known name
+    ],
+    "street_address": [
+        "Main St",  # no house number
+        "123 Hello World",  # no street word
+        "123 Main St, Springfield, IL 62701",  # a postal address
+        "12345",
+    ],
+    "postal_address": [
+        "123 Main St",  # no place after it
+        "123 Main St, Nowhereville Upon Nothing",  # neither a postal code nor a known city
+        "Springfield, IL 62701",  # no street address
+        "Main St, Paris",  # no house number
+    ],
 }
 
 
@@ -215,7 +271,8 @@ def test_a_pattern_is_unanchored_and_the_whole_value_test_anchors_it(kind_id):
 
 
 def test_every_sensitive_kind_has_a_validator_case():
-    assert {k.id for k in catalogue() if k.sensitive} == set(_VALID)
+    # The sensitive reference kinds (first and last name) are a list's: their cases are below.
+    assert {k.id for k in catalogue() if k.sensitive and k.reference is None} == set(_VALID)
 
 
 @pytest.mark.parametrize(
@@ -226,6 +283,16 @@ def test_every_sensitive_kind_has_a_validator_case():
         ("currency_code", ["USD", "eur"], ["ZZZ"]),
         ("language_code", ["en", "fra", "fre", "ger", "deu"], ["xx"]),
         ("city", ["Paris", "São Paulo", "  new   york city "], ["Notacity Upon Nowhere"]),
+        (
+            "first_name",
+            ["John", "Mary", "Søren", "Olusegun", "Nevaeh", "Paris", "Rose", "Will", "Dakota"],
+            ["Table", "Analysis", "Quarterly"],
+        ),
+        (
+            "last_name",
+            ["Smith", "Nguyen", "García", "Kowalski", "Okafor", "Zhang", "Müller", "Yamamoto"],
+            ["Analysis", "Quarterly", "Notasurnamexyz"],
+        ),
     ],
 )
 def test_a_reference_kind_tests_membership_of_its_shipped_list(kind_id, known, unknown):
