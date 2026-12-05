@@ -52,6 +52,18 @@ if TYPE_CHECKING:
 _PYTHON_ENV = {"PYTHONDONTWRITEBYTECODE": "1", "PYTHONUNBUFFERED": "1"}
 
 
+def _provisa_environment() -> dict[str, str]:
+    """``_PYTHON_ENV`` and where this process's provisa package is imported from: the code
+    imports Provisa, and the reader and the host run isolated (-I), so neither sees the
+    parent's sys.path. The directory holding the running provisa package -- site-packages for an
+    installed wheel, the checkout for a source tree, /app for the image's overlay -- is named
+    (``PROVISA_PACKAGE_ROOT``) so the child imports the same provisa the parent runs."""
+    import provisa
+
+    root = Path(provisa.__file__).absolute().parent.parent
+    return {**_PYTHON_ENV, "PROVISA_PACKAGE_ROOT": str(root)}
+
+
 def is_builtin(source_type: str, mapping: dict | None) -> bool:
     """Whether a source of ``source_type`` with ``mapping`` is a built-in code source."""
     return (
@@ -83,7 +95,9 @@ def read_code(directory: Path, entry: str) -> Manifest:
     # -B: -I ignores PYTHONDONTWRITEBYTECODE, and bytecode written beside the code would change
     # its content hash.
     argv = [sys.executable, "-I", "-B", str(READER), str(directory), entry]
-    return read_manifest(run_reader(argv, private_environment(**_PYTHON_ENV)), PYTHON_RULES)
+    return read_manifest(
+        run_reader(argv, private_environment(**_provisa_environment())), PYTHON_RULES
+    )
 
 
 def host_command(directory: Path, entry: str, manifest: Manifest) -> HostCommand:
@@ -106,7 +120,9 @@ def host_command(directory: Path, entry: str, manifest: Manifest) -> HostCommand
             entry,
         ],
         # An empty allow-list: the proxy answers Provisa's services and refuses every host.
-        env=private_environment(**_PYTHON_ENV, **egress_proxy(()).services_environment()),
+        env=private_environment(
+            **_provisa_environment(), **egress_proxy(()).services_environment()
+        ),
         cwd=directory,
         discovered=discovered_handlers(manifest),
     )

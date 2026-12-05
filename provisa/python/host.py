@@ -643,6 +643,12 @@ def load(code: str, entry: str) -> typing.Any:  # the code's entry module
     # REQ-2106: Provisa's services module, always present: services/ beside this host, here and in
     # a built image alike. The host runs isolated (-I), so it is put on the path here.
     sys.path.insert(1, str(Path(__file__).resolve().parent / "services"))
+    # REQ-2267: a built-in's code imports Provisa; its host is named where the running provisa
+    # package is (provisa/codesource/builtin.py), ahead of site-packages so it is that provisa.
+    # A user's code source names none: nothing of Provisa's is on its path.
+    root = os.environ.get("PROVISA_PACKAGE_ROOT")
+    if root is not None:
+        sys.path.insert(2, root)
     importlib.import_module("provisa_services")
     return importlib.import_module(entry)
 
