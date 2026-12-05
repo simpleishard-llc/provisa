@@ -40,6 +40,7 @@ from provisa.entities.build import (
     Exclusion,
     Grounding,
     Resolution,
+    _named,
     broader_statements,
 )
 from provisa.entities.model import Entity
@@ -245,10 +246,11 @@ def _hub_values_built() -> dict[str, list[exp.Expr]]:
     out: dict[str, list[exp.Expr]] = {}
     for name, (entity, groundings, domains) in HUB_VALUES_CASES.items():
         r = Resolution(entity, groundings, [], TARGETS, domains, now=NOW)
-        out[f"{name}/hub"] = r._hub()
-        out[f"{name}/values"] = r._values()
-        out[f"{name}/weights"] = r._weights()
-        out[f"{name}/blocking"] = r._blocking()
+        # Named as Resolution.finish names them (``_named``).
+        out[f"{name}/hub"] = [_named(x) for x in r._hub()]
+        out[f"{name}/values"] = [_named(x) for x in r._values()]
+        out[f"{name}/weights"] = [_named(x) for x in r._weights()]
+        out[f"{name}/blocking"] = [_named(x) for x in r._blocking()]
     customer, party = Entity(name="customer"), Entity(name="party")
     out["broader/both"] = broader_statements(customer, party, ["crm"], ["crm", "ap"], TARGETS)
     out["broader/none"] = broader_statements(customer, party, ["crm"], [], TARGETS)

@@ -116,8 +116,10 @@ to. A row locator is never one of them, nor written to a link table.
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from typing import ParamSpec, TypeVar
 
 from sqlglot import exp
 
@@ -799,6 +801,41 @@ def _as(value: exp.Expr, name: str) -> exp.Alias:
     return aliased(value, name)
 
 
+def _named(statement: exp.Expr) -> exp.Expr:
+    """``statement`` with each qualified column it selects named as itself (``r.row_key AS
+    row_key``): ClickHouse names such a column ``r.row_key`` where a joined table holds the same
+    name, so a later statement reading ``row_key`` from the table or subquery would find none."""
+    for selected in statement.find_all(exp.Select):
+        selected.set(
+            "expressions",
+            [
+                exp.Alias(this=e, alias=e.this.copy())
+                if isinstance(e, exp.Column) and e.table and not isinstance(e.this, exp.Star)
+                else e
+                for e in selected.expressions
+            ],
+        )
+    return statement
+
+
+_P = ParamSpec("_P")
+_R = TypeVar("_R", bound="list[exp.Expr] | None")
+
+
+def _all_named(build: Callable[_P, _R]) -> Callable[_P, _R]:
+    """``build``'s statements, each :func:`_named`."""
+
+    @functools.wraps(build)
+    def named(*args: _P.args, **kwargs: _P.kwargs) -> _R:
+        out = build(*args, **kwargs)
+        if out is not None:
+            for statement in out:
+                _named(statement)
+        return out
+
+    return named
+
+
 class Resolution:
     """The store statements resolving ``entity``'s observations in the observation tables of
     ``domains`` into hub rows, run as :meth:`setup`, then :meth:`step` and :meth:`advance` while
@@ -869,6 +906,7 @@ class Resolution:
     def stages(self) -> list[exp.Table]:
         return [self._t(p) for p in self.STAGES]
 
+    @_all_named
     def setup(self) -> list[exp.Expr]:
         self._pass = 1
         self._stage = 0
@@ -1210,6 +1248,7 @@ class Resolution:
             ),
         ]
 
+    @_all_named
     def step(self) -> list[exp.Expr]:
         nodes = query(
             [c("rn.node"), _as(func("min", c("l.label")), "label")],
@@ -1251,6 +1290,7 @@ class Resolution:
             drop(self._t("lab2"), if_exists=False),
         ]
 
+    @_all_named
     def next_stage(self) -> list[exp.Expr] | None:
         """After a stage's labels settle, the statements starting the next: the rows the rung
         resolved pinned, then the next rung's stage. After the first pass's last rung, REQ-2373:
@@ -1578,6 +1618,7 @@ class Resolution:
             out.append(insert(table(d).copy(), columns, rows))
         return out
 
+    @_all_named
     def finish(self) -> list[exp.Expr]:
         """Every statement after the labels settle: links, hub, values, the vetoed pairs, the
         name weights, the candidates of names too common to merge, then (for a closed entity) the
@@ -2317,6 +2358,7 @@ class Resolution:
         return out
 
 
+@_all_named
 def broader_statements(
     narrower: Entity,
     broader: Entity,
