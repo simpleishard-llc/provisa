@@ -252,3 +252,42 @@ async def materialize_api_to_engine_cache(sql: str, *args: Any, **kwargs: Any) -
     from provisa.api.data import materialization
 
     return await materialization._materialize_api_to_engine_cache(_read(sql), *args, **kwargs)
+
+
+_KEPT: dict[str, exp.Expr] = {}
+
+
+def entry_statement(sql: str, params: list | None = None) -> exp.Expr:
+    """``sql`` as the compiled pipeline entry takes a statement (REQ-913): its tree, carrying
+    ``params`` as its provisa-params. Read once per text and copied per call, as a surface keeps
+    its translated statement and hands each request a copy, so a test counting the pipeline's
+    parses counts none of its own after the first."""
+    from provisa.compiler.params import with_params
+
+    if sql not in _KEPT:
+        _KEPT[sql] = _read(sql)
+    return with_params(_KEPT[sql].copy(), list(params or []))
+
+
+def entry_parts(statement: exp.Expr) -> tuple[str, list | None]:
+    """``(sql, exec_params)`` of a statement the compiled pipeline entry was given: its text and
+    its bound values (None for none), as a stand-in for the entry records them."""
+    from provisa.compiler.params import params_of
+
+    return _written(statement), params_of(statement) or None
+
+
+def compiled_query(sql: str, **fields: Any) -> Any:
+    """A ``CompiledQuery`` of ``sql`` carrying its tree, as the compiler builds one
+    (``sql_gen.compiled_statement``, REQ-913), for a test that states its statement as text. A
+    field the test does not state is empty (no values, no columns, no sources)."""
+    from provisa.compiler.sql_types import CompiledQuery
+
+    stated: dict[str, Any] = {
+        "params": [],
+        "root_field": "",
+        "columns": [],
+        "sources": set(),
+        **fields,
+    }
+    return CompiledQuery(sql=sql, built=(sql, _read(sql)), **stated)

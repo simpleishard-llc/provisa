@@ -24,6 +24,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from tests.sql_text import entry_statement
 from provisa.audit.context import audit_identity_scope
 from provisa.pgwire import governed_plan
 from provisa.compiler.compiled_query_cache import CompiledQueryCache
@@ -252,11 +253,7 @@ def pipeline(monkeypatch):
 
 async def _compiled(p, sql=_SQL, role="analyst", params=None):
     return await p.mod._govern_and_route_compiled(
-        sql,
-        role,
-        exec_params=params,
-        cache_hint=NO_CACHE_HINT,
-        sdl_joins=True,
+        entry_statement(sql, params), role, cache_hint=NO_CACHE_HINT, sdl_joins=True
     )
 
 
@@ -603,20 +600,17 @@ async def test_a_repeated_engine_statement_on_the_compiled_stage_parses_once(eng
     """REQ-1877: lowering, the unknown-catalog check, the literal-predicate carry, the engine
     transpile and the span attributes are functions of the governed text — kept with the plan."""
     p = engine_pipeline
-    first = await p.mod._govern_and_route_compiled(
-        _ENGINE_SQL,
-        "analyst",
-        exec_params=[1],
-        cache_hint=NO_CACHE_HINT,
-        sdl_joins=True,
-    )
-    assert first.physical_sql and p.parses["n"] > 0
+    entry_statement(_ENGINE_SQL)  # the surface's statement, read before the count starts
     p.parses["n"] = 0
+    first = await p.mod._govern_and_route_compiled(
+        entry_statement(_ENGINE_SQL, [1]), "analyst", cache_hint=NO_CACHE_HINT, sdl_joins=True
+    )
+    # REQ-913: the compiled stage takes the surface's tree; it parses no text of it.
+    assert first.physical_sql and p.parses["n"] == 0, "the compiled stage parsed its statement"
     for value in (2, 3, 4):
         again = await p.mod._govern_and_route_compiled(
-            _ENGINE_SQL,
+            entry_statement(_ENGINE_SQL, [value]),
             "analyst",
-            exec_params=[value],
             cache_hint=NO_CACHE_HINT,
             sdl_joins=True,
         )
@@ -638,10 +632,10 @@ async def test_the_relationship_guard_holds_on_a_compiled_statement_whose_joins_
     skipped only where the GraphQL SDL defined the joins (``sdl_joins``)."""
     with pytest.raises(PermissionError, match="V002"):
         await pipeline.mod._govern_and_route_compiled(
-            _UNAPPROVED_JOIN, "analyst", cache_hint=NO_CACHE_HINT, sdl_joins=False
+            entry_statement(_UNAPPROVED_JOIN), "analyst", cache_hint=NO_CACHE_HINT, sdl_joins=False
         )
     plan = await pipeline.mod._govern_and_route_compiled(
-        _UNAPPROVED_JOIN, "analyst", cache_hint=NO_CACHE_HINT, sdl_joins=True
+        entry_statement(_UNAPPROVED_JOIN), "analyst", cache_hint=NO_CACHE_HINT, sdl_joins=True
     )
     assert plan.sql
 
@@ -653,14 +647,14 @@ async def test_ignore_relationships_lifts_the_guard_except_in_high_security_mode
 
     pipeline.state.roles["analyst"]["capabilities"] = [Capability.IGNORE_RELATIONSHIPS.value]
     plan = await pipeline.mod._govern_and_route_compiled(
-        _UNAPPROVED_JOIN, "analyst", cache_hint=NO_CACHE_HINT, sdl_joins=False
+        entry_statement(_UNAPPROVED_JOIN), "analyst", cache_hint=NO_CACHE_HINT, sdl_joins=False
     )
     assert plan.sql
     pipeline.state.security_high = True
     pipeline.state.schema_version += 1  # a new generation: the kept plan is not served
     with pytest.raises(PermissionError, match="V002"):
         await pipeline.mod._govern_and_route_compiled(
-            _UNAPPROVED_JOIN, "analyst", cache_hint=NO_CACHE_HINT, sdl_joins=False
+            entry_statement(_UNAPPROVED_JOIN), "analyst", cache_hint=NO_CACHE_HINT, sdl_joins=False
         )
 
 
@@ -699,10 +693,11 @@ async def test_a_repeated_direct_statement_on_the_compiled_stage_parses_once(pip
         parses["n"] += 1
         return real_parse(self, *args, **kwargs)
 
+    entry_statement(_SQL)  # the surface's statement, read before the count starts
     monkeypatch.setattr(sqlglot.parser.Parser, "parse", _counting)
     first = await _compiled(pipeline, params=[1])
-    assert first.sql and parses["n"] > 0
-    parses["n"] = 0
+    # REQ-913: the compiled stage takes the surface's tree; it parses no text of it.
+    assert first.sql and parses["n"] == 0, "the compiled stage parsed its statement"
     for value in (2, 3, 4):
         again = await _compiled(pipeline, params=[value])
         assert again.sql == first.sql and again.exec_params == [value]
@@ -727,11 +722,7 @@ async def test_the_kept_engine_form_follows_the_optimized_text_and_the_engine(en
     changes with the data) or a swapped engine derives it again."""
     p = engine_pipeline
     first = await p.mod._govern_and_route_compiled(
-        _ENGINE_SQL,
-        "analyst",
-        exec_params=[1],
-        cache_hint=NO_CACHE_HINT,
-        sdl_joins=True,
+        entry_statement(_ENGINE_SQL, [1]), "analyst", cache_hint=NO_CACHE_HINT, sdl_joins=True
     )
 
     async def _rewritten(exec_sql, governed_sql, gov_ctx, ctx, state, role_id, **kwargs):
@@ -744,11 +735,7 @@ async def test_the_kept_engine_form_follows_the_optimized_text_and_the_engine(en
 
     with patch.object(p.mod, "_optimize_and_route_cached", new=AsyncMock(side_effect=_rewritten)):
         rewritten = await p.mod._govern_and_route_compiled(
-            _ENGINE_SQL,
-            "analyst",
-            exec_params=[1],
-            cache_hint=NO_CACHE_HINT,
-            sdl_joins=True,
+            entry_statement(_ENGINE_SQL, [1]), "analyst", cache_hint=NO_CACHE_HINT, sdl_joins=True
         )
     assert "1 = 1" in rewritten.physical_sql and "1 = 1" not in first.physical_sql
 
@@ -758,11 +745,7 @@ async def test_the_kept_engine_form_follows_the_optimized_text_and_the_engine(en
 
     p.state.federation_engine = _Other()
     swapped = await p.mod._govern_and_route_compiled(
-        _ENGINE_SQL,
-        "analyst",
-        exec_params=[1],
-        cache_hint=NO_CACHE_HINT,
-        sdl_joins=True,
+        entry_statement(_ENGINE_SQL, [1]), "analyst", cache_hint=NO_CACHE_HINT, sdl_joins=True
     )
     assert swapped.physical_sql.startswith("/* other engine */")
 

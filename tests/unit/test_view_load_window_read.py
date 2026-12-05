@@ -26,6 +26,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from tests.sql_text import entry_statement
 from provisa.audit.context import audit_identity_scope
 from provisa.mv import load_window as lw
 from tests.unit.test_table_read_as_caller import _Routed
@@ -66,7 +67,7 @@ async def _read_compiled(state) -> str:
     with patch.object(_pipeline, "_optimize_and_route", new=AsyncMock(side_effect=_route)):
         with pytest.raises(_Routed) as routed:
             await _pipeline._govern_and_route_compiled(
-                _READ, "r", state=state, cache_hint=NO_CACHE_HINT, sdl_joins=False
+                entry_statement(_READ), "r", state=state, cache_hint=NO_CACHE_HINT, sdl_joins=False
             )
     return routed.value.sql
 

@@ -22,6 +22,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from httpx import ASGITransport, AsyncClient
 
+from tests.sql_text import compiled_query, entry_parts, entry_statement
 from provisa.compiler.sql_validator import GovernanceRefused, ValidationViolation
 from provisa.executor.result import QueryResult
 from provisa.pgwire import _pipeline
@@ -37,7 +38,9 @@ _STAGES = ExplainStages(
     optimized="SELECT id FROM sales.orders WHERE region = 'EU' LIMIT 10",
     native='SELECT "id" FROM "public"."orders" WHERE "region" = \'EU\' LIMIT 10',
 )
-_COMPILED = SimpleNamespace(sql="SELECT id FROM sales.orders", params=[7])
+_COMPILED = compiled_query(
+    "SELECT id FROM sales.orders", params=[7], root_field="orders", columns=[], sources=set()
+)
 _ORDERS_ROW = {
     "id": 11,
     "source_id": "pg",
@@ -147,7 +150,8 @@ def _compiled_handoff(door, sdl_joins: bool) -> tuple:
     assert kwargs.get("deliver") is None
     assert not kwargs.get("buffered")
     assert not kwargs.get("serve_cached")
-    return door.compiled.await_args.args
+    statement, *rest = door.compiled.await_args.args
+    return (entry_parts(statement)[0], *rest)
 
 
 def _patch_compile(monkeypatch) -> MagicMock:
@@ -186,7 +190,7 @@ class TestEachLanguage:
         _assert_explained(response, "graphql")
         assert compile_mock.call_args.args[4:] == ("{ orders { id } }", {"a": 1})
         assert _compiled_handoff(door, sdl_joins=True) == (_COMPILED.sql, "org_admin")
-        assert door.compiled.await_args.kwargs["exec_params"] == [7]
+        assert entry_parts(door.compiled.await_args.args[0])[1] == [7]
 
     async def test_cypher(self, door, monkeypatch):
         from provisa.api.rest.cypher_router import PlannedRead
@@ -209,7 +213,7 @@ class TestEachLanguage:
         )
         monkeypatch.setattr(
             "provisa.api.rest.sparql_router.semantic_statement",
-            MagicMock(return_value=("SELECT id FROM sales.orders", {})),
+            MagicMock(return_value=(entry_statement("SELECT id FROM sales.orders"), {})),
         )
         response = await _explain(door, "sparql", "SELECT ?s WHERE { ?s ?p ?o }")
         _assert_explained(response, "sparql")

@@ -179,8 +179,8 @@ def test_the_refusal_is_found_under_whatever_wrapped_it():
 
 def test_the_guard_sits_at_both_parse_points_of_the_one_pipeline_before_governance():
     """Raw SQL is parsed in ``prepare_front_end``; compiled statements (Flight, gRPC, Cypher,
-    GraphQL, REST) in ``_govern_compiled``. Each refuses right after its parse, before any
-    governance or routing is built."""
+    GraphQL, REST) arrive as their surface's tree and are taken in ``_govern_compiled`` (REQ-913).
+    Each refuses right after its statement is read, before any governance or routing is built."""
     from provisa.compiler import prepared
     from provisa.pgwire import _pipeline
 
@@ -189,7 +189,9 @@ def test_the_guard_sits_at_both_parse_points_of_the_one_pipeline_before_governan
     assert front.index("refuse_definition(parsed_input)") < front.index("_shape_digest_from_tree")
 
     compiled = inspect.getsource(_pipeline._govern_compiled)
-    assert compiled.index("parse_one(sql") < compiled.index("refuse_definition(_compiled_tree)")
+    assert compiled.index("_compiled_tree = statement.copy()") < compiled.index(
+        "refuse_definition(_compiled_tree)"
+    )
     assert compiled.index("refuse_definition(_compiled_tree)") < compiled.index(
         "_reject_view_writes(_compiled_tree, state, gov_ctx)"
     )

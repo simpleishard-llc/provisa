@@ -259,9 +259,8 @@ async def _query(state, role: str, query: str) -> list[dict]:
 
     (compiled,) = compile_query(parse(query), state.contexts[role])
     plan = await _pipeline._govern_and_route_compiled(
-        compiled.sql,
+        compiled.pipeline_statement(),
         role,
-        exec_params=compiled.params or None,
         state=state,
         cache_hint=NO_CACHE_HINT,
         compiled=compiled,

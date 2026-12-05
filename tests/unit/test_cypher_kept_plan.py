@@ -29,6 +29,8 @@ from unittest.mock import AsyncMock, MagicMock
 import pyarrow as pa
 import pytest
 
+from tests.sql_text import entry_parts
+
 from provisa.compiler.compiled_query_cache import CompiledQueryCache
 from provisa.compiler.sql_types import CompilationContext, TableMeta
 from provisa.gql.label_map import CypherLabelMap
@@ -274,7 +276,9 @@ class _Pipeline:
 
         self.governed_kw: list[dict] = []
 
-        async def _govern(sql, _role_id, *, exec_params=None, **_kw):
+        async def _govern(statement, _role_id, **_kw):
+
+            sql, exec_params = entry_parts(statement)
             self.governed.append((sql, exec_params))
             self.governed_kw.append(_kw)
             # One reachable source: the DIRECT route every surface serves from the source's driver.

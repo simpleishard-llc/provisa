@@ -23,6 +23,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from tests.sql_text import entry_statement
 from provisa.compiler.definitions import TableIsWithdrawn
 from provisa.compiler.introspect import ColumnMetadata
 from provisa.mv.view_read import require_inputs_in_service
@@ -125,7 +126,7 @@ async def _read_the_view(state) -> str:
     with patch.object(_pipeline, "_optimize_and_route", new=AsyncMock(side_effect=_route)):
         with pytest.raises(_Routed) as routed:
             await _pipeline._govern_and_route_compiled(
-                'SELECT * FROM "sales"."refund_notes" LIMIT 5',
+                entry_statement('SELECT * FROM "sales"."refund_notes" LIMIT 5'),
                 "r",
                 state=state,
                 cache_hint=NO_CACHE_HINT,

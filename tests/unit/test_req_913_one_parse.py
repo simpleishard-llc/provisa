@@ -35,6 +35,7 @@ from graphql import parse
 import sqlglot.expressions as exp
 from sqlglot.dialects.dialect import Dialect
 
+from tests.sql_text import entry_statement
 from provisa.audit.context import audit_identity_scope
 from provisa.cache.store import NoopCacheStore
 from provisa.compiler.compiled_query_cache import CompiledQueryCache
@@ -217,7 +218,7 @@ def _graphql_compiled(state):
 async def _plan_graphql(state, compiled):
     _cold(state)
     return await _pipeline._govern_and_route_compiled(
-        compiled.sql,
+        entry_statement(compiled.sql),
         "analyst",
         state=state,
         cache_hint=NO_CACHE_HINT,

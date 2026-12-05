@@ -20,6 +20,7 @@ from __future__ import annotations
 import sqlglot
 import pytest
 
+from tests.sql_text import entry_statement
 from provisa.compiler.compiled_query_cache import CompiledQueryCache
 from provisa.compiler.directives import NO_CACHE_HINT
 from provisa.compiler.stage2 import GovernanceContext
@@ -133,9 +134,5 @@ async def test_compiled_pipeline_entrypoint_rejects_view_write(sql):
 
     with pytest.raises(PermissionError, match="query-only"):
         await _pipeline._govern_and_route_compiled(
-            sql,
-            "admin",
-            state=state,
-            cache_hint=NO_CACHE_HINT,
-            sdl_joins=True,
+            entry_statement(sql), "admin", state=state, cache_hint=NO_CACHE_HINT, sdl_joins=True
         )

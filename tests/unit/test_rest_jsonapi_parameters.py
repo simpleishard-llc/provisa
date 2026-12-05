@@ -27,6 +27,8 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+
+from tests.sql_text import entry_parts
 from fastapi import FastAPI, Request
 
 from provisa.api.jsonapi import generator as jsonapi_generator
@@ -132,7 +134,9 @@ class _Pipeline:
     def __init__(self) -> None:
         self.statements: list[tuple[str, list]] = []
 
-    async def govern(self, sql, role_id, *, exec_params=None, state=None, **_kwargs):
+    async def govern(self, statement, role_id, *, state=None, **_kwargs):
+
+        sql, exec_params = entry_parts(statement)
         self.statements.append((sql, list(exec_params or [])))
         return SimpleNamespace(sql=sql, params=list(exec_params or []))
 

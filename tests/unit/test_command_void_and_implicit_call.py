@@ -237,7 +237,7 @@ async def _composed(query: str, state) -> list:
 
     graph = CypherLabelMap(nodes={}, relationships={})
     sql_ast, _, _ = cypher_to_sql(parse_cypher(query), graph, {})
-    sql = await put_command_rows(sql_ast.sql(dialect="postgres"), "reader", state)
+    sql = (await put_command_rows(sql_ast, "reader", state)).sql(dialect="postgres")
     return duckdb.sql(sqlglot.transpile(sql, read="postgres", write="duckdb")[0]).fetchall()
 
 

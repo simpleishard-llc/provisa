@@ -26,6 +26,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from tests.sql_text import entry_statement
 from provisa.audit.context import audit_identity_scope
 from provisa.compiler.directives import NO_CACHE_HINT, CacheHint
 from provisa.transpiler.router import Route
@@ -211,11 +212,13 @@ async def test_explain_delivery_and_writes_are_never_answered_from_the_cache(pip
 
 
 async def test_a_compiled_hit_does_no_route_work(pipe):
+    # The surface's statement, built once: the request hands the pipeline its tree (REQ-913).
+    statement = entry_statement(_PLAIN, [7])
+
     async def _compiled():
         plan = await pipe.mod._govern_and_route_compiled(
-            _PLAIN,
+            statement,
             "analyst",
-            exec_params=[7],
             state=pipe.state,
             cache_hint=_OPT_IN,
             serve_cached=True,
@@ -234,9 +237,8 @@ async def test_a_compiled_hit_does_no_route_work(pipe):
     assert len(pipe.state.federation_engine.statements) == 1
     # no opt-in: the same statement is routed and read
     plan = await pipe.mod._govern_and_route_compiled(
-        _PLAIN,
+        entry_statement(_PLAIN, [7]),
         "analyst",
-        exec_params=[7],
         # A copy of the stand-in of the same kind: it holds its roles' surfaces as the first does.
         state=type(pipe.state)(**{**vars(pipe.state), "model_db": None, "tenant_db": None}),
         cache_hint=NO_CACHE_HINT,

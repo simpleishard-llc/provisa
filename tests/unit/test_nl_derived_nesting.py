@@ -33,6 +33,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.sql_text import entry_parts
+
 from provisa.compiler import naming as _naming
 from provisa.compiler.compiled_query_cache import CompiledQueryCache
 from provisa.compiler.context import build_context
@@ -218,7 +220,9 @@ class _Pipeline:
         self.rows = rows
         self.sql: list[str] = []
 
-    async def govern(self, sql, role_id, *, exec_params=None, state=None, **_kwargs):
+    async def govern(self, statement, role_id, *, state=None, **_kwargs):
+
+        sql, exec_params = entry_parts(statement)
         self.sql.append(sql)
         return SimpleNamespace(sql=sql, params=list(exec_params or []), warnings=[])
 
