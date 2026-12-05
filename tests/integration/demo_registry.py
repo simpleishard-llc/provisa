@@ -14,14 +14,22 @@ The calls of the OCI distribution API a bundle's push and pull make, served in t
 leased loopback port: manifests by tag (GET, HEAD, PUT), monolithic blob uploads (POST then PUT
 with the digest) and blobs by digest. It asks for no credentials; a push still passes the
 publisher's (scripts/demo_bundle.py push requires them), which it does not read. Publishing to the
-real registry, ghcr.io, is demo-bundles.yml's."""
+real registry, ghcr.io, is demo-bundles.yml's.
+
+The build under test pins what it serves (REQ-2006, amended 2026-12-05): a checkout carries no
+stamped pins, so the registry keeps a pins file of its own (``pins_file``), which the sync, the pull
+and a tier serving it read through ``PROVISA_DEMO_BUNDLE_PINS``. A push pins the version it
+published unless told not to; ``pin`` pins another, as a deploy of newer code would."""
 
 from __future__ import annotations
 
 import hashlib
 import os
+import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -38,6 +46,7 @@ _SHARED = (
     / "docker-compose.shared.yml"
 )
 _PREFIX = "/v2/test/provisa-demos/"
+_BUNDLE_FILE = re.compile(r"^(?P<name>.+)-(?P<version>\d{12}-[0-9a-f]{7,40})\.tar\.gz$")
 
 
 class _Store:
@@ -131,6 +140,10 @@ class DemoRegistry:
         self.stores_project = f"provisa-demo-stores-{self.port}"
         (self.kafka_port,) = lease_ports(1)
         self._bundles: Path | None = None
+        self._pins_dir = Path(tempfile.mkdtemp(prefix="provisa-demo-pins-"))
+        #: What the build under test pins: PROVISA_DEMO_BUNDLE_PINS for the sync and the tier.
+        self.pins_file = self._pins_dir / "demo-bundle-pins.yaml"
+        self._pins: dict[str, str] = {}
 
     def start(self) -> None:
         self._thread.start()
@@ -138,6 +151,7 @@ class DemoRegistry:
     def stop(self) -> None:
         self._server.shutdown()
         self._server.server_close()
+        shutil.rmtree(self._pins_dir)
         if self._bundles is not None:
             subprocess.run(
                 ["docker", "compose", "-p", self.stores_project, "-f", str(_SHARED)]
@@ -148,7 +162,17 @@ class DemoRegistry:
                 check=False,
             )
 
-    def push(self, bundle: Path) -> str:
+    def pin(self, name: str, version: str) -> None:
+        """Pin ``version`` of demo ``name``, as the build a deploy brings would."""
+        from provisa.core.demo_bundles import write_pins
+
+        self._pins[name] = version
+        write_pins(self.pins_file, self._pins)
+
+    def push(self, bundle: Path, *, pin: bool = True) -> str:
+        """Publish ``bundle``; ``pin``: and pin its version for the build under test."""
+        named = _BUNDLE_FILE.match(bundle.name)
+        assert named is not None, bundle.name
         done = subprocess.run(
             [sys.executable, str(_SCRIPT), "push", str(bundle), "--registry", self.url],
             capture_output=True,
@@ -161,6 +185,8 @@ class DemoRegistry:
             },
         )
         assert done.returncode == 0, (done.stdout, done.stderr)
+        if pin:
+            self.pin(named["name"], named["version"])
         return done.stdout
 
     def pull(self, spec: str, into: Path) -> subprocess.CompletedProcess:
@@ -178,6 +204,7 @@ class DemoRegistry:
             capture_output=True,
             text=True,
             timeout=300,
+            env={**os.environ, "PROVISA_DEMO_BUNDLE_PINS": str(self.pins_file)},
         )
 
     def stores_env(self, bundles: Path) -> dict[str, str]:
@@ -212,6 +239,7 @@ class DemoRegistry:
                 **os.environ,
                 "PROVISA_DEMO_BUNDLES": demos,
                 "PROVISA_DEMO_REGISTRY": self.url,
+                "PROVISA_DEMO_BUNDLE_PINS": str(self.pins_file),
                 "DEMO_BUNDLES_DIR": str(bundles),
                 "DEMO_PULL": f"{sys.executable} {_SCRIPT}",
                 "DEMO_PULL_INTO": str(bundles),

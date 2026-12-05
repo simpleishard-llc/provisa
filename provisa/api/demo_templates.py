@@ -24,11 +24,14 @@ log globs). One process serves every published demo, so that reference is replac
 demo's directory instead of read from one process-wide variable.
 
 Where the demos come from (REQ-2049). A deployment names the demos it offers in
-``PROVISA_DEMO_BUNDLES``; the node pulls each one's published bundle and runs the bundle's own
-stores (provisa/core/demo_bundles.py), and the tier serves the version the node marks ready. When a
-sandbox is opened the tier looks for a newer published version and asks the node for it; the
-visitor is served the ready one meanwhile, and once a newer one is ready the demo's template is
-replaced from it before the next sandbox is cloned. A sandbox already open keeps what it was cloned
+``PROVISA_DEMO_BUNDLES``; the node pulls the bundle version of each one that this build pins and
+runs the bundle's own stores (provisa/core/demo_bundles.py), and the tier serves the version the
+node marks ready. A server runs only the bundles built for the code it runs (REQ-2006, amended
+2026-12-05): a newer bundle reaches it only with the code that pins it, never because it was
+published. When a sandbox is opened and the ready version is not the one the build pins (a deploy
+brought new code and its pins), the tier asks the node for the pinned one; the visitor is served
+the ready one meanwhile, and once the pinned one is ready the demo's template is replaced from it
+before the next sandbox is cloned. A sandbox already open keeps what it was cloned
 from. A demo's own sources are read live, as its configuration says, at the addresses the node
 gives (the bundle's stores.env). Without ``PROVISA_DEMO_BUNDLES`` the demos are the directories
 under ``named_demos_dir()`` -- a source checkout's, for development, and the bundle build's own.
@@ -40,7 +43,6 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
-import os
 import re
 import threading
 import time
@@ -76,21 +78,6 @@ def bundles_root() -> Path:
     from provisa.core.demo_bundles import bundles_root as root
 
     return root()
-
-
-def _registry() -> Any:
-    from provisa.core.demo_bundles import Registry
-
-    return Registry(os.environ["PROVISA_DEMO_REGISTRY"])
-
-
-def latest_published(name: str) -> str:
-    """The version of demo ``name`` published as its latest. Blocking: run in a thread."""
-    from provisa.core.demo_bundles import LATEST
-
-    registry = _registry()
-    _digest, oci_manifest = registry.resolve(name, LATEST)
-    return registry.manifest_of(name, oci_manifest).version
 
 
 def _demo_directories() -> list[Path]:
@@ -842,7 +829,7 @@ async def build_ahead(pool) -> None:
     built included, whose stores are down after a wake as any other's -- and each template not
     built for the version served is queued once its stores are up, the queue building
     sandbox.template_builds_at_once at a time. A visitor's open during it waits on that same
-    preparation (follow_latest). Each demo's stores are let go when it is prepared, to linger
+    preparation (follow_pin). Each demo's stores are let go when it is prepared, to linger
     (sandbox.demo_stores_linger). What it finds is the log's: a demo that cannot be prepared is
     said by name, and does not keep the others."""
     ahead = []
@@ -889,7 +876,7 @@ async def _build_one_ahead(pool, name: str) -> None:
         )
         await asyncio.sleep(TEMPLATE_RETRY_DELAY_S)
     async with _following.setdefault(name, CrossLoopLock()):
-        # A visitor's open may have got here first (follow_latest).
+        # A visitor's open may have got here first (follow_pin).
         state = template_builds.state_of(name)
         if state not in ("queued", "building") and (
             state != "ready" or await _templated(pool, name) != demo.directory.name
@@ -960,10 +947,10 @@ async def queue_late_templates(pool) -> list[str]:
     for demo in own_demos().values():
         lock = _following.setdefault(demo.name, CrossLoopLock())
         async with lock:
-            # Its stores not up: its first open asks for them and builds it (follow_latest).
+            # Its stores not up: its first open asks for them and builds it (follow_pin).
             if not demo.stores_ready:
                 continue
-            # A visitor's open builds a newer version itself (follow_latest), marked first.
+            # A visitor's open builds a newer version itself (follow_pin), marked first.
             if template_builds.state_of(demo.name) != "unknown" or (
                 await _templated(pool, demo.name) == demo.directory.name
             ):
@@ -1120,7 +1107,7 @@ class TemplateBuilds:
     demo) first, lowest first; then each demo a visitor has asked for (:meth:`prefer`), in the
     order asked, whether asked before or after it was queued; then the rest, in the order queued;
     and last each template whose preparation failed, queued again (an open asks for it again,
-    follow_latest, or by itself :data:`TEMPLATE_RETRY_DELAY_S` after it failed, at most
+    follow_pin, or by itself :data:`TEMPLATE_RETRY_DELAY_S` after it failed, at most
     :data:`TEMPLATE_RETRIES` times). A failed one keeps its failure (``state_of`` says ``failed``)
     until it is taken again: a visitor is refused by name, not left waiting on it. After a restart on
     cloud-dev (2026-11-29), Start here's stores came up after about 30 others' and it was queued
@@ -1172,7 +1159,7 @@ class TemplateBuilds:
             return bool(self._waiting or self._building)
 
     def record(self, name: str, ready: bool) -> None:
-        """A template built (or replaced) outside the queue: its outcome (``follow_latest``)."""
+        """A template built (or replaced) outside the queue: its outcome (``follow_pin``)."""
         with self._lock:
             self._finished[name] = "ready" if ready else "failed"
             if ready:
@@ -1246,7 +1233,7 @@ class TemplateBuilds:
                 return None
             demo, build = self._waiting.pop(0)
             # Under process-per-sandbox a turn its supervisor gave is taken here, once: a
-            # template queued again later (an open, follow_latest) waits for the next one.
+            # template queued again later (an open, follow_pin) waits for the next one.
             _granted.clear()
             self._building.add(demo.name)
             self._finished.pop(demo.name, None)
@@ -1596,11 +1583,11 @@ async def _templated(pool, name: str) -> str | None:
 _following: dict[str, CrossLoopLock] = {}
 
 
-async def follow_latest(name: str) -> None:
-    """Before a sandbox of bundled demo ``name`` is opened: ask the node for a newer published
-    version, if there is one, and serve the ready one -- its template replaced first when it was
-    built from another version. The visitor never waits for a newer version's stores: they are
-    served it from the next sandbox opened after the node has it ready.
+async def follow_pin(name: str) -> None:
+    """Before a sandbox of bundled demo ``name`` is opened: ask the node for the version this
+    build pins when it is not the ready one, and serve the ready one -- its template replaced first
+    when it was built from another version. The visitor never waits for the pinned version's
+    stores: they are served it from the next sandbox opened after the node has it ready.
 
     The node starts no demo's stores until the demo is asked for: the first open since it started
     asks for them, and is told the demo is being prepared until they are up. A template not built
@@ -1609,24 +1596,24 @@ async def follow_latest(name: str) -> None:
     (demo_sandbox._ready_demo)."""
     import logging
 
-    import httpx
-
-    from provisa.core.demo_bundles import BundleError, hold, ready_version, request
+    from provisa.core.demo_bundles import BundleError, hold, pinned_version, ready_version, request
 
     if name not in bundled_demos():
         return
     try:
-        latest = await asyncio.to_thread(latest_published, name)
-    except (BundleError, httpx.HTTPError):
-        # REQ-2049 (approved hosting design): the ready version is served whatever the registry
-        # answers; asking for a newer one is retried at the next sandbox opened. Logged with its
-        # cause, never silent.
+        pinned = await asyncio.to_thread(pinned_version, name)
+    except BundleError:
+        # REQ-2006 (amended 2026-12-05): a build that pins no bundle of the demo never asks for
+        # another one; the node keeps the one it has (scripts/demo_stores_sync.sh refuses the
+        # pull by name). Logged by name, never silent.
         logging.getLogger(__name__).warning(
-            "demo %s: the registry could not be asked for a newer version", name, exc_info=True
+            "demo %s: this build pins no bundle of it; serving the one the node has",
+            name,
+            exc_info=True,
         )
     else:
-        if latest != ready_version(name):
-            # The node's sync pulls the latest published and serves it once its stores are up.
+        if pinned != ready_version(name):
+            # The node's sync pulls the pinned version and serves it once its stores are up.
             await asyncio.to_thread(request, name)
     ready = ready_version(name)
     if ready is None:

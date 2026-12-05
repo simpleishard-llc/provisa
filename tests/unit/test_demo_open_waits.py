@@ -215,7 +215,7 @@ def test_an_open_during_the_starts_preparation_waits_on_it_and_builds_nothing_mo
     node, monkeypatch, builds
 ):
     """A visitor who opens demo ``b`` while the start prepares every demo finds ``b``'s template
-    already queued by it, waits for that build, and queues no second one (follow_latest)."""
+    already queued by it, waits for that build, and queues no second one (follow_pin)."""
     from provisa.core import demo_bundles
 
     async def _queue(_pool, demo):
@@ -228,7 +228,7 @@ def test_an_open_during_the_starts_preparation_waits_on_it_and_builds_nothing_mo
             _not_ready(demo.name)
 
     monkeypatch.setattr(demo_templates, "_queue_template", _queue)
-    monkeypatch.setattr(demo_templates, "latest_published", lambda name: "v1")
+    monkeypatch.setattr(demo_bundles, "pinned_version", lambda name: "v1")
     monkeypatch.setattr(demo_bundles, "hold", lambda name: None)
     monkeypatch.setattr("provisa.api.admin.orgs_router._admin_pool", lambda: object())
     monkeypatch.setattr(demo_sandbox, "_template_ready", _template_ready)
@@ -267,7 +267,7 @@ def test_a_build_ahead_is_not_started_in_a_bundle_builds_seeding_run(monkeypatch
 
 
 def _opening(monkeypatch, *, follow, ready=lambda d: None):
-    """``follow`` is what follow_latest does; ``ready`` what _template_ready does."""
+    """``follow`` is what follow_pin does; ``ready`` what _template_ready does."""
 
     async def _follow(name):
         follow(name)
@@ -275,7 +275,7 @@ def _opening(monkeypatch, *, follow, ready=lambda d: None):
     async def _ready(demo):
         ready(demo)
 
-    monkeypatch.setattr(demo_sandbox, "follow_latest", _follow)
+    monkeypatch.setattr(demo_sandbox, "follow_pin", _follow)
     monkeypatch.setattr(demo_sandbox, "_template_ready", _ready)
     monkeypatch.setattr(demo_sandbox, "published_demo", lambda name: _demo(name))
 

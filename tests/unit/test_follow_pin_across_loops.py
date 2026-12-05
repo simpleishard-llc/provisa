@@ -11,7 +11,7 @@
 """Two visitors opening one demo while its template is replaced (REQ-2049, REQ-1882).
 
 Every request runs on a thread and event loop of its own, and opening a sandbox first serves the
-demo's ready version (``follow_latest``), replacing its template when a newer one was published.
+demo's ready version (``follow_pin``), replacing its template when the build pins another one.
 The per-demo lock that keeps two openers from replacing it at once was an ``asyncio.Lock``, bound
 to the first loop that waited on it: the second opener, on another loop, failed. Both wait their
 turn; the template is replaced (queued to be built) once and the second finds it replaced."""
@@ -48,7 +48,7 @@ def test_two_openers_on_their_own_loops_replace_the_template_once(monkeypatch):
 
     monkeypatch.setattr(demo_templates, "_following", {})
     monkeypatch.setattr(demo_templates, "bundled_demos", lambda: {"alpha": object()})
-    monkeypatch.setattr(demo_templates, "latest_published", lambda _name: "v2")
+    monkeypatch.setattr("provisa.core.demo_bundles.pinned_version", lambda _name: "v2")
     monkeypatch.setattr("provisa.core.demo_bundles.ready_version", lambda _name: "v2")
     monkeypatch.setattr("provisa.core.demo_bundles.request", lambda _name: None)
 
@@ -75,7 +75,7 @@ def test_two_openers_on_their_own_loops_replace_the_template_once(monkeypatch):
             assert replacing.wait(10)
             time.sleep(0.05)
         try:
-            asyncio.run(demo_templates.follow_latest("alpha"))  # a request's own loop
+            asyncio.run(demo_templates.follow_pin("alpha"))  # a request's own loop
         except BaseException as exc:  # noqa: BLE001 -- the outcome is what this test reports
             failures.append(exc)
 

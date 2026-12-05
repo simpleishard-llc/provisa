@@ -21,7 +21,6 @@ from __future__ import annotations
 import hashlib
 import io
 import json
-import re
 import tarfile
 import gzip
 
@@ -129,16 +128,14 @@ def _manifest(version="202610141530-1a2b3c4", requires="0.1.0a483"):
     return db.BundleManifest("weblogs", version, "1a2b3c4d5e", requires)
 
 
-def test_a_bundle_is_published_under_its_version_and_latest_and_pulled_back(
-    tmp_path, registry_pair
-):
+def test_a_bundle_is_published_under_its_version_and_pulled_back(tmp_path, registry_pair):
     fake, make = registry_pair
     manifest = _manifest()
     make(_PUBLISHER).push(manifest, db.pack(_demo(tmp_path), manifest))
-    assert set(fake.manifests) == {"weblogs-202610141530-1a2b3c4", "weblogs-latest"}
+    assert set(fake.manifests) == {"weblogs-202610141530-1a2b3c4"}
 
     target = tmp_path / "pulled"
-    got = make().pull("weblogs", db.LATEST, target, running="0.1.0a483")
+    got = make().pull("weblogs", manifest.version, target, running="0.1.0a483")
     assert got == manifest
     assert (target / "config.yaml").read_text() == "sources: []\n"
     assert (target / "logs" / "nginx" / "access.json").is_file()
@@ -168,13 +165,13 @@ def test_a_bundle_needing_a_newer_provisa_is_refused_by_name_before_its_layer(
     fake, make = registry_pair
     manifest = _manifest(requires="0.1.0a483")
     make(_PUBLISHER).push(manifest, db.pack(_demo(tmp_path), manifest))
-    layer = json.loads(fake.manifests["weblogs-latest"])["layers"][0]["digest"]
+    layer = json.loads(fake.manifests[f"weblogs-{manifest.version}"])["layers"][0]["digest"]
     del fake.blobs[layer]  # fetching it would fail differently
     with pytest.raises(
         db.BundleError,
         match=r"weblogs .* needs Provisa 0\.1\.0a483 or newer; this is Provisa 0\.1\.0a482",
     ):
-        make().pull("weblogs", db.LATEST, tmp_path / "pulled", running="0.1.0a482")
+        make().pull("weblogs", manifest.version, tmp_path / "pulled", running="0.1.0a482")
     assert not (tmp_path / "pulled").exists()
 
 
@@ -233,7 +230,7 @@ def test_the_provisa_version_rule(running, required, runs):
 def test_a_version_tag_names_the_build_minute_and_commit(tmp_path):
     with pytest.raises(db.BundleError, match="not a bundle version"):
         db.pack(_demo(tmp_path), _manifest(version="latest"))
-    assert re.match(r"^weblogs-latest$", db.tag_of("weblogs", db.LATEST))
+    assert db.tag_of("weblogs", "202610141530-1a2b3c4") == "weblogs-202610141530-1a2b3c4"
 
 
 # --- the demo format (the maintainer's local-dev: a bundle built before tour.yaml's `landing`) ---
@@ -263,7 +260,7 @@ def test_a_bundle_in_an_older_demo_format_is_refused_by_name_at_load(tmp_path):
         db.check_directory(old)
     assert str(refused.value) == (
         "demo weblogs 202610141838-c48b72e45 is in demo format 1; this Provisa reads format "
-        f"{db.DEMO_FORMAT}: pull its latest (start-ui-install.sh --demo weblogs)"
+        f"{db.DEMO_FORMAT}: serve the bundle this build pins"
     )
 
 
@@ -280,7 +277,7 @@ def test_the_current_format_loads_and_a_checkout_is_the_current_format(tmp_path,
     assert manifest.format == db.DEMO_FORMAT
     make(_PUBLISHER).push(manifest, db.pack(_demo(tmp_path), manifest))
     target = tmp_path / "pulled"
-    make().pull("weblogs", db.LATEST, target, running="0.1.0a483")
+    make().pull("weblogs", manifest.version, target, running="0.1.0a483")
     db.check_directory(target)  # its bundle.json names the current format
     assert json.loads((target / db.MANIFEST_FILE).read_text())["format"] == db.DEMO_FORMAT
     db.check_directory(tmp_path / "weblogs")  # a checkout's demo: no bundle.json
@@ -290,8 +287,8 @@ def test_a_published_bundle_in_an_older_format_is_refused_before_its_layer(tmp_p
     fake, make = registry_pair
     old = db.BundleManifest("weblogs", "202610141838-c48b72e45", "c" * 40, "0.1.0a483", format=1)
     make(_PUBLISHER).push(old, db.pack(_demo(tmp_path), old))
-    with pytest.raises(db.OldDemoFormat, match="pull its latest"):
-        make().pull("weblogs", db.LATEST, tmp_path / "pulled", running="0.1.0a483")
+    with pytest.raises(db.OldDemoFormat, match="serve the bundle this build pins"):
+        make().pull("weblogs", old.version, tmp_path / "pulled", running="0.1.0a483")
     assert not (tmp_path / "pulled").exists()
 
 
@@ -352,7 +349,7 @@ def test_a_published_bundle_in_a_newer_format_is_refused_before_its_layer(tmp_pa
     )
     make(_PUBLISHER).push(newer, db.pack(_demo(tmp_path), newer))
     with pytest.raises(db.NewerDemoFormat, match="needs a newer Provisa"):
-        make().pull("weblogs", db.LATEST, tmp_path / "pulled", running="0.1.0")
+        make().pull("weblogs", newer.version, tmp_path / "pulled", running="0.1.0")
     assert not (tmp_path / "pulled").exists()
 
 

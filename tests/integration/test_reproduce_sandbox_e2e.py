@@ -79,6 +79,7 @@ def _tier(work: Path, registry):
             "PROVISA_SANDBOX_TIER": "true",
             "PROVISA_DEMO_BUNDLES": _NAME,
             "PROVISA_DEMO_REGISTRY": registry.url,
+            "PROVISA_DEMO_BUNDLE_PINS": str(registry.pins_file),
             "PROVISA_DATA_DIR": str(work / "data"),
             # As packaging/linux/first-launch.sh's provisa-sandbox: the SDK on, its trace records
             # on the data volume.

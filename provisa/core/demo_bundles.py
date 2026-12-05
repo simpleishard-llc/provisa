@@ -15,7 +15,12 @@ A bundle is one demo, as its build left it: the demo's directory (config.yaml, d
 and example queries), what its seeder wrote (logs/), its data stores' dumps (dump/) and the seed
 the sandbox tier lands its template from (seeded/). It is published as an OCI artifact in the one
 repository every demo shares -- ``<registry>/provisa-demos``, so its visibility is set once --
-tagged ``<name>-<version>`` and ``<name>-latest``. A version is never published twice.
+tagged ``<name>-<version>``. A version is never published twice.
+
+A server runs only the bundles built for the code it runs (REQ-2006, amended 2026-12-05): its build
+carries the one version of each demo it pins (``demo-bundle-pins.yaml``, stamped beside the code by
+``scripts/demo_bundle.py pin``), and a pull naming no version fetches that one. Nothing resolves the
+most recent build: a newer bundle reaches a server only with the code that pins it.
 
 The artifact's config blob is the bundle's manifest (``BundleManifest``): the demo, the version,
 the commit it was built from and the oldest Provisa that runs it. Its one layer is the bundle, a
@@ -28,7 +33,7 @@ service to ask (``WWW-Authenticate: Bearer``); an anonymous token pulls a public
 push passes the publisher's credentials to that service.
 """
 
-# Requirements: REQ-2049
+# Requirements: REQ-2049, REQ-2006
 
 from __future__ import annotations
 
@@ -47,7 +52,6 @@ ARTIFACT_TYPE = "application/vnd.provisa.demo-bundle.v1"
 CONFIG_TYPE = "application/vnd.provisa.demo-bundle.manifest.v1+json"
 LAYER_TYPE = "application/vnd.provisa.demo-bundle.layer.v1.tar+gzip"
 MANIFEST_TYPE = "application/vnd.oci.image.manifest.v1+json"
-LATEST = "latest"
 MANIFEST_FILE = "bundle.json"
 
 # What a bundle leaves out of its demo's directory: the seeder's own marker volume.
@@ -69,8 +73,7 @@ class OldDemoFormat(BundleError):
     def __init__(self, manifest: "BundleManifest") -> None:
         super().__init__(
             f"demo {manifest.demo} {manifest.version} is in demo format {manifest.format}; this "
-            f"Provisa reads format {DEMO_FORMAT}: pull its latest "
-            f"(start-ui-install.sh --demo {manifest.demo})"
+            f"Provisa reads format {DEMO_FORMAT}: serve the bundle this build pins"
         )
         self.manifest = manifest
 
@@ -211,8 +214,68 @@ REPOSITORY = "provisa-demos"
 
 
 def tag_of(name: str, version: str) -> str:
-    """The tag demo ``name``'s bundle ``version`` (or ``latest``) is published under."""
+    """The tag demo ``name``'s bundle ``version`` is published under."""
     return f"{name}-{version}"
+
+
+# -- the versions a build pins (REQ-2006, amended 2026-12-05) -------------------------------------
+
+#: The file a build carries beside its code naming, for each demo it serves as a bundle, the one
+#: version built for that code: ``<demo>: <version>``. Stamped by ``scripts/demo_bundle.py pin``
+#: (scripts/deploy-cloud.sh stamps it into the tree it deploys); staged under provisa/_config, so a
+#: checkout carries none until one is stamped.
+PINS_FILE = Path(__file__).resolve().parents[1] / "_config" / "demo-bundle-pins.yaml"
+#: The variable naming a pins file in place of the build's own: a test instance, whose tier and
+#: sync run from a checkout that carries none, names the file its test writes.
+PINS_ENV = "PROVISA_DEMO_BUNDLE_PINS"
+
+
+def pins_file() -> Path:
+    """The pins file this process reads: ``$PROVISA_DEMO_BUNDLE_PINS`` when the deployment names
+    one, else the build's own (``PINS_FILE``)."""
+    import os
+
+    # REQ-2006: the named file replaces the build's own wholly; a missing one is refused by name
+    # (read_pins), never answered from the other.
+    configured = os.environ.get(PINS_ENV)
+    return Path(configured) if configured else PINS_FILE
+
+
+def read_pins(path: Path) -> dict[str, str]:
+    """The versions ``path`` pins, by demo; refused by name when it is missing or malformed."""
+    import yaml
+
+    if not path.is_file():
+        raise BundleError(f"this build pins no demo bundles: {path} is missing")
+    data = yaml.safe_load(path.read_text())
+    if data is None:
+        return {}
+    if not isinstance(data, dict):
+        raise BundleError(f"{path} is not a mapping of demo to bundle version")
+    for name, version in data.items():
+        if not isinstance(name, str) or not isinstance(version, str) or not _VERSION.match(version):
+            raise BundleError(f"{path}: {name!r}: {version!r} is not a bundle version")
+    return dict(data)
+
+
+def write_pins(path: Path, pins: dict[str, str]) -> None:
+    """Write ``pins`` (demo -> version) as the pins file ``path``."""
+    import yaml
+
+    for name, version in pins.items():
+        if not _VERSION.match(version):
+            raise BundleError(f"demo {name}: {version!r} is not a bundle version")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump(dict(sorted(pins.items())), default_flow_style=False))
+
+
+def pinned_version(name: str) -> str:
+    """The version of demo ``name`` this build pins; refused by name when it pins none."""
+    path = pins_file()
+    pins = read_pins(path)
+    if name not in pins:
+        raise BundleError(f"demo {name}: this build pins no bundle of it ({path})")
+    return pins[name]
 
 
 # -- packing ------------------------------------------------------------------------------------
@@ -349,6 +412,23 @@ class Registry:
     def manifest_of(self, name: str, oci_manifest: dict) -> BundleManifest:
         return BundleManifest.read(json.loads(self._blob(name, oci_manifest["config"])))
 
+    def versions(self, name: str) -> list[str]:
+        """Every version of demo ``name`` published, from the repository's tag list."""
+        prefix = f"{name}-"
+        url: str | None = self._url("tags/list?n=1000")
+        found: list[str] = []
+        while url is not None:
+            response = self._request("GET", url, self._scope("pull"))
+            _ok(response, f"the tags of {self.origin}/{self.namespace}/{REPOSITORY}")
+            for tag in response.json().get("tags") or []:
+                version = tag[len(prefix) :] if tag.startswith(prefix) else ""
+                if _VERSION.match(version):
+                    found.append(version)
+            # The next page, when the registry pages the list (OCI distribution: a Link header).
+            next_page = response.links.get("next", {}).get("url")
+            url = str(httpx.URL(self.origin).join(next_page)) if next_page else None
+        return sorted(found)
+
     def pull(self, name: str, tag: str, target: Path, running: str) -> BundleManifest:
         """Pull demo ``name``'s bundle ``tag`` into the new directory ``target``; refused before
         its layer is fetched when it needs a newer Provisa than ``running``."""
@@ -392,8 +472,8 @@ class Registry:
         return {"digest": digest, "size": len(data)}
 
     def push(self, manifest: BundleManifest, bundle: bytes) -> str:
-        """Publish ``bundle`` as demo ``manifest.demo``'s version ``manifest.version`` and as its
-        latest. A version already published is refused: a version names one bundle forever."""
+        """Publish ``bundle`` as demo ``manifest.demo``'s version ``manifest.version``. A version
+        already published is refused: a version names one bundle forever."""
         name = manifest.demo
         if self.exists(name, manifest.version):
             raise BundleError(f"demo {name} {manifest.version} is published already")
@@ -417,16 +497,14 @@ class Registry:
             },
             sort_keys=True,
         ).encode()
-        scope = self._scope("pull,push")
-        for tag in (manifest.version, LATEST):
-            put = self._request(
-                "PUT",
-                self._url(f"manifests/{tag_of(name, tag)}"),
-                scope,
-                content=body,
-                headers={"Content-Type": MANIFEST_TYPE},
-            )
-            _ok(put, f"demo {name} tag {tag}")
+        put = self._request(
+            "PUT",
+            self._url(f"manifests/{tag_of(name, manifest.version)}"),
+            self._scope("pull,push"),
+            content=body,
+            headers={"Content-Type": MANIFEST_TYPE},
+        )
+        _ok(put, f"demo {name} tag {manifest.version}")
         return _digest(body)
 
 
@@ -447,10 +525,10 @@ def _ok(response: httpx.Response, what: str) -> None:
 # node started (<name>/requested, which the node clears when it starts, with <name>/ready): its
 # data is loaded into the node's shared stores, its stores.env written (where its stores are, and
 # the names of its data), and the version marked ready (<name>/ready) -- or, when they cannot be
-# brought up, why in <name>/failed, which a waiting visitor is answered with. The tier asks for a demo at
-# its first open, and again when the registry names a version newer than the ready one (the node
-# always pulls the latest published); it records in <name>/in-use the versions its open sandboxes
-# and template read, which the node keeps. When a demo's last sandbox closes, the tier rewrites
+# brought up, why in <name>/failed, which a waiting visitor is answered with. The tier asks for a
+# demo at its first open, and again when the version its build pins is not the ready one (the node
+# pulls the pinned version, never the latest published: REQ-2006); it records in <name>/in-use the
+# versions its open sandboxes and template read, which the node keeps. When a demo's last sandbox closes, the tier rewrites
 # <name>/requested as the time its stores are taken down (sandbox.demo_stores_linger after the
 # close); an open before then marks it requested again, and at that time the node takes its stores
 # down and clears <name>/requested and <name>/ready, so the next open asks for it again.
@@ -681,15 +759,14 @@ def unhealthy_stores(directory: Path) -> list[str]:
 
 
 def pull_into(spec: str, into: Path, registry_url: str) -> Path:
-    """Pull ``<name>[@<version>]`` (its latest when no version is named) into
+    """Pull ``<name>[@<version>]`` (the version this build pins when none is named) into
     ``into/<name>/<version>``, unless that version is there already -- a version names one bundle
     forever -- and return the directory. The pull ``start-ui-install.sh --demo`` and the sandbox
     tier's node run (scripts/demo_bundle.py pull; python -m provisa.core.demo_bundles pull)."""
     name, _, version = spec.partition("@")
     registry = Registry(registry_url)
     if not version:
-        _digest, oci_manifest = registry.resolve(name, LATEST)
-        version = registry.manifest_of(name, oci_manifest).version
+        version = pinned_version(name)
     target = into.expanduser() / name / version
     if not target.exists():
         target.parent.mkdir(parents=True, exist_ok=True)

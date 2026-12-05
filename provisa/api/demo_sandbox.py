@@ -48,7 +48,7 @@ from typing import Any
 
 from sqlalchemy import delete, func, insert, select, update
 
-from provisa.api.demo_templates import PublishedDemo, follow_latest, published_demo
+from provisa.api.demo_templates import PublishedDemo, follow_pin, published_demo
 from provisa.api.errors import ApiError
 from provisa.api.sandbox_process import supervised
 from provisa.api.sandbox_tier import new_sandbox_org_id
@@ -232,7 +232,7 @@ def _refuse_failed_template(demo: PublishedDemo) -> None:
     """A demo whose template's preparation failed (TemplateBuilds.run) is refused by name: its Test
     (synthetic) environments or profile runs are not there to copy, opening it failed on the copy,
     and a visitor told it was being prepared would wait on nothing. Trying again, an open, builds
-    it again (follow_latest)."""
+    it again (follow_pin)."""
     from provisa.api.demo_templates import template_builds
 
     if template_builds.state_of(demo.name) == "failed":
@@ -267,15 +267,16 @@ async def _ready_demo(name: str, org_id: str) -> PublishedDemo:
     """Published demo ``name``, its stores up and its template ready: an open waits for them
     (``OPEN_WAIT_S``) in place of being refused while the node brings them up. One that cannot be
     readied is refused by name at once. Each part of the wait is timed (``_stage``): the ask for
-    a newer version, the wait for the demo's stores, the wait for its template."""
+    the pinned version, the wait for the demo's stores, the wait for its template."""
     from provisa.api.demo_templates import template_builds
 
     deadline = time.monotonic() + OPEN_WAIT_S
     while True:
         try:
-            # REQ-2049: a demo published since is served first, its template rebuilt from it.
-            async with _stage(org_id, name, "its newest version"):
-                await follow_latest(name)
+            # REQ-2006: the version this build pins is served once the node has it ready, its
+            # template rebuilt from it.
+            async with _stage(org_id, name, "its pinned version"):
+                await follow_pin(name)
             demo = published_demo(name)
             async with _stage(org_id, name, "its template's readiness"):
                 await _template_ready(demo)
@@ -313,7 +314,7 @@ async def _ready_demo(name: str, org_id: str) -> PublishedDemo:
 async def demo_status(name: str, ticket: str | None = None) -> dict:
     """Whether published demo ``name`` can be opened now, and how many places are free (REQ-2006):
     its template's place in the tier's builds (demo_templates.TemplateBuilds.state_of) and the cap
-    less the sandboxes open. Read only: it opens nothing, builds nothing, follows no newer version
+    less the sandboxes open. Read only: it opens nothing, builds nothing, follows no pin
     and marks no sandbox in use. An unknown or unpublished demo, and one that failed, is refused by
     name. With the ``ticket`` an open under way was sent with, ``queued``: its sandbox's place in
     the start queue while it waits for a start (:func:`_queue_place`)."""

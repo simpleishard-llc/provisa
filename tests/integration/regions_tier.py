@@ -100,6 +100,7 @@ def regions_tier(
                 "PROVISA_SANDBOX_TIER": "true",
                 "PROVISA_DEMO_BUNDLES": demo,
                 "PROVISA_DEMO_REGISTRY": registry.url,
+                "PROVISA_DEMO_BUNDLE_PINS": str(registry.pins_file),
                 "PROVISA_DATA_DIR": str(work / "data"),
                 **(env or {}),
             },

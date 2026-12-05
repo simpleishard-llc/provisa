@@ -1,5 +1,5 @@
-# Runs the demo stores sync as soon as the sandbox tier asks for a demo, or sees a newer version
-# published: the tier touches <bundles>/.wanted after writing <bundles>/<name>/requested
+# Runs the demo stores sync as soon as the sandbox tier asks for a demo, or for the version its
+# build pins (REQ-2006): the tier touches <bundles>/.wanted after writing <bundles>/<name>/requested
 # (REQ-2049), in the host's view of the tier's data directory (first-launch.sh mounts
 # /root/.provisa/sandbox-data there). And when a process of the tier sees the VM resume from a
 # suspend (REQ-2006): it touches <bundles>/.resumed, and the run checks and restarts the stores.

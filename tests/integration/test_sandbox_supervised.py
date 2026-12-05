@@ -234,6 +234,7 @@ def tier(tmp_path_factory, monkeypatch) -> Iterator[_Tier]:
                 "PROVISA_DEMO_BUNDLES": f"{_WALKED},{_OTHER}",
                 "PROVISA_SANDBOX_TEMPLATE_BUILDS_AT_ONCE": "1",
                 "PROVISA_DEMO_REGISTRY": registry.url,
+                "PROVISA_DEMO_BUNDLE_PINS": str(registry.pins_file),
                 "PROVISA_DATA_DIR": str(work / "data"),
                 "PROVISA_LOGS_ALLOWED_ROOTS": str(bundles),
                 "PROVISA_SANDBOX_PORTS": f"{first}-{first + _PROCESSES - 1}",

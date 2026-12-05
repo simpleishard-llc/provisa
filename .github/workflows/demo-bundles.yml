@@ -3,9 +3,11 @@
 # Each published named demo (demo/named/<name>/, `published: true` in its demo.yaml) is built
 # into a bundle -- its model, its data landed once, its tour and example queries -- and published
 # to the one package every demo shares, ghcr.io/<owner>/provisa-demos, tagged <name>-<version>
-# and <name>-latest (scripts/demo_bundle.py). Nothing of it goes into a release or the app image:
-# the sandbox tier fetches <name>-latest when it opens a sandbox, and `start-ui-install.sh --demo
-# <name>` pulls it, so a demo updated here is served with no release and no redeploy.
+# (scripts/demo_bundle.py). Nothing of it goes into a release or the app image, and publishing it
+# serves it nowhere: a server runs only the bundles built for the code it runs (REQ-2006, amended
+# 2026-12-05). A build pins, for each demo, the newest version published from its commit or one
+# before it (scripts/demo_bundle.py pin, stamped by scripts/deploy-cloud.sh), so a bundle
+# published here reaches a server with the next deploy of a commit that contains it.
 #
 # A push to main rebuilds only the demos it changed; a dispatch rebuilds the one it names, or every
 # published demo (`all`). A version is never published twice (the push refuses one that exists).

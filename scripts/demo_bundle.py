@@ -42,17 +42,25 @@ where the demo runs:
        ``DIR/<name>-<version>.tar.gz``, version ``<UTC minute>-<commit>``.
 
 ``push BUNDLE``
-    publishes it as ``<name>-<version>`` and ``<name>-latest``; a version already published is
-    refused. The publisher's credentials are PROVISA_DEMO_REGISTRY_USER and
-    PROVISA_DEMO_REGISTRY_TOKEN.
+    publishes it as ``<name>-<version>``; a version already published is refused. The
+    publisher's credentials are PROVISA_DEMO_REGISTRY_USER and PROVISA_DEMO_REGISTRY_TOKEN.
+
+``pin <name>,... --commit SHA --out FILE``
+    writes the pins file of the build of commit SHA (REQ-2006, amended 2026-12-05): for each demo,
+    the newest version published from SHA or a commit before it in this checkout's history. A
+    bundle built from a later commit, or from one outside that history (a dispatch on another
+    branch), is never pinned. A demo with no such version is left out, named on stderr: the node
+    keeps the bundle it has and refuses to pull another (scripts/demo_stores_sync.sh).
 
 ``pull <name>[@<version>] --into DIR``
-    unpacks the bundle (``latest`` unless a version is named) into ``DIR/<name>/<version>`` and
-    prints that directory. A version already there is not fetched again: a version names one
-    bundle forever.
+    unpacks the bundle (the version the build pins unless one is named) into
+    ``DIR/<name>/<version>`` and prints that directory. A version already there is not fetched
+    again: a version names one bundle forever.
 
 Usage: python scripts/demo_bundle.py build weblogs --out dist/demos
        python scripts/demo_bundle.py push dist/demos/weblogs-202610141530-1a2b3c4d5.tar.gz
+       python scripts/demo_bundle.py pin weblogs,sonnets --commit "$(git rev-parse HEAD)" \
+           --out provisa/_config/demo-bundle-pins.yaml
        python scripts/demo_bundle.py pull weblogs --into ~/.provisa/demos
 """
 
@@ -1368,9 +1376,60 @@ def push(args: argparse.Namespace) -> int:
     digest = bundles.Registry(args.registry, credentials=(user, token)).push(manifest, bundle)
     print(
         f"published {manifest.demo} {manifest.version} as "
-        f"{bundles.tag_of(manifest.demo, manifest.version)} and "
-        f"{bundles.tag_of(manifest.demo, bundles.LATEST)} ({digest})"
+        f"{bundles.tag_of(manifest.demo, manifest.version)} ({digest})"
     )
+    return 0
+
+
+def _git(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["git", "-C", str(_REPO), *args], capture_output=True, text=True, check=False
+    )
+
+
+def _built_before(version: str, commit: str) -> bool:
+    """Whether bundle ``version`` was built from ``commit`` or a commit before it in this
+    checkout's history."""
+    built = version.rpartition("-")[2]
+    if _git("cat-file", "-e", f"{built}^{{commit}}").returncode != 0:
+        # Not in this history at all (a dispatch on a branch never merged): no ancestor of commit.
+        return False
+    done = _git("merge-base", "--is-ancestor", built, commit)
+    if done.returncode not in (0, 1):
+        raise bundles.BundleError(f"git merge-base {built} {commit}: {done.stderr.strip()}")
+    return done.returncode == 0
+
+
+def pins_for(names: list[str], commit: str, registry: bundles.Registry) -> dict[str, str]:
+    """For each demo of ``names``, the newest version published from ``commit`` or a commit before
+    it; a demo with none is left out, named on stderr."""
+    shallow = _git("rev-parse", "--is-shallow-repository")
+    if shallow.returncode != 0 or shallow.stdout.strip() != "false":
+        raise bundles.BundleError(
+            f"{_REPO} is a shallow clone: a bundle's commit cannot be placed in its history"
+        )
+    if _git("cat-file", "-e", f"{commit}^{{commit}}").returncode != 0:
+        raise bundles.BundleError(f"{commit} is not a commit of {_REPO}")
+    pins: dict[str, str] = {}
+    for name in names:
+        version = next(
+            (v for v in reversed(registry.versions(name)) if _built_before(v, commit)), None
+        )
+        if version is None:
+            print(
+                f"demo {name}: no bundle built at or before {commit}; not pinned", file=sys.stderr
+            )
+            continue
+        pins[name] = version
+        print(f"demo {name}: pinned {version}")
+    return pins
+
+
+def pin(args: argparse.Namespace) -> int:
+    names = [n.strip() for n in args.names.split(",") if n.strip()]
+    pins = pins_for(names, args.commit, bundles.Registry(args.registry))
+    bundles.write_pins(args.out, pins)
+    print(f"wrote {args.out} ({len(pins)} of {len(names)} demos pinned)")
     return 0
 
 
@@ -1391,6 +1450,13 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("push", help="publish a built bundle")
     p.add_argument("bundle", type=Path)
     p.add_argument("--registry", default=bundles.PUBLISHED_AT)
+    n = sub.add_parser("pin", help="write the pins file of a commit's build")
+    n.add_argument("names", help="the demos, comma-separated")
+    n.add_argument("--commit", required=True, help="the commit the build is of")
+    n.add_argument("--out", type=Path, required=True)
+    n.add_argument(
+        "--registry", default=os.environ.get("PROVISA_DEMO_REGISTRY", bundles.PUBLISHED_AT)
+    )
     q = sub.add_parser("pull", help="pull a demo's bundle and print its directory")
     q.add_argument("spec", help="<name> or <name>@<version>")
     q.add_argument("--into", type=Path, required=True)
@@ -1401,7 +1467,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     try:
-        return {"build": build, "push": push, "pull": pull}[args.command](args)
+        return {"build": build, "push": push, "pin": pin, "pull": pull}[args.command](args)
     except bundles.BundleError as refused:
         print(f"ERROR: {refused}", file=sys.stderr)
         return 2

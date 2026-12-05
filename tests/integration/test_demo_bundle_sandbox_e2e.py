@@ -8,16 +8,17 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""E2E: the sandbox tier serves each demo's published bundle, a newer one with no redeploy
-(REQ-2049).
+"""E2E: the sandbox tier serves the bundle of each demo its build pins, never a newer one published
+since (REQ-2049, REQ-2006 amended 2026-12-05).
 
 The ``test`` instance: a registry of this test's own (tests/integration/demo_registry.py), the
 node's sync (scripts/demo_stores_sync.sh) run here as the node runs it, and a sandbox tier serving
-the demo ``alpha`` (PROVISA_DEMO_BUNDLES). The sync pulls a published version and marks it ready;
-a visitor's sandbox reads the demo's own source live, from that version's bundle. A version
-published while the tier runs is asked for when the next sandbox is opened -- which is served the
-ready version meanwhile -- and served from the first sandbox opened after the sync has it ready,
-while a sandbox opened before keeps reading its own version."""
+the demo ``alpha`` (PROVISA_DEMO_BUNDLES). The sync pulls the pinned version and marks it ready; a
+visitor's sandbox reads the demo's own source live, from that version's bundle. A version published
+while the tier runs is neither pulled nor asked for. Once the build pins it (a deploy of the code
+built with it), it is asked for when the next sandbox is opened -- which is served the ready
+version meanwhile -- and served from the first sandbox opened after the sync has it ready, while a
+sandbox opened before keeps reading its own version."""
 
 # Requirements: REQ-2049, REQ-2006
 
@@ -48,8 +49,9 @@ def registry():
     reg.stop()
 
 
-def _publish(registry, named, out, commit: str, rows: list[str]) -> str:
-    """Build alpha with ``rows`` and publish it; the version published."""
+def _publish(registry, named, out, commit: str, rows: list[str], *, pin: bool = True) -> str:
+    """Build alpha with ``rows`` and publish it, pinned for the build under test unless ``pin`` is
+    false; the version published."""
     source = named / "alpha" / "animals.sqlite"
     db = sqlite3.connect(source)
     db.execute("DELETE FROM animals")
@@ -57,7 +59,7 @@ def _publish(registry, named, out, commit: str, rows: list[str]) -> str:
     db.commit()
     db.close()
     bundle = build(named, "alpha", out, commit)
-    registry.push(bundle)
+    registry.push(bundle, pin=pin)
     return bundle.name.removeprefix("alpha-").removesuffix(".tar.gz")
 
 
@@ -136,6 +138,7 @@ def _tier(work, registry):
             "PROVISA_SANDBOX_TIER": "true",
             "PROVISA_DEMO_BUNDLES": "alpha",
             "PROVISA_DEMO_REGISTRY": registry.url,
+            "PROVISA_DEMO_BUNDLE_PINS": str(registry.pins_file),
             "PROVISA_DATA_DIR": str(work / "data"),
         },
     )
@@ -166,7 +169,7 @@ def _names(tier, sandbox: dict) -> list[str]:
     return sorted(r["name"] for r in rows.json()["data"]["sql"])
 
 
-def test_a_newer_version_is_asked_for_served_once_ready_and_an_open_sandbox_keeps_its_own(
+def test_a_newer_version_is_served_only_once_pinned_and_an_open_sandbox_keeps_its_own(
     tmp_path_factory, registry
 ):
     work = tmp_path_factory.mktemp("bundle_tier")
@@ -182,13 +185,25 @@ def test_a_newer_version_is_asked_for_served_once_ready_and_an_open_sandbox_keep
         assert _names(tier, before) == ["ant", "ape"]
 
         published_demo(work / "named2", "alpha")
-        second = _publish(registry, work / "named2", work / "out2", "b" * 40, ["asp", "auk", "ant"])
+        second = _publish(
+            registry, work / "named2", work / "out2", "b" * 40, ["asp", "auk", "ant"], pin=False
+        )
         assert second != first
+        bundles = work / "data" / "demo-bundles"
 
+        # Published, not pinned: no open asks for it and no sync pulls it (cloud-dev, 2026-12-04:
+        # a bundle built from main was pulled under older code).
+        (bundles / ".wanted").unlink(missing_ok=True)
+        unpinned = _open(tier)
+        assert _names(tier, unpinned) == ["ant", "ape"]
+        assert not (bundles / ".wanted").exists()
+        assert _synced(work, registry) == first
+        assert not (bundles / "alpha" / second).exists()
+
+        registry.pin("alpha", second)  # the code built with it, deployed
         meanwhile = _open(tier)  # asks for the demo, and is served the ready version
         assert _names(tier, meanwhile) == ["ant", "ape"]
-        bundles = work / "data" / "demo-bundles"
-        # The tier asks only; the node's sync pulls the latest published (f87058c07).
+        # The tier asks only; the node's sync pulls the pinned version.
         assert (bundles / "alpha" / "requested").read_text().strip() == "requested"
         assert not (bundles / "alpha" / "wanted").exists()
         assert (bundles / ".wanted").exists()  # what the node's path unit watches
@@ -319,7 +334,7 @@ def test_a_visitor_reads_what_the_demo_shows_its_admin_and_runs_as_its_own_roles
 def test_a_server_started_on_a_bundle_in_an_older_format_refuses_it_by_name(tmp_path):
     """The maintainer's local-dev: started on weblogs 202610141838-c48b72e45, built before tour.yaml
     named a landing, every /setup/status failed (KeyError 'landing') and the UI never loaded. Such
-    a bundle is refused when the server starts, by name, saying to pull the latest."""
+    a bundle is refused when the server starts, by name, saying to serve the one its build pins."""
     import json
 
     import yaml
@@ -355,7 +370,7 @@ def test_a_server_started_on_a_bundle_in_an_older_format_refuses_it_by_name(tmp_
 
         assert (
             "demo weblogs 202610141838-c48b72e45 is in demo format 1; this Provisa reads format "
-            f"{DEMO_FORMAT}: pull its latest (start-ui-install.sh --demo weblogs)"
+            f"{DEMO_FORMAT}: serve the bundle this build pins"
         ) in log, log[-4000:]
     finally:
         server.stop_process()

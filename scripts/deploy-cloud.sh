@@ -153,11 +153,38 @@ build_api() {
     mv "$STAGE/encoders/$arch"/tree/provisa/_encoders*.so \
       "$STAGE/encoders/tree/provisa/_encoders.cpython-312-$arch-linux-gnu.so"
   done
-  tar czf "$STAGE/api.tgz" -C "$REPO" --exclude='__pycache__' --exclude='*.pyc' \
-    --exclude='provisa/_graph_render' --exclude='provisa/_encoders*-darwin.so' provisa \
+  stamp_demo_pins
+  pack_api
+}
+
+# REQ-2006 (amended 2026-12-05): a server runs only the demo bundles built for the code it runs.
+# The pinned version of each demo travels with the code: stamped here for the commit deployed
+# (scripts/demo_bundle.py pin: the newest bundle built from it or a commit before it) into the
+# tree pushed, where the tier's pull reads it (provisa.core.demo_bundles.pinned_version). A newer
+# bundle reaches the node only with the code that pins it, in the same deploy.
+DEMO_PINS="provisa/_config/demo-bundle-pins.yaml"
+
+stamp_demo_pins() {
+  local commit
+  commit="$(git -C "$REPO" rev-parse HEAD)"
+  echo "== pinning the demo bundles built for $commit"
+  mkdir -p "$STAGE/pins/$(dirname "$DEMO_PINS")"
+  "$REPO/.venv/bin/python" "$REPO/scripts/demo_bundle.py" pin "$(demo_stores_bundles)" \
+    --commit "$commit" --out "$STAGE/pins/$DEMO_PINS"
+}
+
+# The tree pushed: the checkout's package (a pins file a checkout holds is never shipped: the one
+# stamped for this deploy is), vendored buenavista, the Linux encoders and the stamped pins.
+pack_api() {
+  tar cf "$STAGE/api.tar" -C "$REPO" --exclude='__pycache__' --exclude='*.pyc' \
+    --exclude='provisa/_graph_render' --exclude='provisa/_encoders*-darwin.so' \
+    --exclude="$DEMO_PINS" provisa \
     -C "$REPO/vendor/buenavista" buenavista \
     -C "$STAGE/encoders/tree" provisa/_encoders.cpython-312-x86_64-linux-gnu.so \
     provisa/_encoders.cpython-312-aarch64-linux-gnu.so
+  tar rf "$STAGE/api.tar" -C "$STAGE/pins" "$DEMO_PINS"
+  gzip -c "$STAGE/api.tar" > "$STAGE/api.tgz"
+  rm -f "$STAGE/api.tar"
 }
 
 push_api() {
@@ -629,16 +656,22 @@ DEMO_STORES_UNITS="/etc/systemd/system"
 # is bundled only once it is published (demo.yaml `published: true`).
 DEMO_STORES_ENV="/root/.provisa/demo-stores.env"
 
-demo_stores_env() {
-  local lists name bundles=()
+# Both tiers' demos (packaging/linux/demo-stores/*-tier-bundles) that have a bundle, comma-joined:
+# the demos the VM's sync pulls, and the demos a deploy pins (stamp_demo_pins).
+demo_stores_bundles() {
+  local lists name names bundles=()
   lists="$(tr -d '[:space:]' < "$REPO/packaging/linux/demo-stores/sandbox-tier-bundles"),$(tr -d '[:space:]' < "$REPO/packaging/linux/demo-stores/regions-tier-bundles")"
   IFS=',' read -r -a names <<<"$lists"
   for name in "${names[@]}"; do
     [ -n "$name" ] && [ -f "$REPO/demo/named/$name/demo.yaml" ] \
       && grep -qx 'published: true' "$REPO/demo/named/$name/demo.yaml" && bundles+=("$name")
   done
+  (IFS=,; echo "${bundles[*]}")
+}
+
+demo_stores_env() {
   local joined
-  joined="$(IFS=,; echo "${bundles[*]}")"
+  joined="$(demo_stores_bundles)"
   printf '%s\n' "$(sed "s|\${bundles}|$joined|" "$REPO/packaging/linux/demo-stores/sandbox-vm.env.tpl")"
 }
 

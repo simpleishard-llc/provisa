@@ -10,7 +10,11 @@
 #
 # The node's side of the sandbox tier's demos (REQ-2049). For each demo the tier offers
 # (PROVISA_DEMO_BUNDLES), on the node that runs the tier:
-#   1. pull the latest published version and mark it offered (<bundles>/<name>/pulled);
+#   1. pull the version the tier's build pins and mark it offered (<bundles>/<name>/pulled). A server
+#      runs only the bundles built for the code it runs (REQ-2006, amended 2026-12-05): the pull runs
+#      in the tier (DEMO_PULL), so it reads the pins its code carries (demo-bundle-pins.yaml), and
+#      never the most recent build. A build that pins no bundle of the demo is refused by name, and
+#      the node keeps the version it has;
 #   2. once the tier has asked for the demo since the node started (<bundles>/<name>/requested:
 #      a visitor's open, which builds its template too), bring its stores up
 #      (scripts/demo_stores.py): its data loaded into the node's one shared instance of each store
@@ -20,9 +24,10 @@
 #   3. mark the version ready (<bundles>/<name>/ready), which the tier then serves; when its stores
 #      cannot be brought up, say why in <bundles>/<name>/failed instead, which the tier answers a
 #      waiting visitor with (and clears when it asks for the demo again);
-#   4. take down every older version nothing reads (<bundles>/<name>/in-use): its data dropped
+#   4. take down every other version nothing reads (<bundles>/<name>/in-use): its data dropped
 #      from the shared stores, its own services removed with the images no other container uses,
-#      its bundle directory deleted. A demo not up has the older versions it never ran deleted.
+#      its bundle directory deleted. A demo not up has the other versions it never ran deleted. A
+#      version newer than the pinned one (code rolled back) goes the same way: no build pins it.
 # Nothing is started at boot: a demo's stores come up the first time it is asked for, and stay
 # up while it is used. When its last sandbox closes, the tier rewrites <bundles>/<name>/requested
 # as "until <epoch seconds>" (sandbox.demo_stores_linger after the close); an open before then
@@ -43,8 +48,9 @@
 #   PROVISA_DEMO_BUNDLES   the demos, comma-separated (as the tier is told)
 #   DEMO_BUNDLES_DIR       the bundles directory, as this host sees it
 #   DEMO_PULL              the command that pulls a bundle: run as
-#                          $DEMO_PULL pull <name>[@<version>] --into $DEMO_PULL_INTO, printing the
-#                          bundle's directory (scripts/demo_bundle.py, e.g. inside the tier)
+#                          $DEMO_PULL pull <name> --into $DEMO_PULL_INTO, printing the directory
+#                          of the version its build pins (python -m provisa.core.demo_bundles,
+#                          inside the tier)
 #   DEMO_PULL_INTO         the bundles directory as DEMO_PULL sees it
 #   DEMO_STORES            scripts/demo_stores.py, as installed beside this script
 #   DEMO_STORES_SHARED     the shared stores' compose file (docker-compose.shared.yml)
@@ -81,7 +87,7 @@ linger_out() { # name
   # Its last sandbox closed and none opened since: its own services are taken down, its data kept
   # in the shared stores and its bundle and images kept (REQ-2049, amended 2026-11-02), so its next
   # open is a container start and a loaded check. Its stores.env stays: it says the version has data
-  # in the shared stores, which a newer version's run drops once this one is superseded.
+  # in the shared stores, which another version's run drops once this one is superseded.
   local name="$1" ready
   ready=""
   if [ -f "$DEMO_BUNDLES_DIR/$name/ready" ]; then
@@ -96,11 +102,20 @@ linger_out() { # name
 }
 
 sync_demo() { # name
-  local name="$1" pulled version dir asked errors started
+  local name="$1" pulled version dir asked errors started kept
   mkdir -p "$DEMO_BUNDLES_DIR/$name"
   # Each step is timed in the log: an open that waits names the step it waited on.
   started=$SECONDS
-  pulled="$($DEMO_PULL pull "$name" --into "$DEMO_PULL_INTO")"
+  # REQ-2006: the version the tier's build pins, or nothing: a build pinning none of this demo is
+  # refused by name, and the version pulled before stays the one offered.
+  if ! pulled="$($DEMO_PULL pull "$name" --into "$DEMO_PULL_INTO")"; then
+    kept="no version"
+    if [ -f "$DEMO_BUNDLES_DIR/$name/pulled" ]; then
+      kept="$(cat "$DEMO_BUNDLES_DIR/$name/pulled")"
+    fi
+    echo "demo $name: its pinned bundle could not be pulled; keeping $kept" >&2
+    return 1
+  fi
   version="$(basename "$pulled")"
   echo "demo $name: pulled in $((SECONDS - started))s"
   dir="$DEMO_BUNDLES_DIR/$name/$version"
@@ -147,7 +162,8 @@ sync_demo() { # name
 }
 
 prune_versions() { # name version [drop]
-  # A version pulled is never read once a newer one is, whether or not its demo is ever asked for.
+  # A version pulled is never read once another is pinned, whether or not its demo is ever asked
+  # for, older or newer (REQ-2006: no build pins a version but the one it was built with).
   # Without drop the demo is not up, and its shared stores may not be: a version with data in them
   # stays until a run that has them up.
   local name="$1" version="$2" drop="${3:-}" keep old
@@ -158,7 +174,7 @@ prune_versions() { # name version [drop]
   if [ -f "$DEMO_BUNDLES_DIR/$name/in-use" ]; then
     keep="$keep$(tr '\n' ' ' < "$DEMO_BUNDLES_DIR/$name/in-use") "
   fi
-  # Every older version nothing reads: where this node brought its stores up (its stores.env), its
+  # Every other version nothing reads: where this node brought its stores up (its stores.env), its
   # data is dropped from the shared stores and its own services taken down with the images no
   # other container uses; then its bundle directory is deleted, whether or not it was ever up.
   for old in "$DEMO_BUNDLES_DIR/$name"/*/; do
@@ -167,7 +183,6 @@ prune_versions() { # name version [drop]
     case "$keep" in
       *" $old "*) continue ;;
     esac
-    [[ "$old" < "$version" ]] || continue
     if [ -f "$DEMO_BUNDLES_DIR/$name/$old/stores.env" ]; then
       [ -n "$drop" ] || continue
       python3 "$DEMO_STORES" drop "$name" "$old"
@@ -185,8 +200,8 @@ prune_versions() { # name version [drop]
 
 if [ "${1:-}" = "--boot" ]; then
   : "${DEMO_BUNDLES_DIR:?the bundles directory}"
-  # A version an earlier release pinned (<name>/wanted, no longer written) goes too: the latest
-  # published is always the one pulled.
+  # A version an earlier release asked for (<name>/wanted, no longer written) goes too: the
+  # version the tier's build pins is the one pulled (REQ-2006).
   rm -f "$DEMO_BUNDLES_DIR"/*/requested "$DEMO_BUNDLES_DIR"/*/ready "$DEMO_BUNDLES_DIR"/*/wanted \
     "$DEMO_BUNDLES_DIR"/*/failed
   echo "demo stores: no demo asked for or ready since the node started"

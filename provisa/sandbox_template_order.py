@@ -26,8 +26,8 @@ template's process when it has none: a template's process prepares nothing until
   (demo_templates.TEMPLATE_RETRY_DELAY_S after it failed, at most demo_templates.TEMPLATE_RETRIES
   times since it was last ready), each logged with its cause; its turn starts a fresh process, which asks for its stores and prepares it from the
   start. Until then its process refuses a visitor by name with its failure.
-- **Queued again in its process** (a visitor's open asks for a failed template, or for a newer
-  version, demo_templates.follow_latest): the supervisor takes it into its queue, where the rule
+- **Queued again in its process** (a visitor's open asks for a failed template, or for the
+  version its build pins, demo_templates.follow_pin): the supervisor takes it into its queue, where the rule
   places it.
 - **A process restarted** (a crash, sandbox_supervisor's restart) has lost its turn: given it again.
 """
@@ -268,7 +268,7 @@ class TemplateOrder:
                 await self._grant(port)
         elif name not in self._waiting and report["waiting"] and not report["granted"]:
             # Queued again in its process: a visitor's open asked for a failed template, or for
-            # a newer version (demo_templates.follow_latest).
+            # the version its build pins (demo_templates.follow_pin).
             self._queue(name)
 
     def _outcome(self, name: str, state: str, cause: str) -> None:
