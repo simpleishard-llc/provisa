@@ -52,6 +52,16 @@ FOLLOW_UP_JOBS = {
     "ast-text-decisions",
     "ast-pipeline-builders",
     "ast-913-comments",
+    # The connector packages (docs/arch/connector-read-tree.md).
+    "ast913-codesource-columns-fold",
+    "ast913-codesource-columns-stage",
+    "ast913-codesource-mutations-parse",
+    "ast913-codesource-resolver-called",
+    "ast913-codehost-pgcatalog",
+    "ast913-codehost-residual-configure",
+    "ast913-jdbc-qmark",
+    "ast913-materialization-join-keys",
+    "ast913-materialization-fed-arguments",
 }
 KINDS = {
     "regex-edit",
@@ -119,7 +129,9 @@ def test_scanned_modules_are_the_pipeline_packages():
     files = scan.pipeline_files(ROOT)
     rels = {p.relative_to(ROOT).as_posix() for p in files}
     for pkg in scan.PIPELINE_PACKAGES:
-        assert any(r.startswith(pkg + "/") for r in rels), f"{pkg} has no module scanned"
+        assert any(r == pkg or r.startswith(pkg + "/") for r in rels), (
+            f"{pkg} has no module scanned"
+        )
     assert not any(r.startswith(scan.EXCLUDED_PREFIXES) for r in rels)
 
 
@@ -198,7 +210,7 @@ def test_a_removed_listed_site_fails_the_guard(found):
 
 def test_every_non_sql_scope_names_its_language_and_why():
     for entry in scan.NON_SQL:
-        assert entry.language in {"SPARQL", "Cypher", "Mermaid"}, entry
+        assert entry.language in {"SPARQL", "Cypher", "Mermaid", "pgwire", "JSON"}, entry
         assert len(entry.why.split()) >= 5, entry
         assert entry.kinds is None or entry.kinds <= KINDS, entry
 

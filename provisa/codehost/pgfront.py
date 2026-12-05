@@ -308,6 +308,8 @@ class FrontHandler(bv.BuenaVistaHandler):
             self.send_ready_for_query(ctx)
             return
         for sql in statements:
+            # REQ-913: client-utility -- a COPY ... TO STDOUT the client sends across the process
+            # boundary, read as text once; its inner statement goes on to execute_sql.
             copy = _COPY_OUT.match(sql)
             try:
                 result = ctx.execute_sql(copy.group("sql") if copy else sql)
@@ -388,6 +390,8 @@ def _copy_format(options: str | None) -> int | None:
     given = (options or "").strip()
     if not given:
         return 0
+    # REQ-913: client-utility -- the options of the client's COPY, which SQLGlot reads only as
+    # a command, read as text once.
     named = re.fullmatch(r"(?:FORMAT\s+)?([\"']?)(\w+)\1", given, re.IGNORECASE)
     if named is None:
         return None
@@ -513,6 +517,8 @@ class FrontSession(Session):
         cursor = self._cursor_statement(sql, params)
         if cursor is not None:
             return cursor
+        # REQ-913: client-utility -- a session setting or transaction statement the client sends
+        # across the process boundary, answered here from its text without a read.
         statement = _SESSION_STATEMENT.match(sql)
         if statement is not None:
             word = statement.group(1).upper()
@@ -523,6 +529,8 @@ class FrontSession(Session):
                 self._transaction = False
                 return StatusResult("ROLLBACK" if word == "ROLLBACK" else "COMMIT")
             return StatusResult(word)
+        # REQ-913: client-utility -- the client's SHOW, which SQLGlot reads only as a command,
+        # read as text once.
         if re.match(r"^\s*SHOW\s+", sql, re.IGNORECASE):
             name = sql.strip().rstrip(";").split()[-1]
             return SimpleQueryResult(name, _SHOWN.get(name.lower(), ""), BVType.TEXT)
@@ -545,12 +553,16 @@ class FrontSession(Session):
     def _cursor_statement(self, sql: str, params: list | None) -> QueryResult | None:
         """DECLARE, FETCH and CLOSE of a cursor (postgres_fdw reads a foreign table through
         one): its statement answered once, its rows handed out as they are fetched."""
+        # REQ-913: client-utility -- postgres_fdw's DECLARE, read as text once; its inner
+        # statement goes on to execute_sql.
         declared = _DECLARE.match(sql)
         if declared is not None:
             result = self.execute_sql(declared.group("sql"), params)
             rows = result.data() if isinstance(result, ArrowResult) else ResultData(iter(()))
             self._cursors[declared.group("name").lower()] = (result, rows)
             return StatusResult("DECLARE CURSOR")
+        # REQ-913: client-utility -- postgres_fdw's FETCH, which SQLGlot reads only as a command,
+        # read as text once.
         fetched = _FETCH.match(sql)
         if fetched is not None:
             held = self._cursors.get(fetched.group("name").lower())
@@ -564,6 +576,7 @@ class FrontSession(Session):
             if taken == 0 and count is not None and count.upper() != "ALL":
                 return RowsResult(schema, [])  # FETCH 0: no row
             return RowsResult(schema, list(rows.take(taken)))
+        # REQ-913: client-utility -- postgres_fdw's CLOSE of a cursor, read as text once.
         closed = _CLOSE.match(sql)
         if closed is not None:
             name = closed.group("name").lower()

@@ -93,6 +93,7 @@ def _written(sql: str, sql_dialect: str) -> str:
 
     import provisa.jdbc_source.dialect  # noqa: F401 -- registers "ansi"
 
+    # REQ-913: template -- an authored capability check (_CHECKS), never of a request's values.
     tree = sqlglot.parse_one(sql, read="postgres")
     table = _FROM_REQUIRED.get(sql_dialect)
     if table is not None:
