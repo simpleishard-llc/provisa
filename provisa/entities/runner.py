@@ -52,9 +52,10 @@ from provisa.entities.build import (
 )
 from provisa.entities.graph import (
     EdgeCycle,
+    declared_edges_delete,
     edge_observation_select,
     edge_observation_store_statements,
-    edge_pairs_sql,
+    edge_pairs_select,
     edge_statements,
     find_cycle,
 )
@@ -148,6 +149,12 @@ class EntityStore(Protocol):
     async def read_tree(self, statement: exp.Expr) -> list[tuple]: ...
     async def write_links(
         self, table: ServedTable, statements: Callable[[str | None], list[str]], select: str | None
+    ) -> None: ...
+    async def write_tree(
+        self,
+        table: ServedTable,
+        statements: Callable[[exp.Query | None], list[exp.Expr]],
+        select: exp.Query | None,
     ) -> None: ...
     async def exists(self, table: ServedTable) -> bool: ...
 
@@ -247,6 +254,17 @@ class EngineStore(_Addressed):
         for sql in statements(select):
             await self.run(sql)
 
+    async def write_tree(
+        self,
+        table: ServedTable,
+        statements: Callable[[exp.Query | None], list[exp.Expr]],
+        select: exp.Query | None,
+    ) -> None:
+        """:meth:`write_links` of statements built as trees (REQ-913): ``statements(select)``,
+        each lowered with no text read."""
+        for statement in statements(select):
+            await self.run_tree(statement)
+
     async def exists(self, table: ServedTable) -> bool:
         address = self._address(table.schema_name, table.table_name)
         return await self._runtime.landed_table_exists(schema=address.schema, table=address.table)
@@ -333,6 +351,27 @@ class BrokerStore(_Addressed):
         address = self._address(table.schema_name, table.table_name)
         fresh = [self._duckdb(sql) for sql in statements("SELECT * FROM _mv_fresh")]
         physical = self._runtime.engine_physical(self._runtime.statement(select))
+        await asyncio.to_thread(self._stream, address, physical, fresh)
+
+    async def write_tree(
+        self,
+        table: ServedTable,
+        statements: Callable[[exp.Query | None], list[exp.Expr]],
+        select: exp.Query | None,
+    ) -> None:
+        """:meth:`write_links` of statements built as trees (REQ-913): the engine's ``select``
+        lowered and the broker's statements written as DuckDB SQL, with no text read."""
+        if select is None:
+            for statement in statements(None):
+                await self.run_tree(statement)
+            return
+        address = self._address(table.schema_name, table.table_name)
+        streamed = exp.Select(
+            expressions=[exp.Star()],
+            from_=exp.From(this=exp.Table(this=exp.to_identifier("_mv_fresh"))),
+        )
+        fresh = [self._duckdb(statement) for statement in statements(streamed)]
+        physical = self._runtime.engine_physical(select)
         await asyncio.to_thread(self._stream, address, physical, fresh)
 
     def _stream(self, address: Any, select: str, fresh: list[str]) -> None:
@@ -537,6 +576,11 @@ async def map_broader(plans: list[EntityPlan], store: EntityStore) -> None:
                 await store.run(sql)
 
 
+def _node(store: EntityStore, table: ServedTable) -> exp.Table:
+    """Store table ``table`` as the node a statement built as a tree names it by (REQ-913)."""
+    return store.table(table.schema_name, table.table_name)
+
+
 def _edge_fingerprint(plan: EdgePlan, domain_id: str) -> str:
     """What the domain's edge observations are built from, besides its sources' rows."""
     mine = [d.source for d in plan.declared if d.domain_id == domain_id]
@@ -565,10 +609,10 @@ async def refresh_edges(
         for table in tables:
             newly_built = newly_built or not await store.exists(table)
         await store.prepare()
-        link_refs: dict[str, list[str]] = {}
+        link_tables: dict[str, list[exp.Table]] = {}
         for entity, domains in plan.feeding.items():
-            link_refs[entity] = [
-                store.ref(link_table(d))
+            link_tables[entity] = [
+                _node(store, link_table(d))
                 for d in sorted(domains)
                 if await store.exists(link_table(d))
             ]
@@ -578,9 +622,11 @@ async def refresh_edges(
             token = None if signal is None else f"{_edge_fingerprint(plan, domain_id)}|{signal}"
             obs = edge_obs_table(domain_id)
             if token is None or book.edge_tokens.get(domain_id) != token:
-                await store.write_links(
+                await store.write_tree(
                     obs,
-                    lambda fresh, ref=store.ref(obs): edge_observation_store_statements(ref, fresh),
+                    lambda fresh, node=_node(store, obs): edge_observation_store_statements(
+                        node, fresh
+                    ),
                     edge_observation_select(plan.sources, plan.entities, domain_id),
                 )
                 rebuilt.append(domain_id)
@@ -588,20 +634,20 @@ async def refresh_edges(
                 book.edge_tokens.pop(domain_id, None)
             else:
                 book.edge_tokens[domain_id] = token
-            for sql in edge_statements(
+            for statement in edge_statements(
                 plan.sources,
                 domain_id,
-                edge_ref=store.ref(edge_table(domain_id)),
-                obs_ref=store.ref(obs),
-                link_refs=link_refs,
+                edge_table=_node(store, edge_table(domain_id)),
+                obs_table=_node(store, obs),
+                link_tables=link_tables,
                 exclusions=plan.exclusions,
                 hub_exclusions=plan.hub_exclusions,
             ):
-                await store.run(sql)
+                await store.run_tree(statement)
         for domain_id in sorted(book.edge_fed - plan.domains):
             table = edge_table(domain_id)
             if await store.exists(table):
-                await store.run(f"DELETE FROM {store.ref(table)} WHERE origin = 'declared'")
+                await store.run_tree(declared_edges_delete(_node(store, table)))
             book.edge_tokens.pop(domain_id, None)
         book.edge_fed = set(plan.domains)
         await _refuse_cycles(plan, store, book, rebuilt)
@@ -626,21 +672,17 @@ async def _refuse_cycles(
         if not t.hierarchical or t.name not in stating:
             continue
         domains = sorted(stating[t.name])
-        refs = [store.ref(edge_table(d)) for d in domains if await store.exists(edge_table(d))]
-        if not refs:
+        tables = [_node(store, edge_table(d)) for d in domains if await store.exists(edge_table(d))]
+        if not tables:
             continue
         cycle = find_cycle(
-            (str(a), str(b)) for a, b in await store.read(edge_pairs_sql(refs, t.name))
+            (str(a), str(b)) for a, b in await store.read_tree(edge_pairs_select(tables, t.name))
         )
         if cycle is None:
             continue
         undo = [d for d in domains if d in rebuilt] or domains
-        name = t.name.replace("'", "''")
         for domain_id in undo:
-            await store.run(
-                f"DELETE FROM {store.ref(edge_table(domain_id))} "
-                f"WHERE type = '{name}' AND origin = 'declared'"
-            )
+            await store.run_tree(declared_edges_delete(_node(store, edge_table(domain_id)), t.name))
             book.edge_tokens.pop(domain_id, None)
         raise EdgeCycle(t.name, cycle)
 

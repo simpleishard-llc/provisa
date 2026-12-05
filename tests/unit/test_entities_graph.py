@@ -26,6 +26,7 @@ import re
 import duckdb
 import pytest
 import sqlglot
+from sqlglot import exp
 
 from provisa.entities.build import Exclusion, Grounding, hub_key_sql
 from provisa.entities.graph import (
@@ -228,7 +229,7 @@ def _gleif(decl_id: int = 4, domain: str = "gleif") -> EdgeSource:
         id=decl_id,
         domain_id=domain,
         table_name="level2",
-        table_ref='"src"."level2"',
+        table_ref=exp.table_("level2", db="src", quoted=True),
         fk_column="parent",
         end=EdgeEnd("level1", "lei", "identifier", "lei"),
         kind_column="kind",
@@ -381,7 +382,7 @@ def test_a_foreign_key_to_a_tables_key_resolves_through_the_row_it_locates(con):
         id=7,
         domain_id="crm",
         table_name="customers",
-        table_ref='"src"."customers"',
+        table_ref=exp.table_("customers", db="src", quoted=True),
         fk_column="sub",
         end=EdgeEnd("customers", "id", KEY_END),
         row_columns=("id",),

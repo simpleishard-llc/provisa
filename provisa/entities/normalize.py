@@ -28,6 +28,8 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 
+from sqlglot import exp
+
 
 #: Formatting rules: what a column may add.
 FORMATTING_RULES: frozenset[str] = frozenset(
@@ -176,3 +178,65 @@ def normalize_sql(expr: str, rules: Iterable[str], *, dialect: str = "postgres")
 
     # Provisa's transpiler, not sqlglot's: PostgreSQL's regexp_replace flag is no other engine's.
     return transpile(out, dialect, generated=False)
+
+
+# -- REQ-913: the rules as trees -----------------------------------------------------------------
+# The same expressions as :data:`_SQL`, built as the SQLGlot nodes their PostgreSQL text reads as,
+# for a statement handed to the engine seam as a tree (``EntityStore.run_tree``). Each function
+# call is built as the PostgreSQL parser builds it (``exp.func``); no text is read.
+
+
+def _call(name: str, *args: exp.Expr) -> exp.Expr:
+    return exp.func(name, *args, dialect="postgres")
+
+
+def _s(value: str) -> exp.Literal:
+    return exp.Literal.string(value)
+
+
+def _replace(x: exp.Expr, pattern: str, replacement: str) -> exp.Expr:
+    return _call("regexp_replace", x, _s(pattern), _s(replacement), _s("g"))
+
+
+def _e164_expr(x: exp.Expr) -> exp.Expr:
+    def digits() -> exp.Expr:
+        return _replace(x.copy(), "[^0-9]", "")
+
+    test = exp.And(
+        this=exp.Like(this=exp.Trim(this=x.copy()), expression=_s("+%")),
+        expression=exp.Between(
+            this=_call("length", digits()),
+            low=exp.Literal.number(8),
+            high=exp.Literal.number(15),
+        ),
+    )
+    plus = exp.DPipe(this=_s("+"), expression=digits(), safe=True)
+    return exp.Case(ifs=[exp.If(this=test, true=plus)])
+
+
+def _fold_name_expr(x: exp.Expr) -> exp.Expr:
+    folded = _replace(_call("lower", x), "[^a-z0-9 ]", "")
+    spaced = exp.Trim(this=_replace(folded, "\\s+", " "))
+    suffixes = "|".join(LEGAL_SUFFIXES)
+    return exp.Trim(this=_replace(spaced, f" ({suffixes})$", ""))
+
+
+_TREE: dict[str, Callable[[exp.Expr], exp.Expr]] = {
+    "trim": lambda x: exp.Trim(this=x),
+    "collapse_whitespace": lambda x: _replace(x, "\\s+", " "),
+    "strip_punctuation": lambda x: _replace(x, "[^A-Za-z0-9]", ""),
+    "digits_only": lambda x: _replace(x, "[^0-9]", ""),
+    "e164": _e164_expr,
+    "lowercase": lambda x: _call("lower", x),
+    "uppercase": lambda x: _call("upper", x),
+    "fold_name": _fold_name_expr,
+}
+
+
+def normalize_expr(value: exp.Expr, rules: Iterable[str]) -> exp.Expr:
+    """:func:`normalize_sql` as a PostgreSQL-dialect node: ``value`` normalized by ``rules``
+    (REQ-913)."""
+    out = value
+    for rule in validate_rules(rules):
+        out = _TREE[rule](out)
+    return _call("nullif", out, _s(""))

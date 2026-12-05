@@ -22,6 +22,8 @@ relationship states are built on the serving engine (DuckDB here) as any other."
 
 from __future__ import annotations
 
+from sqlglot import exp
+
 from provisa.entities.edge_derivation import (
     CONFIRMED,
     UNCONFIRMED,
@@ -282,7 +284,7 @@ def _source(row: dict) -> EdgeSource:
         id=row["id"],
         domain_id=row["domain_id"],
         table_name="level2",
-        table_ref='"src"."level2"',
+        table_ref=exp.table_("level2", db="src", quoted=True),
         fk_column=row["source_column"],
         end=EdgeEnd("level1", "lei", "identifier", "lei"),
         row_columns=("child",),
