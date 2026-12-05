@@ -16,6 +16,7 @@ import functools
 import math
 import re as _re
 from collections.abc import Callable, Sequence
+from typing import Any
 
 
 def substitute_positional_placeholders(
@@ -206,6 +207,33 @@ def embed_params_comment(sql: str, params: list) -> str:
         return sql
     parts = ", ".join(f"${i + 1}={_comment_value(v, i + 1)}" for i, v in enumerate(params))
     return f"{_COMMENT_PREFIX} {parts}\n{sql}"
+
+
+# REQ-603, REQ-913: the key a statement tree carries its provisa-params values under (SQLGlot's
+# ``Expression.meta``, which copies with the tree). The directive is a line comment by its grammar
+# and SQLGlot writes every comment it keeps as a block comment, so the values ride on the tree as
+# metadata and the line comment is written only where the statement leaves as text.
+PARAMS_META = "provisa_params"
+
+
+def with_params(tree: Any, params: list) -> Any:  # noqa: ANN401 -- a sqlglot statement
+    """``tree`` carrying ``params`` as its provisa-params values (:data:`PARAMS_META`); the
+    statement returned is ``tree``."""
+    tree.meta[PARAMS_META] = list(params)
+    return tree
+
+
+def params_of(tree: Any) -> list:  # noqa: ANN401 -- a sqlglot statement
+    """The provisa-params values ``tree`` carries. A tree given none carries no directive: an
+    empty list, as :func:`extract_params_comment` answers a statement with no comment."""
+    return list(tree.meta.get(PARAMS_META, ()))
+
+
+def render_with_params(tree: Any, dialect: str = "postgres") -> str:  # noqa: ANN401
+    """``tree`` written as text, its provisa-params values (:func:`params_of`) as the directive's
+    line comment ahead of it -- the one place the directive is written, where the statement
+    leaves the tree as text (a client's display, a golden)."""
+    return embed_params_comment(tree.sql(dialect=dialect), params_of(tree))
 
 
 def extract_params_comment(sql: str) -> tuple[str, list]:  # REQ-603

@@ -183,6 +183,17 @@ class _Source:
 
         return transpile_to_duckdb(pg_sql, generated=False)
 
+    def physical_tree(self, pg_sql: str, *, generated: bool = False):
+        """The DuckDB physical tree (``EngineRuntime.physical_tree``, REQ-913)."""
+        from provisa.transpiler.transpile import duckdb_lowered
+
+        return duckdb_lowered(pg_sql, generated=generated)
+
+    def render(self, tree) -> str:
+        from provisa.transpiler.transpile import written
+
+        return written(tree, "duckdb")
+
 
 def _decision(route_name: str):
     from provisa.transpiler.router import Route, RouteDecision

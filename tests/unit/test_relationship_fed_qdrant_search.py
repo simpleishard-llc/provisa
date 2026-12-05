@@ -158,7 +158,7 @@ async def _searched(
     ``lines`` and each search from the points below. Returns the argument sets each search was
     given, what the stage put in for the engine, the governed feed statements, and the embedding
     and Qdrant requests the searches made."""
-    from provisa.api.data.materialization import _materialize_api_to_engine_cache
+    from tests.sql_text import materialize_api_to_engine_cache as _materialize_api_to_engine_cache
 
     ctx = _ctx()
     governed: list[str] = []
@@ -306,6 +306,8 @@ _SEARCH_PARAMETERS = {"_nf_query": "array(double)", "_nf_sonnet": "integer", "_n
 
 async def _bound(sql: str):
     """``sql`` governed for the reader and bound (REQ-1986), the join keys it asks for recorded."""
+    import sqlglot
+
     from provisa.api.data.materialization import bind_statement
 
     ctx = _ctx()
@@ -318,7 +320,7 @@ async def _bound(sql: str):
 
     with patch("provisa.api.data.materialization._join_keys", side_effect=join_keys):
         bound = await bind_statement(
-            governed_for_role(sql, ctx, "reader"),
+            sqlglot.parse_one(governed_for_role(sql, ctx, "reader"), read="postgres"),
             [],
             _state(),
             ctx,
@@ -335,11 +337,18 @@ async def test_a_join_over_the_feeding_relationship_is_left_to_the_feed():
     bound, asked = await _bound(_LINKED)
     assert asked == []
     assert bound.nf_args == {"k": 3}
-    assert '"_nf_query" = "l"."text"' in bound.sql
+    assert '"_nf_query" = "l"."text"' in bound.tree.sql(dialect="postgres")
 
 
 def test_only_the_feeding_relationships_join_is_the_feeds():
-    from provisa.api.data.materialization import fed_join_parameters
+    import sqlglot
+
+    from provisa.api.data import materialization
+
+    def fed_join_parameters(state, table_ids, sql):
+        return materialization.fed_join_parameters(
+            state, table_ids, sqlglot.parse_one(sql, read="postgres")
+        )
 
     assert fed_join_parameters(_state(), [LINES, NEAR], _LINKED) == {"_nf_query"}
     # A phrase of its own: the statement gives the query, and the relationship feeds nothing.

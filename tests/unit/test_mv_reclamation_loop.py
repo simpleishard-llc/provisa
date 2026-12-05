@@ -10,6 +10,7 @@
 
 # REQ-984: the legacy periodic CTAS refresh_loop is retired; reclamation_loop is the sole
 # storage-GC path (drop removed MVs + reap orphans) and never recomputes MVs.
+from tests.helpers import RendersTrees
 import inspect
 
 from types import SimpleNamespace
@@ -21,7 +22,7 @@ from provisa.mv.models import MVDefinition
 from provisa.mv.registry import MVRegistry
 
 
-class _RecordingEngine:
+class _RecordingEngine(RendersTrees):
     # The engine it stands for names a catalog in its SQL (REQ-1730).
     engine = SimpleNamespace(catalog_qualified=True)
     dialect = "trino"  # the SQL dialect it reads, as every engine terminal names it
@@ -31,7 +32,7 @@ class _RecordingEngine:
         self.executed = []
 
     def engine_physical(self, sql):
-        return self.address_replicas(sql)
+        return sql
 
     def address_replicas(self, sql):
         return sql  # this stand-in's tables are all read where the statement names them
@@ -110,7 +111,7 @@ async def test_a_copy_of_a_view_another_region_keeps_is_an_orphan_here():
     assert orphans == ["mv_theirs"]
 
 
-class _BrokerBackedEngine:
+class _BrokerBackedEngine(RendersTrees):
     """An engine whose views live in an embedded DuckDB-file store, reached through its broker."""
 
     # The engine it stands for names a catalog in its SQL (REQ-1730).

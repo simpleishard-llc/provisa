@@ -20,6 +20,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+import sqlglot
 from buenavista.postgres import TYPE_OIDS
 
 from provisa.compiler.introspect import ColumnMetadata
@@ -102,7 +103,9 @@ def test_only_a_placeholder_is_spaced(sql: str, spaced: str):
 
 
 def test_a_statement_with_no_placeholder_is_not_read():
-    assert registered_parameters("not sql at all", _REGISTRY) == {}
+    # A table the registry does not know: typed, it would be refused; with no placeholder it is
+    # not typed at all.
+    assert registered_parameters("SELECT nope FROM nowhere", _REGISTRY) == {}
 
 
 def test_a_type_bind_has_no_decoder_of_is_text():
@@ -128,6 +131,7 @@ async def test_describe_derives_the_parameters_of_the_governed_statement():
     governed: Any = SimpleNamespace(
         memo={},
         governed_semantic=sql,
+        tree=sqlglot.parse_one(sql, read="postgres"),
         gov_ctx=SimpleNamespace(table_map={"m": 1}),
         ctx=ctx,
     )

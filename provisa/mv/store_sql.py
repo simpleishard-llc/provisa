@@ -18,6 +18,8 @@ or store that runs it, once, where it is run."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import sqlglot.expressions as exp
 
 
@@ -58,12 +60,12 @@ def max_of(table: exp.Table, column: str) -> exp.Select:
     return exp.select(exp.Max(this=exp.column(column, quoted=True))).from_(table.copy())
 
 
-def create_as(table: exp.Table, query: exp.Query) -> exp.Create:
+def create_as(table: exp.Table, query: exp.Expr) -> exp.Create:
     return exp.Create(this=table.copy(), kind="TABLE", expression=query.copy())
 
 
 def insert_select(
-    table: exp.Table, query: exp.Query, columns: list[str] | None = None
+    table: exp.Table, query: exp.Expr, columns: list[str] | None = None
 ) -> exp.Insert:
     """``INSERT INTO table [(columns)] query``."""
     into: exp.Expr = table.copy()
@@ -72,3 +74,16 @@ def insert_select(
             this=into, expressions=[exp.to_identifier(c, quoted=True) for c in columns]
         )
     return exp.Insert(this=into, expression=query.copy())
+
+
+def beneath_head(physical: exp.Expr, wrap: Callable[[exp.Expr], exp.Expr]) -> exp.Expr:
+    """``wrap`` of a copy of the physical statement ``physical`` (``EngineRuntime.physical_tree``):
+    where its root is a routines head (a Trino statement written after the routine definitions it
+    calls), the wrapping goes beneath the head, which is computed from its subtree when it is
+    written, so it defines every routine the wrapped statement calls (REQ-913, REQ-2171). The
+    caller's tree is never changed: a writer embeds a copy, as a statement may embed it twice."""
+    from provisa.transpiler.pg_forms_geometric import RoutinesHead
+
+    if isinstance(physical, RoutinesHead):
+        return RoutinesHead(this=wrap(physical.this.copy()))
+    return wrap(physical.copy())

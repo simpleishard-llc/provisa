@@ -81,7 +81,7 @@ def _groups(groups: list[dict]) -> list[dict]:
 
 def test_the_statement_joins_nothing_and_passes_the_join_guard(model):
     [compiled] = compile_query(parse(READ), model)
-    sql = make_semantic_sql(compiled.sql, model)
+    sql = make_semantic_sql(compiled.statement_tree.copy(), model).sql(dialect="postgres")
     tree = sqlglot.parse_one(sql, read="postgres")
     assert tree.find(exp.Join) is None and tree.find(exp.JSONArrayAgg) is not None
     gov = GovernanceContext()
@@ -117,7 +117,7 @@ def test_its_cypher_collects_each_group_s_rows_and_reads_back_to_the_same_groups
     sql_ast, _, graph_vars = cypher_to_sql(parse_cypher(cypher), lm, {})
     sql_ast = apply_graph_rewrites(sql_ast, graph_vars, lm)
     sql = transpile_to_duckdb(
-        make_semantic_sql(sql_ast.sql(dialect="postgres"), model), generated=True
+        make_semantic_sql(sql_ast, model).sql(dialect="postgres"), generated=True
     )
     cur = con.execute(sql)
     names = [d[0] for d in cur.description]

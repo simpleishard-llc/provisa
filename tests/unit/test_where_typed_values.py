@@ -29,7 +29,7 @@ from provisa.compiler.params import bind_positionally
 from provisa.compiler.parser import parse_query
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.sql_gen import compile_query
-from provisa.compiler.sql_rewrite import lower_to_catalog_physical
+from tests.sql_text import lower_to_catalog_physical
 from provisa.compiler.stage2 import apply_governance, build_governance_context
 from provisa.transpiler.transpile import transpile
 from tests.grpc_model import grpc_model

@@ -33,7 +33,7 @@ from buenavista.postgres import BVTYPE_TO_OID
 from tests.unit.pgwire import wire_cells as wire
 from provisa.api.admin.introspect import _pg_column_typing
 from provisa.compiler.introspect import ColumnMetadata, introspect_tables
-from provisa.compiler.result_shape import derive_result_shape
+from tests.sql_text import derive_result_shape
 from provisa.core import secrets_store
 from provisa.core.ir_types import HELD_AS_TEXT, SUBTYPES, column_typing, to_ir, to_physical
 from provisa.core.models import Column, Table
@@ -421,7 +421,10 @@ def _kept(table_map, sql="SELECT id, ip FROM net.hosts"):
     from provisa.pgwire._pipeline import _kept_result_shape
 
     state = SimpleNamespace(schema_build_cache={"column_types": {**_HOSTS, 2: _HOSTS[1][:1]}})
-    return _kept_result_shape({}, sql, table_map, _catalog_ctx(), state)
+    import sqlglot
+
+    tree = sqlglot.parse_one(sql, read="postgres")
+    return _kept_result_shape({}, tree, table_map, _catalog_ctx(), state)
 
 
 def test_only_a_statement_reading_a_subtyped_column_derives_its_shape_for_the_wire():

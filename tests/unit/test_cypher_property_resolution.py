@@ -183,9 +183,9 @@ def _role_rows(con, cypher: str, role_id: str, governed: set | None = None) -> l
         ctx.gql_governed_object_cols = governed
     lm = CypherLabelMap.from_schema(ctx, domain_access=["*", "meta", "ontology", "ops"])
     sql_ast, _, graph_vars = cypher_to_sql(parse_cypher(cypher), lm, {})
-    sql = apply_graph_rewrites(sql_ast, graph_vars, lm).sql(dialect="postgres")
+    sql = make_semantic_sql(apply_graph_rewrites(sql_ast, graph_vars, lm), ctx)
     return sorted(
-        con.execute(transpile_to_duckdb(make_semantic_sql(sql, ctx), generated=False)).fetchall()
+        con.execute(transpile_to_duckdb(sql.sql(dialect="postgres"), generated=False)).fetchall()
     )
 
 

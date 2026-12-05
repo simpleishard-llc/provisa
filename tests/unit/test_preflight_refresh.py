@@ -22,7 +22,7 @@ from __future__ import annotations
 import pyarrow as pa
 import pytest
 
-from tests.helpers import hold_registered_tables, build_through_a_stand_in_pipeline
+from tests.helpers import RendersTrees, hold_registered_tables, build_through_a_stand_in_pipeline
 
 from provisa.executor.result import QueryResult
 from provisa.federation.runtime import EngineCapability, UnsupportedCapabilityError
@@ -45,7 +45,7 @@ _NON_SQL = (
 )
 
 
-class _Engine:
+class _Engine(RendersTrees):
     """A minimal engine. The preflight count probe (contains ``_preflight``) returns ``violations``;
     the source-size probe (contains ``_probe``) returns ``size``. ``execute_engine_stream`` backs a
     per-input Arrow stream from ``arrow_rows``; ``caps`` gates the ARROW_STREAM requirement."""
@@ -62,7 +62,7 @@ class _Engine:
     dialect = "duckdb"
 
     def engine_physical(self, sql):
-        return self.address_replicas(sql)
+        return sql
 
     def address_replicas(self, sql):
         return sql  # this stand-in's tables are all read where the statement names them

@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.sql_gen import CompilationContext, TableMeta
-from provisa.compiler.sql_rewrite import normalize_table_refs
+from tests.sql_text import normalize_table_refs
 from provisa.compiler.stage2 import build_governance_context
 
 _ORDERS, _CUSTOMERS = 1, 2

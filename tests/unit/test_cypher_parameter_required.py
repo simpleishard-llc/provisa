@@ -24,7 +24,7 @@ from tests.unit.test_cypher_cache_before_route import graph  # noqa: F401
 
 async def test_a_read_missing_a_required_parameter_is_a_400_naming_it(graph, monkeypatch):  # noqa: F811
     from provisa.api.rest.cypher_router import CypherRequest, cypher_query
-    from provisa.compiler.nf_extractor import apply_dropped_tables
+    from tests.sql_text import apply_dropped_tables
     from provisa.pgwire import _pipeline
 
     async def _govern(sql, role_id, **kw):

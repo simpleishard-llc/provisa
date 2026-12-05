@@ -29,11 +29,8 @@ import time
 import pytest
 
 from provisa.compiler import naming
-from provisa.compiler.sql_rewrite import (
-    lower_to_catalog_physical,
-    normalize_table_refs,
-    published_columns,
-)
+from provisa.compiler.sql_rewrite import published_columns
+from tests.sql_text import lower_to_catalog_physical, normalize_table_refs
 from provisa.compiler.sql_types import CompilationContext, TableMeta
 
 _BIG = 3000

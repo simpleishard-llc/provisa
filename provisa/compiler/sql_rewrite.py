@@ -30,9 +30,6 @@ import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.compiler.governed_relation import ReadThrough, read_through
-from provisa.compiler.native_nested import mark_native_nested_reads
-from provisa.compiler.json_instants import state_json_instants
-from provisa.compiler.native_subtype import mark_subtype_operations, mark_subtype_reads
 from provisa.compiler.ontology_classes import is_class_table_id
 from provisa.compiler.sql_types import CompilationContext, TableMeta
 from provisa.core.ir_types import EPOCH_UNITS
@@ -347,15 +344,12 @@ def rename_tables(  # REQ-913
             _set_relation(col, "table", new)
 
 
-def _renamed(sql: str, renames: TableRenames) -> str:
-    """``sql`` with :func:`rename_tables` applied by ``renames``. Parsed here because its callers
-    still hand the statement over as text: the stage handoffs become one expression in the
-    ast-one-expression job (REQ-913). No caller names a physically named table to keep yet."""
-    if not renames:
-        return sql
-    tree = sqlglot.parse_one(sql, read="postgres")
-    rename_tables(tree, _address_by(renames), keep=frozenset())
-    return tree.sql(dialect="postgres")
+def _renamed(tree: exp.Expr, renames: TableRenames) -> exp.Expr:
+    """``tree`` with :func:`rename_tables` applied by ``renames``, in place; the statement
+    returned is ``tree``. No caller names a physically named table to keep yet (REQ-913)."""
+    if renames:
+        rename_tables(tree, _address_by(renames), keep=frozenset())
+    return tree
 
 
 def _key(meta: TableMeta, use_catalog: bool) -> TableKey:
@@ -406,10 +400,9 @@ def context_derived(ctx: CompilationContext, kind: Any, build: Any) -> Any:
     return value
 
 
-def make_semantic_sql(sql: str, ctx: CompilationContext) -> str:  # REQ-641
-    """Replace physical table refs with semantic (domain.field_name) refs."""
-    from provisa.compiler.params import embed_params_comment, extract_params_comment
-
+def _physical_to_semantic(ctx: CompilationContext) -> TableRenames:
+    """Each registered table's physical name, with and without its catalog, to its semantic
+    (domain.field_name) name: :func:`make_semantic_sql`'s renames."""
     renames: TableRenames = {}
     seen: set[tuple[str, str]] = set()
     for meta in ctx.tables.values():
@@ -419,12 +412,15 @@ def make_semantic_sql(sql: str, ctx: CompilationContext) -> str:  # REQ-641
         seen.add(key)
         renames[_key(meta, use_catalog=False)] = _semantic_key(meta)
         renames[_key(meta, use_catalog=True)] = _semantic_key(meta)
-    # The provisa-params directive is a line comment by its grammar (compiler/params.py); SQLGlot
-    # writes every comment it keeps as a block comment, which the directive's reader does not take.
-    # So it is read off before the parse and written back on the renamed statement.
-    body, params = extract_params_comment(sql)
-    renamed = _renamed(body, renames)
-    return embed_params_comment(renamed, params) if params else renamed
+    return renames
+
+
+def make_semantic_sql(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # REQ-641, REQ-913
+    """``tree`` with its physical table refs replaced by semantic (domain.field_name) refs, in
+    place; the statement returned is ``tree``, so the caller hands over a tree it owns (a copy of
+    one it keeps). What the tree carries besides its SQL -- a Cypher statement's comments as node
+    comments, the provisa-params directive as metadata (compiler/params.py) -- is left on it."""
+    return _renamed(tree, context_derived(ctx, "physical_to_semantic", _physical_to_semantic))
 
 
 def _from_entries(node: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
@@ -550,13 +546,6 @@ def _table_lookups(ctx: CompilationContext) -> TableLookups:
                     )
 
     return by_name, by_schema_name, by_field, by_catalog_name
-
-
-def normalize_table_refs(sql: str, ctx: CompilationContext) -> str:  # REQ-641
-    """:func:`normalized_tables` for a caller that holds the statement as text."""
-    # Parse failure must fail loud: returning un-rewritten SQL skips physical/catalog qualification.
-    tree = sqlglot.parse_one(sql, read="postgres")
-    return normalized_tables(tree, ctx).sql(dialect="postgres", copy=False)
 
 
 def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # REQ-641, REQ-913
@@ -973,28 +962,12 @@ def _semantic_to_physical(ctx: CompilationContext) -> TableRenames:
     return renames
 
 
-def rewrite_semantic_to_physical(sql: str, ctx: CompilationContext) -> str:  # REQ-641
-    """Replace semantic (domain.field_name) refs with physical (schema.table) refs."""
-    # normalize_table_refs FIRST — the same order the ENGINE lowering uses: it qualifies each
-    # unqualified ref, so the rename below finds it by its schema-qualified name.
-    sql = _renamed(
-        normalize_table_refs(sql, ctx),
-        context_derived(ctx, "semantic_to_physical", _semantic_to_physical),
-    )
-    # DIRECT route: a native driver addresses schema.table, not catalog.schema.table — strip the
-    # catalog normalize_table_refs re-attaches for already-qualified refs (REQ-641/REQ-863).
-    sql = translate_epoch_temporal_columns(  # REQ-1908
-        strip_catalog(sql).sql(dialect="postgres"), ctx.epoch_columns
-    )
-    sql = mark_subtype_operations(sql, ctx.subtype_columns)  # REQ-2171
-    sql = mark_subtype_reads(sql, ctx.read_columns)  # REQ-2171
-    sql = state_json_instants(sql, ctx.instant_columns)  # REQ-2171
-    return mark_native_nested_reads(sql, ctx.nested_columns)  # REQ-1965
-
-
 def lowered_to_physical(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # REQ-641, REQ-913
-    """:func:`rewrite_semantic_to_physical` on the statement's tree, in place; the statement
-    returned is ``tree``."""
+    """The statement ``tree`` with its semantic (domain.field_name) refs replaced by physical
+    (schema.table) refs, in place; the statement returned is ``tree``. Its refs are normalized
+    first -- the same order the ENGINE lowering uses: each unqualified ref is qualified, so the
+    rename finds it by its schema-qualified name -- and the catalog a qualified ref carries is
+    dropped after: on the DIRECT route a native driver addresses schema.table (REQ-641/REQ-863)."""
     tree = normalized_tables(tree, ctx)
     rename_tables(
         tree,
@@ -1032,22 +1005,30 @@ def _all_table_metas(ctx: CompilationContext) -> list[TableMeta]:
     return metas
 
 
-def lower_to_catalog_physical(sql: str, ctx: CompilationContext) -> str:  # REQ-641
-    """A governed semantic statement lowered to catalog-physical, the one way every surface lowers
-    one: its table refs normalized first -- an unaliased ref pinned to its own name as an alias,
-    which the statement's column qualifiers bind to (``normalize_table_refs``) -- then renamed to
-    their physical names. Lowered without the first step, a ref the statement reads unaliased
-    (a Cypher node's star projection, ``SELECT "pets"."id" ... FROM "pet_store"."pets"``) was
-    renamed under its qualifiers, which then named a table the statement no longer had."""
-    return rewrite_semantic_to_catalog_physical(normalize_table_refs(sql, ctx), ctx)
-
-
 def lowered_to_catalog_physical(  # REQ-641, REQ-913
     tree: exp.Expr, ctx: CompilationContext
 ) -> exp.Expr:
-    """:func:`lower_to_catalog_physical` on the statement's tree, in place; the statement returned
-    is ``tree``."""
-    tree = normalized_tables(tree, ctx)
+    """A governed semantic statement lowered to catalog-physical, in place, the one way every
+    surface lowers one; the statement returned is ``tree``. Its table refs are normalized first --
+    an unaliased ref pinned to its own name as an alias, which the statement's column qualifiers
+    bind to (:func:`normalized_tables`) -- then renamed to their physical names. Lowered without
+    the first step, a ref the statement reads unaliased (a Cypher node's star projection,
+    ``SELECT "pets"."id" ... FROM "pet_store"."pets"``) was renamed under its qualifiers, which then
+    named a table the statement no longer had."""
+    return renamed_to_catalog_physical(normalized_tables(tree, ctx), ctx)
+
+
+def renamed_to_catalog_physical(  # REQ-641, REQ-913
+    tree: exp.Expr, ctx: CompilationContext
+) -> exp.Expr:
+    """The statement ``tree`` with its semantic and physical table refs replaced by
+    catalog-qualified physical refs, in place; the statement returned is ``tree``.
+
+    Handles both semantic refs (domain.field_name, produced by make_semantic_sql for root
+    tables) and physical refs without catalog (schema.table, left by make_semantic_sql for
+    join targets that are not in ctx.tables). Distinct from :func:`lowered_to_physical`,
+    which only rewrites semantic → uncatalogued schema.table.
+    """
     rename_tables(
         tree,
         _address_by(
@@ -1058,28 +1039,8 @@ def lowered_to_catalog_physical(  # REQ-641, REQ-913
     return _physical_reads_marked(tree, ctx)
 
 
-def rewrite_semantic_to_catalog_physical(sql: str, ctx: CompilationContext) -> str:  # REQ-641
-    """Replace semantic and physical table refs with catalog-qualified physical refs.
-
-    Handles both semantic refs (domain.field_name, produced by make_semantic_sql for root
-    tables) and physical refs without catalog (schema.table, left by make_semantic_sql for
-    join targets that are not in ctx.tables). Distinct from ``rewrite_semantic_to_physical``,
-    which only rewrites semantic → uncatalogued schema.table.
-    """
-    sql = translate_epoch_temporal_columns(  # REQ-1908
-        _renamed(
-            sql, context_derived(ctx, "semantic_to_catalog_physical", _semantic_to_catalog_physical)
-        ),
-        ctx.epoch_columns,
-    )
-    sql = mark_subtype_operations(sql, ctx.subtype_columns)  # REQ-2171
-    sql = mark_subtype_reads(sql, ctx.read_columns)  # REQ-2171
-    sql = state_json_instants(sql, ctx.instant_columns)  # REQ-2171
-    return mark_native_nested_reads(sql, ctx.nested_columns)  # REQ-1965
-
-
 def _semantic_to_catalog_physical(ctx: CompilationContext) -> TableRenames:
-    """The renames :func:`rewrite_semantic_to_catalog_physical` applies."""
+    """The renames :func:`renamed_to_catalog_physical` applies."""
     from provisa.compiler.naming import source_to_catalog
 
     renames: TableRenames = {}
@@ -1104,8 +1065,9 @@ def _semantic_to_catalog_physical(ctx: CompilationContext) -> TableRenames:
     return renames
 
 
-def qualify_with_catalogs(sql: str, ctx: CompilationContext) -> str:  # REQ-641
-    """Add catalog prefix to physical table refs: "schema"."table" → "catalog"."schema"."table"."""
+def catalogs_qualified(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # REQ-641, REQ-913
+    """The statement ``tree`` with a catalog prefix added to its physical table refs, in place:
+    "schema"."table" → "catalog"."schema"."table"; the statement returned is ``tree``."""
     renames: TableRenames = {}
     seen: set[tuple[str, str]] = set()
     for meta in _all_table_metas(ctx):
@@ -1114,52 +1076,31 @@ def qualify_with_catalogs(sql: str, ctx: CompilationContext) -> str:  # REQ-641
             continue
         seen.add(key)
         renames[_key(meta, use_catalog=False)] = _key(meta, use_catalog=True)
-    return _renamed(sql, renames)
-
-
-def strip_catalog(sql: str) -> exp.Expr:  # REQ-863
-    """``sql``'s tree with the catalog segment dropped from every table ref:
-    "cat"."schema"."table" → "schema"."table".
-
-    Structural, AST-only (REQ-913): used to lower a post-governance-optimized catalog-physical
-    query onto the DIRECT route, where a native driver addresses schema.table (no catalog). The
-    optimization stage still writes its statement as text (VALUES CTEs, cached reads), which is
-    read here. VALUES-CTE relations left by inlining carry no catalog and are untouched.
-    """
-    import sqlglot
-
-    return strip_catalog_tree(sqlglot.parse_one(sql, read="postgres"))
+    rename_tables(tree, _address_by(renames), keep=frozenset())
+    return tree
 
 
 def strip_catalog_tree(tree: exp.Expr) -> exp.Expr:  # REQ-863, REQ-913
-    """:func:`strip_catalog` on the statement's tree, in place; the statement returned is
-    ``tree``."""
+    """``tree`` with the catalog segment dropped from every table ref, in place:
+    "cat"."schema"."table" → "schema"."table"; the statement returned is ``tree``.
+
+    Used to lower a post-governance-optimized catalog-physical query onto the DIRECT route, where
+    a native driver addresses schema.table (no catalog). VALUES-CTE relations left by inlining
+    carry no catalog and are untouched."""
     for tbl in tree.find_all(exp.Table):
         if tbl.args.get("catalog") is not None:
             tbl.set("catalog", None)
     return tree
 
 
-def unalias_write_target(sql: str) -> str:  # REQ-910
-    """A write's target without the alias the pipeline names it by, where that alias is just the
-    table's own name: ``INSERT INTO "c"."s"."t" AS "t" (...)`` -> ``INSERT INTO "c"."s"."t" (...)``.
+def write_target_unaliased(tree: exp.Expr) -> exp.Expr:  # REQ-910, REQ-913
+    """``tree`` with its write target's self-alias dropped, in place: ``INSERT INTO "c"."s"."t" AS
+    "t" (...)`` -> ``INSERT INTO "c"."s"."t" (...)``.
 
     PostgreSQL takes a target alias, so the DIRECT route keeps it. An engine's write grammar
     (Trino's INSERT) has none, and a statement routed to the engine is refused as a syntax error
     with it. Dropping an alias equal to the table name leaves every reference valid, since a
     column qualified by the table name still names the target. A read is returned unchanged."""
-    import sqlglot
-
-    tree = sqlglot.parse_one(sql, read="postgres")
-    target = tree.this.this if isinstance(tree.this, exp.Schema) else tree.this
-    written = isinstance(tree, (exp.Insert, exp.Update, exp.Delete))
-    if not written or not isinstance(target, exp.Table) or target.alias != target.name:
-        return sql
-    return write_target_unaliased(tree).sql(dialect="postgres")
-
-
-def write_target_unaliased(tree: exp.Expr) -> exp.Expr:  # REQ-910, REQ-913
-    """``tree`` with its write target's self-alias dropped, in place (:func:`unalias_write_target`)."""
     if not isinstance(tree, (exp.Insert, exp.Update, exp.Delete)):
         return tree
     target = tree.this.this if isinstance(tree.this, exp.Schema) else tree.this
@@ -1181,34 +1122,42 @@ def write_target_unaliased(tree: exp.Expr) -> exp.Expr:  # REQ-910, REQ-913
     return tree
 
 
-def fold_catalog_into_schema(sql: str) -> str:  # REQ-1730
+def catalog_folded_into_schema(tree: exp.Expr) -> exp.Expr:  # REQ-1730, REQ-913
     """Merge the catalog segment into the schema name: "cat"."schema"."table" -> "cat_schema".
     "table" — for an engine whose SQL dialect cannot express a catalog-qualified reference at all
     (verified live: real PostgreSQL has no cross-database queries, so ``pg`` declares
     ``catalog_qualified=False``, FederationEngine's own doc has the reproduction) but where the
     catalog still carries REAL per-source disambiguating information a plain drop
-    (``strip_catalog``) would lose — two different sources whose registered tables happen to share
+    (``strip_catalog_tree``) would lose — two different sources whose registered tables happen to share
     a native ``schema_name`` (e.g. two elasticsearch-type sources both reporting "default") would
-    otherwise collide once the catalog segment vanished. ``strip_catalog`` stays safe for its own
+    otherwise collide once the catalog segment vanished. ``strip_catalog_tree`` stays safe for its own
     callers (the DIRECT route's single live-attached source, where the catalog is genuinely
     redundant, not disambiguating); this is for the ENGINE route on a catalog-INCAPABLE engine,
     where the information must be preserved, just relocated to the one addressable dimension left.
-    A table ref with no catalog (already source-less, e.g. a VALUES-CTE relation) is untouched."""
-    import sqlglot
-    import sqlglot.expressions as exp
+    A table ref with no catalog (already source-less, e.g. a VALUES-CTE relation) is untouched.
+    Changes the statement ``tree`` in place; the statement returned is ``tree``."""
+    from provisa.compiler.naming import live_view_schema
 
-    tree = sqlglot.parse_one(sql, read="postgres")
     for tbl in tree.find_all(exp.Table):
         catalog = tbl.args.get("catalog")
         if catalog is None:
             continue
         schema = tbl.args.get("db")
-        from provisa.compiler.naming import live_view_schema
-
         merged = live_view_schema(catalog.name, schema.name) if schema is not None else catalog.name
         tbl.set("catalog", None)
         tbl.set("db", exp.to_identifier(merged, quoted=True))
-    return tree.sql(dialect="postgres")
+    return tree
+
+
+def fold_catalog_into_schema(sql: str) -> str:  # REQ-1730
+    """:func:`catalog_folded_into_schema` for a caller that still builds its statement as text: the
+    engine terminal's own statements (``FederationRuntime.engine_physical``, whose callers write
+    them from registered names) and a source's row load (``events.source_loader``). Parsed here
+    until those callers build their statements as expressions (REQ-913, ast-pipeline-builders)."""
+    import sqlglot
+
+    tree = sqlglot.parse_one(sql, read="postgres")
+    return catalog_folded_into_schema(tree).sql(dialect="postgres")
 
 
 # Source types with no real schema namespace: the DIRECT connection is already scoped to one
@@ -1227,7 +1176,7 @@ def strip_schema_tree(tree: exp.Expr) -> exp.Expr:  # REQ-1361, REQ-913
     """Drop the schema segment from every table ref of the statement ``tree``, in place:
     "schema"."table" → "table"; the statement returned is ``tree``.
 
-    Structural, mirroring strip_catalog: used to lower a DIRECT-routed mutation/query onto a
+    Structural, mirroring strip_catalog_tree: used to lower a DIRECT-routed mutation/query onto a
     FLAT_NAMESPACE_SOURCES driver (sqlite via the generic SQLAlchemy fallback), whose connection
     is already scoped to the one physical file -- the schema segment is unresolvable there."""
     for tbl in tree.find_all(exp.Table):
@@ -1384,14 +1333,13 @@ def _read_aliases(select: exp.Select) -> dict[str, _Read]:
     return aliases
 
 
-def propagate_literal_join_predicates(  # REQ-1880
-    sql: str,
-    dialect: str,
+def propagate_literal_join_predicates(  # REQ-1880, REQ-913
+    tree: exp.Expr,
     eligible_targets: set[tuple[str, str]],
     column_types: dict[tuple[str, str, str], str] | None = None,
     *,
     allow_params: bool = False,
-) -> str:
+) -> bool:
     """Propagate a literal WHERE predicate across an INNER equi-join onto the far table's own join
     column, so a connector whose pushdown is limited to literal predicates (no join-pushdown --
     e.g. ``PgWrappersMongoDbConnector``, ``predicate_pushdown=True, join_pushdown=False``,
@@ -1416,11 +1364,12 @@ def propagate_literal_join_predicates(  # REQ-1880
 
     A relationship field's grouped read (``sql_selection.grouped_read``), LEFT JOINed by key, takes
     the outer literal conjunct on its key too, see ``_propagate_into_reads``.
+
+    Changes the statement ``tree`` in place; whether it changed.
     """
     if not eligible_targets:
-        return sql
+        return False
     column_types = column_types or {}
-    tree = sqlglot.parse_one(sql, read=dialect)
     changed = False
     for select in tree.find_all(exp.Select):
         where = select.args.get("where")
@@ -1493,7 +1442,7 @@ def propagate_literal_join_predicates(  # REQ-1880
         changed = True
     if _propagate_into_reads(tree, eligible_targets, column_types, allow_params):
         changed = True
-    return tree.sql(dialect=dialect) if changed else sql
+    return changed
 
 
 def _propagate_into_correlated_subqueries(
@@ -1758,11 +1707,10 @@ def is_clickhouse_lowcardinality_string(data_type: str | None) -> bool:
     return normalized in ("lowcardinality(string)", "lowcardinality(nullable(string))")
 
 
-def wrap_lowcardinality_columns(  # REQ-1881
-    sql: str,
-    dialect: str,
+def wrap_lowcardinality_columns(  # REQ-1881, REQ-913
+    tree: exp.Expr,
     affected_columns: dict[tuple[str, str], set[str]],
-) -> str:
+) -> bool:
     """Wrap every read-context reference to a ClickHouse ``LowCardinality(String)``-family column
     in ``from_utf8(...)`` (REQ-1881), so a query reading such a column through Trino's ClickHouse
     catalog gets decoded text back instead of raw dictionary-encoded bytes -- see
@@ -1781,10 +1729,11 @@ def wrap_lowcardinality_columns(  # REQ-1881
 
     Idempotent: a reference already wrapped in ``from_utf8(...)`` -- by this pass on a prior run,
     or already written that way in the caller's own SQL -- is left alone, never double-wrapped.
+
+    Changes the statement ``tree`` in place; whether it changed.
     """
     if not affected_columns:
-        return sql
-    tree = sqlglot.parse_one(sql, read=dialect)
+        return False
     changed = False
     alias_cache: dict[int, dict[str, tuple[str, str]]] = {}
     for col in list(tree.find_all(exp.Column)):
@@ -1814,7 +1763,7 @@ def wrap_lowcardinality_columns(  # REQ-1881
             continue  # already wrapped -- idempotency
         col.replace(exp.Anonymous(this="from_utf8", expressions=[col.copy()]))
         changed = True
-    return tree.sql(dialect=dialect) if changed else sql
+    return changed
 
 
 # --- Document paths on Trino's MongoDB catalog (REQ-039) ---
@@ -1846,8 +1795,8 @@ def _document_path(qualifier: str, path: str) -> exp.Expr:
     return value
 
 
-def read_document_paths(sql: str, dialect: str, paths: DocumentPaths) -> str:  # REQ-039
-    """``sql`` with each read of a column registered at a path in its MongoDB document read as
+def read_document_paths(tree: exp.Expr, paths: DocumentPaths) -> bool:  # REQ-039, REQ-913
+    """The statement ``tree``, in place, with each read of a column registered at a path in its MongoDB document read as
     that path, off a table Trino reads live through its MongoDB catalog.
 
     Every other engine's relation of a MongoDB table exposes such a column under its own name
@@ -1857,10 +1806,10 @@ def read_document_paths(sql: str, dialect: str, paths: DocumentPaths) -> str:  #
     ``"d"."customer_profile"."tier"`` there. ``paths`` holds, per such table, each path column;
     the caller computes it from each referenced table's registered source (a MongoDB source read
     live on Trino) and columns. A column read off a derived table is left as it is: only a read off
-    the table itself is the document's. In a select list the value keeps the column's name."""
+    the table itself is the document's. In a select list the value keeps the column's name.
+    Whether it changed."""
     if not paths:
-        return sql
-    tree = sqlglot.parse_one(sql, read=dialect)
+        return False
     changed = False
     scopes: dict[int, dict[str, tuple[str, str, str]]] = {}
     for col in list(tree.find_all(exp.Column)):
@@ -1886,7 +1835,7 @@ def read_document_paths(sql: str, dialect: str, paths: DocumentPaths) -> str:  #
             value = exp.alias_(value, col.name, quoted=True)
         col.replace(value)
         changed = True
-    return tree.sql(dialect=dialect) if changed else sql
+    return changed
 
 
 # --- Epoch-stored temporal columns (REQ-1908) ---
@@ -2055,11 +2004,12 @@ def _translate_writes(stmt: exp.Expr, epoch_columns: EpochColumns) -> None:
                 row.expressions[i].replace(converted)
 
 
-def translate_epoch_temporal_columns(  # REQ-1908
-    sql: str, epoch_columns: EpochColumns
-) -> str:
-    """Translate every reference to an epoch-stored temporal column (REQ-1908) so the statement
-    sees the registered temporal type — on every surface, since both physical rewrites call this.
+def translate_epoch_temporal_columns_tree(  # REQ-913, REQ-1908
+    tree: exp.Expr, epoch_columns: EpochColumns
+) -> bool:
+    """The statement ``tree``, in place, with every reference to an epoch-stored temporal column
+    (REQ-1908) translated so the statement sees the registered temporal type — on every surface,
+    since both physical rewrites call this.
 
     * A read yields the temporal (``TO_TIMESTAMP`` & co., transpiled per engine later), aliased to
       the column's own name in a select list so the output column keeps its name.
@@ -2071,24 +2021,8 @@ def translate_epoch_temporal_columns(  # REQ-1908
     * An ``INSERT``/``UPDATE`` stores an ISO 8601 value as its epoch number, and its ``RETURNING``
       reads the temporal back under the column's own name.
 
-    Idempotent — every call site may see already-translated SQL. Parses only when an affected table
-    is referenced, so every other statement's text is returned unchanged."""
-    if not epoch_columns:
-        return sql
-    lowered = sql.lower()
-    if not any(table in lowered for (_schema, table) in epoch_columns):
-        return sql
-    tree = sqlglot.parse_one(sql, read="postgres")
-    if not translate_epoch_temporal_columns_tree(tree, epoch_columns):
-        return sql
-    return tree.sql(dialect="postgres")
-
-
-def translate_epoch_temporal_columns_tree(  # REQ-913, REQ-1908
-    tree: exp.Expr, epoch_columns: EpochColumns
-) -> bool:
-    """:func:`translate_epoch_temporal_columns` on the statement's tree, in place; whether the
-    statement reads an epoch-stored table (and so was translated)."""
+    Idempotent — every call site may see already-translated SQL. Whether the statement reads an
+    epoch-stored table (and so was translated)."""
     if not epoch_columns or not any(
         (t.db.lower(), t.name.lower()) in epoch_columns for t in tree.find_all(exp.Table) if t.db
     ):
@@ -2228,7 +2162,7 @@ def _push_nf_into_select(select: "exp.Select") -> None:  # REQ-2267
                 inner_where.set("this", exp.And(this=inner_where.this, expression=pushed))
 
 
-def push_nf_into_subqueries(sql: str) -> str:  # REQ-2267
+def push_nf_into_subqueries(tree: exp.Expr) -> exp.Expr:  # REQ-2267, REQ-913
     """Copy outer ``alias._nf_col = value`` conditions into the governed inner subquery for each
     alias, so ClickHouse's PostgreSQL DATABASE engine forwards them to the sidecar on its COPY.
 
@@ -2248,19 +2182,13 @@ def push_nf_into_subqueries(sql: str) -> str:  # REQ-2267
     * INSERT INTO FUNCTION wrapper (delivery) — the SELECT is the ``expression`` of an INSERT;
       the INSERT node has no WHERE of its own.
 
-    The statement is read and written as PostgreSQL: both callers hand it on to stages that read
-    PostgreSQL (``unalias_write_target``, ``transpile_physical``)."""
-    import sqlglot
-    import sqlglot.expressions as exp
-
-    tree = sqlglot.parse_one(sql, read="postgres")
-
+    Changes the statement ``tree`` in place; the statement returned is ``tree``."""
     # INSERT INTO FUNCTION (delivery wrapper): push into the inner SELECT.
     if isinstance(tree, exp.Insert):
         inner = tree.args.get("expression")
         if isinstance(inner, exp.Select):
             _push_nf_into_select(inner)
-        return tree.sql(dialect="postgres")
+        return tree
 
     # CTE-wrapped: outer SELECT has no WHERE but each CTE body may.
     with_ = tree.args.get("with_")
@@ -2268,12 +2196,12 @@ def push_nf_into_subqueries(sql: str) -> str:  # REQ-2267
         for cte in with_.expressions:
             if isinstance(cte.this, exp.Select):
                 _push_nf_into_select(cte.this)
-        return tree.sql(dialect="postgres")
+        return tree
 
     # Flat SELECT.
     if isinstance(tree, exp.Select):
         _push_nf_into_select(tree)
-    return tree.sql(dialect="postgres")
+    return tree
 
 
 # --- Main compilation ---

@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import asyncio
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import threading
 
@@ -26,6 +26,9 @@ from provisa.core import engine_memory
 
 from provisa.federation.duckdb_runtime import DuckDBFederationRuntime, ReservedCatalog
 from provisa.federation.native_backend import NativeEngineBackend
+
+if TYPE_CHECKING:
+    import sqlglot.expressions as exp
 
 
 class DuckDBBackend(NativeEngineBackend):
@@ -161,24 +164,37 @@ class DuckDBBackend(NativeEngineBackend):
             secret_sql=None,
         )
 
-    def transpile_physical(self, pg_sql: str, *, generated: bool) -> str:
-        """DuckDB physical SQL, then rewrite the JSON array aggregate the compiler emits for
-        one-to-many relationships: SQLGlot writes Postgres json_agg as JSON_ARRAYAGG, which DuckDB
-        does not register — its spelling is json_group_array. ``generated``: see
+    def statement(self, pg_sql: str) -> exp.Expr:
+        """``pg_sql`` as DuckDB's lowering reads it (``transpile.DuckDBInput``)."""
+        from provisa.transpiler.transpile import duckdb_statement
+
+        return duckdb_statement(pg_sql)
+
+    def lower_physical(self, pg: str | exp.Expr, *, generated: bool) -> exp.Expr:
+        """DuckDB physical tree, the JSON array aggregate the compiler emits for one-to-many
+        relationships rewritten: SQLGlot writes Postgres json_agg as JSON_ARRAYAGG, which DuckDB
+        does not register — its spelling is json_group_array. A statement given as text is lowered
+        once and kept (``transpile.duckdb_lowered``). ``generated``: see
         ``transpiler.transpile``."""
-        from provisa.transpiler.transpile import transpile_to_duckdb
+        from provisa.transpiler.transpile import duckdb_lowered
 
-        return transpile_to_duckdb(pg_sql, generated=generated)
+        return duckdb_lowered(pg, generated=generated)
 
-    def exact_reads(self, state: Any, physical_sql: str) -> str:
+    def render_physical(self, tree: exp.Expr) -> str:
+        """The DuckDB tree :meth:`lower_physical` lowers, written in DuckDB's SQL: the one render."""
+        from provisa.transpiler.transpile import written
+
+        return written(tree, "duckdb")
+
+    def exact_reads(self, state: Any, physical: exp.Expr) -> exp.Expr:
         """REQ-2167: a PostgreSQL numeric registered from an unsized one is read exactly, cast at
         its source -- DuckDB's PostgreSQL reader would take it as a double (``exact_numeric``)."""
         from provisa.federation.exact_numeric import exact_numeric_reads, wide_tables_of_build
 
         wide = wide_tables_of_build(state)
         if not wide:
-            return physical_sql
-        return exact_numeric_reads(physical_sql, wide, self._runtime_for(state).remote_table)
+            return physical
+        return exact_numeric_reads(physical, wide, self._runtime_for(state).remote_table)
 
     def _new_runtime(self) -> Any:
         # REQ-1922: the runtime lands in this engine's store — the one an org lane pins on it.

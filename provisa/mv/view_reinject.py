@@ -47,9 +47,7 @@ import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-import sqlglot
 import sqlglot.expressions as exp
-from sqlglot.errors import SqlglotError
 
 if TYPE_CHECKING:
     from provisa.compiler.sql_types import CompilationContext
@@ -62,9 +60,9 @@ Relation = tuple[str, str, str]  # (catalog, schema, table), lowercased
 
 @dataclass(frozen=True)
 class Reinjected:
-    """A statement rewritten to read a view: its SQL, the view, and how it matched."""
+    """A statement rewritten to read a view: its tree, the view, and how it matched."""
 
-    sql: str
+    tree: exp.Expr
     mv: MVDefinition
     match: str  # "full", "partial", "aggregate"
 
@@ -221,7 +219,7 @@ def _covered(
 def _rewrite_join(
     select: exp.Select, root: exp.Table, joins: list[_Join], prefixes: dict[str, str],
     covered: list[int], stored: exp.Table,
-) -> str | None:  # fmt: skip
+) -> exp.Select | None:  # fmt: skip
     """``select`` reading the view at ``stored`` (under the root's alias) for the covered
     tables, or None when a column of one is read unqualified or through ``*``."""
     for star in select.find_all(exp.Star):
@@ -260,7 +258,7 @@ def _rewrite_join(
     view = stored
     view.set("alias", exp.TableAlias(this=exp.to_identifier(alias, quoted=True)))
     root.replace(view)
-    return select.sql(dialect="postgres")
+    return select
 
 
 def _within(node: exp.Expression, ancestors: list[exp.Expression]) -> bool:
@@ -360,34 +358,33 @@ def _fold(select: exp.Select) -> exp.Select | None:  # REQ-039
 
 
 def reinject(
-    sql: str,
+    statement: exp.Expr,
     fresh_mvs: list[MVDefinition],
     ctx: CompilationContext,
     *,
     exclude: str | None = None,
-) -> Reinjected | None:
-    """``sql`` -- a governed read lowered to catalog-physical -- rewritten to read the fresh
-    view that answers it, or None. A join-pattern view that covers every join wins over one
-    that covers fewer; among partial ones, the widest; then an aggregate view. ``exclude`` is
-    the view ``sql`` is the build of, which answers none of it."""
+) -> Reinjected | None:  # REQ-849, REQ-882, REQ-913
+    """``statement`` -- a governed read lowered to catalog-physical, read and never changed --
+    rewritten to read the fresh view that answers it, as a new tree, or None. A join-pattern view
+    that covers every join wins over one that covers fewer; among partial ones, the widest; then
+    an aggregate view. ``exclude`` is the view ``statement`` is the build of, which answers none
+    of it."""
     from provisa.mv.aggregate_catalog import rewrite_aggregate_query
 
     # A stale view answers nothing, nor a view its own build.
     fresh_mvs = [mv for mv in fresh_mvs if mv.is_fresh and mv.id != exclude]
     if not fresh_mvs:
         return None
-    try:
-        tree = sqlglot.parse_one(sql, read="postgres")
-    except (SqlglotError, RecursionError):
+    if not isinstance(statement, exp.Select):
         return None
-    if not isinstance(tree, exp.Select):
-        return None
+    # The rewrite below changes the statement it reads: a copy, so a statement no view answers
+    # is the caller's as it was.
+    tree = statement.copy()
     # REQ-039: every registered table stands in the governed statement as its governed relation.
     folded = _fold(tree)
     if folded is None:
         return None
-    if folded is not tree:
-        tree, sql = folded, folded.sql(dialect="postgres")
+    tree = folded
     root = tree.args.get("from_")
     root = root.this if root is not None else None
     if not isinstance(root, exp.Table) or not root.catalog:
@@ -415,7 +412,7 @@ def reinject(
         match = "full" if len(covered) == len(joins) else "partial"
         log.info("view %s answers a statement (%s join match)", mv.id, match)
         return Reinjected(rewritten, mv, match)
-    hit = rewrite_aggregate_query(sql, _relation(root), fresh_mvs)
+    hit = rewrite_aggregate_query(tree, _relation(root), fresh_mvs)
     if hit is None:
         return None
     return Reinjected(hit[0], hit[1], "aggregate")

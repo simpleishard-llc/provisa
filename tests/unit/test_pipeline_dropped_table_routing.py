@@ -126,7 +126,7 @@ async def test_a_lone_read_lacking_a_required_parameter_is_refused_naming_it():
 
     with pytest.raises(ValueError, match=r"Table 'pets' requires the parameter\(s\) \['name'\]"):
         await _optimize_and_route(
-            "SELECT * FROM pets",
+            sqlglot.parse_one("SELECT * FROM pets", read="postgres"),
             "SELECT * FROM pets",
             gov_ctx,
             ctx,
@@ -273,7 +273,9 @@ async def test_openapi_path_param_table_routes_through_engine_cache_not_tenant_d
                 sources,
                 _opts,
             ) = await _optimize_and_route(
-                "SELECT * FROM get_pet_by_id WHERE \"_nf_petId\" = '1'",
+                sqlglot.parse_one(
+                    "SELECT * FROM get_pet_by_id WHERE \"_nf_petId\" = '1'", read="postgres"
+                ),
                 "SELECT * FROM get_pet_by_id WHERE \"_nf_petId\" = '1'",
                 gov_ctx,
                 ctx,
@@ -316,7 +318,7 @@ async def _route_pets(state, *, is_mutation=False):
         "analyst", RLSContext.empty(), {}, ctx, tables=[], role=unscoped_role("analyst")
     )
     return await _optimize_and_route(
-        "SELECT id FROM pets",
+        sqlglot.parse_one("SELECT id FROM pets", read="postgres"),
         "SELECT id FROM pets",
         gov_ctx,
         ctx,
@@ -363,7 +365,7 @@ async def test_a_statement_that_reads_no_source_is_the_engines(statement):
         "analyst", RLSContext.empty(), {}, ctx, tables=[], role=unscoped_role("analyst")
     )
     _, decision, _optimized, sources, _ = await _optimize_and_route(
-        sql,
+        sqlglot.parse_one(sql, read="postgres"),
         sql,
         gov_ctx,
         ctx,

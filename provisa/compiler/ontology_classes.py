@@ -312,12 +312,12 @@ def _read(reads: list[list[str]], column: dict, visible: frozenset[str] | None) 
     return served[0] if served else exp.cast(exp.null(), to)
 
 
-def reader_body(row: dict, served: Served) -> str:
+def reader_tree(row: dict, served: Served) -> exp.Expr:
     """The SQL a reader reads the Class table ``row`` through: a branch for each of its tables the
     reader is served a column of, reading each column it is not served there as null. A reader
     served none of them reads no rows, and is served none of the Class's columns either
     (:func:`served_class_columns`), so a statement naming one is refused as for any table.
-    Built as a tree (REQ-913) and written once for the view it is the body of."""
+    Built as a tree (REQ-913)."""
     branches: list[exp.Query] = []
     for binding in row["class_bindings"]:
         visible = served(binding["table_id"])
@@ -336,11 +336,16 @@ def reader_body(row: dict, served: Served) -> str:
             exp.alias_(_read([], c, None), c["column_name"], quoted=True) for c in row["columns"]
         ]
         none = exp.EQ(this=exp.Literal.number(1), expression=exp.Literal.number(0))
-        return exp.select(*nulls).where(none).sql(dialect="postgres")
+        return exp.select(*nulls).where(none)
     body = branches[0]
     for branch in branches[1:]:
         body = exp.union(body, branch, distinct=False)
-    return body.sql(dialect="postgres")
+    return body
+
+
+def reader_body(row: dict, served: Served) -> str:
+    """:func:`reader_tree`, written once for the view it is the body of."""
+    return reader_tree(row, served).sql(dialect="postgres")
 
 
 def whole_body(row: dict) -> str:

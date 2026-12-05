@@ -30,7 +30,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from provisa.compiler.nf_extractor import bind_parameters
+from tests.sql_text import bind_parameters
 from provisa.core.parameter_binding import (
     ParameterBindingRefused,
     ParameterByEqualityOnly,

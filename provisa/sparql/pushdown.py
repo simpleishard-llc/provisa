@@ -32,7 +32,6 @@ from collections.abc import Mapping
 from decimal import Decimal
 from typing import Any
 
-import sqlglot
 from sqlglot import exp
 
 from provisa.api_source.models import ApiColumnType, ApiEndpoint
@@ -110,13 +109,17 @@ def _limit_pushable(select: exp.Select) -> bool:
 
 
 def narrowed_query(
-    query_template: str, sql: str, table: str, columns: Mapping[str, tuple[str, ApiColumnType]]
+    query_template: str,
+    statement: exp.Expr,
+    table: str,
+    columns: Mapping[str, tuple[str, ApiColumnType]],
 ) -> str | None:
-    """``query_template`` narrowed by what the statement ``sql`` (postgres) asks of ``table``:
+    """``query_template`` narrowed by what the statement tree ``statement`` (read, never changed:
+    REQ-913) asks of ``table``:
     ``columns`` maps each column's SQL name to its SPARQL variable and type. None when nothing is
     pushed."""
     # A governed read: its governed relation read as the table, its row rules as conditions.
-    tree = inline(sqlglot.parse_one(sql, read="postgres"))
+    tree = inline(statement.copy())
     reads = [t for t in tree.find_all(exp.Table) if t.name == table]
     if len(reads) != 1:
         return None  # read twice, the rows fetched serve both reads
@@ -155,8 +158,8 @@ def narrowed_query(
     return narrowed
 
 
-def pushed_arguments(endpoint: ApiEndpoint, sql: str, table: str) -> dict[str, str]:
-    """The argument a SPARQL table's call is sent with to answer the statement ``sql``: its query
+def pushed_arguments(endpoint: ApiEndpoint, statement: exp.Expr, table: str) -> dict[str, str]:
+    """The argument a SPARQL table's call is sent with to answer the statement tree ``statement``: its query
     narrowed (``QUERY_ARG``), or none when nothing is pushed."""
     from provisa.compiler.naming import apply_sql_name
 
@@ -165,5 +168,5 @@ def pushed_arguments(endpoint: ApiEndpoint, sql: str, table: str) -> dict[str, s
     columns = {
         apply_sql_name(c.name): (c.name, c.type) for c in endpoint.columns if c.param_type is None
     }
-    narrowed = narrowed_query(endpoint.query_template, sql, table, columns)
+    narrowed = narrowed_query(endpoint.query_template, statement, table, columns)
     return {} if narrowed is None else {QUERY_ARG: narrowed}

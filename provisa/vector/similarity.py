@@ -377,18 +377,17 @@ def _column_table(column: exp.Expr, select: exp.Select) -> exp.Table | None:  # 
     return None
 
 
-def index_top_k(pg_sql: str, replicas: frozenset[tuple[str | None, str, str]]) -> tuple[str, bool]:
-    """``pg_sql`` with each top-k search over a replica written nearest-first by distance, the
-    order a replica's HNSW index serves (REQ-424), and whether there was one.
+def index_top_k(tree: exp.Expr, replicas: frozenset[tuple[str | None, str, str]]) -> bool:
+    """``tree`` with each top-k search over a replica written nearest-first by distance, the
+    order a replica's HNSW index serves (REQ-424), changed in place; whether there was one.
 
     A top-k search is a SELECT with a LIMIT ordered first by a governed call, most similar first,
     whose embedding column is a column of a table read at its replica's address (``replicas``,
     as ``(catalog, schema, table)``). The index answers it approximately: the caller says so in
     the statement's warnings (:func:`approximate_index_warning`). Every other ordering is left as
     it is, and computed exactly."""
-    if not replicas or not mentions(pg_sql):
-        return pg_sql, False
-    tree = sqlglot.parse_one(pg_sql, read="postgres")
+    if not replicas:
+        return False
     searched = False
     for select in tree.find_all(exp.Select):
         order = select.args.get("order")
@@ -406,7 +405,7 @@ def index_top_k(pg_sql: str, replicas: frozenset[tuple[str | None, str, str]]) -
         distance = exp.Anonymous(this=DISTANCE, expressions=[e.copy() for e in call.expressions])
         first.replace(exp.Ordered(this=distance, desc=False))
         searched = True
-    return (tree.sql(dialect="postgres"), True) if searched else (pg_sql, False)
+    return searched
 
 
 def approximate_index_warning() -> Any:

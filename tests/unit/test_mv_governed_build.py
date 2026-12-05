@@ -12,7 +12,9 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+from tests.helpers import engine_plan, RendersTrees
 import pytest
+import sqlglot
 
 from provisa.mv.models import MVDefinition
 from provisa.transpiler.router import Route
@@ -50,7 +52,7 @@ def _view(semantic: str | None = "SELECT id, home FROM sales.orders") -> MVDefin
     )
 
 
-class _Engine:
+class _Engine(RendersTrees):
     dialect = "duckdb"
 
     def engine_physical(self, sql: str) -> str:
@@ -76,13 +78,7 @@ def pipeline(monkeypatch):
     async def _govern_and_route(sql, role_id, **kw):
         calls.routed.append((sql, role_id, kw))
         route = Route.ENGINE if kw.get("route_hint") == "engine" else calls.route
-        return SimpleNamespace(
-            route=route,
-            physical_sql="SELECT id, home FROM governed",
-            exec_params=None,
-            dialect="postgres",
-            columns=None,
-        )
+        return engine_plan("SELECT id, home FROM governed", route=route, dialect="postgres")
 
     async def _residency(_state, plan):
         calls.resident.append(plan.physical_sql)
@@ -122,7 +118,7 @@ async def test_a_regions_build_is_governed_by_the_pipeline_as_its_administrator(
         )
     ]
     assert pipeline.resident == ["SELECT id, home FROM governed"]
-    assert sql == "SELECT id, home FROM governed"
+    assert sql.sql() == "SELECT id, home FROM governed"
 
 
 @pytest.mark.asyncio
@@ -182,7 +178,7 @@ async def test_with_no_platform_regions_a_build_is_governed_the_same_way(pipelin
         )
     ]
     assert pipeline.resident == ["SELECT id, home FROM governed"]
-    assert sql == "SELECT id, home FROM governed"
+    assert sql.sql() == "SELECT id, home FROM governed"
     assert await view_build_rows(_view(), _Engine()) == [{"id": 1, "home": "us"}]
     assert pipeline.executed == ["SELECT id, home FROM governed"]
 
@@ -346,10 +342,12 @@ async def test_a_single_source_build_runs_whole_at_its_source_and_stages_only_it
         }
     ]
     assert staged_table(view) == "mv_eu_orders__direct"
-    assert sql == 'SELECT * FROM "mat_store"."mv"."mv_eu_orders__direct"'
+    assert sql.sql() == 'SELECT * FROM "mat_store"."mv"."mv_eu_orders__direct"'
     # its lineage is read from its definition, which names what it derives from
     assert lineage_sql(view, sql) == view.sql
-    assert lineage_sql(view, "SELECT id, home FROM governed") == "SELECT id, home FROM governed"
+    # a build read through the engine is read from its own tree
+    read = sqlglot.parse_one("SELECT id, home FROM governed")
+    assert lineage_sql(view, read) is read
 
 
 @pytest.mark.asyncio

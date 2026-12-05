@@ -210,16 +210,19 @@ def test_every_non_sql_scope_still_holds_its_text():
     assert not stale, stale
 
 
-@pytest.mark.parametrize(
-    "key",
-    [
-        # The client's SQL statement parsed beside the SPARQL text.
-        ("provisa/sparql/pushdown.py", "narrowed_query", "parse-text"),
-    ],
-)
-def test_sql_in_a_non_sql_scope_is_still_found(found, key):
+# narrowed_query takes the client's statement as a tree (REQ-913), so the kind narrowing is shown
+# on a stage of the same shape: an SQL statement parsed beside the SPARQL text stays flagged.
+_KIND_STAGE = """
+def narrowed_query(query_template, sql, table, columns):
+    tree = sqlglot.parse_one(sql, read="postgres")
+    return f"SELECT * WHERE {{ {tree} }}"
+"""
+
+
+def test_sql_in_a_non_sql_scope_is_still_found():
     """A NON_SQL entry narrowed by kind leaves the SQL in its scope flagged."""
-    assert found[key] >= 1, key
+    sites = scan.scan_source("provisa/sparql/pushdown.py", _KIND_STAGE)
+    assert [(s.scope, s.kind) for s in sites] == [("narrowed_query", "parse-text")]
 
 
 # The live _merge_part builds its INSERT ... RETURNING as a SQLGlot tree, so the target narrowing
