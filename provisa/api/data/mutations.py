@@ -332,7 +332,10 @@ def _like_match(value: str, pattern: str) -> bool:
 async def _execute_action_field(  # REQ-205, REQ-208, REQ-209, REQ-360, REQ-869
     field_name: str, field_node, state, variables: dict | None, *, ctx=None, role_id=None
 ) -> list:
-    """Execute a tracked function or webhook field, return rows list."""
+    """Execute a command field (a tracked function or webhook), return rows list.
+
+    One path for both kinds (REQ-205): a query command's field is a read field, a mutation
+    command's an action field."""
     from provisa.compiler.sql_where import _extract_value
 
     raw_args: dict = {}
@@ -364,7 +367,10 @@ async def _execute_action_field(  # REQ-205, REQ-208, REQ-209, REQ-360, REQ-869
         return _apply_action_filters(rows, filter_args, field_name)
 
     raise ApiError(
-        400, "data.unknown_action_field", f"Unknown action field: {field_name!r}", field=field_name
+        400,
+        "data.unknown_command_field",
+        f"Unknown command field: {field_name!r}",
+        field=field_name,
     )
 
 
@@ -391,7 +397,9 @@ async def _maybe_resolve_relationships(
 
 
 def _split_action_fields(document, state) -> tuple[list, list]:
-    """Return (action_sel_list, regular_field_names) from document root selections."""
+    """Return (command_sel_list, regular_field_names) from document root selections.
+
+    A command field of a query is a read field; of a mutation, an action field (REQ-205)."""
     action_sels = []
     regular_names = []
     for defn in document.definitions:
@@ -425,7 +433,7 @@ async def _handle_mutation(
             )
         return {"data": data}
 
-    # Mixed action + regular fields — not supported
+    # REQ-205: action fields (mutation commands) are not mixed with table mutations.
     if action_sels and regular_names:
         raise ApiError(
             400, "data.mixed_action_table_mutation", "Cannot mix action fields with table mutations"
