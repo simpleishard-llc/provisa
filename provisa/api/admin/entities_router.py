@@ -626,7 +626,12 @@ async def get_entity(request: Request, name: str) -> dict:
         entity = await store.get_entity(c, name)
         if entity is None:
             raise ApiError(404, "entity.not_found", f"No entity {name!r}", name=name)
-        aliases = await store.aliases(c, name)
+        try:
+            aliases = await store.aliases(c, name)
+        except EntityRefused as exc:
+            # REQ-2281 (amended 2026-12-04): an alias stored before aliases kept their own text
+            # is refused by name, answered with its code and the aliases to remove.
+            raise _refused(exc) from exc
         exclusions = await store.exclusions(c, name)
         columns = await groundings.entity_sources(c, name)
         listing = await _term_listing(c, entity["term_id"], allowed)
@@ -1035,7 +1040,12 @@ async def refresh_entity(request: Request, name: str) -> dict:
     async with pool.acquire() as conn:
         if await store.get_entity(cast("Connection", conn), name) is None:
             raise ApiError(404, "entity.not_found", f"No entity {name!r}", name=name)
-    rebuilt = await _entity_tables.refresh_entities({name})
+    try:
+        rebuilt = await _entity_tables.refresh_entities({name})
+    except EntityRefused as exc:
+        # The refresh builds each entity from the store, which refuses aliases it cannot fold
+        # (entity.alias_without_text, entity.aliases_fold_together): answered by code and name.
+        raise _refused(exc) from exc
     return {"name": name, "schema_rebuilt": rebuilt, "scan": _scan(name)}
 
 
