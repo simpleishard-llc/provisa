@@ -32,7 +32,7 @@ for (const width of [1280, 1900]) {
     expect((await converted).ok()).toBeTruthy();
 
     const modal = page.getByTestId("sql-convert-modal");
-    await expect(page.getByTestId("sql-convert-query-graphql")).toContainText("group_by");
+    await expect(page.getByTestId("sql-convert-query-graphql")).toContainText("GroupBy(by: [species]");
     await testInfo.attach(`sql-convert-graphql-${width}.png`, {
       body: await page.screenshot({
         path: testInfo.outputPath(`sql-convert-graphql-${width}.png`),
