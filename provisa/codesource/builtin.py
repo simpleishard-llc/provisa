@@ -276,7 +276,10 @@ async def write(
             secrets = module_of(source_type).declared_secrets(config)
             module_of(source_type).write_code(directory, config)
     except Exception as refused:  # noqa: BLE001 -- every cause is refused by name below
-        raise _refused(refused, source_id) from refused
+        named = _refused(refused, source_id)
+        if named is refused:
+            raise  # already refused by name: raised as it is, never as its own cause
+        raise named from refused
     mapping["code"] = {"kind": BUILTIN_KIND}
     mapping["secrets"] = secrets
     mapping["content_hash"] = content_hash(directory)
