@@ -158,7 +158,16 @@ def test_databricks_overwrites_the_results_directory_and_counts_what_it_wrote():
 
 
 def test_a_sink_statement_with_no_values_is_run_as_its_text():
-    statement = _bound("duckdb", lambda t: result_sink.duckdb_copy(t, TARGET), [])
+    from provisa.federation.engine import build_engine
+
+    tree = sqlglot.parse_one("SELECT id FROM t WHERE tag = '$1'", read="postgres")
+    statement = build_engine("duckdb").backend.bound_physical(
+        tree, [], wrap=lambda t: result_sink.duckdb_copy(t, TARGET)
+    )
+    assert statement.text == (
+        "COPY (SELECT id FROM t WHERE tag = '$1') TO "
+        "'s3://provisa-results/results/default/abc123/data.parquet' (FORMAT PARQUET)"
+    )
     assert statement.values == () and statement.style is None
 
 

@@ -1042,6 +1042,11 @@ PENDING: frozenset[tuple[str, str, str]] = frozenset(
         ("replica_target_warehouse.py", "_ddl", "self._ref(table)"),
         ("replica_target_warehouse.py", "_drop", "self._ref(name)"),
         # result_sink.py
+        # DuckDBCopy's writer (REQ-913): each piece is a node written by the dialect's generator --
+        # the statement, the file as a string literal, the options as COPY parameters.
+        ("result_sink.py", "_duckdb_copy_sql", "options"),
+        ("result_sink.py", "_duckdb_copy_sql", "self.sql(node, 'file')"),
+        ("result_sink.py", "_duckdb_copy_sql", "self.sql(node, 'this')"),
         ("result_sink.py", "duckdb_secret", "', '.join(parts)"),
         ("result_sink.py", "duckdb_secret", "DUCKDB_SECRET"),
         ("result_sink.py", "duckdb_secret", "_quoted(config.access_key)"),
