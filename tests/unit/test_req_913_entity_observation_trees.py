@@ -39,6 +39,8 @@ from provisa.entities.model import Entity
 from provisa.entities.plans import EntityPlan, GroundedColumn
 from provisa.entities.runner import BrokerStore, EngineStore, ScanBook, refresh_plan
 from provisa.federation.runtime import EngineRuntime
+from provisa.transpiler.function_macros import FunctionRefused
+from tests.unit.test_req_913_entity_resolution_trees import _counted, _stand_text_aside
 from tests.unit.test_req_913_store_trees import _refuse_parse, _runtime, _same_sql
 
 FIXTURE = Path(__file__).with_name("req_913_fixtures") / "entity_observations_former.json"
@@ -194,12 +196,12 @@ async def _no_signal(_domain_id: str, _grounded: Any) -> None:
 
 def _seam(runtime: EngineRuntime, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """``runtime`` with its engine terminal recording what it is sent; every store table stands,
-    and the resolution (a later job's statements, still text) runs nothing."""
+    and the resolution's statements still written as text are stood aside."""
     sent: list[str] = []
 
     async def execute_engine(statement: str, **_kw: object) -> Any:
         sent.append(statement)
-        return SimpleNamespace(rows=[])
+        return SimpleNamespace(rows=_counted(statement))
 
     def replica_address(*, source_id: str, schema_name: str, table_name: str) -> Any:
         return SimpleNamespace(schema=schema_name, table=table_name)
@@ -207,13 +209,10 @@ def _seam(runtime: EngineRuntime, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     async def landed_table_exists(**_kw: object) -> bool:
         return True
 
-    async def resolve(_resolution: Any, _store: Any) -> None:
-        return None
-
     monkeypatch.setattr(runtime, "execute_engine", execute_engine)
     monkeypatch.setattr(runtime, "replica_address", replica_address)
     monkeypatch.setattr(runtime, "landed_table_exists", landed_table_exists)
-    monkeypatch.setattr("provisa.entities.runner._resolve", resolve)
+    _stand_text_aside(monkeypatch)
     return sent
 
 
@@ -231,8 +230,26 @@ def _refresh(store: Any) -> None:
 
 #: What one refresh's observation path sends: the schema; each feeding domain's observations
 #: (create, delete, insert); the withdrawn domain's observations (create, delete) and its rows of
-#: the link, veto, weights, blocks and aliases tables.
+#: the link, veto, weights, blocks and aliases tables. The resolution's statements follow.
 REFRESH_STATEMENTS = 1 + 2 * 3 + 2 + 5
+
+
+def _observation_path(sent: list[str]) -> list[str]:
+    """The statements of the observation path, then the resolution's first (a stage table
+    dropped)."""
+    assert sent[REFRESH_STATEMENTS].startswith("DROP TABLE IF EXISTS"), sent[REFRESH_STATEMENTS]
+    return sent[:REFRESH_STATEMENTS]
+
+
+def _refresh_on(store: Any, engine_name: str) -> None:
+    """One refresh. ClickHouse refuses the name weights' ``LN(2.0)`` in the resolution, as it
+    refused the statement's former text, after the observation path
+    (test_req_913_entity_resolution_trees)."""
+    if engine_name != "clickhouse":
+        _refresh(store)
+        return
+    with pytest.raises(FunctionRefused, match=r"ln\(\)"):
+        _refresh(store)
 
 
 @pytest.mark.parametrize("engine_name", ["duckdb", "pg", "clickhouse"])
@@ -240,12 +257,12 @@ def test_an_observation_refresh_reads_no_text_at_the_engine_seam(monkeypatch, en
     runtime = _runtime(engine_name)
     sent = _seam(runtime, monkeypatch)
     store = EngineStore(runtime, catalog=None, reason="test")
-    _refresh(store)  # warm-up: the lowering's modules read their templates
+    _refresh_on(store, engine_name)  # warm-up: the lowering's modules read their templates
     sent.clear()
     _refuse_parse(monkeypatch)
-    _refresh(store)
-    assert len(sent) == REFRESH_STATEMENTS
-    assert sum(s.startswith("INSERT") for s in sent) == 2
+    _refresh_on(store, engine_name)
+    observed = _observation_path(sent)
+    assert sum(s.startswith("INSERT") for s in observed) == 2
 
 
 class _Broker:
@@ -256,7 +273,7 @@ class _Broker:
 
     def execute(self, sql: str, params: list | None = None) -> list[tuple]:
         self.sent.append(sql)
-        return []
+        return _counted(sql)
 
     def table_columns(self, schema: str, table: str) -> list[str]:
         return ["entity"]
@@ -285,4 +302,4 @@ def test_a_broker_store_observation_refresh_reads_no_text(monkeypatch):
     _refresh(store)
     # Each domain's observation SELECT runs on the engine; every store statement on the broker.
     assert len(engine_sent) == 2
-    assert len(broker.sent) == REFRESH_STATEMENTS
+    assert sum(s.startswith("INSERT") for s in _observation_path(broker.sent)) == 2

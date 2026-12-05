@@ -34,7 +34,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -140,6 +140,7 @@ class EntityStore(Protocol):
     def matches_fuzzy(self) -> bool: ...
     def ref(self, table: ServedTable) -> str: ...
     def stage_ref(self, entity_name: str) -> str: ...
+    def stage_table(self, entity_name: str) -> exp.Table: ...
     def table(self, schema_name: str, table_name: str) -> exp.Table: ...
     def schema(self, schema_name: str) -> exp.Table: ...
     async def prepare(self) -> None: ...
@@ -200,6 +201,12 @@ class EngineStore(_Addressed):
 
     def stage_ref(self, entity_name: str) -> str:
         return self._ref(self._stage(entity_name))
+
+    def stage_table(self, entity_name: str) -> exp.Table:
+        """:meth:`stage_ref` as a node (REQ-913)."""
+        from provisa.entities.served import ENTITY_SCHEMA
+
+        return self.table(ENTITY_SCHEMA, f"{entity_name}__stage")
 
     def _catalog_id(self) -> exp.Identifier | None:
         return None if self._catalog is None else _id(self._catalog)
@@ -294,6 +301,12 @@ class BrokerStore(_Addressed):
 
     def stage_ref(self, entity_name: str) -> str:
         return self._ref(self._stage(entity_name))
+
+    def stage_table(self, entity_name: str) -> exp.Table:
+        """:meth:`stage_ref` as a node (REQ-913)."""
+        from provisa.entities.served import ENTITY_SCHEMA
+
+        return self.table(ENTITY_SCHEMA, f"{entity_name}__stage")
 
     @staticmethod
     def _alias() -> exp.Identifier:
@@ -459,33 +472,42 @@ def targets_of(store: EntityStore, plan_terms: dict[str, int]) -> BuildTargets:
         hub_ref=lambda n: store.ref(hub_table(n, plan_terms[n])),
         link_ref=lambda d: store.ref(link_table(d)),
         stage_ref=store.stage_ref,
-        obs_ref=lambda d: store.ref(obs_table(d)),
+        obs_ref=lambda d: _node(store, obs_table(d)),
         values_ref=lambda n: store.ref(values_table(n, plan_terms[n])),
-        veto_ref=lambda d: store.ref(veto_table(d)),
+        veto_ref=lambda d: _node(store, veto_table(d)),
         weights_ref=lambda d: store.ref(weights_table(d)),
         blocks_ref=lambda d: store.ref(blocks_table(d)),
-        aliases_ref=lambda d: store.ref(aliases_table(d)),
+        aliases_ref=lambda d: _node(store, aliases_table(d)),
+        hub_table=lambda n: _node(store, hub_table(n, plan_terms[n])),
+        link_table=lambda d: _node(store, link_table(d)),
+        stage_table=store.stage_table,
     )
 
 
+async def _run(store: EntityStore, statements: Iterable[exp.Expr | str]) -> None:
+    for statement in statements:
+        if isinstance(statement, str):
+            # The hub's, the values', the weights' and the blocks' statements are still written
+            # as text (REQ-913: their own job); every other one is a tree.
+            await store.run(statement)
+        else:
+            await store.run_tree(statement)
+
+
 async def _resolve(resolution: Resolution, store: EntityStore) -> None:
-    statements: list[str] | None = resolution.setup()
+    statements: list[exp.Expr] | None = resolution.setup()
     while statements is not None:
-        for sql in statements:
-            await store.run(sql)
+        await _run(store, statements)
         for _ in range(MAX_ROUNDS):
-            for sql in resolution.step():
-                await store.run(sql)
-            [(moved,)] = await store.read(resolution.changed_sql())
-            for sql in resolution.advance():
-                await store.run(sql)
+            await _run(store, resolution.step())
+            [(moved,)] = await store.read_tree(resolution.changed())
+            await _run(store, resolution.advance())
             if int(moved) == 0:
                 break
         else:
             raise resolution.not_converged()
         statements = resolution.next_stage()
-    for sql in resolution.finish():
-        await store.run(sql)
+    await _run(store, resolution.finish())
 
 
 async def refresh_plan(

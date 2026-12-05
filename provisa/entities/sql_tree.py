@@ -31,6 +31,9 @@ TYPES: dict[str, exp.DType] = {
     "TEXT": exp.DType.TEXT,
     "DOUBLE PRECISION": exp.DType.DOUBLE,
     "TIMESTAMP": exp.DType.TIMESTAMP,
+    "BOOLEAN": exp.DType.BOOLEAN,
+    "INTEGER": exp.DType.INT,
+    "BIGINT": exp.DType.BIGINT,
 }
 
 
@@ -43,12 +46,27 @@ def lit(value: str) -> exp.Literal:
     return exp.Literal.string(value)
 
 
+def num(value: float) -> exp.Expr:
+    return exp.Literal.number(value)
+
+
+def boolean(value: bool) -> exp.Boolean:
+    return exp.Boolean(this=value)
+
+
 def col(name: str, table: str | None = None, *, quoted: bool = False) -> exp.Column:
     """Column ``name`` (of ``table``), quoted where the statement's text quoted it."""
     return exp.Column(
         this=exp.to_identifier(name, quoted=quoted),
         table=None if table is None else exp.to_identifier(table),
     )
+
+
+def c(ref: str) -> exp.Column:
+    """Column ``ref``: ``name``, ``alias.name`` or ``alias.*``, as the parser reads that name."""
+    table, _, name = ref.rpartition(".")
+    this: exp.Expr = exp.Star() if name == "*" else exp.to_identifier(name)
+    return exp.Column(this=this, table=exp.to_identifier(table) if table else None)
 
 
 def typed(kind: str) -> exp.DataType:
@@ -90,6 +108,123 @@ def or_all(parts: Sequence[exp.Expr]) -> exp.Expr:
 
 def eq(left: exp.Expr, right: exp.Expr) -> exp.EQ:
     return exp.EQ(this=left, expression=right)
+
+
+def neq(left: exp.Expr, right: exp.Expr) -> exp.NEQ:
+    return exp.NEQ(this=left, expression=right)
+
+
+def lt(left: exp.Expr, right: exp.Expr) -> exp.LT:
+    return exp.LT(this=left, expression=right)
+
+
+def lte(left: exp.Expr, right: exp.Expr) -> exp.LTE:
+    return exp.LTE(this=left, expression=right)
+
+
+def gt(left: exp.Expr, right: exp.Expr) -> exp.GT:
+    return exp.GT(this=left, expression=right)
+
+
+def gte(left: exp.Expr, right: exp.Expr) -> exp.GTE:
+    return exp.GTE(this=left, expression=right)
+
+
+def not_(value: exp.Expr) -> exp.Not:
+    return exp.Not(this=value)
+
+
+def paren(value: exp.Expr) -> exp.Paren:
+    return exp.Paren(this=value)
+
+
+def div(left: exp.Expr, right: exp.Expr) -> exp.Div:
+    """``left / right`` as the PostgreSQL parser reads it: a typed division."""
+    return exp.Div(this=left, expression=right, typed=True, safe=False)
+
+
+def is_not_null(value: exp.Expr) -> exp.Is:
+    return exp.Is(this=value, expression=exp.Null(), negate=True)
+
+
+def is_null(value: exp.Expr) -> exp.Is:
+    return exp.Is(this=value, expression=exp.Null())
+
+
+def like(value: exp.Expr, pattern: str, *, negate: bool = False) -> exp.Like:
+    out = exp.Like(this=value, expression=lit(pattern))
+    if negate:
+        out.set("negate", True)
+    return out
+
+
+def exists(query: exp.Query) -> exp.Exists:
+    return exp.Exists(this=query)
+
+
+def in_query(value: exp.Expr, query: exp.Query) -> exp.In:
+    """``value IN (query)``."""
+    return exp.In(this=value, query=exp.Subquery(this=query))
+
+
+def in_values(value: exp.Expr, values: Sequence[exp.Expr]) -> exp.In:
+    return exp.In(this=value, expressions=list(values))
+
+
+def case(
+    whens: Sequence[tuple[exp.Expr, exp.Expr]],
+    default: exp.Expr | None = None,
+    this: exp.Expr | None = None,
+) -> exp.Case:
+    """``CASE [this] WHEN w THEN t ... [ELSE default] END``."""
+    out = exp.Case(ifs=[exp.If(this=w, true=t) for w, t in whens])
+    if this is not None:
+        out.set("this", this)
+    if default is not None:
+        out.set("default", default)
+    return out
+
+
+def count(value: exp.Expr | None = None, *, distinct: bool = False) -> exp.Count:
+    """``COUNT(*)``, ``COUNT(value)`` or ``COUNT(DISTINCT value)``."""
+    if value is None:
+        return exp.Count(this=exp.Star(), big_int=True)
+    if distinct:
+        value = exp.Distinct(expressions=[value])
+    return exp.Count(this=value, big_int=True)
+
+
+def asc(value: exp.Expr) -> exp.Ordered:
+    """``value`` ascending, as PostgreSQL orders it (nulls last)."""
+    return exp.Ordered(this=value, nulls_first=False)
+
+
+def desc(value: exp.Expr, *, nulls_last: bool = False) -> exp.Ordered:
+    """``value DESC`` (nulls first, as PostgreSQL orders it) or ``value DESC NULLS LAST``."""
+    return exp.Ordered(this=value, desc=True, nulls_first=not nulls_last)
+
+
+def over(
+    fn: exp.Expr, partition: Sequence[exp.Expr] = (), order: Sequence[exp.Ordered] = ()
+) -> exp.Window:
+    """``fn OVER (PARTITION BY partition ORDER BY order)``."""
+    out = exp.Window(this=fn, over="OVER")
+    if partition:
+        out.set("partition_by", list(partition))
+    if order:
+        out.set("order", exp.Order(expressions=list(order)))
+    return out
+
+
+def row_number(partition: Sequence[exp.Expr], order: Sequence[exp.Ordered]) -> exp.Window:
+    return over(exp.RowNumber(), partition, order)
+
+
+def string_agg(value: exp.Expr, separator: str, order: Sequence[exp.Ordered]) -> exp.GroupConcat:
+    """``STRING_AGG(value, separator ORDER BY order)``."""
+    return exp.GroupConcat(
+        this=exp.Order(this=value, expressions=list(order)), separator=lit(separator)
+    )
 
 
 def in_list(value: exp.Expr, values: Iterable[str]) -> exp.In:
@@ -136,6 +271,68 @@ def select(
     if where is not None:
         statement.set("where", exp.Where(this=where))
     return statement
+
+
+def table_as(table: exp.Table, alias: str) -> exp.Table:
+    """``table alias``."""
+    out = table.copy()
+    out.set("alias", exp.TableAlias(this=exp.to_identifier(alias)))
+    return out
+
+
+def join(
+    source: exp.Expr,
+    on: exp.Expr | None = None,
+    *,
+    side: str | None = None,
+    kind: str | None = None,
+) -> exp.Join:
+    """``[side] JOIN source ON on``, or ``CROSS JOIN source`` (``kind``)."""
+    out = exp.Join(this=source)
+    if on is not None:
+        out.set("on", on)
+    if side is not None:
+        out.set("side", side)
+    if kind is not None:
+        out.set("kind", kind)
+    return out
+
+
+def query(
+    columns: Sequence[exp.Expr],
+    source: exp.Expr | None = None,
+    *,
+    joins: Sequence[exp.Join] = (),
+    where: exp.Expr | None = None,
+    group: Sequence[exp.Expr] = (),
+    having: exp.Expr | None = None,
+    distinct: bool = False,
+) -> exp.Select:
+    """``SELECT [DISTINCT] columns [FROM source joins] [WHERE] [GROUP BY] [HAVING]``."""
+    statement = exp.Select(expressions=list(columns))
+    if source is not None:
+        statement.set("from_", exp.From(this=source))
+    if distinct:
+        statement.set("distinct", exp.Distinct())
+    if joins:
+        statement.set("joins", list(joins))
+    if where is not None:
+        statement.set("where", exp.Where(this=where))
+    if group:
+        statement.set("group", exp.Group(expressions=list(group)))
+    if having is not None:
+        statement.set("having", exp.Having(this=having))
+    return statement
+
+
+def create_as(table: exp.Table, statement: exp.Query) -> exp.Create:
+    """``CREATE TABLE table AS statement``."""
+    return exp.Create(this=table, kind="TABLE", expression=statement)
+
+
+def drop(table: exp.Table, *, if_exists: bool = True) -> exp.Drop:
+    """``DROP TABLE [IF EXISTS] table``."""
+    return exp.Drop(tables=[table], kind="TABLE", exists=if_exists)
 
 
 def names(columns: Iterable[tuple[str, str]]) -> list[exp.Column]:

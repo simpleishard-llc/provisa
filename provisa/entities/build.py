@@ -127,25 +127,63 @@ from provisa.entities.model import KEY_ROLE, Entity, EntityRefused
 from provisa.entities.normalize import effective_rules, normalize_expr
 from provisa.entities.sql_tree import (
     aliased,
+    and_all,
+    asc,
+    boolean,
+    c,
+    case,
     cast,
     col,
+    concat,
+    count,
+    create_as,
     create_table,
     delete,
     derived,
+    desc,
+    div,
+    drop,
     eq,
+    exists,
     func,
+    gt,
+    gte,
     in_list,
+    in_query,
+    in_values,
     insert,
+    is_not_null,
+    is_null,
+    join,
+    like,
     lit,
+    lt,
+    lte,
     names,
+    neq,
+    not_,
     null_of,
+    num,
+    or_all,
+    over,
+    paren,
     quoted_col,
+    query,
     row_key_expr,
+    row_number,
     select,
+    string_agg,
+    table_as,
     union_all,
     value_expr,
 )
-from provisa.entities.weights import m_sql, pair_score_sql, score_sql, similarity_sql, weight_sql
+from provisa.entities.weights import (
+    m_expr,
+    pair_score_expr,
+    score_expr,
+    similarity_expr,
+    weight_expr,
+)
 
 
 @dataclass(frozen=True)
@@ -199,18 +237,23 @@ class Exclusion:
 
 @dataclass(frozen=True)
 class BuildTargets:
-    """Where the hub, the values table, the observation and link tables and the stage tables live,
-    as SQL references."""
+    """Where the hub, the values table, the observation and link tables and the stage tables live:
+    as table nodes, which the statements built as trees name them by (REQ-913), and as SQL
+    references, which the statements still written as text (the hub's, the values', the weights',
+    the blocks' and the broader mapping's) name them by."""
 
     hub_ref: Callable[[str], str]
     link_ref: Callable[[str], str]
     stage_ref: Callable[[str], str]
-    obs_ref: Callable[[str], str]
+    obs_ref: Callable[[str], exp.Table]
     values_ref: Callable[[str], str]
-    veto_ref: Callable[[str], str]
+    veto_ref: Callable[[str], exp.Table]
     weights_ref: Callable[[str], str]
     blocks_ref: Callable[[str], str]
-    aliases_ref: Callable[[str], str]
+    aliases_ref: Callable[[str], exp.Table]
+    hub_table: Callable[[str], exp.Table]
+    link_table: Callable[[str], exp.Table]
+    stage_table: Callable[[str], exp.Table]
 
 
 OBS_COLUMNS: tuple[tuple[str, str], ...] = (
@@ -336,14 +379,6 @@ RUNG_LOCATOR, RUNG_IDENTIFIER, RUNG_KEY, RUNG_NAME = 1, 3, 4, 5
 LADDER: tuple[int, ...] = (RUNG_LOCATOR, RUNG_IDENTIFIER, RUNG_NAME)
 
 
-def _rung_case(node: str) -> str:
-    """The rung of ``node`` (SQL)."""
-    return (
-        f"CASE WHEN {node} LIKE 'r|%' THEN {RUNG_LOCATOR} WHEN {node} LIKE 'i|%' "
-        f"THEN {RUNG_IDENTIFIER} WHEN {node} LIKE 'a|%' THEN {RUNG_KEY} ELSE {RUNG_NAME} END"
-    )
-
-
 #: The most label-propagation rounds a resolution runs: a component whose labels still move after
 #: this many is refused by the entity's name, never left half-resolved.
 MAX_ROUNDS = 200
@@ -392,15 +427,6 @@ def node_sql(role: str, key_space: str | None, value_sql: str) -> str:
     prefix = {KEY_ROLE: "a", "identifier": "i", "name": "n", LOCATOR: "r"}[role]
     space = key_space or ""
     return f"{_lit(prefix + '|' + space + '|')} || {value_sql}"
-
-
-def _node_case(alias: str = "") -> str:
-    return (
-        f"CASE {alias}role WHEN '{KEY_ROLE}' THEN 'a|' || {alias}key_space || '|' || "
-        f"{alias}norm_value WHEN 'identifier' THEN 'i|' || {alias}key_space || '|' || "
-        f"{alias}norm_value WHEN 'name' THEN 'n||' || {alias}norm_value "
-        f"WHEN '{LOCATOR}' THEN 'r|' || {alias}key_space || '|' || {alias}norm_value END"
-    )
 
 
 def hub_key_sql(entity_name: str, node: str, *, dialect: str = "postgres") -> str:
@@ -615,7 +641,7 @@ def observation_store_statements(
     return out
 
 
-def _canon_rank(entity: Entity, column: str) -> str:
+def _canon_rank(entity: Entity, column: exp.Expr) -> exp.Expr:
     """A source table's rank among the canonical sources (the best of its grounded columns), or
     NULL for a table no canonical source is in."""
     ranks: dict[str, int] = {}
@@ -623,27 +649,35 @@ def _canon_rank(entity: Entity, column: str) -> str:
         table = ref.rsplit(".", 1)[0]
         ranks.setdefault(table, i)
     if not ranks:
-        return "CAST(NULL AS INTEGER)"
-    whens = " ".join(f"WHEN {_lit(t)} THEN {i}" for t, i in sorted(ranks.items()))
-    return f"CASE {column} {whens} END"
+        return null_of("INTEGER")
+    return case([(lit(t), num(i)) for t, i in sorted(ranks.items())], this=column)
 
 
-def _withheld(exclusions: list[Exclusion], alias: str = "") -> str:
-    """The links the exclusions withhold, as a predicate over a link row, or '' for none."""
-    parts: list[str] = []
+def _withheld(exclusions: list[Exclusion]) -> exp.Expr | None:
+    """The links the exclusions withhold, as a predicate over a link row, or None for none."""
+    parts: list[exp.Expr] = []
     whole = [e.hub_key for e in exclusions if e.whole_entity]
     if whole:
-        parts.append(f"{alias}hub_key IN ({_in_list(whole)})")
+        parts.append(in_list(c("hub_key"), whole))
     for e in exclusions:
         if e.whole_entity:
             continue
         assert e.table_name is not None and e.column_name is not None and e.raw_value is not None
-        parts.append(
-            f"({alias}domain_id = {_lit(e.domain_id or '')} AND {alias}source_table = "
-            f"{_lit(e.table_name)} AND {alias}source_column = {_lit(e.column_name)} AND "
-            f"{alias}raw_value = {_lit(e.raw_value)} AND {alias}hub_key = {_lit(e.hub_key)})"
+        held = (
+            ("domain_id", e.domain_id or ""),
+            ("source_table", e.table_name),
+            ("source_column", e.column_name),
+            ("raw_value", e.raw_value),
+            ("hub_key", e.hub_key),
         )
-    return " OR ".join(parts)
+        parts.append(paren(and_all([eq(c(name), lit(value)) for name, value in held])))
+    return or_all(parts) if parts else None
+
+
+def _not_withheld(exclusions: list[Exclusion]) -> list[exp.Expr]:
+    """``NOT (withheld)``, where the exclusions withhold any link."""
+    withheld = _withheld(exclusions)
+    return [] if withheld is None else [not_(paren(withheld))]
 
 
 def _ranking(rule: str) -> str:
@@ -691,33 +725,106 @@ def vocabulary_aliases(entity: Entity, column: Iterable[dict]) -> dict[str, str]
     return out
 
 
-def found_observations(entity: Entity, found: Iterable[tuple[str, str]]) -> list[str]:
+def _rung(node: exp.Expr) -> exp.Expr:
+    """The rung of ``node``."""
+    return case(
+        [
+            (like(node.copy(), "r|%"), num(RUNG_LOCATOR)),
+            (like(node.copy(), "i|%"), num(RUNG_IDENTIFIER)),
+            (like(node.copy(), "a|%"), num(RUNG_KEY)),
+        ],
+        num(RUNG_NAME),
+    )
+
+
+def _node(alias: str) -> exp.Expr:
+    """The node an observation row (``alias``) is, by its role."""
+
+    def spaced(prefix: str) -> exp.Expr:
+        return concat([lit(prefix), col("key_space", alias), lit("|"), col("norm_value", alias)])
+
+    return case(
+        [
+            (lit(KEY_ROLE), spaced("a|")),
+            (lit("identifier"), spaced("i|")),
+            (lit("name"), concat([lit("n||"), col("norm_value", alias)])),
+            (lit(LOCATOR), spaced("r|")),
+        ],
+        this=col("role", alias),
+    )
+
+
+def _key_expr(entity_name: str, value: exp.Expr) -> exp.Expr:
+    """The hub key of entity ``entity_name`` whose least node is ``value``."""
+    return func("md5", concat([lit(entity_name + "|"), value]))
+
+
+def _tail(label: exp.Expr) -> exp.Expr:
+    """A label without its first character (the pin marker): ``SUBSTRING(label, 2)``."""
+    return func("substring", label, num(2))
+
+
+def _named_by(value: exp.Expr) -> exp.Expr:
+    """``'n||' || value``: the name node of a normalized name."""
+    return concat([lit("n||"), value])
+
+
+def found_observations(entity: Entity, found: Iterable[tuple[str, str]]) -> list[exp.Select]:
     """REQ-2282: each approved value the statistical model found (normalized by the entity's
     rules, and as displayed) as one name observation of its own row, beside the groundings' rows:
     it resolves into the hub row whose name it shares, or is a hub row of its own. An alias is
     matched as the name it stands for, and a negative alias is never observed. It has no source
     domain, so it is written to no domain's link table."""
-    out: list[str] = []
+    out: list[exp.Select] = []
     for norm, display in sorted(found):
         if norm in entity.negative_aliases:
             continue
-        value = _lit(entity.aliases.get(norm, norm))
+        value = entity.aliases.get(norm, norm)
         out.append(
-            f"SELECT {_lit(entity.name)} AS entity, "
-            f"{_key(entity.name + '|' + FOUND_SOURCE, value)} AS row_key, "
-            f"{_lit(FOUND_SOURCE)} AS source_ref, CAST(NULL AS TEXT) AS source_table, "
-            "CAST(NULL AS TEXT) AS source_column, 'name' AS role, CAST(NULL AS TEXT) AS key_space, "
-            f"{_lit(display)} AS raw_value, {value} AS norm_value, "
-            "CAST(NULL AS TIMESTAMP) AS seen_at, CAST(NULL AS TEXT) AS domain_id"
+            query(
+                [
+                    aliased(lit(entity.name), "entity"),
+                    aliased(_key_expr(entity.name + "|" + FOUND_SOURCE, lit(value)), "row_key"),
+                    aliased(lit(FOUND_SOURCE), "source_ref"),
+                    aliased(null_of("TEXT"), "source_table"),
+                    aliased(null_of("TEXT"), "source_column"),
+                    aliased(lit("name"), "role"),
+                    aliased(null_of("TEXT"), "key_space"),
+                    aliased(lit(display), "raw_value"),
+                    aliased(lit(value), "norm_value"),
+                    aliased(null_of("TIMESTAMP"), "seen_at"),
+                    aliased(null_of("TEXT"), "domain_id"),
+                ]
+            )
         )
     return out
+
+
+def _by(*pairs: tuple[str, str]) -> exp.Expr:
+    """``l1 = r1 AND l2 = r2 ...`` of qualified columns."""
+    return and_all([eq(c(left), c(right)) for left, right in pairs])
+
+
+def _is(ref: str, value: str) -> exp.EQ:
+    """``ref = 'value'``."""
+    return eq(c(ref), lit(value))
+
+
+def _cs(*refs: str) -> list[exp.Expr]:
+    """Columns ``refs``."""
+    return [c(r) for r in refs]
+
+
+def _as(value: exp.Expr, name: str) -> exp.Alias:
+    return aliased(value, name)
 
 
 class Resolution:
     """The store statements resolving ``entity``'s observations in the observation tables of
     ``domains`` into hub rows, run as :meth:`setup`, then :meth:`step` and :meth:`advance` while
-    :meth:`changed_sql` counts a moved label, then :meth:`next_stage` and the rounds again until it
-    returns None, then :meth:`finish`.
+    :meth:`changed` counts a moved label, then :meth:`next_stage` and the rounds again until it
+    returns None, then :meth:`finish`. Each statement is a SQLGlot tree in PostgreSQL's dialect,
+    handed to the engine seam with no text read (REQ-913).
 
     LADDER (REQ-2281 amended 2026-12-04). Each pass climbs the rungs of :data:`LADDER` in order,
     one stage each. A stage propagates labels over that rung's nodes alone; a row already resolved
@@ -726,6 +833,29 @@ class Resolution:
     sharing its label with another row is resolved by the rung and pinned: no later rung offers it
     elsewhere. A row no rung resolves is a hub row alone and the only kind of row probabilistic
     matching (fuzzy candidates, names too common to merge) ever proposes."""
+
+    #: The stage tables a resolution writes, by part.
+    STAGES: tuple[str, ...] = (
+        "raw",
+        "als",
+        "obs",
+        "ids",
+        "freq",
+        "mm",
+        "nw",
+        "rn",
+        "pin",
+        "rk",
+        "lab",
+        "lab2",
+        "nl",
+        "pair",
+        "row",
+        "link",
+        "hub",
+        "blk",
+        "cand",
+    )
 
     def __init__(
         self,
@@ -752,245 +882,400 @@ class Resolution:
         self._stage = 0
 
     def _st(self, part: str) -> str:
+        """Stage table ``part`` as SQL: what the statements still written as text name it by."""
         return self.targets.stage_ref(entity_stage_name(self.entity.name, part))
 
-    def stages(self) -> list[str]:
-        return [
-            self._st(p)
-            for p in (
-                "raw",
-                "als",
-                "obs",
-                "ids",
-                "freq",
-                "mm",
-                "nw",
-                "rn",
-                "pin",
-                "rk",
-                "lab",
-                "lab2",
-                "nl",
-                "pair",
-                "row",
-                "link",
-                "hub",
-                "blk",
-                "cand",
-            )
-        ]
+    def _t(self, part: str, alias: str | None = None) -> exp.Table:
+        """Stage table ``part`` (as ``alias``)."""
+        table = self.targets.stage_table(entity_stage_name(self.entity.name, part)).copy()
+        return table if alias is None else table_as(table, alias)
 
-    def setup(self) -> list[str]:
-        name = _lit(self.entity.name)
+    def stages(self) -> list[exp.Table]:
+        return [self._t(p) for p in self.STAGES]
+
+    def setup(self) -> list[exp.Expr]:
         self._pass = 1
         self._stage = 0
-        out = [f"DROP TABLE IF EXISTS {ref}" for ref in self.stages()]
-        selects = [
-            f"SELECT {_cols(OBS_COLUMNS)}, {_lit(d)} AS domain_id "
-            f"FROM {self.targets.obs_ref(d)} WHERE entity = {name}"
+        out: list[exp.Expr] = [drop(t) for t in self.stages()]
+        selects: list[exp.Query] = [
+            query(
+                [*names(OBS_COLUMNS), _as(lit(d), "domain_id")],
+                self.targets.obs_ref(d).copy(),
+                where=_is("entity", self.entity.name),
+            )
             for d in self.domains
         ]
         selects.extend(found_observations(self.entity, self.found))
         if selects:
-            obs = " UNION ALL ".join(selects)
+            obs: exp.Query = union_all(selects)
         else:
-            obs = (
-                "SELECT "
-                + ", ".join(f"CAST(NULL AS {kind}) AS {col}" for col, kind in OBS_COLUMNS)
-                + ", CAST(NULL AS TEXT) AS domain_id WHERE 1 = 0"
+            obs = query(
+                [
+                    *(_as(null_of(kind), name) for name, kind in OBS_COLUMNS),
+                    _as(null_of("TEXT"), "domain_id"),
+                ],
+                where=eq(num(1), num(0)),
             )
+        rank = _canon_rank(self.entity, c("o.source_table"))
         out.append(
-            f"CREATE TABLE {self._st('raw')} AS SELECT o.*, "
-            f"{_canon_rank(self.entity, 'o.source_table')} AS canon_rank FROM ({obs}) o"
+            create_as(self._t("raw"), query([c("o.*"), _as(rank, "canon_rank")], derived(obs, "o")))
         )
         out.extend(self._column_aliases())
         # REQ-2373: each row's identifier values, by domain and kind: what a veto compares.
         out.append(
-            f"CREATE TABLE {self._st('ids')} AS SELECT DISTINCT row_key, domain_id, key_space, "
-            f"norm_value FROM {self._st('obs')} WHERE role = 'identifier' "
-            "AND domain_id IS NOT NULL"
+            create_as(
+                self._t("ids"),
+                query(
+                    _cs("row_key", "domain_id", "key_space", "norm_value"),
+                    self._t("obs"),
+                    where=and_all([_is("role", "identifier"), is_not_null(c("domain_id"))]),
+                    distinct=True,
+                ),
+            )
         )
         out.extend(self._name_weights())
-        minting = " AND o.canon_rank IS NOT NULL" if self.entity.mints_from_canonical else ""
+        minting = [is_not_null(c("o.canon_rank"))] if self.entity.mints_from_canonical else []
         # REQ-2372: a name too common to merge is a node of its own row alone.
-        node = (
-            "CASE WHEN o.role = 'name' AND NOT w.merges THEN 'n|' || o.row_key || '|' || "
-            f"o.norm_value ELSE {_node_case('o.')} END"
+        node = case(
+            [
+                (
+                    and_all([_is("o.role", "name"), not_(c("w.merges"))]),
+                    concat([lit("n|"), c("o.row_key"), lit("|"), c("o.norm_value")]),
+                )
+            ],
+            _node("o"),
+        )
+        nodes = query(
+            [c("o.row_key"), _as(node, "node")],
+            self._t("obs", "o"),
+            joins=[
+                join(
+                    self._t("nw", "w"),
+                    and_all([_is("o.role", "name"), eq(c("w.norm_value"), c("o.norm_value"))]),
+                    side="LEFT",
+                )
+            ],
+            where=and_all([neq(c("o.role"), lit("attribute")), *minting]),
+            distinct=True,
         )
         out.append(
-            f"CREATE TABLE {self._st('rn')} AS SELECT row_key, node, {_rung_case('node')} AS rung "
-            f"FROM (SELECT DISTINCT o.row_key, {node} AS node "
-            f"FROM {self._st('obs')} o LEFT JOIN {self._st('nw')} w ON o.role = 'name' "
-            f"AND w.norm_value = o.norm_value WHERE o.role <> 'attribute'{minting}) n"
+            create_as(
+                self._t("rn"),
+                query(
+                    [c("row_key"), c("node"), _as(_rung(c("node")), "rung")], derived(nodes, "n")
+                ),
+            )
         )
-        out.append(f"CREATE TABLE {self._st('pin')} AS {self._key_pins()}")
+        out.append(create_as(self._t("pin"), self._key_pins()))
         out.extend(self._start_rung())
         return out
 
-    def _start_rung(self) -> list[str]:
+    def _start_rung(self) -> list[exp.Expr]:
         """The current stage's nodes (``rk``: the rows' nodes of its rung) and starting labels. A
         label is "1" and a node, or "0" and a pinned row's values: a pin sorts before every node,
         and a resolved row keeps its label. A hub key hashes the final label without that first
         character (:meth:`_final_labels`)."""
-        rn, rk, lab, pin = self._st("rn"), self._st("rk"), self._st("lab"), self._st("pin")
+        label = func("coalesce", c("p.label"), concat([lit("1"), func("min", c("r.node"))]))
         return [
-            f"DROP TABLE IF EXISTS {rk}",
-            f"CREATE TABLE {rk} AS SELECT row_key, node FROM {rn} "
-            f"WHERE rung = {LADDER[self._stage]}",
-            f"DROP TABLE IF EXISTS {lab}",
-            f"CREATE TABLE {lab} AS SELECT r.row_key, COALESCE(p.label, '1' || MIN(r.node)) "
-            f"AS label FROM {rk} r LEFT JOIN {pin} p ON p.row_key = r.row_key "
-            "GROUP BY r.row_key, p.label",
+            drop(self._t("rk")),
+            create_as(
+                self._t("rk"),
+                query(
+                    _cs("row_key", "node"),
+                    self._t("rn"),
+                    where=eq(c("rung"), num(LADDER[self._stage])),
+                ),
+            ),
+            drop(self._t("lab")),
+            create_as(
+                self._t("lab"),
+                query(
+                    [c("r.row_key"), _as(label, "label")],
+                    self._t("rk", "r"),
+                    joins=[join(self._t("pin", "p"), _by(("p.row_key", "r.row_key")), side="LEFT")],
+                    group=_cs("r.row_key", "p.label"),
+                ),
+            ),
         ]
 
-    def _settle(self) -> list[str]:
+    def _settle(self) -> list[exp.Expr]:
         """After a stage's labels settle: every row sharing its label with another row is resolved
         by the rung (with another unresolved row, or into a resolved row's hub row) and pinned to
         that label, so no later rung offers it to another hub row."""
-        lab, lab2, pin = self._st("lab"), self._st("lab2"), self._st("pin")
+        pinned = exists(query([num(1)], self._t("pin", "p"), where=_by(("p.row_key", "l.row_key"))))
+        shared = query([c("label")], self._t("lab"), group=[c("label")], having=gt(count(), num(1)))
+        newly = query(
+            _cs("l.row_key", "l.label"),
+            self._t("lab", "l"),
+            where=and_all([not_(pinned), in_query(c("l.label"), shared)]),
+        )
         return [
-            f"DROP TABLE IF EXISTS {lab2}",
-            f"CREATE TABLE {lab2} AS SELECT row_key, label FROM {pin} UNION ALL "
-            f"SELECT l.row_key, l.label FROM {lab} l WHERE NOT EXISTS (SELECT 1 FROM {pin} p "
-            f"WHERE p.row_key = l.row_key) AND l.label IN (SELECT label FROM {lab} "
-            "GROUP BY label HAVING COUNT(*) > 1)",
-            f"DROP TABLE {pin}",
-            f"CREATE TABLE {pin} AS SELECT row_key, label FROM {lab2}",
-            f"DROP TABLE {lab2}",
+            drop(self._t("lab2")),
+            create_as(
+                self._t("lab2"),
+                union_all([query(_cs("row_key", "label"), self._t("pin")), newly]),
+            ),
+            drop(self._t("pin"), if_exists=False),
+            create_as(self._t("pin"), query(_cs("row_key", "label"), self._t("lab2"))),
+            drop(self._t("lab2"), if_exists=False),
         ]
 
-    def _final_labels(self) -> list[str]:
+    def _final_labels(self) -> list[exp.Expr]:
         """After a pass climbs every rung: each row's label (``lab``). A pinned row keeps its pin;
         a hub row the ladder resolved is labelled by its rows' least node, as a component was
         (so its key is the same on every refresh while that value stands), with the label it was
         resolved under appended where another such hub row has the same least node (two hub rows
         resolved apart sharing a later rung's value never share a key); a row no rung resolved is
         labelled by its own least node, which no other row holds."""
-        rn, lab, pin = self._st("rn"), self._st("lab"), self._st("pin")
-        groups = (
-            f"SELECT p.label AS grp, MIN(r.node) AS least FROM {pin} p "
-            f"JOIN {rn} r ON r.row_key = p.row_key GROUP BY p.label"
+        groups = query(
+            [_as(c("p.label"), "grp"), _as(func("min", c("r.node")), "least")],
+            self._t("pin", "p"),
+            joins=[join(self._t("rn", "r"), _by(("r.row_key", "p.row_key")))],
+            group=[c("p.label")],
         )
-        named = (
-            "SELECT grp, CASE WHEN grp LIKE '0%' THEN grp WHEN COUNT(CASE WHEN grp LIKE '1%' "
-            "THEN 1 END) OVER (PARTITION BY least) > 1 THEN '1' || least || '␟' || "
-            f"SUBSTRING(grp, 2) ELSE '1' || least END AS label FROM ({groups}) g"
+        resolved = over(count(case([(like(c("grp"), "1%"), num(1))])), [c("least")])
+        label = case(
+            [
+                (like(c("grp"), "0%"), c("grp")),
+                (
+                    gt(resolved, num(1)),
+                    concat([lit("1"), c("least"), lit("␟"), _tail(c("grp"))]),
+                ),
+            ],
+            concat([lit("1"), c("least")]),
+        )
+        named = query([c("grp"), _as(label, "label")], derived(groups, "g"))
+        least = func(
+            "coalesce", func("min", c("g.label")), concat([lit("1"), func("min", c("r.node"))])
         )
         return [
-            f"DROP TABLE IF EXISTS {lab}",
-            f"CREATE TABLE {lab} AS SELECT r.row_key, COALESCE(MIN(g.label), '1' || MIN(r.node)) "
-            f"AS label FROM {rn} r LEFT JOIN {pin} p ON p.row_key = r.row_key "
-            f"LEFT JOIN ({named}) g ON g.grp = p.label GROUP BY r.row_key",
+            drop(self._t("lab")),
+            create_as(
+                self._t("lab"),
+                query(
+                    [c("r.row_key"), _as(least, "label")],
+                    self._t("rn", "r"),
+                    joins=[
+                        join(self._t("pin", "p"), _by(("p.row_key", "r.row_key")), side="LEFT"),
+                        join(derived(named, "g"), _by(("g.grp", "p.label")), side="LEFT"),
+                    ],
+                    group=[c("r.row_key")],
+                ),
+            ),
         ]
 
-    def _key_pins(self) -> str:
+    def _key_pins(self) -> exp.Select:
         """The rows pinned from the first pass: none for a resolved entity; for a keyed one
         (REQ-2281 amended 2026-12-03) each authoritative row, pinned to its key, so no two of them
         ever share a hub row whatever else they share -- one entity record per authoritative row,
         with no matching step. Every other row takes the label of the authoritative row it
         reaches."""
         if not self.entity.keyed:
-            return "SELECT CAST(NULL AS TEXT) AS row_key, CAST(NULL AS TEXT) AS label WHERE 1 = 0"
-        return (
-            f"SELECT row_key, '0' || MIN(node) AS label FROM {self._st('rn')} "
-            "WHERE node LIKE 'a|%' GROUP BY row_key"
+            return query(
+                [_as(null_of("TEXT"), "row_key"), _as(null_of("TEXT"), "label")],
+                where=eq(num(1), num(0)),
+            )
+        return query(
+            [c("row_key"), _as(concat([lit("0"), func("min", c("node"))]), "label")],
+            self._t("rn"),
+            where=like(c("node"), "a|%"),
+            group=[c("row_key")],
         )
 
-    def _column_aliases(self) -> list[str]:
+    def _column_aliases(self) -> list[exp.Expr]:
         """REQ-2281 (amended 2026-12-03): each column alias mapped to the names of the rows holding
         it (``als``: the alias, its least name and how many names it maps to), then the
         observations every later statement reads (``obs``): the column aliases' rows dropped, and
         a name that is an alias mapped to one name matched as that name. An alias mapped to two
         different names resolves to neither. A steward's alias overrides a column alias of the
         same alias: its names are folded already (:func:`provisa.entities.sql_tree.value_expr`)."""
-        raw, als, obs = self._st("raw"), self._st("als"), self._st("obs")
         steward = (
-            f" AND a.norm_value NOT IN ({_in_list(self.entity.aliases)})"
-            if self.entity.aliases
-            else ""
+            [not_(in_list(c("a.norm_value"), self.entity.aliases))] if self.entity.aliases else []
         )
-        cols = ", ".join(
-            "CASE WHEN r.role = 'name' AND m.canonicals = 1 THEN m.canonical "
-            "ELSE r.norm_value END AS norm_value"
-            if name == "norm_value"
-            else f"r.{name}"
+        folded = case(
+            [(and_all([_is("r.role", "name"), eq(c("m.canonicals"), num(1))]), c("m.canonical"))],
+            c("r.norm_value"),
+        )
+        cols: list[exp.Expr] = [
+            _as(folded, "norm_value") if name == "norm_value" else col(name, "r")
             for name, _ in OBS_COLUMNS
-        )
-        return [
-            f"CREATE TABLE {als} AS SELECT a.norm_value AS alias, MIN(n.norm_value) AS canonical, "
-            f"COUNT(DISTINCT n.norm_value) AS canonicals FROM {raw} a JOIN {raw} n "
-            "ON n.row_key = a.row_key AND n.role = 'name' "
-            f"WHERE a.role = 'alias' AND n.norm_value <> a.norm_value{steward} "
-            "GROUP BY a.norm_value",
-            f"CREATE TABLE {obs} AS SELECT {cols}, r.domain_id, r.canon_rank FROM {raw} r "
-            f"LEFT JOIN {als} m ON m.alias = r.norm_value WHERE r.role <> 'alias'",
         ]
+        mapped = query(
+            [
+                _as(c("a.norm_value"), "alias"),
+                _as(func("min", c("n.norm_value")), "canonical"),
+                _as(count(c("n.norm_value"), distinct=True), "canonicals"),
+            ],
+            self._t("raw", "a"),
+            joins=[
+                join(
+                    self._t("raw", "n"),
+                    and_all([eq(c("n.row_key"), c("a.row_key")), _is("n.role", "name")]),
+                )
+            ],
+            where=and_all(
+                [_is("a.role", "alias"), neq(c("n.norm_value"), c("a.norm_value")), *steward]
+            ),
+            group=[c("a.norm_value")],
+        )
+        observed = query(
+            [*cols, c("r.domain_id"), c("r.canon_rank")],
+            self._t("raw", "r"),
+            joins=[join(self._t("als", "m"), _by(("m.alias", "r.norm_value")), side="LEFT")],
+            where=neq(c("r.role"), lit("alias")),
+        )
+        return [create_as(self._t("als"), mapped), create_as(self._t("obs"), observed)]
 
-    def _name_weights(self) -> list[str]:
+    def _name_weights(self) -> list[exp.Expr]:
         """REQ-2372: each normalized name's frequency among the entity's name rows, the entity's
         m estimated from its confirmed pairs (rows sharing an identifier value) whose names
         agree, and each name's exact band weight, score and whether it merges."""
-        obs, ids = self._st("obs"), self._st("ids")
-        freq, mm, nw = self._st("freq"), self._st("mm"), self._st("nw")
-        named = f"SELECT DISTINCT row_key, norm_value FROM {obs} WHERE role = 'name'"
-        pairs = (
-            f"SELECT DISTINCT x.row_key AS a, y.row_key AS b FROM {ids} x JOIN {ids} y "
-            "ON y.key_space = x.key_space AND y.norm_value = x.norm_value AND x.row_key < y.row_key"
+
+        def named() -> exp.Select:
+            return query(
+                _cs("row_key", "norm_value"),
+                self._t("obs"),
+                where=_is("role", "name"),
+                distinct=True,
+            )
+
+        pairs = query(
+            [_as(c("x.row_key"), "a"), _as(c("y.row_key"), "b")],
+            self._t("ids", "x"),
+            joins=[
+                join(
+                    self._t("ids", "y"),
+                    and_all(
+                        [
+                            eq(c("y.key_space"), c("x.key_space")),
+                            eq(c("y.norm_value"), c("x.norm_value")),
+                            lt(c("x.row_key"), c("y.row_key")),
+                        ]
+                    ),
+                )
+            ],
+            distinct=True,
         )
-        agreeing = (
-            "SELECT p.a, p.b, MAX(CASE WHEN nb.row_key IS NULL THEN 0 ELSE 1 END) AS agree "
-            f"FROM ({pairs}) p JOIN (SELECT DISTINCT row_key FROM {obs} WHERE role = 'name') hb "
-            f"ON hb.row_key = p.b JOIN ({named}) na ON na.row_key = p.a "
-            f"LEFT JOIN ({named}) nb ON nb.row_key = p.b AND nb.norm_value = na.norm_value "
-            "GROUP BY p.a, p.b"
+        held = query([c("row_key")], self._t("obs"), where=_is("role", "name"), distinct=True)
+        agree = func("max", case([(is_null(c("nb.row_key")), num(0))], num(1)))
+        agreeing = query(
+            [c("p.a"), c("p.b"), _as(agree, "agree")],
+            derived(pairs, "p"),
+            joins=[
+                join(derived(held, "hb"), _by(("hb.row_key", "p.b"))),
+                join(derived(named(), "na"), _by(("na.row_key", "p.a"))),
+                join(
+                    derived(named(), "nb"),
+                    _by(("nb.row_key", "p.b"), ("nb.norm_value", "na.norm_value")),
+                    side="LEFT",
+                ),
+            ],
+            group=_cs("p.a", "p.b"),
         )
         threshold = self.entity.name_frequency_threshold
-        merges = "TRUE" if threshold is None else f"frequency <= {float(threshold)!r}"
-        frequencies = (
-            "SELECT f.norm_value, f.n AS rows_n, t.total, "
-            "CAST(f.n AS DOUBLE PRECISION) / t.total AS frequency, mm.m, mm.pairs AS m_pairs "
-            f"FROM {freq} f CROSS JOIN (SELECT COUNT(DISTINCT row_key) AS total FROM {obs} "
-            f"WHERE role = 'name') t CROSS JOIN {mm} mm"
+        merges: exp.Expr = (
+            boolean(True) if threshold is None else lte(c("frequency"), num(float(threshold)))
+        )
+        total = query(
+            [_as(count(c("row_key"), distinct=True), "total")],
+            self._t("obs"),
+            where=_is("role", "name"),
+        )
+        frequencies = query(
+            [
+                c("f.norm_value"),
+                _as(c("f.n"), "rows_n"),
+                c("t.total"),
+                _as(div(cast(c("f.n"), "DOUBLE PRECISION"), c("t.total")), "frequency"),
+                c("mm.m"),
+                _as(c("mm.pairs"), "m_pairs"),
+            ],
+            self._t("freq", "f"),
+            joins=[
+                join(derived(total, "t"), kind="CROSS"),
+                join(self._t("mm", "mm"), kind="CROSS"),
+            ],
+        )
+        counted = query(
+            [
+                _as(count(), "pairs"),
+                _as(func("coalesce", func("sum", c("agree")), num(0)), "agree"),
+            ],
+            derived(agreeing, "a"),
+        )
+        m, u = c("m"), c("frequency")
+        return [
+            create_as(
+                self._t("freq"),
+                query(
+                    [c("norm_value"), _as(count(c("row_key"), distinct=True), "n")],
+                    self._t("obs"),
+                    where=_is("role", "name"),
+                    group=[c("norm_value")],
+                ),
+            ),
+            create_as(
+                self._t("mm"),
+                query(
+                    [c("pairs"), _as(m_expr(c("agree"), c("pairs")), "m")], derived(counted, "c")
+                ),
+            ),
+            create_as(
+                self._t("nw"),
+                query(
+                    [
+                        *_cs("norm_value", "rows_n", "total", "frequency", "m", "m_pairs"),
+                        _as(weight_expr(m, u), "weight"),
+                        _as(score_expr(m, u), "score"),
+                        _as(merges, "merges"),
+                    ],
+                    derived(frequencies, "x"),
+                ),
+            ),
+        ]
+
+    def step(self) -> list[exp.Expr]:
+        nodes = query(
+            [c("rn.node"), _as(func("min", c("l.label")), "label")],
+            self._t("rk", "rn"),
+            joins=[join(self._t("lab", "l"), _by(("l.row_key", "rn.row_key")))],
+            group=[c("rn.node")],
+        )
+        # A pinned row keeps its pin; every other row takes the least label it reaches.
+        label = func("coalesce", func("min", c("p.label")), func("min", c("nl.label")))
+        labels = query(
+            [c("rn.row_key"), _as(label, "label")],
+            self._t("rk", "rn"),
+            joins=[
+                join(self._t("nl", "nl"), _by(("nl.node", "rn.node"))),
+                join(self._t("pin", "p"), _by(("p.row_key", "rn.row_key")), side="LEFT"),
+            ],
+            group=[c("rn.row_key")],
         )
         return [
-            f"CREATE TABLE {freq} AS SELECT norm_value, COUNT(DISTINCT row_key) AS n FROM {obs} "
-            "WHERE role = 'name' GROUP BY norm_value",
-            f"CREATE TABLE {mm} AS SELECT pairs, {m_sql('agree', 'pairs')} AS m FROM ("
-            f"SELECT COUNT(*) AS pairs, COALESCE(SUM(agree), 0) AS agree FROM ({agreeing}) a) c",
-            f"CREATE TABLE {nw} AS SELECT norm_value, rows_n, total, frequency, m, m_pairs, "
-            f"{weight_sql('m', 'frequency')} AS weight, {score_sql('m', 'frequency')} AS score, "
-            f"{merges} AS merges FROM ({frequencies}) x",
+            drop(self._t("nl")),
+            create_as(self._t("nl"), nodes),
+            drop(self._t("lab2")),
+            create_as(self._t("lab2"), labels),
         ]
 
-    def step(self) -> list[str]:
-        rn, lab, lab2, nl = self._st("rk"), self._st("lab"), self._st("lab2"), self._st("nl")
-        pin = self._st("pin")
-        return [
-            f"DROP TABLE IF EXISTS {nl}",
-            f"CREATE TABLE {nl} AS SELECT rn.node, MIN(l.label) AS label FROM {rn} rn "
-            f"JOIN {lab} l ON l.row_key = rn.row_key GROUP BY rn.node",
-            f"DROP TABLE IF EXISTS {lab2}",
-            # A pinned row keeps its pin; every other row takes the least label it reaches.
-            f"CREATE TABLE {lab2} AS SELECT rn.row_key, COALESCE(MIN(p.label), MIN(nl.label)) "
-            f"AS label FROM {rn} rn JOIN {nl} nl ON nl.node = rn.node "
-            f"LEFT JOIN {pin} p ON p.row_key = rn.row_key GROUP BY rn.row_key",
-        ]
-
-    def changed_sql(self) -> str:
-        return (
-            f"SELECT COUNT(*) FROM {self._st('lab2')} n JOIN {self._st('lab')} o "
-            "ON o.row_key = n.row_key WHERE n.label <> o.label"
+    def changed(self) -> exp.Select:
+        """How many labels the last :meth:`step` moved."""
+        return query(
+            [count()],
+            self._t("lab2", "n"),
+            joins=[join(self._t("lab", "o"), _by(("o.row_key", "n.row_key")))],
+            where=neq(c("n.label"), c("o.label")),
         )
 
-    def advance(self) -> list[str]:
-        lab, lab2 = self._st("lab"), self._st("lab2")
+    def advance(self) -> list[exp.Expr]:
         return [
-            f"DROP TABLE {lab}",
-            f"CREATE TABLE {lab} AS SELECT row_key, label FROM {lab2}",
-            f"DROP TABLE {lab2}",
+            drop(self._t("lab"), if_exists=False),
+            create_as(self._t("lab"), query(_cs("row_key", "label"), self._t("lab2"))),
+            drop(self._t("lab2"), if_exists=False),
         ]
 
-    def next_stage(self) -> list[str] | None:
+    def next_stage(self) -> list[exp.Expr] | None:
         """After a stage's labels settle, the statements starting the next: the rows the rung
         resolved pinned, then the next rung's stage. After the first pass's last rung, REQ-2373:
         the final labels, then every pair of rows of one hub row and one domain that hold one
@@ -1005,38 +1290,92 @@ class Resolution:
             return out + self._start_rung()
         out += self._final_labels()
         self._pass, self._stage = 2, 0
-        ids, lab = self._st("ids"), self._st("lab")
-        pair, pin = self._st("pair"), self._st("pin")
-        kinds = f"SELECT DISTINCT row_key, domain_id, key_space FROM {ids}"
-        shared = (
-            f"EXISTS (SELECT 1 FROM {ids} x JOIN {ids} y ON y.key_space = x.key_space "
-            "AND y.norm_value = x.norm_value WHERE x.row_key = a.row_key "
-            "AND y.row_key = b.row_key AND x.key_space = a.key_space)"
+
+        def kinds() -> exp.Select:
+            return query(_cs("row_key", "domain_id", "key_space"), self._t("ids"), distinct=True)
+
+        shared = exists(
+            query(
+                [num(1)],
+                self._t("ids", "x"),
+                joins=[
+                    join(
+                        self._t("ids", "y"),
+                        _by(("y.key_space", "x.key_space"), ("y.norm_value", "x.norm_value")),
+                    )
+                ],
+                where=_by(
+                    ("x.row_key", "a.row_key"),
+                    ("y.row_key", "b.row_key"),
+                    ("x.key_space", "a.key_space"),
+                ),
+            )
         )
-        conflicting = (
-            f"SELECT DISTINCT a.row_key, a.key_space FROM {pair} p JOIN ({kinds}) a "
-            "ON a.row_key IN (p.a_key, p.b_key) AND a.key_space = p.key_space WHERE p.score = 0"
+        conflicting = query(
+            _cs("a.row_key", "a.key_space"),
+            self._t("pair", "p"),
+            joins=[
+                join(
+                    derived(kinds(), "a"),
+                    and_all(
+                        [
+                            in_values(c("a.row_key"), _cs("p.a_key", "p.b_key")),
+                            eq(c("a.key_space"), c("p.key_space")),
+                        ]
+                    ),
+                )
+            ],
+            where=eq(c("p.score"), num(0)),
+            distinct=True,
         )
-        signature = (
-            f"SELECT c.row_key, '0' || STRING_AGG('i|' || i.key_space || '|' || i.norm_value, "
-            "'␟' ORDER BY i.key_space, i.norm_value) AS label "
-            f"FROM ({conflicting}) c JOIN {ids} i ON i.row_key = c.row_key "
-            "AND i.key_space = c.key_space GROUP BY c.row_key"
+        value = concat([lit("i|"), c("i.key_space"), lit("|"), c("i.norm_value")])
+        ordered = [asc(c("i.key_space")), asc(c("i.norm_value"))]
+        signature = query(
+            [c("c.row_key"), _as(concat([lit("0"), string_agg(value, "␟", ordered)]), "label")],
+            derived(conflicting, "c"),
+            joins=[
+                join(
+                    self._t("ids", "i"),
+                    _by(("i.row_key", "c.row_key"), ("i.key_space", "c.key_space")),
+                )
+            ],
+            group=[c("c.row_key")],
         )
         # A keyed entity's authoritative rows are each pinned to their key already, and only they
         # mint hub rows, so a veto pins nothing more.
         pins = self._key_pins() if self.entity.keyed else signature
+        score = cast(case([(shared, num(1.0))], num(0.0)), "DOUBLE PRECISION")
+        scored = query(
+            [
+                _as(c("a.row_key"), "a_key"),
+                _as(c("b.row_key"), "b_key"),
+                c("a.key_space"),
+                _as(_tail(c("la.label")), "joined_by"),
+                _as(score, "score"),
+            ],
+            derived(kinds(), "a"),
+            joins=[
+                join(
+                    derived(kinds(), "b"),
+                    and_all(
+                        [
+                            eq(c("b.domain_id"), c("a.domain_id")),
+                            eq(c("b.key_space"), c("a.key_space")),
+                            lt(c("a.row_key"), c("b.row_key")),
+                        ]
+                    ),
+                ),
+                join(self._t("lab", "la"), _by(("la.row_key", "a.row_key"))),
+                join(
+                    self._t("lab", "lb"), _by(("lb.row_key", "b.row_key"), ("lb.label", "la.label"))
+                ),
+            ],
+        )
         return [
             *out,
-            f"CREATE TABLE {pair} AS SELECT a.row_key AS a_key, b.row_key AS b_key, a.key_space, "
-            "SUBSTRING(la.label, 2) AS joined_by, "
-            f"CAST(CASE WHEN {shared} THEN 1.0 ELSE 0.0 END AS DOUBLE PRECISION) AS score "
-            f"FROM ({kinds}) a JOIN ({kinds}) b ON b.domain_id = a.domain_id "
-            "AND b.key_space = a.key_space AND a.row_key < b.row_key "
-            f"JOIN {lab} la ON la.row_key = a.row_key "
-            f"JOIN {lab} lb ON lb.row_key = b.row_key AND lb.label = la.label",
-            f"DROP TABLE {pin}",
-            f"CREATE TABLE {pin} AS {pins}",
+            create_as(self._t("pair"), scored),
+            drop(self._t("pin"), if_exists=False),
+            create_as(self._t("pin"), pins),
             *self._start_rung(),
         ]
 
@@ -1049,101 +1388,265 @@ class Resolution:
 
     # -- after the labels settle -----------------------------------------------------------------
 
-    def _conflicts(self, a: str, b: str) -> str:
-        """REQ-2373: whether rows ``a`` and ``b`` (SQL row keys) conflict: of one domain, holding
-        values of one identifier kind and sharing none of them."""
-        ids = self._st("ids")
-        return (
-            f"EXISTS (SELECT 1 FROM {ids} x JOIN {ids} y ON y.domain_id = x.domain_id "
-            f"AND y.key_space = x.key_space WHERE x.row_key = {a} AND y.row_key = {b} "
-            f"AND NOT EXISTS (SELECT 1 FROM {ids} x2 JOIN {ids} y2 ON y2.key_space = x2.key_space "
-            f"AND y2.norm_value = x2.norm_value WHERE x2.row_key = {a} AND y2.row_key = {b} "
-            "AND x2.key_space = x.key_space))"
+    def _conflicts(self, a: exp.Expr, b: exp.Expr) -> exp.Expr:
+        """REQ-2373: whether rows ``a`` and ``b`` (row key columns) conflict: of one domain,
+        holding values of one identifier kind and sharing none of them."""
+        sharing = exists(
+            query(
+                [num(1)],
+                self._t("ids", "x2"),
+                joins=[
+                    join(
+                        self._t("ids", "y2"),
+                        _by(("y2.key_space", "x2.key_space"), ("y2.norm_value", "x2.norm_value")),
+                    )
+                ],
+                where=and_all(
+                    [
+                        eq(c("x2.row_key"), a.copy()),
+                        eq(c("y2.row_key"), b.copy()),
+                        eq(c("x2.key_space"), c("x.key_space")),
+                    ]
+                ),
+            )
+        )
+        return exists(
+            query(
+                [num(1)],
+                self._t("ids", "x"),
+                joins=[
+                    join(
+                        self._t("ids", "y"),
+                        _by(("y.domain_id", "x.domain_id"), ("y.key_space", "x.key_space")),
+                    )
+                ],
+                where=and_all(
+                    [eq(c("x.row_key"), a.copy()), eq(c("y.row_key"), b.copy()), not_(sharing)]
+                ),
+            )
         )
 
-    def _rows(self) -> str:
+    def _unconflicted(self, table: str, row: str) -> exp.Expr:
+        """``NOT EXISTS`` a row ``m`` of stage table ``table`` with candidate ``c``'s hub row
+        (``row``: the column naming it) that conflicts with the candidate's row (REQ-2373)."""
+        return not_(
+            exists(
+                query(
+                    [num(1)],
+                    self._t(table, "m"),
+                    where=and_all(
+                        [
+                            eq(c(f"m.{row}"), c(f"c.{row}")),
+                            self._conflicts(c("c.row_key"), c("m.row_key")),
+                        ]
+                    ),
+                )
+            )
+        )
+
+    def _rows(self) -> exp.Query:
         """Each resolved row's hub key, score and match."""
         e = self.entity
-        rn, lab = self._st("rn"), self._st("lab")
-        nw = self._st("nw")
+        shared = gt(c("c.n"), num(1))
         # REQ-2372: a row reached through a name scores the best name it shares.
-        strength = (
-            f"SELECT rn.row_key, MAX(CASE WHEN rn.node LIKE 'i|%' OR rn.node LIKE 'a|%' THEN 1 "
-            f"WHEN rn.node LIKE 'r|%' AND c.n > 1 THEN 1 ELSE 0 END) AS strong, "
-            "MAX(CASE WHEN rn.node LIKE 'n||%' AND c.n > 1 THEN w.score END) AS name_score, "
-            "MAX(CASE WHEN rn.node LIKE 'a|%' THEN 1 ELSE 0 END) AS authoritative "
-            f"FROM {rn} rn JOIN (SELECT node, COUNT(*) AS n FROM {rn} GROUP BY node) c "
-            f"ON c.node = rn.node LEFT JOIN {nw} w ON rn.node = 'n||' || w.norm_value "
-            "GROUP BY rn.row_key"
+        strong = case(
+            [
+                (or_all([like(c("rn.node"), "i|%"), like(c("rn.node"), "a|%")]), num(1)),
+                (and_all([like(c("rn.node"), "r|%"), shared.copy()]), num(1)),
+            ],
+            num(0),
         )
-        sizes = f"SELECT label, COUNT(*) AS size FROM {lab} GROUP BY label"
-        score = "CASE WHEN s.strong = 1 OR z.size = 1 THEN 1.0 ELSE s.name_score END"
-        match = "CASE WHEN s.strong = 1 OR z.size = 1 THEN 'exact' ELSE 'name' END"
+        name_score = case([(and_all([like(c("rn.node"), "n||%"), shared.copy()]), c("w.score"))])
+        authoritative = case([(like(c("rn.node"), "a|%"), num(1))], num(0))
+        counts = query([c("node"), _as(count(), "n")], self._t("rn"), group=[c("node")])
+        strength = query(
+            [
+                c("rn.row_key"),
+                _as(func("max", strong), "strong"),
+                _as(func("max", name_score), "name_score"),
+                _as(func("max", authoritative), "authoritative"),
+            ],
+            self._t("rn", "rn"),
+            joins=[
+                join(derived(counts, "c"), _by(("c.node", "rn.node"))),
+                join(
+                    self._t("nw", "w"),
+                    eq(c("rn.node"), _named_by(c("w.norm_value"))),
+                    side="LEFT",
+                ),
+            ],
+            group=[c("rn.row_key")],
+        )
+        sizes = query([c("label"), _as(count(), "size")], self._t("lab"), group=[c("label")])
+
+        def exact() -> exp.Expr:
+            return or_all([eq(c("s.strong"), num(1)), eq(c("z.size"), num(1))])
+
+        score = case([(exact(), num(1.0))], c("s.name_score"))
+        match = case([(exact(), lit("exact"))], lit("name"))
         # REQ-2281 (amended 2026-12-04): a row a rung resolved shares its hub row with another row
         # (an authoritative row is resolved by its key alone); a row alone is unresolved.
-        resolved = "CASE WHEN z.size > 1 OR s.authoritative = 1 THEN TRUE ELSE FALSE END"
-        minted = (
-            f"SELECT l.row_key, {_key(e.name, 'SUBSTRING(l.label, 2)')} AS hub_key, "
-            f"CAST({score} AS DOUBLE PRECISION) AS score, {match} AS match, {resolved} AS resolved "
-            f"FROM {lab} l JOIN ({strength}) s ON s.row_key = l.row_key "
-            f"JOIN ({sizes}) z ON z.label = l.label WHERE l.label NOT LIKE '1r|%'"
+        resolved = case(
+            [(or_all([gt(c("z.size"), num(1)), eq(c("s.authoritative"), num(1))]), boolean(True))],
+            boolean(False),
+        )
+        minted = query(
+            [
+                c("l.row_key"),
+                _as(_key_expr(e.name, _tail(c("l.label"))), "hub_key"),
+                _as(cast(score, "DOUBLE PRECISION"), "score"),
+                _as(match, "match"),
+                _as(resolved, "resolved"),
+            ],
+            self._t("lab", "l"),
+            joins=[
+                join(derived(strength, "s"), _by(("s.row_key", "l.row_key"))),
+                join(derived(sizes, "z"), _by(("z.label", "l.label"))),
+            ],
+            where=like(c("l.label"), "1r|%", negate=True),
         )
         if not e.mints_from_canonical:
             return minted
         # A closed entity's other rows link to the canonical hub row they share a node with, by
         # the earliest rung that reaches one (REQ-2281 amended 2026-12-04), never to one holding a
         # row they conflict with (REQ-2373).
-        obs = self._st("obs")
-        nl = f"SELECT rn.node, l.label FROM {rn} rn JOIN {lab} l ON l.row_key = rn.row_key"
-        candidates = (
-            f"SELECT DISTINCT o.row_key, nl.label, CASE WHEN nl.node LIKE 'n|%' THEN 0 ELSE 1 END "
-            f"AS strong, {_rung_case('nl.node')} AS rung, w.score AS name_score "
-            f"FROM {obs} o JOIN ({nl}) nl "
-            f"ON nl.node = {_node_case('o.')} LEFT JOIN {nw} w ON nl.node = 'n||' || w.norm_value "
-            f"WHERE o.role <> 'attribute' AND o.canon_rank IS NULL "
-            "AND nl.label NOT LIKE '1r|%'"
+        labelled = query(
+            _cs("rn.node", "l.label"),
+            self._t("rn", "rn"),
+            joins=[join(self._t("lab", "l"), _by(("l.row_key", "rn.row_key")))],
         )
-        allowed = (
-            f"SELECT c.* FROM ({candidates}) c WHERE NOT EXISTS (SELECT 1 FROM {lab} m "
-            f"WHERE m.label = c.label AND {self._conflicts('c.row_key', 'm.row_key')})"
+        candidates = query(
+            [
+                c("o.row_key"),
+                c("nl.label"),
+                _as(case([(like(c("nl.node"), "n|%"), num(0))], num(1)), "strong"),
+                _as(_rung(c("nl.node")), "rung"),
+                _as(c("w.score"), "name_score"),
+            ],
+            self._t("obs", "o"),
+            joins=[
+                join(derived(labelled, "nl"), eq(c("nl.node"), _node("o"))),
+                join(
+                    self._t("nw", "w"),
+                    eq(c("nl.node"), _named_by(c("w.norm_value"))),
+                    side="LEFT",
+                ),
+            ],
+            where=and_all(
+                [
+                    neq(c("o.role"), lit("attribute")),
+                    is_null(c("o.canon_rank")),
+                    like(c("nl.label"), "1r|%", negate=True),
+                ]
+            ),
+            distinct=True,
         )
-        linked = (
-            f"SELECT row_key, {_key(e.name, 'SUBSTRING(label, 2)')} AS hub_key, "
-            "CAST(CASE WHEN strong = 1 THEN 1.0 ELSE name_score END AS DOUBLE PRECISION) "
-            "AS score, CASE WHEN strong = 1 THEN 'exact' ELSE 'name' END AS match, "
-            "TRUE AS resolved FROM (SELECT row_key, label, strong, name_score, ROW_NUMBER() OVER "
-            f"(PARTITION BY row_key ORDER BY rung, name_score DESC, label) AS rn "
-            f"FROM ({allowed}) c) b "
-            "WHERE rn = 1"
+        allowed = query(
+            [c("c.*")], derived(candidates, "c"), where=self._unconflicted("lab", "label")
         )
-        return f"{minted} UNION ALL {linked}"
+        ranked = query(
+            [
+                *_cs("row_key", "label", "strong", "name_score"),
+                _as(
+                    row_number(
+                        [c("row_key")], [asc(c("rung")), desc(c("name_score")), asc(c("label"))]
+                    ),
+                    "rn",
+                ),
+            ],
+            derived(allowed, "c"),
+        )
+        strong_one = eq(c("strong"), num(1))
+        linked = query(
+            [
+                c("row_key"),
+                _as(_key_expr(e.name, _tail(c("label"))), "hub_key"),
+                _as(
+                    cast(case([(strong_one, num(1.0))], c("name_score")), "DOUBLE PRECISION"),
+                    "score",
+                ),
+                _as(case([(strong_one.copy(), lit("exact"))], lit("name")), "match"),
+                _as(boolean(True), "resolved"),
+            ],
+            derived(ranked, "b"),
+            where=eq(c("rn"), num(1)),
+        )
+        return union_all([minted, linked])
 
-    def finish(self) -> list[str]:
+    def _into_domains(
+        self,
+        table: Callable[[str], exp.Table],
+        columns: tuple[tuple[str, str], ...],
+        listed: exp.Query,
+        *,
+        replace: bool,
+        distinct: bool = False,
+        where: Iterable[exp.Expr] = (),
+    ) -> list[exp.Expr]:
+        """Each domain's rows of ``listed`` (``x``, or ``c`` where ``where`` filters it) written to
+        its ``table``: created where absent and the entity's last rows removed first
+        (``replace``)."""
+        out: list[exp.Expr] = []
+        alias = "c" if where else "x"
+        held = list(where)
+        for d in self.domains:
+            if replace:
+                out.append(create_table(table(d).copy(), columns))
+                out.append(delete(table(d).copy(), _is("entity", self.entity.name)))
+            rows = query(
+                names(columns),
+                derived(listed.copy(), alias),
+                where=and_all([*(w.copy() for w in held), _is("domain_id", d)]),
+                distinct=distinct,
+            )
+            out.append(insert(table(d).copy(), columns, rows))
+        return out
+
+    def finish(self) -> list[exp.Expr | str]:
         """Every statement after the labels settle: links, hub, values, the vetoed pairs, the
         name weights, the candidates of names too common to merge, then (for a closed entity) the
-        unmatched rows and (with a threshold) the fuzzy candidates."""
+        unmatched rows and (with a threshold) the fuzzy candidates. The hub's, the values', the
+        weights' and the blocks' statements are still written as text (their own job, REQ-913)."""
         e = self.entity
-        obs, row, link = self._st("obs"), self._st("row"), self._st("link")
         # The second pass's last rung settles here (:meth:`next_stage`).
-        out = [*self._settle(), *self._final_labels(), f"CREATE TABLE {row} AS {self._rows()}"]
-        linked = (
-            f"SELECT o.entity, r.hub_key, o.source_ref, o.source_table, o.source_column, "
-            "o.raw_value, o.norm_value, o.role, o.key_space, o.row_key, r.score, r.match, "
-            f"o.seen_at, o.domain_id, o.canon_rank, r.resolved FROM {obs} o JOIN {row} r "
-            f"ON r.row_key = o.row_key WHERE o.role <> {_lit(LOCATOR)}"
+        out: list[exp.Expr | str] = [
+            *self._settle(),
+            *self._final_labels(),
+            create_as(self._t("row"), self._rows()),
+        ]
+        linked: exp.Query = query(
+            _cs(
+                "o.entity",
+                "r.hub_key",
+                "o.source_ref",
+                "o.source_table",
+                "o.source_column",
+                "o.raw_value",
+                "o.norm_value",
+                "o.role",
+                "o.key_space",
+                "o.row_key",
+                "r.score",
+                "r.match",
+                "o.seen_at",
+                "o.domain_id",
+                "o.canon_rank",
+                "r.resolved",
+            ),
+            self._t("obs", "o"),
+            joins=[join(self._t("row", "r"), _by(("r.row_key", "o.row_key")))],
+            where=neq(c("o.role"), lit(LOCATOR)),
         )
-        withheld = _withheld(self.exclusions)
+        withheld = _not_withheld(self.exclusions)
         if withheld:
-            linked = f"SELECT * FROM ({linked}) k WHERE NOT ({withheld})"
-        out.append(f"CREATE TABLE {link} AS {linked}")
+            linked = query([exp.Star()], derived(linked, "k"), where=withheld[0])
+        out.append(create_as(self._t("link"), linked))
         for d in self.domains:
-            ref = self.targets.link_ref(d)
-            out.append(_create(ref, LINK_COLUMNS))
-            out.append(f"DELETE FROM {ref} WHERE entity = {_lit(e.name)}")
-            out.append(
-                f"INSERT INTO {ref} ({_cols(LINK_COLUMNS)}) SELECT {_cols(LINK_COLUMNS)} "
-                f"FROM {link} WHERE domain_id = {_lit(d)}"
-            )
+            table = self.targets.link_table(d)
+            out.append(create_table(table.copy(), LINK_COLUMNS))
+            out.append(delete(table.copy(), _is("entity", e.name)))
+            rows = query(names(LINK_COLUMNS), self._t("link"), where=_is("domain_id", d))
+            out.append(insert(table.copy(), LINK_COLUMNS, rows))
         out.extend(self._hub())
         out.extend(self._values())
         out.extend(self._vetoes())
@@ -1155,110 +1658,358 @@ class Resolution:
             out.extend(self._unmatched())
         if e.fuzzy_threshold is not None:
             out.extend(self._fuzzy())
-        out.extend(f"DROP TABLE IF EXISTS {ref}" for ref in self.stages())
+        out.extend(drop(t) for t in self.stages())
         return out
 
-    def _vetoed_pairs(self) -> str:
+    def _vetoed_pairs(self) -> exp.Query:
         """REQ-2373: every vetoed pair (row keys, kind, the node it would have joined by, score
         0): the first pass's, and for a closed entity each other row's conflict with a row of the
         canonical hub row it shares a node with."""
-        pairs = f"SELECT a_key, b_key, key_space, joined_by, score FROM {self._st('pair')} "
-        pairs += "WHERE score = 0"
+        pairs = query(
+            _cs("a_key", "b_key", "key_space", "joined_by", "score"),
+            self._t("pair"),
+            where=eq(c("score"), num(0)),
+        )
         if not self.entity.mints_from_canonical:
             return pairs
-        obs, rn, lab, ids = self._st("obs"), self._st("rn"), self._st("lab"), self._st("ids")
-        shared = (
-            f"SELECT DISTINCT o.row_key AS a_key, m.row_key AS b_key, SUBSTRING(l.label, 2) "
-            f"AS joined_by FROM {obs} o JOIN {rn} r ON r.node = {_node_case('o.')} "
-            f"JOIN {lab} l ON l.row_key = r.row_key JOIN {lab} m ON m.label = l.label "
-            "WHERE o.role <> 'attribute' AND o.canon_rank IS NULL"
+        shared = query(
+            [
+                _as(c("o.row_key"), "a_key"),
+                _as(c("m.row_key"), "b_key"),
+                _as(_tail(c("l.label")), "joined_by"),
+            ],
+            self._t("obs", "o"),
+            joins=[
+                join(self._t("rn", "r"), eq(c("r.node"), _node("o"))),
+                join(self._t("lab", "l"), _by(("l.row_key", "r.row_key"))),
+                join(self._t("lab", "m"), _by(("m.label", "l.label"))),
+            ],
+            where=and_all([neq(c("o.role"), lit("attribute")), is_null(c("o.canon_rank"))]),
+            distinct=True,
         )
-        kinds = (
-            f"SELECT DISTINCT s.a_key, s.b_key, x.key_space, s.joined_by FROM ({shared}) s "
-            f"JOIN {ids} x ON x.row_key = s.a_key JOIN {ids} y ON y.row_key = s.b_key "
-            "AND y.domain_id = x.domain_id AND y.key_space = x.key_space"
+        kinds = query(
+            _cs("s.a_key", "s.b_key", "x.key_space", "s.joined_by"),
+            derived(shared, "s"),
+            joins=[
+                join(self._t("ids", "x"), _by(("x.row_key", "s.a_key"))),
+                join(
+                    self._t("ids", "y"),
+                    _by(
+                        ("y.row_key", "s.b_key"),
+                        ("y.domain_id", "x.domain_id"),
+                        ("y.key_space", "x.key_space"),
+                    ),
+                ),
+            ],
+            distinct=True,
         )
-        disjoint = (
-            f"SELECT a_key, b_key, key_space, joined_by, CAST(0.0 AS DOUBLE PRECISION) AS score "
-            f"FROM ({kinds}) k WHERE NOT EXISTS (SELECT 1 FROM {ids} x JOIN {ids} y "
-            "ON y.key_space = x.key_space AND y.norm_value = x.norm_value "
-            "WHERE x.row_key = k.a_key AND y.row_key = k.b_key AND x.key_space = k.key_space)"
+        sharing = exists(
+            query(
+                [num(1)],
+                self._t("ids", "x"),
+                joins=[
+                    join(
+                        self._t("ids", "y"),
+                        _by(("y.key_space", "x.key_space"), ("y.norm_value", "x.norm_value")),
+                    )
+                ],
+                where=_by(
+                    ("x.row_key", "k.a_key"),
+                    ("y.row_key", "k.b_key"),
+                    ("x.key_space", "k.key_space"),
+                ),
+            )
         )
-        return f"{pairs} UNION ALL {disjoint}"
+        disjoint = query(
+            [
+                *_cs("a_key", "b_key", "key_space", "joined_by"),
+                _as(cast(num(0.0), "DOUBLE PRECISION"), "score"),
+            ],
+            derived(kinds, "k"),
+            where=not_(sharing),
+        )
+        return union_all([pairs, disjoint])
 
-    def _vetoes(self) -> list[str]:
+    def _vetoes(self) -> list[exp.Expr]:
         """REQ-2373: each domain's vetoed pairs of ``entity``, with both rows' hub keys, tables,
         identifier columns and values, names and row keys, replacing the entity's last ones."""
         e = self.entity
-        obs, row = self._st("obs"), self._st("row")
-        name = (
-            "SELECT row_key, raw_value AS name FROM (SELECT row_key, raw_value, ROW_NUMBER() "
-            f"OVER (PARTITION BY row_key ORDER BY raw_value) AS rn FROM {obs} "
-            "WHERE role = 'name') n WHERE rn = 1"
+        numbered = query(
+            [
+                *_cs("row_key", "raw_value"),
+                _as(row_number([c("row_key")], [asc(c("raw_value"))]), "rn"),
+            ],
+            self._t("obs"),
+            where=_is("role", "name"),
         )
-        pairs = self._vetoed_pairs()
-        both = (
-            f"SELECT a_key, b_key, key_space, joined_by, score FROM ({pairs}) p UNION ALL "
-            f"SELECT b_key, a_key, key_space, joined_by, score FROM ({pairs}) q"
+        name = query(
+            [c("row_key"), _as(c("raw_value"), "name")],
+            derived(numbered, "n"),
+            where=eq(c("rn"), num(1)),
         )
-        sides = []
-        for side, key in (("a", "v.a_key"), ("b", "v.b_key")):
-            sides.append(
-                f"LEFT JOIN {row} {side}r ON {side}r.row_key = {key} "
-                f"JOIN {obs} {side}o ON {side}o.row_key = {key} AND {side}o.role = 'identifier' "
-                f"AND {side}o.key_space = v.key_space "
-                f"LEFT JOIN ({name}) {side}n ON {side}n.row_key = {key}"
-            )
-        listed = (
-            f"SELECT DISTINCT {_lit(e.name)} AS entity, v.key_space, v.joined_by, v.score, "
-            + ", ".join(
-                f"{s}r.hub_key AS {s}_hub_key, {s}o.source_table AS {s}_source_table, "
-                f"{s}o.source_column AS {s}_source_column, {s}o.raw_value AS {s}_raw_value, "
-                f"{s}n.name AS {s}_name, {s}o.row_key AS {s}_row_key"
-                for s in ("a", "b")
-            )
-            + f", ao.domain_id FROM ({both}) v "
-            + " ".join(sides)
+        both = union_all(
+            [
+                query(
+                    _cs("a_key", "b_key", "key_space", "joined_by", "score"),
+                    derived(self._vetoed_pairs(), "p"),
+                ),
+                query(
+                    _cs("b_key", "a_key", "key_space", "joined_by", "score"),
+                    derived(self._vetoed_pairs(), "q"),
+                ),
+            ]
+        )
+        joins: list[exp.Join] = []
+        columns: list[exp.Expr] = [
+            _as(lit(e.name), "entity"),
+            *_cs("v.key_space", "v.joined_by", "v.score"),
+        ]
+        for s in ("a", "b"):
+            key = f"v.{s}_key"
+            joins += [
+                join(self._t("row", f"{s}r"), _by((f"{s}r.row_key", key)), side="LEFT"),
+                join(
+                    self._t("obs", f"{s}o"),
+                    and_all(
+                        [
+                            eq(c(f"{s}o.row_key"), c(key)),
+                            _is(f"{s}o.role", "identifier"),
+                            eq(c(f"{s}o.key_space"), c("v.key_space")),
+                        ]
+                    ),
+                ),
+                join(derived(name.copy(), f"{s}n"), _by((f"{s}n.row_key", key)), side="LEFT"),
+            ]
+            columns += [
+                _as(c(f"{s}r.hub_key"), f"{s}_hub_key"),
+                _as(c(f"{s}o.source_table"), f"{s}_source_table"),
+                _as(c(f"{s}o.source_column"), f"{s}_source_column"),
+                _as(c(f"{s}o.raw_value"), f"{s}_raw_value"),
+                _as(c(f"{s}n.name"), f"{s}_name"),
+                _as(c(f"{s}o.row_key"), f"{s}_row_key"),
+            ]
+        listed = query(
+            [*columns, c("ao.domain_id")],
+            derived(both, "v"),
+            joins=joins,
             # Each pair of values once, the lesser first.
-            + " WHERE ao.norm_value < bo.norm_value"
+            where=lt(c("ao.norm_value"), c("bo.norm_value")),
+            distinct=True,
         )
-        out: list[str] = []
-        for d in self.domains:
-            ref = self.targets.veto_ref(d)
-            out.append(_create(ref, VETO_COLUMNS))
-            out.append(f"DELETE FROM {ref} WHERE entity = {_lit(e.name)}")
-            out.append(
-                f"INSERT INTO {ref} ({_cols(VETO_COLUMNS)}) SELECT {_cols(VETO_COLUMNS)} "
-                f"FROM ({listed}) x WHERE domain_id = {_lit(d)}"
-            )
-        return out
+        return self._into_domains(self.targets.veto_ref, VETO_COLUMNS, listed, replace=True)
 
-    def _alias_listing(self) -> list[str]:
+    def _alias_listing(self) -> list[exp.Expr]:
         """REQ-2281 (amended 2026-12-03): each domain's column aliases of ``entity`` -- each alias
         with every name a row holding it has, its column and a spelling of it, and whether it
         maps to two different names (listed for a steward, resolving to neither) -- replacing the
         entity's last ones: what Context Health and the text scanner's vocabulary read."""
-        e = self.entity
-        raw, als = self._st("raw"), self._st("als")
-        listed = (
-            f"SELECT a.entity, a.norm_value AS alias, n.norm_value AS canonical, a.source_ref, "
-            "a.source_table, a.source_column, MIN(a.raw_value) AS raw_value, "
-            f"m.canonicals > 1 AS conflict, a.domain_id FROM {raw} a JOIN {raw} n "
-            "ON n.row_key = a.row_key AND n.role = 'name' "
-            f"JOIN {als} m ON m.alias = a.norm_value AND n.norm_value <> a.norm_value "
-            "WHERE a.role = 'alias' GROUP BY a.entity, a.norm_value, n.norm_value, a.source_ref, "
-            "a.source_table, a.source_column, m.canonicals, a.domain_id"
+        listed = query(
+            [
+                c("a.entity"),
+                _as(c("a.norm_value"), "alias"),
+                _as(c("n.norm_value"), "canonical"),
+                *_cs("a.source_ref", "a.source_table", "a.source_column"),
+                _as(func("min", c("a.raw_value")), "raw_value"),
+                _as(gt(c("m.canonicals"), num(1)), "conflict"),
+                c("a.domain_id"),
+            ],
+            self._t("raw", "a"),
+            joins=[
+                join(
+                    self._t("raw", "n"),
+                    and_all([eq(c("n.row_key"), c("a.row_key")), _is("n.role", "name")]),
+                ),
+                join(
+                    self._t("als", "m"),
+                    and_all(
+                        [
+                            eq(c("m.alias"), c("a.norm_value")),
+                            neq(c("n.norm_value"), c("a.norm_value")),
+                        ]
+                    ),
+                ),
+            ],
+            where=_is("a.role", "alias"),
+            group=_cs(
+                "a.entity",
+                "a.norm_value",
+                "n.norm_value",
+                "a.source_ref",
+                "a.source_table",
+                "a.source_column",
+                "m.canonicals",
+                "a.domain_id",
+            ),
         )
-        out: list[str] = []
-        for d in self.domains:
-            ref = self.targets.aliases_ref(d)
-            out.append(_create(ref, ALIAS_COLUMNS))
-            out.append(f"DELETE FROM {ref} WHERE entity = {_lit(e.name)}")
-            out.append(
-                f"INSERT INTO {ref} ({_cols(ALIAS_COLUMNS)}) SELECT {_cols(ALIAS_COLUMNS)} "
-                f"FROM ({listed}) x WHERE domain_id = {_lit(d)}"
+        return self._into_domains(self.targets.aliases_ref, ALIAS_COLUMNS, listed, replace=True)
+
+    def _candidate_link(self, hub: str, score: exp.Expr, match: str) -> list[exp.Expr]:
+        """A link row's columns from link ``l``, with hub row ``hub``'s key, ``score`` and
+        ``match``."""
+        return [
+            c("l.entity"),
+            c(f"{hub}.hub_key"),
+            *_cs(
+                "l.source_ref",
+                "l.source_table",
+                "l.source_column",
+                "l.raw_value",
+                "l.norm_value",
+                "l.role",
+                "l.key_space",
+                "l.row_key",
+            ),
+            _as(cast(score, "DOUBLE PRECISION"), "score"),
+            _as(lit(match), "match"),
+            *_cs("l.seen_at", "l.domain_id"),
+        ]
+
+    def _common(self) -> list[exp.Expr]:
+        """REQ-2372: each name too common to merge (its frequency above the entity's
+        threshold), linked as a scored candidate (``candidate``) to every other hub row holding a
+        row of the same name, scored by its exact band. A candidate never merges; an excluded
+        link is never written as one, nor one between rows that conflict (REQ-2373), nor one of a
+        row a deterministic rung resolved (REQ-2281 amended 2026-12-04)."""
+        holders = query(
+            _cs("hub_key", "norm_value"), self._t("link"), where=_is("role", "name"), distinct=True
+        )
+        scored = query(
+            self._candidate_link("o", c("w.score"), "candidate"),
+            self._t("link", "l"),
+            joins=[
+                join(
+                    self._t("nw", "w"),
+                    and_all([eq(c("w.norm_value"), c("l.norm_value")), not_(c("w.merges"))]),
+                ),
+                join(
+                    derived(holders, "o"),
+                    and_all(
+                        [
+                            eq(c("o.norm_value"), c("l.norm_value")),
+                            neq(c("o.hub_key"), c("l.hub_key")),
+                        ]
+                    ),
+                ),
+            ],
+            where=and_all([_is("l.role", "name"), not_(c("l.resolved"))]),
+        )
+        where = [self._unconflicted("link", "hub_key"), *_not_withheld(self.exclusions)]
+        return self._into_domains(
+            self.targets.link_table, LINK_COLUMNS, scored, replace=False, distinct=True, where=where
+        )
+
+    def _in_service(self) -> exp.Select:
+        """The entity's hub rows in service that have a name."""
+        return query(
+            _cs("hub_key", "norm_name"),
+            self.targets.hub_table(self.entity.name).copy(),
+            where=and_all(
+                [
+                    eq(c("retired"), boolean(False)),
+                    eq(c("excluded"), boolean(False)),
+                    is_not_null(c("norm_name")),
+                ]
+            ),
+        )
+
+    def _unmatched(self) -> list[exp.Expr]:
+        """REQ-2281 (amended 2026-12-01): a closed entity's rows that link to no canonical hub
+        row, each listed with its best candidate (by name similarity) among the hub rows sharing
+        a block with it (REQ-2374) and that score."""
+
+        def rows() -> exp.Select:
+            linked = exists(
+                query([num(1)], self._t("row", "r"), where=_by(("r.row_key", "o.row_key")))
             )
-        return out
+            return query(
+                [c("o.*")],
+                self._t("obs", "o"),
+                where=and_all(
+                    [
+                        not_(in_values(c("o.role"), [lit("attribute"), lit(LOCATOR)])),
+                        not_(linked),
+                    ]
+                ),
+            )
+
+        sim = similarity_expr(c("u.norm_value"), c("h.norm_name"))
+        # REQ-2372: scored by the band the two names agree in, against the candidate's name.
+        scored = query(
+            [
+                c("u.row_key"),
+                c("h.hub_key"),
+                _as(pair_score_expr(sim, "w"), "score"),
+                _as(row_number([c("u.row_key")], [desc(sim.copy()), asc(c("h.hub_key"))]), "rn"),
+            ],
+            derived(rows(), "u"),
+            joins=[
+                join(self._t("cand", "p"), _by(("p.row_key", "u.row_key"))),
+                join(derived(self._in_service(), "h"), _by(("h.hub_key", "p.hub_key"))),
+                join(self._t("nw", "w"), _by(("w.norm_value", "h.norm_name"))),
+            ],
+            where=_is("u.role", "name"),
+        )
+        best = query(
+            _cs("row_key", "hub_key", "score"), derived(scored, "c"), where=eq(c("rn"), num(1))
+        )
+        listed = query(
+            [
+                c("u.entity"),
+                c("b.hub_key"),
+                *_cs(
+                    "u.source_ref",
+                    "u.source_table",
+                    "u.source_column",
+                    "u.raw_value",
+                    "u.norm_value",
+                    "u.role",
+                    "u.key_space",
+                    "u.row_key",
+                ),
+                _as(cast(c("b.score"), "DOUBLE PRECISION"), "score"),
+                _as(lit("unmatched"), "match"),
+                *_cs("u.seen_at", "u.domain_id"),
+            ],
+            derived(rows(), "u"),
+            joins=[join(derived(best, "b"), _by(("b.row_key", "u.row_key")), side="LEFT")],
+        )
+        return self._into_domains(self.targets.link_table, LINK_COLUMNS, listed, replace=False)
+
+    def _fuzzy(self) -> list[exp.Expr]:
+        """REQ-2281 MATCHING: each name linked to a hub row, also linked as a scored candidate to
+        every other in-service hub row sharing a block with its row (REQ-2374) whose name is
+        similar enough (``fuzzy_threshold``), scored
+        by the Levenshtein similarity band the two names agree in against the frequency of the
+        candidate's name (REQ-2372). A candidate never merges; an excluded link is never written
+        as one, nor one between rows that conflict (REQ-2373). Only a row no deterministic rung
+        resolved is ever a candidate (REQ-2281 amended 2026-12-04)."""
+        e = self.entity
+        assert e.fuzzy_threshold is not None
+        sim = similarity_expr(c("l.norm_value"), c("h.norm_name"))
+        scored = query(
+            [*self._candidate_link("h", pair_score_expr(sim, "w"), "fuzzy"), _as(sim, "sim")],
+            self._t("link", "l"),
+            joins=[
+                join(self._t("cand", "p"), _by(("p.row_key", "l.row_key"))),
+                join(
+                    derived(self._in_service(), "h"),
+                    and_all(
+                        [eq(c("h.hub_key"), c("p.hub_key")), neq(c("h.hub_key"), c("l.hub_key"))]
+                    ),
+                ),
+                join(self._t("nw", "w"), _by(("w.norm_value", "h.norm_name"))),
+            ],
+            where=and_all([_is("l.role", "name"), not_(c("l.resolved"))]),
+        )
+        where = [
+            gte(c("sim"), num(float(e.fuzzy_threshold))),
+            lt(c("sim"), num(1)),
+            self._unconflicted("link", "hub_key"),
+            *_not_withheld(self.exclusions),
+        ]
+        return self._into_domains(
+            self.targets.link_table, LINK_COLUMNS, scored, replace=False, distinct=True, where=where
+        )
 
     def _hub(self) -> list[str]:
         e = self.entity
@@ -1368,38 +2119,6 @@ class Resolution:
             )
         return out
 
-    def _common(self) -> list[str]:
-        """REQ-2372: each name too common to merge (its frequency above the entity's
-        threshold), linked as a scored candidate (``candidate``) to every other hub row holding a
-        row of the same name, scored by its exact band. A candidate never merges; an excluded
-        link is never written as one, nor one between rows that conflict (REQ-2373), nor one of a
-        row a deterministic rung resolved (REQ-2281 amended 2026-12-04)."""
-        link, nw = self._st("link"), self._st("nw")
-        scored = (
-            "SELECT l.entity, o.hub_key, l.source_ref, l.source_table, l.source_column, "
-            "l.raw_value, l.norm_value, l.role, l.key_space, l.row_key, "
-            "CAST(w.score AS DOUBLE PRECISION) AS score, 'candidate' AS match, l.seen_at, "
-            f"l.domain_id FROM {link} l JOIN {nw} w ON w.norm_value = l.norm_value "
-            f"AND NOT w.merges JOIN (SELECT DISTINCT hub_key, norm_value FROM {link} "
-            "WHERE role = 'name') o ON o.norm_value = l.norm_value AND o.hub_key <> l.hub_key "
-            "WHERE l.role = 'name' AND NOT l.resolved"
-        )
-        where = (
-            f"NOT EXISTS (SELECT 1 FROM {link} m WHERE m.hub_key = c.hub_key "
-            f"AND {self._conflicts('c.row_key', 'm.row_key')})"
-        )
-        withheld = _withheld(self.exclusions)
-        if withheld:
-            where += f" AND NOT ({withheld})"
-        out: list[str] = []
-        for d in self.domains:
-            ref = self.targets.link_ref(d)
-            out.append(
-                f"INSERT INTO {ref} ({_cols(LINK_COLUMNS)}) SELECT DISTINCT {_cols(LINK_COLUMNS)} "
-                f"FROM ({scored}) c WHERE {where} AND domain_id = {_lit(d)}"
-            )
-        return out
-
     def _blocking(self) -> list[str]:
         """REQ-2374: each row's blocks (``blk``: row, domain, key, value), the candidate hub rows
         of each row (``cand``: the hub rows holding a row of a block of its, by an equi-join on
@@ -1453,84 +2172,6 @@ class Resolution:
                 f"s.block_value, s.size, {limit} FROM ({over}) s WHERE EXISTS (SELECT 1 FROM {blk} "
                 "x WHERE x.block_key = s.block_key AND x.block_value = s.block_value "
                 f"AND x.domain_id = {_lit(d)})"
-            )
-        return out
-
-    def _unmatched(self) -> list[str]:
-        """REQ-2281 (amended 2026-12-01): a closed entity's rows that link to no canonical hub
-        row, each listed with its best candidate (by name similarity) among the hub rows sharing
-        a block with it (REQ-2374) and that score."""
-        e = self.entity
-        obs, row = self._st("obs"), self._st("row")
-        hub = self.targets.hub_ref(e.name)
-        rows = (
-            f"SELECT o.* FROM {obs} o WHERE o.role NOT IN ('attribute', {_lit(LOCATOR)}) "
-            f"AND NOT EXISTS (SELECT 1 FROM {row} r WHERE r.row_key = o.row_key)"
-        )
-        sim = similarity_sql("u.norm_value", "h.norm_name")
-        # REQ-2372: scored by the band the two names agree in, against the candidate's name.
-        best = (
-            "SELECT row_key, hub_key, score FROM (SELECT u.row_key, h.hub_key, "
-            f"{pair_score_sql(sim, 'w')} AS score, ROW_NUMBER() OVER "
-            f"(PARTITION BY u.row_key ORDER BY {sim} DESC, h.hub_key) AS rn "
-            f"FROM ({rows}) u JOIN {self._st('cand')} p ON p.row_key = u.row_key "
-            f"JOIN (SELECT hub_key, norm_name FROM {hub} WHERE retired = FALSE "
-            "AND excluded = FALSE AND norm_name IS NOT NULL) h ON h.hub_key = p.hub_key "
-            f"JOIN {self._st('nw')} w ON w.norm_value = h.norm_name "
-            "WHERE u.role = 'name') c WHERE rn = 1"
-        )
-        listed = (
-            "SELECT u.entity, b.hub_key, u.source_ref, u.source_table, u.source_column, "
-            "u.raw_value, u.norm_value, u.role, u.key_space, u.row_key, "
-            "CAST(b.score AS DOUBLE PRECISION) AS score, 'unmatched' AS match, "
-            f"u.seen_at, u.domain_id FROM ({rows}) u LEFT JOIN ({best}) b ON b.row_key = u.row_key"
-        )
-        out: list[str] = []
-        for d in self.domains:
-            ref = self.targets.link_ref(d)
-            out.append(
-                f"INSERT INTO {ref} ({_cols(LINK_COLUMNS)}) SELECT {_cols(LINK_COLUMNS)} "
-                f"FROM ({listed}) x WHERE domain_id = {_lit(d)}"
-            )
-        return out
-
-    def _fuzzy(self) -> list[str]:
-        """REQ-2281 MATCHING: each name linked to a hub row, also linked as a scored candidate to
-        every other in-service hub row sharing a block with its row (REQ-2374) whose name is
-        similar enough (``fuzzy_threshold``), scored
-        by the Levenshtein similarity band the two names agree in against the frequency of the
-        candidate's name (REQ-2372). A candidate never merges; an excluded link is never written
-        as one, nor one between rows that conflict (REQ-2373). Only a row no deterministic rung
-        resolved is ever a candidate (REQ-2281 amended 2026-12-04)."""
-        e = self.entity
-        assert e.fuzzy_threshold is not None
-        link, hub = self._st("link"), self.targets.hub_ref(e.name)
-        sim = similarity_sql("l.norm_value", "h.norm_name")
-        scored = (
-            "SELECT l.entity, h.hub_key, l.source_ref, l.source_table, l.source_column, "
-            "l.raw_value, l.norm_value, l.role, l.key_space, l.row_key, "
-            f"CAST({pair_score_sql(sim, 'w')} AS DOUBLE PRECISION) AS score, 'fuzzy' AS match, "
-            f"l.seen_at, l.domain_id, {sim} AS sim FROM {link} l "
-            f"JOIN {self._st('cand')} p ON p.row_key = l.row_key "
-            f"JOIN (SELECT hub_key, norm_name FROM {hub} WHERE retired = FALSE "
-            "AND excluded = FALSE AND norm_name IS NOT NULL) h ON h.hub_key = p.hub_key "
-            "AND h.hub_key <> l.hub_key "
-            f"JOIN {self._st('nw')} w ON w.norm_value = h.norm_name WHERE l.role = 'name' "
-            "AND NOT l.resolved"
-        )
-        where = (
-            f"sim >= {float(e.fuzzy_threshold)!r} AND sim < 1 AND NOT EXISTS (SELECT 1 FROM {link} "
-            f"m WHERE m.hub_key = c.hub_key AND {self._conflicts('c.row_key', 'm.row_key')})"
-        )
-        withheld = _withheld(self.exclusions)
-        if withheld:
-            where += f" AND NOT ({withheld})"
-        out: list[str] = []
-        for d in self.domains:
-            ref = self.targets.link_ref(d)
-            out.append(
-                f"INSERT INTO {ref} ({_cols(LINK_COLUMNS)}) SELECT DISTINCT {_cols(LINK_COLUMNS)} "
-                f"FROM ({scored}) c WHERE {where} AND domain_id = {_lit(d)}"
             )
         return out
 

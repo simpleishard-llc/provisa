@@ -45,12 +45,15 @@ TARGETS = BuildTargets(
     hub_ref=lambda entity: f'"hub_{entity}"',
     link_ref=lambda domain: f'"links_{domain}"',
     stage_ref=lambda name: f'"stage_{name}"',
-    obs_ref=lambda domain: f'"obs_{domain}"',
+    obs_ref=lambda domain: exp.table_(f"obs_{domain}", quoted=True),
     values_ref=lambda entity: f'"values_{entity}"',
-    veto_ref=lambda domain: f'"vetoes_{domain}"',
+    veto_ref=lambda domain: exp.table_(f"vetoes_{domain}", quoted=True),
     weights_ref=lambda domain: f'"weights_{domain}"',
     blocks_ref=lambda domain: f'"blocks_{domain}"',
-    aliases_ref=lambda domain: f'"aliases_{domain}"',
+    aliases_ref=lambda domain: exp.table_(f"aliases_{domain}", quoted=True),
+    hub_table=lambda entity: exp.table_(f"hub_{entity}", quoted=True),
+    link_table=lambda domain: exp.table_(f"links_{domain}", quoted=True),
+    stage_table=lambda name: exp.table_(f"stage_{name}", quoted=True),
 )
 PARTY = Entity(name="party")
 
@@ -143,7 +146,7 @@ def _refresh(
         _run(con, statements)
         for _ in range(MAX_ROUNDS):
             _run(con, resolution.step())
-            [(moved,)] = con.execute(transpiled([resolution.changed_sql()], "duckdb")[0]).fetchall()
+            [(moved,)] = con.execute(transpiled([resolution.changed()], "duckdb")[0]).fetchall()
             _run(con, resolution.advance())
             if moved == 0:
                 break
