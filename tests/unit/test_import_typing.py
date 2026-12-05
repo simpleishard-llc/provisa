@@ -17,6 +17,7 @@ import pytest
 from provisa.api.admin.import_typing import type_imported_columns
 from provisa.core.models import Column, ProvisaConfig, Source, SourceType, Table
 from provisa.import_shared.warnings import WarningCollector
+from tests.bound_statements import Binds
 
 _SCHEMA = {
     ("public", "albums"): [("id", "integer"), ("title", "text"), ("artist_id", "integer")],
@@ -24,8 +25,12 @@ _SCHEMA = {
 }
 
 
-class _Pool:
-    def __init__(self, reachable=True):
+class _Pool(Binds):
+    """A PostgreSQL source's pool: each statement lowered for it and written for psycopg."""
+
+    def __init__(self, reachable=True, source_type="postgresql"):
+        super().__init__(source_type)
+        self.statements = []
         self.reachable = reachable
         self.added: list[str] = []
         self.closed = False
@@ -38,13 +43,15 @@ class _Pool:
     def has(self, source_id):
         return source_id in self.added
 
-    async def execute(self, source_id, sql, params):
+    async def execute(self, source_id, statement):
+        self.statements.append(statement)
         for (schema, table), cols in _SCHEMA.items():
-            if params == [schema, table]:
-                # PostgreSQL's catalog row: name, data_type, udt_name, format_type, typtype.
-                return SimpleNamespace(rows=[(n, t, t, t, "b") for n, t in cols])
-            if f"'{schema}'" in sql and f"'{table}'" in sql:
+            if list(statement.values) != [schema, table]:
+                continue
+            if statement.text.startswith("SELECT column_name, data_type FROM"):
                 return SimpleNamespace(rows=cols)
+            # PostgreSQL's catalog row: name, data_type, udt_name, format_type, typtype.
+            return SimpleNamespace(rows=[(n, t, t, t, "b") for n, t in cols])
         return SimpleNamespace(rows=[])
 
     async def close_all(self):
@@ -175,12 +182,13 @@ async def test_non_sql_sources_and_typed_tables_open_no_pool():
 class _FunctionPool(_Pool):
     """A database whose catalog holds ``public.search_albums(search text)`` returning albums."""
 
-    async def execute(self, source_id, sql, params):
-        if "FROM pg_proc" in sql:
-            if "'search_albums'" in sql:
+    async def execute(self, source_id, statement):
+        if "FROM pg_proc" in statement.text:
+            self.statements.append(statement)
+            if list(statement.values) == ["public", "search_albums"]:
                 return SimpleNamespace(rows=[("public", "albums", ["search"], ["text"])])
             return SimpleNamespace(rows=[])
-        return await super().execute(source_id, sql, params)
+        return await super().execute(source_id, statement)
 
 
 def _albums():
@@ -236,3 +244,54 @@ async def test_a_tracked_function_on_an_unreached_source_is_left_to_redo():
     await type_imported_columns(cfg, collector, pool_factory=lambda: _FunctionPool(False))
     assert not cfg.functions
     assert {w.category for w in collector.warnings} == {"sources", "functions"}
+
+
+@pytest.mark.asyncio
+async def test_a_tracked_function_is_looked_up_with_its_names_as_values():
+    """REQ-913: the catalog read binds the schema and function name as values; neither is
+    written into the statement's text."""
+    cfg = _config([_albums()])
+    collector = WarningCollector()
+    collector.pending_functions.append(_pending("search_albums"))
+    pool = _FunctionPool()
+    await type_imported_columns(cfg, collector, pool_factory=lambda: pool)
+    (statement,) = [s for s in pool.statements if "pg_proc" in s.text]
+    assert statement.values == ("public", "search_albums")
+    assert "search_albums" not in statement.text and "%(p2)s" in statement.text
+
+
+@pytest.mark.asyncio
+async def test_a_mysql_table_is_typed_with_its_names_as_values():
+    """REQ-913: a MySQL source's columns are read from information_schema, the statement lowered
+    for MySQL and written for its driver with the schema and table as values."""
+    cfg = ProvisaConfig(
+        sources=[
+            Source(
+                id="shop",
+                type=SourceType.mysql,
+                host="h",
+                port=1,
+                database="d",
+                username="u",
+                password="p",
+            )
+        ],
+        domains=[],
+        tables=[
+            Table(
+                source_id="shop",
+                domain_id="music",
+                schema_name="public",
+                table_name="artists",
+                columns=[Column(name="name", visible_to=["user"])],
+            )
+        ],
+        roles=[],
+    )
+    pool = _Pool(source_type="mysql")
+    col = WarningCollector()
+    await type_imported_columns(cfg, col, pool_factory=lambda: pool)
+    assert cfg.tables[0].columns[0].data_type == "text"
+    (statement,) = pool.statements
+    assert statement.values == ("public", "artists")
+    assert "'artists'" not in statement.text and statement.text.count("%s") == 2
