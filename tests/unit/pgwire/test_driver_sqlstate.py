@@ -142,3 +142,35 @@ def test_an_unmapped_exasol_code_stays_exasol_s():
     answered = postgres_error(_exasol_chain("42000", "syntax error, unexpected IDENTIFIER_"))
     assert answered is not None
     assert (answered.sqlstate, str(answered)) == ("42000", "syntax error, unexpected IDENTIFIER_")
+
+
+# A source's failure re-raised from itself -- trino_flight._batches raises engine_error(exc) from
+# exc, and engine_error returns a non-ADBC error (pyarrow's ArrowInvalid) unchanged -- is its own
+# cause. Walking that chain looped until the request's deadline, once per such error, and the trino
+# legs of functions run 47455860441 ran out of their 6300s.
+
+
+def _caused_by_itself() -> Exception:
+    error = ValueError("Value cannot be cast to timestamp: infinity")
+    try:
+        try:
+            raise error
+        except ValueError as exc:
+            raise exc from exc
+    except ValueError as raised:
+        return raised
+
+
+def test_an_error_that_is_its_own_cause_is_walked_once():
+    error = _caused_by_itself()
+    assert error.__cause__ is error
+    assert postgres_error(error) is None
+    assert _sqlstate_of(error) == "XX000"
+
+
+def test_a_chain_that_returns_to_an_earlier_error_is_walked_once():
+    outer = RuntimeError("statement failed")
+    inner = ValueError("no code")
+    outer.__cause__ = inner
+    inner.__cause__ = outer
+    assert postgres_error(outer) is None

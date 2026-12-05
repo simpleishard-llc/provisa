@@ -113,9 +113,14 @@ def _driver_message(error: BaseException) -> str:
 
 
 def postgres_error(error: Exception) -> PostgresError | None:
-    """PostgreSQL's own error, as a statement it ran raised it; None for anything else."""
+    """PostgreSQL's own error, as a statement it ran raised it; None for anything else. Each
+    error of the chain is read once: an error re-raised from itself is its own cause
+    (trino_flight's engine_error returns a non-ADBC error unchanged), and walking that looped
+    until the request's deadline (functions run 47455860441)."""
+    seen: list[BaseException] = []
     cause: BaseException | None = error
-    while cause is not None:
+    while cause is not None and not any(cause is earlier for earlier in seen):
+        seen.append(cause)
         sqlstate = driver_sqlstate(cause)
         if sqlstate is not None:
             return PostgresError(sqlstate, _driver_message(cause))
