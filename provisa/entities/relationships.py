@@ -72,6 +72,9 @@ class GeneratedRelationship:
     cardinality: str = "many-to-one"
     via_label_source: str | None = "fixed"
     generated: bool = True
+    # A field pinned for the relationship, as a steward pins a registered one's: served in place of
+    # the derived field (``compiler.naming.relationship_field_name``). None derives it.
+    graphql_alias: str | None = None
 
     def as_row(
         self, *, target_table_name: str, via_table_name: str | None, naming_rules: list[dict]
@@ -94,7 +97,7 @@ class GeneratedRelationship:
             via_type_value=self.via_type_value,
             via_table_name=via_table_name,
         )
-        field = derive_graphql_alias(
+        field = self.graphql_alias or derive_graphql_alias(
             target_field_name(
                 target_table_name, None, naming_rules, None, schema_name=ENTITY_SCHEMA
             ),
