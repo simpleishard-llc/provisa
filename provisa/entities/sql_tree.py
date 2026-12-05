@@ -62,6 +62,17 @@ def col(name: str, table: str | None = None, *, quoted: bool = False) -> exp.Col
     )
 
 
+def col_of(table: exp.Table, name: str) -> exp.Column:
+    """Column ``name`` qualified by the whole of table node ``table`` (its catalog, schema and
+    name), as the parser reads ``<table ref>.name``."""
+    out = exp.Column(this=exp.to_identifier(name), table=table.args["this"].copy())
+    for part in ("db", "catalog"):
+        held = table.args.get(part)
+        if held is not None:
+            out.set(part, held.copy())
+    return out
+
+
 def c(ref: str) -> exp.Column:
     """Column ``ref``: ``name``, ``alias.name`` or ``alias.*``, as the parser reads that name."""
     table, _, name = ref.rpartition(".")
@@ -347,6 +358,16 @@ def create_table(table: exp.Table, columns: Iterable[tuple[str, str]]) -> exp.Cr
 
 def delete(table: exp.Table, where: exp.Expr | None = None) -> exp.Delete:
     statement = exp.Delete(this=table)
+    if where is not None:
+        statement.set("where", exp.Where(this=where))
+    return statement
+
+
+def update(
+    table: exp.Table, sets: Sequence[tuple[str, exp.Expr]], where: exp.Expr | None = None
+) -> exp.Update:
+    """``UPDATE table SET name = value, ... [WHERE where]``."""
+    statement = exp.Update(this=table, expressions=[eq(col(n), v) for n, v in sets])
     if where is not None:
         statement.set("where", exp.Where(this=where))
     return statement

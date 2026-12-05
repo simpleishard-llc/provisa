@@ -28,7 +28,7 @@ import pytest
 import sqlglot
 from sqlglot import exp
 
-from provisa.entities.build import Exclusion, Grounding, hub_key_sql
+from provisa.entities.build import Exclusion, Grounding, hub_key_expr
 from provisa.entities.graph import (
     KEY_END,
     ROW_SEPARATOR,
@@ -293,7 +293,8 @@ def _table_edges(con, store, domain="gleif"):
 
 
 def _key(con, lei: str) -> str:
-    return con.execute(_duck(f"SELECT {hub_key_sql('lei', repr('i|lei|' + lei))}")).fetchone()[0]
+    key = hub_key_expr("lei", exp.Literal.string("i|lei|" + lei))
+    return con.execute(_duck(exp.select(key))).fetchone()[0]
 
 
 @pytest.fixture

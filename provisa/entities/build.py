@@ -134,6 +134,7 @@ from provisa.entities.sql_tree import (
     case,
     cast,
     col,
+    col_of,
     concat,
     count,
     create_as,
@@ -175,6 +176,7 @@ from provisa.entities.sql_tree import (
     string_agg,
     table_as,
     union_all,
+    update,
     value_expr,
 )
 from provisa.entities.weights import (
@@ -237,23 +239,18 @@ class Exclusion:
 
 @dataclass(frozen=True)
 class BuildTargets:
-    """Where the hub, the values table, the observation and link tables and the stage tables live:
-    as table nodes, which the statements built as trees name them by (REQ-913), and as SQL
-    references, which the statements still written as text (the hub's, the values', the weights',
-    the blocks' and the broader mapping's) name them by."""
+    """Where the hub, the values table, the observation, link, veto, weights, blocks and alias
+    tables and the stage tables live: as the table nodes the statements name them by (REQ-913)."""
 
-    hub_ref: Callable[[str], str]
-    link_ref: Callable[[str], str]
-    stage_ref: Callable[[str], str]
     obs_ref: Callable[[str], exp.Table]
-    values_ref: Callable[[str], str]
     veto_ref: Callable[[str], exp.Table]
-    weights_ref: Callable[[str], str]
-    blocks_ref: Callable[[str], str]
     aliases_ref: Callable[[str], exp.Table]
     hub_table: Callable[[str], exp.Table]
     link_table: Callable[[str], exp.Table]
     stage_table: Callable[[str], exp.Table]
+    values_table: Callable[[str], exp.Table]
+    weights_table: Callable[[str], exp.Table]
+    blocks_table: Callable[[str], exp.Table]
 
 
 OBS_COLUMNS: tuple[tuple[str, str], ...] = (
@@ -384,27 +381,6 @@ LADDER: tuple[int, ...] = (RUNG_LOCATOR, RUNG_IDENTIFIER, RUNG_NAME)
 MAX_ROUNDS = 200
 
 
-def _lit(value: str) -> str:
-    return "'" + value.replace("'", "''") + "'"
-
-
-def _in_list(values: Iterable[str]) -> str:
-    return ", ".join(_lit(v) for v in sorted(values))
-
-
-def _key(entity_name: str, value_sql: str) -> str:
-    return f"md5({_lit(entity_name + '|')} || {value_sql})"
-
-
-def _create(ref: str, columns: tuple[tuple[str, str], ...]) -> str:
-    cols = ", ".join(f"{name} {kind}" for name, kind in columns)
-    return f"CREATE TABLE IF NOT EXISTS {ref} ({cols})"
-
-
-def _cols(columns: tuple[tuple[str, str], ...], prefix: str = "") -> str:
-    return ", ".join(f"{prefix}{name}" for name, _ in columns)
-
-
 def _transpile(sql: str | exp.Expr, dialect: str) -> str:
     if dialect == "postgres":
         return sql if isinstance(sql, str) else sql.sql(dialect="postgres")
@@ -418,20 +394,14 @@ def _transpile(sql: str | exp.Expr, dialect: str) -> str:
     return transpile(sql, dialect, generated=False)
 
 
-def node_sql(role: str, key_space: str | None, value_sql: str) -> str:
-    """The node a value of ``role`` in ``key_space`` is, as SQL: ``a|<table>|<v>`` (an
-    authoritative key, REQ-2281 amended 2026-12-03), ``i|<kind>|<v>``, ``n||<v>`` or
-    ``r|<space>|<v>`` (a row locator). Authoritative keys sort before identifiers, identifiers
-    before names and names before row locators, so a component's least node is its authoritative
-    key, else a name or identifier whenever it has one."""
+def node_expr(role: str, key_space: str | None, value: exp.Expr) -> exp.Expr:
+    """The node a value of ``role`` in ``key_space`` is: ``a|<table>|<v>`` (an authoritative key,
+    REQ-2281 amended 2026-12-03), ``i|<kind>|<v>``, ``n||<v>`` or ``r|<space>|<v>`` (a row
+    locator). Authoritative keys sort before identifiers, identifiers before names and names
+    before row locators, so a component's least node is its authoritative key, else a name or
+    identifier whenever it has one."""
     prefix = {KEY_ROLE: "a", "identifier": "i", "name": "n", LOCATOR: "r"}[role]
-    space = key_space or ""
-    return f"{_lit(prefix + '|' + space + '|')} || {value_sql}"
-
-
-def hub_key_sql(entity_name: str, node: str, *, dialect: str = "postgres") -> str:
-    """The hub key of the hub row whose least node is ``node`` (SQL), of entity ``entity_name``."""
-    return _transpile(_key(entity_name, node), dialect)
+    return concat([lit(f"{prefix}|{key_space or ''}|"), value])
 
 
 def _not_null(value: exp.Expr) -> exp.Is:
@@ -680,10 +650,20 @@ def _not_withheld(exclusions: list[Exclusion]) -> list[exp.Expr]:
     return [] if withheld is None else [not_(paren(withheld))]
 
 
-def _ranking(rule: str) -> str:
+def _ranking(rule: str, alias: str = "") -> list[exp.Ordered]:
+    """The order a survivorship ``rule`` ranks a hub row's values in, after the canonical sources:
+    the most recent first (``most_recent``), then the longest, then the least."""
+    raw = c(f"{alias}raw_value")
+    longest = [desc(func("length", raw)), asc(raw.copy())]
     if rule == "most_recent":
-        return "seen_at DESC NULLS LAST, length(raw_value) DESC, raw_value"
-    return "length(raw_value) DESC, raw_value"
+        return [desc(c(f"{alias}seen_at"), nulls_last=True), *longest]
+    return longest
+
+
+def _canon_first(alias: str = "") -> list[exp.Ordered]:
+    """A canonical source's value before any other, by its rank."""
+    rank = c(f"{alias}canon_rank")
+    return [asc(case([(is_null(rank), num(1))], num(0))), asc(rank.copy())]
 
 
 def attribute_rules(groundings: Iterable[Grounding], entity_name: str) -> dict[str, str]:
@@ -754,7 +734,7 @@ def _node(alias: str) -> exp.Expr:
     )
 
 
-def _key_expr(entity_name: str, value: exp.Expr) -> exp.Expr:
+def hub_key_expr(entity_name: str, value: exp.Expr) -> exp.Expr:
     """The hub key of entity ``entity_name`` whose least node is ``value``."""
     return func("md5", concat([lit(entity_name + "|"), value]))
 
@@ -784,7 +764,7 @@ def found_observations(entity: Entity, found: Iterable[tuple[str, str]]) -> list
             query(
                 [
                     aliased(lit(entity.name), "entity"),
-                    aliased(_key_expr(entity.name + "|" + FOUND_SOURCE, lit(value)), "row_key"),
+                    aliased(hub_key_expr(entity.name + "|" + FOUND_SOURCE, lit(value)), "row_key"),
                     aliased(lit(FOUND_SOURCE), "source_ref"),
                     aliased(null_of("TEXT"), "source_table"),
                     aliased(null_of("TEXT"), "source_column"),
@@ -880,10 +860,6 @@ class Resolution:
         # vetoed rows pinned (:meth:`next_stage`). Each pass climbs the ladder, one stage a rung.
         self._pass = 1
         self._stage = 0
-
-    def _st(self, part: str) -> str:
-        """Stage table ``part`` as SQL: what the statements still written as text name it by."""
-        return self.targets.stage_ref(entity_stage_name(self.entity.name, part))
 
     def _t(self, part: str, alias: str | None = None) -> exp.Table:
         """Stage table ``part`` (as ``alias``)."""
@@ -1493,7 +1469,7 @@ class Resolution:
         minted = query(
             [
                 c("l.row_key"),
-                _as(_key_expr(e.name, _tail(c("l.label"))), "hub_key"),
+                _as(hub_key_expr(e.name, _tail(c("l.label"))), "hub_key"),
                 _as(cast(score, "DOUBLE PRECISION"), "score"),
                 _as(match, "match"),
                 _as(resolved, "resolved"),
@@ -1560,7 +1536,7 @@ class Resolution:
         linked = query(
             [
                 c("row_key"),
-                _as(_key_expr(e.name, _tail(c("label"))), "hub_key"),
+                _as(hub_key_expr(e.name, _tail(c("label"))), "hub_key"),
                 _as(
                     cast(case([(strong_one, num(1.0))], c("name_score")), "DOUBLE PRECISION"),
                     "score",
@@ -1602,14 +1578,13 @@ class Resolution:
             out.append(insert(table(d).copy(), columns, rows))
         return out
 
-    def finish(self) -> list[exp.Expr | str]:
+    def finish(self) -> list[exp.Expr]:
         """Every statement after the labels settle: links, hub, values, the vetoed pairs, the
         name weights, the candidates of names too common to merge, then (for a closed entity) the
-        unmatched rows and (with a threshold) the fuzzy candidates. The hub's, the values', the
-        weights' and the blocks' statements are still written as text (their own job, REQ-913)."""
+        unmatched rows and (with a threshold) the fuzzy candidates."""
         e = self.entity
         # The second pass's last rung settles here (:meth:`next_stage`).
-        out: list[exp.Expr | str] = [
+        out: list[exp.Expr] = [
             *self._settle(),
             *self._final_labels(),
             create_as(self._t("row"), self._rows()),
@@ -2011,168 +1986,334 @@ class Resolution:
             self.targets.link_table, LINK_COLUMNS, scored, replace=False, distinct=True, where=where
         )
 
-    def _hub(self) -> list[str]:
+    def _hub(self) -> list[exp.Expr]:
         e = self.entity
-        hub, stage, link = self.targets.hub_ref(e.name), self._st("hub"), self._st("link")
-        ts = f"CAST({_lit(self.now)} AS TIMESTAMP)"
+        hub = self.targets.hub_table(e.name)
+        ts = cast(lit(self.now), "TIMESTAMP")
         # REQ-2281 (amended 2026-12-01): "a hub row's display name is the value from the
         # highest-ranked canonical source linked to it ... where no canonical source links to a
         # hub row, its display name comes from the entity's survivorship rule, and the hub row
         # shows that reason". A hub row no name grounding links to has none, and says so.
-        named = (
-            "SELECT hub_key, raw_value AS display_name, source_ref AS display_source, "
-            "norm_value AS norm_name, CASE WHEN canon_rank IS NOT NULL THEN 'canonical' "
-            f"ELSE {_lit('survivorship:' + e.survivorship)} END AS display_reason, "
-            "ROW_NUMBER() OVER (PARTITION BY hub_key ORDER BY "
-            "CASE WHEN canon_rank IS NULL THEN 1 ELSE 0 END, canon_rank, "
-            f"{_ranking(e.survivorship)}) AS rn FROM {link} WHERE role = 'name'"
+        reason = case(
+            [(is_not_null(c("canon_rank")), lit("canonical"))],
+            lit("survivorship:" + e.survivorship),
         )
-        current = (
-            f"SELECT k.hub_key, n.display_name, n.display_source, "
-            "COALESCE(n.display_reason, 'no_name') AS display_reason, n.norm_name "
-            f"FROM (SELECT DISTINCT hub_key FROM {link}) k "
-            f"LEFT JOIN ({named}) n ON n.hub_key = k.hub_key AND n.rn = 1"
+        named = query(
+            [
+                c("hub_key"),
+                _as(c("raw_value"), "display_name"),
+                _as(c("source_ref"), "display_source"),
+                _as(c("norm_value"), "norm_name"),
+                _as(reason, "display_reason"),
+                _as(row_number([c("hub_key")], [*_canon_first(), *_ranking(e.survivorship)]), "rn"),
+            ],
+            self._t("link"),
+            where=_is("role", "name"),
         )
-        out = [_create(hub, HUB_COLUMNS), f"CREATE TABLE {stage} AS {current}"]
-        sets = ", ".join(
-            f"{c} = (SELECT s.{c} FROM {stage} s WHERE s.hub_key = {hub}.hub_key)"
-            for c in ("display_name", "display_source", "display_reason", "norm_name")
+        current = query(
+            [
+                *_cs("k.hub_key", "n.display_name", "n.display_source"),
+                _as(func("coalesce", c("n.display_reason"), lit("no_name")), "display_reason"),
+                c("n.norm_name"),
+            ],
+            derived(query([c("hub_key")], self._t("link"), distinct=True), "k"),
+            joins=[
+                join(
+                    derived(named, "n"),
+                    and_all([eq(c("n.hub_key"), c("k.hub_key")), eq(c("n.rn"), num(1))]),
+                    side="LEFT",
+                )
+            ],
         )
-        out.append(
-            f"UPDATE {hub} SET last_seen = {ts}, retired = FALSE, {sets} "
-            f"WHERE hub_key IN (SELECT hub_key FROM {stage})"
-        )
-        out.append(
-            f"UPDATE {hub} SET retired = TRUE "
-            f"WHERE retired = FALSE AND hub_key NOT IN (SELECT hub_key FROM {stage})"
-        )
-        out.append(
-            f"INSERT INTO {hub} ({_cols(HUB_COLUMNS)}) SELECT s.hub_key, s.display_name, "
-            f"s.display_source, s.display_reason, s.norm_name, {ts}, {ts}, FALSE, FALSE "
-            f"FROM {stage} s WHERE NOT EXISTS (SELECT 1 FROM {hub} h WHERE h.hub_key = s.hub_key)"
+
+        def staged() -> exp.Select:
+            return query([c("hub_key")], self._t("hub"))
+
+        shown = ("display_name", "display_source", "display_reason", "norm_name")
+        sets: list[tuple[str, exp.Expr]] = [
+            ("last_seen", ts),
+            ("retired", boolean(False)),
+            *(
+                (
+                    name,
+                    exp.Subquery(
+                        this=query(
+                            [c(f"s.{name}")],
+                            self._t("hub", "s"),
+                            where=eq(c("s.hub_key"), col_of(hub, "hub_key")),
+                        )
+                    ),
+                )
+                for name in shown
+            ),
+        ]
+        added = query(
+            [
+                *_cs(*(f"s.{name}" for name in ("hub_key", *shown))),
+                ts.copy(),
+                ts.copy(),
+                boolean(False),
+                boolean(False),
+            ],
+            self._t("hub", "s"),
+            where=not_(
+                exists(query([num(1)], table_as(hub, "h"), where=_by(("h.hub_key", "s.hub_key"))))
+            ),
         )
         whole = [x.hub_key for x in self.exclusions if x.whole_entity]
-        flag = f"hub_key IN ({_in_list(whole)})" if whole else "FALSE"
-        out.append(f"UPDATE {hub} SET excluded = {flag}")
-        return out
+        flag: exp.Expr = in_list(col("hub_key"), whole) if whole else boolean(False)
+        return [
+            create_table(hub.copy(), HUB_COLUMNS),
+            create_as(self._t("hub"), current),
+            update(hub.copy(), sets, in_query(col("hub_key"), staged())),
+            update(
+                hub.copy(),
+                [("retired", boolean(True))],
+                and_all(
+                    [
+                        eq(col("retired"), boolean(False)),
+                        not_(in_query(col("hub_key"), staged())),
+                    ]
+                ),
+            ),
+            insert(hub.copy(), HUB_COLUMNS, added),
+            update(hub.copy(), [("excluded", flag)]),
+        ]
 
-    def _values(self) -> list[str]:
+    def _values(self) -> list[exp.Expr]:
         e = self.entity
-        ref, link = self.targets.values_ref(e.name), self._st("link")
-        top = f"SELECT hub_key, MIN(canon_rank) AS top FROM {link} GROUP BY hub_key"
-        identifiers = (
-            "SELECT hub_key, 'identifier' AS role, key_space, norm_value AS value, source_ref, "
-            "reference, reason FROM (SELECT l.hub_key, l.key_space, l.norm_value, l.source_ref, "
-            "COALESCE(l.canon_rank = t.top, FALSE) AS reference, "
-            "CASE WHEN l.canon_rank IS NOT NULL THEN 'canonical' ELSE 'linked' END AS reason, "
-            "ROW_NUMBER() OVER (PARTITION BY l.hub_key, l.key_space ORDER BY "
-            "CASE WHEN l.canon_rank IS NULL THEN 1 ELSE 0 END, l.canon_rank, l.norm_value) AS rn "
-            f"FROM {link} l JOIN ({top}) t ON t.hub_key = l.hub_key "
-            "WHERE l.role = 'identifier') i WHERE rn = 1"
+        values = self.targets.values_table(e.name)
+        top = query(
+            [c("hub_key"), _as(func("min", c("canon_rank")), "top")],
+            self._t("link"),
+            group=[c("hub_key")],
         )
-        names = (
-            "SELECT DISTINCT hub_key, 'name' AS role, CAST(NULL AS TEXT) AS key_space, "
-            "norm_value AS value, CAST(NULL AS TEXT) AS source_ref, FALSE AS reference, "
-            f"CAST(NULL AS TEXT) AS reason FROM {link} WHERE role = 'name'"
+        ranked = query(
+            [
+                *_cs("l.hub_key", "l.key_space", "l.norm_value", "l.source_ref"),
+                _as(
+                    func("coalesce", eq(c("l.canon_rank"), c("t.top")), boolean(False)),
+                    "reference",
+                ),
+                _as(
+                    case([(is_not_null(c("l.canon_rank")), lit("canonical"))], lit("linked")),
+                    "reason",
+                ),
+                _as(
+                    row_number(
+                        _cs("l.hub_key", "l.key_space"),
+                        [*_canon_first("l."), asc(c("l.norm_value"))],
+                    ),
+                    "rn",
+                ),
+            ],
+            self._t("link", "l"),
+            joins=[join(derived(top, "t"), _by(("t.hub_key", "l.hub_key")))],
+            where=_is("l.role", "identifier"),
         )
-        parts = [identifiers, names]
+        identifiers = query(
+            [
+                c("hub_key"),
+                _as(lit("identifier"), "role"),
+                c("key_space"),
+                _as(c("norm_value"), "value"),
+                *_cs("source_ref", "reference", "reason"),
+            ],
+            derived(ranked, "i"),
+            where=eq(c("rn"), num(1)),
+        )
+        named = query(
+            [
+                c("hub_key"),
+                _as(lit("name"), "role"),
+                _as(null_of("TEXT"), "key_space"),
+                _as(c("norm_value"), "value"),
+                _as(null_of("TEXT"), "source_ref"),
+                _as(boolean(False), "reference"),
+                _as(null_of("TEXT"), "reason"),
+            ],
+            self._t("link"),
+            where=_is("role", "name"),
+            distinct=True,
+        )
+        parts: list[exp.Query] = [identifiers, named]
         if e.keyed:
             # REQ-2281 (amended 2026-12-03): a keyed hub row's authoritative key, its identity.
             parts.append(
-                f"SELECT DISTINCT hub_key, {_lit(KEY_ROLE)} AS role, key_space, norm_value AS "
-                "value, source_ref, TRUE AS reference, 'authoritative' AS reason "
-                f"FROM {link} WHERE role = {_lit(KEY_ROLE)}"
+                query(
+                    [
+                        c("hub_key"),
+                        _as(lit(KEY_ROLE), "role"),
+                        c("key_space"),
+                        _as(c("norm_value"), "value"),
+                        c("source_ref"),
+                        _as(boolean(True), "reference"),
+                        _as(lit("authoritative"), "reason"),
+                    ],
+                    self._t("link"),
+                    where=_is("role", KEY_ROLE),
+                    distinct=True,
+                )
             )
         for attribute, rule in sorted(self._attributes.items()):
-            parts.append(
-                "SELECT hub_key, 'attribute' AS role, key_space, raw_value AS value, source_ref, "
-                "FALSE AS reference, reason FROM (SELECT hub_key, key_space, raw_value, "
-                "source_ref, CASE WHEN canon_rank IS NOT NULL THEN 'canonical' "
-                f"ELSE {_lit('survivorship:' + rule)} END AS reason, ROW_NUMBER() OVER "
-                "(PARTITION BY hub_key ORDER BY CASE WHEN canon_rank IS NULL THEN 1 ELSE 0 END, "
-                f"canon_rank, {_ranking(rule)}) AS rn FROM {link} WHERE role = 'attribute' "
-                f"AND key_space = {_lit(attribute)}) a WHERE rn = 1"
+            reason = case(
+                [(is_not_null(c("canon_rank")), lit("canonical"))], lit("survivorship:" + rule)
             )
+            survivors = query(
+                [
+                    *_cs("hub_key", "key_space", "raw_value", "source_ref"),
+                    _as(reason, "reason"),
+                    _as(row_number([c("hub_key")], [*_canon_first(), *_ranking(rule)]), "rn"),
+                ],
+                self._t("link"),
+                where=and_all([_is("role", "attribute"), _is("key_space", attribute)]),
+            )
+            parts.append(
+                query(
+                    [
+                        c("hub_key"),
+                        _as(lit("attribute"), "role"),
+                        c("key_space"),
+                        _as(c("raw_value"), "value"),
+                        c("source_ref"),
+                        _as(boolean(False), "reference"),
+                        c("reason"),
+                    ],
+                    derived(survivors, "a"),
+                    where=eq(c("rn"), num(1)),
+                )
+            )
+        rows = query(names(VALUE_COLUMNS), derived(union_all(parts), "v"))
         return [
-            _create(ref, VALUE_COLUMNS),
-            f"DELETE FROM {ref} WHERE role <> 'broader'",
-            f"INSERT INTO {ref} ({_cols(VALUE_COLUMNS)}) SELECT {_cols(VALUE_COLUMNS)} FROM ("
-            + " UNION ALL ".join(parts)
-            + ") v",
+            create_table(values.copy(), VALUE_COLUMNS),
+            delete(values.copy(), neq(col("role"), lit("broader"))),
+            insert(values.copy(), VALUE_COLUMNS, rows),
         ]
 
-    def _weights(self) -> list[str]:
+    def _weights(self) -> list[exp.Expr]:
         """REQ-2372: each domain's names of ``entity`` with their weights, replacing the
         entity's last ones: what a pair's explanation reads."""
         e = self.entity
-        obs, nw = self._st("obs"), self._st("nw")
-        cols = _cols(WEIGHT_COLUMNS[1:], "w.")
-        out: list[str] = []
+        out: list[exp.Expr] = []
         for d in self.domains:
-            ref = self.targets.weights_ref(d)
-            out.append(_create(ref, WEIGHT_COLUMNS))
-            out.append(f"DELETE FROM {ref} WHERE entity = {_lit(e.name)}")
-            out.append(
-                f"INSERT INTO {ref} ({_cols(WEIGHT_COLUMNS)}) SELECT {_lit(e.name)}, {cols} "
-                f"FROM {nw} w WHERE EXISTS (SELECT 1 FROM {obs} o WHERE o.role = 'name' "
-                f"AND o.norm_value = w.norm_value AND o.domain_id = {_lit(d)})"
+            table = self.targets.weights_table(d)
+            held = exists(
+                query(
+                    [num(1)],
+                    self._t("obs", "o"),
+                    where=and_all(
+                        [
+                            _is("o.role", "name"),
+                            eq(c("o.norm_value"), c("w.norm_value")),
+                            _is("o.domain_id", d),
+                        ]
+                    ),
+                )
             )
+            rows = query(
+                [lit(e.name), *(c(f"w.{name}") for name, _ in WEIGHT_COLUMNS[1:])],
+                self._t("nw", "w"),
+                where=held,
+            )
+            out.append(create_table(table.copy(), WEIGHT_COLUMNS))
+            out.append(delete(table.copy(), _is("entity", e.name)))
+            out.append(insert(table.copy(), WEIGHT_COLUMNS, rows))
         return out
 
-    def _blocking(self) -> list[str]:
+    def _blocking(self) -> list[exp.Expr]:
         """REQ-2374: each row's blocks (``blk``: row, domain, key, value), the candidate hub rows
         of each row (``cand``: the hub rows holding a row of a block of its, by an equi-join on
         the block, within blocks no larger than the entity's limit), and each domain's blocks past
         the limit, replacing the entity's last ones. Only fuzzy matching and a closed entity's
         unmatched rows read the candidates, so an entity with neither only clears its blocks."""
         e = self.entity
-        obs, blk, cand, link = self._st("obs"), self._st("blk"), self._st("cand"), self._st("link")
         limit = int(e.block_size_limit)
         roles = {g.role for g in self.groundings} | ({"name"} if self.found else set())
         keys = effective_keys(e.blocking_keys, roles)
-        selects = [
-            f"SELECT row_key, domain_id, {_lit(k.spec)} AS block_key, {k.sql('norm_value')} "
-            f"AS block_value FROM {obs} WHERE role = {_lit(k.role)}"
-            + ("" if k.kind is None else f" AND key_space = {_lit(k.kind)}")
+        selects: list[exp.Query] = [
+            query(
+                [
+                    *_cs("row_key", "domain_id"),
+                    _as(lit(k.spec), "block_key"),
+                    _as(k.expr(c("norm_value")), "block_value"),
+                ],
+                self._t("obs"),
+                where=and_all(
+                    [_is("role", k.role), *([] if k.kind is None else [_is("key_space", k.kind)])]
+                ),
+            )
             for k in keys
         ]
         if not selects:
             selects = [
-                "SELECT CAST(NULL AS TEXT) AS row_key, CAST(NULL AS TEXT) AS domain_id, "
-                "CAST(NULL AS TEXT) AS block_key, CAST(NULL AS TEXT) AS block_value WHERE 1 = 0"
+                query(
+                    [
+                        _as(null_of("TEXT"), name)
+                        for name in ("row_key", "domain_id", "block_key", "block_value")
+                    ],
+                    where=eq(num(1), num(0)),
+                )
             ]
-        within = (
-            f"SELECT block_key, block_value FROM {blk} GROUP BY block_key, block_value "
-            f"HAVING COUNT(*) <= {limit}"
+        block = _cs("block_key", "block_value")
+
+        def same_block(alias: str, other: str) -> exp.Expr:
+            return _by(
+                (f"{alias}.block_key", f"{other}.block_key"),
+                (f"{alias}.block_value", f"{other}.block_value"),
+            )
+
+        within = query(
+            block,
+            self._t("blk"),
+            group=[b.copy() for b in block],
+            having=lte(count(), num(limit)),
         )
-        over = (
-            f"SELECT block_key, block_value, COUNT(*) AS size FROM {blk} "
-            f"GROUP BY block_key, block_value HAVING COUNT(*) > {limit}"
+        past = query(
+            [*(b.copy() for b in block), _as(count(), "size")],
+            self._t("blk"),
+            group=[b.copy() for b in block],
+            having=gt(count(), num(limit)),
         )
         compared = e.fuzzy_threshold is not None or e.mints_from_canonical
-        out: list[str] = []
+        out: list[exp.Expr] = []
         for d in self.domains:
-            ref = self.targets.blocks_ref(d)
-            out.append(_create(ref, BLOCK_COLUMNS))
-            out.append(f"DELETE FROM {ref} WHERE entity = {_lit(e.name)}")
+            table = self.targets.blocks_table(d)
+            out.append(create_table(table.copy(), BLOCK_COLUMNS))
+            out.append(delete(table.copy(), _is("entity", e.name)))
         if not compared:
             return out
-        out += [
-            f"CREATE TABLE {blk} AS SELECT DISTINCT row_key, domain_id, block_key, block_value "
-            f"FROM ({' UNION ALL '.join(selects)}) b "
-            "WHERE block_value IS NOT NULL AND block_value <> ''",
-            f"CREATE TABLE {cand} AS SELECT DISTINCT a.row_key, l.hub_key FROM {blk} a "
-            f"JOIN ({within}) k ON k.block_key = a.block_key AND k.block_value = a.block_value "
-            f"JOIN {blk} b ON b.block_key = a.block_key AND b.block_value = a.block_value "
-            f"JOIN (SELECT DISTINCT row_key, hub_key FROM {link}) l ON l.row_key = b.row_key",
-        ]
+        blocks = query(
+            _cs("row_key", "domain_id", "block_key", "block_value"),
+            derived(union_all(selects), "b"),
+            where=and_all([is_not_null(c("block_value")), neq(c("block_value"), lit(""))]),
+            distinct=True,
+        )
+        hubs = query(_cs("row_key", "hub_key"), self._t("link"), distinct=True)
+        candidates = query(
+            _cs("a.row_key", "l.hub_key"),
+            self._t("blk", "a"),
+            joins=[
+                join(derived(within, "k"), same_block("k", "a")),
+                join(self._t("blk", "b"), same_block("b", "a")),
+                join(derived(hubs, "l"), _by(("l.row_key", "b.row_key"))),
+            ],
+            distinct=True,
+        )
+        out += [create_as(self._t("blk"), blocks), create_as(self._t("cand"), candidates)]
         for d in self.domains:
-            out.append(
-                f"INSERT INTO {self.targets.blocks_ref(d)} ({_cols(BLOCK_COLUMNS)}) SELECT {_lit(e.name)}, s.block_key, "
-                f"s.block_value, s.size, {limit} FROM ({over}) s WHERE EXISTS (SELECT 1 FROM {blk} "
-                "x WHERE x.block_key = s.block_key AND x.block_value = s.block_value "
-                f"AND x.domain_id = {_lit(d)})"
+            held = exists(
+                query(
+                    [num(1)],
+                    self._t("blk", "x"),
+                    where=and_all([same_block("x", "s"), _is("x.domain_id", d)]),
+                )
             )
+            rows = query(
+                [lit(e.name), *_cs("s.block_key", "s.block_value", "s.size"), num(limit)],
+                derived(past.copy(), "s"),
+                where=held,
+            )
+            out.append(insert(self.targets.blocks_table(d).copy(), BLOCK_COLUMNS, rows))
         return out
 
 
@@ -2182,33 +2323,54 @@ def broader_statements(
     narrower_domains: Iterable[str],
     broader_domains: Iterable[str],
     targets: BuildTargets,
-) -> list[str]:
+) -> list[exp.Expr]:
     """REQ-2281 (amended 2026-12-01): "a narrower term may be an entity of its own, and its hub
     rows map to the hub rows of the broader entity they resolve to". Each of ``narrower``'s hub
     rows, in its values table, names the ``broader`` hub rows its linked values resolve to there."""
-    ref = targets.values_ref(narrower.name)
-    out = [
-        _create(ref, VALUE_COLUMNS),
-        f"DELETE FROM {ref} WHERE role = 'broader' AND key_space = {_lit(broader.name)}",
+    values = targets.values_table(narrower.name)
+    out: list[exp.Expr] = [
+        create_table(values.copy(), VALUE_COLUMNS),
+        delete(values.copy(), and_all([_is("role", "broader"), _is("key_space", broader.name)])),
     ]
-    mine = [
-        f"SELECT hub_key, source_ref, raw_value FROM {targets.link_ref(d)} "
-        f"WHERE entity = {_lit(narrower.name)} AND match IN ('exact', 'name')"
-        for d in sorted(set(narrower_domains))
-    ]
-    theirs = [
-        f"SELECT hub_key, source_ref, raw_value FROM {targets.link_ref(d)} "
-        f"WHERE entity = {_lit(broader.name)} AND match IN ('exact', 'name')"
-        for d in sorted(set(broader_domains))
-    ]
+
+    def linked(entity: Entity, domains: Iterable[str]) -> list[exp.Query]:
+        return [
+            query(
+                _cs("hub_key", "source_ref", "raw_value"),
+                targets.link_table(d).copy(),
+                where=and_all(
+                    [
+                        _is("entity", entity.name),
+                        in_values(c("match"), [lit("exact"), lit("name")]),
+                    ]
+                ),
+            )
+            for d in sorted(set(domains))
+        ]
+
+    mine, theirs = linked(narrower, narrower_domains), linked(broader, broader_domains)
     if not mine or not theirs:
         return out
-    out.append(
-        f"INSERT INTO {ref} ({_cols(VALUE_COLUMNS)}) SELECT DISTINCT n.hub_key, 'broader', "
-        f"{_lit(broader.name)}, b.hub_key, CAST(NULL AS TEXT), FALSE, CAST(NULL AS TEXT) "
-        f"FROM ({' UNION ALL '.join(mine)}) n JOIN ({' UNION ALL '.join(theirs)}) b "
-        "ON b.source_ref = n.source_ref AND b.raw_value = n.raw_value"
+    rows = query(
+        [
+            c("n.hub_key"),
+            lit("broader"),
+            lit(broader.name),
+            c("b.hub_key"),
+            null_of("TEXT"),
+            boolean(False),
+            null_of("TEXT"),
+        ],
+        derived(union_all(mine), "n"),
+        joins=[
+            join(
+                derived(union_all(theirs), "b"),
+                _by(("b.source_ref", "n.source_ref"), ("b.raw_value", "n.raw_value")),
+            )
+        ],
+        distinct=True,
     )
+    out.append(insert(values.copy(), VALUE_COLUMNS, rows))
     return out
 
 

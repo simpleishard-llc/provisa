@@ -13,10 +13,12 @@ ladder's setup, rounds, stages and finish) is built as SQLGlot trees and handed 
 ``EntityStore.run_tree``/``read_tree``, so no text is read at the engine seam. Each tree is the one
 the statement's former text read as: each engine renders the same SQL from it, or refuses it as it
 refused the text. ``req_913_fixtures/entity_resolution_former.json`` holds that text, captured from
-the text builders before they became trees, for each case below at each stage.
-
-The hub's, the values', the weights' and the blocks' statements are still text (their own job):
-they are compared as text, and the runs that refuse the parser stand them aside."""
+the text builders before they became trees, for each case below at each stage;
+``req_913_fixtures/entity_hub_values_former.json`` holds the former text of the hub's, the values',
+the weights', the blocks' and the broader mapping's statements for the cases the first does not
+reach. Every engine runs a whole resolution with the parser refused (GitHub #381: ClickHouse runs
+the name weights since their divisor is the logarithm of a double), except where ClickHouse refuses
+the phonetic blocking key (GitHub #382)."""
 
 # Requirements: REQ-913, REQ-2281, REQ-2372, REQ-2373, REQ-2374
 
@@ -32,9 +34,16 @@ import pytest
 import sqlglot
 from sqlglot import exp
 
-from provisa.entities.build import KEY_ROLE, BuildTargets, Exclusion, Grounding, Resolution
+from provisa.entities.build import (
+    KEY_ROLE,
+    BuildTargets,
+    Exclusion,
+    Grounding,
+    Resolution,
+    broader_statements,
+)
 from provisa.entities.model import Entity
-from provisa.entities.runner import BrokerStore, EngineStore, _resolve, targets_of
+from provisa.entities.runner import BrokerStore, EngineStore, _resolve, _run, targets_of
 from provisa.federation.runtime import EngineRuntime
 from provisa.transpiler.function_macros import FunctionRefused
 from provisa.transpiler.transpile import transpile
@@ -42,6 +51,8 @@ from tests.unit.test_req_913_store_trees import ENGINES, _refuse_parse, _runtime
 
 FIXTURE = Path(__file__).with_name("req_913_fixtures") / "entity_resolution_former.json"
 FORMER: dict[str, list[str]] = json.loads(FIXTURE.read_text(encoding="utf-8"))
+HUB_VALUES_FIXTURE = Path(__file__).with_name("req_913_fixtures") / "entity_hub_values_former.json"
+HUB_VALUES_FORMER: dict[str, list[str]] = json.loads(HUB_VALUES_FIXTURE.read_text(encoding="utf-8"))
 NOW = "2026-12-05 12:00:00"
 
 
@@ -49,20 +60,17 @@ def _t(name: str, db: str | None = None) -> exp.Table:
     return exp.table_(name, db=db, quoted=True)
 
 
-#: Where the statements name each table: the text the former statements named it by.
+#: Where the statements name each table: the nodes of the names the former statements read.
 TARGETS = BuildTargets(
-    hub_ref=lambda e: f'"hub_{e}"',
-    link_ref=lambda d: f'"links_{d}"',
-    stage_ref=lambda n: f'"stage_{n}"',
     obs_ref=lambda d: _t(f"obs_{d}"),
-    values_ref=lambda e: f'"values_{e}"',
     veto_ref=lambda d: _t(f"vetoes_{d}"),
-    weights_ref=lambda d: f'"weights_{d}"',
-    blocks_ref=lambda d: f'"blocks_{d}"',
     aliases_ref=lambda d: _t(f"aliases_{d}"),
     hub_table=lambda e: _t(f"hub_{e}"),
     link_table=lambda d: _t(f"links_{d}"),
     stage_table=lambda n: _t(f"stage_{n}"),
+    values_table=lambda e: _t(f"values_{e}"),
+    weights_table=lambda d: _t(f"weights_{d}"),
+    blocks_table=lambda d: _t(f"blocks_{d}"),
 )
 
 G = Grounding
@@ -181,9 +189,9 @@ def _resolution(case: Case, targets: BuildTargets) -> Resolution:
     return Resolution(entity, groundings, exclusions, targets, domains, now=NOW, found=found)
 
 
-def _built() -> dict[str, list[exp.Expr | str]]:
+def _built() -> dict[str, list[exp.Expr]]:
     """Each case's statements at each stage: the setup, a round, each next stage, the finish."""
-    out: dict[str, list[exp.Expr | str]] = {}
+    out: dict[str, list[exp.Expr]] = {}
     for name, case in CASES.items():
         r = _resolution(case, TARGETS)
         out[f"{name}/setup"] = list(r.setup())
@@ -200,6 +208,58 @@ def _built() -> dict[str, list[exp.Expr | str]]:
 
 BUILT = _built()
 
+G_ = Grounding
+#: The hub's, the values', the weights' and the blocks' cases the resolution cases do not reach:
+#: declared ``last_token`` and ``identifier_prefix`` keys; a closed entity grounding identifiers
+#: alone, whose blocks select no rows.
+HUB_VALUES_CASES: dict[str, tuple[Entity, list[Grounding], list[str]]] = {
+    "keys": (
+        Entity(
+            name="item",
+            fuzzy_threshold=0.9,
+            blocking_keys=("last_token", "identifier_prefix:duns:4"),
+        ),
+        [
+            G_("erp", "items", _t("items", "src"), "title", "name", key_columns=("id",)),
+            G_(
+                "erp",
+                "items",
+                _t("items", "src"),
+                "duns",
+                "identifier",
+                "duns",
+                key_columns=("id",),
+            ),
+        ],
+        ["erp"],
+    ),
+    "unkeyed": (
+        Entity(name="org", closed=True, canonical=("reg.lei",)),
+        [G_("reg", "reg", _t("reg", "src"), "lei", "identifier", "lei", key_columns=("lei",))],
+        ["reg"],
+    ),
+}
+
+
+def _hub_values_built() -> dict[str, list[exp.Expr]]:
+    out: dict[str, list[exp.Expr]] = {}
+    for name, (entity, groundings, domains) in HUB_VALUES_CASES.items():
+        r = Resolution(entity, groundings, [], TARGETS, domains, now=NOW)
+        out[f"{name}/hub"] = r._hub()
+        out[f"{name}/values"] = r._values()
+        out[f"{name}/weights"] = r._weights()
+        out[f"{name}/blocking"] = r._blocking()
+    customer, party = Entity(name="customer"), Entity(name="party")
+    out["broader/both"] = broader_statements(customer, party, ["crm"], ["crm", "ap"], TARGETS)
+    out["broader/none"] = broader_statements(customer, party, ["crm"], [], TARGETS)
+    return out
+
+
+HUB_VALUES_BUILT = _hub_values_built()
+#: Every former text with the tree built in its place.
+EVERY_FORMER = {**FORMER, **HUB_VALUES_FORMER}
+EVERY_BUILT = {**BUILT, **HUB_VALUES_BUILT}
+
 
 def _answer(render: Any) -> str:
     """What an engine answers: its SQL, or its refusal (a refusal the text met too)."""
@@ -210,18 +270,16 @@ def _answer(render: Any) -> str:
 
 
 def test_every_former_statement_has_its_tree():
-    assert sorted(BUILT) == sorted(FORMER)
-    assert [len(BUILT[k]) for k in sorted(BUILT)] == [len(FORMER[k]) for k in sorted(FORMER)]
+    assert sorted(EVERY_BUILT) == sorted(EVERY_FORMER)
+    assert [len(EVERY_BUILT[k]) for k in sorted(EVERY_BUILT)] == [
+        len(EVERY_FORMER[k]) for k in sorted(EVERY_FORMER)
+    ]
 
 
-@pytest.mark.parametrize("key", sorted(FORMER))
+@pytest.mark.parametrize("key", sorted(EVERY_FORMER))
 def test_each_resolution_statement_renders_as_its_former_text(key):
     runtimes = {name: _runtime(name) for name in ENGINES}
-    for text, built in zip(FORMER[key], BUILT[key], strict=True):
-        if isinstance(built, str):
-            # The hub's, the values', the weights' and the blocks' statements (their own job).
-            assert built == text
-            continue
+    for text, built in zip(EVERY_FORMER[key], EVERY_BUILT[key], strict=True):
         for name, runtime in runtimes.items():
             was = _answer(
                 lambda r=runtime: r.engine_physical(sqlglot.parse_one(text, read="postgres"))
@@ -231,27 +289,23 @@ def test_each_resolution_statement_renders_as_its_former_text(key):
         assert transpile(built.copy(), "duckdb", generated=False) == was, text
 
 
-def test_the_tree_statements_are_the_trees_the_texts_read_as():
-    for key, texts in FORMER.items():
-        for text, built in zip(texts, BUILT[key], strict=True):
-            if not isinstance(built, str):
-                assert built == sqlglot.parse_one(text, read="postgres"), (key, text)
+def test_the_statements_are_the_trees_the_texts_read_as():
+    for key, texts in EVERY_FORMER.items():
+        for text, built in zip(texts, EVERY_BUILT[key], strict=True):
+            assert isinstance(built, exp.Expr), (key, built)
+            assert built == sqlglot.parse_one(text, read="postgres"), (key, text)
 
 
-def test_only_the_finish_holds_text_statements():
-    for key, statements in BUILT.items():
-        texts = [s for s in statements if isinstance(s, str)]
-        assert (texts != []) == key.endswith("/finish"), key
+def test_the_name_weights_divide_by_the_logarithm_of_a_double():
+    """GitHub #381: ClickHouse has no form of PostgreSQL's ln(numeric), so the weight's divisor
+    is ``LN(CAST(2.0 AS DOUBLE PRECISION))``, which every engine lowers."""
+    [weights] = [s for s in BUILT["plain/setup"] if "AS weight" in s.sql(dialect="postgres")]
+    assert "/ LN(CAST(2.0 AS DOUBLE PRECISION))" in weights.sql(dialect="postgres")
+    for name in ENGINES:
+        assert "refused" not in _answer(lambda n=name: _runtime(n).engine_physical(weights.copy()))
 
 
 # -- the runner's resolution reads no text --------------------------------------------------------
-
-
-def _stand_text_aside(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The hub's, the values', the weights' and the blocks' statements (text, their own job) are
-    stood aside, so a run refusing the parser runs every statement built as a tree."""
-    for method in ("_hub", "_values", "_weights", "_blocking"):
-        monkeypatch.setattr(Resolution, method, lambda self: [])
 
 
 def _counted(statement: str) -> list[tuple]:
@@ -281,11 +335,9 @@ def _resolve_all(store: Any) -> None:
         asyncio.run(_resolve(_resolution(case, targets), store))
 
 
-#: The tree statements every case's resolution sends.
+#: The statements every case's resolution sends.
 TREE_STATEMENTS = sum(
-    len([s for s in BUILT[k] if not isinstance(s, str)])
-    for k in BUILT
-    if not k.endswith(("/step", "/changed", "/advance"))
+    len(BUILT[k]) for k in BUILT if not k.endswith(("/step", "/changed", "/advance"))
 ) + len(CASES) * 6 * len(BUILT["plain/step"] + BUILT["plain/changed"] + BUILT["plain/advance"])
 
 
@@ -293,7 +345,6 @@ TREE_STATEMENTS = sum(
 def test_a_resolution_reads_no_text_at_the_engine_seam(monkeypatch, engine_name):
     runtime = _runtime(engine_name)
     sent = _seam(runtime, monkeypatch)
-    _stand_text_aside(monkeypatch)
     store = EngineStore(runtime, catalog=None, reason="test")
     _resolve_all(store)  # warm-up: the lowering's modules read their templates
     sent.clear()
@@ -305,21 +356,75 @@ def test_a_resolution_reads_no_text_at_the_engine_seam(monkeypatch, engine_name)
     assert sum(s.startswith("SELECT COUNT(*)") for s in sent) == len(CASES) * 6
 
 
-def test_a_clickhouse_resolution_reads_no_text_until_the_weights_refusal(monkeypatch):
-    """ClickHouse refuses ``LN(2.0)`` (a numeric logarithm) in the name weights, as it refused the
-    statement's former text: the run reads no text up to that refusal."""
+def _case_statements(name: str, *, until_refused: str | None = None) -> int:
+    """How many statements case ``name``'s resolution sends: all of them, or those before the
+    first one engine ``until_refused`` refuses."""
+    rounds = 6 * len(BUILT["plain/step"] + BUILT["plain/changed"] + BUILT["plain/advance"])
+    staged = sum(
+        len(BUILT[k])
+        for k in BUILT
+        if k.startswith(f"{name}/") and not k.endswith(("/step", "/changed", "/advance", "/finish"))
+    )
+    finish = BUILT[f"{name}/finish"]
+    if until_refused is not None:
+        runtime = _runtime(until_refused)
+        refused = [
+            i
+            for i, s in enumerate(finish)
+            if _answer(lambda s=s: runtime.engine_physical(s.copy())).startswith("refused")
+        ]
+        finish = finish[: refused[0]]
+    return staged + rounds + len(finish)
+
+
+#: The cases blocking by the phonetic key (a name's default key, REQ-2374), which ClickHouse
+#: refuses in the finish (GitHub #382); every other case resolves there to completion.
+PHONETIC_CASES = ("full", "open", "keyed")
+
+
+@pytest.mark.parametrize("name", sorted(CASES))
+def test_a_clickhouse_resolution_reads_no_text_at_the_engine_seam(monkeypatch, name):
+    """GitHub #381: ClickHouse runs the name weights (their divisor is the logarithm of a double),
+    so a resolution runs there with the parser refused: to completion, or up to the phonetic
+    blocking key ClickHouse refuses (GitHub #382)."""
     runtime = _runtime("clickhouse")
     sent = _seam(runtime, monkeypatch)
-    _stand_text_aside(monkeypatch)
     store = EngineStore(runtime, catalog=None, reason="test")
-    with pytest.raises(FunctionRefused, match=r"ln\(\)"):
-        _resolve_all(store)
-    before = len(sent)
+    case = CASES[name]
+
+    def resolve() -> None:
+        asyncio.run(_resolve(_resolution(case, targets_of(store, {case[0].name: 7})), store))
+
+    if name not in PHONETIC_CASES:
+        resolve()  # warm-up: the lowering's modules read their templates
+        sent.clear()
+        _refuse_parse(monkeypatch)
+        resolve()
+        assert len(sent) == _case_statements(name)
+        assert sum(s.startswith("SELECT COUNT(*)") for s in sent) == 6
+        return
+    with pytest.raises(FunctionRefused, match="alternatives"):
+        resolve()
     sent.clear()
     _refuse_parse(monkeypatch)
-    with pytest.raises(FunctionRefused, match=r"ln\(\)"):
-        _resolve_all(store)
-    assert len(sent) == before > 0
+    with pytest.raises(FunctionRefused, match="alternatives"):
+        resolve()
+    assert len(sent) == _case_statements(name, until_refused="clickhouse")
+
+
+@pytest.mark.parametrize("engine_name", ENGINES)
+def test_a_broader_mapping_reads_no_text_at_the_engine_seam(monkeypatch, engine_name):
+    runtime = _runtime(engine_name)
+    sent = _seam(runtime, monkeypatch)
+    store = EngineStore(runtime, catalog=None, reason="test")
+    targets = targets_of(store, {"customer": 7, "party": 8})
+    customer, party = Entity(name="customer"), Entity(name="party")
+    statements = broader_statements(customer, party, ["crm"], ["crm", "ap"], targets)
+    asyncio.run(_run(store, statements))  # warm-up: the lowering's modules read their templates
+    sent.clear()
+    _refuse_parse(monkeypatch)
+    asyncio.run(_run(store, statements))
+    assert len(sent) == 3
 
 
 class _Broker:
@@ -336,7 +441,6 @@ class _Broker:
 def test_a_broker_store_resolution_reads_no_text(monkeypatch):
     runtime = _runtime("duckdb")
     engine_sent = _seam(runtime, monkeypatch)
-    _stand_text_aside(monkeypatch)
     broker = _Broker()
     store = BrokerStore(runtime, broker, reason="test")
     _resolve_all(store)

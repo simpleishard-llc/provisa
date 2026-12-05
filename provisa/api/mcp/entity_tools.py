@@ -237,12 +237,12 @@ def _resolve_sql(entity: str, normalized: str, kind: str | None, min_score: floa
             .sql(dialect="postgres")
         )
     # The similarity an entity's fuzzy candidates are scored by (entities.weights).
-    from provisa.entities.weights import similarity_sql
+    from provisa.entities.weights import similarity_expr
 
-    sim = similarity_sql("v.value", value.sql(dialect="postgres"))
+    sim = similarity_expr(exp.column("value", table="v"), value)
     scored = joined.select(
         *cols,
-        exp.alias_(sqlglot.parse_one(sim, dialect="postgres"), "score"),
+        exp.alias_(sim, "score"),
         exp.column("value", table="v"),
     ).where(exp.and_(_live("h"), held))
     # Each hub row's best is ranked by its computed score, never by the similarity expression:

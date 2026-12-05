@@ -39,8 +39,7 @@ from provisa.entities.model import Entity
 from provisa.entities.plans import EntityPlan, GroundedColumn
 from provisa.entities.runner import BrokerStore, EngineStore, ScanBook, refresh_plan
 from provisa.federation.runtime import EngineRuntime
-from provisa.transpiler.function_macros import FunctionRefused
-from tests.unit.test_req_913_entity_resolution_trees import _counted, _stand_text_aside
+from tests.unit.test_req_913_entity_resolution_trees import _counted
 from tests.unit.test_req_913_store_trees import _refuse_parse, _runtime, _same_sql
 
 FIXTURE = Path(__file__).with_name("req_913_fixtures") / "entity_observations_former.json"
@@ -195,8 +194,7 @@ async def _no_signal(_domain_id: str, _grounded: Any) -> None:
 
 
 def _seam(runtime: EngineRuntime, monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """``runtime`` with its engine terminal recording what it is sent; every store table stands,
-    and the resolution's statements still written as text are stood aside."""
+    """``runtime`` with its engine terminal recording what it is sent; every store table stands."""
     sent: list[str] = []
 
     async def execute_engine(statement: str, **_kw: object) -> Any:
@@ -212,7 +210,6 @@ def _seam(runtime: EngineRuntime, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     monkeypatch.setattr(runtime, "execute_engine", execute_engine)
     monkeypatch.setattr(runtime, "replica_address", replica_address)
     monkeypatch.setattr(runtime, "landed_table_exists", landed_table_exists)
-    _stand_text_aside(monkeypatch)
     return sent
 
 
@@ -241,26 +238,15 @@ def _observation_path(sent: list[str]) -> list[str]:
     return sent[:REFRESH_STATEMENTS]
 
 
-def _refresh_on(store: Any, engine_name: str) -> None:
-    """One refresh. ClickHouse refuses the name weights' ``LN(2.0)`` in the resolution, as it
-    refused the statement's former text, after the observation path
-    (test_req_913_entity_resolution_trees)."""
-    if engine_name != "clickhouse":
-        _refresh(store)
-        return
-    with pytest.raises(FunctionRefused, match=r"ln\(\)"):
-        _refresh(store)
-
-
 @pytest.mark.parametrize("engine_name", ["duckdb", "pg", "clickhouse"])
 def test_an_observation_refresh_reads_no_text_at_the_engine_seam(monkeypatch, engine_name):
     runtime = _runtime(engine_name)
     sent = _seam(runtime, monkeypatch)
     store = EngineStore(runtime, catalog=None, reason="test")
-    _refresh_on(store, engine_name)  # warm-up: the lowering's modules read their templates
+    _refresh(store)  # warm-up: the lowering's modules read their templates
     sent.clear()
     _refuse_parse(monkeypatch)
-    _refresh_on(store, engine_name)
+    _refresh(store)
     observed = _observation_path(sent)
     assert sum(s.startswith("INSERT") for s in observed) == 2
 

@@ -68,9 +68,10 @@ def m_expr(agree: exp.Expr, pairs: exp.Expr) -> exp.Expr:
 
 
 def weight_expr(m: exp.Expr, u: exp.Expr) -> exp.Expr:
-    """A band's match weight in bits, ``log2(m / u)``."""
+    """A band's match weight in bits, ``log2(m / u)``. The divisor is the logarithm of a double:
+    PostgreSQL's ln(numeric) has no ClickHouse form."""
     ratio = func("ln", div(paren(m.copy()), paren(u.copy())))
-    return paren(div(ratio, func("ln", num(2.0))))
+    return paren(div(ratio, func("ln", cast(num(2.0), "DOUBLE PRECISION"))))
 
 
 def score_expr(m: exp.Expr, u: exp.Expr) -> exp.Expr:
@@ -84,14 +85,6 @@ def similarity_expr(a: exp.Expr, b: exp.Expr) -> exp.Expr:
     distance = cast(func("levenshtein", a.copy(), b.copy()), "DOUBLE PRECISION")
     longer = func("greatest", func("length", a.copy()), func("length", b.copy()))
     return paren(exp.Sub(this=num(1.0), expression=div(distance, longer)))
-
-
-def similarity_sql(a: str, b: str) -> str:
-    """The Levenshtein similarity of two names, as SQL."""
-    return (
-        f"(1.0 - CAST(levenshtein({a}, {b}) AS DOUBLE PRECISION) "
-        f"/ GREATEST(length({a}), length({b})))"
-    )
 
 
 def near_share_expr(similarity: exp.Expr) -> exp.Expr:

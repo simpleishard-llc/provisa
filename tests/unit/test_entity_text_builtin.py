@@ -53,18 +53,15 @@ _SPANS = [
 ]
 _TARGET = ScanTarget(5, "pg", "public", "notes", "sales", "body")
 TARGETS = BuildTargets(
-    hub_ref=lambda entity: f'"hub_{entity}"',
-    link_ref=lambda domain: f'"links_{domain}"',
-    stage_ref=lambda name: f'"stage_{name}"',
     obs_ref=lambda domain: exp.table_(f"obs_{domain}", quoted=True),
-    values_ref=lambda entity: f'"values_{entity}"',
     veto_ref=lambda domain: exp.table_(f"vetoes_{domain}", quoted=True),
-    weights_ref=lambda domain: f'"weights_{domain}"',
-    blocks_ref=lambda domain: f'"blocks_{domain}"',
     aliases_ref=lambda domain: exp.table_(f"aliases_{domain}", quoted=True),
     hub_table=lambda entity: exp.table_(f"hub_{entity}", quoted=True),
     link_table=lambda domain: exp.table_(f"links_{domain}", quoted=True),
     stage_table=lambda name: exp.table_(f"stage_{name}", quoted=True),
+    values_table=lambda entity: exp.table_(f"values_{entity}", quoted=True),
+    weights_table=lambda domain: exp.table_(f"weights_{domain}", quoted=True),
+    blocks_table=lambda domain: exp.table_(f"blocks_{domain}", quoted=True),
 )
 
 
