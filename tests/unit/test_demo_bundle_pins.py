@@ -77,7 +77,8 @@ def pins(tmp_path, monkeypatch) -> Path:
 
 def _pull_into(make, monkeypatch, spec: str, into: Path) -> Path:
     # pull_into builds its own Registry: it is handed the fake's.
-    monkeypatch.setattr(db, "Registry", lambda _url: make())
+    registry = make()
+    monkeypatch.setattr(db, "Registry", lambda _url: registry)
     return db.pull_into(spec, into, "https://reg.test/acme")
 
 

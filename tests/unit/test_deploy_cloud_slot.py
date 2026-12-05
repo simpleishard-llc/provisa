@@ -143,6 +143,11 @@ _FAKES = {
 }
 
 
+# The steps a build calls that take no slot and are proven on their own: build_api's demo pins
+# (stamp_demo_pins) and its tarball (pack_api), tests/unit/test_demo_bundle_pins.py.
+_UNSLOTTED_STEPS = {"build_api": ["stamp_demo_pins() { :; }", "pack_api() { :; }"]}
+
+
 def _build(tmp_path: Path, name: str) -> list[str]:
     repo = tmp_path / "repo"
     (repo / "provisa-ui").mkdir(parents=True)
@@ -170,6 +175,7 @@ def _build(tmp_path: Path, name: str) -> list[str]:
             "CONFIG_FILES=provisa-install.yaml DEMO_DATA=demo/files/pet_store.sqlite",
             _function("org_base_domain"),
             _function("in_slot"),
+            *_UNSLOTTED_STEPS.get(name, []),
             _function(name),
             name,
         ]

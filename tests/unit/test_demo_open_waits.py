@@ -394,7 +394,7 @@ def test_an_open_logs_how_long_it_waited_for_the_stores_and_the_template(monkeyp
     with caplog.at_level(logging.WARNING, logger="provisa.api.demo_sandbox"):
         asyncio.run(demo_sandbox._ready_demo("a", "sbxtest"))
     said = caplog.text
-    assert "demo sandbox sbxtest of a: its newest version took" in said
+    assert "demo sandbox sbxtest of a: its pinned version took" in said
     assert re.search(r"sbxtest of a: waited \d+s for its stores, \d+s for its template", said)
 
 
