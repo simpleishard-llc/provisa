@@ -787,6 +787,7 @@ class Query:  # REQ-021, REQ-042
         (REQ-1317); fact-derived metrics carry ``from_fact`` (REQ-1320). Every caller sees the
         metrics its acting role is granted (``visible_to``; a meta-role by any member), the
         right that saves one included (REQ-2152)."""
+        from provisa.api.admin.domain_guard import derived_metric_domains
         from provisa.compiler.metric_dimensions import metric_dimensions, served_dimensions
         from provisa.core.models import Metric
         from provisa.core.repositories import metric as metric_repo
@@ -806,6 +807,8 @@ class Query:  # REQ-021, REQ-042
         }
         rows = [r for r in rows if _sees_metric(info, r)]
         scope = catalog_scope(info)
+        # REQ-1319 (amended 2026-12-04): each metric's domains, derived from the tables it reads.
+        table_domains = {t["table_name"]: t["domain_id"] for t in tables}
         return [
             MetricType(
                 name=r["name"],
@@ -821,6 +824,11 @@ class Query:  # REQ-021, REQ-042
                     metric_dimensions(models[r["name"]], tables, relationships, models.values()),
                     tables,
                     scope.lists_column,
+                ),
+                domains=sorted(
+                    derived_metric_domains(
+                        r["name"], r["expression"], r["from_fact"], models, table_domains
+                    )
                 ),
             )
             for r in rows

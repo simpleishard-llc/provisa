@@ -22,7 +22,8 @@
         "visibleTo": "גלוי עבור",
         "dependentViews": "Views תלויים של מדדים"
       },
-      "noDimensions": "אין"
+      "noDimensions": "אין",
+      "noDomains": "אין"
     },
     "createTitle": "מדד חדש",
     "editTitle": "עריכת מדד",
@@ -54,7 +55,9 @@
     "queryLink": "שאילתה על {{name}} ב-{{surface}}",
     "fieldDimensions": "ממדים",
     "queryGrain": "קיבוץ לפי (אופציונלי)",
-    "queryGrainHint": "ללא בחירה מתקבלת שורת סך הכול אחת"
+    "queryGrainHint": "ללא בחירה מתקבלת שורת סך הכול אחת",
+    "fieldDomains": "דומיינים",
+    "needsEveryDomain": "עריכתו דורשת הרשאת עריכה בכל אחד מהדומיינים שלו; חסרים לך {{domains}}"
   },
   "sqlJoinCanvas": {
     "removeMetric": "הסרת המדד {{metricName}}",

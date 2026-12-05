@@ -146,6 +146,69 @@ def metric_reference_tables(metric_name: str, expression: str) -> list[str]:  # 
     return _expression_tables(metric_name, _parse_expression(metric_name, expression))
 
 
+def _metric_calls(parsed: Expr) -> list[str]:
+    """The metrics a parsed expression references by ``metric('name')`` call (the form view SQL
+    names a metric by, REQ-1318), in first-reference order. A call that is not one string literal
+    is a hard error."""
+    names: list[str] = []
+    for node in parsed.find_all(exp.Anonymous):
+        if node.name.lower() != "metric":
+            continue
+        args = node.expressions
+        if len(args) != 1 or not (isinstance(args[0], exp.Literal) and args[0].is_string):
+            raise ValueError(
+                f"metric() takes exactly one string literal argument, got "
+                f"{node.sql(dialect=_DIALECT)!r}"
+            )
+        if args[0].this not in names:
+            names.append(args[0].this)
+    return names
+
+
+def metric_read_tables(  # REQ-1319
+    name: str,
+    expression: str,
+    from_fact: str | None,
+    metrics: Mapping[str, "Metric"],
+) -> list[str]:
+    """Every semantic table a metric reads (REQ-1319, amended 2026-12-04, A METRIC'S DOMAINS ARE
+    DERIVED): its fact, the tables its expression's columns name, and through each metric its
+    expression references by ``metric('name')``, that metric's tables, in first-reference order.
+    ``metrics`` is the registry the referenced names resolve in; an unknown name, a reference
+    cycle, an unqualified column or an expression referencing nothing is a hard error."""
+    seen: list[str] = []
+
+    def visit(current: str, text: str, fact: str | None, path: tuple[str, ...]) -> None:
+        if current in path:
+            raise ValueError(
+                f"metric {name!r}: references form a cycle: {' -> '.join((*path, current))}"
+            )
+        parsed = _parse_expression(current, text)
+        called = _metric_calls(parsed)
+        tables: list[str] = [] if fact is None else [fact]
+        for col in parsed.find_all(exp.Column):
+            if not col.table:
+                raise ValueError(
+                    f"metric {current!r}: column {col.name!r} in expression must be "
+                    "table-qualified (semantic reference like 'orders.amount')"
+                )
+            if col.table not in tables:
+                tables.append(col.table)
+        if not tables and not called:
+            raise ValueError(f"metric {current!r}: expression references no semantic columns")
+        for table in tables:
+            if table not in seen:
+                seen.append(table)
+        for ref in called:
+            referenced = metrics.get(ref)
+            if referenced is None:
+                raise ValueError(f"metric {current!r}: unknown metric {ref!r} in metric() call")
+            visit(ref, referenced.expression, referenced.from_fact, (*path, current))
+
+    visit(name, expression, from_fact, ())
+    return seen
+
+
 def inline_metric_sql(  # REQ-1319
     metric_name: str,
     expression: str,
