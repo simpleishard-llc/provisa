@@ -10,7 +10,7 @@
 
 import React from "react";
 import { useTranslation } from "react-i18next";
-import { Group, Text } from "@mantine/core";
+import { Group, Table, Text } from "@mantine/core";
 import type { Relationship } from "../../types/admin";
 import { kindReading, relationshipTargetLabel } from "./relationship-types";
 import { TagControl } from "../TagControl";
@@ -57,9 +57,9 @@ export function RelationshipRow({
         }}
       >
         {domainsEnabled && (
-          <td style={{ whiteSpace: "nowrap" }}>{r.sourceDomainId || t("relationshipRow.none")}</td>
+          <Table.Td style={{ whiteSpace: "nowrap" }}>{r.sourceDomainId || t("relationshipRow.none")}</Table.Td>
         )}
-        <td>
+        <Table.Td>
           <Group gap="0.4rem" wrap="wrap">
             {r.autoSuggested && <FkBadge />}
             {/* REQ-1586 (amended 2026-11-22): only where it has properties. */}
@@ -67,14 +67,14 @@ export function RelationshipRow({
             <span>{`${r.sourceTableName}.${r.sourceColumn}`}</span>
             <TagControl objectType="relationship" relationshipId={String(r.id)} />
           </Group>
-        </td>
-        <td style={{ whiteSpace: "nowrap" }}>{targetLabel}</td>
-        <td data-testid={`relationship-rel-type-${r.id}`}>
+        </Table.Td>
+        <Table.Td style={{ whiteSpace: "nowrap" }}>{targetLabel}</Table.Td>
+        <Table.Td data-testid={`relationship-rel-type-${r.id}`}>
           <RelShapeBadge shape={r.shape} table={r.viaTableName} />
-        </td>
+        </Table.Td>
         {/* REQ-2371 (amended 2026-12-05): a kind no steward has confirmed reads as suggested, in
             the detail's words, dimmed and italic as the row's other server-suggested values. */}
-        <td
+        <Table.Td
           data-testid={`relationship-kind-${r.id}`}
           data-kind-confirmed={r.relationKindConfirmed ? "true" : "false"}
           style={{ whiteSpace: "nowrap" }}
@@ -86,8 +86,8 @@ export function RelationshipRow({
               {kindReading(t, r)}
             </Text>
           )}
-        </td>
-        <td>
+        </Table.Td>
+        <Table.Td>
           <div style={{ fontSize: "0.8rem", lineHeight: 1.4 }}>
             <div>
               <Text span c="dimmed">
@@ -112,10 +112,10 @@ export function RelationshipRow({
               </code>
             </div>
           </div>
-        </td>
-        <td>{r.cardinality}</td>
-        <td>{r.materialize ? t("relationshipRow.yes") : t("relationshipRow.no")}</td>
-        <td>{r.materialize ? r.refreshInterval : t("relationshipRow.none")}</td>
+        </Table.Td>
+        <Table.Td>{r.cardinality}</Table.Td>
+        <Table.Td>{r.materialize ? t("relationshipRow.yes") : t("relationshipRow.no")}</Table.Td>
+        <Table.Td>{r.materialize ? r.refreshInterval : t("relationshipRow.none")}</Table.Td>
       </ListRow>
     </React.Fragment>
   );

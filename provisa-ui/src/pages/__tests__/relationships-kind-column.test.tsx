@@ -12,7 +12,7 @@
 // Kind column, sortable and filterable as the Rel type column is; a kind no steward has confirmed
 // reads as suggested, distinct from a confirmed one.
 
-import { describe, it, expect, vi } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import { screen, fireEvent } from "@testing-library/react";
 import { render } from "../../test-utils/render";
 import { RelationshipsPage } from "../RelationshipsPage";
@@ -197,5 +197,56 @@ describe("the Kind column of the Relationships list", () => {
     await screen.findByTestId("relationship-kind-r-identity");
     fireEvent.change(screen.getByTestId("filter-input"), { target: { value: "suggested" } });
     expect(listedKinds()).toEqual(["Suggested: Lookup"]);
+  });
+});
+
+describe("the Relationships list too narrow for every column", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  // The list is 300px wider than its 700px room for each column that gives way still shown.
+  function narrowRoom() {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.classList.contains("table-scroll") ? 700 : 0;
+    });
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      if (this.tagName !== "TABLE") return 0;
+      return 1000 - 300 * this.querySelectorAll("th.list-col-hidden").length;
+    });
+    class Watcher {
+      private readonly told: () => void;
+      constructor(told: () => void) {
+        this.told = told;
+      }
+      observe() {
+        queueMicrotask(() => this.told());
+      }
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal("ResizeObserver", Watcher);
+  }
+
+  it("hides each row's cell under a header that gave way, so Kind stays under its header", async () => {
+    narrowRoom();
+    render(<RelationshipsPage />);
+    await screen.findByTestId("relationship-kind-r-identity");
+    await vi.waitFor(() =>
+      expect(document.querySelectorAll("thead th.list-col-hidden").length).toBeGreaterThan(0),
+    );
+    const headHidden = [...document.querySelectorAll("thead th")].map((th) =>
+      th.classList.contains("list-col-hidden"),
+    );
+    for (const row of document.querySelectorAll("tbody tr.list-row")) {
+      const cellHidden = [...row.children].map((td) => td.classList.contains("list-col-hidden"));
+      expect(cellHidden).toEqual(headHidden);
+    }
+    expect(kindCell("r-identity")).not.toHaveClass("list-col-hidden");
   });
 });
