@@ -182,10 +182,11 @@ class JoinKey:
     """The read that gives a parameter its values, one call for each distinct value (REQ-1986):
     the column a join's equality names, read from its table as the statement reads it (under
     that table's own conditions), or the rows of an ``IN (SELECT ...)``. ``query`` is that read
-    as a governed statement of one column, ``key``; ``label`` names it; ``listed`` is whether it
-    lists the values outright (IN), so nothing of the condition is left to apply."""
+    as a governed statement of one column, ``key``, a tree (REQ-913) its reader copies before
+    changing; ``label`` names it; ``listed`` is whether it lists the values outright (IN), so
+    nothing of the condition is left to apply."""
 
-    query: str
+    query: exp.Select  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     label: str
     listed: bool = False
 
@@ -467,7 +468,7 @@ class _Binder:
                 ),
             )
         )
-        return JoinKey(keys.sql(dialect="postgres"), "IN (SELECT ...)", listed=True)
+        return JoinKey(keys, "IN (SELECT ...)", listed=True)
 
     def _owner(self, column: exp.Column, select: exp.Select) -> exp.Select | None:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """The SELECT whose FROM holds the table ``column`` is read from (``_source``)."""
@@ -509,7 +510,7 @@ class _Binder:
         )
         for cond in self._own_conditions(source, owner, table if owner is select else None):
             keys = keys.where(cond)
-        return JoinKey(keys.sql(dialect="postgres"), f"{source.name}.{other.name}")
+        return JoinKey(keys, f"{source.name}.{other.name}")
 
     def _own_conditions(
         self,

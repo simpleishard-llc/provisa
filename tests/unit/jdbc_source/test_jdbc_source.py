@@ -407,10 +407,24 @@ def test_a_jdbc_driver_jar_upload_is_refused_by_name_on_a_server_of_many_organiz
 
 
 def test_jdbc_binds_by_position_in_the_order_the_placeholders_appear():
-    from provisa.jdbc_source.jdbc import qmark
+    """JDBC's ``?`` binds by occurrence: the QMARK bind style writes each ``$N`` node as ``?`` at
+    the one render (REQ-913), a repeated or out-of-order ``$N`` repeating or moving its value."""
+    from sqlglot import expressions as exp
 
-    assert qmark("a = $2 AND b = $1 OR c = $2", [10, 20]) == (
-        "a = ? AND b = ? OR c = ?",
-        [20, 10, 20],
+    from provisa.transpiler.bind_style import QMARK, bound_text
+
+    def _p(n: int) -> exp.Parameter:
+        return exp.Parameter(this=exp.Literal.number(n))
+
+    where = exp.or_(
+        exp.and_(exp.column("a").eq(_p(2)), exp.column("b").eq(_p(1))),
+        exp.column("c").eq(_p(2)),
     )
-    assert qmark("SELECT 1", None) == ("SELECT 1", [])
+    tree = exp.select("*").from_("t").where(where)
+    bound = bound_text(tree, "postgres", False, QMARK, [10, 20])
+    assert (bound.text, bound.values) == (
+        "SELECT * FROM t WHERE a = ? AND b = ? OR c = ?",
+        (20, 10, 20),
+    )
+    unbound = bound_text(exp.select(exp.Literal.number(1)), "postgres", False, QMARK, [])
+    assert (unbound.text, unbound.values) == ("SELECT 1", ())

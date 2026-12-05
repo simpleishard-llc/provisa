@@ -345,20 +345,34 @@ def _real_parameters(state, table_ids: Iterable[int]) -> dict[str, str | None]:
     return real
 
 
+def _semantic_table(meta: Any, alias: str | None = None) -> exp.Table:
+    """The registered table ``meta`` by its semantic name (``sql_rewrite.semantic_ref``) as a
+    tree (REQ-913), aliased ``alias`` when given."""
+    import sqlglot.expressions as exp
+
+    from provisa.compiler.naming import domain_to_sql_name
+    from provisa.compiler.sql_rewrite import semantic_table_name
+
+    return exp.table_(
+        semantic_table_name(meta),
+        db=domain_to_sql_name(meta.domain_id),
+        quoted=True,
+        alias=None if alias is None else exp.to_identifier(alias, quoted=True),
+    )
+
+
 async def _join_keys(join, ctx, role_id: str) -> list:
     """The values a join or an ``IN (SELECT ...)`` gives a parameter (REQ-1986): ``join.query``,
     the read the binder derived from the statement, sent through the one pipeline as ``role_id``
     -- each governed relation in it read again as the registered table it is -- so the role's
     row rules choose the rows and its masks the values the source is asked for."""
-    import sqlglot
-    import sqlglot.expressions as exp
-
     from provisa.compiler.governed_relation import relations
-    from provisa.compiler.sql_rewrite import semantic_ref
     from provisa.core.request_context import current_session_vars
     from provisa.pgwire._pipeline import _execute_plan, _govern_and_route
 
-    tree = sqlglot.parse_one(join.query, dialect="postgres")
+    # The binder's tree (REQ-913), copied: ``join`` keys the values handed back, so its own tree
+    # is never rewritten.
+    tree = join.query.copy()
     for relation in relations(tree):
         table = relation.table
         metas = [
@@ -370,9 +384,7 @@ async def _join_keys(join, ctx, role_id: str) -> list:
             raise LookupError(
                 f"{table.name!r}, read for a parameter's values, is not in the role's model"
             )
-        named = sqlglot.parse_one(semantic_ref(metas[0]), into=exp.Table, dialect="postgres")
-        named.set("alias", exp.TableAlias(this=exp.to_identifier(relation.alias, quoted=True)))
-        relation.relation.replace(named)
+        relation.relation.replace(_semantic_table(metas[0], relation.alias))
     plan = await _govern_and_route(
         tree.sql(dialect="postgres"), role_id, session_vars=current_session_vars.get()
     )
@@ -928,24 +940,33 @@ def _carried(feed: _Feed, state) -> dict[str, tuple[str, str]]:
     return {column: (parameter, data_type)}
 
 
+def _fed_argument_read(feed: _Feed) -> exp.Select:
+    """REQ-2099: the read of ``feed``'s distinct argument sets, as a tree (REQ-913): each source
+    column under the name of the parameter it is given, from the source table by its semantic
+    name."""
+    import sqlglot.expressions as exp
+
+    from provisa.compiler.naming import apply_sql_name
+
+    projection = [
+        exp.alias_(exp.column(apply_sql_name(column), quoted=True), parameter, quoted=True)
+        for parameter, column in feed.parameters.items()
+    ]
+    return exp.select(*projection).distinct().from_(_semantic_table(feed.source))
+
+
 async def _fed_argument_sets(feed: _Feed, role_id: str) -> list[dict]:
     """The distinct argument sets ``feed`` gives: its source columns read through the one
     pipeline as ``role_id`` reads them (REQ-2099), so the role's row rules choose the rows and its
     masks the values the code is given."""
-    from provisa.compiler.naming import apply_sql_name
-    from provisa.compiler.sql_rewrite import semantic_ref
     from provisa.core.request_context import current_session_vars
     from provisa.pgwire._pipeline import _execute_plan, _govern_and_route
 
-    def _q(name: str) -> str:
-        return '"' + name.replace('"', '""') + '"'
-
-    projection = ", ".join(
-        f"{_q(apply_sql_name(column))} AS {_q(parameter)}"
-        for parameter, column in feed.parameters.items()
+    plan = await _govern_and_route(
+        _fed_argument_read(feed).sql(dialect="postgres"),
+        role_id,
+        session_vars=current_session_vars.get(),
     )
-    sql = f"SELECT DISTINCT {projection} FROM {semantic_ref(feed.source)}"
-    plan = await _govern_and_route(sql, role_id, session_vars=current_session_vars.get())
     result = await _execute_plan(plan)
     return [dict(zip(result.column_names, row, strict=True)) for row in result.rows]
 

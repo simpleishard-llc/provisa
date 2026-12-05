@@ -59,9 +59,6 @@ FOLLOW_UP_JOBS = {
     "ast913-codesource-resolver-called",
     "ast913-codehost-pgcatalog",
     "ast913-codehost-residual-configure",
-    "ast913-jdbc-qmark",
-    "ast913-materialization-join-keys",
-    "ast913-materialization-fed-arguments",
 }
 KINDS = {
     "regex-edit",
