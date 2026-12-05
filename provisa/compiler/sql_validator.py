@@ -211,6 +211,9 @@ def _validate_sql(
         _relation_aliases_as_read(written)
     else:
         try:
+            # REQ-913: a caller outside the pipeline that still hands its statement as text (a
+            # graph surface's translated statement, the dev endpoint's lowered one, a view's
+            # definition), read once here. The pipeline's own statements come as trees above.
             # REQ-039: an error is reported against the statement without its view marks.
             written = parse_marked(sql, read=READ)
         except Exception as exc:

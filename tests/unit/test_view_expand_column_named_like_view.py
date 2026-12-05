@@ -94,7 +94,7 @@ def test_the_view_in_a_subquery_from_is_expanded_and_an_outer_column_stays():
 
 
 def test_a_statement_reading_only_a_column_named_like_a_view_reads_no_view():
-    from provisa.mv.view_read import views_read
+    from tests.helpers import views_read_sql as views_read
 
     sql = 'SELECT "t"."neighborhood" FROM "city_files"."budget" "t"'
     assert views_read(sql, _VIEWS) == {}
