@@ -36,6 +36,7 @@ from provisa.codesource import worker as w
 from provisa.codesource.arrow_rows import row_schema, schema_text
 from provisa.codesource.discovery import declared_columns
 from provisa.codesource.manifest import discovered_handlers
+from provisa.compiler.naming import apply_sql_name
 from provisa.openapi import code_source as oc
 
 pytestmark = pytest.mark.unit
@@ -262,13 +263,14 @@ def test_the_spec_is_grouped_by_row_type_as_req_1986_groups_it():
     plan = oc.plan_spec(SPEC)
     # Each plain list a table; a parameterised read of a listed type a query on its first plain
     # list; one whose type no plain list answers a table of its own.
-    assert list(plan.tables) == ["listPets", "listOwners", "listOwnerVisits"]
+    # Each named under the naming authority, as its table is registered (REQ-2267).
+    assert list(plan.tables) == ["list_pets", "list_owners", "list_owner_visits"]
     assert {n: q.table for n, q in plan.queries.items()} == {
-        "findPetsByIds": "listPets",
-        "getPetById": "listPets",
+        "find_pets_by_ids": "list_pets",
+        "get_pet_by_id": "list_pets",
     }
     assert list(plan.commands) == ["createPet", "deletePet"]
-    lookup = plan.tables["listPets"].lookup
+    lookup = plan.tables["list_pets"].lookup
     assert lookup is not None
     assert (lookup.operation.operation_id, lookup.parameter, lookup.key, lookup.batch) == (
         "findPetsByIds",
@@ -276,7 +278,7 @@ def test_the_spec_is_grouped_by_row_type_as_req_1986_groups_it():
         "id",
         2,
     )
-    assert plan.tables["listOwners"].lookup is None
+    assert plan.tables["list_owners"].lookup is None
 
 
 def test_a_get_with_no_row_schema_is_a_reading_command_and_no_table():
@@ -302,8 +304,8 @@ def test_a_parameterised_read_that_looks_up_no_list_of_row_keys_is_no_loader(par
     lookup = spec["paths"]["/pets/lookup"]["get"]
     lookup["parameters"] = [{"name": parameter, "in": "query", "required": True, "schema": schema}]
     plan = oc.plan_spec(spec)
-    assert plan.tables["listPets"].lookup is None
-    assert plan.queries["findPetsByIds"].table == "listPets"
+    assert plan.tables["list_pets"].lookup is None
+    assert plan.queries["find_pets_by_ids"].table == "list_pets"
 
 
 def test_discovery_records_the_generated_tables_queries_and_commands(prepared):
@@ -311,27 +313,27 @@ def test_discovery_records_the_generated_tables_queries_and_commands(prepared):
     kinds = {e.name: (e.kind, e.handler) for e in manifest.exports}
     assert kinds == {
         "discover": ("discover", None),
-        "listPets": ("table", "serve_table"),
-        "listOwners": ("table", "serve_table"),
-        "listOwnerVisits": ("table", "serve_table"),
-        "findPetsByIds": ("query", "serve_query"),
-        "getPetById": ("query", "serve_query"),
+        "list_pets": ("table", "serve_table"),
+        "list_owners": ("table", "serve_table"),
+        "list_owner_visits": ("table", "serve_table"),
+        "find_pets_by_ids": ("query", "serve_query"),
+        "get_pet_by_id": ("query", "serve_query"),
         "createPet": ("command", "serve_command"),
         "deletePet": ("command", "serve_command"),
     }
-    pets = manifest.export("listPets")
+    pets = manifest.export("list_pets")
     assert pets.description == "Every pet"
     assert pets.loader and pets.loader_batch == 2
     assert [(p.name, p.required) for p in pets.parameters] == [("status", False), ("id", False)]
-    visits = manifest.export("listOwnerVisits")
+    visits = manifest.export("list_owner_visits")
     assert [(p.name, p.required) for p in visits.parameters] == [
         ("ownerId", True),
         ("since", False),
     ]
     # A query returns the rows of its table.
-    for query in ("findPetsByIds", "getPetById"):
+    for query in ("find_pets_by_ids", "get_pet_by_id"):
         assert manifest.export(query).many and manifest.export(query).returns == pets.returns
-    assert [(p.name, p.required) for p in manifest.export("getPetById").parameters] == [
+    assert [(p.name, p.required) for p in manifest.export("get_pet_by_id").parameters] == [
         ("petId", True)
     ]
     assert [p.name for p in manifest.export("createPet").parameters] == ["body"]
@@ -346,11 +348,12 @@ def test_the_hosts_hello_offers_every_generated_item(prepared):
 # -- parity: tables, columns, parameters -----------------------------------------------------------
 
 
-@pytest.mark.parametrize("table", ["listPets", "listOwners", "listOwnerVisits"])
-def test_a_generated_tables_columns_are_those_register_table_offers(prepared, table):
+@pytest.mark.parametrize("operation", ["listPets", "listOwners", "listOwnerVisits"])
+def test_a_generated_tables_columns_are_those_register_table_offers(prepared, operation):
     manifest = prepared.manifest
+    table = apply_sql_name(operation)
     generated = declared_columns(manifest, manifest.export(table))
-    existing = _existing_columns(table)
+    existing = _existing_columns(operation)
     lookup = oc.plan_spec(SPEC).tables[table].lookup
     # The one addition: a table with a loader takes its key as an input (REQ-2100).
     extra = [] if lookup is None else [f"_nf_{lookup.key}"]
@@ -375,19 +378,19 @@ async def test_the_tables_are_the_existing_sources_plain_lists_and_unlisted_func
     listed_types = {_existing_query(t).returns_type for t in plain}
     # REQ-1986's default: a function's table is on where no plain list answers its type.
     exposed = [f.table for f in functions if f.returns_type not in listed_types]
-    assert list(oc.plan_spec(SPEC).tables) == plain + exposed
+    assert list(oc.plan_spec(SPEC).tables) == [apply_sql_name(t) for t in plain + exposed]
 
 
 def test_the_queries_are_the_existing_sources_functions_on_their_plain_lists():
     from provisa.executor.source_operation import _openapi_reads
 
     plan = oc.plan_spec(SPEC)
-    functions = {f.name: f for f in _openapi_reads(_existing_state(), "pets-src")}
+    functions = {apply_sql_name(f.name): f for f in _openapi_reads(_existing_state(), "pets-src")}
     for name, query in plan.queries.items():
         function = functions[name]
         q = query.operation
         assert tuple(p["name"] for p in [*q.path_params, *q.query_params]) == function.arguments
-        assert _existing_query(query.table).returns_type == function.returns_type
+        assert plan.tables[query.table].operation.returns_type == function.returns_type
 
 
 def test_the_commands_are_the_existing_sources_commands(prepared):
@@ -409,7 +412,7 @@ def test_the_commands_are_the_existing_sources_commands(prepared):
 
 
 @pytest.mark.parametrize(
-    "table, inputs",
+    "operation, inputs",
     [
         ("listPets", {}),
         ("listPets", {"status": "sold"}),
@@ -418,30 +421,31 @@ def test_the_commands_are_the_existing_sources_commands(prepared):
     ],
 )
 async def test_a_generated_table_reads_the_rows_the_existing_source_reads(
-    prepared, code, table, inputs
+    prepared, code, operation, inputs
 ):
     manifest = prepared.manifest
+    table = apply_sql_name(operation)
     read = await code_table.read(None, _table(manifest, table), inputs)
     columns = [f.name for f in manifest.types[f"{table}Row"].fields]
-    existing = await _existing_rows(code.api.url, table, table, inputs)
+    existing = await _existing_rows(code.api.url, operation, table, inputs)
     assert existing, "the fixture answers rows"
     assert _project(read.rows, columns) == _project(existing, columns)
 
 
 async def test_status_is_sent_as_the_query_parameter_a_statement_binds(prepared, code):
-    await code_table.read(None, _table(prepared.manifest, "listPets"), {"status": "sold"})
+    await code_table.read(None, _table(prepared.manifest, "list_pets"), {"status": "sold"})
     assert ("GET", "/pets", {"status": ["sold"]}, None) in code.api.calls
 
 
 async def test_a_generated_query_returns_the_rows_the_existing_function_reads(prepared, code):
     manifest = prepared.manifest
     worker = prepared.worker()
-    query = manifest.export("getPetById")
+    query = manifest.export("get_pet_by_id")
     rows = worker.command(
-        "getPetById", [3], ["petId"], schema=schema_text(row_schema(manifest, query))
+        "get_pet_by_id", [3], ["petId"], schema=schema_text(row_schema(manifest, query))
     )
-    existing = await _existing_rows(code.api.url, "getPetById", "listPets", {"petId": 3})
-    columns = [f.name for f in manifest.types["listPetsRow"].fields]
+    existing = await _existing_rows(code.api.url, "getPetById", "list_pets", {"petId": 3})
+    columns = [f.name for f in manifest.types["list_petsRow"].fields]
     got = _project(rows, columns)
     assert got == _project(existing, columns) and len(got) == 1
 
@@ -467,7 +471,7 @@ async def test_a_generated_command_answers_as_the_existing_command_answers(prepa
 async def test_a_join_sends_its_keys_to_the_lookup_in_batches_of_its_max_items(prepared, code):
     sets = [{"id": i} for i in (1, 2, 3, 4, 5)]
     read = await code_table.read_each(
-        None, _table(prepared.manifest, "listPets"), sets, joined=True
+        None, _table(prepared.manifest, "list_pets"), sets, joined=True
     )
     assert sorted((r["id"], r["name"]) for r in read.rows) == [(i, f"pet{i}") for i in range(1, 6)]
     lookups = [c[2]["ids"] for c in code.api.calls if c[1] == "/pets/lookup"]
@@ -477,7 +481,7 @@ async def test_a_join_sends_its_keys_to_the_lookup_in_batches_of_its_max_items(p
 
 
 async def test_a_key_given_as_an_input_is_read_through_the_lookup(prepared, code):
-    read = await code_table.read(None, _table(prepared.manifest, "listPets"), {"id": 3})
+    read = await code_table.read(None, _table(prepared.manifest, "list_pets"), {"id": 3})
     assert [(r["id"], r["name"]) for r in read.rows] == [(3, "pet3")]
     assert [c[1:3] for c in code.api.calls] == [("/pets/lookup", {"ids": ["3"]})]
 
@@ -487,7 +491,7 @@ async def test_a_key_given_with_another_input_is_refused_by_name(prepared):
         Exception, match="its key id is read by findPetsByIds, which takes none of status"
     ):
         await code_table.read(
-            None, _table(prepared.manifest, "listPets"), {"id": 3, "status": "sold"}
+            None, _table(prepared.manifest, "list_pets"), {"id": 3, "status": "sold"}
         )
 
 
@@ -559,9 +563,9 @@ async def test_a_read_cut_at_max_pages_carries_the_warning_handle_api_query_give
 
     async def served() -> tuple[list, list]:
         ps._bind(1, None)  # as the host binds the call it serves
-        rows = await openapi.serve_table("listPets", {}, ps.ReadContext())
+        rows = await openapi.serve_table("list_pets", {}, ps.ReadContext())
         return rows, ps._taken()
 
     rows, taken = await asyncio.create_task(served())
     assert rows == PETS
-    assert taken == [caller.answer_cut_warning("listPets", cut).as_dict()]
+    assert taken == [caller.answer_cut_warning("list_pets", cut).as_dict()]

@@ -17,7 +17,7 @@ Supports PG SQL → Trino, and PG SQL → any target dialect for direct executio
 
 import functools
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 import sqlglot
 from sqlglot.dialects.postgres import Postgres
@@ -36,6 +36,7 @@ from provisa.transpiler import (
     pg_syntax,
     zoned_instants,
 )
+from provisa.transpiler.bind_style import BindStyle, BoundStatement, bound_text
 from provisa.transpiler.metadata_server_forms import SERVER_FORM_RAISE
 from provisa.transpiler.native_json import resolve_native_json
 from provisa.transpiler.native_subtype import resolve_reads
@@ -867,7 +868,7 @@ def transpile_to_duckdb(pg_sql: str, *, generated: bool) -> str:  # REQ-066, REQ
     return duckdb_sql
 
 
-class _DuckDBInput(Postgres):
+class DuckDBInput(Postgres):
     """PostgreSQL as a statement for DuckDB is read: to_char and to_hex as the calls they are
     (to_char.CallsKept, pg_functions' _HexKept), which DuckDB's forms of them read."""
 
@@ -890,7 +891,7 @@ def _duckdb_form(pg_sql: str, generated: bool) -> str:
     on each run, its plan kept or not. A refusal raises and is not kept."""
     # REQ-913: client-statement -- the statement as the engine is given it, read once; every step
     # after this reads and writes the tree.
-    tree = sqlglot.parse_one(pg_sql, read=_DuckDBInput)
+    tree = sqlglot.parse_one(pg_sql, read=DuckDBInput)
     said = pg_sql
     # REQ-2236: a literal PostgreSQL's input refuses raises its error before any form reads it.
     refuse_past_inputs(said, tree)
@@ -898,7 +899,7 @@ def _duckdb_form(pg_sql: str, generated: bool) -> str:
     for step in _duckdb_input_steps():
         before = hash(tree)
         tree = step(said, tree)
-        said = _said_again(tree, said, before)
+        said = said_again(tree, said, before)
     tree, identify = _lowered(
         tree,
         said,
@@ -2258,7 +2259,7 @@ def _statement(pg_sql: str | exp.Expr) -> tuple[exp.Expr, str]:
     return sqlglot.parse_one(pg_sql, read="postgres"), pg_sql
 
 
-def _said_again(tree: exp.Expr, said: str, before: int) -> str:
+def said_again(tree: exp.Expr, said: str, before: int) -> str:
     """``said``, or the text of ``tree`` where a step changed the tree since its hash was
     ``before``: the mention tests after it read what the steps before them wrote (REQ-913:
     walk-test)."""
@@ -2330,17 +2331,61 @@ def transpile(
     return _written(tree, target_dialect, identify)
 
 
-def _written(tree: exp.Expr, target_dialect: str, identify: bool) -> str:
-    """``tree`` written in ``target_dialect``: the one place a statement becomes text (REQ-913)."""
-    from provisa.observability.stage_trace import trace_stage
+def transpile_bound(
+    pg_sql: str | exp.Expr,
+    target_dialect: str,
+    style: BindStyle,
+    values: Sequence[object],  # object-ok: the statement's bound values, of any bindable type
+    *,
+    wrap: Callable[[exp.Expr], exp.Expr] | None = None,
+    pgvector: bool = False,
+    quote_identifiers: bool = False,
+    column_types: ColumnTypes | None = None,
+    generated: bool,
+    engine_kind: str | None = None,
+    json_build_object: bool = False,
+) -> BoundStatement:  # REQ-913
+    """:func:`transpile` for a driver: the statement lowered as :func:`transpile` lowers it,
+    ``wrap`` (a :mod:`bind_style` tree wrapper the driver runs it in, or None for none) applied
+    to the lowered tree, and the one render writing each parameter in the driver's ``style``
+    with ``values`` (the ``$N`` values, ``$1`` first) in the order the driver binds them."""
+    tree, said = _statement(pg_sql)
+    tree, identify = _lowered(
+        tree,
+        said,
+        target_dialect,
+        pgvector=pgvector,
+        quote_identifiers=quote_identifiers,
+        column_types=column_types,
+        generated=generated,
+        engine_kind=engine_kind,
+        json_build_object=json_build_object,
+    )
+    if wrap is not None:
+        # The wrapper becomes the root, so a root a step lifted out of its parent is wrapped as
+        # its own copy, its parent left as it was.
+        tree = wrap(tree.copy() if tree.parent is not None else tree)
+    bound = bound_text(tree, target_dialect, identify, style, values)
+    _traced(target_dialect, bound.text)
+    return bound
 
+
+def _written(tree: exp.Expr, target_dialect: str, identify: bool) -> str:
+    """``tree`` written in ``target_dialect``: the one place a statement becomes text (REQ-913).
+    :func:`transpile_bound` writes it with a driver's bind style (``bind_style.bound_text``)."""
     # In place, the tree being this call's; a root a step lifted out of its parent keeps its copy,
     # for the generator reads a root's parent.
     result = tree.sql(dialect=target_dialect, identify=identify, copy=tree.parent is not None)
     if target_dialect == "trino":
         result = pg_forms_geometric.routines_head(tree) + result
-    trace_stage(f"transpile.{target_dialect}", result)
+    _traced(target_dialect, result)
     return result
+
+
+def _traced(target_dialect: str, result: str) -> None:
+    from provisa.observability.stage_trace import trace_stage
+
+    trace_stage(f"transpile.{target_dialect}", result)
 
 
 def _lowered(
@@ -2426,7 +2471,7 @@ def _lowered(
     said, before = _said_now(tree, said, before)
     tree = _instants_as_utc(said, tree, target_dialect)
     # What the steps above wrote is what the mention tests below read (REQ-913: walk-test).
-    said = _said_again(tree, said, before)
+    said = said_again(tree, said, before)
     tree = _lower_universal_regex(said, tree, target_dialect)
     # REQ-913: walk-test, decides only the walk
     if target_dialect == "clickhouse" and generated and _JSON_BUILT.search(said):

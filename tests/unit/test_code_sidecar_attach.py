@@ -136,9 +136,13 @@ def test_clickhouse_mounts_a_dev_sources_sidecar_through_its_postgresql_engine(i
     connector = ClickHouseCodeHostConnector("python")
     _named(connector)
     details = connector.details(_source())
+    # The engine the runtime creates the database at the live-view schema with (REQ-2267).
+    assert details.pop("database_engine").sql(dialect="clickhouse") == (
+        "PostgreSQL('host.docker.internal:15433', 'code', 'provisa', '', 'public')"
+    )
     assert details == {
         "attach_ddl": [
-            'CREATE DATABASE IF NOT EXISTS "ch_org_acme__scores_src" ENGINE = PostgreSQL('
+            'CREATE DATABASE IF NOT EXISTS "ch_org_acme__scores_src" ENGINE=PostgreSQL('
             "'host.docker.internal:15433', 'code', 'provisa', '', 'public')"
         ],
         "local_schema": "ch_org_acme__scores_src",

@@ -17,6 +17,7 @@ from __future__ import annotations
 import duckdb
 import pyarrow as pa
 import pytest
+import sqlglot.expressions as exp
 
 from provisa.federation.materialize_broker import ZONED_TIME_TYPE, zoned_times_as_text
 
@@ -30,14 +31,14 @@ def con():
 
 def test_a_relation_without_a_zoned_time_is_its_arrow_table(con):
     con.execute("CREATE TABLE t AS SELECT 1::INTEGER AS a, 'x' AS b")
-    table = zoned_times_as_text(con, "t")
+    table = zoned_times_as_text(con, exp.table_("t"))
     assert isinstance(table, pa.Table)
     assert table.to_pylist() == [{"a": 1, "b": "x"}]
 
 
 def test_a_zoned_time_is_sent_as_its_text_and_marked_with_its_type(con):
     con.execute("CREATE TABLE t AS SELECT 1::INTEGER AS a, '01:02:03+05'::TIMETZ AS z")
-    table = zoned_times_as_text(con, "t")
+    table = zoned_times_as_text(con, exp.table_("t"))
     assert table.column("z").to_pylist() == ["01:02:03+05"]
     assert table.schema.field("z").metadata == {ZONED_TIME_TYPE: b"TIME WITH TIME ZONE"}
     assert table.schema.field("a").metadata is None

@@ -18,10 +18,11 @@ No mutations for NoSQL sources.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 from dataclasses import dataclass, field, replace
 
+import sqlglot.expressions as exp
 from graphql import DocumentNode, FieldNode, OperationDefinitionNode, SelectionSetNode
 
 
@@ -34,8 +35,9 @@ from provisa.compiler.naming import (
     hasura_type_name,
 )
 from provisa.compiler.params import ParamCollector
-from provisa.compiler.sql_gen import CompilationContext, TableMeta, _q
-from provisa.compiler.sql_rewrite import context_derived, translate_epoch_temporal_columns
+from provisa.compiler.sql_gen import CompilationContext, TableMeta
+from provisa.compiler.sql_nodes import col, ident, param, table_node
+from provisa.compiler.sql_rewrite import context_derived, translate_epoch_temporal_columns_tree
 from provisa.compiler.sql_where import _compile_where, _extract_value, exact_decimal_value
 
 
@@ -156,7 +158,7 @@ def _column_types(table: TableMeta, ctx: CompilationContext) -> dict[str, str]:
 
 def _mutation_where(
     where: dict, table: TableMeta, ctx: CompilationContext, collector: ParamCollector
-) -> str:
+) -> exp.Expr:
     """An update's or delete's ``where``, compiled as a read's is: every operator its input type
     offers, ``_and``/``_or``, and columns named by their published names."""
     return _compile_where(
@@ -168,6 +170,54 @@ def _mutation_where(
         ctx.exposed_to_physical,
         column_types=ctx.aggregate_columns,
     )
+
+
+def _target(table: TableMeta) -> exp.Table:
+    """The table a mutation writes, by its schema and physical name."""
+    return table_node(table, use_catalog=False)
+
+
+def _insert_into(
+    table: TableMeta, columns: list[str], rows: Sequence[Sequence[exp.Expr]]
+) -> exp.Insert:
+    """``INSERT INTO <table> (<columns>) VALUES (<row>), ...``."""
+    return exp.Insert(
+        this=exp.Schema(this=_target(table), expressions=[ident(c) for c in columns]),
+        expression=exp.Values(expressions=[exp.Tuple(expressions=list(row)) for row in rows]),
+    )
+
+
+def _on_conflict(keys: list[str], updates: list[str]) -> exp.OnConflict:
+    """``ON CONFLICT (<keys>)``: ``DO UPDATE SET`` each of ``updates`` from the row offered
+    (``EXCLUDED``), or ``DO NOTHING`` for none."""
+    conflict = exp.OnConflict(
+        conflict_keys=[exp.Ordered(this=col(k), nulls_first=False) for k in keys],
+        action=exp.Var(this="DO UPDATE" if updates else "DO NOTHING"),
+    )
+    if updates:
+        excluded = exp.to_identifier("EXCLUDED")
+        conflict.set(
+            "expressions",
+            [
+                exp.EQ(this=col(c), expression=exp.column(ident(c), table=excluded.copy()))
+                for c in updates
+            ],
+        )
+    return conflict
+
+
+def _returning(columns: list[str]) -> exp.Returning:
+    """``RETURNING <columns>``, ``RETURNING *`` for none."""
+    return exp.Returning(expressions=[col(c) for c in columns] or [exp.Star()])
+
+
+def _written(statement: exp.Expr, ctx: CompilationContext) -> str:
+    """The mutation ``statement`` as the SQL it runs. REQ-1908: a mutation's SQL is physical as
+    built (it never passes the semantic→physical rewrite), so an epoch-stored temporal column is
+    translated on its tree here: an ISO 8601 value is written as its epoch number, and RETURNING
+    reads it back as the temporal."""
+    translate_epoch_temporal_columns_tree(statement, ctx.epoch_columns)
+    return statement.sql(dialect="postgres")
 
 
 def compile_upsert(  # REQ-212, REQ-036
@@ -198,27 +248,13 @@ def compile_upsert(  # REQ-212, REQ-036
     on_conflict_cols = [phys(c) for c in on_conflict_cols]
 
     columns = list(input_data.keys())
-    placeholders = [collector.add(input_data[col]) for col in columns]
-    cols_sql = ", ".join(_q(c) for c in columns)
-    vals_sql = ", ".join(placeholders)
-    conflict_sql = ", ".join(_q(c) for c in on_conflict_cols)
-
+    values = [param(collector, input_data[c]) for c in columns]
     # UPDATE all non-conflict columns on conflict
     update_cols = [c for c in columns if c not in on_conflict_cols]
-    if update_cols:
-        set_parts = [f"{_q(c)} = EXCLUDED.{_q(c)}" for c in update_cols]
-        do_clause = f"DO UPDATE SET {', '.join(set_parts)}"
-    else:
-        do_clause = "DO NOTHING"
-
-    returning = ", ".join(_q(c) for c in columns)
-
-    sql = (
-        f"INSERT INTO {_q(table.schema_name)}.{_q(table.table_name)}"
-        f" ({cols_sql}) VALUES ({vals_sql})"
-        f" ON CONFLICT ({conflict_sql}) {do_clause}"
-        f" RETURNING {returning}"
-    )
+    statement = _insert_into(table, columns, [values])
+    statement.set("conflict", _on_conflict(on_conflict_cols, update_cols))
+    statement.set("returning", _returning(columns))
+    sql = _written(statement, ctx)
 
     return MutationResult(
         sql=sql,
@@ -250,18 +286,10 @@ def compile_insert(  # REQ-032, REQ-033, REQ-034, REQ-036
         raise ValueError("insert mutation requires 'input' argument")
 
     columns = list(input_data.keys())
-    placeholders = [collector.add(input_data[col]) for col in columns]
-    cols_sql = ", ".join(_q(c) for c in columns)
-    vals_sql = ", ".join(placeholders)
-
+    statement = _insert_into(table, columns, [[param(collector, input_data[c]) for c in columns]])
     # RETURNING all inserted columns
-    returning = ", ".join(_q(c) for c in columns)
-
-    sql = (
-        f"INSERT INTO {_q(table.schema_name)}.{_q(table.table_name)}"
-        f" ({cols_sql}) VALUES ({vals_sql})"
-        f" RETURNING {returning}"
-    )
+    statement.set("returning", _returning(columns))
+    sql = _written(statement, ctx)
 
     return MutationResult(
         sql=sql,
@@ -292,24 +320,17 @@ def compile_update(  # REQ-032, REQ-033, REQ-034, REQ-035, REQ-036
     if not args.get("where"):
         raise ValueError("update mutation requires 'where' argument")
 
-    # SET clause
-    set_parts = []
-    for col, val in set_data.items():
-        placeholder = collector.add(val)
-        set_parts.append(f"{_q(col)} = {placeholder}")
-    set_sql = ", ".join(set_parts)
-
-    where_sql = _mutation_where(args["where"], table, ctx, collector)
-
+    # SET clause, its values bound before the where's
+    assignments = [exp.EQ(this=col(c), expression=param(collector, v)) for c, v in set_data.items()]
+    where = _mutation_where(args["where"], table, ctx, collector)
     updated_cols = list(set_data.keys())
-    returning = ", ".join(_q(c) for c in updated_cols)
-
-    sql = (
-        f"UPDATE {_q(table.schema_name)}.{_q(table.table_name)}"
-        f" SET {set_sql}"
-        f" WHERE {where_sql}"
-        f" RETURNING {returning}"
+    statement = exp.Update(
+        this=_target(table),
+        expressions=assignments,
+        where=exp.Where(this=where),
+        returning=_returning(updated_cols),
     )
+    sql = _written(statement, ctx)
 
     return MutationResult(
         sql=sql,
@@ -336,11 +357,12 @@ def compile_delete(  # REQ-032, REQ-033, REQ-035, REQ-036
 
     if not args.get("where"):
         raise ValueError("delete mutation requires 'where' argument")
-    where_sql = _mutation_where(args["where"], table, ctx, collector)
-
-    sql = (
-        f"DELETE FROM {_q(table.schema_name)}.{_q(table.table_name)} WHERE {where_sql} RETURNING *"
+    statement = exp.Delete(
+        this=_target(table),
+        where=exp.Where(this=_mutation_where(args["where"], table, ctx, collector)),
+        returning=_returning([]),
     )
+    sql = _written(statement, ctx)
 
     return MutationResult(
         sql=sql,
@@ -392,13 +414,13 @@ def _constraint_columns(constraint: str, table: TableMeta, ctx: CompilationConte
     raise ValueError(f"{constraint!r} is not a constraint of {table.field_name}")
 
 
-def _on_conflict_sql(
+def _hasura_on_conflict(
     on_conflict: dict,
     table: TableMeta,
     ctx: CompilationContext,
     convention: str,
     phys: Callable[[str], str],
-) -> str:
+) -> exp.OnConflict:
     """``ON CONFLICT (<the constraint's columns>)``: the columns ``update_columns`` names set from
     the row offered, or, naming none, the row left as it is."""
     columns = _constraint_columns(on_conflict["constraint"], table, ctx)
@@ -406,11 +428,7 @@ def _on_conflict_sql(
     updates = [
         phys(c) for c in on_conflict.get(hasura_argument_name(convention, "update_columns"), [])
     ]
-    target = ", ".join(_q(c) for c in columns)
-    if not updates:
-        return f" ON CONFLICT ({target}) DO NOTHING"
-    sets = ", ".join(f"{_q(c)} = EXCLUDED.{_q(c)}" for c in updates)
-    return f" ON CONFLICT ({target}) DO UPDATE SET {sets}"
+    return _on_conflict(columns, updates)
 
 
 def compile_hasura(  # REQ-194
@@ -431,7 +449,6 @@ def compile_hasura(  # REQ-194
     collector = ParamCollector()
     args = _arguments(field_node, variables)
     phys = _physical(table, ctx)
-    target = f"{_q(table.schema_name)}.{_q(table.table_name)}"
 
     if form == "many":
         response_fields: list[tuple[str, str]] = []
@@ -455,27 +472,39 @@ def compile_hasura(  # REQ-194
         types = _column_types(table, ctx)
         rows = [_physical_keys(r, phys, types) for r in rows]
         columns = list(dict.fromkeys(c for r in rows for c in r))
-        values = ", ".join(
-            "(" + ", ".join(collector.add(r[c]) if c in r else "DEFAULT" for c in columns) + ")"
+        values = [
+            [param(collector, r[c]) if c in r else exp.Var(this="DEFAULT") for c in columns]
             for r in rows
-        )
-        sql = f"INSERT INTO {target} ({', '.join(_q(c) for c in columns)}) VALUES {values}"
+        ]
+        statement: exp.Expr = _insert_into(table, columns, values)
         if "on_conflict" in args:
-            sql += _on_conflict_sql(args["on_conflict"], table, ctx, conv, phys)
+            statement.set(
+                "conflict", _hasura_on_conflict(args["on_conflict"], table, ctx, conv, phys)
+            )
         returning = returned or columns
     elif op == "update":
         set_data = _physical_keys(args.get("_set") or {}, phys, _column_types(table, ctx))
         if not set_data:
             raise ValueError(f"{field_node.name.value} sets no column: give it _set")
-        set_sql = ", ".join(f"{_q(c)} = {collector.add(v)}" for c, v in set_data.items())
+        assignments = [
+            exp.EQ(this=col(c), expression=param(collector, v)) for c, v in set_data.items()
+        ]
         where = args["where"] if form == "many" else _key_where(args["pk_columns"])
-        sql = f"UPDATE {target} SET {set_sql} WHERE {_mutation_where(where, table, ctx, collector)}"
+        statement = exp.Update(
+            this=_target(table),
+            expressions=assignments,
+            where=exp.Where(this=_mutation_where(where, table, ctx, collector)),
+        )
         returning = returned or list(set_data)
     else:
         where = args["where"] if form == "many" else _key_where(args)
-        sql = f"DELETE FROM {target} WHERE {_mutation_where(where, table, ctx, collector)}"
+        statement = exp.Delete(
+            this=_target(table),
+            where=exp.Where(this=_mutation_where(where, table, ctx, collector)),
+        )
         returning = returned
-    sql += f" RETURNING {', '.join(_q(c) for c in returning) if returning else '*'}"
+    statement.set("returning", _returning(returning))
+    sql = _written(statement, ctx)
 
     return MutationResult(
         sql=sql,
@@ -574,12 +603,5 @@ def compile_mutation(  # REQ-031, REQ-032, REQ-033, REQ-036, REQ-037
     source_ids = {r.source_id for r in results}
     if len(source_ids) > 1:
         raise ValueError(f"Cross-source mutations not supported. Sources involved: {source_ids}")
-
-    # REQ-1908: a mutation's SQL is physical as built (it never passes the semantic→physical
-    # rewrite), so an epoch-stored temporal column is translated here: an ISO 8601 value is written
-    # as its epoch number, and RETURNING reads it back as the temporal.
-    results = [
-        replace(r, sql=translate_epoch_temporal_columns(r.sql, ctx.epoch_columns)) for r in results
-    ]
 
     return results

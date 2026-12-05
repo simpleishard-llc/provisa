@@ -245,8 +245,8 @@ def test_a_childs_engine_attach_of_the_control_plane_is_capped_to_its_share(monk
     runtime._con = None
     runtime.attach_control_plane("host=cp.invalid dbname=provisa", max_connections=2)
     assert statements[-1] == (
-        "FROM postgres_configure_pool(catalog_name='provisa_admin', max_connections=2, "
-        "acquire_mode='wait')"
+        "SELECT * FROM postgres_configure_pool(catalog_name := 'provisa_admin', "
+        "max_connections := 2, acquire_mode := 'wait')"
     )
     statements.clear()
     runtime.attach_control_plane("host=cp.invalid dbname=provisa")

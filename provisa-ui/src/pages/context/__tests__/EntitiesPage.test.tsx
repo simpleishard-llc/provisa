@@ -218,7 +218,19 @@ beforeEach(() => {
   navDomains.reset();
   api.fetchEntityReferences.mockResolvedValue({
     references: {
-      crm: { customers: { email: [{ raw_value: "bob@x.com", hub_key: "k1", score: 1 }] } },
+      crm: {
+        customers: {
+          email: [
+            {
+              raw_value: "bob@x.com",
+              hub_key: "k1",
+              score: 1,
+              rung: "identifier",
+              rung_key_space: "email_address",
+            },
+          ],
+        },
+      },
     },
     hidden_count: 2,
   });
@@ -336,6 +348,41 @@ describe("EntitiesPage", () => {
       "customers.email",
     );
     expect(within(panel).getByTestId("entity-hidden-references")).toBeInTheDocument();
+  });
+
+  it("shows each column's links by the rung that resolved them, an identifier apart from a name", async () => {
+    // REQ-2281 (amended 2026-12-04): both links score 1, yet one was resolved by an email and the
+    // other by an equal name; the rung tells them apart.
+    api.fetchEntities.mockResolvedValue({ can_create: false, entities: [PARTY] });
+    api.fetchEntity.mockResolvedValue(detail(false));
+    api.fetchEntityReferences.mockResolvedValue({
+      references: {
+        crm: {
+          customers: {
+            email: [
+              { raw_value: "a@x.com", hub_key: "k1", score: 1, rung: "identifier", rung_key_space: "email_address" },
+              { raw_value: "b@x.com", hub_key: "k2", score: 1, rung: "identifier", rung_key_space: "email_address" },
+            ],
+            full_name: [
+              { raw_value: "Bob", hub_key: "k1", score: 1, rung: "name", rung_key_space: null },
+              { raw_value: "Bobb", hub_key: "k3", score: 0.8, rung: "probabilistic", rung_key_space: null },
+            ],
+          },
+        },
+      },
+      hidden_count: 0,
+    });
+    render(<EntitiesPage />, {
+      initialEntries: ["/context/entities?entity=party&section=references"],
+    });
+    const panel = await screen.findByTestId("entity-detail-party");
+    const email = await within(panel).findByTestId("entity-reference-rungs-crm.customers.email");
+    expect(email.textContent).toBe("Identifier email_address: 2");
+    const name = within(panel).getByTestId("entity-reference-rungs-crm.customers.full_name");
+    expect([...name.querySelectorAll(".mantine-Badge-root")].map((b) => b.textContent)).toEqual([
+      "Name match: 1",
+      "Probabilistic match: 1",
+    ]);
   });
 
   it("shows Edit and Refresh as borderless icon buttons named for what they do", async () => {

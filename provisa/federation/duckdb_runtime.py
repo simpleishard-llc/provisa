@@ -212,6 +212,11 @@ def _store_ref(match: re.Match[str]) -> tuple[str, str]:
 _LOCAL_STORE_SCHEMA = "_mat_store_local"
 
 
+def _duck_sql(node: exp.Expr) -> str:
+    """``node`` written for DuckDB, where this engine executes it (REQ-913)."""
+    return node.sql("duckdb", normalize_functions=False)
+
+
 def _local_store_name(schema: str, table: str) -> str:
     """The local table a `mat_store.<schema>.<table>` read is served from on this connection."""
     return ident(_LOCAL_STORE_SCHEMA, f"{schema}__{table}")
@@ -270,23 +275,30 @@ def named_write_conflict() -> Iterator[None]:
         raise WriteConflict(first) from exc
 
 
-def _typed_back(schema: Any) -> str:
+def _typed_back(schema: Any) -> exp.Star:
     """The select list copying a store table from its Arrow: ``*``, each column the broker sent
     as its text for want of an Arrow type (materialize_broker.zoned_times_as_text) cast back to
-    its own type."""
+    its own type (SQLGlot's star with replacements)."""
     from provisa.federation.materialize_broker import ZONED_TIME_TYPE
 
     back = [
-        (f.name, f.metadata[ZONED_TIME_TYPE].decode())
+        exp.alias_(
+            exp.cast(
+                exp.column(f.name, quoted=True),
+                exp.DataType.build(f.metadata[ZONED_TIME_TYPE].decode(), dialect="duckdb"),
+            ),
+            f.name,
+            quoted=True,
+        )
         for f in schema
         if f.metadata and ZONED_TIME_TYPE in f.metadata
     ]
-    if not back:
-        return "*"
+    return exp.Star(replace=back) if back else exp.Star()
 
-    return (
-        "* REPLACE (" + ", ".join(f"CAST({ident(n)} AS {k}) AS {ident(n)}" for n, k in back) + ")"
-    )
+
+def _local_store_table(schema: str, table: str) -> exp.Table:
+    """:func:`_local_store_name` as a table node."""
+    return exp.table_(f"{schema}__{table}", db=_LOCAL_STORE_SCHEMA, quoted=True)
 
 
 #: The target of a cast naming a schema and no catalog.
@@ -1593,17 +1605,19 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         with self._store_relation_lock:
             self._on_instance(create_schema(_LOCAL_STORE_SCHEMA))
             for schema, table in refs:
-                self._copy_store_table(schema, table, _local_store_name(schema, table))
+                self._copy_store_table(schema, table)
         return _MAT_STORE_REF.sub(lambda m: _local_store_name(*_store_ref(m)), duck_sql)
 
-    def _copy_store_table(self, schema: str, table: str, target: str) -> None:
+    def _copy_store_table(self, schema: str, table: str) -> None:
         """Make `target` on this connection current with the store's `schema.table` (lock held).
 
         Copies only when the store changed since this target was last copied: the broker returns
         the store-file canary its read was current as of, and any process's write changes it.
         Re-copying the whole table on every statement made a landed 1M-row table cost a full copy
         per query (live on the perf bench: large_federated_join spent its 120s budget copying)."""
-        if self._store_copy_canary.get(target) == self._store_broker.canary():
+        target = _local_store_table(schema, table)
+        key = _local_store_name(schema, table)
+        if self._store_copy_canary.get(key) == self._store_broker.canary():
             return
         arrow_tbl, canary = self._store_broker.fetch_arrow(schema, table)
         reg_name = f"_matbroker_{table}"
@@ -1617,19 +1631,20 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         try:
             cur.register(reg_name, arrow_tbl)
             try:
-                cur.execute(
-                    f"CREATE OR REPLACE TABLE {target} AS SELECT {_typed_back(arrow_tbl.schema)} "
-                    f"FROM {ident(reg_name)}"
+                copy = exp.select(_typed_back(arrow_tbl.schema)).from_(
+                    exp.table_(reg_name, quoted=True)
                 )
+                created = exp.Create(this=target, kind="TABLE", replace=True, expression=copy)
+                cur.execute(_duck_sql(created))
             finally:
                 cur.unregister(reg_name)
             if is_replicas_schema(schema):
                 self._index_replica_vectors(cur, target, f"{schema}__{table}")
         finally:
             close_cursor(cur)
-        self._store_copy_canary[target] = canary
+        self._store_copy_canary[key] = canary
 
-    def _index_replica_vectors(self, cur: Any, target: str, name: str) -> None:
+    def _index_replica_vectors(self, cur: Any, target: exp.Table, name: str) -> None:
         """REQ-424: index each embedding column of the copied replica ``target`` with HNSW for
         cosine distance, so a top-k search reads the index. A replica holds an embedding as
         ``FLOAT[]`` (``ir_types.Embedding``) and nothing else as a float list; the column is
@@ -1637,29 +1652,43 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         naming it. A column with no vector has nothing to index."""
         # DESCRIBE binds the one table: a catalog listing (information_schema) would read every
         # attached database, and fail on any whose server is down.
-        columns = [
-            row[0] for row in cur.execute(f"DESCRIBE {target}").fetchall() if row[1] == "FLOAT[]"
-        ]
+        described = cur.execute(_duck_sql(exp.Describe(this=target.copy()))).fetchall()
+        columns = [row[0] for row in described if row[1] == "FLOAT[]"]
         if not columns:
             return
         if "vss" not in self._ext_loaded:
             load_extension(cur, "vss")
             self._ext_loaded.add("vss")
         for column in columns:
-            quoted = ident(column)
-            found = engine_memory.first_row(
-                cur.execute(
-                    f"SELECT len({quoted}) FROM {target} WHERE {quoted} IS NOT NULL LIMIT 1"
-                )
+            vector = exp.column(column, quoted=True)
+            length = (
+                exp.select(exp.Length(this=vector.copy()))
+                .from_(target.copy())
+                .where(exp.Not(this=exp.Is(this=vector.copy(), expression=exp.null())))
+                .limit(1)
             )
+            found = engine_memory.first_row(cur.execute(_duck_sql(length)))
             if found is None:
                 continue
-            cur.execute(f"ALTER TABLE {target} ALTER {quoted} TYPE FLOAT[{int(found[0])}]")
+            fixed = exp.DataType.build(f"FLOAT[{int(found[0])}]", dialect="duckdb")
+            retyped = exp.AlterColumn(this=exp.to_identifier(column, quoted=True), dtype=fixed)
+            cur.execute(_duck_sql(exp.Alter(this=target.copy(), kind="TABLE", actions=[retyped])))
             index = "hnsw__" + hashlib.sha256(f"{name}.{column}".encode()).hexdigest()[:24]
-            cur.execute(
-                f"CREATE INDEX {ident(index)} ON {target} USING HNSW ({quoted}) "
-                "WITH (metric = 'cosine')"
+            # An HNSW index for cosine distance: SQLGlot's index parameters USING and WITH.
+            hnsw = exp.IndexParameters(
+                using=exp.var("HNSW"),
+                columns=[vector.copy()],
+                with_storage=[
+                    exp.Property(this=exp.var("metric"), value=exp.Literal.string("cosine"))
+                ],
             )
+            built = exp.Create(
+                this=exp.Index(
+                    this=exp.to_identifier(index, quoted=True), table=target.copy(), params=hnsw
+                ),
+                kind="INDEX",
+            )
+            cur.execute(_duck_sql(built))
 
     # -- metadata --------------------------------------------------------------
 

@@ -16,6 +16,7 @@ one fails; an engine hint skips them (REQ-030)."""
 
 # Requirements: REQ-863, REQ-030, REQ-2000, REQ-2100
 
+import sqlglot
 import pytest
 
 from provisa.federation.colocation import colocation_key
@@ -39,6 +40,7 @@ def _route(sources, statement="SELECT a FROM t", **kw):
         _TYPES,
         _DIALECTS,
         statement=statement,
+        tree=sqlglot.parse_one(statement, read="postgres"),
         operator_floor=kw.pop("operator_floor", {}),
         **kw,
     )
@@ -70,7 +72,7 @@ def test_dialect_supports():
     assert _route({"pg"}, window).route == Route.DIRECT
     landed = decide_route(
         {"odd"}, {"odd": "clickhouse"}, {"odd": "clickhouse"},
-        statement="SELECT a FROM t WHERE EXISTS (SELECT 1 FROM u WHERE u.a = t.a)",
+        statement="SELECT a FROM t WHERE EXISTS (SELECT 1 FROM u WHERE u.a = t.a)", tree=sqlglot.parse_one("SELECT a FROM t WHERE EXISTS (SELECT 1 FROM u WHERE u.a = t.a)", read="postgres"),
         operator_floor={},
     )  # fmt: skip
     assert landed.reason == "landed: dialect_supports: source 'odd' cannot run EXISTS"
@@ -175,7 +177,12 @@ def test_every_api_source_lands_for_want_of_a_capability_not_a_driver():
 
     for source_type in sorted(API_SOURCES):
         decision = decide_route(
-            {"s"}, {"s": source_type}, {"s": ""}, statement="SELECT a FROM t", operator_floor={}
+            {"s"},
+            {"s": source_type},
+            {"s": ""},
+            statement="SELECT a FROM t",
+            tree=sqlglot.parse_one("SELECT a FROM t", read="postgres"),
+            operator_floor={},
         )
         assert decision.reason == "landed: trusted_to_answer: incomplete dataset from s", (
             source_type

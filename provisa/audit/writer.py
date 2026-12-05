@@ -196,16 +196,16 @@ def _time_travel_columns(time_travel: str | None) -> dict[str, str | None]:
 
     travel = AsOf.from_key(time_travel)
 
-    def iso(literal: str) -> str:
-        # A literal is TIMESTAMP 'YYYY-MM-DD HH:MM:SS.ffffff' (system_ts_literal); its time, ISO.
-        return literal.removeprefix("TIMESTAMP '").removesuffix("'").replace(" ", "T")
+    def iso(instant: datetime) -> str:
+        # Its time, ISO, at the microsecond precision its canonical form carries.
+        return instant.strftime("%Y-%m-%dT%H:%M:%S.%f")
 
     as_of = None
-    if travel.start_sql is not None:
-        as_of = iso(travel.start_sql)
-        if travel.end_sql is not None:
-            as_of = f"{as_of}/{iso(travel.end_sql)}"
-    recorded = None if travel.recorded_sql is None else iso(travel.recorded_sql)
+    if travel.start is not None:
+        as_of = iso(travel.start)
+        if travel.end is not None:
+            as_of = f"{as_of}/{iso(travel.end)}"
+    recorded = None if travel.recorded is None else iso(travel.recorded)
     return {"as_of": as_of, "as_recorded": recorded}
 
 

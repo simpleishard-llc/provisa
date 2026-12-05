@@ -483,7 +483,13 @@ async def entity_references(state: Any, role: str, request: Any, entity: str, hu
         "entity": entity,
         "hub_key": hub_key,
         "references": _grouped(
-            seen.grouped, lambda lk: {"raw_value": lk.raw_value, "score": lk.score}
+            seen.grouped,
+            lambda lk: {
+                "raw_value": lk.raw_value,
+                "score": lk.score,
+                "rung": lk.rung,
+                "rung_key_space": lk.rung_key_space,
+            },
         ),
         "mentions": mentions,
         "hidden_count": hidden,

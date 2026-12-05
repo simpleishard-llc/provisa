@@ -31,6 +31,11 @@ existing mapping (:func:`provisa.openapi.mapper.parse_spec`) and its row-type gr
 - every other operation is a generated command, called as ``source_operation.call_operation``
   calls it (its path parameters, then ``body``).
 
+Names (maintainer 2026-12-04): a table and a query is named as its table is registered, its
+operation id under the naming authority (``apply_sql_name``: ``findPetsByStatus`` is
+``find_pets_by_status``), so the code's pgwire sidecar serves it under the name an engine's attach
+reads it by; a command keeps its operation id, as source operations do (REQ-1924).
+
 Each read is today's: the table's endpoint is built as ``register_openapi_endpoint`` builds it for
 a table registered with the paging the spec suggests (``openapi_operation``, ``endpoint_columns``,
 ``default_params_from_spec``), its inputs are sent as the parameters a statement binds are, and its
@@ -169,7 +174,10 @@ def _loader(
 
 
 def plan_spec(spec: dict) -> Plan:
-    """What ``spec`` generates (the module's rules)."""
+    """What ``spec`` generates (the module's rules). Each table and query is named as its table is
+    registered: its operation id under the naming authority (:func:`apply_sql_name`), the one name
+    the catalog, the attach and the code's pgwire sidecar all use."""
+    from provisa.compiler.naming import apply_sql_name
     from provisa.openapi.mapper import parse_spec
 
     queries, mutations = parse_spec(spec)
@@ -177,24 +185,26 @@ def plan_spec(spec: dict) -> Plan:
     # REQ-1924: a GET whose response declares no row schema has no row type; it is generated as
     # the command that reads (parse_spec offers it as both).
     reads = [q for q in queries if not q.columns_declared]
-    plain: dict[str, OpenAPIQuery] = {}
+    plain: dict[str, str] = {}  # each row type's first plain list, by its table's name
     for q in reads:
         if _requires(q):
             continue
-        plan.tables[q.operation_id] = GeneratedTable(q)
+        name = apply_sql_name(q.operation_id)
+        plan.tables[name] = GeneratedTable(q)
         if q.returns_type is not None:
-            plain.setdefault(q.returns_type, q)
+            plain.setdefault(q.returns_type, name)
     lookups: dict[str, list[OpenAPIQuery]] = {}  # each plain list's parameterised reads
     for q in reads:
         if not _requires(q):
             continue
+        name = apply_sql_name(q.operation_id)
         listed = plain.get(q.returns_type) if q.returns_type is not None else None
         if listed is None:
-            plan.tables[q.operation_id] = GeneratedTable(q)
+            plan.tables[name] = GeneratedTable(q)
             continue
-        plan.queries[q.operation_id] = GeneratedQuery(q, listed.operation_id)
+        plan.queries[name] = GeneratedQuery(q, listed)
         if q.is_list and not q.path_params:
-            lookups.setdefault(listed.operation_id, []).append(q)
+            lookups.setdefault(listed, []).append(q)
     for name, table in list(plan.tables.items()):
         q = table.operation
         if _requires(q) or not q.is_list:

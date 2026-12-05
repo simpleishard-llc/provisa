@@ -30,7 +30,7 @@ from provisa.transpiler import (
     transpile_correlated,
 )
 from provisa.transpiler.form_templates import template
-from provisa.transpiler.transpile import transpile
+from provisa.transpiler.transpile import DuckDBInput, transpile
 
 #: Statements each step of the chain writes forms for, on the dialects those forms are for.
 _FORMS = [
@@ -76,18 +76,24 @@ def test_a_parse_is_a_tree_nothing_else_holds(sql: str) -> None:
     assert _shared_or_misparented(sqlglot.parse_one(sql, read="postgres")) == []
 
 
+def _readable(sql: str) -> str:
+    """``sql`` as pg_functions.readable_tree writes it, or as written where it writes nothing."""
+    tree = sqlglot.parse_one(sql, read=DuckDBInput)
+    kept = tree.copy()
+    written = pg_functions.readable_tree(sql, tree)
+    return sql if written == kept else written.sql(dialect="postgres")
+
+
 def test_readable_keeps_the_text_of_a_statement_with_nothing_to_write() -> None:
     """``differs`` stands for the comparison of the tree with its copy: the text only mentions a
     form, so the statement is returned as it was written."""
     sql = "SELECT 'convert(x)'   AS y  FROM t"
-    assert pg_functions.readable(sql) == sql
+    assert _readable(sql) == sql
 
 
 def test_readable_writes_what_it_replaces() -> None:
-    assert pg_functions.readable("SELECT to_hex(1)") == "SELECT PG_TO_HEX(1)"
-    assert pg_functions.readable("SELECT CAST(a AS bit varying) FROM t") == (
-        "SELECT CAST(a AS BIT) FROM t"
-    )
+    assert _readable("SELECT to_hex(1)") == "SELECT PG_TO_HEX(1)"
+    assert _readable("SELECT CAST(a AS bit varying) FROM t") == ("SELECT CAST(a AS BIT) FROM t")
 
 
 #: Statements with a json_object call, each with what readable writes of it: one of keys and values
@@ -116,7 +122,7 @@ _JSON_OBJECT_STATEMENTS = [
 def test_readable_of_json_object_reads_the_tree_only_where_it_writes(
     sql: str, written: str
 ) -> None:
-    assert pg_functions.readable(sql) == written
+    assert _readable(sql) == written
 
 
 def test_a_memoized_json_form_is_not_what_the_statement_edits() -> None:

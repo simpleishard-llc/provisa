@@ -23,21 +23,22 @@ A mention is a link-table row in the table's columns (``build.LINK_COLUMNS``):
 * ``raw_value`` -- the text the mention is in: a row rule on the text's table admits the mention
   only where it admits that text, and a mask on the text's column masks it;
 * ``norm_value`` -- the words that matched, lowercased; ``score`` -- the mention's score;
-* ``role`` and ``match`` -- :data:`MENTION`, so no resolution reads it as an observation and no
+* ``role``, ``match`` and ``rung`` -- :data:`MENTION`, so no resolution reads it as an observation and no
   generated relationship joins it (REQ-2281 relates a table through its groundings' roles alone);
-  ``key_space`` and ``row_key`` are NULL: a mention is of a text, not of a resolved source row.
+  ``key_space``, ``row_key`` and ``rung_key_space`` are NULL: a mention is of a text, not of a
+  resolved source row, so no resolution rung (REQ-2281 amended 2026-12-04) resolved it.
 
 An item's mentions are replaced whole when it is scanned again.
 """
 
-# Requirements: REQ-2282
+# Requirements: REQ-2281, REQ-2282
 
 from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from provisa.entities.build import LINK_COLUMNS
+from provisa.entities.build import LINK_COLUMNS, link_table_statements
 from provisa.entities.text.matcher import Mention
 from provisa.entities.text.patterns import COLUMN, ENTITY, TABLE, TERM, PatternKey, phrase_of
 from provisa.entities.text.scope import ScanTarget
@@ -98,6 +99,8 @@ def link_rows(
                 None,
                 float(m.score),
                 MENTION,
+                MENTION,
+                None,
                 now,
             )
     return [seen[k] for k in sorted(seen)]
@@ -120,9 +123,8 @@ def store_statements(link_ref: str, target: ScanTarget, rows: list[tuple]) -> li
     """Replace ``target``'s mentions in link table ``link_ref`` with ``rows`` (PostgreSQL form,
     lowered to the store's dialect where it runs). The table is created when it does not stand."""
     cols = ", ".join(name for name, _ in LINK_COLUMNS)
-    create = ", ".join(f"{name} {kind}" for name, kind in LINK_COLUMNS)
     out = [
-        f"CREATE TABLE IF NOT EXISTS {link_ref} ({create})",
+        *link_table_statements(link_ref),
         f"DELETE FROM {link_ref} WHERE source_ref = {_lit(target.source_ref)} "
         f"AND entity LIKE {_lit(TEXT_PREFIX + '%')}",
     ]

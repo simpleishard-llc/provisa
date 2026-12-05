@@ -19,6 +19,7 @@ landed the meta reads of the SQL explorer with "cannot run a subquery read as a 
 from types import SimpleNamespace
 
 import pytest
+import sqlglot
 
 from provisa.core.models import ProvisaConfig
 from provisa.transpiler.router import Route, decide_route
@@ -72,6 +73,7 @@ def _route(state, statement: str):
         state.source_types,
         state.source_dialects,
         statement=statement,
+        tree=sqlglot.parse_one(statement, read="postgres"),
         operator_floor={},
     )
 

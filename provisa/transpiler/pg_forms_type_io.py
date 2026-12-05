@@ -29,10 +29,8 @@ from dataclasses import dataclass, replace
 
 from decimal import ROUND_HALF_UP, Decimal, localcontext
 
-import sqlglot
 import sqlglot.expressions as exp
 from provisa.transpiler.node_names import pg_type_name
-from sqlglot.errors import SqlglotError
 
 from provisa.core.pg_error import END, MARK
 from provisa.transpiler import pg_forms_hash as hashing
@@ -2055,16 +2053,21 @@ ZONED = frozenset({"timestamptz_in", "timestamptz_out", "timestamptz_send"})
 _ZONED_CALLED = re.compile(r"\b(" + "|".join(sorted(ZONED)) + r")\"?\s*\(", re.IGNORECASE)
 
 
-def zoned_call(sql: str) -> str | None:
-    """The function of ``ZONED`` that ``sql`` calls. A text sqlglot cannot read is taken to call
-    what it names: the cost of being wrong is a refusal, not a wrong answer."""
-    # REQ-913: walk-test a read of the text that decides only whether it is parsed
-    named = _ZONED_CALLED.search(sql)
+def calls_zoned(said: str) -> bool:
+    """Whether the statement ``said`` may call a function of ``ZONED``."""
+    # REQ-913: walk-test a read of the text that decides only whether the tree is walked
+    return _ZONED_CALLED.search(said) is not None
+
+
+def zoned_call(said: str, tree: exp.Expr | None) -> str | None:
+    """The function of ``ZONED`` that the statement ``tree`` (``said`` its text) calls. A text
+    sqlglot cannot read (``tree`` None) is taken to call what it names: the cost of being wrong is
+    a refusal, not a wrong answer."""
+    # REQ-913: walk-test a read of the text that decides only whether the tree is walked
+    named = _ZONED_CALLED.search(said)
     if named is None:
         return None
-    try:
-        tree = sqlglot.parse_one(sql, read="postgres")
-    except SqlglotError:
+    if tree is None:
         return named.group(1).lower()
     calls = (call.name.lower() for call in tree.find_all(exp.Anonymous))
     return next((name for name in calls if name in ZONED), None)

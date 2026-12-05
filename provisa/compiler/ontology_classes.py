@@ -36,6 +36,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from sqlglot import exp
+
 from provisa.compiler.naming import apply_sql_name, ontology_name, semantic_relation_names
 from provisa.compiler.supertype import common_supertype
 
@@ -292,44 +294,53 @@ def _is_served(column: str, visible: frozenset[str] | None) -> bool:
     return visible is None or column in visible
 
 
-def _quoted(name: str) -> str:
-    return '"' + name.replace('"', '""') + '"'
-
-
-def _read(reads: list[list[str]], column: dict, visible: frozenset[str] | None) -> str:
+def _read(reads: list[list[str]], column: dict, visible: frozenset[str] | None) -> exp.Expr:
     """One branch's expression for one Class column."""
     data_type = column["element_type"] or column["data_type"]
+    to = exp.DataType.build(data_type, dialect="postgres")
 
-    def cast(name: str, of_type: str) -> str:
-        return _quoted(name) if of_type == data_type else f"CAST({_quoted(name)} AS {data_type})"
+    def cast(name: str, of_type: str) -> exp.Expr:
+        read = exp.column(name, quoted=True)
+        return read if of_type == data_type else exp.cast(read, to.copy())
 
     served = [cast(c, t) for c, t in reads if _is_served(c, visible)]
     if column["array_depth"]:
         if not served:
-            return f"CAST(NULL AS {data_type}[])"
-        return f"ARRAY[{', '.join(served)}]"
-    return served[0] if served else f"CAST(NULL AS {data_type})"
+            listed = exp.DataType(this=exp.DataType.Type.ARRAY, expressions=[to], nested=True)
+            return exp.cast(exp.null(), listed)
+        return exp.Array(expressions=served)
+    return served[0] if served else exp.cast(exp.null(), to)
 
 
 def reader_body(row: dict, served: Served) -> str:
     """The SQL a reader reads the Class table ``row`` through: a branch for each of its tables the
     reader is served a column of, reading each column it is not served there as null. A reader
     served none of them reads no rows, and is served none of the Class's columns either
-    (:func:`served_class_columns`), so a statement naming one is refused as for any table."""
-    branches = []
+    (:func:`served_class_columns`), so a statement naming one is refused as for any table.
+    Built as a tree (REQ-913) and written once for the view it is the body of."""
+    branches: list[exp.Query] = []
     for binding in row["class_bindings"]:
         visible = served(binding["table_id"])
         if visible is not None and not visible:
             continue
-        items = [f"'{binding['relation']}' AS {_quoted(SOURCE_TABLE_COLUMN)}"]
+        relation = binding["relation"]
+        items = [exp.alias_(exp.Literal.string(relation), SOURCE_TABLE_COLUMN, quoted=True)]
         for column in row["columns"][1:]:
             reads = binding["columns"].get(column["column_name"], [])
-            items.append(f"{_read(reads, column, visible)} AS {_quoted(column['column_name'])}")
-        branches.append(f"SELECT {', '.join(items)} FROM {binding['relation']}")
+            items.append(
+                exp.alias_(_read(reads, column, visible), column["column_name"], quoted=True)
+            )
+        branches.append(exp.select(*items).from_(exp.to_table(relation, dialect="postgres")))
     if not branches:
-        nulls = [f"{_read([], c, None)} AS {_quoted(c['column_name'])}" for c in row["columns"]]
-        return f"SELECT {', '.join(nulls)} WHERE 1 = 0"
-    return " UNION ALL ".join(branches)
+        nulls = [
+            exp.alias_(_read([], c, None), c["column_name"], quoted=True) for c in row["columns"]
+        ]
+        none = exp.EQ(this=exp.Literal.number(1), expression=exp.Literal.number(0))
+        return exp.select(*nulls).where(none).sql(dialect="postgres")
+    body = branches[0]
+    for branch in branches[1:]:
+        body = exp.union(body, branch, distinct=False)
+    return body.sql(dialect="postgres")
 
 
 def whole_body(row: dict) -> str:

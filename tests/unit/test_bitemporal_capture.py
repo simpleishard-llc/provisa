@@ -18,9 +18,16 @@ import duckdb
 import pytest
 
 from provisa.mv import bitemporal_capture as capture
-from provisa.mv.bitemporal import AsOf, append_sql, create_sql, request_as_of, view_read_sql
+from provisa.mv.bitemporal import AsOf, append_sql, create_sql, request_as_of, view_read
 from provisa.mv.bitemporal_tables import versioned_table_rows
 from provisa.mv.registry import MVRegistry
+from sqlglot import exp
+
+
+def _read_sql(log: str, spec, as_of=None, dialect: str = "duckdb") -> str:
+    """The view read over ``log`` (a table reference), written for ``dialect``."""
+    return view_read(exp.to_table(log), spec, as_of).sql(dialect=dialect)
+
 
 pytestmark = pytest.mark.asyncio
 
@@ -95,7 +102,9 @@ def engine(con, monkeypatch):
     async def _build_sql(mv, _engine):
         return mv.semantic_sql  # the governed build of the administrator's read, as written
 
-    async def _store(_engine, sql, _auth):
+    async def _store(_engine, statement, _auth):
+        # The log is kept in DuckDB here: a tree is written as the broker's store writes it.
+        sql = statement if isinstance(statement, str) else statement.sql(dialect="duckdb")
         return con.execute(sql).fetchall()
 
     monkeypatch.setattr(governed_build, "view_build_sql", _build_sql)
@@ -135,7 +144,7 @@ async def _capture(con, engine, at: str, *, full: bool = False, lateness: float 
 def _read(con, as_of=None, as_recorded=None) -> dict[str, int]:
     travel = request_as_of(as_of, as_recorded)
     spec = _mv().bitemporal
-    sql = view_read_sql(_LOG, spec, AsOf.from_key(travel) if travel else None)
+    sql = _read_sql(_LOG, spec, AsOf.from_key(travel) if travel else None)
     return dict(con.execute(f"SELECT payment_id, amount FROM ({sql}) t").fetchall())
 
 

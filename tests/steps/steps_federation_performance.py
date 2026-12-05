@@ -43,6 +43,7 @@ federation engine; ``route=direct`` forces single-source direct execution.
 
 from __future__ import annotations
 
+import sqlglot
 import logging
 import time
 
@@ -732,6 +733,7 @@ def then_query_routed_direct(shared_data: dict) -> None:
         steward_hint=route_value,
         operator_floor={},
         statement="SELECT 1",
+        tree=sqlglot.parse_one("SELECT 1", read="postgres"),
     )
     assert decision.route == Route.DIRECT, (
         f"decide_route with steward_hint='direct' should produce Route.DIRECT, "
@@ -766,6 +768,7 @@ def then_federated_query_routed_through_federation_engine(shared_data: dict) -> 
         steward_hint="engine",
         operator_floor={},
         statement="SELECT 1",
+        tree=sqlglot.parse_one("SELECT 1", read="postgres"),
     )
     assert decision.route == Route.ENGINE, (
         f"decide_route with steward_hint for federated path should produce Route.ENGINE, "

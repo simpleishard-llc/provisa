@@ -32,7 +32,7 @@ Rule = exp.Expr  # pyright: ignore[reportPrivateImportUsage]  # sqlglot omits __
 def read_rule(text: str) -> Rule:  # REQ-913
     """A row rule as written -- by an administrator, a stored row, a config file -- read once,
     where it enters the pipeline; from there on it is carried as this expression."""
-    # REQ-913: the one text step a row rule takes, reading what someone else wrote.
+    # REQ-913: admin-rule -- the one text step a row rule takes, reading what its author wrote.
     return sqlglot.parse_one(text, read="postgres")
 
 

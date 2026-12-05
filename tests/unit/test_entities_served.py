@@ -90,6 +90,9 @@ def test_each_domains_link_table_is_its_own_domains_table():
     assert cols["score"] == "double"
     assert cols["match"] == "varchar"
     assert cols["role"] == "varchar"
+    # REQ-2281 (amended 2026-12-04): the rung that resolved each link and its key space.
+    assert cols["rung"] == "varchar"
+    assert cols["rung_key_space"] == "varchar"
     assert link_table("billing").id != crm.id
 
 

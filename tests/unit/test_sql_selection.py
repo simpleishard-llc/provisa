@@ -21,11 +21,12 @@ from provisa.compiler.sql_selection import (
     _build_rel_json_kv,
     col,
     json_object,
-    rel_read,
+    grouped_read,
     _collect_nested_columns,
     _extract_json_blob_kv,
     _lateral_join,
 )
+from tests.unit.join_side_trees import side
 
 
 def _sql(node) -> str:
@@ -174,7 +175,7 @@ def test_lateral_join_offset_arg():
 
 def test_lateral_join_target_expr_replaces_alias():
     target = _table(2, "children")
-    jm = _join(target, target_expr='CONCAT({alias}."a", {alias}."b")')
+    jm = _join(target, target_expr=side('CONCAT({alias}."a", {alias}."b")'))
     fn = _field("{ children }")
     sql = _sql(
         _lateral_join(fn, jm, "t1", col("id", "t0"), ParamCollector(), None, use_catalog=False)
@@ -235,13 +236,13 @@ def _read(cardinality: str, query: str = "{ x { name } }", **overrides):
     jm = _join(child, cardinality=cardinality, **overrides)
     ctx = CompilationContext(physical_to_sql={(2, "name"): "name"})
     fn = _field(query)
-    return rel_read(
+    value, join, counter = grouped_read(
         fn,
         jm,
         ctx,
         "t1",
-        '"t0"."id"',
-        '"t1"."widget_id"',
+        col("id", "t0"),
+        col("widget_id", "t1"),
         None,
         False,
         2,
@@ -249,6 +250,7 @@ def _read(cardinality: str, query: str = "{ x { name } }", **overrides):
         None,
         collector=ParamCollector(),
     )
+    return value.sql(dialect="postgres"), join.sql(dialect="postgres"), counter
 
 
 def test_rel_read_many_to_one_is_the_head_of_each_keys_rows():
@@ -320,7 +322,7 @@ def test_build_rel_json_kv_source_expr():
     child = _table(2, "children", field_name="children")
     jm = _join(
         child,
-        source_expr='{alias}."custom"',
+        source_expr=side('{alias}."custom"'),
         source_column_type="varchar",
         cardinality="many-to-one",
     )
@@ -331,7 +333,9 @@ def test_build_rel_json_kv_source_expr():
 
 def test_build_rel_json_kv_target_expr_and_virtual_column():
     child = _table(2, "children", field_name="children")
-    jm = _join(child, target_expr='CONCAT({alias}."a", {alias}."b")', cardinality="many-to-one")
+    jm = _join(
+        child, target_expr=side('CONCAT({alias}."a", {alias}."b")'), cardinality="many-to-one"
+    )
     ctx = CompilationContext(joins={("Widget", "children"): jm})
     fn = _field("{ x { children { name } } }")
     joins: list = []
@@ -506,7 +510,7 @@ def test_collect_nested_columns_source_constant_and_target_expr():
         child,
         cardinality="many-to-one",
         source_constant=7,
-        target_expr='CONCAT({alias}."a", {alias}."b")',
+        target_expr=side('CONCAT({alias}."a", {alias}."b")'),
     )
     ctx = CompilationContext(
         joins={("Widget", "children"): jm}, physical_to_sql={(2, "name"): "name"}

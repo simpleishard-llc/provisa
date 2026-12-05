@@ -19,6 +19,7 @@ cache TTL -- is what that org's reads use, whichever org was built last."""
 from __future__ import annotations
 
 import pytest
+from sqlglot import exp
 
 from provisa.api.org_runtime import OrgRuntime
 from provisa.compiler.view_expand import expand_view_refs
@@ -56,7 +57,7 @@ def _build_views(state, org: str) -> None:
         state.source_catalogs["__derived__"] = f"org_{org}____derived__"
         state.view_sql_map["sales.summary"] = f'SELECT * FROM "{org}_db"."public"."orders"'
         state.bitemporal_view_reads["sales.summary"] = (
-            f'"mat"."org_{org}_mv_cache"."mv_summary"',
+            exp.table_("mv_summary", db=f"org_{org}_mv_cache", catalog="mat", quoted=True),
             None,
         )
 
@@ -86,7 +87,7 @@ def test_a_bitemporal_view_read_is_its_own_orgs(state):
     _build_views(state, "acme")
     _build_views(state, "globex")
     acme = _in("acme", lambda: state.bitemporal_view_reads["sales.summary"][0])
-    assert acme == '"mat"."org_acme_mv_cache"."mv_summary"'
+    assert acme.sql(dialect="postgres") == '"mat"."org_acme_mv_cache"."mv_summary"'
 
 
 def test_a_tables_cache_ttl_is_its_own_orgs(state):

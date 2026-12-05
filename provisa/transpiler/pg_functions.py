@@ -11,10 +11,10 @@
 """PostgreSQL's functions on DuckDB where the arguments, not a name, choose the rewrite (REQ-2167,
 PGWIRE'S CATALOG FUNCTIONS); a rewrite of a name is a row of provisa.transpiler.function_macros.
 
-``before`` reads the PostgreSQL statement, ahead of sqlglot's transpile, for the calls that
+``before_tree`` reads the PostgreSQL statement, ahead of sqlglot's transpile, for the calls that
 transpile drops arguments of or sends to a DuckDB function of the same name and another meaning:
 ``random(min, max)``, ``regexp_matches``, ``substring(text FROM pattern)``, ``btrim`` of a bytea,
-and so on. ``after`` writes, on
+and so on. ``after_in`` writes, on
 the DuckDB statement, what PostgreSQL's parser would not keep (it reads ``->`` as a JSON operator,
 a third REGEXP_EXTRACT argument as a position, and DATE_PART as EXTRACT): those calls cross the transpile as a
 placeholder function."""
@@ -27,7 +27,6 @@ import re
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-import sqlglot
 import sqlglot.expressions as exp
 from provisa.transpiler.node_names import pg_type_name
 from sqlglot.dialects.postgres import Postgres
@@ -37,7 +36,7 @@ from sqlglot.tokens import TokenType
 from provisa.transpiler import function_macros, pg_syntax, pg_xml
 from provisa.transpiler.form_templates import decimal, fill, raised
 from provisa.transpiler.pg_forms_types import REFUSED
-from provisa.transpiler.pg_literals import postgres_literals, postgres_literals_tree, text_literal
+from provisa.transpiler.pg_literals import postgres_literals_tree, text_literal
 
 _REGEXP_MATCHES = "provisa_regexp_matches"
 _ENCODE_ESCAPE = "provisa_encode_escape"
@@ -98,7 +97,7 @@ _NAMED = re.compile(
     r"|overlay|substring|extract|date_part|decode|encode|pg_size_pretty|current_schemas)\b",
     re.IGNORECASE,
 )
-#: The statements ``typed_calls`` has anything to do in.
+#: The statements ``typed_calls_tree`` has anything to do in.
 _CALLED = re.compile(
     r"\b("
     + "|".join(
@@ -1370,7 +1369,7 @@ _FORMS = {"convert": "pg_convert", "json_object": "pg_json_object", "to_hex": "p
 
 
 def _held_anywhere(pg_sql: str) -> bool:
-    """Whether :func:`readable` may have anything to write in ``pg_sql``: a call of convert or
+    """Whether :func:`readable_tree` may have anything to write in ``pg_sql``: a call of convert or
     to_hex, a bit varying, or a json_object call pg_syntax reads as PostgreSQL's. json_object of
     keys and values is sqlglot's syntax, which readable leaves: the statement's tokens are read for
     a call of an array, not its tree (the parse is the cost)."""
@@ -1398,21 +1397,10 @@ def _held_anywhere(pg_sql: str) -> bool:
     return False
 
 
-def readable(pg_sql: str) -> str:
-    """``pg_sql`` with a call of a function sqlglot reads as syntax its plain call of the form the
-    engine has (pg_syntax reads each as PostgreSQL's call): a statement with none is left as it
-    is. ``bit varying`` is the bit string the engine holds it as."""
-    if not _held_anywhere(pg_sql):
-        return pg_sql
-    tree, differs, converted = _readable(sqlglot.parse_one(pg_sql, read=_HexKept))
-    if not differs:
-        return pg_sql
-    rendered = tree.sql(dialect="postgres", copy=False)
-    return postgres_literals(rendered) if converted else rendered
-
-
 def readable_tree(said: str, tree: exp.Expr) -> exp.Expr:
-    """``tree`` (``said`` its text, read with to_hex a call) as :func:`readable` writes it."""
+    """``tree`` (``said`` its text, read with to_hex a call) with each call sqlglot reads as syntax
+    its plain call of the form the engine has (pg_syntax reads each as PostgreSQL's call), in place.
+    ``bit varying`` is the bit string the engine holds it as."""
     if not _held_anywhere(said):  # REQ-913: walk-test, decides only the walk
         return tree
     tree, _differs, converted = _readable(tree)
@@ -1420,8 +1408,8 @@ def readable_tree(said: str, tree: exp.Expr) -> exp.Expr:
 
 
 def _readable(tree: exp.Expr) -> tuple[exp.Expr, bool, bool]:
-    """``tree`` as :func:`readable` writes it, in place; whether it differs, and whether a call of
-    convert was written."""
+    """``tree`` as :func:`readable_tree` writes it, in place; whether it differs, and whether a
+    call of convert was written."""
     converted = False
     differs = False
 
@@ -1446,7 +1434,7 @@ def _readable(tree: exp.Expr) -> tuple[exp.Expr, bool, bool]:
 
 
 def _calls_mentioned(said: str) -> bool:
-    """Whether :func:`typed_calls` may have a call to write in ``said``."""
+    """Whether :func:`typed_calls_tree` may have a call to write in ``said``."""
     return (
         _CALLED.search(said) is not None
         or _SPECIAL_LITERAL.search(said) is not None
@@ -1468,26 +1456,6 @@ def before_tree(said: str, tree: exp.Expr) -> exp.Expr:
     if _NAMED.search(said) is None:  # REQ-913: walk-test, decides only the walk
         return tree
     return tree.transform(_rewrite, copy=False)
-
-
-def typed_calls(pg_sql: str) -> str:
-    """``pg_sql`` with each call of an overload DuckDB's function does not take rewritten."""
-    pg_sql = readable(pg_sql)
-    if not _calls_mentioned(pg_sql):
-        return pg_sql
-    rewritten = False
-
-    def _watched(node: exp.Expr) -> exp.Expr:
-        nonlocal rewritten
-        out = _call(node)
-        rewritten = rewritten or out is not node
-        return out
-
-    tree = sqlglot.parse_one(pg_sql, read="postgres").transform(_watched, copy=False)
-    if not rewritten:
-        return pg_sql
-    # A root the rewrite lifted out of its parent keeps its copy: the generator reads a root's parent.
-    return tree.sql(dialect="postgres", copy=tree.parent is not None)
 
 
 def _regexp_matches(args: list[exp.Expr]) -> exp.Expr:
@@ -1641,22 +1609,6 @@ def _list_to_json(value: exp.Expr) -> exp.Expr:
         v=value,
         dialect=_DUCK,
     )
-
-
-def after(sql: str) -> str:
-    """The DuckDB statement with each placeholder ``before`` left written out."""
-    lowered = sql.lower()
-    placeholders = (
-        _REGEXP_MATCHES,
-        _ENCODE_ESCAPE,
-        _DECODE_ESCAPE,
-        _REGEXP_GROUP,
-        _DATE_PART,
-        _TO_JSON,
-    )
-    if not any(name in lowered for name in placeholders):
-        return sql
-    return after_in(sqlglot.parse_one(sql, read="duckdb")).sql(dialect="duckdb")
 
 
 def after_in(tree: exp.Expr) -> exp.Expr:

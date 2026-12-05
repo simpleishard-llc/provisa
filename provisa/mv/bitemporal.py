@@ -47,8 +47,11 @@ The append-only path here is the portable floor that is correct on every engine.
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+
+import sqlglot.expressions as exp
 
 from provisa.transpiler.pg_forms_geometric import around
 
@@ -384,51 +387,92 @@ def with_read_columns(columns: list[dict], key: list[str], source_time: str | No
     ]
 
 
+_TS_FMT = "%Y-%m-%d %H:%M:%S.%f"
+#: A literal system_ts_literal writes, and nothing else: the canonical form an as-of travels in.
+_LITERAL = re.compile(r"TIMESTAMP '(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{6})'")
+
+
+def system_ts_literal(instant: datetime) -> str:
+    """A SAFE SQL TIMESTAMP literal for a Provisa-managed append stamp (REQ-1162), fixed-format so
+    there is no injection surface; also the canonical form of an as-of's times (:meth:`AsOf.key`).
+
+    When the stamp is a CALENDAR BOUNDARY (``window.end``) rather than wall-clock, the appended
+    snapshot is DETERMINISTIC and addressable AS-OF that window — the basis for calendar-addressed
+    time travel (REQ-1166/1167): a period sealed at its boundary is reproducible and a read as-of the
+    boundary returns exactly that period's dataset."""
+    return f"TIMESTAMP '{instant.strftime(_TS_FMT)}'"
+
+
+def timestamp_node(instant: datetime) -> exp.Expr:
+    """``instant`` as a TIMESTAMP literal node, at the microsecond precision of its canonical
+    form (:func:`system_ts_literal`)."""
+    return exp.cast(exp.Literal.string(instant.strftime(_TS_FMT)), exp.DataType.Type.TIMESTAMP)
+
+
+def _instant(value: str) -> datetime:
+    """An ISO 8601 time as the instant an as-of names: its wall-clock reading, any offset dropped
+    as its canonical form drops it. Raises on anything malformed."""
+    return datetime.fromisoformat(value.strip()).replace(tzinfo=None)
+
+
 @dataclass(frozen=True)
 class AsOf:
-    """A request's time travel (REQ-1163 as amended 2026-10-20, REQ-2064), as validated SQL
-    timestamp literals.
+    """A request's time travel (REQ-1163 as amended 2026-10-20, REQ-2064), as validated instants;
+    a read takes each as a TIMESTAMP literal node (:func:`timestamp_node`).
 
-    On the view's valid time: a point (``end_sql`` None) answers, of each key's versions valid at
-    or before it, the latest recorded; a range ``[start_sql, end_sql)`` answers every version
-    whose valid time falls in it; neither (``start_sql`` None) the latest version of each key.
-    ``recorded_sql``, when given, is a second axis: the log as it was recorded then, every version
-    recorded later left out first -- so a correction recorded since does not change what is
-    answered about the past."""
+    On the view's valid time: a point (``end`` None) answers, of each key's versions valid at or
+    before it, the latest recorded; a range ``[start, end)`` answers every version whose valid
+    time falls in it; neither (``start`` None) the latest version of each key. ``recorded``, when
+    given, is a second axis: the log as it was recorded then, every version recorded later left
+    out first -- so a correction recorded since does not change what is answered about the
+    past."""
 
-    start_sql: str | None
-    end_sql: str | None = None
-    recorded_sql: str | None = None
+    start: datetime | None
+    end: datetime | None = None
+    recorded: datetime | None = None
 
     @property
     def is_range(self) -> bool:
-        return self.end_sql is not None
+        return self.end is not None
+
+    @property
+    def start_node(self) -> exp.Expr | None:
+        return None if self.start is None else timestamp_node(self.start)
+
+    @property
+    def end_node(self) -> exp.Expr | None:
+        return None if self.end is None else timestamp_node(self.end)
+
+    @property
+    def recorded_node(self) -> exp.Expr | None:
+        return None if self.recorded is None else timestamp_node(self.recorded)
 
     def key(self) -> str:
         """Its canonical form, the one a request's as-of travels the pipeline in -- its cache
         keys, its kept statements, its record -- turned back by :meth:`from_key` where it is read:
         ``<start>[/<end>]`` on the view's clock, then ``@<recorded>`` when recorded is given."""
-        travel = "" if self.start_sql is None else self.start_sql
-        if self.end_sql is not None:
-            travel = f"{travel}/{self.end_sql}"
-        return travel if self.recorded_sql is None else f"{travel}@{self.recorded_sql}"
+        travel = "" if self.start is None else system_ts_literal(self.start)
+        if self.end is not None:
+            travel = f"{travel}/{system_ts_literal(self.end)}"
+        if self.recorded is None:
+            return travel
+        return f"{travel}@{system_ts_literal(self.recorded)}"
 
     @classmethod
     def from_key(cls, key: str) -> "AsOf":
-        """The as-of a canonical form names; anything else is refused (never spliced)."""
+        """The as-of a canonical form names; anything else is refused."""
         travel, at, recorded = key.partition("@")
         parts = travel.split("/") if travel else []
         literals = [*parts, *([recorded] if at else [])]
-        if (
-            len(parts) > 2
-            or (not parts and not at)
-            or not all(_LITERAL.fullmatch(p) for p in literals)
-        ):
+        matched = [_LITERAL.fullmatch(p) for p in literals]
+        if len(parts) > 2 or (not parts and not at) or not all(matched):
             raise ValueError(f"not a canonical as-of: {key!r}")
+        instants = [datetime.strptime(m.group(1), _TS_FMT) for m in matched if m is not None]
+        times = instants[: len(parts)]
         return cls(
-            parts[0] if parts else None,
-            parts[1] if len(parts) == 2 else None,
-            recorded if at else None,
+            times[0] if times else None,
+            times[1] if len(times) == 2 else None,
+            instants[-1] if at else None,
         )
 
 
@@ -448,154 +492,260 @@ def _content_columns(spec: BitemporalSpec) -> list[str]:
     return content
 
 
-def _snapshot_log_sql(mv_ref: str, spec: BitemporalSpec) -> str:
+# -- the read over the append log, as a tree (REQ-913) -------------------------------------------
+# Every name from configuration (the view's columns and the managed columns) is a quoted
+# identifier node; the read's own aliases (_bl, _bt_gone ...) are plain identifiers it chose.
+
+
+def _col(name: str, table: str | None = None) -> exp.Column:
+    """A configured column ``name``, quoted, of the read's alias ``table`` when given."""
+    return exp.Column(
+        this=exp.to_identifier(name, quoted=True),
+        table=exp.to_identifier(table) if table else None,
+    )
+
+
+def _own(name: str, table: str | None = None) -> exp.Column:
+    """One of the read's own columns ``name`` (``_bt_gone`` ...), of its alias ``table``."""
+    return exp.column(name, table=table)
+
+
+def _all(table: str | None = None) -> exp.Expr:
+    """``*``, or ``table.*``."""
+    if table is None:
+        return exp.Star()
+    return exp.Column(this=exp.Star(), table=exp.to_identifier(table))
+
+
+def _named(node: exp.Expr, name: str, quoted: bool = False) -> exp.Expr:
+    return exp.alias_(node, exp.to_identifier(name, quoted=quoted))
+
+
+def _over(
+    func: exp.Expr, partition: Sequence[exp.Expr], order: Sequence[tuple[exp.Expr, bool]]
+) -> exp.Window:
+    """``func OVER (PARTITION BY partition ORDER BY order)``; each order item (node, descending)."""
+    return exp.Window(
+        this=func,
+        partition_by=list(partition) or None,
+        order=exp.Order(expressions=[exp.Ordered(this=n, desc=d) for n, d in order]),
+    )
+
+
+def _int(value: int) -> exp.Expr:
+    return exp.Literal.number(value)
+
+
+def _batches(log: exp.Table, sys: str) -> exp.Select:
+    """Each append stamp of the log once, with its batch number (``_bt_batch``)."""
+    numbered = exp.select(
+        _col(sys),
+        _named(_over(exp.DenseRank(), [], [(_col(sys), False)]), "_bt_batch"),
+    ).from_(log.copy())
+    return exp.select(exp.Star()).distinct().from_(numbered.subquery("_bd"))
+
+
+def _snapshot_log(log: exp.Table, spec: BitemporalSpec) -> exp.Query:
     """A snapshot view's log as versions and tombstones, as a delta view's is: of each key's
     recordings, those whose content differs from the one before it (or that follow a batch the key
     was absent from), and a tombstone at the first batch a key is absent from after one it was
     in."""
     content = _content_columns(spec)
-    sys = _q(spec.system_column)
-    part = ", ".join(_q(c) for c in spec.key)
-    by_key = f"PARTITION BY {part} ORDER BY {sys}"
-    changed = " OR ".join(
-        ["_bn._bt_prev IS DISTINCT FROM _bn._bt_batch - 1"]
-        + [f"_bn.{_q(c)} IS DISTINCT FROM _bn.{_q('_bt_lag_' + c)}" for c in content]
+    sys = spec.system_column
+
+    def by_key(func: exp.Expr) -> exp.Window:
+        return _over(func, [_col(c) for c in spec.key], [(_col(sys), False)])
+
+    changed = exp.or_(
+        exp.NullSafeNEQ(
+            this=_own("_bt_prev", "_bn"),
+            expression=exp.Sub(this=_own("_bt_batch", "_bn"), expression=_int(1)),
+        ),
+        *(
+            exp.NullSafeNEQ(this=_col(c, "_bn"), expression=_col("_bt_lag_" + c, "_bn"))
+            for c in content
+        ),
     )
-    lags = ", ".join(f"LAG({_q(c)}) OVER ({by_key}) AS {_q('_bt_lag_' + c)}" for c in content)
-    batches = f"SELECT {sys}, DENSE_RANK() OVER (ORDER BY {sys}) AS _bt_batch FROM {mv_ref}"
+    lags = [_named(by_key(exp.Lag(this=_col(c))), "_bt_lag_" + c, quoted=True) for c in content]
     numbered = (
-        f"SELECT _bl.*, _bb._bt_batch FROM {mv_ref} _bl "
-        f"JOIN (SELECT DISTINCT * FROM ({batches}) _bd) _bb ON _bb.{sys} = _bl.{sys}"
+        exp.select(_all("_bl"), _own("_bt_batch", "_bb"))
+        .from_(log.copy().as_("_bl"))
+        .join(
+            _batches(log, sys).subquery("_bb"),
+            on=exp.EQ(this=_col(sys, "_bb"), expression=_col(sys, "_bl")),
+        )
     )
-    marked = (
-        f"SELECT *, LAG(_bt_batch) OVER ({by_key}) AS _bt_prev, "
-        f"LEAD(_bt_batch) OVER ({by_key}) AS _bt_next, {lags} FROM ({numbered}) _bm"
-    )
+    marked = exp.select(
+        exp.Star(),
+        _named(by_key(exp.Lag(this=_own("_bt_batch"))), "_bt_prev"),
+        _named(by_key(exp.Lead(this=_own("_bt_batch"))), "_bt_next"),
+        *lags,
+    ).from_(numbered.subquery("_bm"))
     versions = (
-        f"SELECT {', '.join(f'_bn.{_q(c)}' for c in content)}, _bn.{sys}, 0 AS _bt_gone "
-        f"FROM ({marked}) _bn WHERE {changed}"
+        exp.select(
+            *(_col(c, "_bn") for c in content), _col(sys, "_bn"), _named(_int(0), "_bt_gone")
+        )
+        .from_(marked.subquery("_bn"))
+        .where(changed)
     )
-    tomb_cols = ", ".join(f"_bn.{_q(c)}" if c in spec.key else f"NULL AS {_q(c)}" for c in content)
+    next_batch = exp.Add(this=_own("_bt_batch", "_bn"), expression=_int(1))
     tombstones = (
-        f"SELECT {tomb_cols}, _bx.{sys}, 1 AS _bt_gone FROM ({marked}) _bn "
-        f"JOIN (SELECT DISTINCT * FROM ({batches}) _bd) _bx ON _bx._bt_batch = _bn._bt_batch + 1 "
-        f"WHERE _bn._bt_next IS DISTINCT FROM _bn._bt_batch + 1"
+        exp.select(
+            *(
+                _col(c, "_bn") if c in spec.key else _named(exp.Null(), c, quoted=True)
+                for c in content
+            ),
+            _col(sys, "_bx"),
+            _named(_int(1), "_bt_gone"),
+        )
+        .from_(marked.copy().subquery("_bn"))
+        .join(
+            _batches(log, sys).subquery("_bx"),
+            on=exp.EQ(this=_own("_bt_batch", "_bx"), expression=next_batch),
+        )
+        .where(exp.NullSafeNEQ(this=_own("_bt_next", "_bn"), expression=next_batch.copy()))
     )
-    return f"{versions} UNION ALL {tombstones}"
+    return exp.union(versions, tombstones, distinct=False)
 
 
-def _versions_sql(mv_ref: str, spec: BitemporalSpec, recorded_sql: str | None = None) -> str:
+def _versions(log: exp.Table, spec: BitemporalSpec, recorded: exp.Expr | None = None) -> exp.Select:
     """Every version and tombstone of the log, each with ``_bt_gone`` (1 for a tombstone) and
     ``_bt_clock`` (when it was recorded: the view's recorded clock, a tombstone's append stamp --
-    a disappearance is known only when it was recorded). With ``recorded_sql`` the log is read as
-    it stood then: every row recorded later is left out first (REQ-1163, as recorded)."""
-    sys = _q(spec.system_column)
-    src = _q(spec.recorded_clock)
+    a disappearance is known only when it was recorded). With ``recorded`` the log is read as it
+    stood then: every row recorded later is left out first (REQ-1163, as recorded)."""
+    sys = spec.system_column
+    rows: exp.Query
     if spec.is_delta:
-        op = _q(spec.op_column)
-        log = (
-            f"SELECT *, CASE WHEN {op} = '{_OP_DELETE}' THEN 1 ELSE 0 END AS _bt_gone "
-            f"FROM {mv_ref} _bl"
+        gone = (
+            exp.case()
+            .when(
+                exp.EQ(this=_col(spec.op_column), expression=exp.Literal.string(_OP_DELETE)),
+                _int(1),
+            )
+            .else_(_int(0))
         )
+        rows = exp.select(exp.Star(), _named(gone, "_bt_gone")).from_(log.copy().as_("_bl"))
     else:
-        log = _snapshot_log_sql(mv_ref, spec)
-    clocked = (
-        f"SELECT *, CASE WHEN _bg._bt_gone = 1 THEN _bg.{sys} ELSE _bg.{src} END AS _bt_clock "
-        f"FROM ({log}) _bg"
+        rows = _snapshot_log(log, spec)
+    clock = (
+        exp.case()
+        .when(exp.EQ(this=_own("_bt_gone", "_bg"), expression=_int(1)), _col(sys, "_bg"))
+        .else_(_col(spec.recorded_clock, "_bg"))
     )
-    if recorded_sql is None:
+    clocked = exp.select(exp.Star(), _named(clock, "_bt_clock")).from_(rows.subquery("_bg"))
+    if recorded is None:
         return clocked
-    return f"SELECT * FROM ({clocked}) _bc WHERE _bc._bt_clock <= {recorded_sql}"
+    return (
+        exp.select(exp.Star())
+        .from_(clocked.subquery("_bc"))
+        .where(exp.LTE(this=_own("_bt_clock", "_bc"), expression=recorded.copy()))
+    )
 
 
-def view_read_sql(mv_ref: str, spec: BitemporalSpec, as_of: AsOf | None = None) -> str:
-    """A SELECT over the append log that yields the versions a read answers, on valid time
+def view_read(log: exp.Table, spec: BitemporalSpec, as_of: AsOf | None = None) -> exp.Select:
+    """A SELECT over the append log ``log`` that yields the versions a read answers, on valid time
     (REQ-1163 as amended 2026-10-20, REQ-2064, REQ-2109): the latest recorded version of each key
     (``as_of`` None), of those valid at or before a point, or every version valid within a range
     -- each with its valid time, its key's next version's and when Provisa recorded it
     (``READ_COLUMNS``). A key whose latest is a tombstone is answered by none. Used where a
-    bitemporal view's read is expanded inline.
+    bitemporal view's read is expanded inline, as a tree (REQ-913).
 
     It projects ``*`` (business and system columns), because the caller inlines it as
     ``(<this>) alias`` and the outer consumer query selects columns by name."""
-    sys = _q(spec.system_column)
+    sys = spec.system_column
     # A spec that names no valid column travels on when Provisa recorded each version, as it did
     # before valid time was declared (REQ-1163 as amended 2026-10-16).
-    valid = sys if spec.valid_column is None else _q(spec.valid_column)
-    part = ", ".join(_q(c) for c in spec.key)
-    versions = _versions_sql(mv_ref, spec, as_of.recorded_sql if as_of else None)
+    valid = sys if spec.valid_column is None else spec.valid_column
+    part = [_col(c) for c in spec.key]
+    versions = _versions(log, spec, as_of.recorded_node if as_of else None)
     # REQ-2064: a tombstone of a key that does not hold the valid time has none of its own -- a
     # disappearance is known only when it was recorded -- so it takes effect at its append stamp.
     effective = (
-        f"CASE WHEN _be._bt_gone = 1 AND _be.{valid} IS NULL THEN _be.{sys} ELSE _be.{valid} END"
-    )
-    timed = f"SELECT *, {effective} AS _bt_eff FROM ({versions}) _be"
-    # Each version's valid time, and the time its key's next version (or tombstone) took effect.
-    spans = (
-        f"SELECT *, _bs.{valid} AS _bt_from, CASE WHEN _bs._bt_gone = 0 THEN LEAD(_bs._bt_eff) "
-        f"OVER (PARTITION BY {part} ORDER BY _bs._bt_eff, _bs.{sys}) END AS _bt_to "
-        f"FROM ({timed}) _bs"
-    )
-    read = (
-        f"SELECT *, _bt._bt_from AS {_q(SOURCE_FROM)}, _bt._bt_to AS {_q(SOURCE_TO)}, "
-        f"_bt.{sys} AS {_q(RECORDED_AT)} FROM "
-    )
-    if as_of is not None and as_of.is_range:
-        return (
-            f"{read}({spans}) _bt WHERE _bt._bt_gone = 0 "
-            f"AND _bt.{valid} >= {as_of.start_sql} AND _bt.{valid} < {as_of.end_sql}"
+        exp.case()
+        .when(
+            exp.and_(
+                exp.EQ(this=_own("_bt_gone", "_be"), expression=_int(1)),
+                exp.Is(this=_col(valid, "_be"), expression=exp.Null()),
+            ),
+            _col(sys, "_be"),
         )
-    upto = (
-        f" WHERE _bp._bt_eff <= {as_of.start_sql}"
-        if as_of is not None and as_of.start_sql is not None
-        else ""
+        .else_(_col(valid, "_be"))
     )
-    ranked = (
-        f"SELECT *, ROW_NUMBER() OVER (PARTITION BY {part} ORDER BY _bp.{sys} DESC, "
-        f"_bp._bt_gone DESC) AS _bt_rank FROM ({spans}) _bp{upto}"
+    timed = exp.select(exp.Star(), _named(effective, "_bt_eff")).from_(versions.subquery("_be"))
+    # Each version's valid time, and the time its key's next version (or tombstone) took effect.
+    following = _over(
+        exp.Lead(this=_own("_bt_eff", "_bs")),
+        part,
+        [(_own("_bt_eff", "_bs"), False), (_col(sys, "_bs"), False)],
     )
-    return f"{read}({ranked}) _bt WHERE _bt._bt_rank = 1 AND _bt._bt_gone = 0"
-
-
-_TS_FMT = "%Y-%m-%d %H:%M:%S.%f"
-#: A literal system_ts_literal writes, and nothing else.
-_LITERAL = re.compile(r"TIMESTAMP '\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{6}'")
-
-
-def system_ts_literal(instant: datetime) -> str:
-    """A SAFE SQL TIMESTAMP literal for a Provisa-managed append stamp (REQ-1162), fixed-format so
-    there is no injection surface.
-
-    When the stamp is a CALENDAR BOUNDARY (``window.end``) rather than wall-clock, the appended
-    snapshot is DETERMINISTIC and addressable AS-OF that window — the basis for calendar-addressed
-    time travel (REQ-1166/1167): a period sealed at its boundary is reproducible and a read as-of the
-    boundary returns exactly that period's dataset."""
-    return f"TIMESTAMP '{instant.strftime(_TS_FMT)}'"
+    spans = exp.select(
+        exp.Star(),
+        _named(_col(valid, "_bs"), "_bt_from"),
+        _named(
+            exp.case().when(exp.EQ(this=_own("_bt_gone", "_bs"), expression=_int(0)), following),
+            "_bt_to",
+        ),
+    ).from_(timed.subquery("_bs"))
+    answered = [
+        exp.Star(),
+        _named(_own("_bt_from", "_bt"), SOURCE_FROM, quoted=True),
+        _named(_own("_bt_to", "_bt"), SOURCE_TO, quoted=True),
+        _named(_col(sys, "_bt"), RECORDED_AT, quoted=True),
+    ]
+    if as_of is not None and as_of.is_range:
+        assert as_of.start_node is not None and as_of.end_node is not None  # a range has both
+        return (
+            exp.select(*answered)
+            .from_(spans.subquery("_bt"))
+            .where(
+                exp.and_(
+                    exp.EQ(this=_own("_bt_gone", "_bt"), expression=_int(0)),
+                    exp.GTE(this=_col(valid, "_bt"), expression=as_of.start_node),
+                    exp.LT(this=_col(valid, "_bt"), expression=as_of.end_node),
+                )
+            )
+        )
+    rank = _over(
+        exp.RowNumber(),
+        part,
+        [(_col(sys, "_bp"), True), (_own("_bt_gone", "_bp"), True)],
+    )
+    ranked = exp.select(exp.Star(), _named(rank, "_bt_rank")).from_(spans.subquery("_bp"))
+    if as_of is not None and as_of.start_node is not None:
+        ranked = ranked.where(exp.LTE(this=_own("_bt_eff", "_bp"), expression=as_of.start_node))
+    return (
+        exp.select(*answered)
+        .from_(ranked.subquery("_bt"))
+        .where(
+            exp.and_(
+                exp.EQ(this=_own("_bt_rank", "_bt"), expression=_int(1)),
+                exp.EQ(this=_own("_bt_gone", "_bt"), expression=_int(0)),
+            )
+        )
+    )
 
 
 def parse_as_of(value: str) -> AsOf:
     """Validate a request-level as-of value -- an ISO 8601 time, or a range ``start/end``
-    (REQ-2064) -- into SAFE SQL TIMESTAMP literals.
+    (REQ-2064) -- into the instants an as-of holds.
 
-    The value is spliced into SQL, so it is never trusted raw: each part is parsed to a datetime
-    (raising on anything malformed) and re-emitted in a fixed format — no injection surface
-    (REQ-1163)."""
+    The value is never trusted raw: each part is parsed to a datetime (raising on anything
+    malformed), and a read takes it as a literal node (REQ-1163)."""
     start, sep, end = value.strip().partition("/")
     if not sep:
-        return AsOf(system_ts_literal(datetime.fromisoformat(start)))  # raises on bad input
-    begin, finish = datetime.fromisoformat(start.strip()), datetime.fromisoformat(end.strip())
+        return AsOf(_instant(start))  # raises on bad input
+    begin, finish = _instant(start), _instant(end)
     if finish <= begin:
         raise ValueError(f"the range's end {end.strip()} is not after its start {start.strip()}")
-    return AsOf(system_ts_literal(begin), system_ts_literal(finish))
+    return AsOf(begin, finish)
 
 
-def parse_as_recorded(value: str) -> str:
-    """Validate a request-level as-recorded value -- one ISO 8601 time -- into a SAFE SQL
-    TIMESTAMP literal (REQ-1163). A replay is of the record as it stood at one time, so a range is
-    refused."""
+def parse_as_recorded(value: str) -> datetime:
+    """Validate a request-level as-recorded value -- one ISO 8601 time -- into the instant it
+    names (REQ-1163). A replay is of the record as it stood at one time, so a range is refused."""
     if "/" in value:
         raise ValueError(f"as recorded is a point in time, not a range: {value.strip()}")
-    return system_ts_literal(datetime.fromisoformat(value.strip()))  # raises on bad input
+    return _instant(value)  # raises on bad input
 
 
 def request_as_of(as_of: str | None, as_recorded: str | None) -> str | None:
@@ -605,35 +755,50 @@ def request_as_of(as_of: str | None, as_recorded: str | None) -> str | None:
         return None
     travel = parse_as_of(as_of) if as_of is not None else AsOf(None)
     recorded = parse_as_recorded(as_recorded) if as_recorded is not None else None
-    return AsOf(travel.start_sql, travel.end_sql, recorded).key()
+    return AsOf(travel.start, travel.end, recorded).key()
 
 
 def as_of_view_map(
-    view_sql_map: dict[str, str],
-    bitemporal_reads: dict[str, tuple[str, BitemporalSpec]],
+    view_sql_map: Mapping[str, str],
+    bitemporal_reads: Mapping[str, tuple[exp.Table, BitemporalSpec]],
     as_of: AsOf | str,
-) -> dict[str, str]:
+) -> Mapping[str, "str | exp.Expr"]:
     """Overlay a request-level as-of onto the inline-expansion map (REQ-1163): each bitemporal view's
-    entry is replaced with its read over its append log under ``as_of`` (:func:`view_read_sql`, on
-    valid time), so the whole query reads as of ``as_of``. Non-bitemporal views are untouched.
-    Returns a new map (input not mutated)."""
+    entry is replaced with its read over its append log under ``as_of`` (:func:`view_read`, on
+    valid time, a tree), so the whole query reads as of ``as_of``. Non-bitemporal views are
+    untouched. Returns a new map (input not mutated)."""
     if not bitemporal_reads:
         return view_sql_map
+    out: dict[str, str | exp.Expr] = dict(view_sql_map)
     point = AsOf.from_key(as_of) if isinstance(as_of, str) else as_of
-    out = dict(view_sql_map)
-    for name, (mv_ref, spec) in bitemporal_reads.items():
-        out[name] = view_read_sql(mv_ref, spec, point)
+    for name, (log, spec) in bitemporal_reads.items():
+        out[name] = view_read(log, spec, point)
     return out
 
 
-def as_of_valid_predicate(spec: BitemporalSpec, ts_sql: str, alias: str | None = None) -> str:
-    """Filter to rows valid (business time) at ``ts_sql``. Requires the view to supply valid-time
+def as_of_valid_predicate(spec: BitemporalSpec, ts: exp.Expr, alias: str | None = None) -> exp.Expr:
+    """Filter to rows valid (business time) at ``ts``. Requires the view to supply valid-time
     columns; raises rather than silently ignoring the request."""
     if not (spec.valid_from and spec.valid_to):
         raise ValueError(
             "as_of_valid requires the view to declare valid_from/valid_to columns, but the "
             "BitemporalSpec has none"
         )
-    p = f"{_q(alias)}." if alias else ""
-    vf, vt = f"{p}{_q(spec.valid_from)}", f"{p}{_q(spec.valid_to)}"
-    return f"{vf} <= {ts_sql} AND ({vt} IS NULL OR {vt} > {ts_sql})"
+    # The caller's alias is a name it chose: quoted, as every name the read is given.
+    qualifier = exp.to_identifier(alias, quoted=True) if alias else None
+    vf, vt = (
+        exp.Column(
+            this=exp.to_identifier(c, quoted=True),
+            table=qualifier.copy() if qualifier else None,
+        )
+        for c in (spec.valid_from, spec.valid_to)
+    )
+    return exp.and_(
+        exp.LTE(this=vf, expression=ts.copy()),
+        exp.paren(
+            exp.or_(
+                exp.Is(this=vt, expression=exp.Null()),
+                exp.GT(this=vt.copy(), expression=ts.copy()),
+            )
+        ),
+    )

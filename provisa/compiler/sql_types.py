@@ -20,6 +20,8 @@ import functools
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol
 
+import sqlglot.expressions as exp
+
 if TYPE_CHECKING:
     from provisa.compiler.native_nested import NestedColumns
     from provisa.compiler.native_subtype import SubtypeColumns
@@ -147,6 +149,50 @@ class JunctionMeta:
     label_fixed: str = ""  # the cypher_alias, carried here so "fixed" can be resolved standalone
 
 
+#: REQ-913: the name of the hole a computed join side (``JoinMeta.source_expr``/``target_expr``)
+#: has for its table's alias: the table of each of its columns is ``Placeholder(ALIAS_HOLE)``.
+ALIAS_HOLE = "alias"
+
+
+def hole_column(name: str) -> exp.Column:
+    """The column ``name``, double-quoted, of the table a computed join side is read under."""
+    return exp.Column(
+        this=exp.to_identifier(name, quoted=True), table=exp.Placeholder(this=ALIAS_HOLE)
+    )
+
+
+def json_key_side(column: str, key: str) -> exp.Expr:
+    """``JSON_EXTRACT_SCALAR(<hole>."column", '$.key')``: a join side reading ``key`` of the JSON
+    object in ``column``, built as the postgres reader builds the call."""
+    return exp.func(
+        "JSON_EXTRACT_SCALAR",
+        hole_column(column),
+        exp.Literal.string(f"$.{key}"),
+        dialect="postgres",
+    )
+
+
+def _is_hole(node: exp.Expr) -> bool:
+    return isinstance(node, exp.Placeholder) and node.name == ALIAS_HOLE
+
+
+def fill_alias(side: exp.Expr, alias: str, *, quoted: bool = True) -> exp.Expr:
+    """A copy of the computed join side ``side`` with its alias hole filled by ``alias``.
+
+    ``exp.replace_placeholders`` was considered: it puts the one node it is given in every hole,
+    so a side reading two columns would share one identifier between two parents; this transform
+    makes a new identifier per hole."""
+    return side.transform(
+        lambda node: exp.to_identifier(alias, quoted=quoted) if _is_hole(node) else node
+    )
+
+
+def reads_alias(side: exp.Expr) -> bool:
+    """Whether the computed join side ``side`` reads a column of its table (has an alias hole);
+    a side reading none is a constant (HAS_TABLE's (domain, name) pair)."""
+    return any(_is_hole(node) for node in side.find_all(exp.Placeholder))
+
+
 @dataclass(frozen=True)
 class JoinMeta:
     """Join metadata for a relationship field on a GraphQL type."""
@@ -163,12 +209,11 @@ class JoinMeta:
         None  # when set, use as literal join value instead of source column
     )
     source_json_key: str | None = None  # when set, extract key from JSON object column via ->>'key'
-    source_expr: str | None = (
-        None  # when set, use as raw SQL expression; {alias} is replaced with the current alias
-    )
-    target_expr: str | None = (
-        None  # when set, use as raw SQL expression on target side; {alias} replaced with join alias
-    )
+    #: REQ-913: when set, the source side as an expression tree whose columns name their table
+    #: by the alias hole (:func:`hole_column`), filled per use by :func:`fill_alias`.
+    source_expr: exp.Expr | None = None
+    #: REQ-913: the target side likewise, its hole filled with the join's alias.
+    target_expr: exp.Expr | None = None
     default_limit: int | None = None  # when set, wrap join target in a LIMIT subquery
     via: "JunctionMeta | None" = None  # REQ-1586: set on a junction-backed edge, None on FK/PK
     #: REQ-1586: True where a registered relationship row declares this join; False on a
@@ -278,7 +323,8 @@ class CompilationContext:
     # REQ-1319: (table_id, metric_name) → inlined physical SQL aggregate expression, so the
     # aggregate compiler selects a metric exactly like a sum/avg column (same expansion the
     # raw-SQL pipeline applies via metric_expand).
-    metric_exprs: dict[tuple[int, str], str] = field(default_factory=dict)
+    # REQ-1319, REQ-913: each metric's physical aggregate expression, copied at each use.
+    metric_exprs: dict[tuple[int, str], Any] = field(default_factory=dict)
     # The lookups sql_rewrite derives from this context to lower a statement (its table names,
     # replacements, published columns), each kept with the stamp of the inputs it was derived
     # from and the SQL naming convention in force (sql_rewrite._derived). A context is built once

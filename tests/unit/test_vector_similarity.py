@@ -254,8 +254,9 @@ def test_a_search_runs_on_a_source_only_where_its_sql_computes_it(dialect, to_en
     # REQ-863: cosine_similarity is a construct of the dialect capability list.
     from provisa.transpiler.dialect_capabilities import unsupported
 
-    assert (unsupported(_GOVERNED, dialect) == "cosine_similarity") is to_engine
-    assert unsupported("SELECT 1", dialect) is None
+    governed = sqlglot.parse_one(_GOVERNED, read="postgres")
+    assert (unsupported(_GOVERNED, governed, dialect) == "cosine_similarity") is to_engine
+    assert unsupported("SELECT 1", sqlglot.parse_one("SELECT 1", read="postgres"), dialect) is None
 
 
 def test_lowering_leaves_a_statement_without_a_search_alone():

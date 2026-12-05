@@ -18,9 +18,11 @@ statement is rendered once, by its dialect's generator, where it is handed to th
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Iterable, Sequence
 
 import sqlglot.expressions as exp
+from sqlglot.dialects.dialect import Dialect
 
 
 def table(*parts: str | None) -> exp.Table:
@@ -105,3 +107,17 @@ def all_equal(pairs: Iterable[tuple[exp.Expr, exp.Expr]]) -> exp.Expr:
 
 def count_star() -> exp.Count:
     return exp.Count(this=exp.Star())
+
+
+@functools.cache
+def pyformat_dialect(name: str) -> Dialect:
+    """``name``'s dialect whose generator writes a bare placeholder as ``%s``, the bind marker of a
+    pyformat DBAPI driver (the Snowflake connector's default). A custom dialect generator is how
+    SQLGlot writes a driver's own spelling (REQ-913, amended 2026-12-02)."""
+    base = type(Dialect.get_or_raise(name))
+
+    class Generator(base.Generator):  # type: ignore[name-defined,misc]
+        def placeholder_sql(self, expression: exp.Placeholder) -> str:
+            return "%s" if not expression.this else super().placeholder_sql(expression)
+
+    return type(f"{base.__name__}Pyformat", (base,), {"Generator": Generator})()

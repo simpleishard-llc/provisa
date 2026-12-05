@@ -130,7 +130,7 @@ def test_an_upsert_names_its_conflict_column_as_reads_do(built):
         'mutation { upsertCustomers(input: {id: 1, givenName: "Ana"}, on_conflict: [id]) '
         "{ affected_rows } }",
     )
-    assert 'ON CONFLICT ("id") DO UPDATE SET "first_name" = EXCLUDED."first_name"' in m.sql
+    assert 'ON CONFLICT("id") DO UPDATE SET "first_name" = EXCLUDED."first_name"' in m.sql
 
 
 def test_a_delete_filters_by_the_physical_column(built):
@@ -144,7 +144,7 @@ def test_a_delete_filters_by_the_physical_column(built):
     ("where", "condition", "params"),
     [
         ('{givenName: {like: "An%"}}', '"first_name" LIKE %s', ["An%"]),
-        ('{givenName: {neq: "Ana"}}', '"first_name" != %s', ["Ana"]),
+        ('{givenName: {neq: "Ana"}}', '"first_name" <> %s', ["Ana"]),
         ("{totalCents: {gt: 5}}", '"total_cents" > %s', [5]),
         ("{totalCents: {gte: 5}}", '"total_cents" >= %s', [5]),
         ("{totalCents: {lt: 5}}", '"total_cents" < %s', [5]),

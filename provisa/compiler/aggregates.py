@@ -19,23 +19,27 @@ nested-JSON builders from sql_selection (_ssel); leaf deps imported directly.
 
 from __future__ import annotations
 
+import sqlglot.expressions as exp
 from graphql import FieldNode  # noqa: F401
 
 from provisa.compiler import names_table
 from provisa.compiler import sql_where as _sw
-from provisa.compiler import sql_selection as _ssel
 from provisa.compiler.params import ParamCollector  # noqa: F401
-from provisa.compiler.sql_rewrite import (
-    _join_column_expr,
-    _q,
-    _sql_str_literal,
-    _table_ref,
+from provisa.compiler.sql_nodes import (
+    all_of,
+    as_,
+    json_object,
+    join_sides,
+    key_value,
+    param,
+    select,
+    table_node,
 )
+from provisa.compiler.sql_nodes import col as _col
 from provisa.compiler.sql_types import (
     ColumnRef,
     CompilationContext,
     CompiledQuery,
-    JoinMeta,
     StatementSources,
     TableMeta,
     registered_type,
@@ -150,8 +154,23 @@ def _result_type(func_name: str, table_id: int, phys: str, ctx: CompilationConte
     return registered_type(ctx, table_id, phys) if func_name in _SAME_TYPE else None
 
 
+#: Each aggregate function a field selects, as its node.
+_AGG_FUNCS: dict[str, type[exp.AggFunc]] = {
+    "sum": exp.Sum,
+    "avg": exp.Avg,
+    "stddev": exp.Stddev,
+    "variance": exp.Variance,
+    "min": exp.Min,
+    "max": exp.Max,
+}
+
+
+def _count_all() -> exp.Count:
+    """``COUNT(*)``."""
+    return exp.Count(this=exp.Star(), big_int=True)
+
+
 def _build_agg_func_parts(
-    sql_func: str,
     func_name: str,
     cols: list[str],
     agg_key: str,
@@ -159,18 +178,18 @@ def _build_agg_func_parts(
     col_aliases: dict[str, dict[str, str]],
     table_id: int,
     ctx: CompilationContext,
-) -> tuple[list[str], list[ColumnRef]]:
-    """Build SELECT parts and ColumnRefs for one aggregate function (SUM/AVG/MIN/MAX)."""
-    select_parts: list[str] = []
+) -> tuple[list[exp.Expr], list[ColumnRef]]:
+    """Build SELECT items and ColumnRefs for one aggregate function (SUM/AVG/MIN/MAX)."""
+    select_parts: list[exp.Expr] = []
     columns: list[ColumnRef] = []
     fn_key = func_aliases.get(func_name, func_name)
     for col_name in cols:
         phys = ctx.exposed_to_physical.get((table_id, col_name), col_name)
         field_name = col_aliases.get(func_name, {}).get(col_name, col_name)
-        expr = f"{sql_func}({_q(phys)})"
+        item: exp.Expr = _AGG_FUNCS[func_name](this=_col(phys))
         if field_name != col_name:
-            expr += f" AS {_q(field_name)}"
-        select_parts.append(expr)
+            item = as_(item, field_name)
+        select_parts.append(item)
         columns.append(
             ColumnRef(
                 alias=None,
@@ -182,56 +201,6 @@ def _build_agg_func_parts(
             )
         )
     return select_parts, columns
-
-
-def _resolve_join_src_tgt(
-    join_meta: JoinMeta,
-    root_alias: str,
-    join_alias: str,
-    ctx: CompilationContext,
-    parent_table: TableMeta,
-) -> tuple[str, str]:
-    """Resolve (source_expr, target_expr) for a relationship join. Mirrors _compile_root_field."""
-    if join_meta.source_expr is not None:
-        src_expr = join_meta.source_expr.replace("{alias}", _q(root_alias))
-    elif join_meta.source_constant is not None:
-        src_expr = (
-            _sql_str_literal(join_meta.source_constant)
-            if isinstance(join_meta.source_constant, str)
-            else str(join_meta.source_constant)
-        )
-    elif join_meta.source_column in _sw._VIRTUAL_COLS:
-        _svc = (ctx.virtual_columns.get(parent_table.table_id) or {}).get(
-            join_meta.source_column, ""
-        )
-        src_expr = _sql_str_literal(_svc)
-    elif join_meta.source_json_key:
-        src_expr = (
-            f"CAST({_q(root_alias)}.{_q(join_meta.source_column)} AS JSON)"
-            f"->>'{join_meta.source_json_key}'"
-        )
-    else:
-        src_expr = _join_column_expr(
-            root_alias,
-            join_meta.source_column,
-            join_meta.source_column_type,
-            join_meta.target_column_type,
-        )
-    if join_meta.target_expr is not None:
-        tgt_expr = join_meta.target_expr.replace("{alias}", _q(join_alias))
-    elif join_meta.target_column in _sw._VIRTUAL_COLS:
-        _tvc = (ctx.virtual_columns.get(join_meta.target.table_id) or {}).get(
-            join_meta.target_column, ""
-        )
-        tgt_expr = _sql_str_literal(_tvc)
-    else:
-        tgt_expr = _join_column_expr(
-            join_alias,
-            join_meta.target_column,
-            join_meta.target_column_type,
-            join_meta.source_column_type,
-        )
-    return src_expr, tgt_expr
 
 
 #: An _aggregate / _group_by field's arguments that are not a table's parameters (REQ-1986).
@@ -246,15 +215,15 @@ def _nodes_column(
     variables: dict | None,
     use_catalog: bool,
     collector: ParamCollector,
-) -> tuple[str, ColumnRef, str | None, StatementSources] | None:
+) -> tuple[exp.Expr, ColumnRef, str | None, list[exp.Join], StatementSources] | None:
     """An _aggregate / _group_by field's ``nodes`` as one column of its own statement: the rows it
     aggregates (a group's, under group-by), each a JSON object of its selected fields --
     ``json_agg(json_object(...)) AS nodes`` -- with each relationship field the grouped read a
-    root field's is (``sql_selection.rel_read``), joined by key. Returns (the column's SQL, its
-    ColumnRef, what follows the table's name in FROM -- its alias and the reads joined to it --,
-    the tables it reads), or None when ``nodes`` is not selected. One statement: the
-    rows are never read again beside it, nor joined back to the groups (REQ-196)."""
-    from provisa.compiler.sql_selection import _empty_list_if_none
+    root field's is (``sql_selection.grouped_read``), joined by key. Returns (the column, its
+    ColumnRef, the alias the table is read under and the reads joined to it, the tables it
+    reads), or None when ``nodes`` is not selected. One statement: the rows are never read again
+    beside it, nor joined back to the groups (REQ-196)."""
+    from provisa.compiler.sql_selection import empty_list_if_none, grouped_read
 
     assert field_node.selection_set is not None
     nodes_sel: FieldNode | None = None
@@ -273,11 +242,8 @@ def _nodes_column(
     alias_counter = 1
     sources = StatementSources(table)
 
-    def _scalar_sql(phys: str) -> str:
-        return f"{_q(root_alias)}.{_q(phys)}" if root_alias else _q(phys)
-
-    pairs: list[str] = []
-    joins: list[str] = []
+    pairs: list[exp.JSONKeyValue] = []
+    joins: list[exp.Join] = []
     json_text: set[str] = set()
     for node_sel in nodes_sel.selection_set.selections:
         if not isinstance(node_sel, FieldNode):
@@ -291,10 +257,8 @@ def _nodes_column(
             join_alias = f"t{alias_counter}"
             alias_counter += 1
             sources.add_table(join_meta.target)
-            src_expr, tgt_expr = _resolve_join_src_tgt(
-                join_meta, root_alias, join_alias, ctx, table
-            )
-            json_expr, read_join, alias_counter = _ssel.rel_read(
+            src_expr, tgt_expr = join_sides(join_meta, root_alias, join_alias, ctx, table.table_id)
+            json_expr, read_join, alias_counter = grouped_read(
                 node_sel,
                 join_meta,
                 ctx,
@@ -313,15 +277,14 @@ def _nodes_column(
             )
             joins.append(read_join)
             json_text.add(key)
-            pairs.append(f"KEY '{key}' VALUE {json_expr}")
+            pairs.append(key_value(key, json_expr))
         else:
             phys = ctx.exposed_to_physical.get((table.table_id, sel_name), sel_name)
-            pairs.append(f"KEY '{key}' VALUE {_scalar_sql(phys)}")
+            pairs.append(key_value(key, _col(phys, root_alias)))
     if not pairs:
         return None
     nodes_key = nodes_sel.alias.value if nodes_sel.alias else "nodes"
-    objects = f"json_agg(json_object({', '.join(pairs)}))"
-    sql = f"{_empty_list_if_none(objects)} AS {_q(nodes_key)}"
+    objects = exp.JSONArrayAgg(this=json_object(pairs))
     column = ColumnRef(
         alias=None,
         column=nodes_key,
@@ -332,8 +295,18 @@ def _nodes_column(
         json=True,
         json_text=frozenset(json_text),
     )
-    read_as = " ".join([_q(root_alias), *joins]) if root_alias else None
-    return sql, column, read_as, sources
+    return as_(empty_list_if_none(objects), nodes_key), column, root_alias, joins, sources
+
+
+#: Each aggregate function a HAVING compares, as its node.
+_HAVING_FUNCS: dict[str, type[exp.AggFunc]] = {
+    "sum": exp.Sum,
+    "avg": exp.Avg,
+    "stddev": exp.Stddev,
+    "variance": exp.Variance,
+    "min": exp.Min,
+    "max": exp.Max,
+}
 
 
 def _compile_having(
@@ -342,81 +315,62 @@ def _compile_having(
     table_id: int | None,
     exposed_to_physical: dict,
     column_types: dict[str, str] | None = None,
-) -> str:
-    """Compile a HavingExp input object to a SQL HAVING clause fragment. ``column_types`` is the
-    table's registered type by physical column: a min or max of a sized numeric is compared as
-    the number it is (REQ-1961).
+) -> exp.Expr | None:  # REQ-913
+    """Compile a HavingExp input object to a HAVING condition, None for none. ``column_types`` is the table's
+    registered type by physical column: a min or max of a sized numeric is compared as the number
+    it is (REQ-1961).
 
     Maps aggregate function expressions:
       count: {gt: 3}         → COUNT(*) > $N
       sum: {amount: {gte: 1000}} → SUM("amount") >= $N
     """
-    _SQL_FUNC = {
-        "sum": "SUM",
-        "avg": "AVG",
-        "stddev": "STDDEV",
-        "variance": "VARIANCE",
-        "min": "MIN",
-        "max": "MAX",
-    }
-    parts: list[str] = []
+    parts: list[exp.Expr] = []
     for key, value in having_obj.items():
         if key == "count":
-            parts.extend(_sw._compile_column_filter("COUNT(*)", value, collector))
-        elif key in _SQL_FUNC and isinstance(value, dict):
-            sql_func = _SQL_FUNC[key]
+            parts.extend(_sw._compile_column_filter(_count_all(), value, collector))
+        elif key in _HAVING_FUNCS and isinstance(value, dict):
             for col_name, col_filter in value.items():
                 phys = (
                     exposed_to_physical.get((table_id, col_name), col_name)
                     if table_id is not None
                     else col_name
                 )
-                expr = f"{sql_func}({_q(phys)})"
+                aggregate = _HAVING_FUNCS[key](this=_col(phys))
                 # MIN/MAX are the column's type; SUM/AVG/STDDEV/VARIANCE compare as a Float.
                 kept = (column_types or {}).get(phys) if key in ("min", "max") else None
-                parts.extend(_sw._compile_column_filter(expr, col_filter, collector, kept))
-    return " AND ".join(parts) if parts else "TRUE"
+                parts.extend(_sw._compile_column_filter(aggregate, col_filter, collector, kept))
+    return all_of(parts) if parts else None
 
 
-_ORDER_FUNCS = {
-    "sum": "SUM",
-    "avg": "AVG",
-    "stddev": "STDDEV",
-    "variance": "VARIANCE",
-    "min": "MIN",
-    "max": "MAX",
-}
-
-
-def _order_direction(direction: str) -> str:
-    sql_dir = _sw._DIRECTION_SQL.get(direction)
-    if sql_dir is None:
+def _ordered(node: exp.Expr, direction: str) -> exp.Ordered:
+    """``node`` ordered in ``direction`` (one of sql_where's order directions)."""
+    held = _sw._ORDERED.get(direction)
+    if held is None:
         raise ValueError(f"Unknown order direction: {direction!r}")
-    return sql_dir
+    desc, nulls_first = held
+    return exp.Ordered(this=node, desc=desc, nulls_first=nulls_first)
 
 
-def _compile_group_by_order(  # REQ-2007
+def _compile_group_by_order(  # REQ-2007, REQ-913
     order_by: list[dict],
     by_cols: list[str],
     table_id: int,
     exposed_to_physical: dict,
-) -> str:
-    """A group-by's ORDER BY, from its ``order_by`` entries in order: ``{aggregate: {count: dir}}``
-    or ``{aggregate: {func: {column: dir}}}`` orders by that aggregate, ``{groupKey: {key: dir}}``
-    by a group key. A key the statement does not group by is refused, naming it."""
-    parts: list[str] = []
+) -> list[exp.Ordered]:
+    """A group-by's ORDER BY terms, from its ``order_by`` entries in order: ``{aggregate: {count:
+    dir}}`` or ``{aggregate: {func: {column: dir}}}`` orders by that aggregate, ``{groupKey: {key:
+    dir}}`` by a group key. A key the statement does not group by is refused, naming it."""
+    parts: list[exp.Ordered] = []
     for entry in order_by:
         for kind, spec in entry.items():
             if kind == "aggregate":
                 for func, value in spec.items():
                     if func == "count":
-                        parts.append(f"COUNT(*) {_order_direction(value)}")
+                        parts.append(_ordered(_count_all(), value))
                         continue
                     for col_name, direction in value.items():
                         phys = exposed_to_physical.get((table_id, col_name), col_name)
-                        parts.append(
-                            f"{_ORDER_FUNCS[func]}({_q(phys)}) {_order_direction(direction)}"
-                        )
+                        parts.append(_ordered(_AGG_FUNCS[func](this=_col(phys)), direction))
             elif kind == "groupKey":
                 for col_name, direction in spec.items():
                     if col_name not in by_cols:
@@ -425,10 +379,58 @@ def _compile_group_by_order(  # REQ-2007
                             f"statement; it groups by {', '.join(by_cols)}"
                         )
                     phys = exposed_to_physical.get((table_id, col_name), col_name)
-                    parts.append(f"{_q(phys)} {_order_direction(direction)}")
+                    parts.append(_ordered(_col(phys), direction))
             else:
                 raise ValueError(f"Unknown group-by order_by entry {kind!r}")
-    return ", ".join(parts)
+    return parts
+
+
+def _filtered(aggregate: exp.Expr, condition: exp.Expr | None) -> exp.Expr:
+    """``aggregate FILTER (WHERE condition)``, each its own copy of the condition; the aggregate
+    as it is for none."""
+    if condition is None:
+        return aggregate
+    return exp.Filter(this=aggregate, expression=exp.Where(this=condition.copy()))
+
+
+def _metric(ctx: CompilationContext, table: TableMeta, name: str) -> exp.Expr:
+    """The registered metric ``name``'s aggregate expression, its own copy (REQ-1319)."""
+    expression = ctx.metric_exprs.get((table.table_id, name))
+    if expression is None:
+        raise ValueError(f"metric {name!r} is not registered for table {table.table_name!r}")
+    return expression.copy()
+
+
+def _compiled(tree: exp.Select, **fields: object) -> CompiledQuery:  # object-ok: CompiledQuery's
+    """A compiled query of the statement ``tree``, handed on with it (REQ-913,
+    ``CompiledQuery.statement_tree``) as ``sql_gen.compiled_statement`` hands one."""
+    sql = tree.sql(dialect="postgres")
+    return CompiledQuery(sql=sql, built=(sql, tree), **fields)  # pyright: ignore[reportArgumentType]
+
+
+def _conditions(  # noqa: PLR0913 -- a where's arguments and the table's parameters
+    args: dict,
+    table: TableMeta,
+    ctx: CompilationContext,
+    collector: ParamCollector,
+    standard: frozenset[str],
+) -> tuple[exp.Expr | None, dict]:
+    """The WHERE of an aggregate read: its where's conjuncts, then each of the table's parameters
+    (REQ-1986, REQ-1991: as on its base field); and those parameters. None for no condition."""
+    conjuncts: list[exp.Expr] = []
+    if "where" in args:
+        conjuncts += _sw._where_parts(
+            args["where"],
+            collector,
+            None,
+            ctx.virtual_columns.get(table.table_id),
+            table.table_id,
+            ctx.exposed_to_physical,
+            column_types=ctx.aggregate_columns,
+        )
+    api_args = _sw.native_args(args, standard, ctx.parameter_names.get(table.table_id, {}))
+    conjuncts += _sw.native_arg_conditions(api_args)
+    return (all_of(conjuncts) if conjuncts else None), api_args
 
 
 def _compile_group_by_field(  # REQ-196, REQ-197, REQ-213
@@ -490,27 +492,26 @@ def _compile_group_by_field(  # REQ-196, REQ-197, REQ-213
                                 if isinstance(s, FieldNode)
                             ]
 
-    # Build FILTER (WHERE ...) SQL fragment from aggregates.where arg (REQ-655)
-    filter_sql = ""
+    # The FILTER (WHERE ...) of each aggregate, from aggregates.where (REQ-655): compiled once,
+    # its values bound first, as its FILTER is written first.
+    agg_filter: exp.Expr | None = None
     if agg_filter_where:
-        _vvals = ctx.virtual_columns.get(table.table_id)
-        filter_where_sql = _sw._compile_where(
+        agg_filter = _sw._compile_where(
             agg_filter_where,
             collector,
             None,
-            _vvals,
+            ctx.virtual_columns.get(table.table_id),
             table.table_id,
             ctx.exposed_to_physical,
             column_types=ctx.aggregate_columns,
         )
-        filter_sql = f" FILTER (WHERE {filter_where_sql})"
 
-    select_parts: list[str] = []
+    select_parts: list[exp.Expr] = []
     columns: list[ColumnRef] = []
     _, _, col_aliases = _collect_agg_aliases(field_node)
 
     for col, phys in zip(by_cols, phys_by_cols):
-        select_parts.append(_q(phys))
+        select_parts.append(_col(phys))
         columns.append(
             ColumnRef(
                 alias=None,
@@ -524,22 +525,15 @@ def _compile_group_by_field(  # REQ-196, REQ-197, REQ-213
         )
 
     if has_count:
-        select_parts.append(f"COUNT(*){filter_sql}")
+        select_parts.append(_filtered(_count_all(), agg_filter))
         columns.append(
             ColumnRef(alias=None, column="count", field_name="count", nested_in="aggregate")
         )
 
-    for func_name, sql_func in (
-        ("sum", "SUM"),
-        ("avg", "AVG"),
-        ("stddev", "STDDEV"),
-        ("variance", "VARIANCE"),
-        ("min", "MIN"),
-        ("max", "MAX"),
-    ):
+    for func_name in ("sum", "avg", "stddev", "variance", "min", "max"):
         for col_name in cols_by_func[func_name]:
             phys = ctx.exposed_to_physical.get((table.table_id, col_name), col_name)
-            select_parts.append(f"{sql_func}({_q(phys)}){filter_sql}")
+            select_parts.append(_filtered(_AGG_FUNCS[func_name](this=_col(phys)), agg_filter))
             columns.append(
                 ColumnRef(
                     alias=None,
@@ -555,13 +549,10 @@ def _compile_group_by_field(  # REQ-196, REQ-197, REQ-213
     # REQ-1319: metrics under group-by — the inlined aggregate expression groups per key.
     # A metric is a compound expression, so a per-function FILTER (WHERE ...) cannot wrap
     # it: requesting both is a hard error, never a silently-unfiltered result.
-    if metric_names and filter_sql:
+    if metric_names and agg_filter is not None:
         raise ValueError("metrics fields do not support the aggregate where/FILTER argument")
     for m_name in metric_names:
-        m_expr = ctx.metric_exprs.get((table.table_id, m_name))
-        if m_expr is None:
-            raise ValueError(f"metric {m_name!r} is not registered for table {table.table_name!r}")
-        select_parts.append(m_expr)
+        select_parts.append(_metric(ctx, table, m_name))
         columns.append(
             ColumnRef(
                 alias=None,
@@ -576,66 +567,52 @@ def _compile_group_by_field(  # REQ-196, REQ-197, REQ-213
     if nodes is not None:
         select_parts.append(nodes[0])
         columns.append(nodes[1])
-        sources.merge(nodes[3])
+        sources.merge(nodes[4])
 
     if not select_parts:
-        select_parts = [_q(phys_by_cols[0])] if phys_by_cols else ["1"]
+        select_parts = [_col(phys_by_cols[0])] if phys_by_cols else [exp.Literal.number(1)]
 
-    ref = _table_ref(table, use_catalog)
-    read_as = f"{ref} {nodes[2]}" if nodes is not None and nodes[2] else ref
-    sql = f"SELECT {', '.join(select_parts)} FROM {read_as}"
-
-    _vvals = ctx.virtual_columns.get(table.table_id)
-    # REQ-1986, REQ-1991: the table's parameters, as on its base field.
-    api_args = _sw.native_args(args, _GROUP_BY_ARGS, ctx.parameter_names.get(table.table_id, {}))
-    nf_conditions = _sw.native_arg_conditions(api_args)
-    if "where" in args:
-        # After the aggregate filter's: its values are bound first, as its FILTER is written first.
-        where_sql = _sw._compile_where(
-            args["where"],
-            collector,
-            None,
-            _vvals,
-            table.table_id,
-            ctx.exposed_to_physical,
-            column_types=ctx.aggregate_columns,
-        )
-        sql += f" WHERE {where_sql}"
-    if nf_conditions:
-        sql += f" {'AND' if 'where' in args else 'WHERE'} {' AND '.join(nf_conditions)}"
-
-    if phys_by_cols:
-        sql += f" GROUP BY {', '.join(_q(c) for c in phys_by_cols)}"
+    # After the aggregate filter's and the nodes' values: its where's are bound next.
+    where, api_args = _conditions(args, table, ctx, collector, _GROUP_BY_ARGS)
 
     # REQ-655: HAVING clause
+    having = None
     if "having" in args:
-        having_sql = _compile_having(
+        having = _compile_having(
             args["having"],
             collector,
             table.table_id,
             ctx.exposed_to_physical,
             dict(ctx.aggregate_columns.get(table.table_id, [])),
         )
-        if having_sql and having_sql != "TRUE":
-            sql += f" HAVING {having_sql}"
 
+    order: list[exp.Ordered] = []
     if "order_by" in args:
         order_by_val = args["order_by"]
         if isinstance(order_by_val, dict):
             order_by_val = [order_by_val]
-        ob_sql = _compile_group_by_order(
+        order = _compile_group_by_order(
             order_by_val, by_cols, table.table_id, ctx.exposed_to_physical
         )
-        if ob_sql:
-            sql += f" ORDER BY {ob_sql}"
 
-    if "limit" in args:
-        sql += f" LIMIT {collector.add(int(args['limit']))}"
-    if "offset" in args:
-        sql += f" OFFSET {collector.add(int(args['offset']))}"
+    limit = param(collector, int(args["limit"])) if "limit" in args else None
+    offset = param(collector, int(args["offset"])) if "offset" in args else None
 
-    return CompiledQuery(
-        sql=sql,
+    tree = select(
+        select_parts,
+        table_node(table, use_catalog, nodes[2] if nodes is not None else None),
+        joins=nodes[3] if nodes is not None else None,
+        where=where,
+        group=[_col(c) for c in phys_by_cols],
+        order=order,
+        limit=limit,
+        offset=offset,
+    )
+    if having is not None:
+        tree.set("having", exp.Having(this=having))
+
+    return _compiled(
+        tree,
         params=collector.params,
         root_field=root_name,
         canonical_field=field_node.name.value,
@@ -665,27 +642,18 @@ def _compile_aggregate_field(  # REQ-196, REQ-197, REQ-198, REQ-199
 
     agg_key, func_aliases, col_aliases = _collect_agg_aliases(field_node)
 
-    # Build SELECT parts for aggregate functions
-    select_parts: list[str] = []
+    # Build SELECT items for aggregate functions
+    select_parts: list[exp.Expr] = []
     columns: list[ColumnRef] = []
 
     if has_count:
-        select_parts.append("COUNT(*)")
+        select_parts.append(_count_all())
         columns.append(ColumnRef(alias=None, column="count", field_name="count", nested_in=agg_key))
 
-    for func_name, sql_func in (
-        ("sum", "SUM"),
-        ("avg", "AVG"),
-        ("stddev", "STDDEV"),
-        ("variance", "VARIANCE"),
-        ("min", "MIN"),
-        ("max", "MAX"),
-    ):
-        cols = cols_by_func[func_name]
+    for func_name in ("sum", "avg", "stddev", "variance", "min", "max"):
         sp, cr = _build_agg_func_parts(
-            sql_func,
             func_name,
-            cols,
+            cols_by_func[func_name],
             agg_key,
             func_aliases,
             col_aliases,
@@ -700,11 +668,9 @@ def _compile_aggregate_field(  # REQ-196, REQ-197, REQ-198, REQ-199
     # aggregate SQL as the sum/avg fields (one pipeline, one governance path).
     _metrics_key = func_aliases.get("metrics", "metrics")
     for m_name in metric_names:
-        m_expr = ctx.metric_exprs.get((table.table_id, m_name))
-        if m_expr is None:
-            raise ValueError(f"metric {m_name!r} is not registered for table {table.table_name!r}")
         m_field = col_aliases.get("metrics", {}).get(m_name, m_name)
-        select_parts.append(f"{m_expr} AS {_q(m_field)}" if m_field != m_name else m_expr)
+        metric = _metric(ctx, table, m_name)
+        select_parts.append(as_(metric, m_field) if m_field != m_name else metric)
         columns.append(
             ColumnRef(
                 alias=None,
@@ -723,43 +689,26 @@ def _compile_aggregate_field(  # REQ-196, REQ-197, REQ-198, REQ-199
     if nodes is not None:
         select_parts.append(nodes[0])
         columns.append(nodes[1])
-        sources.merge(nodes[3])
+        sources.merge(nodes[4])
 
     if not select_parts:
-        select_parts.append("1")
-
-    ref = _table_ref(table, use_catalog)
-    read_as = f"{ref} {nodes[2]}" if nodes is not None and nodes[2] else ref
-    sql = f"SELECT {', '.join(select_parts)} FROM {read_as}"
+        select_parts.append(exp.Literal.number(1))
 
     # Process arguments (where)
     args = {}
     if field_node.arguments:
         for arg in field_node.arguments:
             args[arg.name.value] = _sw._extract_value(arg.value, variables)
+    where, api_args = _conditions(args, table, ctx, collector, _AGGREGATE_ARGS)
 
-    _agg_vvals = ctx.virtual_columns.get(table.table_id)
-    where_parts = []
-    if "where" in args:
-        where_parts.append(
-            _sw._compile_where(
-                args["where"],
-                collector,
-                None,
-                _agg_vvals,
-                table.table_id,
-                ctx.exposed_to_physical,
-                column_types=ctx.aggregate_columns,
-            )
-        )
-    # REQ-1986, REQ-1991: the table's parameters, as on its base field.
-    api_args = _sw.native_args(args, _AGGREGATE_ARGS, ctx.parameter_names.get(table.table_id, {}))
-    where_parts += _sw.native_arg_conditions(api_args)
-    if where_parts:
-        sql += f" WHERE {' AND '.join(where_parts)}"
-
-    return CompiledQuery(
-        sql=sql,
+    tree = select(
+        select_parts,
+        table_node(table, use_catalog, nodes[2] if nodes is not None else None),
+        joins=nodes[3] if nodes is not None else None,
+        where=where,
+    )
+    return _compiled(
+        tree,
         params=collector.params,
         root_field=root_name,
         canonical_field=field_node.name.value,

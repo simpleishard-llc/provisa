@@ -26,7 +26,7 @@ from typing import Any
 
 
 from provisa.compiler.sql_gen import CompiledQuery
-from provisa.compiler.stage2 import _apply_limit_ceiling, resolve_row_cap
+from provisa.compiler.stage2 import _limit_ceiling, resolve_row_cap
 from provisa.core import settings_registry
 
 
@@ -44,14 +44,24 @@ def get_sample_size() -> int:
     return settings_registry.value("sampling.default_sample_size")
 
 
+def _bounded(compiled: CompiledQuery, ceiling: int) -> CompiledQuery:  # REQ-913
+    """``compiled`` with its LIMIT injected or capped to ``ceiling``, set on the statement's tree
+    (``CompiledQuery.statement_tree``); one already within the ceiling is returned as given."""
+    tree = compiled.statement_tree
+    assert tree is not None, "a sampled read is a statement the compiler built as a tree"
+    bounded = _limit_ceiling(tree.copy(), ceiling)
+    if bounded == tree:
+        return compiled
+    sql = bounded.sql(dialect="postgres")
+    return replace(compiled, sql=sql, built=(sql, bounded))
+
+
 def apply_sampling(compiled: CompiledQuery, sample_size: int) -> CompiledQuery:  # REQ-263, REQ-478
     """Return a copy with the query's LIMIT injected/capped to ``sample_size``."""
-    return replace(compiled, sql=_apply_limit_ceiling(compiled.sql, sample_size))
+    return _bounded(compiled, sample_size)
 
 
 def apply_sampling_if_needed(compiled: CompiledQuery, role) -> CompiledQuery:  # REQ-005, REQ-263
     """Return a copy with the role's row cap applied (no cap for FULL_RESULTS roles)."""
     cap = resolve_row_cap(role)
-    return (
-        compiled if cap is None else replace(compiled, sql=_apply_limit_ceiling(compiled.sql, cap))
-    )
+    return compiled if cap is None else _bounded(compiled, cap)

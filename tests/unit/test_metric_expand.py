@@ -283,14 +283,14 @@ def test_inline_metric_sql_rewrites_to_physical_unqualified():
         "orders",
         lambda c: c,
     )
-    assert sql == 'SUM("amount") - SUM("refunds")'
+    assert sql.sql(dialect="postgres") == 'SUM("amount") - SUM("refunds")'
 
 
 def test_inline_metric_sql_uses_resolver_result():
     from provisa.compiler.metric_expand import inline_metric_sql
 
     sql = inline_metric_sql("order_count", "COUNT(orders.id)", "orders", lambda c: f"phys_{c}")
-    assert sql == 'COUNT("phys_id")'
+    assert sql.sql(dialect="postgres") == 'COUNT("phys_id")'
 
 
 def test_inline_metric_sql_foreign_table_reference_is_error():
