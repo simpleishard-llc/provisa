@@ -6329,7 +6329,7 @@ async def _govern_compiled(
 
     from provisa.audit.pipeline import resolve_table_ids
     from provisa.compiler.params import params_of
-    from provisa.compiler.sql_validator import READ, as_postgres
+    from provisa.compiler.sql_validator import READ, as_postgres, relation_aliases_as_read
     from provisa.compiler.stage2 import govern, governed_tree
 
     exec_params = params_of(statement) or None
@@ -6338,6 +6338,10 @@ async def _govern_compiled(
     # surface keeps its statement (a kept translation, a kept compiled query) and serves it again,
     # and governance rewrites the statement in place (as_postgres, metric expansion).
     _compiled_tree = statement.copy()
+    # A built tree's relation aliases held as a parse holds them (a TableAlias): the Cypher
+    # translator builds its FROM items with SQLGlot's alias_, a bare Identifier, which every stage
+    # after this one names a relation by as a parse gives it.
+    relation_aliases_as_read(_compiled_tree)
     # Nothing is defined through a query protocol: the compiled path's statements (Flight, gRPC,
     # Cypher, GraphQL, REST) meet the same refusal the raw-SQL path's do, at the same point —
     # parsed, not yet governed (provisa/compiler/definitions.py).

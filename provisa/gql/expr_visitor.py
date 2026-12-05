@@ -506,7 +506,7 @@ def _nan_guarded(op: str, left: exp.Expression, right: exp.Expression) -> exp.Ex
     operation each engine renders; a null side leaves the comparison null."""
 
     def nan(side: exp.Expression) -> exp.Expression:
-        return _anon("is_nan", exp.Cast(this=side.copy(), to=exp.DataType.build("DOUBLE")))
+        return exp.IsNan(this=exp.Cast(this=side.copy(), to=exp.DataType.build("DOUBLE")))
 
     either_null = exp.Or(
         this=exp.Is(this=left.copy(), expression=exp.Null()),

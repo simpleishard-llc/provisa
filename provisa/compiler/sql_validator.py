@@ -208,7 +208,7 @@ def _validate_sql(
 
     if isinstance(sql, exp.Expr):
         written = sql.copy()  # REQ-913: the pipeline's tree, read as written; the copy is judged
-        _relation_aliases_as_read(written)
+        relation_aliases_as_read(written)
     else:
         try:
             # REQ-039: an error is reported against the statement without its view marks.
@@ -245,7 +245,7 @@ def _validate_sql(
 _ALIASED_RELATIONS = (exp.Table, exp.Subquery, exp.Unnest, exp.Lateral, exp.Values, exp.CTE)
 
 
-def _relation_aliases_as_read(tree: exp.Expr) -> None:  # REQ-913
+def relation_aliases_as_read(tree: exp.Expr) -> None:  # REQ-913
     """Each relation's alias in ``tree`` held as a parse holds it: a built tree may carry it as a
     bare identifier (SQLGlot's ``alias_`` on a table, as the Cypher translator builds its FROM
     items), which writes the same text but which a parse of that text reads as a TableAlias, the
