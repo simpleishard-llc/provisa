@@ -183,20 +183,14 @@ def test_a_walk_to_the_hub_returns_the_hubs_columns(label_map, class_first):
 
 def test_the_link_table_serves_the_rung_on_graphql_and_cypher(label_map):
     # REQ-2281 (amended 2026-12-04, THE RUNG IS RECORDED): each link's rung and the key space it
-    # resolved in are columns of its domain's link table, so SQL, GraphQL and Cypher all read them.
+    # resolved in are columns of its domain's link table: a GraphQL type's fields, and properties
+    # of the Cypher relationship that walks through it.
     import provisa.api.app as appmod
     from provisa.api.role_surface import role_surface
-    from provisa.entities.served import link_table
 
-    link = link_table("sales")
-    assert {"rung", "rung_key_space"} <= set(_node_of(label_map, link.id).properties.values())
-    from graphql import GraphQLObjectType
-
+    (walk,) = [r for k, r in label_map.relationships.items() if k.startswith("IS_CUSTOMER::")]
+    assert walk.via is not None
+    assert {"rung": "rung", "rungKeySpace": "rung_key_space"}.items() <= walk.via.attributes.items()
     schema = role_surface(appmod.state, _ROLE).schema
-    links = [
-        t
-        for t in schema.type_map.values()
-        if isinstance(t, GraphQLObjectType) and {"hub_key", "match", "source_ref"} <= set(t.fields)
-    ]
-    assert links
-    assert all({"rung", "rung_key_space"} <= set(t.fields) for t in links)
+    (links,) = [t for name, t in schema.type_map.items() if name.endswith("SalesEntityLinks")]
+    assert {"rung", "rungKeySpace"} <= set(links.fields)
