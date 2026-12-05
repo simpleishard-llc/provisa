@@ -30,9 +30,11 @@ from provisa.events.calendars import Calendar
 from provisa.events.deadlines import PeriodicCalendar
 from provisa.events.handlers import make_mv_bitemporal_generate
 from provisa.events.processor import MVTableProcessor
-from provisa.mv.bitemporal import BitemporalSpec, reconstruct_as_of_sql, system_ts_literal
+from provisa.mv.bitemporal import BitemporalSpec, reconstruct_as_of, timestamp_node
 from provisa.mv.models import MVDefinition
 from provisa.mv.refresh import apply_bitemporal_append
+from provisa.transpiler.transpile import written
+from sqlglot import exp
 
 scenarios("../features/REQ-1166.feature")
 
@@ -55,9 +57,6 @@ class _DuckEngine(RendersTrees):
 
     def engine_physical(self, sql):
         return sql
-
-    def address_replicas(self, sql):
-        return sql  # this stand-in's tables are all read where the statement names them
 
     async def execute_engine(self, sql: str, params=None, *, authorization=None):
         del params, authorization
@@ -187,7 +186,8 @@ def _then(ctx):
     for state in ctx["modes"].values():
         assert ctx["fired"][id(state)] is not None  # the boundary cut a version
         # the version is stamped at the boundary (window.end = Jan-close = Feb 1) and addressable there
-        sql = reconstruct_as_of_sql(
-            state["target"], state["mv"].bitemporal, COLS, system_ts_literal(JAN_END)
+        tree = reconstruct_as_of(
+            exp.to_table(state["target"]), state["mv"].bitemporal, COLS, timestamp_node(JAN_END)
         )
+        sql = written(tree, "duckdb")
         assert set(state["con"].execute(sql).fetchall()) == {(1, "west", 10), (2, "east", 20)}

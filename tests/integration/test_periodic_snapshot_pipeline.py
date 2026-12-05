@@ -14,7 +14,7 @@ Every collaborator is real but two stand-ins: the tiny DuckDB engine shim (which
 and the one pipeline routing the view's definition to it (governing a build is tested elsewhere): the
 event-loop ``MVTableProcessor`` claims/coalesces the fire, the calendar ``PeriodicCalendar`` peg it
 seals, ``make_mv_bitemporal_generate`` → ``apply_bitemporal_append`` → the REQ-1162 append SQL land a
-version stamped by ``window.end``, and ``reconstruct_as_of_sql`` reads each sealed period back. This
+version stamped by ``window.end``, and ``reconstruct_as_of`` reads each sealed period back. This
 proves the runtime binding the plumbing just wired: a calendar boundary cuts an addressable,
 time-travel-able snapshot.
 """
@@ -34,9 +34,11 @@ from provisa.events.calendars import Calendar
 from provisa.events.deadlines import PeriodicCalendar
 from provisa.events.handlers import make_mv_bitemporal_generate
 from provisa.events.processor import MVTableProcessor
-from provisa.mv.bitemporal import BitemporalSpec, reconstruct_as_of_sql, system_ts_literal
+from provisa.mv.bitemporal import BitemporalSpec, reconstruct_as_of, timestamp_node
 from provisa.mv.models import MVDefinition
 from provisa.mv.refresh import apply_bitemporal_append
+from provisa.transpiler.transpile import written
+from sqlglot import exp
 
 pytestmark = [
     pytest.mark.integration,
@@ -65,9 +67,6 @@ class _DuckEngine(RendersTrees):
 
     def engine_physical(self, sql):
         return sql
-
-    def address_replicas(self, sql):
-        return sql  # this stand-in's tables are all read where the statement names them
 
     async def execute_engine(self, sql: str, params=None, *, authorization=None):
         del params, authorization
@@ -151,7 +150,7 @@ async def _fire(db, proc, engine, con, *, base_rows, now, monkeypatch):
 
 
 def _as_of(con, spec, ts: datetime) -> set:
-    sql = reconstruct_as_of_sql(TARGET, spec, COLS, system_ts_literal(ts))
+    sql = written(reconstruct_as_of(exp.to_table(TARGET), spec, COLS, timestamp_node(ts)), "duckdb")
     return set(con.execute(sql).fetchall())
 
 
