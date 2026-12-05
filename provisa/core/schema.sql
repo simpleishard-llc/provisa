@@ -1506,9 +1506,17 @@ CREATE TABLE IF NOT EXISTS entity_aliases (
     created_by TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     tenant_id  UUID,
+    alias_text     TEXT,
+    canonical_text TEXT,
     PRIMARY KEY (entity, alias),
     CONSTRAINT entity_aliases_negative_has_no_canonical CHECK ((canonical IS NULL) = negative)
 );
+-- REQ-2281 (amended 2026-12-04, AN ALIAS KEEPS ITS OWN TEXT): the alias and its canonical name as
+-- written, folded with the entity's current name rules each time they are read. alias and canonical
+-- hold their fold as of the write (the key: two spellings folding together are one alias). A row
+-- stored before this has no text of its own and is refused by name when read.
+ALTER TABLE entity_aliases ADD COLUMN IF NOT EXISTS alias_text TEXT;
+ALTER TABLE entity_aliases ADD COLUMN IF NOT EXISTS canonical_text TEXT;
 
 -- REQ-2281: the formatting rules a column adds to its entity's (never a meaning rule), by the
 -- column's registered table name.
