@@ -98,13 +98,17 @@ def _table_metas(ctx: Any) -> list[Any]:
     return list(metas.values())
 
 
-def metrics_within(metrics: list[Any], ctx: Any, scope: Scope) -> list[Any]:
-    """The metrics whose every table read is one of ``scope``'s domains.
+def metrics_within(
+    metrics: list[Any], ctx: Any, scope: Scope, registry: Mapping[str, Any]
+) -> list[Any]:
+    """The ``metrics`` whose every table read is one of ``scope``'s domains.
 
     The tables a metric reads are its fact's, its expression's, and through each metric it
     references by ``metric('name')``, that metric's, to any depth (``metric_read_tables``), so a
-    metric made only of references is scoped by the tables they read. The references resolve
-    among ``metrics``; an unknown name or a cycle is refused by name.
+    metric made only of references is scoped by the tables they read. The references resolve in
+    ``registry``, the whole metric registry, so a reference to a metric the caller's ``metrics``
+    leave out (one the role cannot see) is scoped by its tables, not refused; a name the registry
+    does not hold, or a cycle, is refused by name. Only ``metrics`` are returned.
     """
     if scope is None:
         return metrics
@@ -119,7 +123,6 @@ def metrics_within(metrics: list[Any], ctx: Any, scope: Scope) -> list[Any]:
                 for n in (tm.table_name, tm.original_table_name, semantic_table_name(tm))
                 if n
             )
-    registry = {m.name: m for m in metrics}
     return [
         m
         for m in metrics
