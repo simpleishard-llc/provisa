@@ -35,7 +35,6 @@ table, so the reader's rules apply to what the log answers.
 
 from __future__ import annotations
 
-import dataclasses
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -52,10 +51,6 @@ if TYPE_CHECKING:
 
 #: The id of a table's version log: ``versions-<table id>``.
 LOG_PREFIX = "versions-"
-
-
-def _q(ident: str) -> str:
-    return '"' + ident.replace('"', '""') + '"'
 
 
 def captured_table_rows(tables: list[dict]) -> dict[int, VersionedTable]:
@@ -190,8 +185,9 @@ async def capture_build(
 ) -> InheritedBuild:
     """This capture of the version log ``mv`` (module doc). ``existing`` is its log's columns
     (None: not built yet); ``full`` reads the whole table."""
-    from provisa.compiler.sql_literals import sql_literal
+    from provisa.compiler.sql_literals import literal_expr
     from provisa.mv.bitemporal import system_columns_ddl
+    from provisa.mv.bitemporal_inherit import governed_copy, scoped_definition
     from provisa.mv.governed_build import view_build_sql
     from provisa.mv.refresh import _store_statement
     from provisa.mv.store_sql import max_of
@@ -205,28 +201,23 @@ async def capture_build(
     rows = await _store_statement(
         engine, max_of(mv.stored_table(), spec.source_column), authorization
     )
-    recorded = _q(spec.source_column)
     watermark = rows[0][0]
     if watermark is None:
         return InheritedBuild(await view_build_sql(mv, engine))
     # mv_allowed_lateness is a declared numeric setting whose default is 0 (REQ-961).
     since = watermark - timedelta(seconds=mv.allowed_lateness)
-    scoped = (
-        f"SELECT * FROM ({mv.semantic_sql}) AS _v "
-        f"WHERE {recorded} > {sql_literal(since, 'postgres')}"
-    )
-    select_sql = await view_build_sql(
-        dataclasses.replace(mv, sql=scoped, semantic_sql=scoped), engine
-    )
+    recorded = exp.column(spec.source_column, quoted=True)
+    scoped = scoped_definition(mv, exp.GT(this=recorded, expression=literal_expr(since)))
+    select = await view_build_sql(governed_copy(mv, scoped), engine)
     shape = await engine.execute_engine(
-        shape_probe(select_sql),
+        engine.render(shape_probe(select)),
         authorization=authorization,
     )
     managed = {c for c, _ in system_columns_ddl(spec)}
     if list(shape.column_names) != [c for c in existing if c not in managed]:
         # The table's columns changed since its log was built: the log is rebuilt whole.
         return InheritedBuild(await view_build_sql(mv, engine))
-    return InheritedBuild(select_sql, tombstones=False)
+    return InheritedBuild(select, tombstones=False)
 
 
 def reads_a_log(table_ids: Any, state: Any, travel: Any) -> bool:
@@ -241,22 +232,21 @@ def reads_a_log(table_ids: Any, state: Any, travel: Any) -> bool:
     return any(tid in captured for tid in table_ids)
 
 
-def read_logs(sql: str, state: Any, ctx: Any, travel: Any) -> str:
-    """``sql`` (governed, catalog-physical) with every reference to a table updated in place read
-    from its version log at that reference's time (``travel``: per alias, else the request's;
-    REQ-1163); a reference read at no time reads the table. Each reference keeps its alias, so
-    what governance put around it applies."""
+def read_logs(tree: exp.Expr, state: Any, ctx: Any, travel: Any) -> exp.Expr:  # REQ-2109, REQ-913
+    """The statement ``tree`` (governed, catalog-physical) with every reference to a table updated
+    in place read from its version log at that reference's time (``travel``: per alias, else the
+    request's; REQ-1163), in place; the statement returned is ``tree``. A reference read at no
+    time reads the table. Each reference keeps its alias, so what governance put around it
+    applies."""
     from provisa.mv.time_travel import as_travel  # noqa: PLC0415
 
     travel = as_travel(travel)
     if not travel.travels():
-        return sql
+        return tree
     tables = getattr(state, "tables", None) or []
     captured = captured_table_rows(tables)
     if not captured:
-        return sql
-    import sqlglot  # noqa: PLC0415
-
+        return tree
     from provisa.mv.bitemporal import AsOf, view_read  # noqa: PLC0415
 
     physical = {
@@ -268,7 +258,6 @@ def read_logs(sql: str, state: Any, ctx: Any, travel: Any) -> str:
         for meta in ctx.tables.values()
         if meta.table_id in captured
     }
-    tree = sqlglot.parse_one(sql, read="postgres")
     found = [
         (node, tid)
         for node in tree.find_all(exp.Table)
@@ -276,7 +265,7 @@ def read_logs(sql: str, state: Any, ctx: Any, travel: Any) -> str:
         is not None
     ]
     if not found:
-        return sql
+        return tree
     columns = {row["id"]: [c["column_name"] for c in row.get("columns") or []] for row in tables}
     for node, tid in found:
         alias = node.alias or node.name
@@ -291,4 +280,4 @@ def read_logs(sql: str, state: Any, ctx: Any, travel: Any) -> str:
             view_read(mv.stored_table(), mv.bitemporal, point).subquery("_provisa_log")
         )
         node.replace(exp.Subquery(this=read, alias=exp.TableAlias(this=exp.to_identifier(alias))))
-    return tree.sql(dialect="postgres")
+    return tree

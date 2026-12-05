@@ -50,6 +50,7 @@ from __future__ import annotations
 import itertools
 import re
 from collections.abc import Callable
+from typing import Any
 from dataclasses import dataclass, replace
 
 from sqlglot import exp
@@ -2503,6 +2504,24 @@ def routines_head(tree: exp.Expr) -> str:
     # REQ-913: writer -- a Trino routine definition, which SQLGlot cannot parse or write, is
     # written once at emission ahead of the statement.
     return "WITH " + ", ".join(ROUTINES[name][0] for name in order) + " "
+
+
+class RoutinesHead(exp.Expression):
+    """A Trino statement (``this``) written after the routine definitions it calls (WITH FUNCTION
+    ...): the writer node at the root of an engine's physical tree. Its head is computed from its
+    own subtree when it is written, so a step that changes the statement changes its head."""
+
+    arg_types = {"this": True}
+
+
+def _routines_head_sql(self: Any, node: RoutinesHead) -> str:  # noqa: ANN401 -- the generator
+    # REQ-913: writer -- a Trino routine definition, which SQLGlot cannot parse or write, is
+    # written once at emission ahead of the statement it heads, from that statement's own subtree.
+    statement = node.this
+    return routines_head(statement) + self.sql(node, "this")
+
+
+Trino.Generator.TRANSFORMS[RoutinesHead] = _routines_head_sql
 
 
 #: What begins the statement after its routine definitions: nothing a routine's RETURN writes

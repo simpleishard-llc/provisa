@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import json
 import logging
+
+import sqlglot
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
@@ -80,7 +82,9 @@ async def test_graph_counts_says_a_label_any_refusal_refuses_and_counts_the_othe
         cypher_router,
         "_build_sql_from_ast",
         lambda ast, *a: (
-            "SELECT COUNT(*) AS cnt FROM " + ("floored" if ":Floored)" in ast else "breed"),
+            sqlglot.parse_one(
+                "SELECT COUNT(*) AS cnt FROM " + ("floored" if ":Floored)" in ast else "breed")
+            ),
             None,
             None,
         ),

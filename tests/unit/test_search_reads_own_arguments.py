@@ -27,7 +27,8 @@ import sqlglot
 from sqlglot import exp
 
 from provisa.compiler.compiled_query_cache import CompiledQueryCache
-from provisa.compiler.nf_extractor import bind_parameters, extract_nf_args, read_base
+from provisa.compiler.nf_extractor import read_base
+from tests.sql_text import bind_parameters, extract_nf_args
 from provisa.compiler.sql_gen import CompilationContext
 from provisa.compiler.sql_types import TableMeta
 from provisa.federation.replica_address import ReplicaRoutes

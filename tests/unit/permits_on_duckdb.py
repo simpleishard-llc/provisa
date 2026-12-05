@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 import duckdb
+import sqlglot
 
 _REPO = Path(__file__).resolve().parents[2]
 CONFIG = _REPO / "demo" / "named" / "files" / "config.yaml"
@@ -45,13 +46,18 @@ def answer(sql: str, params: list, model: tuple, rows: list[dict]) -> list:
 
 def answer_rows(sql: str, params: list, model: tuple, rows: list[dict]) -> list[dict]:
     """Semantic ``sql``'s answer over a permits table of ``rows``, a row a map of its columns."""
-    from provisa.compiler.sql_rewrite import lower_to_catalog_physical, make_semantic_sql
+    from provisa.compiler.sql_rewrite import make_semantic_sql
+    from tests.sql_text import lower_to_catalog_physical
     from provisa.compiler.view_expand import expand_view_refs
     from provisa.transpiler.transpile import transpile_to_duckdb
 
     ctx, _lm, view_sql = model
     physical = lower_to_catalog_physical(
-        expand_view_refs(make_semantic_sql(sql, ctx), view_sql), ctx
+        expand_view_refs(
+            make_semantic_sql(sqlglot.parse_one(sql, read="postgres"), ctx).sql(dialect="postgres"),
+            view_sql,
+        ),
+        ctx,
     )
     con = duckdb.connect()
     con.execute("ATTACH ':memory:' AS \"drop\"")

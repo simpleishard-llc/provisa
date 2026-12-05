@@ -17,10 +17,7 @@ expand_view_refs so inlined view body refs are lowered to catalog-physical.
 
 import pytest
 
-from provisa.compiler.sql_rewrite import (
-    normalize_table_refs,
-    rewrite_semantic_to_catalog_physical,
-)
+from tests.sql_text import normalize_table_refs, rewrite_semantic_to_catalog_physical
 from provisa.compiler.sql_types import CompilationContext, TableMeta
 from provisa.compiler.view_expand import expand_view_refs
 

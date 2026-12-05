@@ -114,7 +114,7 @@ async def _apply_pipeline_transforms(  # REQ-040, REQ-041, REQ-134, REQ-198, REQ
     the statement runs through: its views expanded, its validation, then row filters, masks
     wherever a column is referenced (a join on a masked key included, REQ-740), hidden columns and
     the row cap -- so the SQL shown is the SQL that runs, refused where the run would be."""
-    from provisa.compiler.sql_rewrite import lower_to_catalog_physical
+    from provisa.compiler.sql_rewrite import lowered_to_catalog_physical
     from provisa.core.request_context import current_session_vars
     from provisa.mv.view_reinject import reinject
     from provisa.pgwire._pipeline import _govern_compiled
@@ -123,10 +123,14 @@ async def _apply_pipeline_transforms(  # REQ-040, REQ-041, REQ-134, REQ-198, REQ
         compiled.sql, role_id, state, current_session_vars.get(), sdl_joins=True
     )
     compiled.sql = governed.governed_sql
+    # REQ-913: the governed statement's tree beside its text, so what reads it next (the semantic
+    # statement shown) starts from the tree, not a parse of the text.
+    compiled.built = (governed.governed_sql, governed.governed_tree)
 
     # The view the pipeline's optimize stage would read in place of the governed statement
     # (pgwire._pipeline._view_answering): shown as the view's catalog among the sources.
-    hit = reinject(lower_to_catalog_physical(compiled.sql, ctx), fresh_mvs, ctx)
+    lowered = lowered_to_catalog_physical(governed.governed_tree.copy(), ctx)
+    hit = reinject(lowered, fresh_mvs, ctx)
     mv_applied = hit is not None
     if hit is not None:
         compiled.sources = {hit.mv.target_catalog}
@@ -299,7 +303,7 @@ async def compile_query(  # REQ-001, REQ-002, REQ-007, REQ-009, REQ-038, REQ-039
 ) -> list[dict[str, Any]]:
     """Compile a GraphQL query → SQL. Returns list of compile result dicts."""
     from provisa.api.app import state
-    from provisa.compiler.params import embed_params_comment
+    from provisa.compiler.params import render_with_params, with_params
     from provisa.compiler.parser import (
         GraphQLValidationError,
         coerce_variable_defaults,
@@ -360,8 +364,12 @@ async def compile_query(  # REQ-001, REQ-002, REQ-007, REQ-009, REQ-038, REQ-039
             compiled, pre_mv_sources, mv_applied, directives, decision, sampling
         )
 
-        raw_semantic_sql = make_semantic_sql(
-            embed_params_comment(compiled.sql, compiled.params), ctx
+        # REQ-913: the governed tree (_govern), Kafka window filters edited on it (kafka/window.py).
+        statement = compiled.statement_tree
+        # REQ-603: the statement shown carries its values as the provisa-params directive, written
+        # from the tree's metadata where the statement leaves as text.
+        raw_semantic_sql = render_with_params(
+            make_semantic_sql(with_params(statement.copy(), compiled.params), ctx)
         )
         semantic_sql_str = sql_comment_prefix + raw_semantic_sql
 

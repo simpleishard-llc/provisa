@@ -157,7 +157,7 @@ NON_SQL: tuple[NonSql, ...] = (
         "narrowed_query",
         "SPARQL",
         "reads the endpoint's SPARQL query template's prologue and writes the narrowed SPARQL query "
-        "(SELECT * WHERE { ... } FILTER(...) LIMIT n); its parse of the client's SQL statement "
+        "(SELECT * WHERE { ... } FILTER(...) LIMIT n); a parse of SQL text in its scope "
         "(parse-text) stays flagged",
         kinds=frozenset({"fstring", "regex-read"}),
     ),

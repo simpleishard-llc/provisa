@@ -23,12 +23,13 @@ from provisa.mv.bitemporal import (
     MODE_DELTA,
     MODE_SNAPSHOT,
     BitemporalSpec,
-    append_sql,
+    append_trees,
     AsOf,
     as_of_view_map,
-    create_sql,
+    create_tree,
     parse_as_of,
-    reconstruct_as_of_sql,
+    reconstruct_as_of,
+    timestamp_node,
     view_read,
 )
 from sqlglot import exp
@@ -53,7 +54,7 @@ class Driver:
         self.cols = COLS + (["eff"] if valid else [])
         eff = ", eff TIMESTAMP" if valid else ""
         self.con.execute(f"CREATE TABLE base (id INTEGER, region VARCHAR, amount INTEGER{eff})")
-        self.select = f"SELECT {', '.join(self.cols)} FROM base"
+        self.select = exp.select(*self.cols).from_("base")
         self.exists = False
 
     def refresh(self, rows: list[tuple], ts: str) -> None:
@@ -61,17 +62,18 @@ class Driver:
         marks = ", ".join("?" for _ in self.cols)
         for r in rows:
             self.con.execute(f"INSERT INTO base VALUES ({marks})", r)
-        now = f"TIMESTAMP '{ts}'"
+        now = timestamp_node(datetime.fromisoformat(ts))
+        log = exp.to_table(TARGET)
         if not self.exists:
-            self.con.execute(create_sql(TARGET, self.select, self.spec, now))
+            self.con.execute(create_tree(log, self.select, self.spec, now).sql(dialect="duckdb"))
             self.exists = True
         else:
-            for stmt in append_sql(TARGET, self.select, self.spec, self.cols, now, "duckdb"):
-                self.con.execute(stmt)
+            for stmt in append_trees(log, self.select, self.spec, self.cols, now):
+                self.con.execute(stmt.sql(dialect="duckdb"))
 
     def state(self, ts: str | None = None) -> set[tuple]:
-        ts_sql = f"TIMESTAMP '{ts}'" if ts else None
-        sql = reconstruct_as_of_sql(TARGET, self.spec, COLS, ts_sql)
+        at = timestamp_node(datetime.fromisoformat(ts)) if ts else None
+        sql = reconstruct_as_of(exp.to_table(TARGET), self.spec, COLS, at).sql(dialect="duckdb")
         return set(self.con.execute(sql).fetchall())
 
     def version_count(self) -> int:

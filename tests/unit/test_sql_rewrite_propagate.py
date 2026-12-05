@@ -17,7 +17,19 @@ from __future__ import annotations
 
 import sqlglot
 
-from provisa.compiler.sql_rewrite import propagate_literal_join_predicates
+from provisa.compiler import sql_rewrite
+
+
+def propagate_literal_join_predicates(
+    sql, dialect, eligible, column_types=None, *, allow_params=False
+):
+    """The statement read, carried on its tree (REQ-913), written back when it changed."""
+    tree = sqlglot.parse_one(sql, read=dialect)
+    changed = sql_rewrite.propagate_literal_join_predicates(
+        tree, eligible, column_types, allow_params=allow_params
+    )
+    return tree.sql(dialect=dialect) if changed else sql
+
 
 # The far table ("d", order_docs) is the only one whose connector has
 # predicate_pushdown=True, join_pushdown=False (PgWrappersMongoDbConnector's declared shape).

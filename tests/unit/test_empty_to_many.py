@@ -65,7 +65,10 @@ def answer(request, meta):  # noqa: F811
 
     def _on_postgres(query: str) -> list[dict]:
         root = _compiled(meta, query)
-        tree = sqlglot.parse_one(make_semantic_sql(root.sql, ctx), read="postgres")
+        tree = sqlglot.parse_one(
+            make_semantic_sql(root.statement_tree.copy(), ctx).sql(dialect="postgres"),
+            read="postgres",
+        )
         sql = tree.transform(lambda n: _bound(n, root.params)).sql(dialect="postgres")
         rows = con.execute(sql).fetchall()
         return serialize_rows(rows, root.columns, "on_terms")["data"]["on_terms"]
@@ -163,7 +166,9 @@ def test_on_trino_the_empty_default_is_an_empty_list_and_the_read_is_joined(meta
 
     _schema, ctx, _con = meta
     root = _compiled(meta, "{ on_terms { id edgesOut { id } } }")
-    trino = transpile_to_trino(make_semantic_sql(root.sql, ctx), generated=True)
+    trino = transpile_to_trino(
+        make_semantic_sql(root.statement_tree.copy(), ctx).sql(dialect="postgres"), generated=True
+    )
     # The field is a grouped read joined by key (#362)...
     assert "_grel_" not in trino and 'LEFT JOIN (SELECT "t1"."from_term_id" AS "_key0"' in trino
     # ...and its default is the text '[]' its json_format(...) aggregate is compared with.

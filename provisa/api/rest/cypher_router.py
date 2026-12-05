@@ -38,6 +38,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 from fastapi import APIRouter, Header, Query, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
+import sqlglot.expressions as exp
 
 if TYPE_CHECKING:
     from provisa.gql.label_map import CypherLabelMap  # noqa: F401
@@ -295,7 +296,7 @@ def _build_sql_from_ast(
     *,
     expand: Any = None,
 ) -> tuple[Any, list, dict] | Response:
-    """Stages 1-2: translate Cypher AST → SQL AST with graph rewrites. Returns (sql_str, ordered_params, graph_vars) or error Response.
+    """Stages 1-2: translate Cypher AST → SQL AST with graph rewrites. Returns (sql_tree, ordered_params, graph_vars) or error Response.
     ``expand`` puts the graph session's relations in place (REQ-2176, ``ephemeral.seam.expand``)."""
     try:
         sql_ast, ordered_params, graph_vars = cypher_to_sql(ast, label_map, body.params)
@@ -324,18 +325,38 @@ def _build_sql_from_ast(
             500, "cypher.rewrite_failed", f"Graph rewrite failed: {exc}", error=str(exc)
         )
 
+    # REQ-913: the Cypher statement's comments ride on the tree as node comments, ahead of any the
+    # translation put there, on the node a parse of them as leading line comments puts them on.
+    if ast.comments:
+        lead = _leading_node(sql_ast)
+        lead.comments = [*ast.comments, *(lead.comments or [])]
+    return sql_ast, ordered_params, graph_vars
+
+
+def _leading_node(tree: Any) -> Any:
+    """The node of ``tree`` that holds its first token, which SQLGlot's parser gives a statement's
+    leading comments to: the WITH clause, else the left branch of a set operation, else the
+    statement. No SQLGlot helper names it; its generator writes a node's comments at that node."""
+    node = tree
+    while True:
+        with_ = node.args.get("with_")
+        if with_ is not None:
+            return with_
+        if not isinstance(node, exp.SetOperation):
+            return node
+        node = node.this
+
+
+def _rendered(tree: Any) -> str | Response:
+    """The semantic statement ``tree`` written as the text the pipeline takes, or the failure to
+    write it as this transport answers it."""
     try:
-        sql_str = sql_ast.sql(dialect="postgres")
-        if ast.comments:
-            prefix = "\n".join(f"-- {c}" for c in ast.comments)
-            sql_str = f"{prefix}\n{sql_str}"
+        return tree.sql(dialect="postgres")
     except Exception as exc:
         log.exception("Cypher SQL render failed")
         return cypher_error(
             500, "cypher.sql_generation_failed", f"SQL generation failed: {exc}", error=str(exc)
         )
-
-    return sql_str, ordered_params, graph_vars
 
 
 async def _governed_plan(semantic_sql: str, role_id: str, **route: Any) -> Any:
@@ -961,10 +982,13 @@ async def planned_read(  # REQ-345, REQ-2222
         )
         if isinstance(_sql_result, Response):
             return _sql_result
-        sql_str, ordered_params, graph_vars = _sql_result
+        sql_tree, ordered_params, graph_vars = _sql_result
 
         # Stage 3: Semantic conversion + access validation (transport responsibility)
-        semantic_sql = make_semantic_sql(sql_str, ctx)
+        _semantic = _rendered(make_semantic_sql(sql_tree, ctx))
+        if isinstance(_semantic, Response):
+            return _semantic
+        semantic_sql = _semantic
         # REQ-2168: a command composed in the statement runs now, as the role, and its rows take
         # its place. Its argument values are in the statement, so it is never kept.
         from provisa.api.data.cypher_commands import calls_commands, put_command_rows
@@ -1518,8 +1542,10 @@ async def _graph_counts(request: Request) -> JSONResponse:
         )
         if isinstance(result, Response):
             return _uncounted(cypher, result)
-        sql_str, _, _ = result
-        semantic_sql = make_semantic_sql(sql_str, ctx)
+        sql_tree, _, _ = result
+        semantic_sql = _rendered(make_semantic_sql(sql_tree, ctx))
+        if isinstance(semantic_sql, Response):
+            return _uncounted(cypher, semantic_sql)
         try:
             plan = await _govern_and_route_compiled(
                 semantic_sql, role_id, exec_params=None, cache_hint=NO_CACHE_HINT, sdl_joins=False

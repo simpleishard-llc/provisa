@@ -413,6 +413,23 @@ def live_view_schema(catalog: str, schema: str) -> str:  # REQ-1730
     return f"{catalog}_{schema}"
 
 
+def fold_catalogs(tree: Any) -> Any:  # REQ-1730, REQ-913
+    """:func:`provisa.compiler.sql_rewrite.fold_catalog_into_schema` on a statement's tree, in
+    place: each table's catalog merged into its schema (:func:`live_view_schema`), for an engine
+    whose SQL names no catalog. A table with no catalog is untouched. Returns ``tree``."""
+    import sqlglot.expressions as exp
+
+    for tbl in tree.find_all(exp.Table):
+        catalog = tbl.args.get("catalog")
+        if catalog is None:
+            continue
+        schema = tbl.args.get("db")
+        merged = live_view_schema(catalog.name, schema.name) if schema is not None else catalog.name
+        tbl.set("catalog", None)
+        tbl.set("db", exp.to_identifier(merged, quoted=True))
+    return tree
+
+
 def org_prefixed_catalog(
     org_id: str, base_catalog: str, *, default_org: str, env: str | None = None
 ) -> str:  # REQ-1266, REQ-1529

@@ -280,7 +280,7 @@ async def test_a_read_checks_its_documents_reading_dates_held_as_text():
 
 
 async def test_a_required_partition_key_left_out_is_refused_before_any_read():
-    from provisa.api.data.materialization import _materialize_api_to_engine_cache
+    from tests.sql_text import materialize_api_to_engine_cache as _materialize_api_to_engine_cache
 
     table = _state_table(None, ("customerId", "partition_key", "text"))
     table["columns"][-1]["required_by_steward"] = True
@@ -305,7 +305,7 @@ async def test_a_required_partition_key_left_out_is_refused_before_any_read():
 async def test_a_parameterized_cosmos_table_with_a_ttl_of_its_own_is_landed():
     """A partition key is a parameter: the rows are kept only for a TTL the table sets itself,
     under the arguments that read them (REQ-1986)."""
-    from provisa.api.data.materialization import _materialize_api_to_engine_cache
+    from tests.sql_text import materialize_api_to_engine_cache as _materialize_api_to_engine_cache
     from provisa.api_source.engine_cache import CacheLocation
     from provisa.mongodb.pipeline_table import PipelineRead
 
@@ -345,7 +345,7 @@ async def test_a_parameterized_cosmos_table_with_a_ttl_of_its_own_is_landed():
 async def test_a_parameterized_cosmos_table_with_no_ttl_of_its_own_is_read_per_statement():
     """REQ-1986: with no TTL of its own it is read for each statement and inlined into it --
     nothing landed or reused, whatever the source keeps."""
-    from provisa.api.data.materialization import _materialize_api_to_engine_cache
+    from tests.sql_text import materialize_api_to_engine_cache as _materialize_api_to_engine_cache
     from provisa.mongodb.pipeline_table import PipelineRead
 
     table = _state_table(None, ("customerId", "partition_key", "text"))

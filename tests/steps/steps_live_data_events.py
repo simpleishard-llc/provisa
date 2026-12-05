@@ -61,10 +61,7 @@ class _FakeEngine:
     engine = SimpleNamespace(catalog_qualified=True)
 
     def engine_physical(self, sql):
-        return self.address_replicas(sql)
-
-    def address_replicas(self, sql):
-        return sql  # this stand-in's tables are all read where the statement names them
+        return sql
 
     async def execute_engine(self, sql: str, *args, **kwargs) -> QueryResult:
         self.sql = sql

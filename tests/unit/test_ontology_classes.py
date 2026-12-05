@@ -275,7 +275,7 @@ def built(monkeypatch):
     import provisa.api.app as appmod
     from provisa.api import app_loaders
     from provisa.compiler.introspect import ColumnMetadata
-    from provisa.compiler.sql_rewrite import lower_to_catalog_physical
+    from tests.sql_text import lower_to_catalog_physical
     from provisa.core import domain_policy
 
     monkeypatch.setattr(domain_policy, "single_domain", lambda: False)
@@ -642,7 +642,7 @@ def test_a_bare_name_a_class_shares_with_a_table_is_lowered_to_the_table() -> No
     # ``orders_live``. Counted as two tables of that name, the bare ref read as ambiguous and was
     # left unlowered, so the engine was handed ``orders_live`` and found no such table.
     from provisa.compiler.sql_gen import CompilationContext, TableMeta
-    from provisa.compiler.sql_rewrite import normalize_table_refs
+    from tests.sql_text import normalize_table_refs
 
     live_id, live_term = 8, 80
     live = {

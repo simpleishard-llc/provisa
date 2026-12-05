@@ -22,7 +22,12 @@ from __future__ import annotations
 import pytest
 import sqlglot
 
-from provisa.compiler.sql_rewrite import unalias_write_target
+from provisa.compiler.sql_rewrite import write_target_unaliased
+
+
+def unalias_write_target(sql: str) -> str:
+    """The statement read, its target unaliased on its tree (REQ-913), written back."""
+    return write_target_unaliased(sqlglot.parse_one(sql, read="postgres")).sql(dialect="postgres")
 
 
 @pytest.mark.parametrize(

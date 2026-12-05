@@ -31,9 +31,9 @@ from provisa.compiler.parser import parse_query  # noqa: E402
 from provisa.compiler.schema_gen import SchemaInput, generate_schema  # noqa: E402
 from provisa.compiler.sql_gen import compile_query  # noqa: E402
 from provisa.compiler.context import build_context  # noqa: E402
-from provisa.compiler.sql_rewrite import rewrite_semantic_to_catalog_physical  # noqa: E402
+from tests.sql_text import rewrite_semantic_to_catalog_physical  # noqa: E402
 from provisa.federation.duckdb_runtime import DuckDBFederationRuntime  # noqa: E402
-from provisa.federation.replica_address import address_replicas  # noqa: E402
+from tests.helpers import addressed_sql  # noqa: E402
 from tests.integration.replica_seed import (  # noqa: E402
     REPLICAS_SCHEMA,
     routes_to,
@@ -178,7 +178,7 @@ async def test_runtime_federates_all_demo_source_types():
             schema_name="main",
             table_name="events",
         )
-        lowered = address_replicas('SELECT count(*) AS n FROM "evt"."main"."events" AS "e"', routes)
+        lowered = addressed_sql('SELECT count(*) AS n FROM "evt"."main"."events" AS "e"', routes)
         assert f'"mat_store"."{replica_schema}"."{replica_table}"' in lowered
         evt = await rt.execute(lowered, generated=False)
         assert evt.rows[0][0] == 2

@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import pytest
 
-from provisa.compiler.json_instants import state_json_instants
+from tests.sql_text import state_json_instants
 
 _INSTANTS = {("public", "events"): {"at": "timestamptz"}}
 
@@ -93,7 +93,7 @@ def _events_input(role_id: str = "admin"):
 
 def test_the_physical_rewrite_says_a_registered_timestamptz_column_is_one():
     from provisa.compiler.context import build_context
-    from provisa.compiler.sql_rewrite import rewrite_semantic_to_catalog_physical
+    from tests.sql_text import rewrite_semantic_to_catalog_physical
 
     ctx = build_context(_events_input())
     assert ctx.instant_columns == {("public", "events"): {"at": "timestamptz"}}
