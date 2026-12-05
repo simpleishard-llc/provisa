@@ -34,7 +34,9 @@ for (const width of [1280, 1900]) {
     const modal = page.getByTestId("sql-convert-modal");
     await expect(page.getByTestId("sql-convert-query-graphql")).toContainText("group_by");
     await testInfo.attach(`sql-convert-graphql-${width}.png`, {
-      body: await page.screenshot({ path: testInfo.outputPath(`sql-convert-graphql-${width}.png`) }),
+      body: await page.screenshot({
+        path: testInfo.outputPath(`sql-convert-graphql-${width}.png`),
+      }),
       contentType: "image/png",
     });
     // The answer fits the window: no tab or query runs past its edge.
@@ -47,7 +49,9 @@ for (const width of [1280, 1900]) {
     await page.getByTestId("sql-convert-tab-jsonapi").click();
     await expect(page.getByTestId("sql-convert-query-jsonapi")).toContainText("groupBy=species");
     await testInfo.attach(`sql-convert-jsonapi-${width}.png`, {
-      body: await page.screenshot({ path: testInfo.outputPath(`sql-convert-jsonapi-${width}.png`) }),
+      body: await page.screenshot({
+        path: testInfo.outputPath(`sql-convert-jsonapi-${width}.png`),
+      }),
       contentType: "image/png",
     });
 
