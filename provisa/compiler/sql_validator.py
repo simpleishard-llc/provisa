@@ -133,6 +133,19 @@ def lambdas_as_read(tree: exp.Expr) -> None:  # REQ-913
         node.set("this", parser._replace_lambda(node.this, node.expressions))
 
 
+def built_as_read(tree: Any) -> Any:  # REQ-913
+    """A built tree (a surface's own, never parsed from text) held as a parse of its text holds
+    it, in place: its relation aliases (:func:`relation_aliases_as_read`), its calls
+    (:func:`calls_as_read`) and its lambdas (:func:`lambdas_as_read`). Every check of a built
+    tree -- the entry's access check (:func:`validate_sql`) and the pipeline's governance --
+    reads it through this one reading. The statement returned is ``tree``, or the call built
+    where the statement is one."""
+    relation_aliases_as_read(tree)
+    tree = calls_as_read(tree)
+    lambdas_as_read(tree)
+    return tree
+
+
 def _json_object_as_read(args: list[exp.Expr]) -> exp.Expr:  # REQ-913
     """A built ``JSON_OBJECT(k1, v1, k2, v2, ...)`` as :data:`READ`'s parser reads its text
     (pg_syntax._pg_json_object): of an array (``'{...}'``, ``ARRAY[...]``) PostgreSQL's plain
@@ -263,8 +276,8 @@ def _validate_sql(
     from provisa.compiler.view_expand import parse_marked  # noqa: PLC0415
 
     if isinstance(sql, exp.Expr):
-        written = sql.copy()  # REQ-913: the pipeline's tree, read as written; the copy is judged
-        relation_aliases_as_read(written)
+        # REQ-913: the pipeline's tree, read as a parse of its text reads it; the copy is judged.
+        written = built_as_read(sql.copy())
     else:
         try:
             # REQ-039: an error is reported against the statement without its view marks.

@@ -87,3 +87,27 @@ async def test_a_lambda_over_maps_the_translator_built_is_governed_and_runs(
     governed = await _pipeline._govern_compiled(statement, "analyst", state, {}, sdl_joins=False)
     lowered = duckdb_lowered(governed.governed_tree.copy(), generated=True)
     assert duckdb.sql(lowered.sql(dialect="duckdb")).fetchall() == expected
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "RETURN none(x IN [{a: 2, b: 5}, {a: 4}] WHERE x.a = 2) AS r",
+        "RETURN all(x IN [{a: 2, b: 5}, {a: 4}] WHERE x.a = 2) AS r",
+        "RETURN any(x IN [{a: 2, b: 5}, {a: 4}] WHERE x.a = 2) AS r",
+        "RETURN single(x IN [{a: 2, b: 5}, {a: 4}] WHERE x.a = 2) AS r",
+    ],
+)
+def test_the_cypher_entry_s_access_check_reads_a_built_lambda_as_a_parse_reads_it(query):
+    """The Cypher HTTP entry validates the translator's tree (access_violations) before the
+    pipeline governs it: that check reads the lambda as governance does, so it refuses nothing a
+    parse of the statement's text would pass (TCK Quantifier1-4 [7])."""
+    from provisa.api.rest.cypher_router import access_violations
+
+    state = _fake_pipeline_state(tables=[_ORDERS_TABLE_DICT])
+    statement = _translated(query)
+    before = statement.sql(dialect="postgres")
+    refusal = access_violations(statement, state.surfaces["analyst"], "analyst", state)
+    assert refusal is None, refusal.body if refusal is not None else None
+    # Judged on a copy: the entry keeps the translator's tree for the pipeline as it was.
+    assert statement.sql(dialect="postgres") == before

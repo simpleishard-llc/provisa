@@ -6332,9 +6332,7 @@ async def _govern_compiled(
     from provisa.compiler.sql_validator import (
         READ,
         as_postgres,
-        calls_as_read,
-        lambdas_as_read,
-        relation_aliases_as_read,
+        built_as_read,
     )
     from provisa.compiler.stage2 import govern, governed_tree
 
@@ -6344,17 +6342,11 @@ async def _govern_compiled(
     # surface keeps its statement (a kept translation, a kept compiled query) and serves it again,
     # and governance rewrites the statement in place (as_postgres, metric expansion).
     _compiled_tree = statement.copy()
-    # A built tree's relation aliases held as a parse holds them (a TableAlias): the Cypher
-    # translator builds its FROM items with SQLGlot's alias_, a bare Identifier, which every stage
-    # after this one names a relation by as a parse gives it.
-    relation_aliases_as_read(_compiled_tree)
-    # Its calls likewise: the translator builds a call SQLGlot types (transform, trunc,
-    # json_extract_scalar) by its name alone, which a parse of its text reads as the typed node
-    # each engine renders by its own name.
-    _compiled_tree = calls_as_read(_compiled_tree)
-    # Its lambdas likewise: the translator reads a member of a lambda's variable (x -> x."a") as
-    # a column of a relation x, which a parse reads as a Dot over the variable.
-    lambdas_as_read(_compiled_tree)
+    # The built tree held as a parse of its text holds it, by the same reading the entry's access
+    # check (validate_sql) applies: its relation aliases as TableAliases (the Cypher translator's
+    # alias_ is a bare Identifier), its calls as the typed nodes a parse builds (transform, trunc,
+    # json_extract_scalar), and its lambdas' member reads (x -> x."a") as Dots over the variable.
+    _compiled_tree = built_as_read(_compiled_tree)
     # Nothing is defined through a query protocol: the compiled path's statements (Flight, gRPC,
     # Cypher, GraphQL, REST) meet the same refusal the raw-SQL path's do, at the same point —
     # parsed, not yet governed (provisa/compiler/definitions.py).
