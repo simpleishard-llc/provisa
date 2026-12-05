@@ -161,7 +161,9 @@ def test_a_name_without_its_system_prefix_is_no_system_tables():
         unprefixed_field_name("queries", "ops")
 
 
-@pytest.mark.parametrize("name", ["Terms", "term refs", "Domains", "experts"])
+@pytest.mark.parametrize(
+    "name", ["Terms", "term refs", "term edges", "Domains", "experts", "Axioms", "closure"]
+)
 def test_a_class_taking_a_definition_tables_name_is_refused(name):
     """A Class named as a definition table is without its underscore would take that table's root
     field and type (on_terms, ON_Terms): it is refused by itself, and the other Classes served."""
