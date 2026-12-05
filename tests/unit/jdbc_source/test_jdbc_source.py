@@ -28,6 +28,7 @@ from provisa.core import org_files, secrets_providers
 from provisa.core.models import Source, SourceType
 from provisa.jdbc_source import settings as gs
 from provisa.jdbc_source import url as gurl
+from tests.bound_statements import native
 
 pytestmark = pytest.mark.unit
 
@@ -274,9 +275,9 @@ async def test_a_duckdb_file_on_a_server_of_many_organizations_reaches_no_other_
     driver.configure(_hints("duckdb:///{files}/shop.duckdb", "duckdb"))
     await driver.connect("", 0, "", "", "")
     try:
-        assert (await driver.execute("SELECT a FROM t")).rows == [(1,)]
+        assert (await driver.execute(native("SELECT a FROM t"))).rows == [(1,)]
         with pytest.raises(Exception, match="disabled"):
-            await driver.execute(f"SELECT * FROM read_csv('{outside}')")
+            await driver.execute(native(f"SELECT * FROM read_csv('{outside}')"))
     finally:
         await driver.close()
 

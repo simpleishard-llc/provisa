@@ -20,7 +20,6 @@ Graph would announce to them.
 
 from __future__ import annotations
 
-import sqlglot
 import datetime as dt
 import json
 from contextlib import asynccontextmanager
@@ -28,6 +27,7 @@ from typing import Any
 
 import httpx
 import pytest
+import sqlglot
 
 from provisa.core import canonical_mail as cm
 from provisa.core.source_type_descriptor import types_with
@@ -42,6 +42,7 @@ from provisa.google_workspace.calendar_write import GoogleWriter
 from provisa.google_workspace.workspace_api import WorkspaceApi
 from provisa.microsoft365.calendar_write import GraphWriter
 from provisa.microsoft365.graph import Answer, Graph
+from tests.bound_statements import native
 
 pytestmark = pytest.mark.asyncio
 
@@ -152,17 +153,17 @@ async def test_an_update_changes_only_the_rows_its_whole_where_holds_for():
         'UPDATE "default"."events" SET title = \'renamed\' '
         "WHERE events.id = 'e1' AND events.title <> 'private'"
     )
-    assert (await _driver(writer).execute(sql)).rowcount == 0
+    assert (await _driver(writer).execute(native(sql))).rowcount == 0
     assert writer.done == []
     writer.rows[0]["title"] = "standup"
-    assert (await _driver(writer).execute(sql)).rowcount == 1
+    assert (await _driver(writer).execute(native(sql))).rowcount == 1
     assert writer.done == [("update", "e1", {"title": "renamed"})]
 
 
 async def test_a_delete_names_its_row_by_its_key():
     writer = _Writer([_event(id="e1")])
     result = await _driver(writer).execute(
-        "DELETE FROM events WHERE id = 'e1' AND account = 'ada@example.test'"
+        native("DELETE FROM events WHERE id = 'e1' AND account = 'ada@example.test'")
     )
     assert result.rowcount == 1 and writer.done == [("delete", "e1")]
     assert writer.pins == [{"id": "e1", "account": "ada@example.test"}]
@@ -172,11 +173,13 @@ async def test_a_column_the_provider_does_not_keep_is_refused_by_name():
     """Google's Tasks API has no reminder (REQ-1994): a task write that sets one is refused."""
     with pytest.raises(WriteRefused, match="tasks.reminder_at is not written"):
         await _driver(_Writer([])).execute(
-            "INSERT INTO tasks (task_list_id, title, reminder_at) VALUES ('l', 't', '2026-10-13')"
+            native(
+                "INSERT INTO tasks (task_list_id, title, reminder_at) VALUES ('l', 't', '2026-10-13')"
+            )
         )
     with pytest.raises(WriteRefused, match="events.updated_at is not written"):
         await _driver(_Writer([])).execute(
-            "UPDATE events SET updated_at = '2026-10-13' WHERE id = 'e'"
+            native("UPDATE events SET updated_at = '2026-10-13' WHERE id = 'e'")
         )
 
 
@@ -192,21 +195,23 @@ async def test_a_column_the_provider_does_not_keep_is_refused_by_name():
 )
 async def test_what_the_route_does_not_carry_is_refused_by_name(sql, said):
     with pytest.raises(WriteRefused, match=said):
-        await _driver(_Writer([])).execute(sql)
+        await _driver(_Writer([])).execute(native(sql))
 
 
 async def test_a_source_of_several_accounts_is_told_which():
     driver = _driver(_Writer([]), accounts=(ADA, BO))
     with pytest.raises(WriteRefused, match="name the account"):
-        await driver.execute("DELETE FROM events WHERE id = 'e1'")
+        await driver.execute(native("DELETE FROM events WHERE id = 'e1'"))
     with pytest.raises(WriteRefused, match="not an account of this source"):
-        await driver.execute("DELETE FROM events WHERE id = 'e1' AND account = 'cy@example.test'")
+        await driver.execute(
+            native("DELETE FROM events WHERE id = 'e1' AND account = 'cy@example.test'")
+        )
 
 
 async def test_a_row_of_the_other_provider_is_never_written():
     with pytest.raises(WriteRefused, match="this source is google"):
         await _driver(_Writer([])).execute(
-            "DELETE FROM events WHERE id = 'e' AND provider = 'microsoft'"
+            native("DELETE FROM events WHERE id = 'e' AND provider = 'microsoft'")
         )
 
 

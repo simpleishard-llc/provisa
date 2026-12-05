@@ -69,7 +69,11 @@ class TestProviders:
     async def test_get_provider_resolves_three_backends(self):
         from provisa.vector.providers import (
             HuggingFaceLocalProvider,
+        )
+        from provisa.vector.providers import (
             OllamaProvider as _Ol,
+        )
+        from provisa.vector.providers import (
             OpenAICompatibleProvider as _Oa,
         )
 
@@ -235,8 +239,9 @@ class TestProviders:
                 captured["headers"] = headers
                 return _Resp()
 
-        import httpx
         from contextlib import asynccontextmanager
+
+        import httpx
 
         @asynccontextmanager
         async def fake_bound_to_request_org():

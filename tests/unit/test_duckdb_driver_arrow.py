@@ -22,6 +22,7 @@ from provisa.core.ir_types import infinity_of
 from provisa.core.pg_error import PostgresError
 from provisa.executor.drivers.duckdb_driver import DuckDBDriver
 from provisa.executor.result import ArrowResult
+from tests.bound_statements import native
 
 _VALUES_SQL = (
     "SELECT '7d9f1c2e-1111-2222-3333-444455556666'::UUID AS u, MAP {'k': 1} AS m, "
@@ -49,7 +50,7 @@ def driver():
 
 
 def test_a_read_is_duckdbs_arrow_table_with_its_rows(driver):
-    res = asyncio.run(driver.execute("SELECT x, x * 2 AS y FROM range(3) t(x)"))
+    res = asyncio.run(driver.execute(native("SELECT x, x * 2 AS y FROM range(3) t(x)")))
     assert isinstance(res, ArrowResult)
     assert isinstance(res.table, pa.Table)
     assert res.column_names == ["x", "y"]
@@ -57,12 +58,12 @@ def test_a_read_is_duckdbs_arrow_table_with_its_rows(driver):
 
 
 def test_a_read_holds_duckdbs_own_values(driver):
-    [row] = asyncio.run(driver.execute(_VALUES_SQL)).rows
+    [row] = asyncio.run(driver.execute(native(_VALUES_SQL))).rows
     _check_values(row)
 
 
 def test_a_read_with_no_rows_keeps_its_columns(driver):
-    res = asyncio.run(driver.execute("SELECT 1 AS a, 'x' AS b WHERE false"))
+    res = asyncio.run(driver.execute(native("SELECT 1 AS a, 'x' AS b WHERE false")))
     assert res.column_names == ["a", "b"] and res.rows == []
 
 
@@ -73,7 +74,7 @@ def test_a_read_binds_its_values(driver):
 
 def test_a_stream_holds_duckdbs_own_values(driver):
     async def run():
-        stream = await driver.open_stream(_VALUES_SQL)
+        stream = await driver.open_stream(native(_VALUES_SQL))
         rows = await stream.fetch(10)
         assert await stream.fetch(10) == []
         return stream.column_names, rows
@@ -89,7 +90,7 @@ def test_a_stream_reads_past_one_arrow_batch(driver):
     n = FETCH_CHUNK_ROWS * 2 + 7
 
     async def run():
-        stream = await driver.open_stream(f"SELECT range AS id FROM range({n})")
+        stream = await driver.open_stream(native(f"SELECT range AS id FROM range({n})"))
         sizes, last = [], None
         while batch := await stream.fetch(30_000):
             sizes.append(len(batch))
@@ -115,13 +116,13 @@ def test_a_stream_raises_postgresqls_error_met_in_a_later_batch(driver):
     )
 
     async def run():
-        stream = await driver.open_stream(sql)
+        stream = await driver.open_stream(native(sql))
         first = await stream.fetch(FETCH_CHUNK_ROWS)
         with pytest.raises(PostgresError) as raised:
             while await stream.fetch(FETCH_CHUNK_ROWS):
                 pass
         await stream.close()
-        return first, raised.value, await driver.execute("SELECT 42 AS y")
+        return first, raised.value, await driver.execute(native("SELECT 42 AS y"))
 
     first, error, after = asyncio.run(run())
     assert len(first) == FETCH_CHUNK_ROWS

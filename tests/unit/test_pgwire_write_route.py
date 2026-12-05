@@ -13,10 +13,10 @@ engine; a files or Splunk source, which has such a server too, is not written.""
 
 from __future__ import annotations
 
-import sqlglot
 from types import SimpleNamespace
 
 import pytest
+import sqlglot
 
 from provisa.api.data import pgwire_write
 from provisa.core.models import Source, SourceType
@@ -35,7 +35,9 @@ from provisa.federation.engine import (
     build_pg_engine,
     build_trino_engine,
 )
+from provisa.transpiler.bind_style import DOLLAR
 from provisa.transpiler.router import Route, decide_route
+from tests.bound_statements import native
 from tests.write_governance import grants_over
 
 _aio = pytest.mark.asyncio(loop_scope="session")
@@ -343,13 +345,13 @@ async def test_the_direct_terminal_opens_the_pool_for_a_write(monkeypatch):
     monkeypatch.setattr(pgwire_write, "ensure_write_pool", _ensure)
 
     class _Engine:
-        async def execute_native(self, pools, source_id, sql, params, span_attrs):
-            return ("ran", source_id, sql)
+        async def execute_native(self, pools, source_id, statement, span_attrs):
+            return ("ran", source_id, statement.text)
 
     state = SimpleNamespace(
         federation_engine=_Engine(),
         source_types={"sf-sales": "salesforce"},
-        source_pools=SimpleNamespace(has=lambda source_id: True),
+        source_pools=SimpleNamespace(bind_style=lambda _sid: DOLLAR, has=lambda source_id: True),
     )
 
     def _plan(writes: bool):
@@ -543,7 +545,7 @@ async def test_the_write_driver_refuses_a_server_side_cursor():
     from provisa.executor.drivers.pgwire_server import PgwireServerDriver
 
     with pytest.raises(NotImplementedError, match="transaction"):
-        await PgwireServerDriver().open_stream("SELECT 1")
+        await PgwireServerDriver().open_stream(native("SELECT 1"))
 
 
 @_aio

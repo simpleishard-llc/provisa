@@ -19,6 +19,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from provisa.executor.redirect import Delivery, RedirectConfig, auto_delivery_for_buffered
+from provisa.transpiler.bind_style import DOLLAR
 
 
 def _config(threshold: int) -> RedirectConfig:
@@ -168,10 +169,12 @@ class _Source:
         self.engine_statements: list[str] = []
         self._rows_for = rows_for
 
-    async def execute_native(self, pools, source_id, sql, params=None, span_attrs=None):
+    async def execute_native(self, pools, source_id, statement, span_attrs=None):
         from provisa.executor.result import QueryResult
 
-        self.statements.append((source_id, sql, list(params or [])))
+        # REQ-913: the statement written for the source's driver (DOLLAR: PostgreSQL's $N).
+        sql, params = statement.text, list(statement.values)
+        self.statements.append((source_id, sql, params))
         return QueryResult(rows=self._rows_for(sql, params), column_names=["id"])
 
     def execute_engine_sync(self, sql, params=None, *, session_hints=None, authorization=None):
@@ -233,7 +236,9 @@ def buffered(monkeypatch):
     state = gov_state(["*"])
     state.source_dialects = {"pg": "postgres"}
     state.source_catalogs = {"pg": "pg"}
-    state.source_pools = SimpleNamespace(source_ids=["pg"], has=lambda sid: sid == "pg")
+    state.source_pools = SimpleNamespace(
+        source_ids=["pg"], bind_style=lambda _sid: DOLLAR, has=lambda sid: sid == "pg"
+    )
     state.response_cache_store = NoopCacheStore()
     state.settings_overrides = {}  # as AppState: no org override of the redirect settings
     state.roles["analyst"]["max_rows"] = 100  # the role's own row ceiling, above the threshold

@@ -20,7 +20,7 @@ from __future__ import annotations
 import pytest
 
 from provisa.executor.drivers.sqlalchemy_driver import SQLAlchemyDriver, _to_named_params
-
+from tests.bound_statements import native
 
 # ---- placeholder conversion -------------------------------------------------
 
@@ -66,7 +66,7 @@ async def test_write_then_read_roundtrip(tmp_path):
         await drv.execute("INSERT INTO person (id, name) VALUES ($1, $2)", [1, "ada"])
         await drv.execute("INSERT INTO person (id, name) VALUES ($1, $2)", [2, "grace"])
         # READ — returns QueryResult(rows as tuples, column_names) like the native drivers.
-        result = await drv.execute("SELECT id, name FROM person ORDER BY id")
+        result = await drv.execute(native("SELECT id, name FROM person ORDER BY id"))
         assert result.column_names == ["id", "name"]
         assert result.rows == [(1, "ada"), (2, "grace")]
     finally:
@@ -86,7 +86,7 @@ async def test_write_commits_across_connections(tmp_path):
     r = SQLAlchemyDriver("sqlite")
     await r.connect("", 0, db, "", "")
     try:
-        result = await r.execute("SELECT n FROM t")
+        result = await r.execute(native("SELECT n FROM t"))
         assert result.rows == [(42,)]
     finally:
         await r.close()

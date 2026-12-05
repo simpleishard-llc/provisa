@@ -36,6 +36,7 @@ import pytest
 from provisa.core.sync_pool import BlockingPool
 from provisa.executor.drivers.clickhouse import ClickHouseDriver, ClickHouseServerTooOld
 from provisa.executor.result import ArrowResult, is_arrow
+from tests.bound_statements import native
 
 _ZONE = "Europe/Berlin"
 _ID = uuid.UUID("61f0c404-5cb3-11e7-907b-a6006ad3dba0")
@@ -108,7 +109,9 @@ def _driver(client: Any) -> ClickHouseDriver:
 
 def test_a_result_is_arrow_with_each_ambiguous_column_typed_by_describe():
     client = _Client(_TYPED, _TYPED_DESCRIBED)
-    result = asyncio.run(_driver(client).execute("SELECT id, amount, at, tags, name FROM t"))
+    result = asyncio.run(
+        _driver(client).execute(native("SELECT id, amount, at, tags, name FROM t"))
+    )
 
     assert isinstance(result, ArrowResult) and is_arrow(result)
     # UUID (an extension type) and the timestamp name no single ClickHouse type: DESCRIBE types them.
@@ -236,7 +239,7 @@ def test_a_stream_hands_on_the_servers_record_batches_and_kills_one_closed_early
     monkeypatch.setattr(driver, "_kill_query", lambda query_id: killed.append(query_id))
 
     async def run():
-        stream = await driver.open_stream("SELECT id, amount FROM t")
+        stream = await driver.open_stream(native("SELECT id, amount FROM t"))
         first = await stream.fetch_arrow()
         rows = await stream.fetch(2)
         await stream.close()
@@ -274,7 +277,7 @@ def test_execute_direct_with_nonutf8_string_returns_bytes_not_text():
     not as text that would corrupt or raise on the caller (matches what the ENGINE path does via
     bytes_where_not_text in run_sync)."""
     client = _Client(_nonutf8_table())
-    result = asyncio.run(_driver(client).execute("SELECT name, raw FROM t"))
+    result = asyncio.run(_driver(client).execute(native("SELECT name, raw FROM t")))
     rows = result.rows
     assert rows == [("hello", b"\x00\x00\x00\xff"), ("world", b"\xfe\xfd")]
     # the UTF-8 column stays as text
@@ -367,7 +370,7 @@ def test_a_datetime_and_a_date_read_as_the_temporals_their_integers_encode():
     client = _DescribingClient(
         table, [("at", "Nullable(DateTime('UTC'))"), ("day", "Date"), ("n", "UInt32")]
     )
-    result = asyncio.run(_driver(client).execute("SELECT at, day, n FROM t"))
+    result = asyncio.run(_driver(client).execute(native("SELECT at, day, n FROM t")))
 
     # A DateTime is seconds, the unit of the server's type, naive for UTC.
     assert result.table.schema.field("at").type == pa.timestamp("s")
@@ -380,5 +383,5 @@ def test_a_datetime_and_a_date_read_as_the_temporals_their_integers_encode():
 
 def test_a_result_with_no_integer_that_could_be_a_temporal_asks_no_describe():
     client = _DescribingClient(pa.table({"name": pa.array(["x"])}), [])
-    asyncio.run(_driver(client).execute("SELECT name FROM t"))
+    asyncio.run(_driver(client).execute(native("SELECT name FROM t")))
     assert client.described == []

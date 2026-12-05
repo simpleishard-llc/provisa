@@ -19,8 +19,8 @@ as relationship candidates. A source that declares no keys records none: nothing
 
 from __future__ import annotations
 
-import dataclasses
 import contextlib
+import dataclasses
 import sqlite3
 from types import SimpleNamespace
 

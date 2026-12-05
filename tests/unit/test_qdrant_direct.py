@@ -23,8 +23,9 @@ from qdrant_client import QdrantClient, models
 
 from provisa.core.statement_warnings import collecting
 from provisa.federation.mail_write import WriteRefused
-from provisa.qdrant.direct import NotExpressible, QdrantDriver, analyse, condition, _columns
+from provisa.qdrant.direct import NotExpressible, QdrantDriver, _columns, analyse, condition
 from provisa.qdrant.fetch import QdrantConnection
+from tests.bound_statements import native
 
 _TABLE = {
     "id": 9,
@@ -188,7 +189,9 @@ def qdrant(monkeypatch):
 
 async def test_a_value_unequal_skips_points_that_hold_none(qdrant):
     driver, _ = qdrant
-    result = await driver.execute('SELECT "id" FROM "default"."docs" WHERE "lang" <> \'en\'', None)
+    result = await driver.execute(
+        native('SELECT "id" FROM "default"."docs" WHERE "lang" <> \'en\'')
+    )
     assert result.rows == [(2,)]  # point 3 holds no lang: SQL's <> is not true for it
 
 
@@ -196,9 +199,10 @@ async def test_a_filtered_similarity_search_reads_the_nearest_matching_points(qd
     driver, _ = qdrant
     with collecting() as said:
         result = await driver.execute(
-            f'SELECT "id", "pages", {_SIM} AS s FROM "default"."docs" WHERE "pages" >= 3 '
-            f"ORDER BY {_SIM} DESC LIMIT 1",
-            None,
+            native(
+                f'SELECT "id", "pages", {_SIM} AS s FROM "default"."docs" WHERE "pages" >= 3 '
+                f"ORDER BY {_SIM} DESC LIMIT 1"
+            ),
         )
     assert [r[:2] for r in result.rows] == [(2, 5)]  # point 1 is nearer but has 2 pages
     assert result.rows[0][2] == pytest.approx(0.9938, abs=1e-3)
@@ -225,7 +229,7 @@ async def test_an_insert_writes_new_points_and_refuses_an_id_held(qdrant):
         }
         with pytest.raises(WriteRefused, match=r"already holds point\(s\) \[1\]"):
             await driver.execute(
-                'INSERT INTO "default"."docs" ("id", "title") VALUES (1, \'x\')', None
+                native('INSERT INTO "default"."docs" ("id", "title") VALUES (1, \'x\')')
             )
 
 
@@ -239,7 +243,7 @@ async def test_a_text_written_to_a_vector_is_embedded_by_the_columns_model(qdran
         ) as embedded,
     ):
         await driver.execute(
-            'INSERT INTO "default"."docs" ("id", "body_vec") VALUES (8, \'refund policy\')', None
+            native('INSERT INTO "default"."docs" ("id", "body_vec") VALUES (8, \'refund policy\')')
         )
     embedded.assert_awaited_once()
     assert client.retrieve("docs", ids=[8], with_vectors=True)[0].vector == {
@@ -250,9 +254,10 @@ async def test_a_text_written_to_a_vector_is_embedded_by_the_columns_model(qdran
 async def test_an_upsert_replaces_the_columns_it_sets_and_keeps_the_rest(qdrant):
     driver, client = qdrant
     await driver.execute(
-        'INSERT INTO "default"."docs" ("id", "title") VALUES (1, \'renamed\'), (9, \'new\') '
-        'ON CONFLICT ("id") DO UPDATE SET "title" = EXCLUDED."title"',
-        None,
+        native(
+            'INSERT INTO "default"."docs" ("id", "title") VALUES (1, \'renamed\'), (9, \'new\') '
+            'ON CONFLICT ("id") DO UPDATE SET "title" = EXCLUDED."title"'
+        ),
     )
     kept = client.retrieve("docs", ids=[1])[0].payload
     assert kept == {"title": "renamed", "lang": "en", "meta": {"pages": 2}}
@@ -271,14 +276,14 @@ async def test_another_conflict_clause_is_refused_by_name(qdrant, clause, reason
     driver, _ = qdrant
     with pytest.raises(WriteRefused, match=reason):
         await driver.execute(
-            f'INSERT INTO "default"."docs" ("id", "title") VALUES (1, \'x\') {clause}', None
+            native(f'INSERT INTO "default"."docs" ("id", "title") VALUES (1, \'x\') {clause}')
         )
 
 
 async def test_an_update_and_a_delete_act_on_the_points_their_filter_selects(qdrant):
     driver, client = qdrant
     updated = await driver.execute(
-        'UPDATE "default"."docs" SET "lang" = \'fr\' WHERE "pages" >= 5', None
+        native('UPDATE "default"."docs" SET "lang" = \'fr\' WHERE "pages" >= 5')
     )
     assert updated.rowcount == 2
     assert {p.id: p.payload.get("lang") for p in client.scroll("docs")[0]} == {
@@ -294,7 +299,7 @@ async def test_an_update_and_a_delete_act_on_the_points_their_filter_selects(qdr
 async def test_a_write_whose_condition_has_no_filter_form_is_refused(qdrant):
     driver, _ = qdrant
     with pytest.raises(WriteRefused, match="does not translate"):
-        await driver.execute('DELETE FROM "default"."docs" WHERE "title" LIKE \'a%\'', None)
+        await driver.execute(native('DELETE FROM "default"."docs" WHERE "title" LIKE \'a%\''))
 
 
 async def test_the_route_check_names_why_a_read_is_the_engines(qdrant):
@@ -555,7 +560,7 @@ async def test_an_insert_in_its_physical_form_reads_the_aliased_targets_columns(
     assert done.rowcount == 1
     assert client.retrieve("docs", ids=[8])[0].payload == {"title": "h"}
     with pytest.raises(WriteRefused, match="names its columns"):
-        await driver.execute('INSERT INTO "default"."docs" VALUES (9, \'i\')', None)
+        await driver.execute(native('INSERT INTO "default"."docs" VALUES (9, \'i\')'))
 
 
 async def test_a_search_table_is_the_engines_without_asking_qdrant(qdrant):
@@ -617,6 +622,6 @@ async def test_a_governed_read_runs_in_qdrant_and_returns_the_rows_its_row_rule_
     driver, _ = qdrant
     sql = f'SELECT d."id", d."title" FROM {_governed(rule=_ENGLISH)} WHERE d."pages" >= 1'
     assert await driver.reason(sql, _TABLE) is None
-    result = await driver.execute(sql, None)
+    result = await driver.execute(native(sql))
     assert result.column_names == ["id", "title"]
     assert result.rows == [(1, "a")]

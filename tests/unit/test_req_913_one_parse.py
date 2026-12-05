@@ -31,8 +31,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from graphql import parse
 import sqlglot.expressions as exp
+from graphql import parse
 from sqlglot.dialects.dialect import Dialect
 
 from provisa.audit.context import audit_identity_scope
@@ -44,6 +44,7 @@ from provisa.compiler.sql_gen import compile_query
 from provisa.federation.replica_address import ReplicaRoutes
 from provisa.pgwire import _pipeline, governed_plan
 from provisa.security.masking import MaskingRule, MaskType
+from provisa.transpiler.bind_style import DOLLAR
 from tests.role_state import RoleState
 from tests.unit.test_sql_gen import _build_schema_and_ctx
 
@@ -128,7 +129,11 @@ def _state():
         source_types={"sales-pg": "postgresql"},
         source_dialects={"sales-pg": "postgres"},
         source_catalogs={"sales-pg": "sales_pg"},
-        source_pools=SimpleNamespace(source_ids=["sales-pg"], has=lambda sid: sid == "sales-pg"),
+        source_pools=SimpleNamespace(
+            source_ids=["sales-pg"],
+            bind_style=lambda _sid: DOLLAR,
+            has=lambda sid: sid == "sales-pg",
+        ),
         response_cache_store=NoopCacheStore(),
         federation_engine=None,
         view_sql_map=None,

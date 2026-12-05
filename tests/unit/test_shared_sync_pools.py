@@ -26,6 +26,7 @@ import pytest
 
 from provisa.core import request_deadline
 from provisa.core.sync_pool import BlockingPool, PoolTimeout
+from tests.bound_statements import native
 
 
 class _FakeCursor:
@@ -313,7 +314,7 @@ def test_request_threads_share_one_driver_pool() -> None:
 
     def _req() -> None:
         barrier.wait(5)
-        asyncio.run(drv.execute("SELECT 1"))
+        asyncio.run(drv.execute(native("SELECT 1")))
 
     threads = [threading.Thread(target=_req) for _ in range(4)]
     for t in threads:
@@ -371,7 +372,7 @@ def test_postgresql_ends_a_large_fetch_between_chunks_when_the_deadline_passes(m
 
     async def _request():
         with request_deadline.within(0.2):
-            return await drv.execute("SELECT id FROM t")
+            return await drv.execute(native("SELECT id FROM t"))
 
     started = _time.monotonic()
     with pytest.raises(TimeoutError):

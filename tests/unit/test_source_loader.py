@@ -7,12 +7,12 @@
 """REQ-941/846: SourceRowLoader — read a MATERIALIZED source's rows via the engine terminal."""
 
 from __future__ import annotations
-from provisa.api_source.models import ApiSourceType
 
 from types import SimpleNamespace
 
 import pytest
 
+from provisa.api_source.models import ApiSourceType
 from provisa.events.source_loader import (
     SourceRowLoader,
     UnsupportedSourceFetch,

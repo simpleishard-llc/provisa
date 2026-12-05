@@ -22,7 +22,6 @@ import pytest
 from provisa.subscriptions.base import ChangeEvent
 from provisa.subscriptions.registry import get_provider
 
-
 # ---------------------------------------------------------------------------
 # ChangeEvent
 # ---------------------------------------------------------------------------

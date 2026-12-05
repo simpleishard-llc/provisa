@@ -28,6 +28,7 @@ import pytest
 
 from provisa.audit.context import audit_identity_scope
 from provisa.compiler.directives import NO_CACHE_HINT, CacheHint
+from provisa.transpiler.bind_style import DOLLAR
 from provisa.transpiler.router import Route
 from tests.unit.test_buffered_auto_threshold import _ControlPlane, _decision, _Source
 from tests.unit.test_response_cache_shared import FakeCacheStore
@@ -55,8 +56,9 @@ def pipe(monkeypatch, bind_org):
     on any statement, and every route-stage function counted. The work is org-a's, the org the
     stand-in serves, bound as every surface binds its org (REQ-1266)."""
     bind_org("org-a")
-    import provisa.api.app as app_mod
     import sqlglot.parser
+
+    import provisa.api.app as app_mod
     from provisa.api.data import materialization
     from provisa.pgwire import _pipeline, governed_plan
     from tests.unit.test_governed_sql_engine_internals import _state as gov_state
@@ -71,7 +73,9 @@ def pipe(monkeypatch, bind_org):
     state = gov_state(["*"])
     state.source_dialects = {"pg": "postgres"}
     state.source_catalogs = {"pg": "pg"}
-    state.source_pools = SimpleNamespace(source_ids=["pg"], has=lambda sid: sid == "pg")
+    state.source_pools = SimpleNamespace(
+        source_ids=["pg"], bind_style=lambda _sid: DOLLAR, has=lambda sid: sid == "pg"
+    )
     state.response_cache_store = _CountingStore()
     state.response_cache_default_ttl = 300
     state.source_cache = {}

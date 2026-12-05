@@ -27,9 +27,9 @@ pa = pytest.importorskip("pyarrow")
 from provisa.api.flight import server as flight_server  # noqa: E402
 from provisa.api.flight.server import ProvisaFlightServer  # noqa: E402
 from provisa.cache.store import NoopCacheStore  # noqa: E402
+from provisa.compiler.sql_gen import ColumnRef  # noqa: E402
 from provisa.executor.formats.arrow import rows_to_arrow_table  # noqa: E402
 from provisa.executor.result import QueryResult  # noqa: E402
-from provisa.compiler.sql_gen import ColumnRef  # noqa: E402
 from provisa.pgwire import _pipeline  # noqa: E402
 from provisa.transpiler.router import Route  # noqa: E402
 

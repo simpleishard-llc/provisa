@@ -10,19 +10,20 @@
 
 """Unit tests for provisa.api.admin.introspect native introspection helpers."""
 
-import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+
 from provisa.api.admin.introspect import (
+    _gql_field_returns_list,
+    _openapi_is_table,
     native_columns,
     native_schemas,
     native_tables,
-    _openapi_is_table,
-    _gql_field_returns_list,
 )
 from provisa.executor.result import QueryResult
 from provisa.openapi.mapper import parse_spec
-
+from tests.bound_statements import native
 
 # ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -440,8 +441,8 @@ async def test_native_tables_sqlite_reads_file(tmp_path):
 
     db = tmp_path / "test.db"
     sq = _sqlite3.connect(str(db))
-    sq.execute("CREATE TABLE orders (id INTEGER PRIMARY KEY, name TEXT)")
-    sq.execute("CREATE TABLE customers (id INTEGER PRIMARY KEY)")
+    sq.execute(native("CREATE TABLE orders (id INTEGER PRIMARY KEY, name TEXT)"))
+    sq.execute(native("CREATE TABLE customers (id INTEGER PRIMARY KEY)"))
     sq.commit()
     sq.close()
 

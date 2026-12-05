@@ -20,8 +20,6 @@ preparation is stood in with the code's manifest, read by the real reader."""
 # Requirements: REQ-2100
 from __future__ import annotations
 
-import sqlglot
-
 import json
 import subprocess
 import sys
@@ -31,6 +29,7 @@ from types import SimpleNamespace
 
 import pyarrow as pa
 import pytest
+import sqlglot
 
 from provisa.codehost import residual
 from provisa.codesource import source as code_source
@@ -465,7 +464,8 @@ async def test_the_driver_answers_its_statement_with_its_bound_values(prepared, 
 
 
 def test_a_statement_is_read_direct_when_it_reads_one_code_sources_tables_each_once():
-    from tests.sql_text import direct_tables, direct_parameters as parameters
+    from tests.sql_text import direct_parameters as parameters
+    from tests.sql_text import direct_tables
 
     one = "SELECT id FROM main.scores WHERE _nf_region = 'EU'"
     assert [t["table_name"] for t in direct_tables(_state(), {9}, one)] == ["scores"]

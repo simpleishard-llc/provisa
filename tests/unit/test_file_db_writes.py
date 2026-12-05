@@ -26,6 +26,7 @@ from provisa.executor.drivers.duckdb_driver import DuckDBDriver
 from provisa.executor.drivers.sqlalchemy_driver import SQLAlchemyDriver
 from provisa.executor.pool import SourcePool
 from provisa.federation import file_locks
+from tests.bound_statements import native
 
 
 @contextmanager
@@ -76,23 +77,23 @@ async def test_on_one_node_a_write_to_a_duckdb_file_goes_through_and_reads_see_i
     await driver.connect("", 0, duck, "", "")
     # The engine's attach of the same file, held read-only and let go while the write runs.
     engine = duckdb.connect()
-    engine.execute(f"ATTACH '{duck}' AS shop (READ_ONLY)")
+    engine.execute(native(f"ATTACH '{duck}' AS shop (READ_ONLY)"))
 
     @contextmanager
     def engine_paused():
-        engine.execute("DETACH shop")
+        engine.execute(native("DETACH shop"))
         try:
             yield
         finally:
-            engine.execute(f"ATTACH '{duck}' AS shop (READ_ONLY)")
+            engine.execute(native(f"ATTACH '{duck}' AS shop (READ_ONLY)"))
 
     token = file_locks.register(duck, engine_paused)
     try:
-        await driver.execute("INSERT INTO orders VALUES (2)")
-        assert (await driver.execute("SELECT count(*) FROM orders")).rows == [(2,)]
-        assert engine.execute("SELECT count(*) FROM shop.orders").fetchone() == (2,)
+        await driver.execute(native("INSERT INTO orders VALUES (2)"))
+        assert (await driver.execute(native("SELECT count(*) FROM orders"))).rows == [(2,)]
+        assert engine.execute(native("SELECT count(*) FROM shop.orders")).fetchone() == (2,)
         with pytest.raises(duckdb.Error, match="read-only"):
-            engine.execute("INSERT INTO shop.orders VALUES (3)")
+            engine.execute(native("INSERT INTO shop.orders VALUES (3)"))
     finally:
         file_locks.unregister(duck, token)
         engine.close()
@@ -109,14 +110,18 @@ async def test_a_duckdb_write_while_another_process_has_the_file_is_refused_nami
         holder = f"import duckdb\nc = duckdb.connect({duck!r}, read_only=True)"
         with _held_elsewhere(holder):
             # Reads share the file with the other process.
-            assert (await pool.execute("shop", "SELECT count(*) FROM orders")).rows == [(1,)]
+            assert (await pool.execute("shop", native("SELECT count(*) FROM orders"))).rows == [
+                (1,)
+            ]
             with pytest.raises(file_locks.FileLocked) as refused:
-                await pool.execute("shop", "INSERT INTO orders VALUES (2)")
+                await pool.execute("shop", native("INSERT INTO orders VALUES (2)"))
         assert refused.value.source_id == "shop"
         assert "source 'shop'" in str(refused.value) and "is locked" in str(refused.value)
         # The refused write left the driver reading, and the file unchanged.
-        assert (await pool.execute("shop", "SELECT count(*) FROM orders")).rows == [(1,)]
-        await pool.execute("shop", "INSERT INTO orders VALUES (2)")  # the holder gone, it goes
+        assert (await pool.execute("shop", native("SELECT count(*) FROM orders"))).rows == [(1,)]
+        await pool.execute(
+            "shop", native("INSERT INTO orders VALUES (2)")
+        )  # the holder gone, it goes
     finally:
         await driver.close()
 
@@ -139,10 +144,10 @@ async def test_a_sqlite_write_while_another_process_writes_is_refused_naming_the
         )
         with _held_elsewhere(holder):
             with pytest.raises(file_locks.FileLocked) as refused:
-                await pool.execute("survey", "INSERT INTO answers VALUES (2)")
+                await pool.execute("survey", native("INSERT INTO answers VALUES (2)"))
         assert refused.value.source_id == "survey"
-        await pool.execute("survey", "INSERT INTO answers VALUES (2)")
-        assert (await pool.execute("survey", "SELECT a FROM answers")).rows == [(2,)]
+        await pool.execute("survey", native("INSERT INTO answers VALUES (2)"))
+        assert (await pool.execute("survey", native("SELECT a FROM answers"))).rows == [(2,)]
     finally:
         await driver.close()
 
@@ -168,12 +173,12 @@ async def test_on_an_encrypted_shared_org_folder_a_write_is_refused_outright(tmp
     pool = _pool_with("shop", driver)
     try:
         # Not encrypted: the shared mount's own lock protects the write.
-        await pool.execute("shop", "INSERT INTO orders VALUES (1)")
+        await pool.execute("shop", native("INSERT INTO orders VALUES (1)"))
         monkeypatch.setattr(org_folder_crypt, "is_encrypted", lambda f: f == folder)
         with pytest.raises(file_locks.UnprotectedWrite) as refused:
-            await pool.execute("shop", "INSERT INTO orders VALUES (2)")
+            await pool.execute("shop", native("INSERT INTO orders VALUES (2)"))
         assert "source 'shop'" in str(refused.value) and "encrypted" in str(refused.value)
         # Reads go on.
-        assert (await pool.execute("shop", "SELECT count(*) FROM orders")).rows == [(1,)]
+        assert (await pool.execute("shop", native("SELECT count(*) FROM orders"))).rows == [(1,)]
     finally:
         await driver.close()

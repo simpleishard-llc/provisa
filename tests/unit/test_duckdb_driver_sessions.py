@@ -29,12 +29,13 @@ import pytest
 from provisa.core import request_deadline
 from provisa.core.connection_loop import connection_loop
 from provisa.executor.drivers.duckdb_driver import DuckDBDriver
+from tests.bound_statements import native
 
 
 def _driver(max_pool: int = 4) -> DuckDBDriver:
     driver = DuckDBDriver()
     asyncio.run(driver.connect("", 0, ":memory:", "", "", min_pool=1, max_pool=max_pool))
-    asyncio.run(driver.execute("CREATE TABLE t AS SELECT range AS n FROM range(200000)"))
+    asyncio.run(driver.execute(native("CREATE TABLE t AS SELECT range AS n FROM range(200000)")))
     return driver
 
 
@@ -75,7 +76,7 @@ def test_every_connection_sees_the_same_database():
 
     def _request() -> None:
         with connection_loop() as cl:
-            seen.append(cl.run(driver.execute("SELECT count(*) FROM t")).rows)
+            seen.append(cl.run(driver.execute(native("SELECT count(*) FROM t"))).rows)
 
     threads = [threading.Thread(target=_request) for _ in range(6)]
     for t in threads:
@@ -96,6 +97,6 @@ def test_a_statement_is_interrupted_at_the_request_deadline():
         asyncio.run(driver.execute(slow))
     assert time.monotonic() - started < 10, "the statement ran on past its deadline"
     # the connection that was interrupted is still usable, or was replaced
-    assert asyncio.run(driver.execute("SELECT 1")).rows == [(1,)]
+    assert asyncio.run(driver.execute(native("SELECT 1"))).rows == [(1,)]
     asyncio.run(driver.close())
     assert not driver.is_connected

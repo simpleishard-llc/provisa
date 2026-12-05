@@ -109,7 +109,7 @@ async def test_direct_write_not_retried():
 @pytest.mark.asyncio
 async def test_direct_read_retries_on_connection_error():
     """SELECT retries on transient ConnectionError and succeeds on third attempt."""
-    from provisa.executor.direct import execute_direct, QueryResult
+    from provisa.executor.direct import QueryResult, execute_direct
 
     calls = []
 

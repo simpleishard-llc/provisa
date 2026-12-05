@@ -38,6 +38,7 @@ from provisa.executor.result import ArrowStreamResult
 from provisa.federation import runtime_support
 from provisa.federation.runtime import EngineRuntime
 from provisa.federation.runtime_support import ColumnTypeMismatch
+from tests.bound_statements import native
 
 # DuckDB answers i as BIGINT and d as DECIMAL(18,2); the model registers i as integer and d as
 # double precision, so each must be cast to what the model declares.
@@ -249,7 +250,7 @@ def test_the_airport_scan_refuses_a_lossy_cast_naming_the_column(monkeypatch, dr
 async def _replica(driver, sql: str, columns, batch_rows: int = 2):
     from provisa.federation.replica_source import DirectTableSource
 
-    source = DirectTableSource(lambda: driver.open_stream(sql), columns)
+    source = DirectTableSource(lambda: driver.open_stream(native(sql)), columns)
     return [batch async for batch in source.batches(batch_rows)]
 
 
@@ -295,7 +296,7 @@ def test_a_replica_column_held_as_text_is_the_text_the_row_read_writes(driver, m
         from provisa.federation.replica_source import DirectTableSource
 
         async def _open():
-            return _RowFace(await driver.open_stream(sql))
+            return _RowFace(await driver.open_stream(native(sql)))
 
         return [b async for b in DirectTableSource(_open, columns).batches(2)]
 
@@ -400,7 +401,7 @@ def test_bigquery_streams_the_record_batches_of_its_jobs_row_iterator():
     driver = _bigquery(fields, pages, pulled, cancelled)
 
     async def run():
-        stream = await driver.open_stream("SELECT id, amount FROM t")
+        stream = await driver.open_stream(native("SELECT id, amount FROM t"))
         first = await stream.fetch_arrow()
         await stream.close()
         return stream, first
@@ -442,4 +443,4 @@ def test_a_bigquery_column_with_no_arrow_type_is_refused_by_name():
 
     driver = _bigquery([SchemaField("span", "INTERVAL")], [], [], [])
     with pytest.raises(ValueError, match="span INTERVAL"):
-        asyncio.run(driver.open_stream("SELECT span FROM t"))
+        asyncio.run(driver.open_stream(native("SELECT span FROM t")))

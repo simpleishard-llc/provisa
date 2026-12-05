@@ -24,6 +24,7 @@ import asyncio
 import pyarrow as pa
 
 from provisa.executor.drivers.clickhouse import ClickHouseDriver
+from tests.bound_statements import native
 
 #: A server new enough to write every type as Arrow (REQ-2194).
 _SERVER_VERSION = "26.8.46.6"
@@ -82,7 +83,7 @@ def _make_driver(rows=None, cols=None) -> tuple[ClickHouseDriver, _FakeClient]:
 class TestClickHouseDriverParameterSubstitution:
     def test_no_params_passed_as_is(self):
         driver, client = _make_driver(rows=[(42,)], cols=["n"])
-        result = asyncio.run(driver.execute("SELECT 42 AS n"))
+        result = asyncio.run(driver.execute(native("SELECT 42 AS n")))
         assert result.rows == [(42,)]
         assert result.column_names == ["n"]
         assert client.last_sql == "SELECT 42 AS n"
@@ -181,7 +182,7 @@ class TestClickHouseDriverSessions:
         def _request() -> None:
             try:
                 start.wait(timeout=10)
-                assert asyncio.run(driver.execute("SELECT 1 AS n")).rows == [(1,)]
+                assert asyncio.run(driver.execute(native("SELECT 1 AS n"))).rows == [(1,)]
             except BaseException as exc:
                 errors.append(exc)
 
@@ -196,7 +197,7 @@ class TestClickHouseDriverSessions:
 
     def test_close_closes_every_session(self, monkeypatch):
         driver, opened = self._driver(monkeypatch, max_pool=2)
-        asyncio.run(driver.execute("SELECT 1 AS n"))
+        asyncio.run(driver.execute(native("SELECT 1 AS n")))
         asyncio.run(driver.close())
         assert opened and all(s.closed for s in opened) and not driver.is_connected
 

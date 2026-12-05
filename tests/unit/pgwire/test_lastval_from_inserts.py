@@ -33,6 +33,7 @@ from provisa.pgwire.generated_keys import (
     inserted_table,
     returning_rewrite,
 )
+from tests.bound_statements import native
 
 ID = (GeneratedColumn("id", 1),)
 
@@ -239,7 +240,7 @@ async def test_a_read_or_an_update_is_not_asked():
 def _session_running(monkeypatch, executed: QueryResult) -> tuple[Any, list[str]]:
     from provisa.cache.store import NoopCacheStore
     from provisa.pgwire import _pipeline
-    from provisa.pgwire._pipeline import _Plan, _mint_stamp
+    from provisa.pgwire._pipeline import _mint_stamp, _Plan
     from provisa.pgwire.server import ProvisaSession
     from provisa.transpiler.router import Route
 
@@ -427,14 +428,14 @@ async def test_mysql_reports_last_insert_id_from_the_writes_own_connection():
 @pytest.mark.asyncio
 async def test_a_mysql_write_that_generated_nothing_reports_nothing_not_an_earlier_value():
     driver, _ = _mysql(generates=0)
-    result = await driver.execute_reporting_generated("INSERT INTO t (id) VALUES (5)")
+    result = await driver.execute_reporting_generated(native("INSERT INTO t (id) VALUES (5)"))
     assert result.generated_key is None
 
 
 @pytest.mark.asyncio
 async def test_a_mysql_write_reports_how_many_rows_it_changed():
     driver, _ = _mysql(generates=0)
-    result = await driver.execute("UPDATE t SET x = 1")
+    result = await driver.execute(native("UPDATE t SET x = 1"))
     assert result.rowcount == 2
 
 

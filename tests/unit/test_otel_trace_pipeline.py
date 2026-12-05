@@ -150,6 +150,7 @@ class TestInsertOtelIceberg:
     def test_extracts_table_name_from_span_attributes(self):
         pytest.importorskip("pyarrow")
         import pyarrow as pa
+
         from provisa.scheduler.jobs import _insert_otel_iceberg
 
         engine_cols = {
@@ -198,6 +199,7 @@ class TestInsertOtelIceberg:
     def test_extracts_query_text_from_span_attributes(self):
         pytest.importorskip("pyarrow")
         import pyarrow as pa
+
         from provisa.scheduler.jobs import _insert_otel_iceberg
 
         engine_cols = {
@@ -229,6 +231,7 @@ class TestInsertOtelIceberg:
         """If table_name column doesn't exist in Trino, no error raised."""
         pytest.importorskip("pyarrow")
         import pyarrow as pa
+
         from provisa.scheduler.jobs import _insert_otel_iceberg
 
         engine_cols = {
@@ -588,7 +591,7 @@ class TestPipelineSpanAttributes:
     async def test_the_engine_terminal_forwards_the_plans_attrs(self):
         from provisa.executor.result import QueryResult
         from provisa.pgwire import _pipeline
-        from provisa.pgwire._pipeline import _Plan, _mint_stamp
+        from provisa.pgwire._pipeline import _mint_stamp, _Plan
         from provisa.transpiler.router import Route
 
         seen: dict = {}

@@ -37,6 +37,7 @@ from provisa.core.ir_arrow import column_values, text_of
 from provisa.core.sync_pool import BlockingPool
 from provisa.executor.drivers.clickhouse import ClickHouseDriver
 from provisa.executor.result import ArrowResult, is_arrow
+from tests.bound_statements import native
 
 _UTC = "session_timezone = 'UTC'"
 
@@ -116,7 +117,7 @@ def _typed(rows: list[tuple]) -> list[tuple]:
 
 
 def _execute(sql: str, client: _ChdbClient | None = None) -> ArrowResult:
-    result = asyncio.run(_driver(client or _ChdbClient()).execute(sql))
+    result = asyncio.run(_driver(client or _ChdbClient()).execute(native(sql)))
     assert is_arrow(result)
     assert isinstance(result, ArrowResult)
     return result
@@ -158,7 +159,9 @@ def test_a_statement_with_no_result_set_is_run_as_a_command():
             raise AssertionError("a command read as Arrow")
 
     client = _Commands()
-    result = asyncio.run(_driver(client).execute("CREATE TABLE t (id Int64) ENGINE = Memory"))
+    result = asyncio.run(
+        _driver(client).execute(native("CREATE TABLE t (id Int64) ENGINE = Memory"))
+    )
     assert not is_arrow(result)
     assert client.calls[0][:2] == ("query", "CREATE TABLE t (id Int64) ENGINE = Memory")
 
@@ -329,7 +332,7 @@ def test_a_streamed_read_gives_what_a_whole_read_gives():
     stream_client = _ChdbStreamClient({"max_block_size": "2"})
 
     async def read_stream() -> tuple[Any, list[pa.RecordBatch]]:
-        stream = await _driver(stream_client).open_stream(_AMBIGUOUS)
+        stream = await _driver(stream_client).open_stream(native(_AMBIGUOUS))
         batches = []
         while (batch := await stream.fetch_arrow()) is not None:
             batches.append(batch)
@@ -347,7 +350,9 @@ def test_a_streamed_read_gives_what_a_whole_read_gives():
 
     # The row face of the stream gives the whole read's rows, typed alike.
     async def stream_rows() -> list[tuple]:
-        stream = await _driver(_ChdbStreamClient({"max_block_size": "2"})).open_stream(_AMBIGUOUS)
+        stream = await _driver(_ChdbStreamClient({"max_block_size": "2"})).open_stream(
+            native(_AMBIGUOUS)
+        )
         return await stream.fetch(100)
 
     assert _typed(asyncio.run(stream_rows())) == _typed(whole.rows)

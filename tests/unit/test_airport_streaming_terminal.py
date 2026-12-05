@@ -32,13 +32,13 @@ import types
 import pyarrow as pa
 import pytest
 
-from provisa.core.connection_loop import connection_loop
 from provisa.api.airport.query import (
     _direct_typed_schema,
     _typed_batches_from_rows,
     governed_table_scan_schema,
     governed_table_scan_stream,
 )
+from provisa.core.connection_loop import connection_loop
 
 
 class _RowStream:

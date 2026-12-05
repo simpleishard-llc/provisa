@@ -29,6 +29,7 @@ from provisa.executor.drivers.base import DirectArrowStream
 from provisa.executor.drivers.duckdb_driver import DuckDBDriver
 from provisa.executor.result import ArrowStreamResult, StreamingQueryResult, is_arrow
 from provisa.federation.runtime import EngineRuntime
+from tests.bound_statements import native
 
 _TYPED_SQL = (
     "SELECT range::INTEGER AS i, 'v' || range::VARCHAR AS s, "
@@ -92,7 +93,7 @@ def no_rows_built(monkeypatch):
 
 def test_a_driver_stream_hands_on_its_record_batches_with_their_declared_types(driver):
     async def run():
-        stream = await driver.open_stream(_TYPED_SQL)
+        stream = await driver.open_stream(native(_TYPED_SQL))
         batches = []
         while (batch := await stream.fetch_arrow()) is not None:
             batches.append(batch)

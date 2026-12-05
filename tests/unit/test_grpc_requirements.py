@@ -334,6 +334,7 @@ class TestREQ617RoleSelectionViaMetadata:
     async def test_streaming_query_emits_one_message_per_row(self):
         # REQ-617: Streaming query RPCs emit one response message per result row.
         from unittest.mock import patch
+
         from provisa.compiler.rls import RLSContext
         from provisa.transpiler.router import Route
 

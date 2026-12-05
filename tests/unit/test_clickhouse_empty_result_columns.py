@@ -23,6 +23,7 @@ from types import SimpleNamespace
 import pyarrow as pa
 
 from provisa.executor.drivers.clickhouse import ClickHouseDriver, _ArrowStreamCursor
+from tests.bound_statements import native
 
 
 class _Result:
@@ -100,6 +101,7 @@ def test_a_query_with_no_rows_names_the_statements_columns():
     that matches no row still carries the statement's schema: its columns are named from it,
     with no DESCRIBE."""
     import pyarrow as pa
+
     from provisa.core.sync_pool import BlockingPool
 
     class _Arrow(_Client):
@@ -112,7 +114,7 @@ def test_a_query_with_no_rows_names_the_statements_columns():
     driver._pool = BlockingPool(
         lambda: client, lambda c: c.close(), minsize=1, maxsize=1, wait_s=5.0, name="ch:test"
     )
-    result = asyncio.run(driver.execute("SELECT event_type, order_id FROM t WHERE 1 = 0"))
+    result = asyncio.run(driver.execute(native("SELECT event_type, order_id FROM t WHERE 1 = 0")))
     assert result.rows == []
     assert result.column_names == ["event_type", "order_id"]
     assert [sql for sql, _ in client.queries] == ["SELECT event_type, order_id FROM t WHERE 1 = 0"]
