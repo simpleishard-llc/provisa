@@ -55,12 +55,14 @@ RELATIONSHIPS = [
         "target_table_id": 2,
         "source_column": "customer_id",
         "target_column": "id",
+        "cardinality": "many-to-one",
     },
     {
         "source_table_id": 3,
         "target_table_id": 1,
         "source_column": "order_id",
         "target_column": "id",
+        "cardinality": "many-to-one",
     },
 ]
 
@@ -215,4 +217,7 @@ def test_its_dimensions_are_its_referenced_metrics_facts():
             ],
         },
     ]
-    assert metric_dimensions(METRICS["net"], tables, [], METRICS.values()) == ["orders.region"]
+    assert metric_dimensions(METRICS["net"], tables, [], METRICS.values()) == [
+        "orders.customer_id",
+        "orders.region",
+    ]

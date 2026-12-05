@@ -142,22 +142,29 @@ def dimension_paths(
     return out
 
 
-def _referenced_columns(metric: "Metric") -> set[tuple[str, str]]:
-    """``(table, column)`` for every column the metric's parsed expression references."""
-    from provisa.compiler.metric_expand import _parse_expression
+def _referenced_columns(metric: "Metric", metrics: Mapping[str, "Metric"]) -> set[tuple[str, str]]:
+    """``(table, column)`` for every column the metric's expression references, through each
+    metric it references by ``metric('name')`` (REQ-1318)."""
+    from provisa.compiler.metric_expand import inlined_metric_expression
 
-    parsed = _parse_expression(metric.name, metric.expression)
+    parsed = inlined_metric_expression(metric.name, metric.expression, metrics)
     return {(col.table, col.name) for col in parsed.find_all(exp.Column)}
 
 
-def metric_base_tables(metric: "Metric") -> list[str]:
+def metric_base_tables(metric: "Metric", metrics: Mapping[str, "Metric"]) -> list[str]:
     """The tables a metric's dimensions are reached from: its fact, else (hand-authored) the
-    tables its parsed expression references, in first-reference order."""
-    from provisa.compiler.metric_expand import metric_reference_tables
+    tables its expression references, through each metric it references by ``metric('name')``
+    (REQ-1318), in first-reference order."""
+    from provisa.compiler.metric_expand import inlined_metric_expression
 
     if metric.from_fact is not None:
         return [metric.from_fact]
-    return metric_reference_tables(metric.name, metric.expression)
+    parsed = inlined_metric_expression(metric.name, metric.expression, metrics)
+    seen: list[str] = []
+    for col in parsed.find_all(exp.Column):
+        if col.table not in seen:
+            seen.append(col.table)
+    return seen
 
 
 def metric_dimensions(
@@ -173,7 +180,8 @@ def metric_dimensions(
     ``<fk>[.<fk>...].table.column`` (``order_date.dim_date.year``). A base table the registry does
     not hold is a hard error."""
     registry = {t["table_name"]: t for t in tables}
-    base = metric_base_tables(metric)
+    by_name = {other.name: other for other in metrics}
+    base = metric_base_tables(metric, by_name)
     for name in base:
         if name not in registry:
             raise ValueError(f"metric {metric.name!r}: unknown semantic table {name!r}")
@@ -191,10 +199,10 @@ def metric_dimensions(
                 join_columns.add((name, rel[column_key]))
 
     # Measure columns: what this metric aggregates, and on a fact what any of its metrics do.
-    measures = _referenced_columns(metric)
-    for other in metrics:
+    measures = _referenced_columns(metric, by_name)
+    for other in by_name.values():
         if other.from_fact is not None and other.from_fact in base:
-            measures |= _referenced_columns(other)
+            measures |= _referenced_columns(other, by_name)
 
     def attributes(name: str, excluded: set[tuple[str, str]]) -> list[str]:
         return [
