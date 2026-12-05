@@ -57,7 +57,8 @@ def test_a_parameterized_statement_binds_its_values(runtime):
 @pytest.mark.parametrize("value", [HOSTILE, BACKSLASHED, "it's", "", "東京"])
 def test_a_string_value_round_trips_as_data(runtime, value):
     rows = _run(runtime, "SELECT $1 AS v, length($1) AS n", [value])
-    assert rows == [(value, len(value.encode("utf-8")))]
+    # The statement is PostgreSQL's, whose length counts characters.
+    assert rows == [(value, len(value))]
 
 
 def test_a_repeated_placeholder_binds_its_one_value_each_time(runtime):

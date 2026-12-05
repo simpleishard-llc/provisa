@@ -32,13 +32,37 @@ def bound(
     return lowered_statement(sql, dialect, generated=False).bound(style, values)
 
 
-def physical_bound(physical: Any, values: Sequence[Any]) -> BoundStatement:
+def physical_bound(
+    physical: Any, values: Sequence[Any], dialect: str = "postgres"
+) -> BoundStatement:
     """A physical tree written as a native engine's driver takes it (``EngineRuntime.bound``):
     each parameter as the dialect writes it, the values a list. For a stand-in engine."""
     from provisa.transpiler.bind_style import DIALECT
     from provisa.transpiler.transpile import Lowered
 
-    return Lowered(physical, "postgres").bound(DIALECT, values)
+    return Lowered(physical, dialect).bound(DIALECT, values)
+
+
+def engine_args(statement: str | BoundStatement) -> tuple[str, Any]:
+    """What an engine terminal is handed (``EngineRuntime.execute_engine``: text with no values, or
+    a statement written with them) as a native runtime runs it: its text and its values (None for
+    none)."""
+    if isinstance(statement, str):
+        return statement, None
+    from provisa.federation.native_backend import runtime_args
+
+    return runtime_args(statement)
+
+
+def trino_bound(sql: str, values: Sequence[Any]) -> BoundStatement:
+    """``sql`` (PostgreSQL, its values ``$1`` ...) as the Trino engine writes it with ``values``
+    from its tree (``TrinoBackend.bound_physical``: EXECUTE IMMEDIATE, the values its literals)."""
+    import sqlglot
+
+    from provisa.federation.engine import build_trino_engine
+
+    tree = sqlglot.parse_one(sql, read="postgres")
+    return build_trino_engine().backend.bound_physical(tree, values)
 
 
 def native(sql: str) -> BoundStatement:

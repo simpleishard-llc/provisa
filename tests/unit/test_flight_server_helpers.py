@@ -274,6 +274,7 @@ class TestFlightSqlDispatchHopCount:
             scratch=(),  # as _Plan: no scratch tables (REQ-1986)
             route=Route.ENGINE,
             physical_sql="SELECT 1",
+            physical_tree=None,  # REQ-913: no row-level table for the key pushdown to read
             sources=["src1"],
             pk_bounds=[],
             exec_params=None,

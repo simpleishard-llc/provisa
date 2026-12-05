@@ -131,7 +131,7 @@ class _Plan:
     physical_tree: Any = field(default=None, repr=False)
     # REQ-1519, REQ-913: an ENGINE plan built to EXPLAIN its statement: whether to EXPLAIN ANALYZE
     # it. ``physical_sql`` carries the EXPLAIN; a statement written with values at execute time
-    # (:meth:`engine_statement`) is written inside it (``bind_style.explained``).
+    # (:func:`engine_statement`) is written inside it (``bind_style.explained``).
     engine_explain: bool | None = field(default=None)
     # REQ-1322: the metric expansion in SEMANTIC terms — the grouped aggregate over the registered
     # schema.table names, as the expansion stage produced it and before any physical lowering. This
@@ -355,26 +355,6 @@ class _Plan:
             bound, text=wrap_explain(bound.text, self.dialect, analyze=self.direct_explain)
         )
 
-    def engine_statement(
-        self, engine: Any, values: list | None = None
-    ) -> "str | BoundStatement":  # REQ-913
-        """The ENGINE statement as the bound engine runs it with the plan's values (or
-        ``values``): written from :attr:`physical_tree` for the engine's driver at execute time
-        (``EngineRuntime.bound``), inside its EXPLAIN when the plan explains; :attr:`physical_sql`,
-        the tree's render, when it binds no value."""
-        given = self.exec_params if values is None else values
-        if not given:
-            assert self.physical_sql is not None  # an ENGINE plan carries its render
-            return self.physical_sql
-        assert self.physical_tree is not None  # an ENGINE plan always carries its tree
-        if self.engine_explain is None:
-            return engine.bound(self.physical_tree, given)
-        from provisa.executor.explain import explain_prefix
-        from provisa.transpiler.bind_style import explained
-
-        prefix = explain_prefix(engine.dialect, analyze=self.engine_explain)
-        return engine.bound(self.physical_tree, given, wrap=lambda t: explained(t, prefix))
-
     def with_physical(self, engine: Any, tree: Any) -> "_Plan":
         """This ENGINE plan with ``tree`` as its physical statement: :attr:`physical_sql` its
         render (inside the plan's EXPLAIN, when it explains), so the text and the tree a statement
@@ -385,6 +365,27 @@ class _Plan:
 
             text = wrap_explain(text, engine.dialect, analyze=self.engine_explain)
         return dataclasses.replace(self, physical_tree=tree, physical_sql=text)
+
+
+def engine_statement(
+    plan: Any, engine: Any, values: list | None = None
+) -> "str | BoundStatement":  # REQ-913
+    """``plan``'s ENGINE statement as the bound engine runs it with the plan's values (or
+    ``values``): written from ``physical_tree`` for the engine's driver at execute time
+    (``EngineRuntime.bound``), inside its EXPLAIN when the plan explains; ``physical_sql``, the
+    tree's render, when it binds no value."""
+    given = plan.exec_params if values is None else values
+    if not given:
+        assert plan.physical_sql is not None  # an ENGINE plan carries its render
+        return plan.physical_sql
+    assert plan.physical_tree is not None  # an ENGINE plan always carries its tree
+    if plan.engine_explain is None:
+        return engine.bound(plan.physical_tree, given)
+    from provisa.executor.explain import explain_prefix
+    from provisa.transpiler.bind_style import explained
+
+    prefix = explain_prefix(engine.dialect, analyze=plan.engine_explain)
+    return engine.bound(plan.physical_tree, given, wrap=lambda t: explained(t, prefix))
 
 
 # --------------------------------------------------------------------------- #
@@ -4256,7 +4257,7 @@ def _stream_was_cut(plan: _Plan, state: Any) -> bool:
 
     # Authorized as the read itself was: by the governed plan's own stamp (REQ-1760).
     stream = engine.execute_engine_sync(
-        plan.with_physical(engine, after).engine_statement(engine),
+        engine_statement(plan.with_physical(engine, after), engine),
         session_hints=plan.session_hints,
         authorization=plan_authorization(plan),
     )
@@ -5464,7 +5465,7 @@ async def _run_plan_terminal(plan: _Plan, state: Any) -> QueryResult:  # REQ-027
         assert plan.physical_tree is not None  # an ENGINE plan always carries its tree
         deliv = cast(Delivery, plan.auto_deliver)
         threshold = deliv.config.threshold
-        statement = plan.engine_statement(engine)
+        statement = engine_statement(plan, engine)
 
         def _drain() -> tuple[list[str], list[str] | None, list[tuple], bool]:
             stream = engine.execute_engine_sync(
@@ -5506,7 +5507,7 @@ async def _run_plan_terminal(plan: _Plan, state: Any) -> QueryResult:  # REQ-027
         assert plan.physical_sql is not None
         # ENGINE terminal (REQ-825): hand the federated SQL to the bound engine.
         result = await engine.execute_engine(
-            plan.engine_statement(engine),
+            engine_statement(plan, engine),
             session_hints=plan.session_hints,
             span_attrs=plan.span_attrs,
             authorization=plan_authorization(plan),

@@ -70,7 +70,7 @@ class _Engine:
         self._batches = batches
         self._guard = threading.Lock()
 
-    def execute_engine_stream(self, _sql, _params):
+    def execute_engine_stream(self, _statement):
         with self._guard:
             self.open += 1
             self.opened += 1
@@ -212,7 +212,7 @@ def test_a_stream_never_pulled_gives_its_slot_back():
 
 def test_a_failing_engine_call_gives_the_slot_back():
     class _Broken:
-        def execute_engine_stream(self, _sql, _params):
+        def execute_engine_stream(self, _statement):
             raise RuntimeError("engine down")
 
     server = _server(1, _Broken())
@@ -312,7 +312,7 @@ def test_a_column_transform_plan_streams_its_answer_from_the_engine(monkeypatch)
     pulled: list[int] = []
 
     class _InputEngine:
-        def execute_engine_stream(self, _sql, _params):
+        def execute_engine_stream(self, _statement):
             def gen():
                 for i in range(0, 10000, 500):
                     pulled.append(i)

@@ -17,6 +17,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
+import sqlglot
 
 from provisa.executor.redirect import Delivery, RedirectConfig, auto_delivery_for_buffered
 from provisa.transpiler.bind_style import DOLLAR
@@ -98,6 +99,7 @@ def _plan(auto_deliver):
         source_id="s",
         dialect="duckdb",
         physical_sql="SELECT n FROM t",
+        physical_tree=sqlglot.parse_one("SELECT n FROM t"),  # REQ-913: what is landed
         auto_deliver=auto_deliver,
         stamp=P._mint_stamp(),  # governed-provenance: the terminal refuses an unstamped plan
     )
@@ -145,7 +147,7 @@ async def test_terminal_materializes_above_threshold(monkeypatch):
         "row_count": None,
         "redirect_url": "http://x",
     }
-    assert captured["sql"] == "SELECT n FROM t"  # the engine-physical CTAS source
+    assert captured["sql"].sql() == "SELECT n FROM t"  # the engine-physical CTAS source
     assert closed[0]  # partial buffer abandoned — the stream was closed early, not fully drained
 
 
@@ -314,7 +316,8 @@ async def test_a_buffered_read_past_the_threshold_still_redirects(buffered, monk
     assert landed["sql"] == await plan.engine_landing()
     assert landed["params"] == [50000], "the landed statement lost its bound values"
     # The landing reads the whole governed result (the role's own row ceiling), not the probe.
-    assert landed["sql"].endswith("LIMIT 100") and "LIMIT 6" not in landed["sql"]
+    landing = landed["sql"].sql(dialect="duckdb")  # REQ-913: the physical tree, written here
+    assert landing.endswith("LIMIT 100") and "LIMIT 6" not in landing
 
 
 @pytest.mark.asyncio

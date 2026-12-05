@@ -24,6 +24,7 @@ from unittest.mock import MagicMock, patch
 import asyncpg
 
 from tests.unit.pgwire.test_extended_protocol_portals import _engine_plan
+from tests.bound_statements import engine_args, physical_bound
 from tests.role_state import with_surfaces
 
 
@@ -37,7 +38,12 @@ class RuntimeEngine:
         self.executed: list[str] = []
         self.described: list[str] = []
 
-    def execute_engine_sync(self, sql, params, *, session_hints=None, authorization=None):
+    def bound(self, tree, values):
+        """REQ-913: the physical tree written with its values, as a native runtime takes them."""
+        return physical_bound(tree, values, self.dialect)
+
+    def execute_engine_sync(self, statement, *, session_hints=None, authorization=None):
+        sql, params = engine_args(statement)
         self.executed.append(sql)
         return self._rt.run_sync(sql, params)
 

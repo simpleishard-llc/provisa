@@ -1198,13 +1198,17 @@ class ProvisaServicer:  # REQ-045, REQ-143
             # served above from the plan itself; a plan that reaches here is a MISS (or did not
             # opt in), so the engine runs and an opted-in result is written through.
             from provisa.federation.live_concurrency import acquire_plan_permits
-            from provisa.pgwire._pipeline import finalize_audit, response_cache_tee
+            from provisa.pgwire._pipeline import (
+                engine_statement,
+                finalize_audit,
+                response_cache_tee,
+            )
 
             # REQ-1909: held from execution until the stream drains, fails or closes.
             permits = acquire_plan_permits(state, plan)
             try:
                 stream = state.federation_engine.execute_engine_sync(
-                    plan.engine_statement(state.federation_engine),
+                    engine_statement(plan, state.federation_engine),
                     session_hints=plan.session_hints,
                     authorization=plan_authorization(plan),
                 )

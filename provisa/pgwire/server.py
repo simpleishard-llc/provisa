@@ -2755,6 +2755,7 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
         from provisa.pgwire._pipeline import (
             _execute_plan,
             _Plan,
+            engine_statement,
             govern_pgwire_plan,
             governed_statement_is_current,
             plan_pgwire_statement,
@@ -2930,7 +2931,7 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
                                 else None
                             ),
                             open_rows=lambda: state.federation_engine.execute_engine_sync(
-                                engine_plan.engine_statement(state.federation_engine),
+                                engine_statement(engine_plan, state.federation_engine),
                                 session_hints=engine_plan.session_hints,
                                 authorization=plan_authorization(engine_plan),
                             ),
