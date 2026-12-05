@@ -233,10 +233,10 @@ class Catalog:
                     "UPDATE pgc.pg_class SET reltuples = ? WHERE oid = ?", [float(rows), oid]
                 )
 
-    def query(self, sql: str, params: list | None) -> pa.Table:
-        """A statement that reads no function, in PostgreSQL's dialect, answered from the
-        catalog."""
-        tree = pgcatalog.rewrite(pgcatalog.parse(sql), self.schemas)
+    def query(self, statement: exp.Expr, params: list | None) -> pa.Table:
+        """A statement that reads no function -- the client's, as the session parsed it from its
+        PostgreSQL text -- answered from the catalog."""
+        tree = pgcatalog.rewrite(statement, self.schemas)
         with self._lock:
             cursor = self.db.cursor()
         try:
@@ -543,7 +543,7 @@ class FrontSession(Session):
             if t.name in self.catalog.names and t.db in ("", *self.catalog.schemas)
         ]
         if not functions:
-            return ArrowResult(self.catalog.query(sql, params))
+            return ArrowResult(self.catalog.query(tree, params))
         if len(set(functions)) != 1:
             raise ValueError(
                 f"a statement reads one function's table at a time; this one reads {sorted(set(functions))}"

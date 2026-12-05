@@ -120,6 +120,12 @@ _bounds: tuple[int, int, int, str] | None = None
 _database_lock = threading.Lock()
 
 
+def _setting(name: str, value: exp.Expr) -> str:
+    """DuckDB's ``SET name = value``, written from its tree for the DuckDB API."""
+    assignment = exp.EQ(this=exp.column(name), expression=value)
+    return exp.Set(expressions=[exp.SetItem(this=assignment)]).sql("duckdb")
+
+
 def configure(*, memory_mb: int, threads: int, spill_cap_mb: int, spill_dir: str) -> None:
     """This process's DuckDB bounds: the memory its statements run in, the threads they run on,
     the most they spill and where. Made on the first call; a later call with other bounds sets
@@ -139,9 +145,11 @@ def configure(*, memory_mb: int, threads: int, spill_cap_mb: int, spill_dir: str
                 }
             )
         else:
-            _database.execute(f"SET memory_limit = '{int(memory_mb)}MiB'")
-            _database.execute(f"SET threads = {int(threads)}")
-            _database.execute(f"SET max_temp_directory_size = '{int(spill_cap_mb)}MiB'")
+            _database.execute(_setting("memory_limit", exp.Literal.string(f"{int(memory_mb)}MiB")))
+            _database.execute(_setting("threads", exp.Literal.number(int(threads))))
+            _database.execute(
+                _setting("max_temp_directory_size", exp.Literal.string(f"{int(spill_cap_mb)}MiB"))
+            )
             # Where it spills is the process's own, fixed when the instance was made.
             assert _bounds is not None and spill_dir == _bounds[3], "the spill directory is fixed"
         _bounds = wanted

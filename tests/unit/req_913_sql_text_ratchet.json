@@ -1,10 +1,6 @@
 [
 ["provisa/api/data/materialization.py", "_fed_argument_sets", "fstring", 2, "ast913-materialization-fed-arguments"],
 ["provisa/api/data/materialization.py", "_join_keys", "parse-text", 2, "ast913-materialization-join-keys"],
-["provisa/codehost/pgcatalog.py", "_insert", "fstring", 1, "ast913-codehost-pgcatalog"],
-["provisa/codehost/pgcatalog.py", "parse", "parse-text", 1, "ast913-codehost-pgcatalog"],
-["provisa/codehost/pgcatalog.py", "rewrite._catalog", "rendered-read", 1, "ast913-codehost-pgcatalog"],
-["provisa/codehost/residual.py", "configure", "fstring", 3, "ast913-codehost-residual-configure"],
 ["provisa/codesource/columns_fold.py", "called", "parse-text", 1, "ast913-codesource-columns-fold"],
 ["provisa/codesource/columns_fold.py", "fold", "parse-text", 1, "ast913-codesource-columns-fold"],
 ["provisa/codesource/columns_stage.py", "Stage.restricted", "fstring", 1, "ast913-codesource-columns-stage"],
