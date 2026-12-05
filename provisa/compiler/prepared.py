@@ -247,7 +247,9 @@ def _is_wrapped_sampling_query(tree: Any) -> bool:
     return isinstance(from_clause.this, exp.Subquery)
 
 
-def _metric_tables_from_state(state: object) -> Mapping[str, Any]:
+def metric_tables_from_state(state: object) -> Mapping[str, Any]:
+    """The table registry a metric expands against (expand_metric_query): each registered
+    table's name -> its id and column names."""
     return {
         t["table_name"]: {
             "id": t["id"],
@@ -274,7 +276,7 @@ async def _run_metric_expand(parsed_input: Any, state: object) -> tuple[Any, str
 
     from provisa.compiler.metric_expand import expand_metric_query
 
-    metric_tables = _metric_tables_from_state(state)
+    metric_tables = metric_tables_from_state(state)
     expanded = expand_metric_query(
         parsed_input, metric_registry, metric_tables, getattr(state, "relationships", [])
     )
