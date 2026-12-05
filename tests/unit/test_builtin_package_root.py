@@ -36,6 +36,7 @@ pytestmark = pytest.mark.unit
 _CODE = textwrap.dedent(
     '''
     import os
+    from dataclasses import dataclass
 
     import provisa
 
@@ -44,9 +45,14 @@ _CODE = textwrap.dedent(
         raise ImportError(f"provisa imported from {{provisa.__file__}}, not {{_WANTED}}")
 
 
-    def pets() -> list[dict]:
+    @dataclass
+    class Pet:
+        id: int
+
+
+    def pets() -> list[Pet]:
         """@table"""
-        return [{{"id": 1}}]
+        return [Pet(1)]
     '''
 )
 
