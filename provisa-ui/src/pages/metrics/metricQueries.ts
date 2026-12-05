@@ -16,9 +16,11 @@
 // provisa.query_metric(metric, dimensions) with no dimensions (REQ-1008:
 // core/system_commands.yaml), each as that surface calls a command (commandQueries.ts); gRPC names
 // it by its served gRPC name, its GraphQL binding (grpc/server.py CallCommand). The Explore MCP chat has no metric tool,
-// so MCP asks it to run the SQL read with run_sql (api/mcp/chat.py). GraphQL is not offered: a
-// metric's GraphQL query is its SQL converted to GraphQL (REQ-2377), not the command call, and no
-// SQL-to-GraphQL conversion exists yet. SPARQL is not offered: the
+// so MCP asks it to run the SQL read with run_sql (api/mcp/chat.py). GraphQL is the metric's SQL
+// converted to GraphQL (REQ-2377: POST /data/sql/convert, the one converter the SQL explorer's
+// Convert to API uses), not the command call: offered where that conversion exists -- the fact
+// serves its aggregates (and group-by, for a grain) on GraphQL -- and not otherwise. SPARQL is
+// not offered: the
 // command is excluded from it and its vocabulary holds no metric. OData is not offered: it serves
 // no aggregate ($apply is refused, api/odata/query.py).
 //
@@ -51,9 +53,9 @@ export const RUN_SQL_TOOL = "run_sql";
 /** The reserved schema a metric is read from in SQL (compiler/metric_expand.py METRICS_SCHEMA). */
 export const METRICS_SCHEMA = "metrics";
 
-/** The surfaces a metric is offered on: a command's, without GraphQL (REQ-2377: a metric's
- *  GraphQL query is its SQL converted to GraphQL, which no conversion builds yet). */
-export type MetricSurface = Exclude<CommandSurface, "graphql">;
+/** The surfaces a metric is offered on: a command's, GraphQL among them only as the metric's SQL
+ *  converted to GraphQL (REQ-2377). */
+export type MetricSurface = CommandSurface;
 
 /** provisa.query_metric as its call is written (core/system_commands.yaml): the metric and its
  *  dimensions, comma-separated (a Cypher call binds them by position). */
@@ -86,24 +88,26 @@ export function metricSql(metric: string, dimensions: readonly string[]): string
   return `SELECT ${dims}, value FROM ${METRICS_SCHEMA}.${metric} GROUP BY ${dims}`;
 }
 
-const isMetricSurface = (s: CommandSurface): s is MetricSurface => s !== "graphql";
-
 /** The surfaces the metric is offered on, in the order a command's are drawn: SQL and MCP
- *  wherever the role reads the metric (every metric the list shows it), the others but GraphQL
+ *  wherever the role reads the metric (every metric the list shows it), GraphQL where its SQL
+ *  converts to GraphQL (``graphql``, the converted query; null where it has none), the others
  *  where the role is served provisa.query_metric on them (commandSurfaces). */
 export function metricSurfaces(
   served: ServedCommand | null,
   reader: MetaReader | null,
+  graphql: string | null,
 ): MetricSurface[] {
   const command = new Set<CommandSurface>(commandSurfaces(served, reader));
-  return COMMAND_SURFACES.filter(isMetricSurface).filter(
-    (s) => s === "sql" || s === "mcp" || command.has(s),
+  return COMMAND_SURFACES.filter((s) =>
+    s === "graphql" ? graphql !== null : s === "sql" || s === "mcp" || command.has(s),
   );
 }
 
 /** ``metric`` on ``surface`` grouped by ``dimensions`` (none: its grand total), as an Explore
  *  hand-off run at once. ``served`` is provisa.query_metric as the role is served it, needed on
- *  every surface but SQL and MCP; ``mcpAsk`` words the MCP chat's request. */
+ *  every surface but SQL, MCP and GraphQL; ``mcpAsk`` words the MCP chat's request; ``graphql``
+ *  is the metric's SQL (metricSql of the same dimensions) converted to GraphQL, needed on
+ *  GraphQL. */
 export function metricQueryLink(
   surface: MetricSurface,
   metric: string,
@@ -111,7 +115,12 @@ export function metricQueryLink(
   served: ServedCommand | null,
   reader: MetaReader | null,
   mcpAsk: McpAsk,
+  graphql: string | null,
 ): QueryLink {
+  if (surface === "graphql") {
+    if (graphql === null) throw new Error(`${metric} has no GraphQL equivalent`);
+    return { to: "/query", state: explorerHandoff("/query", { query: graphql }, null) };
+  }
   if (surface === "sql") {
     return {
       to: "/sql",

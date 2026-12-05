@@ -17,9 +17,16 @@
 #            to; invoices with status codes; invoice lines between invoices and products; billing
 #            and shipping addresses
 #   support  tickets raised against CRM records, and the documents filed with them
+#   gleif    reference data: a small extract of GLEIF's legal entities (level 1) and their direct
+#            parents (level 2, IS_DIRECTLY_CONSOLIDATED_BY), CSV files bundled with the demo (gleif/)
 # The walk: the sources ingested; the relationships between their tables, each with its kind
 # (identity, lookup, hierarchy, related, and one through a junction); the terms the tables mean;
 # the entities declared on them, built by setup.yaml's build_entities.py; the customers queried by entity.
+# Each CRM record resolves with its billing account through IS_CUSTOMER first, and that match is
+# final (REQ-2281): two records resolved apart are never merged by a later name match. Some CRM
+# records carry an LEI: GLEIF's record of the company joins them exactly, by the global identifier;
+# for the rest, GLEIF's record may join by name. GLEIF's parents give the customers a hierarchy
+# (CHILD_OF).
 auth:
   assignments_source: provisa
   default_assignments:
@@ -36,6 +43,8 @@ domains:
   description: Finance's accounts, invoices, products and addresses
 - id: support
   description: Service's tickets and the documents filed with them
+- id: reference
+  description: Reference data from outside the company, such as GLEIF's legal entities and parents
 federation_engine: duckdb
 naming:
   domain_prefix: true
@@ -45,7 +54,7 @@ roles:
   parents: [analyst]
   description: Reads the three systems and the customers resolved across them.
   capabilities: [data_product_read, glossary_read, query_development, usage]
-  domain_access: [crm, billing, support, entities]
+  domain_access: [crm, billing, support, reference, entities]
 server:
   limits:
     default_row_limit: 100
@@ -76,6 +85,12 @@ sources:
   username: provisa_reader
   password: provisa_reader
   description: Support, where service keeps tickets and the documents filed with them
+# GLEIF reference data, pulled once from GLEIF's golden copy (as of 2026-12-04) and bundled as CSV:
+# the HSBC, State Street and Nike groups' entities and their direct parents, read in place.
+- id: gleif
+  type: files
+  path: ${env:PROVISA_NAMED_DEMO_DIR}/gleif
+  description: GLEIF's legal entities and their direct parents, an extract bundled with the demo
 tables:
 - source_id: crm
   domain_id: crm
@@ -87,6 +102,7 @@ tables:
   - {name: customer_name, data_type: varchar, description: The customer's name as it was typed, visible_to: [data_steward, realcustomers_analyst]}
   - {name: aka, data_type: varchar, description: "Other names the company goes by, separated by ';'", visible_to: [data_steward, realcustomers_analyst]}
   - {name: email, data_type: varchar, description: The address sales writes to, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: lei, data_type: varchar, description: "The company's Legal Entity Identifier, where sales recorded one", visible_to: [data_steward, realcustomers_analyst]}
   - {name: city, data_type: varchar, description: The city the customer is in, visible_to: [data_steward, realcustomers_analyst]}
   - {name: created_on, data_type: date, description: The day the record was created, visible_to: [data_steward, realcustomers_analyst]}
   - {name: loaded_at, data_type: timestamp, description: When the nightly load wrote the row, visible_to: [data_steward, realcustomers_analyst]}
@@ -193,6 +209,28 @@ tables:
   - {name: title, data_type: varchar, description: The document's title, visible_to: [data_steward, realcustomers_analyst]}
   - {name: body, data_type: varchar, description: The document's text, visible_to: [data_steward, realcustomers_analyst]}
   - {name: filed_on, data_type: date, description: The day it was filed, visible_to: [data_steward, realcustomers_analyst]}
+- source_id: gleif
+  domain_id: reference
+  schema: gleif
+  table: gleif_entities
+  description: One row per legal entity GLEIF registers, by its LEI (level 1 data)
+  columns:
+  - {name: lei, data_type: varchar, is_primary_key: true, description: The entity's Legal Entity Identifier, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: legal_name, data_type: varchar, description: The entity's legal name as registered, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: jurisdiction, data_type: varchar, description: Where the entity is incorporated, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: headquarters_city, data_type: varchar, description: The city of its headquarters, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: headquarters_country, data_type: varchar, description: The country of its headquarters, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: entity_status, data_type: varchar, description: ACTIVE or INACTIVE, visible_to: [data_steward, realcustomers_analyst]}
+- source_id: gleif
+  domain_id: reference
+  schema: gleif
+  table: gleif_parents
+  description: Each entity's direct parent, the entity that consolidates it (level 2 data)
+  columns:
+  - {name: child_lei, data_type: varchar, is_primary_key: true, description: The LEI of the consolidated entity, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: parent_lei, data_type: varchar, description: The LEI of its direct parent, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: relationship_type, data_type: varchar, description: "GLEIF's relationship type: IS_DIRECTLY_CONSOLIDATED_BY", visible_to: [data_steward, realcustomers_analyst]}
+  - {name: relationship_start_date, data_type: date, description: When the parent began consolidating it, visible_to: [data_steward, realcustomers_analyst]}
 views:
 # The question asked of the records as they stand: one row per CRM record, with what billing and
 # support hold for it. The same company shows up as two or three rows.
@@ -250,23 +288,60 @@ relationships:
 - {id: invoice-products, relation_kind: related, relation_kind_confirmed: true, alias: CONTAINS, cardinality: one-to-many, source_table_id: invoices, source_column: invoice_id, target_table_id: products, target_column: product_id, via_table: invoice_lines, via_source_column: invoice_id, via_target_column: product_id, via_label_source: fixed}
 - {id: billing-address-account, relation_kind: related, relation_kind_confirmed: true, alias: BILLS, cardinality: many-to-one, source_table_id: billing_addresses, source_column: account_id, target_table_id: accounts, target_column: account_id}
 - {id: shipping-address-account, relation_kind: related, relation_kind_confirmed: true, alias: SHIPS_TO, cardinality: many-to-one, source_table_id: shipping_addresses, source_column: account_id, target_table_id: accounts, target_column: account_id}
+- {id: gleif-parent, relation_kind: hierarchical, relation_kind_confirmed: true, alias: CONSOLIDATED_BY, cardinality: many-to-one, source_table_id: gleif_parents, source_column: parent_lei, target_table_id: gleif_entities, target_column: lei}
 - {id: document-ticket, relation_kind: related, relation_kind_confirmed: true, alias: FILED_WITH, cardinality: many-to-one, source_table_id: documents, source_column: ticket_id, target_table_id: tickets, target_column: ticket_id}
 # The terms the tables mean. Customer and Document are entities, each its term's entity block
 # (REQ-2281): each grounding a column the tables ground the term with, and its confirmed role. A row
 # is located by its table's key, and an integer key column (crm.customers.customer_id,
 # support.documents.document_id) is never a grounding. billing.accounts.customer_id is an attribute
 # of the customer, so an account is a source row, one row with its CRM record through the identity
-# relationship IS_CUSTOMER. A billing address and a shipping address are two kinds of address, two
+# relationship IS_CUSTOMER. An LEI is a global identifier: the CRM's lei, GLEIF's lei and the child
+# LEI of GLEIF's parents ground it in one key space, so a CRM record carrying one joins GLEIF's record
+# of the company exactly, and GLEIF's legal name, the authoritative name, names the customer. GLEIF's
+# parents state the hierarchy: the confirmed PART_OF edge from customer to itself, CHILD_OF, reads
+# each child to its direct parent. A billing address and a shipping address are two kinds of address, two
 # meanings between the same concepts.
 glossary_terms:
 - name: customer
   approve: true
   definition: A company we sell to, however many records the CRM, billing and support keep for it.
-  domains: [crm, billing, support]
+  domains: [crm, billing, support, reference]
+  edges:
+  - {to: customer, rel_type: PART_OF, alias: CHILD_OF}
   entity:
     groundings:
     - {table: customers, column: customer_name, role: name}
+    - {table: customers, column: lei, role: identifier, key_space: lei, term: customer lei}
     - {table: accounts, column: customer_id, role: attribute, key_space: customer_id, survivorship: most_complete}
+    - {table: gleif_entities, column: lei, role: identifier, key_space: lei, term: gleif entity}
+    - {table: gleif_entities, column: legal_name, role: name, term: legal name}
+    - {table: gleif_parents, column: child_lei, role: identifier, key_space: lei, term: gleif parent}
+    canonical:
+    - {table: gleif_entities, column: legal_name}
+    - {table: customers, column: customer_name}
+# The terms the customer entity's other groundings land on (REQ-2141: the customer term grounds
+# crm.customers, so it is a Class and owns no other column ref). The LEI sales recorded on a CRM
+# record is a Property of the customer on its own table, and GLEIF's entities and parents are
+# reference tables related to it, sharing the LEI key space: each table's own Class (gleif entity,
+# gleif parent), whose keys (lei, child_lei) derive to it, and the legal name GLEIF registers, a
+# Property. None is a kind of customer: an entity owns the properties on its tables and on the
+# reference tables related to them (REQ-2281, amended 2026-12-04).
+- name: customer lei
+  approve: true
+  definition: The Legal Entity Identifier sales recorded for a customer, where it has one.
+  domains: [crm]
+- name: legal name
+  approve: true
+  definition: A company's legal name as GLEIF registers it, the authoritative name of a customer.
+  domains: [reference]
+- name: gleif entity
+  approve: true
+  definition: A legal entity as GLEIF registers it, by its Legal Entity Identifier.
+  domains: [reference]
+- name: gleif parent
+  approve: true
+  definition: A legal entity GLEIF records as directly consolidated by a parent, by its Legal Entity Identifier.
+  domains: [reference]
 - name: address
   approve: true
   definition: A place we send something to a customer.

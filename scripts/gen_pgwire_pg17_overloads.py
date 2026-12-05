@@ -3,12 +3,12 @@
 # Canary: 9de4c26b-f223-467c-b796-ae513950ceb7
 #
 # This source code is licensed under the Business Source License 1.1
-"""Generate provisa/pgwire/catalog_pg17_overloads.py: each pg_catalog function's overloads (kinds
+"""Generate provisa/pgcatalog_core/pg17_overloads.py: each pg_catalog function's overloads (kinds
 f and a), its argument types and its return type, as PostgreSQL 17.11's pg_proc lists them; the
 keywords pg_get_keywords lists; and the default text search parser's token types.
 
 Read from PostgreSQL's own source at the REL_17_11 tag: src/include/catalog/pg_proc.dat, the data
-initdb loads into pg_proc, each type named by its format_type as catalog_pg17.TYPES (generated from
+initdb loads into pg_proc, each type named by its format_type as pg17.TYPES (generated from
 the same PostgreSQL) records it; src/include/parser/kwlist.h; src/backend/tsearch/wparser_def.c.
 
 Usage:
@@ -24,11 +24,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from provisa.pgwire.catalog_pg17 import TYPES  # noqa: E402
+from provisa.pgcatalog_core.pg17 import TYPES  # noqa: E402
 
 TAG = "REL_17_11"
 SOURCE = f"https://raw.githubusercontent.com/postgres/postgres/{TAG}/src"
-OUT_PATH = Path("provisa/pgwire/catalog_pg17_overloads.py")
+OUT_PATH = Path("provisa/pgcatalog_core/pg17_overloads.py")
 
 #: Each entry begins a line with "{": a field's quoted value may hold braces of its own.
 _ENTRY_START = re.compile(r"^\{", re.M)

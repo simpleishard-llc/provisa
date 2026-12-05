@@ -219,7 +219,7 @@ _OF_NO_VALUE = frozenset({"max", "min"})
 def _arities() -> tuple[frozenset[tuple[str, int]], frozenset[tuple[str, int]]]:
     """Each (name, argument count) whose every overload pg_proc lists as STRICT, and each of which
     an overload returns a set (proretset)."""
-    from provisa.pgwire.catalog_pg17_procs import PROCS
+    from provisa.pgcatalog_core.pg17_procs import PROCS
 
     strict: dict[tuple[str, int], bool] = {}
     sets: set[tuple[str, int]] = set()

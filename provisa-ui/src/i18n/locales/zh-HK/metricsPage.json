@@ -22,7 +22,8 @@
         "visibleTo": "可見對象",
         "dependentViews": "相依的指標檢視"
       },
-      "noDimensions": "無"
+      "noDimensions": "無",
+      "noDomains": "無"
     },
     "createTitle": "新增指標",
     "editTitle": "編輯指標",
@@ -54,7 +55,9 @@
     "queryLink": "在 {{surface}} 中查詢 {{name}}",
     "fieldDimensions": "維度",
     "queryGrain": "分組依據（可選）",
-    "queryGrainHint": "不選則返回一行總計"
+    "queryGrainHint": "不選則返回一行總計",
+    "fieldDomains": "網域",
+    "needsEveryDomain": "編輯它需要在其每個網域中都擁有編輯權限；您缺少 {{domains}}"
   },
   "sqlJoinCanvas": {
     "removeMetric": "移除指標 {{metricName}}",

@@ -3148,7 +3148,7 @@ async def route_governed(
     from provisa.api.app import state
     from provisa.audit.pipeline import begin_audit
     from provisa.transpiler.router import Route
-    from provisa.federation.typed_transpile import direct_column_types
+    from provisa.federation.typed_transpile import direct_column_types, direct_engine_kind
 
     if not stamp_is_valid(governed.stamp):
         raise PermissionError(
@@ -3819,6 +3819,8 @@ async def route_governed(
                 quote_identifiers=_quoted,
                 # REQ-2236: Db2 and SAP HANA write by their operands' registered types.
                 column_types=direct_column_types(state, _direct_sid, dialect),
+                # REQ-2236: the product a dialect two products share is written for.
+                engine_kind=direct_engine_kind(dialect),
                 generated=False,  # REQ-2236: SQL a client wrote
                 # As a source of PostgreSQL's dialect is sent it (direct_physical).
                 json_build_object=dialect == "postgres",
@@ -6677,7 +6679,7 @@ async def _route_compiled(
         lowered_to_physical,
     )
     from provisa.transpiler.router import Route
-    from provisa.federation.typed_transpile import direct_column_types
+    from provisa.federation.typed_transpile import direct_column_types, direct_engine_kind
 
     _compiled_tree = compiled_tree
     _table_ids = table_ids
@@ -7137,6 +7139,8 @@ async def _route_compiled(
                 quote_identifiers=_quoted,
                 # REQ-2236: Db2 and SAP HANA write by their operands' registered types.
                 column_types=direct_column_types(state, _direct_sid, dialect),
+                # REQ-2236: the product a dialect two products share is written for.
+                engine_kind=direct_engine_kind(dialect),
                 # REQ-2236: the compiled path's statement is Provisa's own, from a graph IR.
                 generated=True,
                 # As a source of PostgreSQL's dialect is sent it (direct_physical).

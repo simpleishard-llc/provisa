@@ -1,0 +1,8 @@
+{
+  "sqlConvert": {
+    "title": "המרה ל-API",
+    "converting": "ממיר את המשפט…",
+    "open": "פתיחה ב-{{surface}}",
+    "noEquivalent": "אין מקבילה ב-{{surface}}. לחלק זה של המשפט אין מקבילה:"
+  }
+}

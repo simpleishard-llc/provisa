@@ -21,6 +21,7 @@ import type { Metric, Tag } from "../types/admin";
 const auth = vi.hoisted(() => ({
   capabilities: [] as string[],
   role: { id: "analyst" },
+  domainAccess: ["*"],
 }));
 vi.mock("../context/AuthContext", () => ({ useAuth: () => auth }));
 
@@ -78,6 +79,7 @@ const METRICS: Metric[] = [
     fromFact: "orders",
     term: null,
     dimensions: [],
+    domains: ["sales"],
   },
 ];
 vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({

@@ -230,11 +230,26 @@ export interface EntityDetail extends EntitySummary {
   exclusions: EntityExclusion[];
 }
 
+/** REQ-2281 (amended 2026-12-04): the rung that resolved a link's record: a row locator (an
+ * identity relationship or a crosswalk), an identifier, an authoritative key, a name match, a
+ * probabilistic (scored candidate) match, or none (the record is alone in its hub row). */
+export type EntityRung =
+  | "locator"
+  | "identifier"
+  | "key"
+  | "name"
+  | "probabilistic"
+  | "unresolved";
+
 /** One link of an entity's references. */
 export interface EntityReferenceLink {
   raw_value: string;
   hub_key: string;
   score: number;
+  rung: EntityRung;
+  /** The key space the rung resolved in: an identifier's kind, a locator's space or an
+   * authoritative key's table; null for a name, probabilistic or unresolved rung. */
+  rung_key_space: string | null;
 }
 
 /** An entity's references the caller may see, by domain, table and column; the rest a count. */

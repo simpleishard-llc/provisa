@@ -85,7 +85,7 @@ def test_a_typed_get_stays_a_schema_typed_table():
         True,
     )
     assert set(query.response_schema["properties"]) == {"name"}
-    assert list(plan_spec(spec).tables) == ["listDogs"]
+    assert list(plan_spec(spec).tables) == ["list_dogs"]
 
 
 def test_a_typed_allof_stays_a_schema_typed_table():
@@ -109,4 +109,4 @@ def test_a_map_of_typed_values_stays_a_schema_typed_table():
     (query,) = queries
     assert (query.operation_id, query.columns_declared) == ("listDogs", False)
     assert query.response_schema["additionalProperties"]["type"] == "integer"
-    assert list(plan_spec(spec).tables) == ["listDogs"]
+    assert list(plan_spec(spec).tables) == ["list_dogs"]

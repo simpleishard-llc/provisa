@@ -20,7 +20,8 @@ from __future__ import annotations
 
 from provisa.core.pg_money import LC_MONETARY
 from provisa.core.ir_types import SUBTYPES
-from provisa.pgwire.catalog_pg17 import RELATIONS, TYPES
+from provisa.pgcatalog_core.pg17 import RELATIONS, TYPES
+from provisa.pgcatalog_core.types import NAMESPACE_OIDS, pg_type_fields, storage
 from provisa.pgwire.catalog_pg17_tables import (
     CLIENT_RELATIONS,
     OBJECT_TYPE_RELATIONS,
@@ -29,60 +30,62 @@ from provisa.pgwire.catalog_pg17_tables import (
 )
 from provisa.pgwire.catalog_types import CATALOG_TYPE_OIDS
 from provisa.pgwire.ext_surfaces import surface_pg_type_rows, surface_typeinfo
-from provisa.pgwire.catalog_pg17_acl import PG17_ROLE_MEMBERS, PG17_ROLES
-from provisa.transpiler.metadata_oids import INFORMATION_SCHEMA_OID, PG_CATALOG_OID
+from provisa.pgcatalog_core.pg17_acl import PG17_ROLE_MEMBERS, PG17_ROLES
 
 
+#: The types every catalog lists first, as PostgreSQL 17 records them (pgcatalog_core.types):
+#: the IR's types, then REQ-2171's subtypes' types.
+_LISTED_TYPE_OIDS = (
+    16,
+    17,
+    20,
+    21,
+    23,
+    25,
+    114,
+    700,
+    701,
+    1043,
+    1082,
+    1083,
+    1114,
+    1184,
+    1700,
+    3802,
+    2950,
+    26,
+    142,
+    143,
+    600,
+    650,
+    790,
+    829,
+    869,
+    774,
+    628,
+    601,
+    603,
+    602,
+    604,
+    718,
+    3904,
+    3926,
+    3906,
+    3908,
+    3910,
+    3912,
+    4451,
+    4536,
+    4532,
+    4533,
+    4534,
+    4535,
+    1560,
+    1562,
+    3614,
+)
 _PG_TYPE_ROWS = [
-    # (oid, typname, typnamespace, typlen, typtype, typcategory, typnotnull, typbasetype, typbyval, typalign, typstorage)
-    (16, "bool", 11, 1, "b", "B", False, 0, True, "c", "p"),
-    (17, "bytea", 11, -1, "b", "U", False, 0, False, "i", "x"),
-    (20, "int8", 11, 8, "b", "N", False, 0, True, "d", "p"),
-    (21, "int2", 11, 2, "b", "N", False, 0, True, "s", "p"),
-    (23, "int4", 11, 4, "b", "N", False, 0, True, "i", "p"),
-    (25, "text", 11, -1, "b", "S", False, 0, False, "i", "x"),
-    (114, "json", 11, -1, "b", "U", False, 0, False, "i", "x"),
-    (700, "float4", 11, 4, "b", "N", False, 0, True, "i", "p"),
-    (701, "float8", 11, 8, "b", "N", False, 0, True, "d", "p"),
-    (1043, "varchar", 11, -1, "b", "S", False, 0, False, "i", "x"),
-    (1082, "date", 11, 4, "b", "D", False, 0, True, "i", "p"),
-    (1083, "time", 11, 8, "b", "D", False, 0, True, "d", "p"),
-    (1114, "timestamp", 11, 8, "b", "D", False, 0, True, "d", "p"),
-    (1184, "timestamptz", 11, 8, "b", "D", False, 0, True, "d", "p"),
-    (1700, "numeric", 11, -1, "b", "N", False, 0, False, "i", "m"),
-    (3802, "jsonb", 11, -1, "b", "U", False, 0, False, "i", "x"),
-    (2950, "uuid", 11, 16, "b", "U", False, 0, False, "c", "p"),
-    # REQ-2171: the subtypes' types, as PostgreSQL's pg_type has them.
-    (26, "oid", 11, 4, "b", "N", False, 0, True, "i", "p"),
-    (142, "xml", 11, -1, "b", "U", False, 0, False, "i", "x"),
-    (143, "_xml", 11, -1, "b", "A", False, 0, False, "i", "x"),
-    (600, "point", 11, 16, "b", "G", False, 0, False, "d", "p"),
-    (650, "cidr", 11, -1, "b", "I", False, 0, False, "i", "m"),
-    (790, "money", 11, 8, "b", "N", False, 0, True, "d", "p"),
-    (829, "macaddr", 11, 6, "b", "U", False, 0, False, "i", "p"),
-    (869, "inet", 11, -1, "b", "I", False, 0, False, "i", "m"),
-    (774, "macaddr8", 11, 8, "b", "U", False, 0, False, "i", "p"),
-    (628, "line", 11, 24, "b", "G", False, 0, False, "d", "p"),
-    (601, "lseg", 11, 32, "b", "G", False, 0, False, "d", "p"),
-    (603, "box", 11, 32, "b", "G", False, 0, False, "d", "p"),
-    (602, "path", 11, -1, "b", "G", False, 0, False, "d", "x"),
-    (604, "polygon", 11, -1, "b", "G", False, 0, False, "d", "x"),
-    (718, "circle", 11, 24, "b", "G", False, 0, False, "d", "p"),
-    (3904, "int4range", 11, -1, "r", "R", False, 0, False, "i", "x"),
-    (3926, "int8range", 11, -1, "r", "R", False, 0, False, "d", "x"),
-    (3906, "numrange", 11, -1, "r", "R", False, 0, False, "i", "x"),
-    (3908, "tsrange", 11, -1, "r", "R", False, 0, False, "d", "x"),
-    (3910, "tstzrange", 11, -1, "r", "R", False, 0, False, "d", "x"),
-    (3912, "daterange", 11, -1, "r", "R", False, 0, False, "i", "x"),
-    (4451, "int4multirange", 11, -1, "m", "R", False, 0, False, "i", "x"),
-    (4536, "int8multirange", 11, -1, "m", "R", False, 0, False, "d", "x"),
-    (4532, "nummultirange", 11, -1, "m", "R", False, 0, False, "i", "x"),
-    (4533, "tsmultirange", 11, -1, "m", "R", False, 0, False, "d", "x"),
-    (4534, "tstzmultirange", 11, -1, "m", "R", False, 0, False, "d", "x"),
-    (4535, "datemultirange", 11, -1, "m", "R", False, 0, False, "i", "x"),
-    (1560, "bit", 11, -1, "b", "V", False, 0, False, "i", "x"),
-    (1562, "varbit", 11, -1, "b", "V", False, 0, False, "i", "x"),
-    (3614, "tsvector", 11, -1, "b", "U", False, 0, False, "i", "x"),
+    *(pg_type_fields(oid) for oid in _LISTED_TYPE_OIDS),
     # PostGIS's types, at Provisa's own OIDs (ir_types.SUBTYPES); present whether or not the
     # PostGIS surface is enabled, since a registered column may be one.
     (8310, "geometry", 11, -1, "b", "U", False, 0, False, "d", "m"),
@@ -91,53 +94,7 @@ _PG_TYPE_ROWS = [
 
 # OID → (attlen, attbyval, attalign, attstorage)
 _PG_OID_ATTR_META: dict[int, tuple[int, bool, str, str]] = {
-    16: (1, True, "c", "p"),  # bool
-    17: (-1, False, "i", "x"),  # bytea
-    20: (8, True, "d", "p"),  # int8
-    21: (2, True, "s", "p"),  # int2
-    23: (4, True, "i", "p"),  # int4
-    25: (-1, False, "i", "x"),  # text
-    114: (-1, False, "i", "x"),  # json
-    700: (4, True, "i", "p"),  # float4
-    701: (8, True, "d", "p"),  # float8
-    1043: (-1, False, "i", "x"),  # varchar
-    1082: (4, True, "i", "p"),  # date
-    1083: (8, True, "d", "p"),  # time
-    1114: (8, True, "d", "p"),  # timestamp
-    1184: (8, True, "d", "p"),  # timestamptz
-    1700: (-1, False, "i", "m"),  # numeric
-    3802: (-1, False, "i", "x"),  # jsonb
-    2950: (16, False, "c", "p"),  # uuid
-    # REQ-2171: the subtypes' types
-    26: (4, True, "i", "p"),  # oid
-    142: (-1, False, "i", "x"),  # xml
-    600: (16, False, "d", "p"),  # point
-    650: (-1, False, "i", "m"),  # cidr
-    790: (8, True, "d", "p"),  # money
-    829: (6, False, "i", "p"),  # macaddr
-    869: (-1, False, "i", "m"),  # inet
-    774: (8, False, "i", "p"),  # macaddr8
-    628: (24, False, "d", "p"),  # line
-    601: (32, False, "d", "p"),  # lseg
-    603: (32, False, "d", "p"),  # box
-    602: (-1, False, "d", "x"),  # path
-    604: (-1, False, "d", "x"),  # polygon
-    718: (24, False, "d", "p"),  # circle
-    3904: (-1, False, "i", "x"),  # int4range
-    3926: (-1, False, "d", "x"),  # int8range
-    3906: (-1, False, "i", "x"),  # numrange
-    3908: (-1, False, "d", "x"),  # tsrange
-    3910: (-1, False, "d", "x"),  # tstzrange
-    3912: (-1, False, "i", "x"),  # daterange
-    4451: (-1, False, "i", "x"),  # int4multirange
-    4536: (-1, False, "d", "x"),  # int8multirange
-    4532: (-1, False, "i", "x"),  # nummultirange
-    4533: (-1, False, "d", "x"),  # tsmultirange
-    4534: (-1, False, "d", "x"),  # tstzmultirange
-    4535: (-1, False, "i", "x"),  # datemultirange
-    1560: (-1, False, "i", "x"),  # bit
-    1562: (-1, False, "i", "x"),  # varbit
-    3614: (-1, False, "i", "x"),  # tsvector
+    **{oid: storage(oid) for oid in _LISTED_TYPE_OIDS},
     8310: (-1, False, "d", "m"),  # geometry
     8311: (-1, False, "d", "m"),  # geography
 }
@@ -277,7 +234,7 @@ _KNOWN_SETTINGS = {
     "in_hot_standby": "off",
 }
 
-#: PostgreSQL 17's predefined roles and their memberships (catalog_pg17_acl).
+#: PostgreSQL 17's predefined roles and their memberships (pg17_acl).
 _PG_SYSTEM_ROLES: list[tuple] = list(PG17_ROLES)
 PG_SYSTEM_ROLE_MEMBERS = PG17_ROLE_MEMBERS
 
@@ -494,8 +451,6 @@ _PG_SETTINGS_ROWS: list[tuple] = [
 ]
 
 
-_INTERCEPT_SCHEMAS = frozenset({"information_schema", "pg_catalog"})
-
 _TABLE_MAP: dict[tuple[str, str], str] = {
     ("information_schema", "schemata"): "_is_schemata",
     ("information_schema", "tables"): "_is_tables",
@@ -583,10 +538,6 @@ UNQUERIED_RELATIONS: tuple[tuple[str, str], ...] = tuple(
 )
 _TABLE_MAP.update({key: served_table(*key) for key in UNQUERIED_RELATIONS})
 
-_CATALOG_TABLE_NAMES = frozenset(t for _, t in _TABLE_MAP)
-
-_NAMESPACE_OIDS = {"pg_catalog": PG_CATALOG_OID, "information_schema": INFORMATION_SCHEMA_OID}
-
 
 def _array_element(oid: int) -> int:
     """An array type's element type (oidvector's and int2vector's too); 0 for any other type."""
@@ -619,7 +570,7 @@ _DESCRIBED_TYPE_OIDS = sorted(
 for _oid in _DESCRIBED_TYPE_OIDS:
     _ns, _name, _len, _kind, _category, _notnull, _base, _byval, _align, _storage, *_ = TYPES[_oid]
     _PG_TYPE_ROWS.append(
-        (_oid, _name, _NAMESPACE_OIDS[_ns], _len, _kind, _category, _notnull, _base, _byval)
+        (_oid, _name, NAMESPACE_OIDS[_ns], _len, _kind, _category, _notnull, _base, _byval)
         + (_align, _storage)
     )
     _element = _array_element(_oid)

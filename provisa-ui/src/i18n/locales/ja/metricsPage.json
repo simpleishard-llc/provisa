@@ -22,7 +22,8 @@
         "visibleTo": "参照可能ロール",
         "dependentViews": "依存するメトリクスビュー"
       },
-      "noDimensions": "なし"
+      "noDimensions": "なし",
+      "noDomains": "なし"
     },
     "createTitle": "新規メトリクス",
     "editTitle": "メトリクスを編集",
@@ -54,7 +55,9 @@
     "queryLink": "{{surface}} で {{name}} をクエリ",
     "fieldDimensions": "ディメンション",
     "queryGrain": "グループ化（任意）",
-    "queryGrainHint": "何も選ばないと合計 1 行になります"
+    "queryGrainHint": "何も選ばないと合計 1 行になります",
+    "fieldDomains": "ドメイン",
+    "needsEveryDomain": "編集するには、そのすべてのドメインで編集権限が必要です。不足しているドメイン: {{domains}}"
   },
   "sqlJoinCanvas": {
     "removeMetric": "メトリクス {{metricName}} を削除",

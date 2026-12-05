@@ -28,7 +28,7 @@ import sqlglot
 import sqlglot.expressions as exp
 from provisa.transpiler.node_names import pg_type_name
 
-from provisa.pgwire.catalog_pg17 import TYPES
+from provisa.pgcatalog_core.pg17 import TYPES
 from provisa.core.pg_error import raising
 
 #: The object identifier types a projected value of is its oid and its name together.

@@ -880,7 +880,7 @@ BVTYPE_TO_OID[XML_ARRAY] = 143
 def _register_catalog_names() -> None:  # REQ-2194
     """Hands the encoder's reg* writers the catalog's procedure and type names, once."""
     from provisa._encoders import pgwire as encoder
-    from provisa.pgwire.catalog_pg17 import PROC_NAMES, TYPES
+    from provisa.pgcatalog_core.pg17 import PROC_NAMES, TYPES
 
     encoder.register_catalog_names(
         list(PROC_NAMES.items()), [(oid, entry[-1]) for oid, entry in TYPES.items()]

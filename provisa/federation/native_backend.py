@@ -630,6 +630,15 @@ class NativeEngineBackend(EngineBackend):
             if isinstance(connector, CodeHost) and is_dev(src) and not connector.dev_ready(src.id):
                 complete = False
                 return
+            # REQ-2267 (amended 2026-12-04, A QUERY IS NOT ATTACHED): a dev-mode code source's
+            # table its code does not serve as a table -- a built-in's parameterised read,
+            # generated as a query -- is read through its endpoint path, never attached. Decided
+            # from its type's descriptor (``serves_as_table``), not by catching the failure.
+            if isinstance(connector, CodeHost) and is_dev(src):
+                from provisa.codesource.attach import code_serves_as_table
+
+                if not code_serves_as_table(state, src.type.value, src.id, table_name):
+                    return
             merged = SimpleNamespace(
                 id=getattr(src, "id", None),
                 type=getattr(src, "type", SimpleNamespace(value="")),

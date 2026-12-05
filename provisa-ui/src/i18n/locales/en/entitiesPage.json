@@ -122,6 +122,15 @@
     "linkCount_one": "{{count}} link",
     "linkCount_other": "{{count}} links",
     "hiddenReferences": "References in domains you cannot read: {{count}}",
+    "rungCount": "{{rung}}: {{count}}",
+    "rung": {
+      "locator": "Row locator {{space}}",
+      "identifier": "Identifier {{space}}",
+      "key": "Authoritative key {{space}}",
+      "name": "Name match",
+      "probabilistic": "Probabilistic match",
+      "unresolved": "Unresolved"
+    },
     "edgesTitle": "Edges",
     "edgesIntro": "The registered relationships that state this entity's edges. Edges follow from relationship kinds; change them on the Relationships page.",
     "noEdges": "No relationship states an edge of this entity.",

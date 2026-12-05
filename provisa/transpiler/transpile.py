@@ -25,6 +25,7 @@ from sqlglot.dialects.postgres import Postgres
 
 from provisa.core.pg_error import MARK, raising
 from provisa.transpiler import (
+    clickhouse_case_fold,
     function_macros,
     opengauss_bytea_like,
     opengauss_regexp,
@@ -2717,6 +2718,10 @@ def _lowered(
     if target_dialect == "postgres":
         tree = pg_syntax.overlaps_restored(tree)
     tree = ported.restored(tree)
+    if target_dialect == "clickhouse":
+        # REQ-2236: last, so a lower() or upper() any step wrote folds every letter as PostgreSQL's
+        # does, in the form the ClickHouse product (engine_kind) runs.
+        tree = clickhouse_case_fold.folded(tree, engine_kind)
     if json_build_object:
         if target_dialect != "postgres":
             raise ValueError(f"json_build_object is PostgreSQL's; the target is {target_dialect}")
