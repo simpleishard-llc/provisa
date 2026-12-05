@@ -132,9 +132,9 @@ export function ConvertToApiModal({
       )}
       {/* REQ-1968: the dialog's action row, at the start of its button bar: the open link of the
           tab in view, when that surface has an equivalent. */}
-      <FormFooter
-        action={
-          shown !== undefined && (
+      {shown !== undefined && (
+        <FormFooter
+          action={
             <Button
               leftSection={<ExternalLink size={14} />}
               data-testid={`sql-convert-open-${shown.surface}`}
@@ -145,9 +145,9 @@ export function ConvertToApiModal({
             >
               {t("sqlConvert.open", { surface: surfaceName(shown.surface) })}
             </Button>
-          )
-        }
-      />
+          }
+        />
+      )}
     </ModalLayout>
   );
 }

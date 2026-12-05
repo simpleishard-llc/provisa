@@ -172,6 +172,8 @@ describe("ConvertToApiModal", () => {
     await screen.findByTestId("sql-convert-none-grpc");
     await waitFor(() => expect(screen.queryByTestId("sql-convert-open-graphql")).toBeNull());
     expect(screen.queryByTestId("sql-convert-open-grpc")).toBeNull();
+    // With no action the bar is empty, so the dialog draws no button bar at all.
+    expect(screen.getByTestId("modal-footer-bar")).toBeEmptyDOMElement();
   });
 
   it("says why the conversion could not be asked for", async () => {
