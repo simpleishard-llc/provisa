@@ -25,10 +25,10 @@ from provisa.transpiler.transpile import lowered_statement
 def bound(
     sql: str, values: Sequence[Any] = (), *, style: BindStyle, dialect: str = "postgres"
 ) -> BoundStatement:
-    """``sql`` (PostgreSQL, its values ``$1`` ... ``$N``) written for a driver of ``style`` in
-    ``dialect``; a statement with no values is the driver's own text (``BoundStatement.native``)."""
-    if not values:
-        return BoundStatement.native(sql)
+    """``sql`` (PostgreSQL, its values ``$1`` ... ``$N``) lowered for ``dialect`` and written from
+    its tree for a driver of ``style``, as the DIRECT terminal writes it
+    (``_Plan.bound_statement``): a driver can write it again inside a wrapper
+    (``BoundStatement.wrapped``)."""
     return lowered_statement(sql, dialect, generated=False).bound(style, values)
 
 
