@@ -38,6 +38,7 @@ from provisa.federation import codehost_connectors
 from provisa.federation.codehost_connectors import DevSource, DuckDBCodeHostConnector
 from provisa.federation.native_backend import NativeEngineBackend
 from provisa.federation.replica_address import ReplicaRoutes
+from tests.sql_text import materialize_api_to_engine_cache
 from tests.unit.test_builtin_demo_attach_names import (
     _graphql_manifest,
     _petstore_manifest,
@@ -254,9 +255,7 @@ def _read(state, monkeypatch, table: dict) -> list[str]:
         )
         monkeypatch.setattr(materialization, "_mat_gql_remote_table", _gql_remote)
     sql = f'SELECT * FROM "{state.source_catalogs[table["source_id"]]}"."{table["schema_name"]}"."{name}"'
-    asyncio.run(
-        materialization._materialize_api_to_engine_cache(sql, state, table_ids=[table["id"]])
-    )
+    asyncio.run(materialize_api_to_engine_cache(sql, state, table_ids=[table["id"]]))
     return endpoint_reads
 
 
