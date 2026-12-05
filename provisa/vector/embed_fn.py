@@ -113,16 +113,33 @@ def _vector_value(vector: Sequence[float]) -> exp.Expr:  # pyright: ignore[repor
 
 
 async def fold(governed_sql: str, registry: Any, provider_for: Any) -> Folded:  # REQ-2002
-    """``governed_sql`` with each ``embed()`` call resolved (see the module docstring).
+    """``governed_sql`` with each ``embed()`` call resolved (see the module docstring):
+    :func:`fold_tree` over the statement's text, for a caller holding only that text (the pgwire
+    pipeline's governed statement and each read of a staged statement).
     ``provider_for(model)`` is the embedding provider of a registered model."""
-    from provisa.vector.providers import model_version
-
     if not mentions(governed_sql):
         return Folded(governed_sql)
     tree = sqlglot.parse_one(governed_sql, read="postgres")
+    folded = await fold_tree(tree, registry, provider_for)
+    if folded is None:
+        return Folded(governed_sql)
+    rows, audit = folded
+    return Folded(tree.sql(dialect="postgres"), rows, audit)
+
+
+async def fold_tree(
+    tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    registry: Any,
+    provider_for: Any,
+) -> tuple[tuple[RowEmbed, ...], tuple[dict[str, Any], ...]] | None:  # REQ-2002
+    """``tree`` with each ``embed()`` call resolved, in place (see the module docstring): the
+    select-list columns embedded once the rows are read and the audit of the models used
+    (``Folded.rows``/``Folded.audit``); None when ``tree`` makes no call."""
+    from provisa.vector.providers import model_version
+
     calls = _calls(tree)
     if not calls:
-        return Folded(governed_sql)
+        return None
     output = _output_select(tree)
     rows: list[RowEmbed] = []
     models: list[str] = []
@@ -161,7 +178,7 @@ async def fold(governed_sql: str, registry: Any, provider_for: Any) -> Folded:  
                 "version": await model_version(model, provider_for(model)),
             }
         )
-    return Folded(tree.sql(dialect="postgres"), tuple(rows), tuple(audit))
+    return tuple(rows), tuple(audit)
 
 
 def _check_dimensions(vector: Sequence[float], model: Any) -> None:

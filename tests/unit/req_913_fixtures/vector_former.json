@@ -1,0 +1,29 @@
+{
+  "lower_duckdb": [
+    "SELECT d.id, ARRAY_COSINE_SIMILARITY(CAST(d.vec AS REAL[3]), CAST('[0.5, 0.25, 1.0]' AS REAL[3])) AS s, ARRAY_COSINE_SIMILARITY(CAST(d.vec AS REAL[3]), CAST(d.other AS REAL[3])) AS t FROM docs AS d ORDER BY ARRAY_COSINE_DISTANCE(CAST(d.vec AS REAL[3]), CAST($1 AS REAL[3])) LIMIT 4"
+  ],
+  "lower_trino": [
+    "SELECT d.id, COSINE_SIMILARITY(CAST(d.vec AS ARRAY(DOUBLE)), CAST(JSON_PARSE('[0.5, 0.25, 1.0]') AS ARRAY(DOUBLE))) AS s, COSINE_SIMILARITY(CAST(d.vec AS ARRAY(DOUBLE)), CAST(JSON_PARSE(d.other) AS ARRAY(DOUBLE))) AS t FROM docs AS d ORDER BY (1 - COSINE_SIMILARITY(CAST(d.vec AS ARRAY(DOUBLE)), CAST(JSON_PARSE(@1) AS ARRAY(DOUBLE)))) LIMIT 4"
+  ],
+  "lower_snowflake": [
+    "SELECT d.id, VECTOR_COSINE_SIMILARITY(CAST(d.vec AS VECTOR(FLOAT, 3)), CAST('[0.5, 0.25, 1.0]' AS VECTOR(FLOAT, 3))) AS s, VECTOR_COSINE_SIMILARITY(CAST(d.vec AS VECTOR(FLOAT, 3)), CAST(d.other AS VECTOR(FLOAT, 3))) AS t FROM docs AS d ORDER BY (1 - VECTOR_COSINE_SIMILARITY(CAST(d.vec AS VECTOR(FLOAT, 3)), CAST($1 AS VECTOR(FLOAT, 3)))) LIMIT 4"
+  ],
+  "lower_postgres": [
+    "SELECT d.id, (SELECT SUM(_a * _b) / (SQRT(SUM(_a * _a)) * SQRT(SUM(_b * _b))) FROM UNNEST(CAST(d.vec AS DOUBLE PRECISION[]), CAST(TRANSLATE(CAST('[0.5, 0.25, 1.0]' AS TEXT), '[]', '{}') AS DOUBLE PRECISION[])) AS _provisa_v(_a, _b)) AS s, (SELECT SUM(_a * _b) / (SQRT(SUM(_a * _a)) * SQRT(SUM(_b * _b))) FROM UNNEST(CAST(d.vec AS DOUBLE PRECISION[]), CAST(TRANSLATE(CAST(d.other AS TEXT), '[]', '{}') AS DOUBLE PRECISION[])) AS _provisa_v(_a, _b)) AS t FROM docs AS d ORDER BY (1 - (SELECT SUM(_a * _b) / (SQRT(SUM(_a * _a)) * SQRT(SUM(_b * _b))) FROM UNNEST(CAST(d.vec AS DOUBLE PRECISION[]), CAST(TRANSLATE(CAST($1 AS TEXT), '[]', '{}') AS DOUBLE PRECISION[])) AS _provisa_v(_a, _b))) LIMIT 4"
+  ],
+  "lower_postgres_pgvector": [
+    "SELECT d.id, (1 - COSINE_DISTANCE(CAST(d.vec AS VECTOR), CAST('[0.5, 0.25, 1.0]' AS VECTOR))) AS s, (1 - COSINE_DISTANCE(CAST(d.vec AS VECTOR), CAST(d.other AS VECTOR))) AS t FROM docs AS d ORDER BY (CAST(d.vec AS VECTOR(3)) OPERATOR(<=>) CAST($1 AS VECTOR(3))) LIMIT 4"
+  ],
+  "search_one_key": [
+    "SELECT \"id\", \"body\" FROM \"dom\".\"notes\" WHERE (LOWER(\"body\") LIKE '%acme%' OR LOWER(\"body\") LIKE '%widget%' OR LOWER(\"body\") LIKE '%neil%') LIMIT 10",
+    "SELECT \"id\", \"body\" FROM \"dom\".\"notes\" WHERE CAST(\"id\" AS TEXT) IN ('it''s 8', '9')",
+    "SELECT \"raw_value\", \"entity\", \"hub_key\", \"norm_value\", \"score\" FROM \"dom\".\"entity_links\" WHERE \"source_table\" = 'notes' AND \"source_column\" = 'body' AND \"raw_value\" IN ('Acme''s widget', 'O''Neil said')"
+  ],
+  "search_two_keys": [
+    "SELECT \"region\", \"id\", \"o\"\"k\" FROM \"Dom\".\"my notes\" WHERE (LOWER(\"o\"\"k\") LIKE '%acme%' OR LOWER(\"o\"\"k\") LIKE '%widget%' OR LOWER(\"o\"\"k\") LIKE '%neil%') LIMIT 10",
+    "SELECT \"region\", \"id\", \"o\"\"k\" FROM \"Dom\".\"my notes\" WHERE (CAST(\"region\" AS TEXT) = 'us''s' AND CAST(\"id\" AS TEXT) = '2') OR (CAST(\"region\" AS TEXT) = 'ap' AND CAST(\"id\" AS TEXT) = '3')"
+  ],
+  "search_faked": [
+    "SELECT \"id\", \"body\" FROM \"dom\".\"notes\" WHERE (LOWER(\"body\") LIKE '%acme%' OR LOWER(\"body\") LIKE '%widget%' OR LOWER(\"body\") LIKE '%neil%') LIMIT 10"
+  ]
+}

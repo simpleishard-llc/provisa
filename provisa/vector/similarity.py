@@ -204,12 +204,24 @@ async def _embed(text: str, model_id: str, registry: Any, provider: Any) -> list
 
 
 async def embed_text_queries(governed_sql: str, registry: Any, provider: Any = None) -> str:
-    """``governed_sql`` with each text literal query embedded by its column's model (REQ-430).
-    The text is part of the statement, so the vector is too: it is kept with the governed
-    statement."""
+    """``governed_sql`` with each text literal query embedded by its column's model (REQ-430):
+    :func:`embed_tree_text_queries` over the statement's text, for a caller holding only that
+    text (the pgwire pipeline's governed statement)."""
     if not mentions(governed_sql):
         return governed_sql
     tree = sqlglot.parse_one(governed_sql, read="postgres")
+    changed = await embed_tree_text_queries(tree, registry, provider)
+    return tree.sql(dialect="postgres") if changed else governed_sql
+
+
+async def embed_tree_text_queries(
+    tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    registry: Any,
+    provider: Any = None,
+) -> bool:  # REQ-430
+    """``tree`` with each text literal query embedded by its column's model, in place; whether
+    there was one. The text is part of the statement, so the vector is too: it is kept with the
+    governed statement."""
     changed = False
     for call in _governed_calls(tree):
         col, query, model, dims = call.expressions
@@ -221,7 +233,7 @@ async def embed_text_queries(governed_sql: str, registry: Any, provider: Any = N
         _check_dimensions(vector, model.this, int(dims.this))
         call.set("expressions", [col, exp.Literal.string(_vector_text(vector)), model, dims])
         changed = True
-    return tree.sql(dialect="postgres") if changed else governed_sql
+    return changed
 
 
 async def bind_query_vectors(
@@ -232,7 +244,19 @@ async def bind_query_vectors(
     Run per execution: the values are the request's."""
     if not params or not mentions(governed_sql):
         return params
-    tree = sqlglot.parse_one(governed_sql, read="postgres")
+    return await bind_tree_query_vectors(
+        sqlglot.parse_one(governed_sql, read="postgres"), params, registry, provider
+    )
+
+
+async def bind_tree_query_vectors(
+    tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    params: list[Any],
+    registry: Any,
+    provider: Any = None,
+) -> list[Any]:  # REQ-429, REQ-430
+    """``params`` with each value a governed call of ``tree`` takes as its query made a vector of
+    the column's model, as JSON text (see :func:`bind_query_vectors`)."""
     bound = list(params)
     for call in _governed_calls(tree):
         _, query, model, dims = call.expressions
@@ -262,14 +286,79 @@ async def bind_query_vectors(
 # 4. Lowering                                                                                   #
 # --------------------------------------------------------------------------------------------- #
 
-# Plain PostgreSQL, no extension: the cosine of two float8 arrays. The query is JSON text
-# ('[…]'), which PostgreSQL's array syntax spells with braces.
-_PG_PLAIN = (
-    "(SELECT SUM(_a * _b) / (SQRT(SUM(_a * _a)) * SQRT(SUM(_b * _b))) "
-    "FROM UNNEST(CAST({col} AS DOUBLE PRECISION[]), "
-    "CAST(TRANSLATE(CAST({query} AS TEXT), '[]', '{{}}') AS DOUBLE PRECISION[])) "
-    "AS _provisa_v(_a, _b))"
-)
+# REQ-913: each lowered form is built as nodes, never read from text.
+
+
+def _scalar(kind: exp.DType) -> exp.DataType:  # pyright: ignore[reportPrivateImportUsage]
+    return exp.DataType(this=kind, nested=False)
+
+
+def _array_of(kind: exp.DType, size: int | None = None) -> exp.DataType:  # pyright: ignore[reportPrivateImportUsage]
+    """``kind[]`` (``kind[size]`` when sized): DuckDB's ``FLOAT[d]``, Trino's ``ARRAY(DOUBLE)``."""
+    out = exp.DataType(this=exp.DType.ARRAY, expressions=[_scalar(kind)], nested=True)
+    if size is not None:
+        out.set("values", [exp.Literal.number(size)])
+    return out
+
+
+def _vector_of(size: int | None, element: exp.DType | None = None) -> exp.DataType:  # pyright: ignore[reportPrivateImportUsage]
+    """``VECTOR``, ``VECTOR(size)`` (pgvector) or ``VECTOR(element, size)`` (Snowflake)."""
+    params: list[exp.Expr] = [] if element is None else [_scalar(element)]  # pyright: ignore[reportPrivateImportUsage]
+    if size is not None:
+        params.append(exp.DataTypeParam(this=exp.Literal.number(size)))
+    out = exp.DataType(this=exp.DType.VECTOR, nested=False)
+    if params:
+        out.set("expressions", params)
+    return out
+
+
+def _cast(node: exp.Expr, to: exp.DataType) -> exp.Cast:  # pyright: ignore[reportPrivateImportUsage]
+    return exp.Cast(this=node.copy(), to=to.copy())
+
+
+def _col(name: str) -> exp.Column:
+    return exp.Column(this=exp.to_identifier(name))
+
+
+def _sum_of(left: str, right: str) -> exp.Sum:
+    return exp.Sum(this=exp.Mul(this=_col(left), expression=_col(right)))
+
+
+def _pg_plain(col: exp.Expr, query: exp.Expr) -> exp.Subquery:  # pyright: ignore[reportPrivateImportUsage]
+    """Plain PostgreSQL, no extension: the cosine of two float8 arrays. The query is JSON text
+    (``'[…]'``), which PostgreSQL's array syntax spells with braces::
+
+        (SELECT SUM(_a * _b) / (SQRT(SUM(_a * _a)) * SQRT(SUM(_b * _b)))
+         FROM UNNEST(CAST(col AS DOUBLE PRECISION[]),
+                     CAST(TRANSLATE(CAST(query AS TEXT), '[]', '{}') AS DOUBLE PRECISION[]))
+         AS _provisa_v(_a, _b))
+    """
+    floats = _array_of(exp.DType.DOUBLE)
+    braces = exp.Translate(
+        this=_cast(query, _scalar(exp.DType.TEXT)),
+        from_=exp.Literal.string("[]"),
+        to=exp.Literal.string("{}"),
+    )
+    cosine = exp.Div(
+        this=_sum_of("_a", "_b"),
+        expression=exp.Paren(
+            this=exp.Mul(
+                this=exp.Sqrt(this=_sum_of("_a", "_a")),
+                expression=exp.Sqrt(this=_sum_of("_b", "_b")),
+            )
+        ),
+        typed=True,
+        safe=False,
+    )
+    pairs = exp.Unnest(
+        expressions=[_cast(col, floats), _cast(braces, floats)],
+        alias=exp.TableAlias(
+            this=exp.to_identifier("_provisa_v"),
+            columns=[exp.to_identifier("_a"), exp.to_identifier("_b")],
+        ),
+        offset=False,
+    )
+    return exp.Subquery(this=exp.Select(expressions=[cosine], from_=exp.From(this=pairs)))
 
 
 def _lowered_distance(call: exp.Anonymous, dialect: str, pgvector: bool) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
@@ -277,19 +366,19 @@ def _lowered_distance(call: exp.Anonymous, dialect: str, pgvector: bool) -> exp.
     ``array_cosine_distance`` and pgvector's ``<=>``; elsewhere one minus the similarity."""
     col, query, _, dims = call.expressions
     if dialect == "duckdb":
-        vector_type = exp.DataType.build(f"FLOAT[{int(dims.this)}]", dialect=dialect)
+        vector_type = _array_of(exp.DType.FLOAT, int(dims.this))
         return exp.Anonymous(
             this="array_cosine_distance",
-            expressions=[exp.Cast(this=n.copy(), to=vector_type.copy()) for n in (col, query)],
+            expressions=[_cast(n, vector_type) for n in (col, query)],
         )
     if dialect == "postgres" and pgvector:
         # The cast a replica's index is built on (replica_target._pg_index_vectors).
-        vector = exp.DataType.build(f"vector({int(dims.this)})", udt=True)
+        vector = _vector_of(int(dims.this))
         return exp.Paren(
             this=exp.Operator(
-                this=exp.Cast(this=col.copy(), to=vector.copy()),
+                this=_cast(col, vector),
                 operator="<=>",
-                expression=exp.Cast(this=query.copy(), to=vector.copy()),
+                expression=_cast(query, vector),
             )
         )
     similarity = exp.Anonymous(this=FUNCTION, expressions=[e.copy() for e in call.expressions])
@@ -303,41 +392,36 @@ def _lowered(call: exp.Anonymous, dialect: str, pgvector: bool) -> exp.Expr:  # 
         return _lowered_distance(call, dialect, pgvector)
     col, query, _, dims = call.expressions
     d = int(dims.this)
-
-    def cast(node: exp.Expr, type_sql: str) -> exp.Cast:  # pyright: ignore[reportPrivateImportUsage]
-        return exp.Cast(this=node.copy(), to=exp.DataType.build(type_sql, dialect=dialect))
-
     if dialect == "duckdb":
+        floats = _array_of(exp.DType.FLOAT, d)
         return exp.Anonymous(
             this="array_cosine_similarity",
-            expressions=[cast(col, f"FLOAT[{d}]"), cast(query, f"FLOAT[{d}]")],
+            expressions=[_cast(col, floats), _cast(query, floats)],
         )
     if dialect == "trino":
+        doubles = _array_of(exp.DType.DOUBLE)
         return exp.Anonymous(
             this="cosine_similarity",
             expressions=[
-                cast(col, "ARRAY(DOUBLE)"),
-                cast(exp.Anonymous(this="json_parse", expressions=[query.copy()]), "ARRAY(DOUBLE)"),
+                _cast(col, doubles),
+                _cast(exp.Anonymous(this="json_parse", expressions=[query.copy()]), doubles),
             ],
         )
     if dialect == "snowflake":
-        vector_type = f"VECTOR(FLOAT, {d})"
+        vector_type = _vector_of(d, exp.DType.DOUBLE)
         return exp.Anonymous(
             this="VECTOR_COSINE_SIMILARITY",
-            expressions=[cast(col, vector_type), cast(query, vector_type)],
+            expressions=[_cast(col, vector_type), _cast(query, vector_type)],
         )
     if dialect == "postgres":
         if pgvector:
-            vector = exp.DataType.build("vector", udt=True)
+            vector = _vector_of(None)
             distance = exp.Anonymous(
                 this="cosine_distance",
-                expressions=[exp.Cast(this=node.copy(), to=vector.copy()) for node in (col, query)],
+                expressions=[_cast(node, vector) for node in (col, query)],
             )
             return exp.Paren(this=exp.Sub(this=exp.Literal.number(1), expression=distance))
-        return sqlglot.parse_one(
-            _PG_PLAIN.format(col=col.sql(dialect="postgres"), query=query.sql(dialect="postgres")),
-            read="postgres",
-        )
+        return _pg_plain(col, query)
     raise SimilarityRefused(f"cosine_similarity cannot be computed in {dialect} SQL")
 
 
