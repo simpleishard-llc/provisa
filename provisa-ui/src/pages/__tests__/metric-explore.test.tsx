@@ -151,6 +151,7 @@ const revenueMetric: Metric = {
   term: null,
   // The server's list (compiler/metric_dimensions.py), never worked out by the UI (REQ-1319).
   dimensions: ["orders.status", "customers.region"],
+  domains: ["sales"],
 };
 
 describe("groupModelingTables", () => {

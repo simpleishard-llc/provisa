@@ -143,7 +143,7 @@ async def test_a_client_credentials_read_sends_the_brands_token_params(tmp_path)
         return_value=httpx.Response(200, json=[{"id": "1", "name": "a"}])
     )
 
-    assert await code.serve_table("listThings", {}, _Context()) == [{"id": "1", "name": "a"}]
+    assert await code.serve_table("list_things", {}, _Context()) == [{"id": "1", "name": "a"}]
 
     assert parse_qs(token.calls.last.request.content.decode()) == {
         "grant_type": ["client_credentials"],
@@ -220,7 +220,7 @@ async def test_a_read_follows_a_nested_or_camel_case_cursor_to_the_last_page(
         side_effect=[httpx.Response(200, json=page) for page in pages]
     )
 
-    rows = await code.serve_table("listThings", {}, _Context())
+    rows = await code.serve_table("list_things", {}, _Context())
 
     # Each row also carries the read's parameters as columns (endpoint_columns), unbound here.
     assert [{k: r[k] for k in ("id", "name")} for r in rows] == [

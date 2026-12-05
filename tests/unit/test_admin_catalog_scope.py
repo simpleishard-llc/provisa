@@ -622,6 +622,13 @@ async def test_a_metric_names_only_the_dimensions_the_caller_is_served():
     assert maskers.dimensions == []
 
 
+async def test_a_metric_is_listed_with_the_domains_of_the_tables_it_reads():
+    """REQ-1319 (amended 2026-12-04): a metric's domains are derived from the tables it reads,
+    never declared; COUNT(orders.id) reads a sales table."""
+    both = {m.name: m for m in await Query().metrics(_caller("analyst"))}["both"]
+    assert both.domains == ["sales"]
+
+
 # --- listed names (REQ-2153) ------------------------------------------------------------------------
 
 

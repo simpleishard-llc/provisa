@@ -549,7 +549,8 @@ async def test_an_entity_a_steward_edits_through_the_api_is_written_back_as_edit
     expected = {k: v for k, v in ENTITY.items() if k != "fuzzy_threshold"}
     expected |= {
         "block_size_limit": 75,
-        "aliases": [{"alias": "bob", "canonical": "robert"}, *ENTITY["aliases"]],
+        # REQ-2281 (amended 2026-12-04): an alias is kept as written.
+        "aliases": [{"alias": "Bob", "canonical": "Robert"}, *ENTITY["aliases"]],
     }
     del expected["disclosure"]  # count is the default, left out
     assert written == expected

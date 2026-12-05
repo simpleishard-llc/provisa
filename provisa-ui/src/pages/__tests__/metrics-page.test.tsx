@@ -110,6 +110,7 @@ const METRICS: Metric[] = [
     fromFact: "orders",
     term: null,
     dimensions: [],
+    domains: ["sales"],
   },
 ];
 
@@ -129,7 +130,9 @@ const TABLES: RegisteredTable[] = [
 ];
 
 // The page's export panel writes a dbt sources file for the role in use (REQ-1967).
-vi.mock("../../context/AuthContext", () => ({ useAuth: () => ({ role: { id: "analyst" } }) }));
+vi.mock("../../context/AuthContext", () => ({
+  useAuth: () => ({ role: { id: "analyst" }, domainAccess: ["*"] }),
+}));
 
 // Spread the real module: vmThreads + fileParallelism:false share one module registry, so a
 // replace-everything factory here leaks into other files and drops exports they need.
@@ -337,6 +340,7 @@ describe("MetricsPage filter", () => {
     fromFact: null,
     term: null,
     dimensions: [],
+    domains: ["sales"],
   } as Metric;
 
   it("finds each metric by every text its row shows", async () => {

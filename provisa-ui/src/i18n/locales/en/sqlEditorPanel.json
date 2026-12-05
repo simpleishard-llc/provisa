@@ -37,6 +37,7 @@
     "asOfHint": "Write as_of on each relation that keeps versions: read it as it stood at this time",
     "asRecordedLabel": "As recorded at",
     "asRecordedHint": "Write as_recorded on each relation that keeps versions: read it as Provisa had recorded it then, before later corrections",
-    "boundParams": "Bound to the next run: {{values}}"
+    "boundParams": "Bound to the next run: {{values}}",
+    "convertToApi": "Convert to API"
   }
 }
