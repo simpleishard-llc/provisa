@@ -89,6 +89,10 @@ for _function, _name in (
     (exp.Atanh, "atanh"),
 ):
     ClickHouse.Generator.TRANSFORMS[_function] = rename_func(_name)
+# REQ-2236: PostgreSQL's lower() and upper() fold every letter; ClickHouse's fold ASCII alone, and
+# lowerUTF8()/upperUTF8() fold every letter. Every Lower and Upper node, whatever step built it.
+ClickHouse.Generator.TRANSFORMS[exp.Lower] = rename_func("lowerUTF8")
+ClickHouse.Generator.TRANSFORMS[exp.Upper] = rename_func("upperUTF8")
 
 
 def _split_part(self: Generator, expression: exp.SplitPart) -> str:
