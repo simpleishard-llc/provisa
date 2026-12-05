@@ -72,9 +72,6 @@ class _DuckEngine(_StoreWriteFace):
     def engine_physical(self, sql):
         return sql
 
-    def address_replicas(self, sql):
-        return sql  # this stand-in's tables are all read where the statement names them
-
     async def execute_engine(self, sql, *a, **k):
         cur = self.con.execute(sql)
         cols = [d[0] for d in cur.description] if cur.description else []
