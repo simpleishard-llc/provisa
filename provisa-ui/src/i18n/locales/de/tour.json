@@ -2068,7 +2068,7 @@
       },
       "realcustomersRecap": {
         "title": "Was Sie gesehen haben",
-        "description": "Drei Quellen eingelesen und live gelesen; Beziehungen mit ihrer Art; Begriffe für die Bedeutung der Tabellen, ohne die Ladezeitstempel. Als Nächstes werden die Datensätze zu Kunden aufgelöst: die Entitäten customer und document."
+        "description": "Drei Quellen und die Referenzdaten von GLEIF eingelesen und live gelesen; Beziehungen mit ihrer Art; Begriffe für die Bedeutung der Tabellen, ohne die Ladezeitstempel; die Kunden zuerst per Identität, dann per LEI, dann per Name aufgelöst, ein Treffer mit höherer Konfidenz endgültig, jeder mit seiner Muttergesellschaft laut GLEIF."
       },
       "realcustomersIngest": {
         "title": "Drei Quellen, live gelesen",
@@ -2116,7 +2116,7 @@
       },
       "realcustomersRecordsAnswer": {
         "title": "Die Frage, an die Datensätze gestellt",
-        "description": "Eine Zeile pro CRM-Datensatz mit Konto, offenen Rechnungen und offenen Tickets. Northwind, Contoso, Adventure Works, Wide World und Fourth Coffee erscheinen jeweils mehrfach: Die Datensätze sind noch nicht die Kunden."
+        "description": "Eine Zeile pro CRM-Datensatz mit Konto, offenen Rechnungen und offenen Tickets. Northwind, Contoso, Adventure Works, Wide World und Fourth Coffee erscheinen jeweils mehrfach, jeder Datensatz mit seinem eigenen Abrechnungskonto."
       },
       "realcustomersGraphql": {
         "title": "Was jedem Konto berechnet wird",
@@ -2132,11 +2132,27 @@
       },
       "realcustomersByEntity": {
         "title": "Die Frage, nach Entität gestellt",
-        "description": "Dieselbe Frage, eine Zeile pro Kunde: jeder CRM-Datensatz verknüpft mit dem Kunden, zu dem sein Name aufgelöst wurde. Northwind Traders und Northwind Traders Inc. sind jetzt ein Kunde mit zwei Datensätzen."
+        "description": "Dieselbe Frage, eine Zeile pro Kunde: jeder CRM-Datensatz verknüpft mit dem Kunden, zu dem er aufgelöst wurde. IS_CUSTOMER hat jeden Datensatz zuerst mit seinem eigenen Abrechnungskonto aufgelöst, und ein Treffer mit höherer Konfidenz ist endgültig: Northwind Traders und Northwind Traders Inc. bleiben zwei Kunden, und kein Namensabgleich führt sie zusammen."
       },
       "realcustomersEntityGraph": {
         "title": "Datensätze zu Kunden",
-        "description": "Jeder CRM-Datensatz und der Kunde, zu dem er aufgelöst wird, als Graph: zwei Datensätze einer Firma treffen sich an einem Kundenknoten."
+        "description": "Jeder CRM-Datensatz und der Kunde, zu dem er aufgelöst wird, als Graph: Jeder Datensatz trifft seinen eigenen Kundenknoten, den er mit seinem Abrechnungskonto teilt."
+      },
+      "realcustomersReference": {
+        "title": "Referenzdaten: GLEIF",
+        "description": "<strong>gleif</strong> enthält Referenzdaten von außerhalb des Unternehmens: einen kleinen Auszug der juristischen Personen von GLEIF und ihrer direkten Muttergesellschaften, als Dateien mit der Demo geliefert und in der Domäne <strong>reference</strong> registriert. Jede juristische Person ist über ihren LEI, den Legal Entity Identifier, eindeutig bestimmt."
+      },
+      "realcustomersGleifHierarchy": {
+        "title": "Die Muttergesellschaften laut GLEIF",
+        "description": "<strong>CONSOLIDATED_BY</strong> verbindet jede GLEIF-Einheit mit der Einheit, die sie direkt konsolidiert, vom LEI des Kindes zum LEI der Mutter. Die Art ist Hierarchie: HSBC Bank USA führt über HSBC USA Inc. und zwei Holdinggesellschaften zu HSBC Holdings plc."
+      },
+      "realcustomersGlobalId": {
+        "title": "Der LEI, ein globaler Identifikator",
+        "description": "Der <strong>lei</strong> im CRM und der von GLEIF sind ein Identifikator: Ein Datensatz mit LEI verbindet sich exakt mit dem GLEIF-Eintrag des Unternehmens, bevor ein Name verglichen wird. Der rechtliche Name bei GLEIF ist der maßgebliche Name, und die Muttergesellschaften laut GLEIF geben den Kunden eine Hierarchie, <strong>CHILD_OF</strong>."
+      },
+      "realcustomersLeiAnswer": {
+        "title": "Verbunden per LEI oder per Name",
+        "description": "Jeder CRM-Datensatz mit dem Kunden, zu dem er aufgelöst wurde. HSBC Bank USA, N.A. und Nike tragen einen LEI und verbinden sich daher exakt mit dem GLEIF-Eintrag, Score 1, obwohl die Namen bei HSBC abweichen. State Street Corporation trägt keinen: Sie verbindet sich über ihren Namen mit dem GLEIF-Eintrag. Tailspin Toys steht in keinem GLEIF-Auszug und bleibt allein ein Datensatz des CRM."
       }
     },
     "status": {
