@@ -35,7 +35,8 @@ from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.schema_gen import SchemaInput, generate_schema
 from provisa.nl.job import InMemoryJobStore, NlJob, new_job_id
-from provisa.nl.scope import schema_within, selected_scope
+from provisa.core.models import Metric
+from provisa.nl.scope import metrics_within, schema_within, selected_scope
 from tests.role_state import RoleState
 
 _ROLE = {
@@ -155,6 +156,37 @@ def test_selection_is_intersected_with_authority():
     assert selected_scope(narrow, ["sales", "hr"]) == frozenset({"sales"})
     # The no-domain domain's id is the empty string, and is a selection of its own.
     assert selected_scope(_ROLE, [""]) == frozenset({""})
+
+
+# --- metrics: a metric of metrics is scoped by the tables its references read -------------------
+
+
+def _metrics() -> list[Metric]:
+    return [
+        Metric(name="revenue", expression="SUM(orders.amount)"),
+        Metric(name="headcount", expression="COUNT(employees.id)"),
+        Metric(name="client_count", expression="COUNT(customers.id)"),
+        # Metrics of metrics: no column of their own, only metric('name') references.
+        Metric(name="revenue_per_head", expression="metric('revenue') / metric('headcount')"),
+        Metric(name="revenue_per_client", expression="metric('revenue') / metric('client_count')"),
+        # Two levels deep: reaches employees through revenue_per_head.
+        Metric(name="per_head_doubled", expression="metric('revenue_per_head') * 2"),
+    ]
+
+
+def test_a_metric_of_metrics_reading_an_unselected_table_is_out_of_scope():
+    _schema, ctx = _schema_and_ctx()
+    kept = {m.name for m in metrics_within(_metrics(), ctx, frozenset({"sales"}))}
+    assert "revenue_per_head" not in kept
+    assert "per_head_doubled" not in kept
+
+
+def test_a_metric_of_metrics_reading_only_selected_tables_is_in_scope():
+    _schema, ctx = _schema_and_ctx()
+    kept = [m.name for m in metrics_within(_metrics(), ctx, frozenset({"sales"}))]
+    assert kept == ["revenue", "client_count", "revenue_per_client"]
+    every = [m.name for m in metrics_within(_metrics(), ctx, frozenset({"sales", "hr"}))]
+    assert every == [m.name for m in _metrics()]
 
 
 def test_schema_within_drops_every_type_of_an_unselected_domain():

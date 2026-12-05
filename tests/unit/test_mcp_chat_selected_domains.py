@@ -277,7 +277,7 @@ async def test_run_sql_in_a_chat_runs_within_the_selection(monkeypatch):
     assert selected_domains.current() is None  # unbound once the call returns
 
 
-async def test_a_selection_lists_only_metrics_within_it(monkeypatch):
+async def test_a_selection_lists_only_metrics_within_it():
     state = _state(["*"])
     metric = SimpleNamespace(
         name="revenue",
@@ -300,9 +300,6 @@ async def test_a_selection_lists_only_metrics_within_it(monkeypatch):
     ]
     state.relationships = []
     state.contexts["analyst"].physical_to_sql = {}
-    monkeypatch.setattr(
-        "provisa.compiler.metric_expand.metric_reference_tables", lambda _n, _e: ["customers"]
-    )
     from provisa.api.metric_commands import list_metrics
 
     with selected_domains.within(frozenset({"sales"})):
