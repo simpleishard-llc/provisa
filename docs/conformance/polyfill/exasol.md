@@ -12,7 +12,7 @@ Rules on this page: 411, of which 258 are only the name of a rewrite function. A
 
 The rows below are made on the Conformance (functions) legs of Exasol: `exasol` on exasol/docker-db@sha256:7159d8f8ac0278a203a02260e4e6f86e06f3a987dac2f6c23bdcb1ad3bce5f76. They were last verified by run 46338523532 at 315dabb20f, on exasol. Each row prints this provenance, read from scripts/conformance/function_legs.yaml and scripts/conformance/expected/functions.json, never written by hand.
 
-288 of the grid's 650 features are native on Exasol and left out.
+290 of the grid's 652 features are native on Exasol and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: exasol. Verified on: exasol, last by run 46338523532 at 315dabb20f.</em></td><td><pre><code>array_ndims($a::anyarray)
