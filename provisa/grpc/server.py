@@ -1099,9 +1099,8 @@ class ProvisaServicer:  # REQ-045, REQ-143
             # REQ-1897: serve_cached — an opted-in request whose entry exists comes back as a
             # Route.CACHE plan read BEFORE routing, which this handler serves below.
             plan = await _govern_and_route_compiled(
-                compiled.sql,
+                compiled.pipeline_statement(),
                 role_id,
-                exec_params=compiled.params or None,
                 state=state,
                 deliver=delivery,
                 cache_hint=cache_hint_from_grpc_metadata(context.invocation_metadata()),
@@ -1545,9 +1544,8 @@ class ProvisaServicer:  # REQ-045, REQ-143
             return None
         try:
             plan = await _govern_and_route_compiled(
-                compiled.sql,
+                compiled.pipeline_statement(),
                 role_id,
-                exec_params=compiled.params or None,
                 state=state,
                 deliver=delivery,
                 cache_hint=cache_hint_from_grpc_metadata(context.invocation_metadata()),  # REQ-544
@@ -1661,9 +1659,8 @@ class ProvisaServicer:  # REQ-045, REQ-143
             return
         try:
             plan = await _govern_and_route_compiled(
-                compiled.sql,
+                compiled.pipeline_statement(),
                 role_id,
-                exec_params=compiled.params or None,
                 state=state,
                 deliver=delivery,
                 cache_hint=cache_hint_from_grpc_metadata(context.invocation_metadata()),  # REQ-544

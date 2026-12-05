@@ -490,6 +490,39 @@ class CompiledQuery:
         """The compiler's tree of this query's ``sql`` (:meth:`tree_of`)."""
         return self.tree_of(self.sql)
 
+    def statement_copy(self) -> Any:  # noqa: ANN401 -- a sqlglot statement
+        """A copy of the compiler's tree of ``sql`` (REQ-913), for a step that changes the
+        statement while the compiled query's own tree stays as it was."""
+        tree = self.statement_tree
+        if tree is None:
+            # REQ-913: every compiled statement carries its tree (sql_gen.compiled_statement); a
+            # step that rewrote ``sql`` without its tree is a defect there, never read from text.
+            raise RuntimeError(
+                f"compiled statement for {self.root_field!r} carries no tree of its SQL (REQ-913)"
+            )
+        return tree.copy()
+
+    def pipeline_statement(self) -> Any:  # noqa: ANN401 -- a sqlglot statement
+        """The statement the query pipeline takes (REQ-913): a copy of the compiler's tree of
+        ``sql`` carrying this query's bound values as its provisa-params. The copy leaves the
+        compiled query's own tree as it was, for the next request it is kept for."""
+        from provisa.compiler.params import with_params
+
+        return with_params(self.statement_copy(), list(self.params))
+
+    def count_statement(self) -> Any:  # noqa: ANN401 -- a sqlglot statement
+        """``SELECT COUNT(*) AS total FROM (<this statement>) AS _provisa_count`` as the pipeline
+        takes it (:meth:`pipeline_statement`): the rows the statement reads counted on its engine,
+        so only the count crosses the wire (REQ-028, REQ-1197)."""
+        import sqlglot.expressions as exp
+
+        from provisa.compiler.params import with_params
+
+        count = exp.select(exp.alias_(exp.Count(this=exp.Star()), "total")).from_(
+            self.statement_copy().subquery("_provisa_count")
+        )
+        return with_params(count, list(self.params))
+
     def with_sql(self, new_sql: str) -> "CompiledQuery":
         """Return a copy of this CompiledQuery with sql replaced."""
         import dataclasses

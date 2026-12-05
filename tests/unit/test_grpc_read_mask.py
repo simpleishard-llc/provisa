@@ -283,7 +283,10 @@ class TestServicerReadMask:
         govern, _sent = await _run(servicer, _request(["order_id", "amount"]), _context(), result)
 
         govern.assert_awaited_once()
-        assert _selected(govern.await_args.args[0]) == ["order_id", "amount"]
+        assert _selected(govern.await_args.args[0].sql(dialect="postgres")) == [
+            "order_id",
+            "amount",
+        ]
 
     @pytest.mark.asyncio
     async def test_json_sub_path_restricts_the_message_value(self):
@@ -292,7 +295,10 @@ class TestServicerReadMask:
         request = _request(["order_id", "order_meta.source_id"])
         govern, sent = await _run(servicer, request, _context(), result)
 
-        assert _selected(govern.await_args.args[0]) == ["order_id", "order_meta"]
+        assert _selected(govern.await_args.args[0].sql(dialect="postgres")) == [
+            "order_id",
+            "order_meta",
+        ]
         (message,) = [msg_cls.FromString(m) for m in sent]
         assert message.order_id == 7
         assert json.loads(message.order_meta) == {"source_id": "s1"}

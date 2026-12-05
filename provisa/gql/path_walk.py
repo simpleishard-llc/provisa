@@ -102,7 +102,7 @@ def _hops(
             _col("rel_id", "_r"),
             exp.alias_(_col(start, "_r"), "a", quoted=True),
             exp.alias_(_col(end, "_r"), "b", quoted=True),
-        ).from_(exp.alias_(relation.copy(), "_r"))
+        ).from_(exp.alias_(relation.copy(), "_r", table=True))
         if objects is not None:
             step = _with_objects(step, objects, forward=start == "from_id")
         if types is not None:
@@ -436,7 +436,7 @@ class SessionWalkMixin:  # REQ-348
                     exp.alias_(graph_identity(walk, nm, None), GRAPH_ID),
                     exp.alias_(_node_object(walk, nm), _NODE_OBJECT),
                     exp.alias_(_labels_of(nm), LABELS_COLUMN),
-                ).from_(exp.alias_(table, f"_{nm.type_name.lower()}"))
+                ).from_(exp.alias_(table, f"_{nm.type_name.lower()}", table=True))
             )
         if not arms:
             text = exp.DataType.build("VARCHAR")
@@ -481,7 +481,7 @@ class SessionWalkMixin:  # REQ-348
             held[via.table_name] = exp.select(
                 exp.alias_(_col(via.identity_column, "_v"), "rel_id", quoted=True),
                 exp.alias_(exp.Anonymous(this="JSON_OBJECT", expressions=props), _PROPS),
-            ).from_(exp.alias_(relation, "_v"))
+            ).from_(exp.alias_(relation, "_v", table=True))
         arms = list(held.values())
         if not arms:
             arms.append(
@@ -526,7 +526,7 @@ class SessionWalkMixin:  # REQ-348
             )
             arms[via.table_name] = (
                 exp.select(_col(via.identity_column, "_v"))
-                .from_(exp.alias_(relation, "_v"))
+                .from_(exp.alias_(relation, "_v", table=True))
                 .where(
                     exp.and_(
                         *(
@@ -617,7 +617,7 @@ class SessionWalkMixin:  # REQ-348
                 exp.alias_(_col(near, "_r"), "__near", quoted=True),
                 exp.alias_(_col(far, "_r"), "__far", quoted=True),
                 exp.alias_(exp.true() if forward else exp.false(), "__fwd", quoted=True),
-            ).from_(exp.alias_(relation.copy(), "_r"))
+            ).from_(exp.alias_(relation.copy(), "_r", table=True))
             if types is not None:
                 # Types are case-sensitive (openCypher): T2 and t2 are two types.
                 wanted = sorted(set(types))
@@ -685,7 +685,7 @@ class SessionWalkMixin:  # REQ-348
                 exp.alias_(tgt_json.copy(), tgt_col),
                 exp.alias_(_col(_PROPS, p), edge_properties_column(rel_col)),
             )
-            .from_(exp.alias_(exp.Subquery(this=steps), h))
+            .from_(exp.alias_(exp.Subquery(this=steps), h, table=True))
             .join(
                 exp.alias_(self._node_objects(walk, set()), ns),
                 on=exp.EQ(this=_col(GRAPH_ID, ns), expression=_col("__near", h)),
@@ -1009,7 +1009,7 @@ class SessionWalkMixin:  # REQ-348
                 exp.alias_(_col("b", h), "cur_id"),
                 exp.alias_(exp.Literal.number(1), "hops"),
                 exp.alias_(_bar(_col("rel_id", h)), "trail"),
-            ).from_(exp.alias_(exp.Subquery(this=hops.copy()), h))
+            ).from_(exp.alias_(exp.Subquery(this=hops.copy()), h, table=True))
             if nodes is not None:
                 seed = seed.select(
                     exp.alias_(
@@ -1030,9 +1030,9 @@ class SessionWalkMixin:  # REQ-348
                     "trail",
                 ),
             )
-            .from_(exp.alias_(exp.Table(this=exp.Identifier(this=cte_name)), t))
+            .from_(exp.alias_(exp.Table(this=exp.Identifier(this=cte_name)), t, table=True))
             .join(
-                exp.alias_(exp.Subquery(this=hops), h),
+                exp.alias_(exp.Subquery(this=hops), h, table=True),
                 on=exp.EQ(this=_col("a", h), expression=_col("cur_id", t)),
                 join_type="INNER",
             )
@@ -1064,7 +1064,7 @@ class SessionWalkMixin:  # REQ-348
             )
             walked = exp.Subquery(
                 this=exp.select(exp.Star())
-                .from_(exp.alias_(exp.Subquery(this=ranked), "_w"))
+                .from_(exp.alias_(exp.Subquery(this=ranked), "_w", table=True))
                 .where(exp.EQ(this=_col("hops"), expression=_col("__fewest")))
             )
 

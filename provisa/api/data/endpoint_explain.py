@@ -97,9 +97,8 @@ async def _graphql_plans(door: _Door, text: str, variables: Any) -> list[Any]:
         raise _invalid(exc.message) from exc
     return [
         await _govern_and_route_compiled(
-            c.sql,
+            c.pipeline_statement(),
             door.role_id,
-            exec_params=c.params or None,
             state=door.state,
             cache_hint=NO_CACHE_HINT,
             sdl_joins=True,

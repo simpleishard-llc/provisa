@@ -20,6 +20,7 @@ dialect-agnostic SQL output.
 from __future__ import annotations
 
 import pytest
+import sqlglot
 
 from provisa.gql.label_map import CypherLabelMap, NodeMapping
 from provisa.cypher.write_translator import (
@@ -109,8 +110,10 @@ def _order_map() -> CypherLabelMap:
 
 
 def _make_delete_mutation(where_sql: str = '"id" = $1') -> MutationResult:
+    sql = f'DELETE FROM "public"."persons" WHERE {where_sql} RETURNING *'
     return MutationResult(
-        sql=f'DELETE FROM "public"."persons" WHERE {where_sql} RETURNING *',
+        sql=sql,
+        statement=sqlglot.parse_one(sql, read="postgres"),
         params=[42],
         mutation_type="delete",
         table_name="persons",
@@ -120,8 +123,10 @@ def _make_delete_mutation(where_sql: str = '"id" = $1') -> MutationResult:
 
 
 def _make_update_mutation(where_sql: str = '"id" = $1') -> MutationResult:
+    sql = f'UPDATE "public"."persons" SET "name" = $2 WHERE {where_sql} RETURNING "name"'
     return MutationResult(
-        sql=f'UPDATE "public"."persons" SET "name" = $2 WHERE {where_sql} RETURNING "name"',
+        sql=sql,
+        statement=sqlglot.parse_one(sql, read="postgres"),
         params=[42, "Alice"],
         mutation_type="update",
         table_name="persons",
@@ -131,8 +136,10 @@ def _make_update_mutation(where_sql: str = '"id" = $1') -> MutationResult:
 
 
 def _make_insert_mutation() -> MutationResult:
+    sql = 'INSERT INTO "public"."persons" ("name") VALUES ($1) RETURNING "name"'
     return MutationResult(
-        sql='INSERT INTO "public"."persons" ("name") VALUES ($1) RETURNING "name"',
+        sql=sql,
+        statement=sqlglot.parse_one(sql, read="postgres"),
         params=["Bob"],
         mutation_type="insert",
         table_name="persons",

@@ -802,7 +802,7 @@ class TranslatorExprContext:
                 ),
             )
         )
-        rows = exp.select(proj).from_(exp.alias_(exp.Subquery(this=items), alias))
+        rows = exp.select(proj).from_(exp.alias_(exp.Subquery(this=items), alias, table=True))
         if pred is not None:
             rows = rows.where(pred)
         rows = rows.order_by(exp.column("_o", table=alias))

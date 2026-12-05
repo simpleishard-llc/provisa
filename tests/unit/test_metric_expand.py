@@ -12,6 +12,7 @@ import duckdb
 import pytest
 import sqlglot
 
+from tests.sql_text import entry_statement
 from provisa.compiler.compiled_query_cache import CompiledQueryCache
 from provisa.compiler.metric_expand import (
     expand_metric_calls_in_sql,
@@ -223,7 +224,7 @@ async def test_compiled_path_expands_metric_refs():
 
     with pytest.raises(ValueError, match="nope"):
         await _pipeline._govern_and_route_compiled(
-            "SELECT value FROM metrics.nope",
+            entry_statement("SELECT value FROM metrics.nope"),
             "admin",
             state=_FakeState(),
             cache_hint=NO_CACHE_HINT,

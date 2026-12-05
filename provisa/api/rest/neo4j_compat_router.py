@@ -143,13 +143,13 @@ async def neo4j_query_v2(  # REQ-345, REQ-346, REQ-347, REQ-349, REQ-350, REQ-35
 
     sql_ast = apply_graph_rewrites(sql_ast, graph_vars, label_map)
 
-    semantic_tree = make_semantic_sql(sql_ast, ctx)
-    try:
-        semantic_sql = semantic_tree.sql(dialect="postgres")
-    except Exception as exc:
-        log.exception("Cypher SQL render failed")
-        return _error_response(f"SQL generation failed: {exc}", "DatabaseError")
-    resolved_params = [body.parameters.get(name) for name in ordered_params]
+    from provisa.compiler.params import with_params
+
+    # REQ-913: the semantic statement stays the translator's tree, carrying its values; the
+    # pipeline governs it as it is.
+    statement = with_params(
+        make_semantic_sql(sql_ast, ctx), [body.parameters.get(name) for name in ordered_params]
+    )
 
     # REQ-544: the statement's `// @provisa cache` opt-in, the request's x-provisa-cache headers
     # and its Cache-Control header; two that disagree are refused, naming them.
@@ -159,9 +159,8 @@ async def neo4j_query_v2(  # REQ-345, REQ-346, REQ-347, REQ-349, REQ-350, REQ-35
         return _error_response(str(exc), "ArgumentError")
     try:
         plan = await _govern_and_route_compiled(
-            semantic_sql,
+            statement,
             role_id,
-            exec_params=resolved_params or None,
             cache_hint=cache_hint,
             # REQ-030: the statement's own `// @provisa route=...` comment.
             steward_hint=extract_directives_from_cypher_comments(body.statement).steward_hint,

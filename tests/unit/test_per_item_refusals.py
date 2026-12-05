@@ -20,6 +20,8 @@ import sqlglot
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
+from tests.sql_text import entry_parts
+
 
 def _node(label: str) -> SimpleNamespace:
     return SimpleNamespace(
@@ -94,7 +96,8 @@ async def test_graph_counts_says_a_label_any_refusal_refuses_and_counts_the_othe
 
     floor = "Source 'floored' is load-protected: it is read only from its replicas"
 
-    async def _govern(sql, role_id, **kw):
+    async def _govern(statement, role_id, **kw):
+        sql, _ = entry_parts(statement)
         if "floored" in sql:
             raise OperatorFloorError(floor)
         return SimpleNamespace(sql=sql)

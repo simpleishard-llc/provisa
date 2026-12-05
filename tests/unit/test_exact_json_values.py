@@ -28,6 +28,7 @@ from types import SimpleNamespace
 import pyarrow as pa
 import pytest
 
+from tests.sql_text import compiled_query
 from provisa.api.json_response import dumps
 from provisa.compiler.sql_types import ColumnRef
 from provisa.core.ir_types import infinite_date, infinite_timestamp, interval_value
@@ -415,7 +416,6 @@ def pipeline(monkeypatch):
 async def test_the_truncation_warning_reaches_the_request(pipeline):
     from provisa.api.data import endpoint
     from provisa.compiler.directives import CacheHint
-    from provisa.compiler.sql_types import CompiledQuery
     from provisa.core.statement_warnings import collecting
     from provisa.executor.serialize import TO_ONE_TRUNCATED
 
@@ -423,7 +423,7 @@ async def test_the_truncation_warning_reaches_the_request(pipeline):
         _col("id"),
         _col("a", nested_in="owner", cardinality="many-to-one"),
     ]
-    compiled = CompiledQuery(
+    compiled = compiled_query(
         sql="SELECT 1",
         params=[],
         root_field="orders",

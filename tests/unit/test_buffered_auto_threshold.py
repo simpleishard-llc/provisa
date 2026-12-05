@@ -18,6 +18,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from tests.sql_text import entry_statement
 from provisa.executor.redirect import Delivery, RedirectConfig, auto_delivery_for_buffered
 
 
@@ -257,9 +258,8 @@ async def _run(b, sql, params):
     from provisa.compiler.directives import NO_CACHE_HINT
 
     plan = await b.mod._govern_and_route_compiled(
-        sql,
+        entry_statement(sql, params),
         "analyst",
-        exec_params=params,
         state=b.state,
         buffered=True,
         cache_hint=NO_CACHE_HINT,
@@ -346,9 +346,8 @@ async def test_a_buffered_read_the_router_sends_to_the_engine_stays_on_the_engin
 
     with buffered.use("ENGINE", lambda sql, params: []):
         plan = await buffered.mod._govern_and_route_compiled(
-            _LOOKUP,
+            entry_statement(_LOOKUP, [7, 1]),
             "analyst",
-            exec_params=[7, 1],
             state=buffered.state,
             buffered=True,
             cache_hint=NO_CACHE_HINT,
@@ -363,7 +362,7 @@ async def test_an_unbuffered_direct_read_is_not_probed(buffered):
 
     with buffered.use("DIRECT", lambda sql, params: [(1,)]):
         plan = await buffered.mod._govern_and_route_compiled(
-            "SELECT o.id FROM sales.orders o",
+            entry_statement("SELECT o.id FROM sales.orders o"),
             "analyst",
             state=buffered.state,
             cache_hint=NO_CACHE_HINT,
@@ -441,9 +440,8 @@ async def test_a_direct_read_issues_no_control_plane_statement(buffered, monkeyp
         )
         for _ in range(3):
             plan = await buffered.mod._govern_and_route_compiled(
-                _LOOKUP,
+                entry_statement(_LOOKUP, [7, 1]),
                 "analyst",
-                exec_params=[7, 1],
                 state=state,
                 cache_hint=NO_CACHE_HINT,
                 sdl_joins=True,

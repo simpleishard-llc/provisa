@@ -29,6 +29,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import select
 
+from tests.sql_text import entry_statement
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.core.schema_org import domains as domains_t
 from provisa.core.schema_org import registered_tables as registered_tables_t
@@ -191,7 +192,7 @@ async def test_a_view_backed_query_reads_the_views_sql_never_a_bare_view(demo_or
 
     state, _rt = demo_org
     plan = await _pipeline._govern_and_route_compiled(
-        'SELECT * FROM "sales_analytics"."order_totals"',
+        entry_statement('SELECT * FROM "sales_analytics"."order_totals"'),
         "org_admin",
         state=state,
         cache_hint=NO_CACHE_HINT,

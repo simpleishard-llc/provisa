@@ -131,7 +131,9 @@ def kept_label_map(
 class CypherTranslation:
     """One admitted Cypher read, translated: everything a request needs short of its own values."""
 
-    semantic_sql: str
+    # REQ-913: the semantic statement as the translator built it, the tree the pipeline governs.
+    # Shared by every request it is kept for: never changed (:meth:`statement` copies it).
+    semantic: Any
     # $name parameters in the positional order the SQL binds them.
     ordered_params: tuple[str, ...]
     # Every $name the statement references: each request must supply all of them.
@@ -147,6 +149,13 @@ class CypherTranslation:
 
         bind_params(list(self.param_names), params)
         return [bindable(params.get(name)) for name in self.ordered_params]
+
+    def statement(self, values: list[Any]) -> Any:  # noqa: ANN401 -- a sqlglot statement
+        """This request's statement: a copy of the semantic tree carrying ``values`` (from
+        :meth:`bind`) as its provisa-params, the form the pipeline takes (REQ-913)."""
+        from provisa.compiler.params import with_params
+
+        return with_params(self.semantic.copy(), values)
 
 
 def parameter_shape(params: dict[str, Any]) -> list[tuple[str, ...]]:

@@ -39,6 +39,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from tests.sql_text import entry_statement, compiled_query
 from provisa.api.errors import ApiError, RowLevelFilterRequired
 from provisa.compiler.pk_bounds import FilterBound
 from provisa.audit.context import audit_identity_scope
@@ -140,7 +141,7 @@ async def test_bolt_refuses_an_unfiltered_read_instead_of_replicating_the_node_s
     """D3 symptom 3: Bolt's engine path (the compiled stage) copied every node of the label."""
     with pytest.raises(RowLevelFilterRequired) as refused:
         await _pipeline._govern_and_route_compiled(
-            "SELECT o.id FROM sales.orders o LIMIT 1",
+            entry_statement("SELECT o.id FROM sales.orders o LIMIT 1"),
             "analyst",
             state=planning,
             buffered=True,
@@ -160,7 +161,7 @@ async def test_a_cached_answer_does_not_stand_in_for_the_refusal(planning, monke
         await _pipeline._govern_and_route(sql, "analyst", serve_cached=True)
     with pytest.raises(RowLevelFilterRequired):
         await _pipeline._govern_and_route_compiled(
-            "SELECT o.id FROM sales.orders o LIMIT 1",
+            entry_statement("SELECT o.id FROM sales.orders o LIMIT 1"),
             "analyst",
             state=planning,
             cache_hint=cache_hint_for("sql", sql),
@@ -183,9 +184,8 @@ async def test_a_cached_answer_does_not_stand_in_for_the_refusal(planning, monke
 async def test_a_read_that_binds_the_key_is_planned_on_both_stages(planning, sql, params):
     raw = await _pipeline._govern_and_route(sql, "analyst", params=params)
     compiled = await _pipeline._govern_and_route_compiled(
-        sql,
+        entry_statement(sql, params),
         "analyst",
-        exec_params=params,
         state=planning,
         cache_hint=NO_CACHE_HINT,
         sdl_joins=True,
@@ -198,13 +198,13 @@ async def test_a_graphql_field_is_refused_before_its_cache_and_its_route(plannin
     cache is never read for it; the route decides the refusal (a federated read is refused)."""
     from provisa.api.data import endpoint
     from provisa.compiler.directives import CacheHint
-    from provisa.compiler.sql_types import ColumnRef, CompiledQuery
+    from provisa.compiler.sql_types import ColumnRef
 
     planning.mv_registry = SimpleNamespace(get_fresh=lambda: [])
     cache_read = AsyncMock(return_value=(None, ()))
     monkeypatch.setattr(_pipeline, "_cached_before_routing", cache_read)
     routed = _pipeline._optimize_and_route  # the fixture's stand-in, restored by the fixture
-    compiled = CompiledQuery(
+    compiled = compiled_query(
         sql='SELECT "t0"."id" FROM "sales"."orders" AS "t0" LIMIT 100',
         params=[],
         root_field="orders",
@@ -240,7 +240,7 @@ async def test_a_direct_unfiltered_read_is_planned_live_with_no_bound(planning, 
     ):
         raw = await _pipeline._govern_and_route(sql, "analyst", serve_cached=True)
         compiled = await _pipeline._govern_and_route_compiled(
-            "SELECT o.id FROM sales.orders o LIMIT 1",
+            entry_statement("SELECT o.id FROM sales.orders o LIMIT 1"),
             "analyst",
             state=planning,
             cache_hint=cache_hint_for("sql", sql),
