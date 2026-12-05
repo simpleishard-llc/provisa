@@ -45,6 +45,7 @@ from provisa.mv import hold_checks, preflight_services
 from provisa.mv.preflight import Decision, PreflightContractError, Verdict, run_preflight
 from provisa.mv.preflight_eval import evaluate_streams, make_rows_evaluator
 from provisa.security import sandbox_egress
+from tests.helpers import RendersTrees
 
 pytestmark = pytest.mark.unit
 
@@ -178,10 +179,12 @@ def _ctx(**fields) -> NodeContext:
     )
 
 
-class _Engine:
-    """An engine that streams ``batches`` for every input."""
+class _Engine(RendersTrees):
+    """An engine that streams ``batches`` for every input; each input's read is written as its
+    tree in the engine's dialect (REQ-913)."""
 
     name = "test-engine"
+    dialect = "duckdb"
 
     def __init__(self, batches):
         self._batches = batches
