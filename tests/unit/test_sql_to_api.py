@@ -610,7 +610,7 @@ async def test_endpoint_having_has_no_cypher_or_sparql(convert):
         convert, "select region, count(*) from sales.orders group by region having count(*) > 1"
     )
     assert body["graphql"]["query"] is not None
-    assert body["cypher"]["clause"] == "COUNT(*) > 1"
+    assert body["cypher"]["clause"] == "HAVING COUNT(*) > 1"
     assert body["sparql"] == body["cypher"]
 
 
