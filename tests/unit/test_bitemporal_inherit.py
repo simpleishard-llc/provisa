@@ -223,8 +223,9 @@ class World:
         )
         self.registry.register(self.mv)
         self.target = _target_ref(self.mv)
-        self._stamps = iter(timestamp_node(dt.datetime.fromisoformat(s)) for s in (S1, S2, S3, S4))
-        monkeypatch.setattr(refresh_mod, "_stamp", lambda _system_ts: next(self._stamps))
+        self._stamps = iter(dt.datetime.fromisoformat(s) for s in (S1, S2, S3, S4))
+        # The wall clock a live refresh stamps with; a sealed build stamps its calendar's close.
+        monkeypatch.setattr(refresh_mod, "_now", lambda: next(self._stamps))
 
         async def _execute_plan(plan):
             cur = self.con.execute(plan.physical_sql)

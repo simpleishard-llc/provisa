@@ -427,19 +427,17 @@ def test_a_prepared_source_hands_out_only_the_workers_it_runs():
 async def test_a_probe_of_a_views_shape_runs_no_column_transform(dialect):
     """The boot's probe of a view's columns asks for its shape alone: typed, and no rows, so the
     function is not called (and no model call made) to answer it."""
-    import sqlglot
-
     from provisa.mv.governed_build import _transformed_shape_sql
 
     async def shape():
         return [("id", "bigint"), ("street", "text")]
 
-    sql = await _transformed_shape_sql(
+    tree = await _transformed_shape_sql(
         SimpleNamespace(id="view-clean"),
         SimpleNamespace(result_shape=shape),
         SimpleNamespace(dialect=dialect),
     )
-    tree = sqlglot.parse_one(sql, read=dialect)
+    sql = tree.sql(dialect=dialect)
     assert [s.alias_or_name for s in tree.selects] == ["id", "street"]
     assert "FALSE" in sql.upper() and "CLEAN" not in sql.upper()
 
