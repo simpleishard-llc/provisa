@@ -15,10 +15,11 @@ shape a pattern takes. A LIKE with no exact regex is refused, never written appr
 # Requirements: REQ-351, REQ-2135
 
 import pytest
+import sqlglot
 
 from provisa.cypher.sql_to_cypher_helpers import (
     UntranslatableSubquery,
-    _sql_to_cypher_expr,
+    cypher_expr,
     like_regex,
 )
 from tests.unit import permits_on_duckdb as permits
@@ -37,6 +38,11 @@ _ADDRESSES = [
     "back\\slash",
     "",
 ]
+
+
+def _cypher(sql_expr: str) -> str:
+    """The SQL expression ``sql_expr`` written as Cypher, from its syntax tree."""
+    return cypher_expr(sqlglot.parse_one(sql_expr, read="postgres"))
 
 
 @pytest.fixture(scope="module")
@@ -91,14 +97,41 @@ def test_the_regex_of_each_pattern_character():
 
 def test_a_like_with_no_exact_regex_is_refused():
     with pytest.raises(UntranslatableSubquery, match="ESCAPE"):
-        _sql_to_cypher_expr("t.a LIKE 'x!%' ESCAPE '!'")
+        _cypher("t.a LIKE 'x!%' ESCAPE '!'")
     with pytest.raises(UntranslatableSubquery, match="no literal"):
-        _sql_to_cypher_expr("t.a LIKE t.b")
+        _cypher("t.a LIKE t.b")
     with pytest.raises(UntranslatableSubquery, match="ending in its escape"):
-        _sql_to_cypher_expr("t.a LIKE 'x\\'")
+        _cypher("t.a LIKE 'x\\'")
 
 
 def test_a_string_literal_is_written_as_cypher_writes_it():
     # Its characters are its value: a quote escaped as Cypher escapes it, and nothing in it read
     # as SQL (TRUE stays TRUE, a quoted word keeps its quotes).
-    assert _sql_to_cypher_expr("t.\"a\" = 'it''s TRUE \"x\"'") == "t.a = 'it\\'s TRUE \"x\"'"
+    assert _cypher("t.\"a\" = 'it''s TRUE \"x\"'") == "t.a = 'it\\'s TRUE \"x\"'"
+
+
+def test_an_ilike_with_an_escape_clause_is_refused():
+    with pytest.raises(UntranslatableSubquery, match="ILIKE with an ESCAPE"):
+        _cypher("t.a ILIKE 'x!%' ESCAPE '!'")
+
+
+def test_a_lowered_pattern_is_matched_lowered():
+    # How a GraphQL ilike compiles: LIKE LOWER('p').
+    assert _cypher("LOWER(t.a) LIKE LOWER('Oak%')") == "LOWER(t.a) =~ '(?s)^oak.*$'"
+
+
+def test_a_not_like_is_the_negated_match():
+    # NOT LIKE is one node; its Cypher is the negated =~, never "x NOT =~".
+    assert _cypher("t.a NOT LIKE 'x%'") == "NOT t.a =~ '(?s)^x.*$'"
+    assert _cypher("t.a NOT ILIKE 'x%'") == "NOT t.a =~ '(?is)^x.*$'"
+
+
+def test_only_a_boolean_is_written_in_lower_case():
+    # TRUE as a value is Cypher's true; the same letters in a name are the name.
+    assert _cypher("t.IS_TRUE_FLAG = TRUE AND t.b IS NOT FALSE") == (
+        "t.IS_TRUE_FLAG = true AND NOT t.b IS false"
+    )
+
+
+def test_a_name_of_word_characters_is_unquoted_and_any_other_kept_quoted():
+    assert _cypher('"t"."plain_1" = "t"."with space"') == 't.plain_1 = t."with space"'
