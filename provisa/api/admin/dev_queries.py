@@ -148,6 +148,7 @@ def _decide_transpile(  # REQ-066, REQ-067, REQ-068, REQ-152, REQ-229, REQ-030
     from provisa.fakes.read_sql import reads_fakes
     from provisa.transpiler.router import Route, decide_route
     from provisa.transpiler.transpile import transpile
+    from provisa.federation.typed_transpile import direct_engine_kind
 
     has_json_extract = "->>" in compiled.sql
     decision = decide_route(
@@ -171,7 +172,12 @@ def _decide_transpile(  # REQ-066, REQ-067, REQ-068, REQ-152, REQ-229, REQ-030
         else None
     )
     direct_sql = (
-        transpile(compiled.sql, decision.dialect, generated=True)
+        transpile(
+            compiled.sql,
+            decision.dialect,
+            generated=True,
+            engine_kind=direct_engine_kind(decision.dialect),  # REQ-2236
+        )
         if decision.route == Route.DIRECT and decision.dialect
         else None
     )
