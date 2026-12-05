@@ -27,12 +27,12 @@ from __future__ import annotations
 
 import sqlglot.expressions as exp
 
-from provisa.transpiler.bind_style import BoundStatement
+from provisa.transpiler.bind_style import QMARK, BoundStatement
 
 from provisa.security.sandbox_egress import pinned_source
 
 import asyncio
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import aclosing
 
 from provisa.core.source_type_descriptor import types_with
@@ -95,16 +95,6 @@ def _projection_nodes(table: Any, dialect_of: Callable[[], str | None]) -> list[
             "and its source has no SQL dialect to read it in"
         )
     return list(source_projection(own, dialect))
-
-
-def _projection(table: Any, dialect_of: Callable[[], str | None]) -> str:
-    """:func:`_projection_nodes` written in the dialect the read is sent in, for the engine's
-    table source (``replica_source.EngineTableSource``), which takes its select list as text."""
-    nodes = _projection_nodes(table, dialect_of)
-    if isinstance(nodes[0], exp.Star):
-        return "*"
-    dialect = dialect_of()
-    return ", ".join(node.sql(dialect=dialect) for node in nodes)
 
 
 _COMMITTED = "source_committed_at"  # federation/commit_time.SOURCE_COMMITTED_AT
@@ -177,6 +167,16 @@ def _no_commit_time() -> exp.Expr:
     return exp.alias_(exp.cast(exp.null(), exp.DataType.build("TIMESTAMP")), _COMMITTED)
 
 
+def _quoted(predicate: exp.Expr | None) -> exp.Expr | None:
+    """A landing filter (REQ-2062) with every name quoted, changed in place: a column named as a
+    keyword of the reader's SQL (year, month, date in Calcite's) is read as that keyword
+    unquoted, and ``landing_filter.check`` holds each name to a column's own."""
+    if predicate is not None:
+        for name in predicate.find_all(exp.Identifier):
+            name.set("quoted", True)
+    return predicate
+
+
 def _direct_landing_read(
     pools: Any, source: Any, table: Any, committed_at: exp.Expr | None
 ) -> BoundStatement:
@@ -191,10 +191,8 @@ def _direct_landing_read(
     if committed_at is not None:
         items = [*items, committed_at]
     tree = exp.select(*items).from_(direct_relation(table, dialect))
-    predicate = landing_filter.predicate(table)
+    predicate = _quoted(landing_filter.predicate(table))
     if predicate is not None:
-        for name in predicate.find_all(exp.Identifier):
-            name.set("quoted", True)
         tree = tree.where(predicate)
     return direct_statement(pools, source.id, tree)
 
@@ -356,7 +354,7 @@ class SourceRowLoader:
         source = pinned_source(source)
 
         from provisa.compiler.naming import source_to_catalog
-        from provisa.core.landing_filter import where as landing_where
+        from provisa.core import landing_filter
         from provisa.core.operator_floor import floor_setting
         from provisa.executor.direct import open_direct_stream
         from provisa.federation.replica_source import (
@@ -429,17 +427,22 @@ class SourceRowLoader:
                 f"source type {stype!r} has no engine-scannable table and no adapter row-fetch "
                 f"is wired (source {source.id!r})"
             )
-        ref = f'"{source_to_catalog(source.id)}"."{table.schema_name}"."{table.table_name}"'
-        projection = _projection(table, lambda: self._engine.dialect)
+        relation = exp.table_(
+            table.table_name,
+            db=table.schema_name,
+            catalog=source_to_catalog(source.id),
+            quoted=True,
+        )
+        projection = _projection_nodes(table, lambda: self._engine.dialect)
         if carries:
             # Read through the engine, the row's commit time is out of sight: empty (REQ-1163).
-            projection += f", CAST(NULL AS TIMESTAMP) AS {_COMMITTED}"
+            projection.append(_no_commit_time())
         return EngineTableSource(
             self._engine,
-            ref,
+            relation,
             in_place=engine_attaches(self._engine, reach_type(source, self._engine)),
             projection=projection,
-            where=landing_where(table, lambda: self._engine.dialect),  # REQ-2062
+            where=_quoted(landing_filter.predicate(table)),  # REQ-2062
         )
 
     async def load_keys(
@@ -712,41 +715,80 @@ def make_sqlite_loader() -> AdapterLoader:
         # it is resolved here, at use. REQ-1997: a {files}/... path is read where it resolves.
         return resolve_path(resolve_secrets(path))
 
-    def _from(source: Any, table: Any, remote: dict | None) -> str:
+    def _select(table: Any, columns: list[str], remote: dict | None) -> exp.Select:
+        """The SELECT of ``columns``: from the file's own table, or from the table of the
+        scratch connection's attach of a remote file."""
         if remote is None:
-            return f'"{table.table_name}"'
-        return f'"{remote["raw_alias"]}"."main"."{table.table_name}"'
+            return _scratch_select(columns, exp.table_(table.table_name, quoted=True))
+        return _scratch_select(columns, _attached(remote, "main", table.table_name))
 
     async def _load(source: Any, table: Any) -> list[dict]:
         path = _path(source)
         columns = [c.name for c in table.columns if getattr(c, "native_filter_type", None) is None]
         if not columns:
             return []
-        select = ", ".join(f'"{c}"' for c in columns)
         remote = _remote(source)
-        sql = f"SELECT {select} FROM {_from(source, table, remote)}"
+        tree = _select(table, columns, remote)
         if remote is not None:
-            return await asyncio.to_thread(_duckdb_extension_scratch_read, remote, sql)
-        return await asyncio.to_thread(connector_sqlite.execute_sync, path, sql)
+            return await asyncio.to_thread(
+                _duckdb_extension_scratch_read, remote, _scratch_statement(tree)
+            )
+        return await asyncio.to_thread(connector_sqlite.execute_sync, path, _sqlite_text(tree))
 
     def _replica_source(source: Any, table: Any, columns: list[tuple[str, str]]) -> Any:
         from provisa.federation.replica_source import BlockingCursorSource
 
         path = _path(source)
-        select = ", ".join(f'"{name}"' for name, _ in columns)
         remote = _remote(source)
-        sql = f"SELECT {select} FROM {_from(source, table, remote)}"
+        tree = _select(table, [name for name, _ in columns], remote)
         if remote is not None:
+            statement = _scratch_statement(tree)
             return BlockingCursorSource(
-                lambda batch_rows: _duckdb_extension_scratch_batches(remote, sql, batch_rows),
+                lambda batch_rows: _duckdb_extension_scratch_batches(remote, statement, batch_rows),
                 columns,
             )
+        text = _sqlite_text(tree)
         return BlockingCursorSource(
-            lambda batch_rows: connector_sqlite.iter_row_batches(path, sql, batch_rows), columns
+            lambda batch_rows: connector_sqlite.iter_row_batches(path, text, batch_rows), columns
         )
 
     _load.replica_source = _replica_source  # type: ignore[attr-defined]
     return _load
+
+
+def _scratch_select(columns: list[str], relation: exp.Expr) -> exp.Select:
+    """The scratch read of ``columns`` (each quoted) from ``relation``, as a tree."""
+    return exp.select(*(exp.column(c, quoted=True) for c in columns)).from_(relation)
+
+
+def _attached(details: dict, schema: str, table: str) -> exp.Table:
+    """``schema.table`` of the scratch connection's attach (``details["raw_alias"]``)."""
+    return exp.table_(table, db=schema, catalog=details["raw_alias"], quoted=True)
+
+
+def _scratch_statement(
+    tree: exp.Expr,
+    values: Sequence[object] = (),  # object-ok: the statement's bound values
+) -> BoundStatement:
+    """``tree`` written for the scratch DuckDB connection's ``?`` binding with ``values``
+    (``$1`` first) at the one render (REQ-913): no value is written into its text."""
+    from provisa.transpiler.transpile import Lowered
+
+    return Lowered(tree, "duckdb", quote_identifiers=True).bound(QMARK, values)
+
+
+def _sqlite_text(tree: exp.Expr) -> str:
+    """``tree``, a read with no values, written once for the stdlib SQLite driver (REQ-913)."""
+    from provisa.transpiler.transpile import Lowered
+
+    return Lowered(tree, "sqlite", quote_identifiers=True).text()
+
+
+def _run(conn: Any, statement: BoundStatement) -> Any:  # noqa: ANN401 -- a DuckDB cursor
+    """``statement`` run on the scratch DuckDB connection, its values bound by ``?``."""
+    if statement.values and statement.style != QMARK:
+        raise TypeError(f"a {statement.style} statement was sent to the scratch DuckDB connection")
+    return conn.execute(statement.text, list(statement.values))
 
 
 def _scratch_attach(conn: Any, connector_details: dict) -> None:
@@ -770,13 +812,14 @@ def _scratch_detach(conn: Any, connector_details: dict) -> None:
     """DETACH what :func:`_scratch_attach` attached, before the scratch connection closes: the
     mssql extension keeps its pools in a process-wide registry that only a DETACH empties, so a
     close alone leaves the pool's sessions signed in to the server (R511-S6A)."""
-    from provisa.federation.duckdb_quoting import ident
-
     if "attach" in connector_details:
-        conn.execute(f"DETACH {ident(connector_details['raw_alias'])}")
+        detach = exp.Detach(this=exp.to_identifier(connector_details["raw_alias"], quoted=True))
+        _run(conn, _scratch_statement(detach))
 
 
-def _duckdb_extension_scratch_read(connector_details: dict, select_sql: str) -> list[dict]:
+def _duckdb_extension_scratch_read(
+    connector_details: dict, statement: BoundStatement
+) -> list[dict]:
     """Read rows through a THROWAWAY in-memory DuckDB connection ATTACHed via a community
     extension's own ``details()`` DDL (REQ-1730) — for a source type DuckDB reaches only by
     extension (firebird, airport) and no other engine reaches at all, this is the only available
@@ -791,7 +834,7 @@ def _duckdb_extension_scratch_read(connector_details: dict, select_sql: str) -> 
     try:
         _scratch_attach(conn, connector_details)
         try:
-            cursor = conn.execute(select_sql)
+            cursor = _run(conn, statement)
             columns = [d[0] for d in cursor.description]
             return [dict(zip(columns, row)) for row in cursor.fetchall()]
         finally:
@@ -801,7 +844,7 @@ def _duckdb_extension_scratch_read(connector_details: dict, select_sql: str) -> 
 
 
 def _duckdb_extension_scratch_batches(
-    connector_details: dict, select_sql: str, batch_rows: int
+    connector_details: dict, statement: BoundStatement, batch_rows: int
 ) -> Any:  # REQ-1915
     """:func:`_duckdb_extension_scratch_read` a batch at a time: the same throwaway connection,
     its cursor fetched ``batch_rows`` rows per step, closed when the iteration ends."""
@@ -811,7 +854,7 @@ def _duckdb_extension_scratch_batches(
     try:
         _scratch_attach(conn, connector_details)
         try:
-            cursor = conn.execute(select_sql)
+            cursor = _run(conn, statement)
             names = [d[0] for d in cursor.description]
             while True:
                 chunk = cursor.fetchmany(batch_rows)
@@ -882,38 +925,42 @@ def make_file_loader(source_type: str) -> AdapterLoader:
     scratch DuckDB connection, with the reader the DuckDB engine's own scanner view uses -- for a
     source floored to its replica (:func:`_floored_file_loader`), as a sqlite file is read by
     :func:`make_sqlite_loader`."""
-    from provisa.compiler.sql_literals import sql_literal
     from provisa.core.org_files import resolve_path
     from provisa.core.secrets import resolve_secrets
     from provisa.federation.connector_duckdb import file_location_details
 
     reader = _FILE_READERS[source_type]
 
-    def _plan(source: Any, columns: list[str]) -> tuple[dict, str]:
-        """The scratch connection's location needs and the SELECT of ``columns`` from the file."""
+    def _plan(source: Any, columns: list[str]) -> tuple[dict, BoundStatement]:
+        """The scratch connection's location needs and the SELECT of ``columns`` from the file,
+        its path the reader's bound value (REQ-913)."""
         path = getattr(source, "path", None)
         if not path:
             raise ValueError(f"{source_type} source {source.id!r} has no path")
         # REQ-1919: the path is kept as written and resolved at use; REQ-1997: {files}/... is read
         # where it resolves.
-        located = sql_literal(resolve_path(resolve_secrets(path)), "duckdb")
-        select = ", ".join(f'"{c}"' for c in columns)
-        return file_location_details(source), f"SELECT {select} FROM {reader}({located})"
+        located = resolve_path(resolve_secrets(path))
+        scan = exp.Table(
+            this=exp.Anonymous(this=reader, expressions=[exp.Parameter(this=exp.Literal.number(1))])
+        )
+        return file_location_details(source), _scratch_statement(
+            _scratch_select(columns, scan), [located]
+        )
 
     async def _load(source: Any, table: Any) -> list[dict]:
         columns = [c.name for c in table.columns if getattr(c, "native_filter_type", None) is None]
         if not columns:
             return []
-        details, sql = _plan(source, columns)
-        return await asyncio.to_thread(_duckdb_extension_scratch_read, details, sql)
+        details, statement = _plan(source, columns)
+        return await asyncio.to_thread(_duckdb_extension_scratch_read, details, statement)
 
     def _replica_source(source: Any, table: Any, columns: list[tuple[str, str]]) -> Any:
         from provisa.federation.replica_source import BlockingCursorSource
 
         del table  # a file source's one table is the file
-        details, sql = _plan(source, [name for name, _ in columns])
+        details, statement = _plan(source, [name for name, _ in columns])
         return BlockingCursorSource(
-            lambda batch_rows: _duckdb_extension_scratch_batches(details, sql, batch_rows),
+            lambda batch_rows: _duckdb_extension_scratch_batches(details, statement, batch_rows),
             columns,
         )
 
@@ -929,7 +976,7 @@ def make_firebird_loader() -> AdapterLoader:
     from provisa.core.secrets import resolve_secrets
     from provisa.federation.connector_duckdb import DuckDBFirebirdConnector
 
-    def _plan(source: Any, table: Any, columns: list[str]) -> tuple[dict, str]:
+    def _plan(source: Any, table: Any, columns: list[str]) -> tuple[dict, BoundStatement]:
         """The scratch connection's ATTACH details and the SELECT of ``columns``."""
         connector = DuckDBFirebirdConnector()
         # registered_sources() (registry_view.py) returns the PERSISTED password reference
@@ -948,28 +995,30 @@ def make_firebird_loader() -> AdapterLoader:
             else source
         )
         details = connector.details(resolved_source)
-        select = ", ".join(f'"{c}"' for c in columns)
-        sql = f'SELECT {select} FROM "{details["raw_alias"]}"."{table.schema_name}"."{table.table_name}"'
+        statement = _scratch_statement(
+            _scratch_select(columns, _attached(details, table.schema_name, table.table_name))
+        )
         details = {
             **details,
             "extension": connector.extension,
             "install_from_community": connector.install_from_community,
         }
-        return details, sql
+        return details, statement
 
     async def _load(source: Any, table: Any) -> list[dict]:
         columns = [c.name for c in table.columns if getattr(c, "native_filter_type", None) is None]
         if not columns:
             return []
-        details, sql = _plan(source, table, columns)
-        return await asyncio.to_thread(_duckdb_extension_scratch_read, details, sql)
+        details, statement = _plan(source, table, columns)
+        return await asyncio.to_thread(_duckdb_extension_scratch_read, details, statement)
 
     def _replica_source(source: Any, table: Any, columns: list[tuple[str, str]]) -> Any:
         from provisa.federation.replica_source import BlockingCursorSource
 
-        details, sql = _plan(source, table, [name for name, _ in columns])
+        details, statement = _plan(source, table, [name for name, _ in columns])
         return BlockingCursorSource(
-            lambda batch_rows: _duckdb_extension_scratch_batches(details, sql, batch_rows), columns
+            lambda batch_rows: _duckdb_extension_scratch_batches(details, statement, batch_rows),
+            columns,
         )
 
     _load.replica_source = _replica_source  # type: ignore[attr-defined]
@@ -983,32 +1032,34 @@ def make_airport_loader() -> AdapterLoader:
     other engine."""
     from provisa.federation.connector_duckdb import DuckDBAirportConnector
 
-    def _plan(source: Any, table: Any, columns: list[str]) -> tuple[dict, str]:
+    def _plan(source: Any, table: Any, columns: list[str]) -> tuple[dict, BoundStatement]:
         """The scratch connection's ATTACH details and the SELECT of ``columns``."""
         connector = DuckDBAirportConnector()
         details = connector.details(source)
-        select = ", ".join(f'"{c}"' for c in columns)
-        sql = f'SELECT {select} FROM "{details["raw_alias"]}"."{table.schema_name}"."{table.table_name}"'
+        statement = _scratch_statement(
+            _scratch_select(columns, _attached(details, table.schema_name, table.table_name))
+        )
         details = {
             **details,
             "extension": connector.extension,
             "install_from_community": connector.install_from_community,
         }
-        return details, sql
+        return details, statement
 
     async def _load(source: Any, table: Any) -> list[dict]:
         columns = [c.name for c in table.columns if getattr(c, "native_filter_type", None) is None]
         if not columns:
             return []
-        details, sql = _plan(source, table, columns)
-        return await asyncio.to_thread(_duckdb_extension_scratch_read, details, sql)
+        details, statement = _plan(source, table, columns)
+        return await asyncio.to_thread(_duckdb_extension_scratch_read, details, statement)
 
     def _replica_source(source: Any, table: Any, columns: list[tuple[str, str]]) -> Any:
         from provisa.federation.replica_source import BlockingCursorSource
 
-        details, sql = _plan(source, table, [name for name, _ in columns])
+        details, statement = _plan(source, table, [name for name, _ in columns])
         return BlockingCursorSource(
-            lambda batch_rows: _duckdb_extension_scratch_batches(details, sql, batch_rows), columns
+            lambda batch_rows: _duckdb_extension_scratch_batches(details, statement, batch_rows),
+            columns,
         )
 
     _load.replica_source = _replica_source  # type: ignore[attr-defined]
