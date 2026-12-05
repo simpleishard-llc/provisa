@@ -423,6 +423,12 @@ class UniqueConstraintType:  # REQ-1093
 
 
 @strawberry.type
+class ComputedColumnType:  # REQ-2378
+    name: str
+    expression: str
+
+
+@strawberry.type
 class LiveOutputConfigType:  # REQ-565
     type: str  # "sse" | "kafka"
     topic: str | None = None
@@ -585,6 +591,8 @@ class RegisteredTableType:  # REQ-013, REQ-014, REQ-016, REQ-135
     unique_constraints: list[UniqueConstraintType] = strawberry.field(
         default_factory=list
     )  # REQ-1093
+    # REQ-2378: its computed columns, each a scalar SQL expression over the row's own columns.
+    computed_columns: list[ComputedColumnType] = strawberry.field(default_factory=list)
     api_endpoint: str | None = None
     # Why the table's OpenAPI source names no endpoint: its document could not be read.
     api_endpoint_error: str | None = None
@@ -1516,6 +1524,12 @@ class UniqueConstraintInput:  # REQ-1093
 
 
 @strawberry.input
+class ComputedColumnInput:  # REQ-2378
+    name: str
+    expression: str
+
+
+@strawberry.input
 class LiveOutputConfigInput:  # REQ-565
     type: str  # "sse" | "kafka"
     topic: str | None = None
@@ -1570,6 +1584,9 @@ class TableInput:  # REQ-013, REQ-016, REQ-133, REQ-135, REQ-252
     unique_constraints: list[UniqueConstraintInput] = strawberry.field(
         default_factory=list
     )  # REQ-1093
+    # REQ-2378: the table's computed columns, checked against its columns when it is saved. Left
+    # out, a registration declares none and an update keeps the stored ones; [] clears them.
+    computed_columns: list[ComputedColumnInput] | None = strawberry.UNSET
     view_sql: str | None = None
     # REQ-1921: the region the table's data lives in. Left out, a new table starts in its
     # source's region, else the connected one (a view: the connected one); null = no region.

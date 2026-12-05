@@ -308,6 +308,8 @@ registered_tables = Table(
     Column("probe_type", Text),  # REQ-982: input-probe method; NULL = resolve per source class
     # REQ-1093: table-level UNIQUE constraints — [{name, columns:[...]}], seeded from source introspection.
     Column("unique_constraints", JSON, nullable=False, default=list, server_default="[]"),
+    # REQ-2378: computed columns -- [{name, expression}], scalar SQL over the row's own columns.
+    Column("computed_columns", JSON, nullable=False, default=list, server_default="[]"),
     Column("view_sql", Text),
     # REQ-1443: the data-quality contract a checker table's rows are the scan results of.
     Column("dq_contract", Text),

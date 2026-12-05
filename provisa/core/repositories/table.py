@@ -615,6 +615,7 @@ async def _upsert(
         "unique_constraints": [
             u.model_dump() for u in getattr(table, "unique_constraints", [])
         ],  # REQ-1093
+        "computed_columns": [c.model_dump() for c in table.computed_columns],  # REQ-2378
         "view_sql": getattr(table, "view_sql", None),
         "dq_contract": getattr(table, "dq_contract", None),  # REQ-1443
         "dq_rules": getattr(table, "dq_rules", None),  # REQ-1443 clause 10
@@ -692,6 +693,7 @@ async def _upsert(
         "description",
         "watermark_column",
         "unique_constraints",  # REQ-1093
+        "computed_columns",  # REQ-2378
         "view_sql",
         "dq_contract",  # REQ-1443
         "dq_rules",  # REQ-1443 clause 10
