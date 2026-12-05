@@ -522,7 +522,10 @@ class SqlAlchemyFederationRuntime:  # REQ-825, REQ-840, REQ-905
         await loop.run_in_executor(None, _run)
 
     def close(self) -> None:
-        self._con.close()
+        # run() and the cache terminal's isolated_sync session use the one held connection under
+        # _con_lock; closing it outside the lock would close it under a statement in flight.
+        with self._con_lock:
+            self._con.close()
         self._sa.dispose()
 
 

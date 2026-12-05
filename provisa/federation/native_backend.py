@@ -1222,7 +1222,9 @@ class NativeEngineBackend(EngineBackend):
         attached. Cache writes land in the store — never the engine's transient storage. A missing
         store errors at attach (the engine invariant). Yields an :class:`EngineSession`, never the
         raw physical-driver connection — the runtime's connection is shared/persistent, so the
-        session is not closed on exit.
+        session is not closed on exit. On a runtime that serializes its one connection, the
+        session holds that connection for the whole block, so the block runs no ``run()`` of its
+        own and awaits nothing.
 
         REQ-1901: an embedded DuckDB-file store is never ATTACHed on the runtime connection, so
         ``mat_store`` does not exist there; the session then runs every cache statement against
@@ -1235,9 +1237,20 @@ class NativeEngineBackend(EngineBackend):
         if broker is not None:
             yield StoreBrokerSession(broker)
             return
-        yield EngineSession(
+        session = EngineSession(
             rt.connection, dialect=self.dialect, placeholder=self._cache_bind_placeholder
         )
+        # A runtime whose run() shares this one DBAPI connection across executor threads declares
+        # the lock it holds per statement (SqlAlchemyFederationRuntime._con_lock): PyMySQL's
+        # connection is not shareable between threads, and two statements in flight on it put its
+        # replies out of sequence and close its socket (REQ-1912, REQ-2236). The session is held
+        # under the same lock. A runtime that declares none serializes its connection itself.
+        con_lock = getattr(rt, "_con_lock", None)
+        if con_lock is None:
+            yield session
+            return
+        with con_lock:
+            yield session
 
     def _materialize_store_ref(self, state: Any) -> str | None:
         """A native engine's source exposure is not itself a durable catalog, so API results a source
