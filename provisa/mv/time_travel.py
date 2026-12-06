@@ -22,9 +22,10 @@ or Delta table travels through its snapshots (REQ-372): a snapshot is a commit t
 name. A reference without arguments reads as the request's default (a pgwire session's ``SET
 provisa.as_of``, a Flight ticket's options), else current state.
 
-:func:`lift` runs before anything else reads the statement: each such reference becomes the plain
-reference governance resolves, and its time is kept by the reference's alias, which governance
-and every later rewrite keep (:class:`Travel`). The readers of versions -- bitemporal tables
+:func:`lift` runs on the statement as read, before governance or any view stage reads it, in
+place (REQ-913): each such reference becomes the plain reference governance resolves, and its
+time is kept by the reference's alias, which governance and every later rewrite keep
+(:class:`Travel`). The readers of versions -- bitemporal tables
 (``bitemporal_tables.read_versions``), tables updated in place (``bitemporal_capture.read_logs``),
 bitemporal views (``view_read``) and snapshots (:func:`read_snapshots`) -- ask it, per reference,
 when to read.
@@ -118,25 +119,21 @@ def _literal(name: str, relation: str, value: Any) -> str:
 
 
 def lift(
-    sql: str,
+    tree: "exp.Expr",
     kind_of: Any,
     default: str | None = None,
     *,
     commands: frozenset[str] = frozenset(),
-) -> tuple[str, Travel]:
-    """``sql`` with each relation's time-travel arguments lifted off it, and the :class:`Travel`
-    they say. ``kind_of(table)`` (a sqlglot ``Table`` naming the relation) is ``"bitemporal"``,
-    ``"snapshot"`` (Iceberg/Delta), ``"plain"`` (any other relation) or None (not a relation the
-    model has). A call naming one of ``commands`` is the command's and is left alone. A refusal is
-    a ``ValueError`` naming the relation."""
-    if "=>" not in sql:
-        return sql, plain(default)
-    import sqlglot  # noqa: PLC0415
+) -> Travel:  # REQ-1163, REQ-913
+    """The statement ``tree`` with each relation's time-travel arguments lifted off it, in place,
+    and the :class:`Travel` they say. ``kind_of(table)`` (a sqlglot ``Table`` naming the relation)
+    is ``"bitemporal"``, ``"snapshot"`` (Iceberg/Delta), ``"plain"`` (any other relation) or None
+    (not a relation the model has). A call naming one of ``commands`` is the command's and is left
+    alone. A refusal is a ``ValueError`` naming the relation."""
     from sqlglot import exp  # noqa: PLC0415
 
     from provisa.mv.bitemporal import parse_as_of, parse_as_recorded, request_as_of  # noqa: PLC0415
 
-    tree = sqlglot.parse_one(sql, read="postgres")
     by_alias: dict[str, str] = {}
     for node in list(tree.find_all(exp.Table)):
         found = _travel_call(node)
@@ -195,8 +192,8 @@ def lift(
         by_alias[alias] = at  # type: ignore[assignment]
         node.replace(reference)
     if not by_alias:
-        return sql, plain(default)
-    return tree.sql(dialect="postgres"), Travel(default=default, by_alias=by_alias)
+        return plain(default)
+    return Travel(default=default, by_alias=by_alias)
 
 
 def as_travel(travel: Travel | str | None) -> Travel:
@@ -237,11 +234,11 @@ def relation_kind(table: Any, state: Any, gov: Any, ctx: Any) -> str | None:
 
 
 def lift_statement(
-    sql: str, state: Any, gov_of: Any, ctx: Any, default: str | None
-) -> tuple[str, Travel]:
-    """:func:`lift` of a statement a role sends, its relations resolved in the governance context
-    ``gov_of()`` gives (asked for only when a relation carries arguments) and ``ctx``, and the
-    registered commands left to themselves."""
+    tree: "exp.Expr", state: Any, gov_of: Any, ctx: Any, default: str | None
+) -> Travel:  # REQ-1163, REQ-913
+    """:func:`lift` of a statement a role sends, changed in place: its relations resolved in
+    the governance context ``gov_of()`` gives (asked for only when a relation carries arguments)
+    and ``ctx``, and the registered commands left to themselves."""
     commands = frozenset(
         {
             **(getattr(state, "tracked_functions", None) or {}),
@@ -249,7 +246,7 @@ def lift_statement(
         }
     )
     return lift(
-        sql,
+        tree,
         lambda table: relation_kind(table, state, gov_of(), ctx),
         default,
         commands=commands,

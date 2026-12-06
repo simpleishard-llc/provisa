@@ -23,10 +23,10 @@ from provisa.compiler.stage2 import GovernanceContext
 from provisa.mv.bitemporal import request_as_of
 from provisa.mv.bitemporal_tables import (
     VersionedTable,
-    read_versions,
     version_read,
     versioned_tables,
 )
+from tests.sql_text import read_versions
 
 # A payment of 100 for 3 Oct, corrected to 120 on 5 Oct (a new row, same payment_id), and one of
 # 50 for 4 Oct recorded on 4 Oct.
