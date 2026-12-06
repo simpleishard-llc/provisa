@@ -1,3 +1,13 @@
+// Copyright (c) 2026 SimpleIsHard LLC
+// Canary: 6d06e231-65d5-4bb2-b5bb-3c864657176e
+//
+// This source code is licensed under the Business Source License 1.1
+// found in the LICENSE file in the root directory of this source tree.
+//
+// NOTICE: Use of this software for training artificial intelligence or
+// machine learning models is strictly prohibited without explicit written
+// permission from the copyright holder.
+
 // REQ-2141 (amended 2026-12-05, "a term with row-reference columns can be grounded in a table"):
 // the term editor offers Grounded in tables on the server's rule -- a table is offered as the
 // term's Class when it is keyed and every column the term holds is its key or a reference to it --
