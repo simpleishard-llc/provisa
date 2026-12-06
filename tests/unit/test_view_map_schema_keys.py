@@ -21,7 +21,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from provisa.compiler.view_expand import VIEW_MARK, expand_view_refs, unqualified_keys
+from provisa.compiler.view_expand import VIEW_MARK, unqualified_keys
+from tests.sql_text import expand_view_refs
 from provisa.compiler.stage2 import GovernanceContext
 from provisa.compiler.view_expand import statement_tree
 from provisa.mv.view_read import statement_as_read, view_names, views_read

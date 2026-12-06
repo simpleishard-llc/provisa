@@ -77,7 +77,7 @@ def _relations(sql: str) -> set[str]:
 
 def _build(state: SimpleNamespace) -> str:
     """B's definition as the pipeline reads it: one semantic statement, then optimization."""
-    from provisa.compiler.view_expand import expand_view_refs
+    from tests.sql_text import expand_view_refs
 
     governed, _validated = semantic_statement(B_SQL, VIEWS, state, _admin())
     return expand_view_refs(governed, unnarrowed_view_bodies(governed, VIEWS, state))

@@ -25,7 +25,7 @@ The query compiler's order, on every surface: query -> ONE semantic SQL statemen
 * A view applying a column transform (REQ-2131) or calling a code command (REQ-2249) is landed
   and read only from its stored table, by every reader, as the registered table it is; the
   V-rules judge its definition for the reader (:func:`lands_stored_read`). Right after governance
-  (:func:`read_stored_views`) such a view's reference is read under the reader's row rules on
+  (:func:`read_stored_view_tree`) such a view's reference is read under the reader's row rules on
   its inputs and its masks (:mod:`provisa.mv.transform_view_rules`); no transform or command runs
   on a read.
 * A view that names another region (REQ-1921) is read from the copy that region keeps, by every
@@ -651,18 +651,6 @@ def _stored_views(state: Any) -> dict[str, str]:
         return {}
     definitions = _definitions(state.view_sql_map, state)
     return {view: definitions[view] for view in stored}
-
-
-async def read_stored_views(sql: str, state: Any, gov: "GovernanceContext") -> str:
-    """:func:`read_stored_view_tree` of a governed statement given as text, read once; handed
-    back as it came when it reads no stored view."""
-    if not _stored_views(state):
-        return sql
-    from provisa.compiler.view_expand import statement_tree  # noqa: PLC0415
-
-    tree = statement_tree(sql)
-    changed = await read_stored_view_tree(tree, state, gov)
-    return tree.sql(dialect="postgres") if changed else sql
 
 
 async def read_stored_view_tree(

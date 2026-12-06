@@ -270,7 +270,7 @@ def test_a_label_in_capitals_reads_its_session_table_as_the_session_holds_it(mon
     # over HTTP on Trino was refused naming cypher__anchor__big and cypher__anchor__small.
     from provisa.compiler import temp_tables
     from provisa.compiler.sql_gen import CompilationContext
-    from provisa.compiler.sql_validator import validate_sql
+    from tests.sql_text import validate_sql
     from provisa.compiler.stage2 import GovernanceContext
 
     s = Session(monkeypatch, {})

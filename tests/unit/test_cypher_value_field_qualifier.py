@@ -32,7 +32,7 @@ from __future__ import annotations
 import pytest
 
 from provisa.compiler.sql_gen import CompilationContext
-from provisa.compiler.sql_validator import validate_sql
+from tests.sql_text import validate_sql
 from tests.unit.governed_session_harness import GovernedSession
 from tests.unit.test_v003_identifier_case import _ROLE, _gov
 

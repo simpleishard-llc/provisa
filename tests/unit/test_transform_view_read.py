@@ -196,8 +196,8 @@ def _east():
 def _answered(statement: str, state: SimpleNamespace, gov: GovernanceContext) -> str:
     """The statement as it runs for the reader: governed, read under the reader's rules on the
     transform view, then each view it still references put in at optimization."""
-    from provisa.compiler.view_expand import expand_view_refs
-    from provisa.mv.view_read import read_stored_views
+    from tests.sql_text import expand_view_refs
+    from tests.sql_text import read_stored_views
 
     governed, _ = semantic_statement(statement, {"fx.clean_suppliers": READ}, state, gov)
     governed = asyncio.run(read_stored_views(governed, state, gov))

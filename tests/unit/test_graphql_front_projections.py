@@ -30,7 +30,7 @@ from provisa.compiler.params import render_with_params, with_params
 from provisa.compiler.sql_gen import compile_query
 from provisa.compiler.sql_rewrite import make_semantic_sql
 from tests.sql_text import lower_to_catalog_physical
-from provisa.compiler.view_expand import expand_view_refs
+from tests.sql_text import expand_view_refs
 from provisa.cypher.parser import parse_cypher
 from provisa.cypher.printer import print_cypher
 from tests.unit.json_encoder.rows import serialize_rows

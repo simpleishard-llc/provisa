@@ -22,9 +22,10 @@ gains nothing from this."""
 from __future__ import annotations
 
 from provisa.compiler.sql_gen import CompilationContext, JoinMeta, TableMeta
-from provisa.compiler.sql_validator import validate_sql
+from tests.sql_text import validate_sql
 from provisa.compiler.stage2 import GovernanceContext
-from provisa.compiler.view_expand import VIEW_MARK, expand_view_refs
+from provisa.compiler.view_expand import VIEW_MARK
+from tests.sql_text import expand_view_refs
 
 _ROLE = {"id": "analyst", "capabilities": [], "domain_access": ["*"]}
 _COLUMNS = {

@@ -558,7 +558,7 @@ _CLASS_FOUR = {
 def test_a_table_named_as_a_class_is_read_as_the_table() -> None:
     # A keyed table is grounded in a Class named for it (REQ-2141), so the Class ``four`` and the
     # table ``sales.four`` share a name: reading the table must not read the Class in its place.
-    from provisa.compiler.view_expand import expand_view_refs
+    from tests.sql_text import expand_view_refs
 
     for sql in (
         "SELECT id FROM sales.four",
@@ -569,7 +569,7 @@ def test_a_table_named_as_a_class_is_read_as_the_table() -> None:
 
 
 def test_the_class_is_read_where_the_ontology_schema_is_named() -> None:
-    from provisa.compiler.view_expand import expand_view_refs
+    from tests.sql_text import expand_view_refs
 
     body = _CLASS_FOUR["ontology.four"]
     for sql in ("SELECT * FROM ontology.four", 'SELECT * FROM "ontology"."four"'):

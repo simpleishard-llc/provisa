@@ -34,7 +34,7 @@ from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.schema_gen import SchemaInput
-from provisa.compiler.sql_validator import validate_sql
+from tests.sql_text import validate_sql
 from provisa.compiler.stage2 import apply_governance, build_governance_context, governed_tree
 from provisa.executor.explain import computed_placements
 from provisa.security.masking import MaskingRule, MaskType

@@ -307,7 +307,7 @@ class TestMaterializeStoreTarget:
         # REQ-1730: the Postgres engine stores a view in its own database. Its reference names
         # the schema and table alone, so the engine route's catalog check and the catalog fold
         # leave it as it is; an engine that names catalogs keeps the three-part name.
-        from provisa.compiler.sql_rewrite import fold_catalog_into_schema
+        from tests.sql_text import fold_catalog_into_schema
         from provisa.mv.refresh import _target_ref
 
         def _mv(qualified: bool) -> MVDefinition:

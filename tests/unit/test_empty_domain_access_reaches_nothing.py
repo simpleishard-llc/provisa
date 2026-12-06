@@ -35,7 +35,7 @@ from provisa.compiler.rls import RLSContext
 from provisa.compiler.schema_gen import _build_visible_tables, generate_schema
 from provisa.compiler.schema_types import SchemaInput
 from provisa.compiler.sql_types import CompilationContext, TableMeta
-from provisa.compiler.sql_validator import validate_sql
+from tests.sql_text import validate_sql
 from provisa.compiler.stage2 import GovernanceContext, build_governance_context
 from provisa.core import domain_policy
 from provisa.security.rights import (

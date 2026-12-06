@@ -27,12 +27,11 @@ from sqlglot.optimizer.scope import traverse_scope
 
 from provisa.compiler.definitions import NotAvailableHere
 from provisa.compiler.naming import physical_relation_name, source_to_catalog
-from provisa.compiler.sql_gen import CompiledQuery
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.security.rights import ONTOLOGY_DOMAIN_ID
 
 #: The alias prefix a view's SQL is marked with where the statement governance validates is
-#: expanded (:func:`expand_view_refs` with ``mark``): ``(SELECT * FROM (<view SQL>) AS
+#: expanded (:func:`expanded_statement` with ``mark``): ``(SELECT * FROM (<view SQL>) AS
 #: "<prefix><view>") <alias>``. The relationship guard reads a marked derived table as the view
 #: it expands -- a registered table whose own relationships relate it -- and only one carrying
 #: this process's prefix, which no statement a caller writes can name (REQ-603).
@@ -174,7 +173,7 @@ def view_of(
     view_catalog: str = VIEW_CATALOG,
 ) -> str | None:
     """The key, among ``keys``, of the view the table reference ``tbl`` names, as
-    :func:`expand_view_refs` reads it; ``names``, the reader's (:data:`ViewNames`);
+    :func:`expanded_statement` reads it; ``names``, the reader's (:data:`ViewNames`);
     ``view_catalog``, the catalog its org lowers views under (:func:`_catalog_reads`)."""
     return _view_named(
         tbl, keys, _unqualified_views(keys), names, _unquoted_names(keys, names), view_catalog
@@ -490,7 +489,7 @@ def read_views(
     view_catalog: str = VIEW_CATALOG,
 ) -> frozenset[str]:
     """The keys of the views among ``view_sql_map`` that ``sql`` reads as a table directly -- what
-    :func:`expand_view_refs` replaces. ``views``, ``names`` and ``view_catalog`` as there."""
+    :func:`expanded_statement` replaces. ``views``, ``names`` and ``view_catalog`` as there."""
     every = view_sql_map if views is None else views
     resolver = _Resolver.of(view_sql_map, every, names, view_catalog)
     return frozenset(view for _tbl, view in resolver.reads(statement_tree(sql)))
@@ -504,7 +503,7 @@ def reads_view(  # REQ-135
     names: ViewNames | None = None,
     view_catalog: str = VIEW_CATALOG,
 ) -> bool:
-    """Whether ``sql`` reads the view keyed ``key`` as a table: what :func:`expand_view_refs`
+    """Whether ``sql`` reads the view keyed ``key`` as a table: what :func:`expanded_statement`
     replaces; ``unqualified``, its name alone too (:func:`unqualified_keys`); ``names``, the
     reader's (:data:`ViewNames`): under its other qualified names too. A column sharing the view's
     name is not a read of it."""
@@ -528,7 +527,7 @@ def expand_view_tree(  # REQ-135
     view_catalog: str = VIEW_CATALOG,
     unqualified: bool = False,
 ) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
-    """:func:`expand_view_refs` of a statement already read: ``tree`` changed in place, and
+    """:func:`expanded_statement` of ``tree``, changed in place, and
     returned (a statement that is a view's reference alone is replaced). ``unqualified``: every
     view in ``view_sql_map`` is read by its name alone too, whatever other view shares it."""
     if not view_sql_map:
@@ -546,22 +545,23 @@ def expand_view_tree(  # REQ-135
     return _Expansion(view_sql_map, resolver, mark=mark).expand(tree, len(view_sql_map))
 
 
-def expand_view_refs(  # REQ-135
-    sql: str,
+def expanded_statement(  # REQ-135, REQ-913
+    tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
     view_sql_map: Mapping[str, str | exp.Expr],  # pyright: ignore[reportPrivateImportUsage]
     *,
     mark: bool = False,
     views: Collection[str] | None = None,
     names: ViewNames | None = None,
     view_catalog: str = VIEW_CATALOG,
-) -> str:
-    """Replace view-table references in a SQL statement with inline subqueries.
+) -> exp.Expr | None:  # pyright: ignore[reportPrivateImportUsage]
+    """Replace view-table references in the statement ``tree`` with inline subqueries: ``tree``
+    changed in place and the statement returned (a statement that is a view's reference alone is
+    replaced), or None when it reads no view of ``view_sql_map``.
 
     For each view in ``view_sql_map``, a table reference to it -- ``"catalog"."schema"."view"``,
     ``schema.view``, or its name alone where no other view shares it and no CTE of that name is
     in scope -- becomes ``(<view SQL>) [alias]``: the reference's alias when it has one, else the
-    view's name. A column, a string literal or a comment spelled like a view is no reference.
-    Shared by the GraphQL/SQL path (via expand_views) and the Cypher path.
+    view's name. A column spelled like a view is no reference.
 
     A view may itself reference another (nested) view -- e.g. a two-level virtual-view chain
     (REQ-966/158/133) -- so a view's body is expanded the same way, up to the map's size deep (a
@@ -569,9 +569,8 @@ def expand_view_refs(  # REQ-135
 
     ``mark``: each view's SQL is wrapped in a derived table carrying :data:`VIEW_MARK`, for the
     statement governance validates (REQ-603): ``(SELECT * FROM (<view SQL>) AS "<mark><view>")
-    <alias>``. Read as the validator reads it (``sql_validator.READ``): each function by the name it
-    is written with -- read as plain PostgreSQL, ``explode(a)`` is sqlglot's Explode and is written
-    back ``UNNEST(a)``, which the validator then admits as pg_catalog's unnest (REQ-2204).
+    <alias>``. A statement expanded ``mark`` is read as the validator reads it
+    (``sql_validator.READ``).
 
     ``views``: every view's key, when ``view_sql_map`` holds only some of them -- an unqualified
     name is a view's only when no other view has it (:func:`unqualified_keys`).
@@ -583,42 +582,7 @@ def expand_view_refs(  # REQ-135
 
     ``view_catalog``: the catalog the reader's org lowers its views under -- what a lowered
     statement names them by (``mv.view_read.lowered_view_catalog``); :data:`VIEW_CATALOG`, the
-    default org's, for a statement not lowered for an org.
-    """
-    if not view_sql_map:
-        return sql
-    if mark:
-        # Imported where used, as sql_validator imports this module's helpers where it uses them.
-        from provisa.compiler.sql_validator import READ  # noqa: PLC0415
-
-        read: DialectType = READ
-    else:
-        read = "postgres"
-    expanded = expanded_statement(
-        statement_tree(sql, read),
-        view_sql_map,
-        mark=mark,
-        views=views,
-        names=names,
-        view_catalog=view_catalog,
-    )
-    # A statement that reads no view is handed back as it came.
-    return sql if expanded is None else expanded.sql(dialect="postgres")
-
-
-def expanded_statement(  # REQ-135, REQ-913
-    tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
-    view_sql_map: Mapping[str, str | exp.Expr],  # pyright: ignore[reportPrivateImportUsage]
-    *,
-    mark: bool = False,
-    views: Collection[str] | None = None,
-    names: ViewNames | None = None,
-    view_catalog: str = VIEW_CATALOG,
-) -> exp.Expr | None:  # pyright: ignore[reportPrivateImportUsage]
-    """:func:`expand_view_refs` of a statement already read: ``tree`` changed in place and the
-    statement returned (a statement that is a view's reference alone is replaced), or None when
-    it reads no view of ``view_sql_map``. A statement expanded ``mark`` is read as the validator
-    reads it (``sql_validator.READ``), as :func:`expand_view_refs` reads its text."""
+    default org's, for a statement not lowered for an org."""
     if not view_sql_map:
         return None
     every = view_sql_map if views is None else views
@@ -626,28 +590,3 @@ def expanded_statement(  # REQ-135, REQ-913
     expansion = _Expansion(view_sql_map, resolver, mark=mark)
     expanded = expansion.expand(tree, len(view_sql_map))
     return expanded if expansion.reads else None
-
-
-def expand_views(  # REQ-133, REQ-134, REQ-135, REQ-136
-    compiled: CompiledQuery,
-    view_sql_map: dict[str, str],
-) -> CompiledQuery:
-    """Replace view table references in compiled SQL with inline subqueries
-    (:func:`expand_view_refs`): ``FROM "schema"."view_table" "alias"`` and the catalog-qualified
-    ``FROM "catalog"."schema"."view_table" "alias"`` become ``FROM (view_sql) "alias"``."""
-    if not view_sql_map:
-        return compiled
-
-    sql = expand_view_refs(compiled.sql, view_sql_map)
-
-    if sql == compiled.sql:
-        return compiled
-
-    return CompiledQuery(
-        sql=sql,
-        params=compiled.params,
-        root_field=compiled.root_field,
-        columns=compiled.columns,
-        sources=compiled.sources,
-        table_ids=compiled.table_ids,
-    )
