@@ -30,6 +30,7 @@ from provisa.api.data.action_exec import (
     invoke_tracked_function,
     list_visible_commands,
 )
+from tests.helpers import RendersTrees
 from tests.role_state import RoleState
 
 
@@ -53,23 +54,18 @@ def _webhook() -> dict:
     }
 
 
-class _Engine:
+class _Engine(RendersTrees):
     """REQ-1679: the response is governed on the bound engine; DuckDB in process stands in."""
 
-    def transpile_physical(self, pg_sql: str, *, generated: bool = False) -> str:
-        import sqlglot
+    #: The dialect a statement bound for this engine is written in (``EngineRuntime.dialect``).
+    dialect = "duckdb"
 
-        return sqlglot.transpile(pg_sql, read="postgres", write="duckdb")[0]
-
-    def address_replicas(self, sql):
-        return sql  # this stand-in's tables are all read where the statement names them
-
-    async def execute_engine(self, sql: str, params=None, **_):
+    async def execute_engine(self, statement, params=None, **_):
         import duckdb
 
         from provisa.executor.result import QueryResult
 
-        cur = duckdb.connect().execute(sql)
+        cur = duckdb.connect().execute(self.ran(statement))
         return QueryResult(
             rows=cur.fetchall(),
             column_names=[d[0] for d in cur.description],

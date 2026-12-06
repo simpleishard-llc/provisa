@@ -116,7 +116,7 @@ _BASELINE: dict[str, int] = {
     "provisa/executor/explain.py": 1,
     "provisa/federation/backend.py": 1,
     "provisa/federation/clickhouse_runtime.py": 1,
-    "provisa/federation/duckdb_runtime.py": 3,
+    "provisa/federation/duckdb_runtime.py": 2,
     "provisa/federation/pg_runtime.py": 3,
     "provisa/federation/replica_address.py": 3,
     "provisa/federation/trino_connectors.py": 1,
