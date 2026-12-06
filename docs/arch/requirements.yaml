@@ -34554,6 +34554,7 @@
   since: 2026-11
   tests:
   - provisa-ui/src/__tests__/DemoEntry.test.tsx
+  - tests/integration/test_demo_sandboxes_e2e.py
   group: 11. Platform, Infrastructure & Delivery
   category: Onboarding & Entry Points
   feature: commercial-website
@@ -43383,6 +43384,7 @@
   - tests/unit/test_deployment_org_demo_flag.py
   - tests/unit/test_auth_middleware_multitenancy.py
   - tests/integration/test_org_lifecycle.py
+  - tests/integration/test_claim_root_data_role_e2e.py
   scenario: 'Given a wiped deployment with bootstrap mode on and the admin slot unclaimed
 
     Then an org with id ''root'' exists
@@ -43655,6 +43657,7 @@
   tests:
   - tests/integration/test_first_login_bootstrap_admin.py
   - tests/integration/test_org_lifecycle.py
+  - tests/unit/test_remove_account_last_platform_admin.py
   scenario: 'Given exactly one platform_admin exists
 
     When any actor revokes platform_admin from that holder
@@ -43996,6 +43999,7 @@
   tests:
   - tests/integration/test_org_lifecycle.py
   - provisa-ui/src/__tests__/TeamPageOffboarding.test.tsx
+  - tests/integration/test_org_config_export_e2e.py
   scenario: 'Given an org_admin pressing delete on their org
 
     When the confirmation is shown
@@ -44524,6 +44528,7 @@
   - provisa/core/org_membership.py
   tests:
   - tests/integration/test_org_lifecycle.py
+  - tests/unit/test_remove_account_tombstones.py
   scenario: 'Given an org with members, invites, and registered data
 
     When it is deleted
@@ -77507,6 +77512,8 @@
     Then it consumes the language''s single catalog module
 
     '
+  tests:
+  - tests/unit/test_sql_catalog_one_module.py
 - id: REQ-470
   status: superseded
   group: 3. Source Registration & Data Modeling
@@ -89253,6 +89260,7 @@ Then it fails naming the target"
   - tests/integration/test_metadata_export_purview_e2e.py
   - tests/integration/test_metadata_export_datazone_e2e.py
   - tests/integration/test_metadata_export_unity_catalog_e2e.py
+  - tests/unit/test_metadata_export_e2e_per_target.py
   related_reqs:
   - REQ-1069
   - REQ-1635

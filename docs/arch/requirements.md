@@ -11150,7 +11150,7 @@ Website-to-SaaS entry-point wiring: the marketing site's primary CTAs (calls-to-
 
 **Code:** `site/index.html`
 
-**Tests:** `provisa-ui/src/__tests__/DemoEntry.test.tsx`
+**Tests:** `provisa-ui/src/__tests__/DemoEntry.test.tsx`, `tests/integration/test_demo_sandboxes_e2e.py`
 
 ### REQ-1054 · Multi-Tenancy & Routing {#REQ-1054}
 
@@ -13938,7 +13938,7 @@ A claimed platform-admin slot lands the administrator in a populated deployment,
 
 **Code:** `provisa/api/auth_router.py`, `provisa/api/startup_seed.py`, `provisa/core/org_provisioning.py`, `provisa/core/org_membership.py`
 
-**Tests:** `tests/integration/test_first_login_bootstrap_admin.py`, `tests/unit/test_deployment_org_demo_flag.py`, `tests/unit/test_auth_middleware_multitenancy.py`, `tests/integration/test_org_lifecycle.py`
+**Tests:** `tests/integration/test_first_login_bootstrap_admin.py`, `tests/unit/test_deployment_org_demo_flag.py`, `tests/unit/test_auth_middleware_multitenancy.py`, `tests/integration/test_org_lifecycle.py`, `tests/integration/test_claim_root_data_role_e2e.py`
 
 ### REQ-1297 · Authorization {#REQ-1297}
 
@@ -13976,7 +13976,7 @@ The deployment can never be left with zero platform_admins. Revoking the platfor
 
 **Code:** `provisa/api/admin/roles_router.py`, `provisa/core/org_membership.py`
 
-**Tests:** `tests/integration/test_first_login_bootstrap_admin.py`, `tests/integration/test_org_lifecycle.py`
+**Tests:** `tests/integration/test_first_login_bootstrap_admin.py`, `tests/integration/test_org_lifecycle.py`, `tests/unit/test_remove_account_last_platform_admin.py`
 
 ### REQ-1300 · Authorization {#REQ-1300}
 
@@ -14036,7 +14036,7 @@ Pressing delete on an organization downloads that org's configuration before the
 
 **Code:** `provisa/api/admin/orgs_router.py`, `provisa/api/admin/config_export.py`, `provisa-ui/src/pages/TeamPage.tsx`
 
-**Tests:** `tests/integration/test_org_lifecycle.py`, `provisa-ui/src/__tests__/TeamPageOffboarding.test.tsx`
+**Tests:** `tests/integration/test_org_lifecycle.py`, `provisa-ui/src/__tests__/TeamPageOffboarding.test.tsx`, `tests/integration/test_org_config_export_e2e.py`
 
 ### REQ-1305 · Authorization {#REQ-1305}
 
@@ -14132,7 +14132,7 @@ Deletion scrubs personal data while preserving the record that the deletion happ
 
 **Code:** `provisa/api/admin/orgs_router.py`, `provisa/api/auth_router.py`, `provisa/core/org_membership.py`
 
-**Tests:** `tests/integration/test_org_lifecycle.py`
+**Tests:** `tests/integration/test_org_lifecycle.py`, `tests/unit/test_remove_account_tombstones.py`
 
 ### REQ-1313 · Authorization {#REQ-1313}
 
@@ -21918,7 +21918,7 @@ Catalog preparation is centralized per query language. SQL catalog (pg_catalog s
 
 **Code:** `provisa/pgwire/catalog.py`, `provisa/gql/label_map.py`, `provisa/bolt/session.py`
 
-**Tests:** —
+**Tests:** `tests/unit/test_sql_catalog_one_module.py`
 
 ### REQ-470 · Naming & Schema {#REQ-470}
 
@@ -25474,7 +25474,7 @@ Every metadata export target has an end-to-end test against the real service, an
 
 **Code:** —
 
-**Tests:** `tests/integration/test_metadata_export_wiring.py`, `tests/integration/test_metadata_export_datahub_e2e.py`, `tests/integration/test_metadata_export_snowflake_horizon_e2e.py`, `tests/integration/test_metadata_export_atlas_e2e.py`, `tests/integration/test_metadata_export_openlineage_e2e.py`, `tests/integration/test_metadata_export_openmetadata_e2e.py`, `tests/integration/test_metadata_export_dataplex_e2e.py`, `tests/integration/test_metadata_export_purview_e2e.py`, `tests/integration/test_metadata_export_datazone_e2e.py`, `tests/integration/test_metadata_export_unity_catalog_e2e.py`
+**Tests:** `tests/integration/test_metadata_export_wiring.py`, `tests/integration/test_metadata_export_datahub_e2e.py`, `tests/integration/test_metadata_export_snowflake_horizon_e2e.py`, `tests/integration/test_metadata_export_atlas_e2e.py`, `tests/integration/test_metadata_export_openlineage_e2e.py`, `tests/integration/test_metadata_export_openmetadata_e2e.py`, `tests/integration/test_metadata_export_dataplex_e2e.py`, `tests/integration/test_metadata_export_purview_e2e.py`, `tests/integration/test_metadata_export_datazone_e2e.py`, `tests/integration/test_metadata_export_unity_catalog_e2e.py`, `tests/unit/test_metadata_export_e2e_per_target.py`
 
 ## 4. Source Connectors
 
