@@ -6536,12 +6536,15 @@ async def _govern_compiled(
     )
     if sdl_joins and not _reader_bypass:
         # The SDL defined the statement's own joins; a view's joins are its author's, and the
-        # guard holds them for this reader.
+        # guard holds them for this reader. REQ-913: each definition judged as its tree, read
+        # once and cached by its text (view_expand.parsed_view), as the expansion reads it.
+        from provisa.compiler.view_expand import parsed_view
+
         for _view_sql in _views.values():
             violations += [
                 v
                 for v in validate_sql(
-                    _view_sql,
+                    parsed_view(_view_sql),
                     ctx,
                     gov_ctx,
                     _role,

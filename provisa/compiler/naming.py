@@ -414,14 +414,14 @@ def region_read_catalog(
 
 def live_view_schema(catalog: str, schema: str) -> str:  # REQ-1730
     """The one schema segment a catalog-incapable engine addresses ``catalog.schema`` under
-    (:func:`provisa.compiler.sql_rewrite.fold_catalog_into_schema`), and so the schema the engine
+    (:func:`provisa.compiler.sql_rewrite.catalog_folded_into_schema`), and so the schema the engine
     keeps a source's live view in."""
     return f"{catalog}_{schema}"
 
 
 def fold_catalogs(tree: Any) -> Any:  # REQ-1730, REQ-913
-    """The catalog fold on a statement's tree (``sql_rewrite.catalog_folded_into_schema`` and
-    ``sql_rewrite.fold_catalog_into_schema`` delegate here), in place: each table's catalog merged into its schema (:func:`live_view_schema`), for an engine
+    """The catalog fold on a statement's tree (``sql_rewrite.catalog_folded_into_schema`` delegates
+    here), in place: each table's catalog merged into its schema (:func:`live_view_schema`), for an engine
     whose SQL names no catalog. A table with no catalog is untouched. Returns ``tree``."""
     import sqlglot.expressions as exp
 

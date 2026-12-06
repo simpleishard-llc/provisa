@@ -1142,19 +1142,6 @@ def catalog_folded_into_schema(tree: exp.Expr) -> exp.Expr:  # REQ-1730, REQ-913
     return fold_catalogs(tree)
 
 
-def fold_catalog_into_schema(sql: str) -> str:  # REQ-1730
-    """:func:`catalog_folded_into_schema` for a caller that still builds its statement as text: the
-    engine terminal's own statements (``FederationRuntime.engine_physical``, whose callers write
-    them from registered names) and a source's row load (``events.source_loader``). Parsed here
-    until those callers build their statements as expressions (REQ-913, ast-pipeline-builders)."""
-    import sqlglot
-
-    from provisa.compiler.naming import fold_catalogs
-
-    tree = sqlglot.parse_one(sql, read="postgres")
-    return fold_catalogs(tree).sql(dialect="postgres")
-
-
 # Source types with no real schema namespace: the DIRECT connection is already scoped to one
 # specific physical file/database, so a schema qualifier is purely Provisa's own catalog
 # convention and has nothing to resolve against on the wire (REQ-1361).

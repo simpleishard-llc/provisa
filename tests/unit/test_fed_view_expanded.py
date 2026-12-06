@@ -28,7 +28,7 @@ import pytest
 import sqlglot
 
 from provisa.compiler.sql_gen import CompilationContext
-from provisa.compiler.view_expand import expand_view_refs
+from tests.sql_text import expand_view_refs
 from provisa.executor.result import QueryResult
 from provisa.mongodb.pipeline_table import PipelineRead
 from provisa.mv.registry import MVRegistry

@@ -453,7 +453,7 @@ async def _run_plan(plan: Any, state: AppState) -> QueryResult | Response:
 
 
 def access_violations(
-    semantic: str | exp.Expr, surface: Any, role_id: str, state: "AppState"
+    semantic: exp.Expr, surface: Any, role_id: str, state: "AppState"
 ) -> Response | None:
     """The 403 naming each access violation of a graph statement the role sent, or None: the
     validation every graph surface over HTTP runs before the pipeline (Cypher's, SPARQL's)."""

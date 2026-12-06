@@ -16,7 +16,7 @@ likewise exists only as a view in the owning domain.
 from __future__ import annotations
 
 from provisa.compiler.sql_gen import CompilationContext, TableMeta
-from provisa.compiler.sql_validator import validate_sql
+from tests.sql_text import validate_sql
 from provisa.compiler.stage2 import GovernanceContext
 
 
