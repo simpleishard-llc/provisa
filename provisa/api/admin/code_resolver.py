@@ -459,6 +459,8 @@ async def retire(
 async def listed(conn: "Connection") -> list[dict]:
     """Every code resolver set in service, as the form shows and edits it: read back from its
     objects."""
+    import sqlglot
+
     from provisa.codesource.resolver import called
 
     out: list[dict] = []
@@ -491,7 +493,9 @@ async def listed(conn: "Connection") -> list[dict]:
         out.append(
             {
                 "id": set_id,
-                "resolver": called(bridge.view_sql),
+                # REQ-913: admin-rule -- the bridge view's saved definition, read once to name
+                # the resolver it calls.
+                "resolver": called(sqlglot.parse_one(bridge.view_sql, read="postgres")),
                 "source_table": source.alias or source.table_name,
                 "source_column": edge.source_column,
                 "source_match": edge.via_source_column,

@@ -493,5 +493,3 @@ def test_only_a_tree_style_statement_has_a_tree():
         BoundStatement.native("SELECT 1").read_tree(bind_style.TREE)
     with pytest.raises(TypeError, match="dollar binding was sent to a tree driver"):
         _tree_lowered(STATEMENT).bound(bind_style.DOLLAR, VALUES).read_tree(bind_style.TREE)
-    with pytest.raises(TypeError, match="from a statement's tree"):
-        BoundStatement.authored(["SELECT ", ""], [1], bind_style.TREE)

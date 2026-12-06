@@ -22,7 +22,6 @@ text. The defects the drivers' text rewrites had:
 
 from __future__ import annotations
 
-from typing import Any
 
 import pytest
 import sqlglot
@@ -109,21 +108,20 @@ def test_the_lowered_tree_is_kept_unchanged_by_each_render() -> None:
     assert lowered.tree.sql(dialect="mysql") == kept
 
 
-def test_an_authored_statement_puts_each_placeholder_where_its_author_left_it() -> None:
-    pieces = ("SELECT x FROM t WHERE s = ", " AND n LIKE 'a%' AND m = ", "")
-    values: list[Any] = ["s", 2]
-    assert BoundStatement.authored(pieces, values, bind_style.FORMAT).args(bind_style.FORMAT) == (
+def test_no_statement_is_written_by_hand_around_its_values() -> None:
+    """REQ-913 (amended 2026-12-04, ORDER AND NATIVE STATEMENTS): a statement with values is
+    written from its tree at the one render; no text is assembled around values by hand, so
+    neither the pool nor the bound statement offers it."""
+    from provisa.executor.pool import SourcePool
+
+    assert not hasattr(BoundStatement, "authored")
+    assert not hasattr(SourcePool, "authored")
+    sql = "SELECT x FROM t WHERE s = $1 AND n LIKE 'a%' AND m = $2"
+    lowered = _lowered(sql, "mysql")
+    assert lowered.bound(bind_style.FORMAT, ["s", 2]).args(bind_style.FORMAT) == (
         "SELECT x FROM t WHERE s = %s AND n LIKE 'a%%' AND m = %s",
         ["s", 2],
     )
-    assert BoundStatement.authored(pieces, values, bind_style.NUMERIC).text == (
-        "SELECT x FROM t WHERE s = :1 AND n LIKE 'a%' AND m = :2"
-    )
-    assert BoundStatement.authored(("SELECT 1",), [], bind_style.QMARK) == BoundStatement.native(
-        "SELECT 1"
-    )
-    with pytest.raises(ValueError, match="holds a colon"):
-        BoundStatement.authored(("SELECT ':' WHERE a = ", ""), [1], bind_style.NAMED)
 
 
 def test_inline_writes_each_value_as_a_literal_and_sends_none() -> None:

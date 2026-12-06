@@ -34,6 +34,8 @@ from provisa.core.parameters import parameter_name
 from provisa.jdbc_source import SOURCE_TYPE
 
 if TYPE_CHECKING:
+    from sqlglot import exp
+
     from provisa.transpiler.bind_style import BindStyle, BoundStatement
 
 #: A real column of the table, given by equality, that narrows the read to the rows having it.
@@ -117,15 +119,13 @@ def statement(
     return bound_text(select, sql_dialect, False, style, values)
 
 
-def row_limit(sql: str, table_name: str) -> int | None:
-    """The rows the statement can use of ``table_name``'s read, when the statement alone sets
-    it: a LIMIT on a statement that reads that table only, with no condition, grouping, ordering
-    or distinct left for the engine (its parameters' conditions were taken out of it). None when
-    the engine may need any row."""
-    import sqlglot
+def row_limit(tree: exp.Expr, table_name: str) -> int | None:
+    """The rows the statement ``tree`` can use of ``table_name``'s read, when the statement alone
+    sets it: a LIMIT on a statement that reads that table only, with no condition, grouping,
+    ordering or distinct left for the engine (its parameters' conditions were taken out of it).
+    None when the engine may need any row. ``tree`` is read, never changed (REQ-913)."""
     from sqlglot import exp
 
-    tree = sqlglot.parse_one(sql, read="postgres")
     if not isinstance(tree, exp.Select):
         return None
     limit = tree.args.get("limit")
@@ -141,18 +141,19 @@ def row_limit(sql: str, table_name: str) -> int | None:
     return int(limit.expression.this)
 
 
-async def read(state: Any, table: dict, given: dict | None, sql: str) -> Any:
+async def read(state: Any, table: dict, given: dict | None, tree: exp.Expr) -> Any:
     """Read ``table`` through its source's driver with the arguments ``given``: its rows, as
-    they land. ``sql`` is the statement the read is for, which may set its row limit."""
+    they land. ``tree`` is the statement the read is for (the caller's, REQ-913), which may set
+    its row limit: read before the first await, so a later change to it cannot reach the read."""
     from provisa.core.ir_types import to_ir
     from provisa.mongodb.pipeline_table import PipelineRead
 
     source_id = table["source_id"]
     driver = state.source_pools.get(source_id)
+    limit = row_limit(tree, table["table_name"])
     bound = statement(table, given, state.source_dialects[source_id], driver.bind_style)
     outputs = output_columns(table)
     names = [c["column_name"] for c in outputs]
-    limit = row_limit(sql, table["table_name"])
     rows: list[dict] = []
     stream = await driver.open_stream(bound)
     try:

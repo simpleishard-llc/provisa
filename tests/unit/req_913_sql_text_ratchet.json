@@ -1,5 +1,7 @@
 [
-["provisa/compiler/row_limit.py", "next_row_sql", "parse-text", 1, "ast-one-expression"],
+["provisa/codesource/columns_fold.py", "fold", "parse-text", 1, "ast913-codesource-columns-fold"],
+["provisa/codesource/columns_stage.py", "own_params", "parse-text", 1, "ast913-codesource-columns-stage"],
+["provisa/codesource/columns_stage.py", "stage_columns", "parse-text", 1, "ast913-codesource-columns-stage"],
 ["provisa/compiler/sql_rewrite.py", "fold_catalog_into_schema", "parse-text", 1, "ast-one-expression"],
 ["provisa/compiler/view_expand.py", "parse_marked", "parse-text", 2, "ast-one-expression"],
 ["provisa/executor/direct.py", "execute_direct", "regex-read", 1, "ast-text-decisions"],
@@ -36,7 +38,6 @@
 ["provisa/federation/pg_runtime.py", "PgFederationRuntime.write_result_csv", "fstring", 1, "ast-pipeline-builders"],
 ["provisa/federation/pg_runtime.py", "_psycopg2_exec_args", "str-replace", 1, "ast-pipeline-builders"],
 ["provisa/federation/query_residency.py", "home_view_read", "fstring", 1, "ast-pipeline-builders"],
-["provisa/federation/replica_source.py", "EngineTableSource.batches", "fstring", 1, "ast-pipeline-builders"],
 ["provisa/federation/replica_target.py", "pg_statement_copy", "fstring", 1, "ast-pipeline-builders"],
 ["provisa/federation/row_filter.py", "replace_filtered_rows", "parse-text", 2, "ast-pipeline-builders"],
 ["provisa/federation/row_filter.py", "spool_filtered_rows", "parse-text", 1, "ast-pipeline-builders"],
@@ -114,15 +115,5 @@
 ["provisa/transpiler/pg_ranges.py", "_Writer.any", "concat", 1, "ast-forms-templates"],
 ["provisa/transpiler/polyfill/ported.py", "duckdb_form", "parse-text", 1, "ast-forms-templates"],
 ["provisa/vector/embed_fn.py", "fold", "parse-text", 1, "ast-vector-trees"],
-["provisa/vector/similarity.py", "_lowered", "fstring", 1, "ast-vector-trees"],
-["provisa/vector/similarity.py", "_lowered", "reparse", 1, "ast-vector-trees"],
-["provisa/vector/similarity.py", "_lowered_distance", "fstring", 1, "ast-vector-trees"],
-["provisa/vector/similarity.py", "bind_query_vectors", "parse-text", 1, "ast-vector-trees"],
-["provisa/vector/similarity.py", "embed_text_queries", "parse-text", 1, "ast-vector-trees"],
-["provisa/vector/text_search.py", "_attach_mentions", "fstring", 1, "ast-vector-trees"],
-["provisa/vector/text_search.py", "_column_hits", "concat", 1, "ast-vector-trees"],
-["provisa/vector/text_search.py", "_column_hits", "fstring", 3, "ast-vector-trees"],
-["provisa/vector/text_search.py", "_keys_condition", "concat", 2, "ast-vector-trees"],
-["provisa/vector/text_search.py", "_keys_condition", "fstring", 2, "ast-vector-trees"],
-["provisa/vector/text_search.py", "_select", "fstring", 1, "ast-vector-trees"]
+["provisa/vector/similarity.py", "bind_query_vectors", "parse-text", 1, "ast-vector-trees"]
 ]

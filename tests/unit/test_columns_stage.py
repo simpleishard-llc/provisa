@@ -49,8 +49,13 @@ def _classified(sql: str, cte: str = "c", computed=frozenset({"score"})):
     return classify(sqlglot.parse_one(sql, read="postgres"), cte, set(computed))
 
 
+def _sql(nodes) -> tuple[str, ...]:
+    """Each node of the statement's tree as PostgreSQL writes it."""
+    return tuple(n.sql(dialect="postgres") for n in nodes)
+
+
 def _known(sql: str) -> dict[str, str]:
-    return {c.sql: c.known for c in _classified(sql).conditions}
+    return {c.node.sql(dialect="postgres"): c.known for c in _classified(sql).conditions}
 
 
 # -- classified before it is staged -----------------------------------------------------------------
@@ -59,8 +64,10 @@ def _known(sql: str) -> dict[str, str]:
 def test_a_condition_on_literals_is_known_in_advance():
     got = _classified("WITH c AS (SELECT id, enrich(note) FROM t) SELECT * FROM c WHERE c.id > 3")
     assert got.restricted == "filter"
-    assert [(c.sql, c.known) for c in got.conditions] == [("c.id > 3", "advance")]
-    assert got.pushed == ("c.id > 3",)
+    assert [(c.node.sql(dialect="postgres"), c.known) for c in got.conditions] == [
+        ("c.id > 3", "advance")
+    ]
+    assert _sql(got.pushed) == ("c.id > 3",)
 
 
 def test_a_bound_parameter_and_a_session_variable_are_known_in_advance():
@@ -76,10 +83,16 @@ def test_a_join_key_is_known_from_the_other_relation():
         "SELECT * FROM c JOIN orders AS o ON c.id = o.customer_id WHERE o.total > 100"
     )
     assert got.restricted == "join"
-    assert [(c.sql, c.known) for c in got.conditions] == [("c.id = o.customer_id", "join")]
+    assert [(c.node.sql(dialect="postgres"), c.known) for c in got.conditions] == [
+        ("c.id = o.customer_id", "join")
+    ]
     assert got.join is not None
-    assert (got.join.column, got.join.other, got.join.key) == ("id", "o", "o.customer_id")
-    assert got.join.conditions == ("o.total > 100",)
+    assert (got.join.column, got.join.other, got.join.key.sql(dialect="postgres")) == (
+        "id",
+        "o",
+        "o.customer_id",
+    )
+    assert _sql(got.join.conditions) == ("o.total > 100",)
 
 
 def test_an_exists_is_a_join_known_from_its_relation():
@@ -88,7 +101,7 @@ def test_an_exists_is_a_join_known_from_its_relation():
         "WHERE EXISTS (SELECT 1 FROM orders AS o WHERE o.customer_id = c.id AND o.total > 100)"
     )
     assert got.restricted == "join"
-    assert got.join is not None and got.join.conditions == ("o.total > 100",)
+    assert got.join is not None and _sql(got.join.conditions) == ("o.total > 100",)
 
 
 def test_a_condition_on_a_computed_column_is_known_only_after_the_transform():
@@ -97,7 +110,7 @@ def test_a_condition_on_a_computed_column_is_known_only_after_the_transform():
     )
     assert got.restricted == "filter"
     assert [c.known for c in got.conditions] == ["computed"]
-    assert got.pushed == ()
+    assert _sql(got.pushed) == ()
 
 
 def test_in_a_mixed_and_only_the_conjuncts_known_in_advance_are_pushed():
@@ -112,7 +125,7 @@ def test_in_a_mixed_and_only_the_conjuncts_known_in_advance_are_pushed():
         "SELECT * FROM c JOIN orders AS o ON c.id = o.customer_id "
         "WHERE c.region = 'EU' AND c.score > 5 AND o.total > 100"
     ) == {"c.id = o.customer_id": "join", "c.region = 'EU'": "advance", "c.score > 5": "computed"}
-    assert got.pushed == ("c.region = 'EU'",)
+    assert _sql(got.pushed) == ("c.region = 'EU'",)
 
 
 def test_a_cte_nothing_restricts_is_neither():

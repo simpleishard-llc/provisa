@@ -28,7 +28,8 @@ heuristics:
   ``dml`` (or ends ``_query``/``_stmt``/``_template``). A call to ``.sql(...)`` is rendered SQL.
 - **Messages are not SQL.** An f-string, format or concatenation inside a ``raise``, an
   ``assert`` message, a logging call (``log``/``logger``/``logging``... ``.debug/.info/...``),
-  ``warnings.warn``, or a ``__repr__``/``__str__`` is a message, never flagged. So is a docstring
+  ``warnings.warn``, a pgwire CommandComplete tag (``send_command_complete``,
+  :data:`_PROTOCOL_MESSAGES`), or a ``__repr__``/``__str__`` is a message, never flagged. So is a docstring
   set by assignment (``f.__doc__ = ...``) and the prose field of a polyfill grid record
   (:data:`MESSAGE_FIELDS`: a ``Refusal``'s message, a ``Feature``'s summary, a ``Limitation``'s
   text), each a sentence a person reads and no engine runs.
@@ -40,8 +41,9 @@ heuristics:
   statement's keywords (``CAST(x AS decimal(...))``), over SQL text or a value
   (``array({inner_sql})``, ``array({col})``), or a call to any other function stays flagged.
 - **Text in another language is not SQL.** Each scope of :data:`NON_SQL` writes or reads text in
-  another query or diagram language (SPARQL, Cypher, Mermaid, XPath) whose words overlap SQL's
-  keywords; its sites are not flagged. Each entry names the language and why the text is not SQL.
+  another query, diagram or message language (SPARQL, Cypher, Mermaid, XPath, a pgwire tag, a JSON
+  request body) whose words or names overlap SQL's keywords or SQL-named values;
+  its sites are not flagged. Each entry names the language and why the text is not SQL.
 
 Kinds of site:
 
@@ -102,6 +104,13 @@ PIPELINE_PACKAGES = (
     "provisa/cypher",
     "provisa/gql",
     "provisa/sparql",
+    # The connector packages (docs/arch/connector-read-tree.md: text only at a process boundary).
+    "provisa/qdrant",
+    "provisa/codesource",
+    "provisa/codehost",
+    "provisa/jdbc_source",
+    "provisa/kafka",
+    "provisa/api/data/materialization.py",
     # REQ-913 (amended 2026-12-05, 7423922394): the entity builders, the vector search and the
     # reference library build their engine statements as trees too.
     "provisa/entities",
@@ -207,6 +216,26 @@ NON_SQL: tuple[NonSql, ...] = (
         "Cypher",
         "writes each unrelated MATCH pattern's own Cypher read (MATCH ... WHERE ...) of a MERGE",
     ),
+    NonSql(
+        "provisa/codehost/pgfront.py",
+        "ArrowResult.status",
+        "pgwire",
+        "the CommandComplete tag (SELECT n) the sidecar reports for a read's rows; no engine reads it",
+    ),
+    NonSql(
+        "provisa/codesource/service_ops.py",
+        "metric",
+        "JSON",
+        "matches a metric's name from a developer service's JSON request body, which is not SQL",
+        kinds=frozenset({"regex-read"}),
+    ),
+    NonSql(
+        "provisa/codesource/service_ops.py",
+        "audit",
+        "JSON",
+        "matches an audit event's name from a developer service's JSON request body, not SQL",
+        kinds=frozenset({"regex-read"}),
+    ),
 )
 
 #: The prose field of each polyfill grid record (``provisa.transpiler.polyfill``): the record's
@@ -238,6 +267,9 @@ _SQL_NAME = re.compile(
 _CONSTANT_NAME = re.compile(r"^_?[A-Z][A-Z0-9_]*$")
 _LOG_METHODS = {"debug", "info", "warning", "warn", "error", "exception", "critical", "log"}
 _LOG_OWNERS = re.compile(r"^_?(log|logger|logging|LOG|LOGGER|_logger|log_|warnings)$")
+#: Calls whose argument is a wire protocol message, not a statement: a pgwire CommandComplete tag
+#: (``SELECT n``) names the command a result answers; no engine reads it.
+_PROTOCOL_MESSAGES = {"send_command_complete"}
 _REGEX_EDIT = {"sub", "subn"}
 _REGEX_READ = {"search", "match", "fullmatch", "findall", "finditer", "split"}
 _PARSE_FUNCS = {"parse_one", "maybe_parse", "transpile"}
@@ -598,7 +630,9 @@ class _Scanner(ast.NodeVisitor):
         f = node.func
         if isinstance(f, ast.Attribute):
             owner = _name_of(f.value)
-            if f.attr in _LOG_METHODS and owner and _LOG_OWNERS.match(owner):
+            if (
+                f.attr in _LOG_METHODS and owner and _LOG_OWNERS.match(owner)
+            ) or f.attr in _PROTOCOL_MESSAGES:
                 self._quiet += 1
                 super().generic_visit(node)
                 self._quiet -= 1
@@ -767,7 +801,10 @@ def non_sql_counts(root: Path) -> Counter[int]:
 def pipeline_files(root: Path) -> list[Path]:
     out = []
     for pkg in PIPELINE_PACKAGES:
-        for p in sorted((root / pkg).rglob("*.py")):
+        entry = root / pkg
+        # An entry is a package directory or one module (``.py``).
+        files = [entry] if pkg.endswith(".py") else sorted(entry.rglob("*.py"))
+        for p in files:
             rel = p.relative_to(root).as_posix()
             if not rel.startswith(EXCLUDED_PREFIXES):
                 out.append(p)

@@ -1018,10 +1018,6 @@ PENDING: frozenset[tuple[str, str, str]] = frozenset(
         # query_residency.py
         ("query_residency.py", "home_view_read", "quoted_name(address)"),
         # replica_hot.py
-        # replica_source.py
-        ("replica_source.py", "batches", "self._projection"),
-        ("replica_source.py", "batches", "self._ref"),
-        ("replica_source.py", "batches", "self._where"),
         # replica_target.py
         ("replica_target.py", "_swap", "build"),
         ("replica_target.py", "_swap", "previous"),

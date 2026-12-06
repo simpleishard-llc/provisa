@@ -74,14 +74,12 @@ def mentions(sql: str, transforms: Collection[str]) -> bool:
     return any(f"{name.lower()}(" in flat for name in transforms)
 
 
-def called(sql: str, transforms: Collection[str]) -> list[str]:
-    """The registered column transforms (of ``transforms``, their names) ``sql`` calls, by name,
-    in first use order."""
-    if not mentions(sql, transforms):
-        return []
+def called(tree: exp.Expr, transforms: Collection[str]) -> list[str]:
+    """The registered column transforms (of ``transforms``, their names) the statement ``tree``
+    (read, never changed: REQ-913) calls, by name, in first use order."""
     by_name = {name.lower(): name for name in transforms}
     names: list[str] = []
-    for node in sqlglot.parse_one(sql, read="postgres").find_all(exp.Anonymous):
+    for node in tree.find_all(exp.Anonymous):
         name = by_name.get(node.name.lower())
         if name is not None and name not in names:
             names.append(name)

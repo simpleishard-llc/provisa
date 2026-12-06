@@ -24,9 +24,10 @@ from typing import LiteralString, cast
 import psycopg
 import pyarrow as pa
 import pytest
+import sqlglot
 
 from provisa.codehost import residual
-from provisa.transpiler.transpile import transpile
+from provisa.transpiler.transpile import lowered
 
 
 @pytest.fixture(autouse=True)
@@ -108,11 +109,16 @@ def _rows(answer: pa.RecordBatchReader) -> list[tuple]:
 @pytest.mark.parametrize("sql", _STATEMENTS)
 def test_a_direct_read_answers_as_postgresql(pg, sql):
     # The DIRECT terminal writes the governed statement in the source's dialect, DuckDB's.
-    direct = transpile(sql, "duckdb", generated=False)
-    assert _rows(residual.answer(direct, "duckdb", "t", _ROW_TABLE)) == _postgres(pg, sql), direct
+    # REQ-913: the driver reads the statement lowered for DuckDB as its tree, never its text.
+    direct = lowered(sql, "duckdb", generated=False)
+    assert _rows(residual.answer(direct, "t", _ROW_TABLE)) == _postgres(pg, sql), direct.sql(
+        dialect="duckdb"
+    )
 
 
 @pytest.mark.parametrize("sql", _STATEMENTS)
 def test_an_engines_pushed_read_answers_as_postgresql(pg, sql):
     # An engine attaching the image sends its part over pgwire, PostgreSQL text.
-    assert _rows(residual.answer(sql, "postgres", "t", _ROW_TABLE)) == _postgres(pg, sql)
+    # The sidecar parses it once as it enters (pgfront.py) and hands the residual its tree.
+    tree = sqlglot.parse_one(sql, read="postgres")
+    assert _rows(residual.answer(tree, "t", _ROW_TABLE)) == _postgres(pg, sql)
