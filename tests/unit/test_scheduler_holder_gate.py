@@ -274,30 +274,37 @@ def test_a_nodes_region_claim_is_its_regions_and_with_no_regions_the_deployments
         state._scheduler_holder.close()
 
 
-# -- REQ-2049: a template's work waits while its demo's stores are down -------------------------
+# -- REQ-2049: a template's work waits while its demo's stores are not up -----------------------
 
 
 @pytest.fixture
 def bundles(tmp_path, monkeypatch):
+    import json
+
     from provisa.core import demo_bundles
 
     monkeypatch.setenv("PROVISA_DEMO_BUNDLES", "agriculture")
     monkeypatch.setattr(demo_bundles, "bundles_root", lambda: tmp_path)
-    (tmp_path / "agriculture").mkdir()
-    return tmp_path / "agriculture"
+    (tmp_path / "demo-image.json").write_text(
+        json.dumps({"commit": "a" * 40, "demos": {"agriculture": "v1"}})
+    )
+    home = tmp_path / "agriculture" / "v1"
+    home.mkdir(parents=True)
+    (home / "docker-compose.run.yml").write_text("services: {}\n")
+    return home
 
 
-def test_a_templates_jobs_wait_while_its_demos_stores_are_taken_down(bundles):
-    """After its last sandbox closed and the linger passed, the node took the demo's stores down
-    and cleared its ready marker: its template's view builds would read databases that are gone
+def test_a_templates_jobs_wait_until_the_node_has_started_its_demos_stores(bundles):
+    """The node starts the demos' stores after the tier's containers (REQ-2006, amended
+    2026-12-05): until then a template's view builds would read databases that are not there
     (cloud-dev: database agriculture_agriculture_e7cbf2cc does not exist). They are skipped, the
-    job's slot released, until the next open brings the stores back."""
+    job's slot released, until the node has written the version's stores.env."""
     for job_id in (
         "poll:analytics.mv_view_yield:org_sbxtplagriculture",
         "events:tick:org_sbxtplagriculture",
     ):
         assert _submit(None, job_id) == ([], [("success", job_id, [])])
-    (bundles / "ready").write_text("v1\n")
+    (bundles / "stores.env").write_text("AGRICULTURE_PG_HOST=provisa-demo-stores-postgres-1\n")
     job_id = "events:tick:org_sbxtplagriculture"
     assert _submit(None, job_id) == ([job_id], [("success", job_id, ["event"])])
 

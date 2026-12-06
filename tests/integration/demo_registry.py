@@ -28,7 +28,6 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 _SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "demo_bundle.py"
-_SYNC = Path(__file__).resolve().parents[2] / "scripts" / "demo_stores_sync.sh"
 _STORES = Path(__file__).resolve().parents[2] / "scripts" / "demo_stores.py"
 _SHARED = (
     Path(__file__).resolve().parents[2]
@@ -181,7 +180,7 @@ class DemoRegistry:
         )
 
     def stores_env(self, bundles: Path) -> dict[str, str]:
-        """What a compose command on the shared stores is run with, as the node's sync runs it:
+        """What a compose command on the shared stores is run with, as the node's unit runs it:
         their compose file names the Qdrant key and the Kafka port (unset, it refuses)."""
         key = bundles / ".demo-stores" / "qdrant.key"
         return {
@@ -191,34 +190,55 @@ class DemoRegistry:
             "DEMO_STORES_KAFKA_PORT": str(self.kafka_port),
         }
 
-    def sync(
-        self, demos: str, bundles: Path, *, requested: bool = True
-    ) -> subprocess.CompletedProcess:
-        """The node's sync (scripts/demo_stores_sync.sh) for ``demos`` into ``bundles``, run as
-        the node runs it, its stores named by 127.0.0.1 and the port docker picked: the tier is a
-        process on this host. ``requested``: as after the tier has asked for each demo (its first
-        open, demo_bundles.request), so its stores are brought up; else it is only pulled."""
+    def start_stores(self, demos: str, bundles: Path) -> subprocess.CompletedProcess:
+        """The node's start (REQ-2006, amended 2026-12-05) for ``demos`` into ``bundles``: a demo
+        image's bundles staged as scripts/demo_image.py stages them -- each demo's latest
+        published version, and the record of their versions -- then copied into ``bundles`` as
+        the node's demo stores unit copies them out of the image (scripts/demo_stores.py place),
+        and every demo's stores started from them (demo_stores.py up-all), named by 127.0.0.1 and
+        the port docker picked: the tier is a process on this host. A pull that fails is
+        returned as it is, and nothing is copied."""
+        import importlib.util
+        import json
+        import shutil
+
         self._bundles = bundles
-        if requested:
-            for name in (n.strip() for n in demos.split(",") if n.strip()):
-                (bundles / name).mkdir(parents=True, exist_ok=True)
-                (bundles / name / "requested").write_text("requested\n")
+        staged = bundles.parent / f".{bundles.name}-image"
+        if staged.exists():
+            shutil.rmtree(staged)
+        staged.mkdir(parents=True)
+        versions: dict[str, str] = {}
+        for name in (n.strip() for n in demos.split(",") if n.strip()):
+            pulled = self.pull(name, staged)
+            if pulled.returncode != 0:
+                return pulled
+            versions[name] = Path(pulled.stdout.strip()).name
+        (staged / "demo-image.json").write_text(json.dumps({"commit": "0" * 40, "demos": versions}))
+        spec = importlib.util.spec_from_file_location("demo_stores_harness", _STORES)
+        assert spec is not None and spec.loader is not None
+        tool = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = tool
+        spec.loader.exec_module(tool)
+        bundles.mkdir(parents=True, exist_ok=True)
+        tool.place(staged, bundles)
+        shutil.rmtree(staged)
         return subprocess.run(
-            ["bash", str(_SYNC)],
+            [sys.executable, str(_STORES), "up-all"],
             capture_output=True,
             text=True,
             timeout=900,
             env={
                 **os.environ,
-                "PROVISA_DEMO_BUNDLES": demos,
-                "PROVISA_DEMO_REGISTRY": self.url,
                 "DEMO_BUNDLES_DIR": str(bundles),
-                "DEMO_PULL": f"{sys.executable} {_SCRIPT}",
-                "DEMO_PULL_INTO": str(bundles),
                 "DEMO_STORES_NETWORK": "",
-                "DEMO_STORES": str(_STORES),
                 "DEMO_STORES_SHARED": str(_SHARED),
                 "DEMO_STORES_PROJECT": self.stores_project,
                 "DEMO_STORES_KAFKA_PORT": str(self.kafka_port),
             },
         )
+
+    def served(self, bundles: Path, demo: str) -> str:
+        """The version of ``demo`` the node started, as the image's record names it."""
+        import json
+
+        return json.loads((bundles / "demo-image.json").read_text())["demos"][demo]

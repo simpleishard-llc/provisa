@@ -286,7 +286,7 @@ def test_every_arm_that_pushes_refreshes_the_compose_before_the_pushes(arm):
     line = next(line for line in text.splitlines() if re.match(rf"\s+{arm}\)", line))
     body = text.split(line, 1)[1].split(";;", 1)[0]
     assert body.index("push_app") < body.index("push_cp_compose") < body.index("push_overlay")
-    assert body.index("push_cp_compose") < body.index("restart; verify")
+    assert body.index("push_cp_compose") < body.index("; restart;")
 
 
 def test_the_sandbox_vm_refreshes_its_compose_with_its_own_function():

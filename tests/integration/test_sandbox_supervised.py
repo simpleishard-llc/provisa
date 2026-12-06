@@ -127,7 +127,9 @@ class _Tier:
         return int(route["pid"])
 
     def directory(self, demo: str) -> Path:
-        version = (self.bundles / demo / "ready").read_text().strip()
+        import json
+
+        version = json.loads((self.bundles / "demo-image.json").read_text())["demos"][demo]
         return self.bundles / demo / version
 
     def failed(self, why: str) -> AssertionError:
@@ -207,7 +209,7 @@ def tier(tmp_path_factory, monkeypatch) -> Iterator[_Tier]:
         for demo in (_WALKED, _OTHER):
             print(registry.push(_bundle(demo, work / f"built-{demo}")))
         bundles = work / "data" / "demo-bundles"
-        synced = registry.sync(f"{_WALKED},{_OTHER}", bundles)
+        synced = registry.start_stores(f"{_WALKED},{_OTHER}", bundles)
         print(synced.stdout, synced.stderr)
         assert synced.returncode == 0, (synced.stdout, synced.stderr)
         config = work / "config.yaml"
@@ -233,7 +235,6 @@ def tier(tmp_path_factory, monkeypatch) -> Iterator[_Tier]:
                 # the second is prepared while the first's sandboxes open.
                 "PROVISA_DEMO_BUNDLES": f"{_WALKED},{_OTHER}",
                 "PROVISA_SANDBOX_TEMPLATE_BUILDS_AT_ONCE": "1",
-                "PROVISA_DEMO_REGISTRY": registry.url,
                 "PROVISA_DATA_DIR": str(work / "data"),
                 "PROVISA_LOGS_ALLOWED_ROOTS": str(bundles),
                 "PROVISA_SANDBOX_PORTS": f"{first}-{first + _PROCESSES - 1}",

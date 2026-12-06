@@ -429,9 +429,9 @@ def test_the_demos_embedding_models_are_loaded_outside_any_request(monkeypatch):
 
 
 def test_a_bundled_tier_loads_the_models_before_any_demos_stores_are_up(monkeypatch):
-    """A bundled tier starts no demo's stores at boot, and a model left to the first search took
-    it past its 60s request timeout: the models are read from each demo's configuration whether
-    or not its stores are up."""
+    """The node starts the demos' stores after the tier's containers, and a model left to the first
+    search took it past its 60s request timeout: the models are read from each demo's
+    configuration whether or not its stores are up."""
     from pathlib import Path
 
     from provisa.api import demo_templates
@@ -444,7 +444,7 @@ def test_a_bundled_tier_loads_the_models_before_any_demos_stores_are_up(monkeypa
     }
     monkeypatch.setenv("PROVISA_DEMO_BUNDLES", ",".join(pulled))
     monkeypatch.setattr(demo_templates, "published_demos", lambda: pulled)
-    monkeypatch.setattr(demo_bundles, "ready_version", lambda name: None)
+    monkeypatch.setattr(demo_bundles, "stores_up", lambda name: False)
     assert not any(demo.stores_ready for demo in pulled.values())
     assert [m.id for m in demo_templates.embedding_models()] == [
         "sentence-transformers/all-MiniLM-L6-v2"
@@ -490,20 +490,39 @@ def test_a_deploy_gives_the_regions_tier_the_deployed_tree_and_its_config():
     assert (root / "config" / "provisa-sandbox-regions.yaml").is_file()
 
 
-def test_every_cloud_deploy_refreshes_the_demo_stores_sync():
-    """The node's demo-stores sync and its units are installed with the node; deploy-cloud.sh
-    copies them on every deploy that pushes the app, or a fix to the sync never reaches a node."""
+def test_every_cloud_deploy_refreshes_and_starts_the_demo_stores():
+    """REQ-2006 (amended 2026-12-05): the node's demo stores tool, its settings and its one oneshot
+    unit are installed with the node; deploy-cloud.sh copies them on every deploy that pushes the
+    app, and starts the unit after the deploy's restart, so the stores start from the image the
+    tier now runs. No sync, timer or path unit is installed, and a node that holds one has it
+    removed."""
     import re
     from pathlib import Path
 
     deploy = (Path(__file__).resolve().parents[2] / "scripts" / "deploy-cloud.sh").read_text()
     body = deploy[deploy.index("push_demo_stores() {") :]
-    assert '"$REPO/scripts/demo_stores_sync.sh"' in body
-    assert "packaging/linux/demo-stores/provisa-demo-stores.*" in body
+    body = body[: body.index("\n}\n")]
+    assert '"$REPO/scripts/demo_stores.py"' in body
+    assert '"$REPO/packaging/linux/demo-stores/provisa-demo-stores.service"' in body
+    assert '"$REPO/packaging/linux/demo-stores/demo-stores.env"' in body
+    assert "demo_stores_sync.sh) ssh_node" in body  # a node's retired sync is removed
+    assert "systemctl enable provisa-demo-stores.service" in body
+    retired = re.search(r'DEMO_STORES_RETIRED="([^"]*)"', deploy)
+    assert retired is not None
+    assert set(retired.group(1).split()) == {
+        "provisa-demo-stores.timer",
+        "provisa-demo-stores.path",
+        "provisa-demo-stores-boot.service",
+    }
+    start = deploy[deploy.index("start_demo_stores() {") :]
+    start = start[: start.index("\n}\n")]
+    assert 'ssh_node "sudo systemctl start provisa-demo-stores.service"' in start
     arms = re.findall(r"^  (api|cfg|all|patch)\)\n(?:\s*#.*\n)*\s*(.*);;$", deploy, re.M)
     assert {arm for arm, _ in arms} == {"api", "cfg", "all", "patch"}
     for arm, steps in arms:
-        assert "push_demo_stores" in steps.split("; "), arm
+        steps = steps.split("; ")
+        assert "push_demo_stores" in steps, arm
+        assert steps.index("start_demo_stores") == steps.index("restart") + 1, arm
 
 
 def test_a_cloud_deploy_reaches_the_sandbox_vm_too():
@@ -528,6 +547,8 @@ def test_a_cloud_deploy_reaches_the_sandbox_vm_too():
     assert 'NODE="$SANDBOX_NODE" API_CONTAINER=compose-provisa-sandbox-1' in body
     for step in ("push_demo_stores", "push_overlay", "push_api", "push_cfg", "restart"):
         assert step in body, step
+    # The VM's demo stores start after its restart, from the image its tier now runs.
+    assert body.index("start_demo_stores") > body.rindex("restart")
     # The coordinator of a deployment with a sandbox VM gets no demo stores of its own.
     stores = deploy[deploy.index("push_demo_stores() {") :]
     stores = stores[: stores.index("\n}\n")]

@@ -31,8 +31,9 @@ def test_the_sandbox_vm_runs_the_tier_alone_against_the_coordinator():
         'export PROVISA_SANDBOX_INSTANCE="${local.sandbox_instance_path}"',
         'export PROVISA_SANDBOX_IDLE_STOP_SECONDS="${var.sandbox_idle_stop_minutes * 60}"',
         "--role control-plane",
-        # Started now, not at the next boot: the VM's first boot is already past timers.target.
-        "systemctl enable --now provisa-demo-stores.timer provisa-demo-stores.path",
+        # Started now, not only at the next boot: a unit enabled while the VM boots does not start
+        # until the next one.
+        "systemctl start --no-block provisa-demo-stores.service",
     ):
         assert line in sandbox, line
     # The VM's own control plane is not set up there: no database, no object-store disk.
@@ -114,17 +115,22 @@ def test_the_vm_may_be_started_and_stopped_by_the_node_account_and_on_it_alone()
 
 
 def test_the_vm_runs_the_regions_demos_stores():
-    """REQ-2068: the regions tier's demos are the VM's to run beside the sandbox tier's; their
-    stores are synced once each has a bundle."""
+    """REQ-2068: the regions tier's demos are the VM's to run beside the sandbox tier's: the demo
+    image stages both tiers' published demos (scripts/demo_image.py), and the VM's demo stores
+    unit starts every demo the image's record names (REQ-2006, amended 2026-12-05)."""
+    import importlib.util
+
     sandbox = (_TF / "sandbox.tf").read_text()
     lists = _TF.parents[1] / "packaging" / "linux" / "demo-stores"
     listed = (lists / "regions-tier-bundles").read_text().strip().split(",")
     assert "retail" in listed
-    # The sync takes both tiers' demos, through the one composition deploy-cloud.sh shares.
-    assert (
-        'for d in split(",", "${local.sandbox_tier_bundles},${local.regions_tier_bundles}") : d'
-        in sandbox
+    spec = importlib.util.spec_from_file_location(
+        "demo_image_stage", _TF.parents[1] / "scripts" / "demo_image.py"
     )
+    assert spec is not None and spec.loader is not None
+    staging = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(staging)
+    assert lists / "regions-tier-bundles" in staging.TIER_LISTS
     # Each node published on the VM's VPC address, where the coordinator reaches it.
     assert 'export PROVISA_SANDBOX_REGIONS_PUBLISH="${var.sandbox_internal_ip}:8100"' in sandbox
     assert (
@@ -133,10 +139,11 @@ def test_the_vm_runs_the_regions_demos_stores():
     )
 
 
-# --- the sync's settings, at boot and at a patch ---------------------------------------------------
+# --- the demo stores, at boot and at a deploy (REQ-2006, amended 2026-12-05) -----------------------
 
 _REPO = _TF.parents[1]
 _DEPLOY = _REPO / "scripts" / "deploy-cloud.sh"
+_STORES = _REPO / "packaging" / "linux" / "demo-stores"
 
 
 def _function(name: str) -> str:
@@ -145,84 +152,73 @@ def _function(name: str) -> str:
     return text[start : text.index("\n}\n", start) + 3]
 
 
-def _rendered(repo: Path) -> str:
-    """What deploy-cloud.sh writes as the VM's demo-stores.env, for the checkout at ``repo``."""
-    import subprocess
-
-    script = f"{_function('demo_stores_env')}\ndemo_stores_env\n"
-    return subprocess.run(
-        ["bash", "-c", script],
-        env={"REPO": str(repo), "PATH": "/usr/bin:/bin"},
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
-
-
-def _composed(repo: Path) -> str:
-    """The same settings as sandbox.tf composes them: the template, with both tiers' demos that
-    are published, the file ending in one newline (the heredoc's)."""
-    lists = repo / "packaging" / "linux" / "demo-stores"
-    names = ",".join(
-        (lists / f"{tier}-tier-bundles").read_text().strip() for tier in ("sandbox", "regions")
-    ).split(",")
-    published = [
-        n
-        for n in names
-        if n
-        and (repo / "demo" / "named" / n / "demo.yaml").is_file()
-        and "published: true"
-        in (repo / "demo" / "named" / n / "demo.yaml").read_text().splitlines()
+def test_the_demo_stores_start_once_through_one_oneshot_unit_from_the_image():
+    """The unit copies the demo image's bundles out of the image the tier runs, then starts every
+    demo's stores from them (up-all), after the tier's containers. No sync, timer, path or boot
+    unit is left."""
+    unit = (_STORES / "provisa-demo-stores.service").read_text()
+    assert "Type=oneshot" in unit
+    assert "After=docker.service provisa.service" in unit
+    assert "ExecStartPre=/usr/bin/python3 ${DEMO_STORES} from-image ${DEMO_TIER_CONTAINER}" in unit
+    assert "ExecStart=/usr/bin/python3 ${DEMO_STORES} up-all" in unit
+    assert "WantedBy=multi-user.target" in unit
+    assert "EnvironmentFile=/root/.provisa/demo-stores.env" in unit
+    assert sorted(p.name for p in _STORES.glob("provisa-demo-stores*")) == [
+        "provisa-demo-stores.service"
     ]
-    template = (lists / "sandbox-vm.env.tpl").read_text()
-    return template.replace("${bundles}", ",".join(published)).strip() + "\n"
+    assert not (_REPO / "scripts" / "demo_stores_sync.sh").exists()
 
 
-def test_boot_and_patch_compose_the_sync_settings_from_one_template():
-    sandbox = (_TF / "sandbox.tf").read_text()
-    assert "packaging/linux/demo-stores/sandbox-vm.env.tpl" in sandbox
-    assert "{ bundles = local.demo_stores_bundles }" in sandbox
-    assert 'regex("(?m)^published: true$"' in sandbox
-    assert "${local.demo_stores_env}" in sandbox
-    assert "PROVISA_DEMO_BUNDLES=" not in sandbox  # written from the template, nowhere else
-    assert _rendered(_REPO) == _composed(_REPO)
-
-
-def test_a_demo_without_a_bundle_is_not_synced(tmp_path):
-    """A tier may name a demo that is not published yet (retail): it has no bundle, so the sync
-    leaves it out until it is; every published one is synced."""
-    lists = tmp_path / "packaging" / "linux" / "demo-stores"
-    lists.mkdir(parents=True)
-    (lists / "sandbox-tier-bundles").write_text("weblogs,starthere\n")
-    (lists / "regions-tier-bundles").write_text("retail\n")
-    (lists / "sandbox-vm.env.tpl").write_text(
-        (_REPO / "packaging/linux/demo-stores/sandbox-vm.env.tpl").read_text()
+def test_the_settings_name_the_tier_and_where_the_image_bundles_go_and_no_demo_or_pull():
+    """The image's record (demo-image.json) names the demos and their versions: the settings name
+    none, and nothing pulls a bundle."""
+    settings = dict(
+        line.split("=", 1) for line in (_STORES / "demo-stores.env").read_text().splitlines()
     )
-    for name, published in (("weblogs", True), ("starthere", True), ("retail", False)):
-        demo = tmp_path / "demo" / "named" / name
-        demo.mkdir(parents=True)
-        (demo / "demo.yaml").write_text(f"name: {name}\npublished: {str(published).lower()}\n")
-    rendered = _rendered(tmp_path)
-    assert rendered.splitlines()[0] == "PROVISA_DEMO_BUNDLES=weblogs,starthere"
-    assert rendered == _composed(tmp_path)
-    # Published, it is synced.
-    (tmp_path / "demo/named/retail/demo.yaml").write_text("name: retail\npublished: true\n")
-    assert _rendered(tmp_path).splitlines()[0] == "PROVISA_DEMO_BUNDLES=weblogs,starthere,retail"
+    assert settings["DEMO_TIER_CONTAINER"] == "compose-provisa-sandbox-1"
+    assert settings["DEMO_BUNDLES_DIR"] == "/root/.provisa/sandbox-data/demo-bundles"
+    assert settings["DEMO_STORES"] == "/root/.provisa/bin/demo_stores.py"
+    for gone in ("PROVISA_DEMO_BUNDLES", "DEMO_PULL", "DEMO_PULL_INTO", "DEMO_PRUNE_ENGINES"):
+        assert gone not in settings, gone
+    # The host path the tiers mount as their bundles directory (first-launch.sh).
+    setup = (_REPO / "packaging" / "linux" / "first-launch.sh").read_text()
+    assert "- ${PROVISA_HOME}/sandbox-data:/var/lib/provisa" in setup
+    assert "PROVISA_DEMO_REGISTRY" not in setup
 
 
-def test_a_patch_rewrites_the_vm_sync_settings_when_they_differ_and_runs_the_sync():
+def test_boot_installs_the_tool_its_settings_and_unit_and_starts_it_once_the_stack_is_up():
+    sandbox = (_TF / "sandbox.tf").read_text()
+    stores = sandbox[sandbox.index("sandbox_demo_stores = <<-SHELL") :]
+    stores = stores[: stores.index("  SHELL\n")]
+    for installed in (
+        "scripts/demo_stores.py",
+        "packaging/linux/demo-stores/docker-compose.shared.yml",
+        "packaging/linux/demo-stores/demo-stores.env",
+        "packaging/linux/demo-stores/provisa-demo-stores.service",
+    ):
+        assert installed in stores, installed
+    assert "systemctl enable provisa-demo-stores.service" in stores
+    for gone in ("demo_stores_sync", ".timer", ".path", "-boot.service", "templatefile"):
+        assert gone not in sandbox, gone
+    launch = sandbox[sandbox.index("/opt/Provisa.AppImage") :]
+    assert launch.index("systemctl start --no-block provisa-demo-stores.service") < launch.index(
+        'echo "$startup_sha" > "$startup_done"'
+    )
+
+
+def test_a_deploy_installs_the_same_files_and_starts_the_stores_after_its_restart():
     deploy = _DEPLOY.read_text()
     body = deploy[deploy.index("deploy_sandbox_vm() {") :]
     body = body[: body.index("\n}\n")]
     assert (
-        "push_demo_stores; push_demo_stores_env; push_compose; push_askamerica_env; push_overlay"
-        in body
+        "push_unit_restart; push_demo_stores; push_compose; push_askamerica_env; push_overlay"
+        in (body)
     )
-    push = _function("push_demo_stores_env")
-    assert 'demo_stores_env > "$STAGE/demo-stores.env"' in push
-    assert '[ "$want" = "$have" ]' in push  # rewritten only when it differs
-    assert "sudo install -m 644 /tmp/demo-stores.env $DEMO_STORES_ENV" in push
-    assert "systemctl start --no-block provisa-demo-stores.service" in push
+    assert "push_demo_stores_env" not in deploy
+    tail = body[body.rindex("    restart\n") :]
+    assert tail.index("start_demo_stores") < tail.index("verify_sandbox_demos")
+    push = _function("push_demo_stores")
+    assert 'demo-stores.env) dest="$DEMO_STORES_ENV" ;;' in push
     assert 'DEMO_STORES_ENV="/root/.provisa/demo-stores.env"' in deploy
 
 
