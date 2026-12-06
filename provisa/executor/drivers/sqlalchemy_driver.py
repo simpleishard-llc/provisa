@@ -28,27 +28,33 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+from provisa.transpiler.bind_style import NAMED, BindStyle, BoundStatement
 from provisa.executor.drivers.base import DirectDriver, DirectResultStream
 from provisa.executor.result import QueryResult
 
 
-def _to_named_params(sql: str, params: list | None) -> tuple[str, dict[str, Any]]:
-    """Convert ``$N`` positional placeholders to SQLAlchemy ``:pN`` named binds.
+def _executable(statement: BoundStatement, style: BindStyle) -> tuple[Any, dict[str, Any]]:
+    """What a connection executes for ``statement``: SQLAlchemy ``text()`` with its ``:pN``
+    binds for one with values (its quoted colons written ``\\:`` at the render), else its text run
+    as the driver's own, unformatted (``exec_driver_sql`` with no parameters)."""
+    from sqlalchemy import text
 
-    Replaces highest index first so ``$1`` does not corrupt ``$10`` (same guard the native MySQL
-    driver uses for its ``%s`` conversion). Returns the rewritten SQL and the bind dict.
-    """
-    from provisa.core.database import _literal_colons_escaped
+    args = statement.args(style)
+    if len(args) == 1:
+        return _Unformatted(args[0]), {}
+    sql, bind = args
+    assert isinstance(bind, dict)  # NAMED binds by name (BoundStatement.parameters)
+    return text(sql), bind
 
-    sql = _literal_colons_escaped(sql)  # a colon in a literal is text, never a bind
-    if not params:
-        return sql, {}
-    out = sql
-    bind: dict[str, Any] = {}
-    for i in range(len(params), 0, -1):
-        out = out.replace(f"${i}", f":p{i}")
-        bind[f"p{i}"] = params[i - 1]
-    return out, bind
+
+class _Unformatted(str):
+    """A statement with no values, run by the DBAPI as its text (no parameter parsing)."""
+
+
+def _run_on(conn: Any, executable: Any, bind: dict[str, Any]) -> Any:  # noqa: ANN401
+    if isinstance(executable, _Unformatted):
+        return conn.execution_options(no_parameters=True).exec_driver_sql(str(executable))
+    return conn.execute(executable, bind)
 
 
 def _writes(sql: str) -> bool:
@@ -72,6 +78,9 @@ class SQLAlchemyDriver(DirectDriver):  # REQ-229, REQ-550
     ``mssql+pyodbc``, ``redshift+redshift_connector``). The corresponding DBAPI package must be
     installed for the engine to connect.
     """
+
+    #: REQ-913: SQLAlchemy ``text()``'s ``:pN`` by name, whatever the DBAPI's own paramstyle.
+    bind_style = NAMED
 
     def __init__(self, drivername: str) -> None:
         self._drivername = drivername
@@ -111,20 +120,18 @@ class SQLAlchemyDriver(DirectDriver):  # REQ-229, REQ-550
         # let each dialect apply its own default pool. Engine construction is cheap but blocking.
         self._engine = await loop.run_in_executor(None, lambda: create_engine(url))
 
-    async def execute(self, sql: str, params: list | None = None) -> QueryResult:
-        named_sql, bind = _to_named_params(sql, params)
+    async def execute(self, statement: BoundStatement) -> QueryResult:
         loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(None, self._run, named_sql, bind)
+        return await loop.run_in_executor(None, self._run, statement)
 
-    def _run(self, sql: str, bind: dict[str, Any]) -> QueryResult:
-        from sqlalchemy import text
-
+    def _run(self, statement: BoundStatement) -> QueryResult:
         engine = self._engine
         assert engine is not None
-        if self._drivername.startswith("sqlite") and _writes(sql):
-            return self._write_sqlite(sql, bind)
+        executable, bind = _executable(statement, self.bind_style)
+        if self._drivername.startswith("sqlite") and _writes(statement.text):
+            return self._write_sqlite(executable, bind)
         with engine.begin() as conn:  # begin() commits on success, rolls back on error
-            result = conn.execute(text(sql), bind)
+            result = _run_on(conn, executable, bind)
             if result.returns_rows:
                 rows = [tuple(row) for row in result.fetchall()]
                 columns = list(result.keys())
@@ -135,12 +142,12 @@ class SQLAlchemyDriver(DirectDriver):  # REQ-229, REQ-550
                 rows=[], column_names=[], rowcount=rowcount if rowcount >= 0 else None
             )
 
-    def _write_sqlite(self, sql: str, bind: dict[str, Any]) -> QueryResult:
+    def _write_sqlite(self, executable: Any, bind: dict[str, Any]) -> QueryResult:  # noqa: ANN401
         """REQ-1997, the maintainer's ruling on writes to file databases: "just error them out
         when they can't a lock on it". A SQLite file is locked by a write transaction: this one
         does not wait for another (busy_timeout 0), and when the file is locked the write is
         refused as that, named where the source is known (``executor.pool``)."""
-        from sqlalchemy import exc, text
+        from sqlalchemy import exc
 
         from provisa.federation.file_locks import FileLocked, refuse_unprotected
 
@@ -150,7 +157,7 @@ class SQLAlchemyDriver(DirectDriver):  # REQ-229, REQ-550
         try:
             with engine.begin() as conn:
                 conn.exec_driver_sql("PRAGMA busy_timeout = 0")
-                result = conn.execute(text(sql), bind)
+                result = _run_on(conn, executable, bind)
                 if result.returns_rows:
                     rows = [tuple(row) for row in result.fetchall()]
                     return QueryResult(rows=rows, column_names=list(result.keys()))
@@ -169,17 +176,17 @@ class SQLAlchemyDriver(DirectDriver):  # REQ-229, REQ-550
     def supports_streaming(self) -> bool:  # REQ-1190
         return True
 
-    async def open_stream(self, sql: str, params: list | None = None) -> DirectResultStream:
+    async def open_stream(self, statement: BoundStatement) -> DirectResultStream:
         """The result a batch at a time on a ``stream_results`` connection: the dialect reads
         from the server as ``fetchmany`` asks (a server-side cursor where the DBAPI has one),
         so one batch is held, never the result."""
-        named_sql, bind = _to_named_params(sql, params)
+        executable, bind = _executable(statement, self.bind_style)
         engine = self._engine
         if engine is None:
             raise RuntimeError("SQLAlchemyDriver is not connected")
         # In-thread, as every DIRECT stream is (PooledCursorStream): the request's deadline is
         # bound to this thread, and the statement's cancel is registered with it here.
-        return SqlAlchemyResultStream(engine, named_sql, bind)
+        return SqlAlchemyResultStream(engine, executable, bind)
 
     async def close(self) -> None:
         engine = self._engine
@@ -199,9 +206,7 @@ class SqlAlchemyResultStream(DirectResultStream):  # REQ-1190
     request's deadline has its statement cancelled where the DBAPI cursor can be, and the
     connection invalidated (its protocol state is unknown) -- never pooled again."""
 
-    def __init__(self, engine: Any, sql: str, bind: dict[str, Any]) -> None:
-        from sqlalchemy import text
-
+    def __init__(self, engine: Any, executable: Any, bind: dict[str, Any]) -> None:  # noqa: ANN401
         from provisa.core import request_deadline
 
         self.column_names = []
@@ -210,7 +215,7 @@ class SqlAlchemyResultStream(DirectResultStream):  # REQ-1190
         self._result: Any = None
         try:
             with request_deadline.cancel_on_deadline(self._cancel):
-                self._result = self._conn.execute(text(sql), bind)
+                self._result = _run_on(self._conn, executable, bind)
             if not self._result.returns_rows:
                 self._release(completed=True)
             else:

@@ -58,7 +58,7 @@ sources:
 | `pool_min` / `pool_max` | `1` / `5` | גבולות pool החיבורים |
 | `cache_enabled` | `true` | הפעלה/כיבוי מטמון לכל הטבלאות במקור זה |
 | `cache_ttl` | `null` | שניות; `null` יורש את ברירת המחדל הגלובלית; `-1` אינו פג לעולם |
-| `federation_hints` | `{}` | פרמטרים מורחבים לפי-מחבר (dict[str,str]); ראו רפרנס סוגים למטה. |
+| `federation_hints` | `{}` | פרמטרים מורחבים לפי-מחבר (dict[str,str]); ראו רפרנס סוגים למטה. מחזיק גם את רמזי המנוע `join`, `reorder` ו-`broadcast_size`, המפתחות היחידים שנשלחים לסשן של המנוע. כל מפתח אחר הוא הגדרה לדרייבר או למחבר של המקור, ולכן מאפיין סשן גולמי של המנוע כאן אינו משפיע. |
 | `mapping` | `{}` | DSL מיפוי עבור redis, elasticsearch, prometheus. |
 | `allowed_domains` | `[]` | הגבלת מקור זה למזהי דומיין מסוימים; ריק = ללא הגבלה |
 | `description` | `""` | |
@@ -281,7 +281,7 @@ sources:
 
 #### ClickHouse
 
-`secure` ב-`federation_hints` מפעיל TLS על ממשק ה-HTTP. הפורט כברירת מחדל `8123` (רגיל) או `8443` (כאשר `secure: "true"`). `schema` ב-`federation_hints` דורס את הסכמה המרוחקת.
+`secure` ב-`federation_hints` מפעיל TLS על ממשק ה-HTTP. הפורט כברירת מחדל `8123` (רגיל) או `8443` (כאשר `secure: "true"`). `schema` ב-`federation_hints` דורס את הסכמה המרוחקת. במנוע `pg`, מקורות ClickHouse מתחברים חי דרך ה-FDW‏ `pg_clickhouse`; החיבור משתמש בפורט שהמקור מצהיר עליו כפורט ממשק ה-HTTP (8123 כברירת מחדל, 8443 כש-`secure` מוגדר).
 
 ```yaml
 sources:
@@ -634,6 +634,10 @@ tables:
     naming_convention: snake  # overrides source for this table
 ```
 
+### עקיפה לכל ארגון {: #per-org-override }
+
+הבלוק  שלמעלה קובע ברירות מחדל לכל הפריסה. כל ארגון יכול לעקוף את ,  ואת  בנפרד ב-Admin > Settings. הערך של הארגון מונח מעל ברירת המחדל של הפריסה: קבעו את  לארגון אחד וכל שאר הארגונים יורשים את ערך הפריסה ללא שינוי.
+
 ### קידומת דומיין (Domain Prefix) {: #domain-prefix }
 
 כאשר `domain_prefix: true`, כל שמות שדה וטיפוס GraphQL מקבלים קידומת מזהה הדומיין באמצעות מפריד קו-תחתון כפול:
@@ -645,9 +649,30 @@ tables:
 
 זה מונע התנגשויות שמות כאשר לדומיינים שונים יש טבלאות באותו שם, והופך שאילתות למתועדות-מאליהן.
 
+### נטייה {: #inflection }
+
+צורות היחיד והרבים בכל רשות השמות, שדות קשר, כינויים ומונחי מילון, מגיעות מחיפוש במילון אנגלי. מילה שהמילון מכיר מקבלת את הצורה שלה במילון (`person` ל-`people`, `loss` ל-`losses`). מילה שאינה במילון מקבלת צורה מבוססת כללים.
+
+כשלשם עצם יש יותר מרבים מקובל אחד, הצורה הרגילה מנצחת (`schema` ל-`schemas`, `index` ל-`indexes`, `maximum` ל-`maximums`). שכיחות המילה שוברת שוויון רק בין צורות לא-רגילות כשאין צורה רגילה מקובלת. כשגם רבים אפס וגם רבים רגיל מקובלים, רבים האפס מנצח (`fish` נשאר `fish`, `salmon` נשאר `salmon`).
+
+המילון הוא מילון כללי של צורות שמות עצם באנגלית שנשלח עם Provisa ברישיון תואם. לקסיקונים מקצועיים אינם נבדקים.
+
 ### כללי שיוֹם {: #naming-rules }
 
 כללי regex שמוחלים על שמות טבלה בעת חילול שמות שדה GraphQL. מוחלים לפי סדר לפני פתרון ייחודיות.
+
+### טבלת שמות {: #names-table }
+
+אחרי כל בניית מודל, Provisa ממשת טבלת meta בשם : השם של כל אובייקט מודל מול הלקוח בכל משטח, SQL, GraphQL, Cypher, proto ושמות אילוצי PostgreSQL, לצד כל בעיית שמות שהמוסכמה יצרה (התנגשויות, מילים שמורות, קיצורים). שאלו אותה כמו כל טבלת meta אחרת:
+
+```sql
+SELECT object_kind, object_id, surface, name, problem
+FROM model_names
+WHERE problem IS NOT NULL
+ORDER BY object_kind, object_id;
+```
+
+הטבלה מכסה רק את הבנייה האחרונה. השתמשו בה כדי לבקר שמות לפני חיתוך שחרור, או כדי לוודא ששינוי מוסכמה השפיע כפי שציפיתם.
 
 ## טבלאות {: #tables }
 
@@ -666,24 +691,21 @@ tables:
         visible_to: [admin, analyst]
         masks:                    # first entry the reader holds applies
           - to: [admin]           # admin sees raw
-          - to: ["*"]             # everyone else sees it masked
-            mask: {type: regex, pattern: "^(.{2}).*(@.*)$", replace: "$1***$2"}
+          - mask: {type: regex, pattern: "^(.{2}).*(@.*)$", replace: "$1***$2"}  # every other reader sees it masked
         alias: email_address      # optional: override GraphQL field name
         description: "Primary email address"  # optional: appears in SDL
       - name: amount
         visible_to: [admin]
         masks:
           - to: [admin]
-          - to: ["*"]
-            mask: {type: constant, value: 0}
+          - mask: {type: constant, value: 0}
       - name: created_by
         visible_to: [admin, analyst]
       - name: created_at
         visible_to: [admin, analyst]
         masks:
           - to: [admin]
-          - to: ["*"]
-            mask: {type: truncate, precision: month}
+          - mask: {type: truncate, precision: month}
     write_grants:                 # who may write this table, per role and operation
       - role: admin
         operation: insert
@@ -699,7 +721,13 @@ tables:
         check: "TRUE"
 ```
 
-כברירת מחדל אין לטבלה שום הרשאת כתיבה, ולכן אף תפקיד אינו יכול לכתוב אליה. הרשאה נותנת לתפקיד אחד פעולה אחת (`insert`, `update` או `delete`) על הטבלה. טבלה מכילה לכל היותר הרשאה אחת לכל תפקיד ופעולה.
+### הגבלות עמודה {: #column-restrictions }
+
+ה-`visible_to` של עמודה הוא רשימת היתר: התפקידים שנוקבים בה קוראים את העמודה, וכך גם כל תפקיד שנבנה על אחד מהם. רשימה ריקה אינה מקבלת אף תפקיד. עמודה שנרשמה בלי רשימה מתחילה עם התפקיד שרושם אותה ועם תפקידי הקריאה ברירת המחדל של הארגון שלכם.
+
+תפקידי הקריאה ברירת המחדל הם הגדרת ארגון. Viewer הוא ברירת המחדל, ולכן כל תפקיד שנבנה על Viewer קורא עמודה חדשה עד שתוציאו את Viewer מהרשימה שלה. כדי לשנות את ההגדרה, פתחו **Admin → Domains → Settings → Default read roles** ובחרו תפקידים של הארגון שלכם; תפקיד שאינו קיים נדחה בשמו. ההגדרה חלה על עמודות שנרשמות אחרי ששמרתם אותה. עמודות שכבר נרשמו שומרות את הרשימות שלהן.
+
+רשימות כתיבה מתחילות ריקות. כברירת מחדל אין לטבלה שום הגבלת כתיבה, ולכן אף תפקיד אינו יכול לכתוב אליה. הרשאה נותנת לתפקיד אחד פעולה אחת (`insert`, `update` או `delete`) על הטבלה. טבלה מכילה לכל היותר הרשאה אחת לכל תפקיד ופעולה.
 
 | שדה ההרשאה | משמעות |
 | ----------- | ------- |
@@ -708,7 +736,7 @@ tables:
 | `check` | מה שכל שורה ש-`INSERT` כותב, או ש-`UPDATE` משאיר, חייבת לקיים: פרדיקט SQL. להרשאת `delete` אין כזה. |
 | `presets` | עמודות שההרשאה קובעת בעצמה. ההצהרה אינה רשאית לספק אותן, ולכן עמודת preset אינה מופיעה גם ב-`columns`. |
 
-אם משמיטים את `rows` או את `check`, ההרשאה לוקחת את מסנן השורות של התפקיד לקריאה בטבלה: תפקיד כותב את השורות שהוא קורא, אלא אם ההרשאה קובעת אחרת. `"TRUE"` פירושו כל שורה. המפתחות הישנים `writable_by` של עמודה ו-`column_presets` של טבלה נדחים בשמם; ההגדרות לא ייטענו עד שיוחלפו ב-`write_grants`.
+אם משמיטים את `rows` או את `check`, ההרשאה לוקחת את מסנן השורות של התפקיד לקריאה בטבלה, ולכן תפקיד כותב את השורות שהוא קורא, אלא אם ההרשאה קובעת אחרת. `"TRUE"` פירושו כל שורה. המפתחות הישנים `writable_by` של עמודה ו-`column_presets` של טבלה נדחים בשמם; ההגדרות לא ייטענו עד שיוחלפו ב-`write_grants`.
 
 כל כתיבה בכל משטח מאושרת בסדר הזה: לתפקיד יש את הזכות `write`; לתפקיד יש הרשאה לפעולה על הטבלה; כל עמודה שההצהרה כותבת מופיעה בהרשאה; ה-presets של ההרשאה מתווספים להצהרה; הפרדיקט `rows` מצורף ב-AND ל-`WHERE` של `UPDATE` או `DELETE`; וה-`check` מוערך על השורות החדשות לפני שנשלח משהו למקור. הצהרה ש-`check` אינו יכול להכריע בה נדחית. עמודות ההרשאה קובעות גם אילו שדות מוטציה GraphQL מציע לתפקיד: שדה אחד לכל פעולה שיש לו הרשאה עבורה, בדיוק עם העמודות האלה.
 
@@ -796,41 +824,67 @@ relationships:
 
 ```yaml
 roles:
-  - id: admin
-    description: Administers sources, tables, relationships and security.
-    capabilities:
-      - source_registration
-      - table_registration
-      - relationship_registration
-      - security_config
-      - query_development
-      - full_results
-      - admin
-    domain_access: ["*"]
-  - id: analyst
+  - id: finance_admin
+    description: Registers finance's sources and tables.
+    capabilities: [source_registration, table_registration]
+    domain_access: [finance]
+  - id: sales_analyst
     description: Queries the sales analytics domain.
-    capabilities: [query_development]
+    parents: [analyst]
+    capabilities: [usage, query_development, glossary_read, data_product_read]
     domain_access: [sales-analytics]
   - id: junior_analyst
-    description: A new analyst, with the analyst's access and nothing more.
-    capabilities: []
+    description: A new analyst, who reads the data and does not develop queries.
+    parents: [sales_analyst]
+    capabilities: [usage, glossary_read]
     domain_access: [sales-analytics]
-    parent_role_id: analyst      # inherits query_development + sales-analytics
 ```
 
-תפקידים עם `parent_role_id` יורשים מההורה יכולות, גישת דומיין, הענקות של עמודות ואובייקטים וכללי RLS, כשכלל ה-RLS של הבן עצמו לטבלה קודם. השרשרת משוטחת בעת ההפעלה.
+תפקיד עם `parents` מחזיק את מה שהוא מפרט מתוך מה שההורים שלו מחזיקים: היכולות שלו, ה-`domain_access` שלו וה-`residency_values` שלו מצטלבים כל אחד עם האיחוד של מה שההורים שלו מחזיקים. לכן פרטו כל מה שהתפקיד אמור להחזיק, לא רק את מה שהוא מוסיף. זכות שאף הורה אינו מחזיק גורמת לטעינה להיכשל, תוך ציון התפקיד והזכות, כפי ששמירה שלה בטופס התפקיד עושה. הגבלות עמודה ורשימות תפקידים של אובייקטים שנוקבות בהורה עדיין מקבלות את הבן. ראו [תפקידים בעלי ירושה](#inherited-roles).
+
+תפקיד בלי יכולות אינו יכול לעשות דבר, כולל לקרוא, ואינו מריץ אף command. הוא יכול לשאת שם או ערכי סשן עבור כללי שורות, או להיות הורה ששמות בלבד של רשימות תפקידים נוקבים בו.
 
 ### יכולות (Capabilities) {: #capabilities }
 
-| יכולת | תיאור |
+| יכולת | מה היא מאפשרת |
 | ----------- | ------------- |
-| `source_registration` | רישום מקורות נתונים |
-| `table_registration` | רישום טבלאות |
-| `relationship_registration` | הגדרת קשרים |
-| `security_config` | הגדרת RLS, מיסוך |
-| `query_development` | ביצוע שאילתות |
-| `full_results` | עקיפת מגבלות דגימה |
-| `admin` | כל היכולות |
+| `catalog_read` | קריאת דומיין meta. ל-Viewer אין אותה, ולכן תפקיד מחזיק בה בכך שהוא נוקב בה תחת הורה שמחזיק בה (`developer`, `source_admin`, `security_admin` או `org_operator`, והתפקידים שנבנו עליהם). בלעדיה, תפקיד רואה מטא-דאטה ליבתי רק עבור הטבלאות שהוא יכול לקרוא, לכתוב או לפרט, ורק דרך SQL. |
+| `glossary_read` | קריאת המילון העסקי. |
+| `data_product_read` | צפייה במוצרי נתונים. |
+| `usage` | הרצת שאילתות על נתונים מנוהלים. |
+| `query_development` | שימוש בתכונות פיתוח השאילתות. קריאת נתונים אינה דורשת אותה. |
+| `full_results` | קבלת תוצאות מלאות במקום דגימה. |
+| `write` | כתיבת נתונים, במקום שבו לתפקיד יש הגבלת כתיבה. |
+| `command_execution` | הרצת ה-commands שהוקצו לתפקיד, בדומיינים שהוא מפרט. לבדה, היא אינה קוראת נתונים. ה-commands לקריאה בלבד של קטלוג דומיין meta דורשים במקום זאת `catalog_read`. |
+| `no_aggregations` | שלילת שאילתות אגרגציה מהתפקיד. |
+| `create_view` | יצירת views. |
+| `approve_view` | אישור views. |
+| `create_relationship` | הגדרת קשרים בין טבלאות. |
+| `approve_relationship` | אישור קשרים. |
+| `ignore_relationships` | צירוף טבלאות שאף קשר מאושר אינו מכסה. |
+| `source_registration` | רישום מקורות נתונים, ושינוי או הסרה שלהם. |
+| `table_registration` | רישום טבלאות ממקור, ושינוי או הסרה שלהן. |
+| `access_config` | הגדרת כללי שורות והגדרות גישה אחרות. |
+| `column_grant` | קביעת הגבלות עמודה. |
+| `masking_config` | הגדרת מסכות עמודה. |
+| `sensitive_data` | סימון עמודות כרגישות ושינוי האופן שבו הן מוסתרות, בכל סביבה. |
+| `view_governance` | צפייה בעמודות הממשל של הקטלוג: מי יכול לקרוא עמודה, המסכות שלה ו-SQL של views. |
+| `user_management` | ניהול משתמשי הארגון והתפקידים שלהם. |
+| `assign_entitlements` | קביעת רשימות ההרשאות של חבר, בתוך מה ש-`user_management` מקנה. |
+| `glossary_rw` | עריכת המילון בתוך הדומיינים של התפקיד. |
+| `org_glossary_rw` | עריכת כל מונח מילון בארגון. |
+| `data_product_rw` | יצירה, עריכה ומחיקה של מוצרי נתונים. |
+| `dq_read` | קריאת בדיקות איכות נתונים ותוצאותיהן. |
+| `dq_rw` | ניהול בדיקות איכות נתונים, ציפיות והבטחות. |
+| `org_settings` | קריאה ושינוי של הגדרות הארגון. |
+| `observability` | צפייה בביצועים, בריאות ו-traces, וקריאת דומיין ops. |
+| `environment_switch` | עבודה בסביבות שאינן production. |
+| `environment_owned_management` | יצירת סביבות, ומחיקת אלה שהתפקיד הוא הבעלים שלהן. |
+| `environment_management` | יצירה ומחיקה של כל סביבה. |
+| `environment_data` | שינוי בחירות הנתונים של סביבה, כמו מצב הנתונים שלה וקישורי המקורות. |
+| `data_residency` | קביעת המקום שבו הנתונים של טבלה, מקור או תצוגה ממומשת נמצאים, עבור האזורים ב-`residency_values`. |
+| `platform_settings` | קריאה ושינוי של הגדרות לכל הפריסה. |
+| `cross_org` | פעולה בארגונים שהמשתמש אינו חבר בהם. |
 
 ## כללי RLS {: #rls-rules }
 
@@ -1111,8 +1165,9 @@ tables:
 | GraphQL (`/data/graphql`, Arrow Flight) | `@cached` על הפעולה, ואופציונלית `@cached(ttl: 60)` |
 | SQL (pgwire, Flight SQL, `/data/sql`) | שורת הערה `-- @provisa cache=true` או `-- @provisa cache_ttl=60` בהצהרה |
 | Cypher (`/data/cypher`, ה-Neo4j Query API, Bolt, Arrow Flight) | שורת הערה `// @provisa cache=true` או `// @provisa cache_ttl=60` בשאילתה |
+| SPARQL (`/data/sparql`) | שורת הערה `# @provisa cache=true` או `# @provisa cache_ttl=60` בשאילתה |
 | gRPC (ופרוקסי ה-gRPC ב-HTTP) | מטא-נתוני הקריאה (כותרות בפרוקסי) `x-provisa-cache: true` או `x-provisa-cache-ttl: 60` |
-| REST, JSON:API, וכחלופה לרמז בטקסט: GraphQL מעל HTTP, `/data/cypher`, ה-Neo4j Query API | כותרת הבקשה `Cache-Control: max-age=60` (או `max-stale=60`), או `x-provisa-cache: true` / `x-provisa-cache-ttl: 60` |
+| REST, JSON:API, וכחלופה לרמז בטקסט: GraphQL מעל HTTP, `/data/cypher`, `/data/sparql`, ה-Neo4j Query API | כותרת הבקשה `Cache-Control: max-age=60` (או `max-stale=60`), או `x-provisa-cache: true` / `x-provisa-cache-ttl: 60` |
 
 `ttl` שאינו מספר שלם מכשיל את הבקשה. בקשה שמציינת את ההצטרפות פעמיים (בטקסט שלה ובכותרת, או בשתי כותרות) בערכים שונים נכשלת עם `400`; אף ערך אינו מועדף. `Cache-Control: no-cache` או `no-store` פירושו ללא מטמון, כמו ללא כותרת.
 
@@ -1338,11 +1393,11 @@ mutation {
 }
 ```
 
-מתקמפל ל-`SELECT DISTINCT ON (region) ...` ב-PostgreSQL. עבור דיאלקטים שאינם PG, נעשה שימוש בנפילה-חוזרת מבוססת window-function.
+מתקמפל ל-`SELECT DISTINCT ON (region) ...` ב-PostgreSQL. בדיאלקט שאין בו `DISTINCT ON`, Provisa כותבת את אותה תוצאה עם window function, polyfill של ההתנהגות של PostgreSQL. [דפי ה-polyfill](conformance/polyfill/index.md) מפרטים את ה-polyfills של כל מנוע.
 
-## Presets של הרשאות כתיבה {: #write-grant-presets }
+## Presets של הגבלות כתיבה {: #write-grant-presets }
 
-הרשאת כתיבה קובעת עמודות בעצמה בהוספה ובעדכון. ה-presets מוצהרים ברשימה `presets` של ההרשאה, לכל תפקיד ופעולה.
+הגבלת כתיבה קובעת עמודות בעצמה בהוספה ובעדכון. ה-presets מוצהרים ברשימה `presets` של ההרשאה, לכל תפקיד ופעולה.
 
 ```yaml
 tables:
@@ -1375,31 +1430,44 @@ tables:
 
 ## תפקידים בעלי ירושה {: #inherited-roles }
 
-תפקידים יכולים לרשת מתפקיד הורה אחד דרך `parent_role_id`. השרשרת משוטחת בעת ההפעלה. בן מחזיק את האיחוד של היכולות וגישת הדומיין של אבותיו; עמודה, מטריקה, פונקציה או webhook שהוענקו לאב קדמון מוענקים לבן; וכללי ה-RLS של אב קדמון חלים על הבן לכל טבלה, התפקיד הקרוב ביותר קודם, כשהכלל של הבן עצמו לטבלה מחליף את זה של ההורה.
+זכויות ורשימות תפקידים עוברות בירושה באופן שונה.
+
+| | מה הבן מקבל |
+|---|---|
+| **זכויות** (יכולות, דומיינים, אזורים) | מה שניתן לבן, מצומצם למה שתפקידי ההורה שלו מחזיקים |
+| **רשימות תפקידים** (הגבלות עמודה, והתפקידים שמדד, פונקציה או webhook נוקבים בהם) | כל רשימה שנוקבת בתפקיד הורה מקבלת גם את הבן, לצד הרשימות שנוקבות בבן |
+
+תפקיד נוקב בתפקידים שהוא יורש מהם ב-`parents`, לפי הסדר. מה שהתפקיד מחזיק הוא מה שניתן לו, מצומצם לאיחוד של מה שתפקידי ההורה שלו מחזיקים. תפקיד בלי הורים מחזיק בדיוק את מה שניתן לו. הצמצום של תפקיד הורה מגיע לכל בן ונכד מתחתיו. `"*"` מייצג כל דומיין נתונים: תפקיד הורה שמחזיק `"*"` מקבל כל דומיין שתפקיד בן מפרט, ותפקיד בן שמפרט `"*"` מגיע למה שתפקידי ההורה שלו מגיעים אליו. תפקיד הורה שמפרט דומיין מחזיק גם את הדומיינים שמתחתיו בעץ הדומיינים.
+
+תפקיד בן קורא רק את השורות שתפקידי ההורה שלו יכלו לקרוא. פרדיקט השורות של תפקיד הבן הוא הכלל של הבן עצמו AND ה-OR של הכללים של כל הורה. תפקיד הורה בלי כלל שורות מתיר כל שורה. כשלתפקיד בן אין כלל שורות משלו, תפקיד הבן קורא תחת הכללים המשולבים של תפקידי ההורה שלו. התוצאה היא פרדיקט פשוט אחד לכל תפקיד, זכות וטבלה.
+
+Provisa שולחת תפקידים סטנדרטיים (`viewer`, `analyst`, `data_writer`, `developer`, `modeler`, `data_product_owner`, `data_steward`, `security_admin`, `dq_steward`, `source_admin`, `member_admin`, `org_operator`, `org_admin`, `platform_admin`, ו-`sandbox` למבקרי Try it Out). [מודל הגישה](access-model.md#capabilities) מפרט מה כל אחד מוסיף. הם של Provisa ואי אפשר לערוך אותם או להצהיר עליהם בקובץ תצורה; הרחיבו אחד עם תפקיד משלכם שנוקב בו ב-`parents`.
 
 ```yaml
 roles:
-  - id: admin
-    description: Administers everything.
-    capabilities: [admin]
-    domain_access: ["*"]
-  - id: analyst
+  - id: sales_analyst
     description: Queries the sales analytics domain.
-    capabilities: [query_development]
+    parents: [analyst]
+    capabilities: [usage, query_development, glossary_read, data_product_read]
     domain_access: [sales-analytics]
   - id: junior_analyst
-    description: A new analyst, with the analyst's access and nothing more.
+    description: A new analyst, who reads the data and does not develop queries.
+    parents: [sales_analyst]        # holds usage and glossary_read, and reads the columns restricted to sales_analyst
+    capabilities: [usage, glossary_read]
+    domain_access: [sales-analytics]
+  - id: auditor
+    description: Reads the sales analytics domain's records for audit.
     capabilities: []
-    domain_access: []
-    parent_role_id: analyst      # inherits query_development + sales-analytics
-  - id: intern
-    description: An intern, with the junior analyst's access.
+    domain_access: [sales-analytics]
+    parents: [viewer]
+  - id: audit_lead
+    description: Leads audits; holds both roles' capabilities and reads what each reads.
     capabilities: []
-    domain_access: []
-    parent_role_id: junior_analyst  # inherits from junior_analyst (and transitively analyst)
+    domain_access: [sales-analytics]
+    parents: [junior_analyst, auditor]
 ```
 
-ירושה מרובת-רמות נתמכת. היכולות המפורשות ו-domain_access של תפקיד הבן ממוזגים עם אלה של ההורה. הורה חייב להיות תפקיד קיים, אינו יכול להיות התפקיד עצמו ואינו יכול לסגור מעגל; כל אחד מאלה נדחה בשמירה.
+כל הורה חייב להיות תפקיד קיים, מוזכר פעם אחת, לא התפקיד עצמו, ואינו יכול לסגור מעגל; כל אחד מאלה נדחה בשמירה.
 
 ## טריגרים מתוזמנים {: #scheduled-triggers }
 
@@ -1515,6 +1583,39 @@ db.statement: SELECT * FROM orders WHERE region = 'us-west' AND amount > 500
 db.statement: SELECT * FROM orders WHERE region = ? AND amount > ?
 ```
 
+### שליחת טלמטריה לספק משלכם {: #sending-telemetry-to-your-own-provider }
+
+אפשר לשלוח את הטלמטריה של Provisa ל-Datadog, Honeycomb, Grafana Cloud או כל ספק אחר התומך ב-OTLP ולשמור את טבלאות ה-trace של Provisa עצמה. איזו הגדרה עובדת תלוי באיך מנוע הפדרציה שלכם מקבל את שורות ה-trace שלו.
+
+כל span עובר גם למאגר בתוך התהליך שאינו תלוי באף מייצא. רשימת ה-traces האחרונים ב-Admin > Observability קוראת את המאגר הזה, ולכן היא עובדת עם כל `endpoint`, או בלעדיו.
+
+טבלת ה-`traces` של ops היא הרשומה שדוח `queries` מצרף על `trace_id` עבור תזמוני שלבים, מסלול, מנוע ותוצאת מטמון. שני נתיבים ממלאים אותה:
+
+- **מנועים עם קטלוג `otel` (Trino).** שורות מגיעות רק דרך ה-collector של OpenTelemetry של Provisa. המייצא `otlphttp/parquet` שלו כותב Parquet, ומשימת ה-compaction טוענת אותו ל-Iceberg. השאירו את `observability.endpoint` על ה-collector הזה והוסיפו את הספק שלכם כמייצא נוסף בצינורות של ה-collector. אם תפנו את `endpoint` ישירות לספק, ה-collector לעולם לא יראה את ה-spans. טבלת `traces` תפסיק להתמלא ודוח `queries` יאבד את צירוף ה-trace שלו.
+- **מנועים ילידיים (DuckDB).** Provisa כותבת את שורות `traces` בעצמה, בלי קשר ל-`endpoint`. אפשר להפנות את `endpoint` לספק שלכם. אם אתם מריצים במקום זאת את המקלט `otlp2sql` (ראו [פריסה](deployment.md#telemetry-backend-otlp2sql)), `endpoint` חייב להישאר על המקלט הזה.
+
+כדי להוסיף ספק ל-collector, הגדירו מייצא אחד נוסף ב-`observability/otel-collector-config.yaml` ורשמו אותו בצינור `traces` ליד `otlphttp/parquet`:
+
+```yaml
+exporters:
+  otlphttp/provider:
+    endpoint: https://YOUR_PROVIDER_OTLP_ENDPOINT
+    headers:
+      # The header name and value format are your provider's.
+      Authorization: ${env:YOUR_PROVIDER_API_KEY}
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [filter/parquet_traces, batch]
+      exporters: [otlphttp/parquet, otlphttp/provider, debug]
+```
+
+הגדירו את `YOUR_PROVIDER_API_KEY` בסביבת ה-collector והפעילו אותו מחדש. הצינור `traces` מריץ את המעבד `filter/parquet_traces`, ולכן הספק שלכם מקבל את אותם spans כמו טבלת `traces`: אלה של Provisa עצמה, בלי spans של הצהרות מסד נתונים של מישור הבקרה. כדי לשלוח את כל מה ש-collector מקבל, הוסיפו צינור שני, למשל `traces/provider`, שיש בו את המקלט `otlp`, את המעבד `batch` ורק את מייצא הספק.
+
+Admin > Observability מזהיר כשנקודת קצה מוגדרת וטבלת `traces` לא קיבלה שורות במשך עשר דקות. אם Provisa הייתה בטלה זה צפוי. אחרת, בדקו שנקודת הקצה היא ה-collector של Provisa.
+
 ### נקודת קצה לתמיכה {: #support-endpoint }
 
 `support_endpoint` (או משתנה הסביבה `PROVISA_SUPPORT_OTLP_ENDPOINT`) מעביר טלמטריה לתמיכה של Provisa לצורך אבחון. כשהוא לא מוגדר, שום נתון לא יוצא מהתשתית שלכם בדרך הזו. מסנן התמיכה פועל בנפרד מהמסנן הפנימי, כך שאפשר להסתיר ליטרלים של SQL בשני הייצואים ועדיין לשתף עם התמיכה את זמני ה-spans ונתוני השגיאות.
@@ -1605,7 +1706,7 @@ PROVISA_ENGINE=duckdb   # or omit — this is the default
 ```bash
 # External server
 PROVISA_ENGINE=clickhouse-server
-PROVISA_ENGINE_URL="clickhouse://user:pass@host:9000/db"
+PROVISA_ENGINE_URL="clickhouse://user:pass@host:8123/db"
 ```
 
 מאגר המימוש ברירת מחדל `TENANT_DATABASE_URL`.
@@ -1668,13 +1769,28 @@ PROVISA_ENGINE=mysql
 PROVISA_ENGINE_URL="mysql+pymysql://user:pass@host:3306/db"
 ```
 
+חלק ממסדי הנתונים האלה צריכים דיאלקט SQLAlchemy ודרייבר שההתקנה הבסיסית משאירה בחוץ. כל אחד נשלח כ-pip extra בשם מפתח המנוע שלו, ו-`all-drivers` מתקין את כולם:
+
+| מפתח מנוע | התקנה | דוגמה ל-`PROVISA_ENGINE_URL` |
+| --- | --- | --- |
+| `cockroachdb` | `pip install 'provisa[cockroachdb]'` | `cockroachdb://user:pass@host:26257/db` |
+| `db2` | `pip install 'provisa[db2]'` | `db2+ibm_db://user:pass@host:50000/db` |
+| `exasol` | `pip install 'provisa[exasol]'` | `exa+websocket://user:pass@host:8563/schema` |
+| `firebird` | `pip install 'provisa[firebird]'` | `firebird+firebird://user:pass@host:3050/path/to/db.fdb` |
+| `monetdb` | `pip install 'provisa[monetdb]'` | `monetdb://user:pass@host:50000/db` |
+| `opengauss` | `pip install 'provisa[opengauss]'` | `opengauss://user:pass@host:5432/db` |
+| `saphana` | `pip install 'provisa[saphana]'` | `hana+hdbcli://user:pass@host:39015/db` |
+| `vertica` | `pip install 'provisa[vertica]'` | `vertica+vertica_python://user:pass@host:5433/db` |
+
+Firebird צריך גם את ספריית הלקוח של Firebird על המארח. אם ה-extra של המפתח הנבחר חסר, בניית המנוע נכשלת עם שגיאה שנוקבת בפקודה להרצה, למשל `the 'vertica' federation engine needs the 'vertica' extra (module 'sqla_vertica_python' is not installed): pip install 'provisa[vertica]'`. רשימת מנועי הפדרציה בממשק הניהול מציגה את המפתח הזה כלא זמין, עם אותו רמז.
+
 מאגר המימוש ברירת מחדל `TENANT_DATABASE_URL`.
 
 ### מאגר המימוש (Materialization store) {: #materialization-store }
 
 כאשר מקור אינו יכול להתחבר (attach) חי (אין מחבר ATTACH למנוע הנבחר), הוא נוחת (lands) לתוך מאגר המימוש של המנוע. סדר פתרון: `PROVISA_MATERIALIZE_URL` מפורש ← ברירת המחדל המוצהרת של המנוע ← שגיאה קשה (ללא נפילה-חוזרת שקטה).
 
-DuckDB מצהיר על קובצו המובנה (`~/.provisa/materialize.duckdb`) כברירת מחדל שלו. כל שאר המנועים ברירת מחדל `TENANT_DATABASE_URL` (PostgreSQL). דרסו כל מנוע עם `PROVISA_MATERIALIZE_URL`.
+המאגר של מנוע `pg` הוא מסד הנתונים שהוא רץ בו. מנועים אחרים מצהירים על ברירת מחדל משלהם, לרוב `TENANT_DATABASE_URL` (PostgreSQL). דרסו כל מנוע חוץ מ-`pg` עם `PROVISA_MATERIALIZE_URL`. ב-`pg`, מאגר שנוקב בכל מסד נתונים אחר עוצר את השרת בהפעלה.
 
 המאגר קובע מה האינדקסים של רפליקה עושים עבור צירופים: מאגר PostgreSQL מאנדקס רפליקות ומנוע שמריץ SQL בו קורא את האינדקסים האלה, ואילו DuckDB מצרף את הרפליקות של הקובץ המובנה שלו מעל עותק לכל הצהרה. ראו [Replicas](replicas.md#use-a-relational-database-as-the-replica-store-where-the-engine-runs-sql-in-it).
 
@@ -1767,7 +1883,9 @@ sources:
 | `PROVISA_BOLT_ALLOWED_ORIGINS` | — | אתרים מופרדים בפסיקים המורשים לפתוח WebSocket של Bolt מדפדפן; ללא הגדרה נדחה כל מקור דפדפן |
 | `PROVISA_EXTRAS` | `firebase,vector` | Extras של pyproject האפויים לתוך תמונת האפליקציה; `scripts/provisa` גוזר אותו מ-`dq_checker` ב-`~/.provisa/config.yaml` |
 | `PROVISA_DQ_CHECKER` | `none` | למתקין בלבד: `none`/`soda`/`gx`, נקרא על ידי `first-launch.sh` במצב לא-אינטראקטיבי ונכתב ל-`config.yaml` בתור `dq_checker` |
-| `ANTHROPIC_API_KEY` | — | מפתח API של Claude (גילוי) |
+| `ANTHROPIC_API_KEY` | — | מפתח Anthropic שמשמש כשהארגון לא שמר אחד, בהתקנה של ארגון אחד בלבד. המשתנים של ספקים אחרים: [מאיפה מגיע מפתח AI](secrets.md#where-an-ai-key-comes-from) |
+| `ANTHROPIC_CUSTOM_HEADERS`, `OPENAI_CUSTOM_HEADERS` | — | השאירו לא מוגדרים עם `multitenancy: true`. ה-SDK של הספק שולח את הכותרות האלה בכל קריאה, ולכן כל עוד אחת מהן מוגדרת, כל קריאה דרך אותו SDK נדחית עם `ai.server_environment_sets` |
+| `HF_ENDPOINT` | `https://huggingface.co` | ה-hub של Hugging Face שממנו מורד מודל embedding מקומי; קובע את `embedding.hub_endpoint` כשלא נשמר ערך. ראו [הגדרות זמן ריצה](admin.md#runtime-settings) |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | — | דורס את `observability.endpoint` |
 | `OTEL_SERVICE_NAME` | `provisa` | דורס את `observability.service_name` |
 | `OTEL_LOG_LEVEL` | `WARNING` | דורס את `observability.log_level` |

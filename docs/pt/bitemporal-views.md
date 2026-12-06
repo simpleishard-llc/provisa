@@ -1,16 +1,18 @@
 # Criar uma exibição bitemporal {: #create-a-bitemporal-view }
 
-Uma exibição bitemporal guarda as duas coisas: quando algo aconteceu e quando foi registrado. Assim você pode lê-la em uma data, ou como estava registrada em uma data, e uma correção feita depois nunca esconde o que se sabia antes dela.
+Uma exibição bitemporal guarda as duas coisas: quando algo aconteceu e quando foi registrado. Você pode lê-la em uma data, ou como estava registrada em uma data. Uma correção feita depois nunca esconde o que se sabia antes dela.
 
-Uma exibição se torna bitemporal quando você mapeia três de suas colunas:
+Uma exibição se torna bitemporal quando você mapeia três de suas colunas.
 
-- **Chave de negócio**: a coluna, ou colunas, que identificam o mesmo registro entre versões, como `transaction_id`. Um pagamento corrigido continua sendo o mesmo pagamento, então as duas versões têm a mesma chave.
-- **Tempo válido**: a coluna com a data que seu negócio dá ao registro, como quando foi acordado, lançado ou entrou em vigor.
-- **Tempo de registro**: a coluna com o momento em que esta versão foi inserida ou alterada, como `updated_at`.
+| Coluna | O que guarda |
+| ------ | ------------ |
+| **Chave de negócio** | A coluna, ou colunas, que identificam o mesmo registro entre versões, como `transaction_id`. Um pagamento corrigido continua sendo o mesmo pagamento, então as duas versões têm a mesma chave. |
+| **Tempo válido** | A data que seu negócio dá ao registro, como quando foi acordado, lançado ou entrou em vigor. |
+| **Tempo de registro** | O momento em que esta versão foi inserida ou alterada, como `updated_at`. |
 
-O tempo de registro é chamado de tempo de transação na literatura de bancos de dados temporais e de tempo do sistema no SQL:2011; o tempo válido é chamado de tempo de aplicação no SQL:2011, ou data efetiva.
+A literatura de bancos de dados temporais chama o tempo de registro de tempo de transação, e o SQL:2011 o chama de tempo do sistema. O tempo válido é o tempo de aplicação no SQL:2011, ou data efetiva.
 
-Os três valores mapeiam colunas que sua fonte já tem. O Provisa decide como as versões são guardadas; não há modo de armazenamento a escolher.
+Os três mapeiam colunas que sua fonte já tem. O Provisa decide como as versões são guardadas, então você não tem modo de armazenamento a escolher.
 
 ## Três exemplos {: #three-examples }
 
@@ -28,8 +30,8 @@ Uma exibição que guarda histórico é materializada, para que suas versões se
 
 1. Abra **Views** e clique em **+ View**.
 2. Defina a exibição em qualquer uma das duas abas:
-    - **Metrics**: dê um nome à exibição, escolha o domínio, as métricas e as dimensões e clique em **Continue**.
-    - **SQL**: abra o editor SQL, escreva e execute o `SELECT`, clique em **+ View** no editor, dê um nome à exibição e clique em **Continue**.
+    - **Metrics**: dê um nome à exibição e escolha o domínio, as métricas e as dimensões. Depois clique em **Continue**.
+    - **SQL**: escreva e execute o `SELECT` no editor SQL. Clique em **+ View** no editor. Dê um nome à exibição e clique em **Continue**.
 3. As configurações da exibição se abrem nas mesmas seções do seu editor. Em **Load and timeliness**, marque **Materialized View**. A seção **Time Travel** aparece.
 4. Defina **Keep history** como **Bitemporal**.
 5. Escolha as colunas de **Business key**, **Valid time** e **Recorded time**.
@@ -37,18 +39,19 @@ Uma exibição que guarda histórico é materializada, para que suas versões se
 
 As três são declaradas juntas ou nenhuma. O Provisa recusa uma exibição que nomeia só algumas e diz quais faltam.
 
-Uma tabela recebe as mesmas seções quando você a registra: escolha-a em **+ Table**, clique em **Continue**, e a seção Time Travel dela fica em **Load and timeliness**. Um modelo recebe a seção quando você o cria (**+ Model**). Em um modelo, a chave dele é a chave de negócio, então a seção pede apenas os dois tempos.
+As tabelas recebem as mesmas seções quando você as registra. Escolha uma em **+ Table** e clique em **Continue**; a seção Time Travel dela fica em **Load and timeliness**. Um modelo recebe a seção quando você o cria (**+ Model**). A chave dele é a chave de negócio, então, para um modelo, a seção pede apenas os dois tempos.
 
 ## Uma tabela atualizada no lugar {: #a-table-updated-in-place }
 
-Algumas tabelas guardam cada versão como uma linha própria, de modo que uma correção acrescenta uma linha com a mesma chave de negócio. Outras mantêm uma linha por chave e a sobrescrevem, então sua chave de negócio é sua chave primária. Para uma tabela do segundo tipo, o Provisa guarda as versões por conta própria em um registro de versões:
+Algumas tabelas guardam cada versão como uma linha própria, de modo que uma correção acrescenta uma linha com a mesma chave de negócio. Outras mantêm uma linha por chave e a sobrescrevem. A chave de negócio delas é a chave primária. Para uma tabela do segundo tipo, o Provisa guarda as versões por conta própria, em um registro de versões.
 
-- Cada captura lê as linhas registradas desde o último horário de registro que o registro contém, e acrescenta as que mudaram.
-- O atraso permitido do registro amplia essa janela, de modo que uma linha confirmada com atraso e com um horário de registro anterior ainda é lida.
-- Uma captura não vê uma linha que a fonte excluiu. **Full capture** lê a tabela inteira de novo e registra cada linha excluída como removida.
-- O registro começa na sua primeira captura: antes dela, cada linha tem só a versão que tinha então.
+Cada captura lê as linhas registradas desde o último horário de registro que o registro contém, e acrescenta as que mudaram. Uma linha pode ser confirmada com atraso e com um horário de registro anterior. O atraso permitido do registro amplia a janela para que essa linha ainda seja lida.
 
-O registro aparece em **Cache**, na aba **Materialized Store**, como **Version log of** a tabela. Suas **Settings** definem com que frequência ele é capturado e o atraso permitido; **Full capture** fica ao lado. Uma leitura simples da tabela lê a tabela; uma leitura em uma data, ou como registrada em uma data, lê seu registro.
+Linhas excluídas exigem mais. Uma captura não vê uma linha que a fonte excluiu, então **Full capture** lê a tabela inteira de novo e registra cada linha excluída como removida.
+
+O histórico começa na primeira captura. Antes dela, cada linha tem só a versão que tinha então.
+
+Você encontra o registro em **Cache**, na aba **Materialized Store**, listado como **Version log of** a tabela. Suas **Settings** definem com que frequência ele é capturado e o atraso permitido, e **Full capture** fica ao lado. Uma leitura simples da tabela lê a tabela. Ler em uma data, ou como registrada em uma data, lê o registro dela.
 
 ## Lê-la {: #read-it }
 
@@ -65,4 +68,4 @@ Os cabeçalhos HTTP, os argumentos de `resolve` e os parâmetros REST estão em 
 
 ## Alterá-la depois {: #change-it-later }
 
-O editor mostra a seção Time Travel na aba **Load and timeliness** da exibição. Depois que a exibição é construída, suas versões ficam registradas sob a chave de negócio e o tempo válido dela, então o editor não oferece mais esses dois, nem o interruptor que desliga o Time Travel. O tempo de registro ainda pode mudar. Para organizar o histórico com outra chave, crie uma nova exibição.
+O editor mostra a seção Time Travel na aba **Load and timeliness** da exibição. Depois que a exibição é construída, suas versões ficam registradas sob a chave de negócio e o tempo válido dela. O editor então não oferece mais esses dois, nem o interruptor que desliga o Time Travel. Você ainda pode mudar o tempo de registro. Para organizar o histórico com outra chave, crie uma nova exibição.

@@ -10,29 +10,44 @@
 
 """Unit tests for provisa.api.admin.introspect native introspection helpers."""
 
-import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+
 from provisa.api.admin.introspect import (
+    _gql_field_returns_list,
+    _openapi_is_table,
     native_columns,
     native_schemas,
     native_tables,
-    _openapi_is_table,
-    _gql_field_returns_list,
 )
 from provisa.executor.result import QueryResult
 from provisa.openapi.mapper import parse_spec
-
+from provisa.transpiler.bind_style import BoundStatement
+from tests.bound_statements import Binds
 
 # ── helpers ──────────────────────────────────────────────────────────────────
 
 
-def _pool(rows: list[tuple]) -> MagicMock:
-    """Mock SourcePool that returns given rows for execute()."""
+def _pool(rows: list[tuple], kind: str | None = None) -> MagicMock:
+    """Mock SourcePool that returns given rows for execute(); given ``kind``, it writes each
+    statement for that source type's driver (REQ-913: ``SourcePool.bound``)."""
     pool = MagicMock()
     pool.has.return_value = True
     pool.execute = AsyncMock(return_value=QueryResult(rows=rows, column_names=[]))
+    if kind is not None:
+        binds = Binds(kind)
+        pool.bind_style = binds.bind_style
+        pool.dialect_for = binds.dialect_for
+        pool.lowered = binds.lowered
+        pool.bound = binds.bound
     return pool
+
+
+def _sent(pool: MagicMock) -> BoundStatement:
+    """The one statement the pool's driver was last asked to run."""
+    _source_id, statement = pool.execute.call_args[0]
+    return statement
 
 
 def _empty_pool() -> MagicMock:
@@ -192,7 +207,7 @@ async def test_native_schemas_openapi():
 
 @pytest.mark.asyncio
 async def test_native_schemas_postgresql():
-    pool = _pool([("pet_store",)])
+    pool = _pool([("pet_store",)], "postgresql")
     result = await native_schemas("src", "postgresql", pool, _no_conn())
     assert result == ["pet_store"]
 
@@ -205,7 +220,7 @@ async def test_native_schemas_no_driver_returns_none():
 
 @pytest.mark.asyncio
 async def test_native_schemas_mysql():
-    pool = _pool([("mydb",), ("information_schema",), ("mysql",), ("sys",)])
+    pool = _pool([("mydb",), ("information_schema",), ("mysql",), ("sys",)], "mysql")
     result = await native_schemas("src", "mysql", pool, _no_conn())
     assert result == ["mydb"]
 
@@ -225,7 +240,7 @@ async def test_native_schemas_unknown_type_returns_none():
 
 @pytest.mark.asyncio
 async def test_native_schemas_trino():
-    pool = _pool([("tiny",), ("information_schema",)])
+    pool = _pool([("tiny",), ("information_schema",)], "trino")
     result = await native_schemas("src", "trino", pool, _no_conn())
     assert result == ["tiny"]
 
@@ -238,7 +253,7 @@ async def test_native_schemas_trino_no_driver_returns_none():
 
 @pytest.mark.asyncio
 async def test_native_tables_trino():
-    pool = _pool([("nation",), ("orders",)])
+    pool = _pool([("nation",), ("orders",)], "trino")
     result = await native_tables("src", "trino", "tiny", pool, _no_conn(), None)
     assert result is not None
     assert [t.name for t in result] == ["nation", "orders"]
@@ -246,7 +261,7 @@ async def test_native_tables_trino():
 
 @pytest.mark.asyncio
 async def test_native_columns_trino():
-    pool = _pool([("nationkey", "bigint"), ("name", "varchar(25)")])
+    pool = _pool([("nationkey", "bigint"), ("name", "varchar(25)")], "trino")
     result = await native_columns("src", "trino", "tiny", "nation", pool)
     assert result == [("nationkey", "bigint"), ("name", "varchar(25)")]
 
@@ -262,7 +277,8 @@ async def test_native_columns_lists_postgresql_through_its_own_driver():
         [
             ("id", "integer", "int4", "integer", "b"),
             ("label", "character varying", "varchar", "character varying(40)", "b"),
-        ]
+        ],
+        "postgresql",
     )
     result = await native_columns("src", "postgresql", "public", "widgets", pool)
     assert result == [("id", "integer"), ("label", "text")]
@@ -289,33 +305,32 @@ async def test_native_columns_trino_no_driver_returns_none():
 
 
 @pytest.mark.asyncio
-async def test_native_tables_mysql_uses_the_drivers_dollar_placeholder():
-    """Regression: MySQLDriver.execute binds `$N` and escapes every literal `%`, so a `?` or a
-    `%s` written here is a literal and PyMySQL's formatting raises. Asserting the query text
-    catches a regression without a live mysql server; test_mysql_discovery_binds_through_its_driver
-    runs the real driver's binding."""
-    pool = _pool([("widgets", None)])
+async def test_native_tables_mysql_uses_the_drivers_placeholder():
+    """REQ-913: the listing is written for PyMySQL's own ``%s`` binding (its literal ``%``
+    doubled), never a ``$N`` or a ``?`` PyMySQL's formatting would take as text.
+    test_mysql_discovery_binds_through_its_driver runs the real driver's binding."""
+    pool = _pool([("widgets", None)], "mysql")
     result = await native_tables("src", "mysql", "verify_db", pool, _no_conn(), None)
     assert result is not None
     assert [t.name for t in result] == ["widgets"]
-    _, query, params = pool.execute.call_args[0]
-    assert "$1" in query and "%s" not in query and "?" not in query
-    assert params == ["verify_db"]
+    statement = _sent(pool)
+    assert "%s" in statement.text and "$1" not in statement.text and "?" not in statement.text
+    assert statement.values == ("verify_db",)
 
 
 @pytest.mark.asyncio
 async def test_native_columns_mysql():
-    pool = _pool([("id", "int"), ("name", "varchar")])
+    pool = _pool([("id", "int"), ("name", "varchar")], "mysql")
     result = await native_columns("src", "mysql", "verify_db", "widgets", pool)
     assert result == [("id", "int"), ("name", "varchar")]
-    _, query, params = pool.execute.call_args[0]
-    assert "$1" in query and "$2" in query and "%s" not in query and "?" not in query
-    assert params == ["verify_db", "widgets"]
+    statement = _sent(pool)
+    assert statement.text.count("%s") == 2 and "$1" not in statement.text
+    assert statement.values == ("verify_db", "widgets")
 
 
 @pytest.mark.asyncio
 async def test_native_columns_mariadb():
-    pool = _pool([("id", "int")])
+    pool = _pool([("id", "int")], "mariadb")
     result = await native_columns("src", "mariadb", "verify_db", "widgets", pool)
     assert result == [("id", "int")]
 
@@ -337,30 +352,30 @@ async def test_native_columns_mysql_no_driver_returns_none():
 
 @pytest.mark.asyncio
 async def test_native_schemas_tidb():
-    pool = _pool([("mydb",), ("information_schema",), ("mysql",), ("sys",)])
+    pool = _pool([("mydb",), ("information_schema",), ("mysql",), ("sys",)], "tidb")
     result = await native_schemas("src", "tidb", pool, _no_conn())
     assert result == ["mydb"]
 
 
 @pytest.mark.asyncio
-async def test_native_tables_tidb_uses_the_drivers_dollar_placeholder():
-    pool = _pool([("widgets", None)])
+async def test_native_tables_tidb_uses_the_drivers_placeholder():
+    pool = _pool([("widgets", None)], "tidb")
     result = await native_tables("src", "tidb", "verify_db", pool, _no_conn(), None)
     assert result is not None
     assert [t.name for t in result] == ["widgets"]
-    _, query, params = pool.execute.call_args[0]
-    assert "$1" in query and "%s" not in query and "?" not in query
-    assert params == ["verify_db"]
+    statement = _sent(pool)
+    assert "%s" in statement.text and "$1" not in statement.text and "?" not in statement.text
+    assert statement.values == ("verify_db",)
 
 
 @pytest.mark.asyncio
 async def test_native_columns_tidb():
-    pool = _pool([("id", "int"), ("name", "varchar")])
+    pool = _pool([("id", "int"), ("name", "varchar")], "tidb")
     result = await native_columns("src", "tidb", "verify_db", "widgets", pool)
     assert result == [("id", "int"), ("name", "varchar")]
-    _, query, params = pool.execute.call_args[0]
-    assert "$1" in query and "$2" in query and "%s" not in query and "?" not in query
-    assert params == ["verify_db", "widgets"]
+    statement = _sent(pool)
+    assert statement.text.count("%s") == 2 and "$1" not in statement.text
+    assert statement.values == ("verify_db", "widgets")
 
 
 # ── saphana-as-a-source (REQ-1753) ──────────────────────────────────────────────────────────────
@@ -373,33 +388,34 @@ async def test_native_schemas_saphana_excludes_system_schemas_in_sql():
     # The exclusion runs in the SQL text (a NOT IN clause), not a Python-side filter — this pool
     # mock doesn't execute SQL, so it's given only what a real HANA's SYS.SCHEMAS would already
     # have filtered, and the assertion is on the generated query text, not a re-filtered result.
-    pool = _pool([("SYSTEM",), ("MYAPP",)])
+    pool = _pool([("SYSTEM",), ("MYAPP",)], "saphana")
     result = await native_schemas("src", "saphana", pool, _no_conn())
     assert result == ["SYSTEM", "MYAPP"]
-    _, query = pool.execute.call_args[0]
-    assert "SYS.SCHEMAS" in query
+    query = _sent(pool).text
+    assert '"SYS"."SCHEMAS"' in query  # the saphana dialect quotes every name
     assert "'SYS'" in query and "'PUBLIC'" in query
 
 
 @pytest.mark.asyncio
-async def test_native_tables_saphana_uses_dollar_placeholder():
-    pool = _pool([("WIDGETS", None)])
+async def test_native_tables_saphana_uses_the_drivers_placeholder():
+    """REQ-913: SAP HANA runs on the SQLAlchemy driver, whose ``text()`` binds ``:pN`` by name."""
+    pool = _pool([("WIDGETS", None)], "saphana")
     result = await native_tables("src", "saphana", "SYSTEM", pool, _no_conn(), None)
     assert result is not None
     assert [t.name for t in result] == ["WIDGETS"]
-    _, query, params = pool.execute.call_args[0]
-    assert "$1" in query and "?" not in query and "%s" not in query
-    assert params == ["SYSTEM"]
+    statement = _sent(pool)
+    assert ":p1" in statement.text and "?" not in statement.text and "$1" not in statement.text
+    assert statement.parameters == {"p1": "SYSTEM"}
 
 
 @pytest.mark.asyncio
 async def test_native_columns_saphana():
-    pool = _pool([("ID", "INTEGER"), ("NAME", "NVARCHAR")])
+    pool = _pool([("ID", "INTEGER"), ("NAME", "NVARCHAR")], "saphana")
     result = await native_columns("src", "saphana", "SYSTEM", "WIDGETS", pool)
     assert result == [("ID", "INTEGER"), ("NAME", "NVARCHAR")]
-    _, query, params = pool.execute.call_args[0]
-    assert "$1" in query and "$2" in query
-    assert params == ["SYSTEM", "WIDGETS"]
+    statement = _sent(pool)
+    assert ":p1" in statement.text and ":p2" in statement.text
+    assert statement.parameters == {"p1": "SYSTEM", "p2": "WIDGETS"}
 
 
 # ── duckdb-as-a-source's column picker (REQ-1749) ──────────────────────────────────────────────
@@ -412,12 +428,12 @@ async def test_native_columns_saphana():
 
 @pytest.mark.asyncio
 async def test_native_columns_duckdb_scoped_to_current_database():
-    pool = _pool([("id", "int"), ("name", "varchar")])
+    pool = _pool([("id", "int"), ("name", "varchar")], "duckdb")
     result = await native_columns("src", "duckdb", "main", "widgets", pool)
     assert result == [("id", "int"), ("name", "varchar")]
-    _, query, params = pool.execute.call_args[0]
-    assert "current_database()" in query
-    assert params == ["main", "widgets"]
+    statement = _sent(pool)
+    assert "CURRENT_DATABASE()" in statement.text
+    assert statement.parameters == ["main", "widgets"]
 
 
 @pytest.mark.asyncio
@@ -537,7 +553,7 @@ async def test_native_tables_no_driver_returns_none():
 
 @pytest.mark.asyncio
 async def test_native_tables_postgresql():
-    pool = _pool([("orders", "Customer orders"), ("pets", None)])
+    pool = _pool([("orders", "Customer orders"), ("pets", None)], "postgresql")
     result = await native_tables("src", "postgresql", "public", pool, _no_conn(), MagicMock())
     assert result is not None
     assert len(result) == 2
@@ -808,7 +824,8 @@ async def test_native_columns_pg_wire_family_reports_ir_types(source_type):
             ("price", "double precision", "float8", "double precision", "b"),
             ("seen_at", "timestamp without time zone", "timestamp", None, None),
             ("opens", "time without time zone", "time", None, None),
-        ]
+        ],
+        source_type,
     )
     result = await native_columns("src", source_type, "public", "widgets", pool)
     assert result == [
@@ -829,38 +846,42 @@ async def test_redshift_lists_its_tables_without_casting_text_to_regclass():
 
     from provisa.api.admin import introspect
 
-    sent: list[tuple[str, list]] = []
+    sent: list[BoundStatement] = []
 
-    class _Redshift:
+    class _Redshift(Binds):
         def has(self, _sid):
             return True
 
-        async def execute(self, _sid, sql, params=None):
-            if "regclass" in sql:
+        async def execute(self, _sid, statement):
+            if "regclass" in statement.text:
                 raise RuntimeError("cannot cast type text to regclass")
-            sent.append((sql, params))
+            sent.append(statement)
             return SimpleNamespace(rows=[("widgets", "the e2e's table")])
 
-    tables = await introspect._native_tables_rdbms("rs", "redshift", "provisa_ui_e2e", _Redshift())
+    tables = await introspect._native_tables_rdbms(
+        "rs", "redshift", "provisa_ui_e2e", _Redshift("redshift")
+    )
     assert [(t.name, t.comment) for t in tables] == [("widgets", "the e2e's table")]
-    ((sql, params),) = sent
-    assert "pg_description" in sql and params == ["provisa_ui_e2e"]
+    (statement,) = sent
+    assert "pg_description" in statement.text and statement.values == ("provisa_ui_e2e",)
 
 
-class _MssqlCatalog:
+class _MssqlCatalog(Binds):
     """INFORMATION_SCHEMA.TABLES of a warehouse holding one view, widgets, as a Synapse
     serverless pool holds its relations (it has no tables of its own, only views and external
     tables): answers each listing with the relations of the types it names."""
 
-    def __init__(self):
+    def __init__(self, kind: str):
+        super().__init__(kind)
         self.relations = [("widgets", "VIEW")]
 
     def has(self, _sid):
         return True
 
-    async def execute(self, _sid, sql, params=None):
+    async def execute(self, _sid, statement):
         from types import SimpleNamespace
 
+        sql = statement.text
         rows = [(name, None) for name, kind in self.relations if f"'{kind}'" in sql]
         return SimpleNamespace(rows=rows)
 
@@ -871,7 +892,7 @@ async def test_a_synapse_view_is_offered_as_a_table():
     from provisa.api.admin import introspect
 
     tables = await introspect.native_tables(
-        "syn", "synapse", "provisa_ui_e2e", _MssqlCatalog(), None, None
+        "syn", "synapse", "provisa_ui_e2e", _MssqlCatalog("synapse"), None, None
     )
     assert [t.name for t in tables] == ["widgets"]
 
@@ -880,6 +901,6 @@ async def test_fabric_still_offers_only_its_base_tables():
     from provisa.api.admin import introspect
 
     tables = await introspect.native_tables(
-        "fab", "fabric", "provisa_ui_e2e", _MssqlCatalog(), None, None
+        "fab", "fabric", "provisa_ui_e2e", _MssqlCatalog("fabric"), None, None
     )
     assert tables == []

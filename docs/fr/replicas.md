@@ -32,7 +32,7 @@ Déclarez la clé avec `is_primary_key: true` sur la colonne. Une réplique sans
 
 Un atterrissage n'attend jamais les index. La réplique est lue dès l'instant où elle est substituée ; le runner de répliques construit ensuite ses index un par un, dans une passe distincte, sous un verrou d'index par réplique. Attendez-vous à ce que les premières requêtes après un atterrissage s'exécutent sans eux.
 
-Chaque atterrissage consigne les index qu'il a demandés, ceux qui ont été construits et ceux qui ont échoué, par nom, dans l'enregistrement de la réplique dans le plan de contrôle (`replica_state.index_state`).
+Chaque atterrissage consigne les index qu'il a demandés, ceux qui ont été construits et ceux qui ont échoué, par nom, dans l'enregistrement de la réplique dans le magasin du modèle (`replica_state.index_state`).
 
 - **Un index en échec ne fait jamais échouer l'atterrissage.** Il est journalisé avec sa cause et redemandé par l'atterrissage suivant. La ligne du journal est `replica of <source>.<schema>.<table>: index <name> on (<columns>) failed: <cause>`.
 - **Des lignes qui répètent une clé déclarée constituent un échec à part**, code `replica.index_duplicate_key`, qui nomme les colonnes de la clé. La source contient des doublons d'un ensemble de colonnes que le modèle déclare unique. Une nouvelle tentative n'y change rien : corrigez les données à la source, ou corrigez la clé déclarée.
@@ -54,7 +54,7 @@ L'interface d'administration n'affiche pas l'enregistrement des index. Lisez le 
 Un index n'aide qu'une jointure qui s'exécute là où il se trouve. Deux moteurs lisent leur magasin sans se servir de ses index pour les jointures :
 
 - **DuckDB avec son fichier embarqué.** Le moteur n'attache jamais le fichier. Chaque instruction lit sa propre copie locale de chaque table du magasin qu'elle nomme, refaite chaque fois que le magasin a changé. Les jointures s'exécutent comme des jointures par hachage sur cette copie ; les index de jointure ne les accélèrent donc pas ; les index du fichier appliquent la clé et servent tout ce qui lit le fichier sur place.
-- **DuckDB avec un magasin PostgreSQL.** DuckDB lit le magasin via son extension `postgres` avec le pushdown de filtres désactivé (bogue amont duckdb/duckdb-postgres#564) ; il parcourt donc la réplique, puis filtre et joint dans DuckDB. Les index du magasin sont construits, mais ces lectures ne s'en servent pas.
+- **DuckDB avec un magasin PostgreSQL.** DuckDB lit le magasin via son extension `postgres`, qui pousse les filtres de la lecture vers PostgreSQL ; les index du magasin les servent donc, et les jointures s'exécutent dans DuckDB.
 
 Un magasin MotherDuck est attaché et lu sur place.
 
@@ -66,7 +66,7 @@ Quand le moteur exécute ses jointures à l'intérieur d'une base relationnelle,
 - **Un moteur relationnel** (`mysql`, `oracle`, `mssql`, le fourre-tout `sqlalchemy` et les autres). Chaque source atterrit dans cette base et y est interrogée.
 - **Trino avec son magasin PostgreSQL.** PostgreSQL est le seul magasin que Trino prend en charge ; Trino lit les répliques par son connecteur PostgreSQL. Un filtre ou une jointure que Trino délègue à PostgreSQL utilise les index ; le travail que Trino fait lui-même, non.
 
-Dirigez un moteur vers un magasin avec `PROVISA_MATERIALIZE_URL` ou `materialize_store_url` ; le magasin enregistré par l'organisation elle-même est prioritaire sur les deux.
+Dirigez un moteur vers un magasin avec `PROVISA_MATERIALIZE_URL` ou `materialize_store_url` ; le magasin enregistré par l'organisation elle-même est prioritaire sur les deux. Le moteur `pg` fait exception : son magasin est sa propre base de données, et tout autre est refusé.
 
 ```bash
 PROVISA_MATERIALIZE_URL="postgresql://provisa:secret@replicas.internal:5432/replicas"
@@ -92,7 +92,7 @@ Le magasin est un levier parmi plusieurs, et ils se recoupent. Réglez d'abord l
 
 La matérialisation de relations et les jointures indexées répondent au même besoin de deux façons. Sur un magasin en colonnes ou d'entrepôt (le fichier DuckDB, ClickHouse, Snowflake, BigQuery, Databricks, Fabric, Synapse), aucun index de jointure n'est construit ; une vue pré-jointe est donc le moyen d'alléger une jointure fréquente. Sur un magasin relationnel, les colonnes de jointure sont déjà indexées, et les mêmes jointures peuvent s'exécuter vite sans être matérialisées.
 
-Ce qui dépend encore du magasin : les parcours et jointures ad hoc sur de grandes tables qu'aucune vue matérialisée ne couvre et qu'aucune table hot ne sert. Ceux-ci s'appuient sur les index du magasin dans une base relationnelle, ou sur sa vitesse de parcours dans une base en colonnes.
+Les parcours et jointures ad hoc sur de grandes tables qu'aucune vue matérialisée ne couvre et qu'aucune table hot ne sert dépendent encore du magasin. Ceux-ci s'appuient sur les index du magasin dans une base relationnelle, ou sur sa vitesse de parcours dans une base en colonnes.
 
 Les résultats varient selon la charge. Mesurez avant et après un changement avec l'[outil de dimensionnement](sizing.md) ; ses [exécutions en direct ou en réplique](sizing.md#live-or-replica-reads-and-the-ttl) donnent le coût d'une lecture en réplique par rapport à celui d'une lecture en direct sur votre déploiement.
 

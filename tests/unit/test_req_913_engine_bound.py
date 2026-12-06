@@ -1,0 +1,163 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 4c1e8a72-5d93-4b06-8f2a-7e3b9d6c1f05
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""REQ-913 (amended 2026-12-04, BIND STYLE AT THE ONE RENDER), the ENGINE side: an engine
+terminal takes a statement written from the plan's physical tree at execute time, in the engine
+driver's bind style, with the engine's wrappers (Trino's ``EXECUTE IMMEDIATE``, its CTAS redirect)
+applied as tree wrappers. No placeholder is found in text: a ``$1`` inside a string literal is
+the literal's, on the Trino and the ClickHouse engine paths alike."""
+
+# Requirements: REQ-913
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+import sqlglot
+import sqlglot.expressions as exp
+
+from provisa.executor import trino_write
+from provisa.executor.trino_flight import statement_text
+from provisa.federation.clickhouse_runtime import ClickHouseFederationRuntime
+from provisa.federation.engine import build_clickhouse_engine, build_trino_engine
+from provisa.federation.native_backend import runtime_args
+from provisa.transpiler import bind_style
+
+#: A ``$1`` the statement binds, and the same characters inside a string literal.
+IN_A_LITERAL = "SELECT a FROM t WHERE a = $1 AND b = '$1' AND c = 'x@1'"
+
+
+def _tree(sql: str) -> exp.Expr:
+    return sqlglot.parse_one(sql, read="postgres")
+
+
+# -- Trino over Flight --------------------------------------------------------------------------
+
+
+def test_trino_engine_writes_the_literal_placeholder_as_text() -> None:
+    backend = build_trino_engine().backend
+    statement = backend.bound_physical(_tree(IN_A_LITERAL), [7])
+    assert statement_text(statement) == (
+        "EXECUTE IMMEDIATE 'SELECT a FROM t WHERE a = ? AND b = ''$1'' AND c = ''x@1''' USING 7"
+    )
+
+
+def test_trino_engine_binds_a_repeated_and_reordered_parameter() -> None:
+    backend = build_trino_engine().backend
+    statement = backend.bound_physical(
+        _tree("SELECT a FROM t WHERE b = $2 OR a = $1 OR c = $2"), [1, "x"]
+    )
+    assert statement_text(statement) == (
+        "EXECUTE IMMEDIATE 'SELECT a FROM t WHERE b = ? OR a = ? OR c = ?' USING 'x',1,'x'"
+    )
+
+
+def test_trino_engine_statement_without_values_is_the_statement() -> None:
+    backend = build_trino_engine().backend
+    statement = backend.bound_physical(_tree("SELECT a FROM t WHERE b = '$1'"), [])
+    assert statement_text(statement) == "SELECT a FROM t WHERE b = '$1'"
+
+
+def test_trino_engine_refuses_a_statement_written_for_another_driver() -> None:
+    other = bind_style.BoundStatement("SELECT ?", (1,), bind_style.QMARK)
+    with pytest.raises(TypeError, match="EXECUTE IMMEDIATE"):
+        statement_text(other)
+
+
+def test_trino_engine_keeps_the_physical_tree() -> None:
+    tree = _tree(IN_A_LITERAL)
+    before = tree.sql(dialect="trino")
+    build_trino_engine().backend.bound_physical(tree, [7])
+    assert tree.sql(dialect="trino") == before
+
+
+class _Cursor:
+    def __init__(self, sent: list[tuple[Any, ...]]) -> None:
+        self._sent = sent
+
+    def execute(self, *args: Any) -> None:
+        self._sent.append(args)
+
+    def fetchall(self) -> list[tuple[int]]:
+        return [(2,)]
+
+
+def test_ctas_redirect_binds_its_values_around_the_tree(monkeypatch: pytest.MonkeyPatch) -> None:
+    from provisa.federation import result_sink
+
+    monkeypatch.setattr(result_sink, "results_prefix", lambda: "results/o1")
+    sent: list[tuple[Any, ...]] = []
+    conn = SimpleNamespace(cursor=lambda: _Cursor(sent))
+    out = trino_write.execute_ctas_redirect(
+        conn, _tree("SELECT a FROM t WHERE a = $2 AND b = '$1' AND c = $1"), "parquet", [3, "x"]
+    )
+    ((text, values),) = sent
+    table = out["table_name"]
+    assert text == (
+        f"CREATE TABLE results.provisa_results.\"{table}\" WITH (format = 'PARQUET', "
+        f"location = '{out['s3_prefix']}') AS SELECT a FROM t WHERE a = ? AND b = '$1' AND c = ?"
+    )
+    assert values == ["x", 3]
+    assert out["row_count"] == 2
+
+
+def test_ctas_redirect_without_values_runs_its_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    from provisa.federation import result_sink
+
+    monkeypatch.setattr(result_sink, "results_prefix", lambda: "results/o1")
+    sent: list[tuple[Any, ...]] = []
+    conn = SimpleNamespace(cursor=lambda: _Cursor(sent))
+    trino_write.execute_ctas_redirect(conn, _tree("SELECT a FROM t WHERE b = 'a%'"), "orc", [])
+    ((only,),) = sent
+    assert only.endswith("AS SELECT a FROM t WHERE b = 'a%'")
+    assert "format = 'ORC'" in only
+
+
+# -- ClickHouse ---------------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def chdb() -> Any:
+    rt = ClickHouseFederationRuntime.embedded()
+    yield rt
+    rt.close()
+
+
+def test_clickhouse_engine_writes_the_literal_placeholder_as_text() -> None:
+    backend = build_clickhouse_engine().backend
+    statement = backend.bound_physical(_tree(IN_A_LITERAL), [7])
+    assert statement.text == ("SELECT a FROM t WHERE a = {p1:Int64} AND b = '$1' AND c = 'x@1'")
+    assert statement.parameters == {"p1": 7}
+
+
+def test_clickhouse_engine_runs_the_literal_placeholder_as_text(chdb: Any) -> None:
+    backend = build_clickhouse_engine().backend
+    statement = backend.bound_physical(_tree("SELECT '$1' AS t, $1 AS v, 'x@1' AS u"), [7])
+    assert chdb.run_sync(*runtime_args(statement)).rows == [("$1", 7, "x@1")]
+
+
+def test_clickhouse_engine_binds_a_repeated_parameter_by_name(chdb: Any) -> None:
+    backend = build_clickhouse_engine().backend
+    statement = backend.bound_physical(_tree("SELECT $1 + $2 + $1 AS s"), [1, 10])
+    assert chdb.run_sync(*runtime_args(statement)).rows == [(12,)]
+
+
+# -- native engines -----------------------------------------------------------------------------
+
+
+def test_a_native_engine_binds_the_dialects_own_parameter() -> None:
+    from provisa.federation.engine import build_duckdb_engine
+
+    backend = build_duckdb_engine().backend
+    statement = backend.bound_physical(_tree(IN_A_LITERAL), [7])
+    assert statement.text == "SELECT a FROM t WHERE a = $1 AND b = '$1' AND c = 'x@1'"
+    assert runtime_args(statement) == (statement.text, [7])

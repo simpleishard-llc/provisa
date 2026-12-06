@@ -20,6 +20,8 @@ import sqlglot.expressions as exp
 
 from provisa.api.admin.introspect import _PG_COLUMN_TYPES_SQL, _pg_column_typing
 from provisa.core.ir_types import base_type, to_physical
+from provisa.transpiler.bind_style import PYFORMAT
+from provisa.transpiler.catalog_read import catalog_statement
 from provisa.transpiler.native_json import (
     NON_FINITE,
     NestedColumn,
@@ -122,7 +124,10 @@ def pg(docker_postgres):
 def _registered(pg) -> dict:
     con, schema = pg
     cur = con.cursor()
-    cur.execute(_PG_COLUMN_TYPES_SQL.replace("$1", "%s").replace("$2", "%s"), (schema, "orders"))
+    # REQ-913: the catalog read authored once in PostgreSQL SQL and written for psycopg2 with its
+    # two values, as the driver runs it (``catalog_read``).
+    statement = catalog_statement(_PG_COLUMN_TYPES_SQL, "postgres", PYFORMAT, (schema, "orders"))
+    cur.execute(*statement.args(PYFORMAT))
     return {row[0]: _pg_column_typing("postgresql", *row[1:5]) for row in cur.fetchall()}
 
 

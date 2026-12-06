@@ -15,6 +15,7 @@ Supports PG SQL → Trino, and PG SQL → any target dialect for direct executio
 
 # Requirements: REQ-066, REQ-068, REQ-229
 
+import dataclasses
 import functools
 import re
 from collections.abc import Callable, Sequence
@@ -38,6 +39,7 @@ from provisa.transpiler import (
     zoned_instants,
 )
 from provisa.transpiler.bind_style import BindStyle, BoundStatement, bound_text
+from provisa.transpiler import catalog_writers  # noqa: F401 -- the driver statements' writers
 from provisa.transpiler.metadata_server_forms import SERVER_FORM_RAISE
 from provisa.transpiler.native_json import resolve_native_json
 from provisa.transpiler.native_subtype import resolve_reads
@@ -2403,6 +2405,91 @@ def written(
     """A lowered tree (:func:`lowered`, :func:`trino_lowered`, :func:`duckdb_lowered`) written
     in ``target_dialect``: the one render."""
     return _written(tree, target_dialect, identifies(target_dialect, quote_identifiers))
+
+
+@dataclasses.dataclass(frozen=True)
+class Lowered:  # REQ-913
+    """A statement lowered for one dialect (:func:`lowered`) and kept as its tree, so a value
+    never reaches what is kept: written as text (:meth:`text`) or, at execute time, for a
+    driver's bind style with the values (:meth:`bound`), each render on its own copy."""
+
+    tree: exp.Expr
+    dialect: str
+    quote_identifiers: bool = False
+    #: A read of the engine's own catalog (its data dictionary: ``all_tables``, Snowflake's
+    #: ``information_schema``), whose names are written as their author wrote them: unquoted,
+    #: folded by the engine as its dictionary's names are, unless quoted. A dialect that quotes
+    #: every identifier (:func:`identifies`) would write ``"all_tables"``, which names no
+    #: dictionary view on an engine folding to upper case.
+    dictionary: bool = False
+
+    @property
+    def identify(self) -> bool:
+        """Whether every identifier is written quoted."""
+        return not self.dictionary and identifies(self.dialect, self.quote_identifiers)
+
+    def text(self) -> str:
+        """The statement written in its dialect, its parameters as the dialect writes them."""
+        return _written(self.tree.copy(), self.dialect, self.identify)
+
+    def bound(
+        self,
+        style: BindStyle,
+        values: Sequence[object],  # object-ok: the statement's bound values, of any bindable type
+        *,
+        wrap: Callable[[exp.Expr], exp.Expr] | None = None,
+    ) -> BoundStatement:
+        """The statement written for a driver of ``style`` with ``values`` (``$1`` first),
+        ``wrap`` (a :mod:`bind_style` tree wrapper) applied first. For a ``TREE`` style it also
+        carries its own copy of the written tree (:attr:`BoundStatement.tree`), independent of
+        :attr:`tree`; the text is still written once, for the trace and the span."""
+        tree = self.tree.copy()
+        if wrap is not None:
+            tree = wrap(tree)
+        bound = bound_text(tree, self.dialect, self.identify, style, values)
+        _traced(self.dialect, bound.text)
+
+        def rerender(outer: Callable[[exp.Expr], exp.Expr]) -> BoundStatement:
+            inner = wrap
+            return self.bound(
+                style, values, wrap=outer if inner is None else (lambda t: outer(inner(t)))
+            )
+
+        return dataclasses.replace(bound, rerender=rerender)
+
+    def edited(self, edit: Callable[[exp.Expr], exp.Expr | None]) -> "Lowered | None":
+        """A copy of the statement changed by ``edit`` (which changes the copy and answers it, or
+        answers None when the edit does not apply: then None)."""
+        changed = edit(self.tree.copy())
+        return None if changed is None else dataclasses.replace(self, tree=changed)
+
+
+def lowered_statement(
+    pg_sql: str | exp.Expr,
+    target_dialect: str,
+    *,
+    pgvector: bool = False,
+    quote_identifiers: bool = False,
+    column_types: ColumnTypes | None = None,
+    generated: bool,
+    engine_kind: str | None = None,
+    json_build_object: bool = False,
+    dictionary: bool = False,
+) -> Lowered:  # REQ-913
+    """:func:`lowered` kept with what renders it (:class:`Lowered`). A tree ``pg_sql`` is this
+    call's and is changed in place. ``dictionary``: a read of the engine's own catalog, its names
+    written as authored (:attr:`Lowered.dictionary`)."""
+    tree = lowered(
+        pg_sql,
+        target_dialect,
+        pgvector=pgvector,
+        quote_identifiers=quote_identifiers,
+        column_types=column_types,
+        generated=generated,
+        engine_kind=engine_kind,
+        json_build_object=json_build_object,
+    )
+    return Lowered(tree, target_dialect, quote_identifiers, dictionary)
 
 
 def transpile_bound(

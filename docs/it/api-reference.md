@@ -49,6 +49,8 @@ Esegue una query o mutation GraphQL.
 
 La richiesta viene eseguita con il suo ruolo agente: il ruolo dell'utente autenticato o, in modalità di sviluppo (senza autenticazione), l'intestazione `X-Provisa-Role`, `org_admin` quando l'intestazione manca. Il campo `role` nel corpo non seleziona un ruolo. Se è presente deve essere uguale al ruolo agente; un valore diverso restituisce `400` con il codice `data.role_mismatch`, nominando entrambi i ruoli. La stessa regola vale per `POST /data/sql`, `POST /data/query` e `POST /query/nl`.
 
+**Filtri.** Il `where` di un campo accetta una condizione per colonna, ciascuna con i suoi operatori: `eq`, `neq`, `in`, `is_null`, sui tipi ordinati `gt`, `gte`, `lt`, `lte`, e sul testo `like` e `ilike` (`like` senza distinzione tra maiuscole e minuscole). Le condizioni in un solo oggetto devono valere tutte. `_and` e `_or` accettano un elenco di oggetti where, di cui devono valere tutti o almeno uno; `_not` accetta un oggetto where e mantiene le righe per cui esso non vale. `_not` è il NOT di SQL: un confronto con un valore null non è né vero né falso, quindi `{_not: {name: {eq: "x"}}}` non mantiene una riga il cui `name` è null. Il nome di una relazione accetta un oggetto where per le righe correlate. Una colonna mascherata non può essere filtrata, né dentro `_not` né altrove.
+
 **GraphQL su HTTP.** L'endpoint segue la specifica GraphQL-over-HTTP. Risponde anche a `GET /data/graphql`, con `query`, `operationName`, `variables` ed `extensions` codificati nell'URL (`variables` ed `extensions` come stringhe JSON); una mutazione inviata con `GET` restituisce `405`. Una richiesta il cui `Accept` elenca `application/graphql-response+json` prima di `application/json` riceve quel tipo di media; ogni altra richiesta riceve `application/json`. Una richiesta che non è una richiesta GraphQL restituisce `400`: nessun corpo, un corpo che non è un oggetto JSON, o un parametro del tipo JSON sbagliato (`query` e `operationName` sono stringhe, `variables` ed `extensions` oggetti). Un documento che non si analizza o non si convalida, o le cui variabili non si convertono, riceve i suoi `errors` e nessun `data`: stato `200` con `application/json`, e `400` con `application/graphql-response+json` o quando `Accept` chiede un formato di file come CSV.
 
 Il campo `extensions` supporta il protocollo Automatic Persisted Query (APQ):
@@ -61,14 +63,14 @@ Il campo `extensions` supporta il protocollo Automatic Persisted Query (APQ):
 
 **Header:**
 
-- `X-Provisa-Role` — il ruolo con cui eseguire (modalità di sviluppo); con l'autenticazione, una richiesta di ruolo rispettata solo se assegnato all'utente
-- `Accept` — formato della risposta (vedi Negoziazione del contenuto)
-- `Authorization` — `Bearer <token>` quando l'autenticazione è abilitata
-- `X-Provisa-Redirect-Format` — tipo MIME per l'output del redirect S3
-- `X-Provisa-Redirect-Threshold` — numero di righe sopra il quale scatta il redirect
-- `X-Provisa-Redirect` — `true` per forzare il redirect incondizionatamente
+- `X-Provisa-Role`: il ruolo con cui eseguire (modalità di sviluppo); con l'autenticazione, una richiesta di ruolo rispettata solo se assegnato all'utente
+- `Accept`: formato della risposta (vedi Negoziazione del contenuto)
+- `Authorization`: `Bearer <token>` quando l'autenticazione è abilitata
+- `X-Provisa-Redirect-Format`: tipo MIME per l'output del redirect S3
+- `X-Provisa-Redirect-Threshold`: numero di righe sopra il quale scatta il redirect
+- `X-Provisa-Redirect`: `true` per forzare il redirect incondizionatamente
 
-**Cache delle risposte:** attivazione per richiesta con la direttiva di operazione `@cached` (`query @cached(ttl: 60) { ... }`, `ttl` facoltativo); la stessa direttiva vale per GraphQL inviato tramite Arrow Flight. Cypher si attiva con una riga `// @provisa cache=true` o `// @provisa cache_ttl=N`, gRPC con i metadati di chiamata `x-provisa-cache: true` o `x-provisa-cache-ttl: N`. Senza di essa la richiesta non legge né scrive la cache delle risposte. L'intestazione di risposta `X-Provisa-Cache` riporta `HIT` o `MISS`. Vedere [Cache](configuration.md#per-request-opt-in).
+**Cache delle risposte:** attivazione per richiesta con la direttiva di operazione `@cached` (`query @cached(ttl: 60) { ... }`, `ttl` facoltativo); la stessa direttiva vale per GraphQL inviato tramite Arrow Flight. Cypher si attiva con una riga `// @provisa cache=true` o `// @provisa cache_ttl=N`, SPARQL (`/data/sparql`) con una riga `# @provisa cache=true` o `# @provisa cache_ttl=N`, gRPC con i metadati di chiamata `x-provisa-cache: true` o `x-provisa-cache-ttl: N`. Senza di essa la richiesta non legge né scrive la cache delle risposte. L'intestazione di risposta `X-Provisa-Cache` riporta `HIT` o `MISS`. Vedere [Cache](configuration.md#per-request-opt-in).
 
 #### Intestazioni di richiesta della cache delle risposte {: #response-cache-request-headers }
 
@@ -143,7 +145,7 @@ Le query multi-root eseguono ogni campo root in modo indipendente. I campi sotto
 - `X-Provisa-Cache: HIT|MISS`
 - `X-Provisa-Cache-Age: <seconds>` (su HIT)
 
-**Capability richieste:** `QUERY_DEVELOPMENT` per tutte le richieste, incluse quelle di introspezione.
+**Capability richieste.** `QUERY_DEVELOPMENT` per tutte le richieste, incluse quelle di introspezione.
 
 ---
 
@@ -165,8 +167,8 @@ I risultati sopra una soglia di righe configurata (o quando `X-Provisa-Redirect:
 
 | Formato di redirect | Scritto da | Memoria |
 | --- | --- | --- |
-| `application/vnd.apache.parquet` | CTAS federata | Nessuna — i dati non passano mai attraverso Provisa |
-| `application/x-orc` | CTAS federata | Nessuna — i dati non passano mai attraverso Provisa |
+| `application/vnd.apache.parquet` | CTAS federata | Nessuna; i dati non passano mai attraverso Provisa |
+| `application/x-orc` | CTAS federata | Nessuna; i dati non passano mai attraverso Provisa |
 | `application/json` | Provisa | Limitata dalla memoria |
 | `application/x-ndjson` | Provisa | Limitata dalla memoria |
 | `text/csv` | Provisa | Limitata dalla memoria |
@@ -209,7 +211,7 @@ I valori vengono legati quando l'istruzione viene eseguita, dal motore o dal dri
 
 Le violazioni di governance su `POST /data/sql` restituiscono HTTP 403.
 
-**Risposta:** Stesso formato di `/data/graphql` (righe JSON per impostazione predefinita, con negoziazione del contenuto tramite `Accept`).
+**Risposta.** Stesso formato di `/data/graphql` (righe JSON per impostazione predefinita, con negoziazione del contenuto tramite `Accept`).
 
 ---
 
@@ -238,7 +240,7 @@ Restituisce `{"data": ...}` per GraphQL, `{"columns": [...], "rows": [...]}` per
 
 Spiega o analizza un'istruzione SQL attraverso la pipeline governata.
 
-L'endpoint avvolge l'SQL **governato** nella sintassi EXPLAIN del dialetto: l'istruzione che gira davvero sotto il ruolo del chiamante, dopo RLS e mascheramento. Il piano che vedete riguarda quindi la versione autorizzata della query, non l'input grezzo.
+L'endpoint avvolge l'SQL **governato** nella sintassi EXPLAIN del dialetto, cioè l'istruzione che gira davvero sotto il ruolo del chiamante dopo RLS e mascheramento. Il piano che vedete riguarda la versione autorizzata della query. Non è il piano dell'input grezzo.
 
 **Corpo della richiesta:**
 
@@ -252,7 +254,7 @@ L'endpoint avvolge l'SQL **governato** nella sintassi EXPLAIN del dialetto: l'is
 
 Impostare `analyze: true` per eseguire EXPLAIN ANALYZE. La query viene eseguita e il piano riporta conteggi di righe e tempi reali. Non tutti i dialetti supportano ANALYZE; vedi la tabella in [Piani di query e statistiche](engines.md#query-plans-and-statistics).
 
-**Risposta:** `{"plan": "<plan text or JSON>", "dialect": "trino", "analyzed": false}`
+**Risposta.** `{"plan": "<plan text or JSON>", "dialect": "trino", "analyzed": false}`
 
 `400` quando il dialetto non ha supporto EXPLAIN, o quando viene richiesto `analyze: true` su un dialetto che non lo supporta (es. SQLite).
 
@@ -274,7 +276,7 @@ Valori possibili:
 
 | Stato | Significato |
 | --- | --- |
-| `always-on` | Desktop, self-hosted o coordinator BYO — nessuna gestione del ciclo di vita |
+| `always-on` | Desktop, self-hosted o coordinator BYO; nessuna gestione del ciclo di vita |
 | `ready` | Lo shard è attivo e accetta query |
 | `starting` | Cold-start in corso |
 | `stopped` | Lo shard è scalato a zero |
@@ -287,7 +289,7 @@ Innesca un risveglio del motore senza eseguire una query.
 
 Restituisce subito `202 Accepted`, e il risveglio avviene in background. Usatelo quando volete il motore pronto prima che arrivi la prima query, per esempio da uno scheduler che lancia query qualche minuto dopo.
 
-**Risposta:** `202 Accepted`, corpo `{"started": true}`
+**Risposta.** `202 Accepted`, corpo `{"started": true}`
 
 ---
 
@@ -297,12 +299,12 @@ Endpoint REST semplice auto-generato per ogni tabella registrata. La query strin
 
 **Parametri di query:**
 
-- `limit` — righe massime (≥ 1)
-- `offset` — righe da saltare (≥ 0)
-- `fields` — nomi di campo separati da virgole come li scrive lo schema GraphQL, in camelCase con la convenzione di denominazione predefinita, ad es. `?fields=orderId,amount` (predefinito: tutti i campi scalari). I nomi di campo di `filter` e `orderBy` seguono la stessa grafia. JSON:API prende invece il nome fisico della colonna (`fields[orders]=order_id`).
-- `filter` — array JSON di oggetti filtro `{"field", "comparator", "value"}`. Un valore è letto come il tipo della sua colonna, quindi `"100"` su una colonna numerica si confronta come 100; un valore che il tipo della colonna non può contenere restituisce `400`.
-- `orderBy` — array JSON di oggetti di ordinamento `{"field", "direction"}`
-- `params` — i parametri della tabella come un unico oggetto JSON per nome di parametro, es. `?params={"region":"EU"}`. Una tabella registrata su un'API, o una tabella di query, ha un parametro per ogni input che la sua sorgente accetta. Una lettura senza un parametro obbligatorio restituisce `400` indicandone il nome, come un nome per cui la tabella non ha parametri. Ogni valore è verificato rispetto al tipo del suo parametro.
+- `limit`: righe massime (≥ 1)
+- `offset`: righe da saltare (≥ 0)
+- `fields`: nomi di campo separati da virgole come li scrive lo schema GraphQL, in camelCase con la convenzione di denominazione predefinita, ad es. `?fields=orderId,amount` (predefinito: tutti i campi scalari). I nomi di campo di `filter` e `orderBy` seguono la stessa grafia. JSON:API prende invece il nome fisico della colonna (`fields[orders]=order_id`).
+- `filter`: array JSON di oggetti filtro `{"field", "comparator", "value"}`. Un valore è letto come il tipo della sua colonna, quindi `"100"` su una colonna numerica si confronta come 100; un valore che il tipo della colonna non può contenere restituisce `400`.
+- `orderBy`: array JSON di oggetti di ordinamento `{"field", "direction"}`
+- `params`: i parametri della tabella come un unico oggetto JSON per nome di parametro, es. `?params={"region":"EU"}`. Una tabella registrata su un'API, o una tabella di query, ha un parametro per ogni input che la sua sorgente accetta. Una lettura senza un parametro obbligatorio restituisce `400` indicandone il nome, come un nome per cui la tabella non ha parametri. Ogni valore è verificato rispetto al tipo del suo parametro.
 
 I valori di filtro e di parametro viaggiano come variabili accanto al testo GraphQL che l'endpoint costruisce, quindi un valore con virgolette è confrontato così come è scritto.
 
@@ -328,32 +330,52 @@ Endpoint conforme a [JSON:API](https://jsonapi.org) auto-generato per ogni tabel
 
 **Parametri di query:**
 
-- `fields[<type>]` — insiemi di campi sparsi, ad es. `?fields[orders]=amount`. I nomi sono i nomi fisici delle colonne, ad es. `fields[orders]=order_id`, come per `filter[...]`, `sort` e le chiavi degli attributi emessi. REST prende invece la grafia GraphQL (`fields=orderId`).
-- `filter[<col>]` / `filter[<col>][<op>]` — es. `?filter[region]=US`, `?filter[amount][gt]=100`. Un valore è letto come il tipo della sua colonna; un valore che il tipo non può contenere restituisce `400`.
-- `params` — i parametri della tabella come un unico oggetto JSON per nome di parametro, es. `?params={"region":"EU"}`, come sull'endpoint REST. Un parametro obbligatorio mancante restituisce `400` indicandone il nome; un nome sconosciuto o un valore di tipo errato restituisce `400` con `source.parameter` uguale a `params`. I link di paginazione mantengono il parametro.
-- `sort` — separato da virgola, prefisso `-` per ordine decrescente, es. `?sort=-created_at,amount`
-- `page[number]` / `page[size]` — paginazione
-- `page[total]` — `true` conta le righe che corrispondono al filtro e restituisce `meta.total` e `links.last`. Senza di esso la risposta porta solo `links.self`, `links.first`, `links.prev` e `links.next`, e il database non esegue alcun conteggio. Qualsiasi valore diverso da `true` o `false` restituisce `400`. I link di una risposta mantengono il parametro.
-- `aggregate` — funzioni di aggregazione separate da virgola da eseguire al posto del recupero righe: `count`, `sum`, `avg`, `stddev`, `variance`, `min`, `max`. Usare `?aggregate=count,sum` per richiedere un sottoinsieme. Le risposte di aggregazione restituiscono `data: null` con i risultati in `meta.aggregate`.
-- `groupBy` — nomi di colonna separati da virgola; usato con `?aggregate=` per raggruppare i risultati. Sono valide solo le colonne nell'enum `DistinctOnColumn` della tabella; il server restituisce `400` per qualsiasi colonna che il ruolo non può vedere.
-- `includeNodes` — `true` per includere le colonne scalari della tabella base (e gli scalari della dimensione unita nominati in `include=`) all'interno dell'array `nodes` di ogni riga di gruppo. Richiesto quando una query NL group-by richiede anche dettagli di dimensione.
+- `fields[<type>]`: insiemi di campi sparsi, ad es. `?fields[orders]=amount`. I nomi sono i nomi fisici delle colonne, ad es. `fields[orders]=order_id`, come per `filter[...]`, `sort` e le chiavi degli attributi emessi. REST prende invece la grafia GraphQL (`fields=orderId`).
+- `filter[<col>]` / `filter[<col>][<op>]`: es. `?filter[region]=US`, `?filter[amount][gt]=100`. Un valore è letto come il tipo della sua colonna; un valore che il tipo non può contenere restituisce `400`.
+- `params`: i parametri della tabella come un unico oggetto JSON per nome di parametro, es. `?params={"region":"EU"}`, come sull'endpoint REST. Un parametro obbligatorio mancante restituisce `400` indicandone il nome; un nome sconosciuto o un valore di tipo errato restituisce `400` con `source.parameter` uguale a `params`. I link di paginazione mantengono il parametro.
+- `sort`: separato da virgola, prefisso `-` per ordine decrescente, es. `?sort=-created_at,amount`
+- `page[number]` / `page[size]`: paginazione
+- `page[total]`: `true` conta le righe che corrispondono al filtro e restituisce `meta.total` e `links.last`. Senza di esso la risposta porta solo `links.self`, `links.first`, `links.prev` e `links.next`, e il database non esegue alcun conteggio. Qualsiasi valore diverso da `true` o `false` restituisce `400`. I link di una risposta mantengono il parametro.
+- `aggregate`: funzioni di aggregazione separate da virgola da eseguire al posto del recupero righe: `count`, `sum`, `avg`, `stddev`, `variance`, `min`, `max`. Usare `?aggregate=count,sum` per richiedere un sottoinsieme. Le risposte di aggregazione restituiscono `data: null` con i risultati in `meta.aggregate`.
+- `groupBy`: nomi di colonna separati da virgola; usato con `?aggregate=` per raggruppare i risultati. Sono valide solo le colonne nell'enum `DistinctOnColumn` della tabella; il server restituisce `400` per qualsiasi colonna che il ruolo non può vedere.
+- `includeNodes`: `true` per includere le colonne scalari della tabella base (e gli scalari della dimensione unita nominati in `include=`) all'interno dell'array `nodes` di ogni riga di gruppo. Richiesto quando una query NL group-by richiede anche dettagli di dimensione.
 
-- `include` — nomi di relazione separati da virgole, nella grafia fisica, ad es. `?include=order_items,shipment`: ogni risorsa correlata è restituita una volta in `included`, e ogni risorsa primaria collega ciò che include sotto `relationships.<name>.data` (un elenco di identificatori di risorsa per una relazione a-molti, un identificatore o `null` per una a-uno).
+- `include` — nomi di relazione separati da virgole, nella grafia fisica, ad es. `?include=order_items,shipment`. Ogni risorsa correlata è restituita una volta in `included`, e ogni risorsa primaria collega ciò che include sotto `relationships.<name>.data` (un elenco di identificatori di risorsa per una relazione a-molti, un identificatore o `null` per una a-uno).
 
-Le risposte sono oggetti risorsa con `type`/`id`/`attributes`. L'`id` di una risorsa è la chiave primaria della sua tabella: il valore della colonna chiave o, per una chiave composta, i valori delle sue colonne nell'ordine della chiave uniti da `:` (la riga 2 dell'ordine 7 di una tabella con chiave `(order_id, line)` è `7:2`). Un `:` o un `\` dentro un valore è preceduto da `\`. Una tabella senza chiave primaria dichiarata usa la sua colonna `id`; una tabella senza né l'una né l'altra restituisce `400`, come un `include` che ne raggiunge una. Gli errori seguono la forma dell'oggetto di errore JSON:API.
+Le risposte sono oggetti risorsa con `type`/`id`/`attributes`. Nessuna tabella viene rifiutata perché non dichiara una chiave primaria. L'`id` di una risorsa viene scelto in quest'ordine:
+
+1. La sua chiave primaria dichiarata. Per una chiave composta, i valori sono uniti da `:` nell'ordine della chiave (`7:2` per la riga 2 dell'ordine 7). Un `:` o un `\` dentro un valore è preceduto da `\`.
+2. La colonna a cui punta una relazione approvata.
+3. Una colonna chiamata `id`.
+4. La posizione della risorsa nella risposta.
+
+Una ricerca di una singola risorsa (`GET /{type}/{id}`) è offerta solo quando l'id è un vero identificatore (uno dei primi tre), non quando è una posizione. Una tabella identificata solo dalla posizione risponde alle richieste di elenco e agli include ma non alle ricerche di una singola risorsa.
+
+Per `include`, una risorsa raggiunta da una relazione molti-a-uno è identificata dalla colonna a cui punta quella relazione. Una risorsa raggiunta da una relazione uno-a-molti è identificata dalla sua chiave primaria quando ne è dichiarata una, altrimenti dalla sua posizione tra le risorse incluse del suo genitore. Ogni riga figlia resta una risorsa a sé.
+
+Gli errori seguono la forma dell'oggetto di errore JSON:API.
 
 **Cache delle risposte:** attivazione con un'intestazione di richiesta, `Cache-Control: max-age=N` o `x-provisa-cache: true` (vedere [Intestazioni di richiesta della cache delle risposte](#response-cache-request-headers)). Ogni risposta riporta `X-Provisa-Cache: HIT|MISS`, e `X-Provisa-Cache-Age` in caso di hit. Due forme discordanti restituiscono `400` come oggetto errore JSON:API.
+
+#### Comandi JSON:API {: #jsonapi-commands }
+
+I comandi assegnati a un ruolo sono serviti a `/data/jsonapi/<domain>/commands/<name>`.
+
+- Un comando di tipo query: `GET /data/jsonapi/<domain>/commands/<name>` con gli stessi parametri `filter`, `sort`, `page[number]`, `page[size]` e degli argomenti dichiarati che leggono le tabelle. Le righe vengono restituite sotto `meta.rows`; una riga di comando non è una risorsa, quindi non c'è alcun involucro `data`.
+- Un comando di tipo mutation: `POST /data/jsonapi/<domain>/commands/<name>`. Il corpo è un oggetto JSON il cui campo `meta` contiene gli argomenti del comando. La risposta porta il valore di ritorno sotto `meta`.
+
+Il nome `commands` è riservato: una tabella chiamata `commands` viene rifiutata alla registrazione, così il percorso dei comandi non oscura mai una tabella.
 
 #### Explorer JSON:API {: #jsonapi-explorer }
 
 La pagina explorer JSON:API (`/app/jsonapi`) è una UI browser su questi endpoint. Selezionare una tabella dall'elenco raggruppato per dominio, quindi configurare:
 
-- **Fields** — scegliere quali colonne includere (sparse fieldset); lasciare tutto deselezionato per richiedere ogni colonna
-- **Relationships** — selezionare i nomi delle relazioni derivate da FK da caricare tramite `?include=`
-- **Filter** — campo, operatore (`eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `like`) e valore
-- **Sort** — un campo, crescente o decrescente
-- **Aggregate** — scegliere le colonne di group-by dall'elenco validato dal server, quindi selezionare una o più funzioni di aggregazione; quando sono selezionate colonne di group-by, una checkbox "Include nodes" aggiunge le colonne scalari della tabella base a ogni riga
-- **Page size** — risorse per pagina, con navigazione primo/precedente/successivo/ultimo
+- **Fields.** Scegliere quali colonne includere (sparse fieldset); lasciare tutto deselezionato per richiedere ogni colonna.
+- **Relationships.** Selezionare i nomi delle relazioni derivate da FK da caricare tramite `?include=`.
+- **Filter.** Campo, operatore (`eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `like`) e valore.
+- **Sort.** Un campo, crescente o decrescente.
+- **Aggregate.** Scegliere le colonne di group-by dall'elenco validato dal server, quindi selezionare una o più funzioni di aggregazione; quando sono selezionate colonne di group-by, una checkbox "Include nodes" aggiunge le colonne scalari della tabella base a ogni riga.
+- **Page size.** Risorse per pagina, con navigazione primo/precedente/successivo/ultimo.
 
 I risultati vengono renderizzati in una vista di riepilogo formattata (card di risorsa con ancore di relazione cliccabili) o in una scheda JSON grezzo. L'URL della richiesta live viene mostrato e può essere copiato. La selezione della tabella e la page size persistono tra le sessioni in `localStorage`.
 
@@ -375,8 +397,8 @@ Restituisce `{"job_id": "<id>"}`. Il superamento del rate limit NL per ruolo res
 
 **Recuperare il risultato:**
 
-- `GET /query/nl/{job_id}` — polling. Restituisce il documento del job.
-- `GET /query/nl/{job_id}/stream` — SSE. Un evento `branch` per ogni target di generazione man mano che si completa, poi un evento `done`.
+- `GET /query/nl/{job_id}`: polling. Restituisce il documento del job.
+- `GET /query/nl/{job_id}/stream`: SSE. Un evento `branch` per ogni target di generazione man mano che si completa, poi un evento `done`.
 
 Tre cicli di generazione (Cypher, GraphQL, SQL) vengono eseguiti in parallelo, ciascuno validato attraverso il compilatore e raffinato in caso di errore. Il prompt è scoped allo schema visibile del ruolo. Il documento del risultato chiavizza ogni branch per target:
 
@@ -410,7 +432,7 @@ Restituisce l'SDL GraphQL per lo schema di un ruolo.
 
 **Parametri di query:**
 
-- `domain` — id di dominio separati da virgola. Quando impostato, la risposta è filtrata al/ai dominio/i nominato/i e alle tabelle raggiungibili da essi.
+- `domain`: id di dominio separati da virgola. Quando impostato, la risposta è filtrata al/ai dominio/i nominato/i e alle tabelle raggiungibili da essi.
 
 **Risposta:** SDL GraphQL `text/plain`.
 
@@ -422,7 +444,7 @@ Restituisce il JSON di introspezione GraphQL, opzionalmente filtrato per dominio
 
 **Header:** `X-Provisa-Role: <role_id>` (obbligatorio)
 
-**Parametri di query:** `domain` — id di dominio separati da virgola.
+**Parametri di query.** `domain` accetta id di dominio separati da virgola.
 
 **Risposta:** risultato di introspezione `application/json`.
 
@@ -432,7 +454,7 @@ Restituisce il JSON di introspezione GraphQL, opzionalmente filtrato per dominio
 
 Restituisce la vista a grafo dello schema del ruolo: le etichette dei nodi e i loro tipi di relazione, per client Cypher/grafo. Include `pk_columns` per etichetta di nodo così i chiamanti possono determinare le colonne di chiave primaria.
 
-**Risposta:** `application/json` con `node_labels` (ognuna con `pk`/`pk_columns`) e `relationship_types`.
+**Risposta.** `application/json` con `node_labels` (ognuna con `pk`/`pk_columns`) e `relationship_types`.
 
 Ogni tipo di relazione porta anche `junction_table_name` e `properties`. Su un arco di giunzione, il primo nomina la tabella associativa che attraversa e il secondo elenca le sue colonne, leggibili come `r.attr` e filtrabili in `WHERE`. Su un arco basato su chiave esterna il nome è `null` e l'elenco è vuoto: così un client distingue i due. La tabella di giunzione non è mai un'etichetta di nodo. È l'arco, quindi non ha un'etichetta in un client di grafi né una riga in `node_labels`.
 
@@ -460,7 +482,7 @@ Restituisce la stringa della versione corrente dello schema. Combina un nonce pe
 
 Restituisce il catalogo del ruolo con cui viene eseguita la richiesta: le tabelle servite a quel ruolo, come le fornisce l'elenco Arrow Flight.
 
-**Risposta:** `{"tables": [{"path": ["<domain>", "<table>"], "schema": "<base64>"}]}`. `schema` è lo schema Arrow della tabella nella codifica Arrow IPC: ogni colonna con il nome con cui SQL la legge, con il suo tipo registrato, la sua descrizione e i suoi metadati di chiave (`primary_key`, `references`) nei metadati del campo. Comandi e metriche non vengono elencati.
+**Risposta.** `{"tables": [{"path": ["<domain>", "<table>"], "schema": "<base64>"}]}`. `schema` è lo schema Arrow della tabella nella codifica Arrow IPC: ogni colonna con il nome con cui SQL la legge, con il suo tipo registrato, la sua descrizione e i suoi metadati di chiave (`primary_key`, `references`) nei metadati del campo. Comandi e metriche non vengono elencati.
 
 Il ruolo è quello stabilito dal livello di autenticazione (`X-Provisa-Role` può richiedere un ruolo detenuto, o un insieme separato da virgole). Un deployment senza provider di autenticazione elenca l'intero catalogo, come l'elenco Flight. Il driver JDBC legge questa route quando la porta Flight non è raggiungibile.
 
@@ -488,7 +510,7 @@ Stream Server-Sent Events per notifiche di cambiamento in tempo reale da una tab
 
 La consegna delle notifiche usa un provider pluggable scelto per tipo di origine: le origini PostgreSQL usano `LISTEN/NOTIFY` (via asyncpg), le origini MongoDB usano Change Streams (`collection.watch()`), e le origini Kafka usano consumer group. Ogni provider implementa un'interfaccia comune di watch asincrona. Il filtraggio RLS e la validazione dello schema si applicano indipendentemente dal provider. Sono supportate anche origini WebSocket e RSS.
 
-**Header — `X-Provisa-Sink`:** Impostare su un target Kafka (es. `kafka://broker:9092/topic`) per reindirizzare gli eventi di cambiamento verso un sink Kafka invece della risposta SSE. Il server avvia un consumer sink e restituisce `202 Accepted` anziché uno stream aperto.
+**Intestazione `X-Provisa-Sink`.** Impostarla su un target Kafka (es. `kafka://broker:9092/topic`) per reindirizzare gli eventi di cambiamento verso un sink Kafka invece della risposta SSE. Il server avvia un consumer sink e restituisce `202 Accepted` quindi nessuno stream resta aperto.
 
 ### `POST /data/sources/{source_id}/signal`
 
@@ -530,7 +552,7 @@ In caso di errore di reload: `{"success": false, "message": "<error>"}`.
 
 Scarica il modello così com'è, scritto come file di configurazione. Contiene le impostazioni del file di deployment, con ogni sezione del modello letta dal model store: store, regioni, origini, domini, ruoli, data product, termini del glossario, tabelle e loro colonne, relazioni, metriche, tag e loro assegnazioni, filtri di riga, command, webhook, trigger pianificati e regole di denominazione. Applicato a un model store vuoto, il file costruisce lo stesso modello. Ciò che il deployment inserisce in ogni store (le origini integrate e le loro tabelle, i domini di sistema, `org_admin` e `platform_admin`) resta fuori.
 
-**Parametro di query:** `sections` (facoltativo) — un elenco di sezioni del modello separate da virgole, ad es. `sources,tables`. Vengono scritte solo quelle sezioni; un nome sconosciuto risponde 400 `settings.export_unknown_section`.
+**Parametro di query.** `sections` (facoltativo) è un elenco di sezioni del modello separate da virgole, ad es. `sources,tables`. Vengono scritte solo quelle sezioni; un nome sconosciuto risponde 400 `settings.export_unknown_section`.
 
 L'endpoint è aperto in ogni deployment a un chiamante con il diritto sulle impostazioni del deployment; la sezione File di configurazione della pagina di amministrazione lo offre come **Esporta modello**.
 
@@ -616,8 +638,8 @@ Campi aggiornabili per sezione:
 - `redirect`: `enabled`, `threshold`, `default_format`, `ttl`
 - `sampling`: `default_sample_size`
 - `cache`: `default_ttl`
-- `naming`: `domain_prefix`, `convention` — scrive sul file di configurazione e innesca il reload dello schema
-- `relationships`: `auto_track_fk` — governa solo il tracciamento delle chiavi esterne. Una relazione basata su tabella di giunzione è dichiarata alla registrazione della tabella e non viene mai inferita, quindi questa impostazione non la riguarda.
+- `naming`: `domain_prefix`, `convention`. Scrive sul file di configurazione e innesca il reload dello schema.
+- `relationships`: `auto_track_fk`. Governa solo il tracciamento delle chiavi esterne. Una relazione basata su tabella di giunzione è dichiarata alla registrazione della tabella e non viene mai inferita, quindi questa impostazione non la riguarda.
 - `otel`: `endpoint`, `service_name`, `sample_rate`, `support_endpoint`, `support_redact_sql_literals`, `support_redact_attributes`
 
 **Risposta:**
@@ -639,16 +661,23 @@ Restituisce le assegnazioni di modello IA dell'org attiva, il registro dei model
 ```json
 {
   "ai_models": {
-    "nl": "claude-3-5-sonnet-20241022",
-    "embedding": "text-embedding-3-small"
+    "relationship_inference": {"vendor": "anthropic", "model": "claude-sonnet-4-5"},
+    "sql_generation": "...",
+    "...": "..."
   },
+  "model_limits": {"anthropic": {"claude-sonnet-4-5": {...}}},
   "vector_models": [...],
+  "ai_endpoints": [...],
   "nl": {"rate_limit": 20},
-  "api_keys_set": {"anthropic": true, "openai": false}
+  "api_keys_set": {"anthropic": true, "openai": false, "jev": false},
+  "deployment_keys": true,
+  "restart_required_note": "AI model settings apply to this org and take effect on the next query."
 }
 ```
 
-Le chiavi API non vengono mai restituite: `api_keys_set` dice solo se ogni fornitore ha una chiave configurata. Le modifiche valgono dalla richiesta successiva, senza riavvio.
+`ai_models` ha una voce per ruolo: `table_description`, `column_description`, `relationship_inference`, `sql_generation`, `table_selection`, `mcp_chat` e `glossary_term_finding`. Ogni voce è un nome di modello, o un oggetto con `vendor`, `model` e un `fallback` facoltativo. L'id del modello nell'esempio è illustrativo.
+
+Le chiavi API non vengono mai restituite. `api_keys_set` dice solo se l'organizzazione ha salvato una chiave per ogni fornitore e per Jev. Una chiave fornita dall'ambiente del deployment non viene conteggiata. `deployment_keys` è `true` su un'installazione con una sola organizzazione, dove un fornitore senza chiave impostata ripiega sulla variabile d'ambiente del deployment. Su un server con molte organizzazioni è `false`. Vedere [Da dove viene una chiave AI](secrets.md#where-an-ai-key-comes-from). Le modifiche valgono dalla richiesta successiva, senza riavvio.
 
 #### `PUT /admin/ai-models`
 
@@ -658,9 +687,18 @@ Aggiorna le assegnazioni di modello IA dell'org, il registro dei modelli vettori
 
 Restituisce i nomi dei modelli attualmente serviti da un vendor, per il selettore di modello.
 
-L'elenco viene letto in tempo reale dall'API di elenco modelli del fornitore stesso, con la chiave configurata dell'organizzazione o, se l'organizzazione non ne ha, con la credenziale del deployment. Un modello uscito dopo questa build è selezionabile lo stesso giorno in cui il fornitore inizia a servirlo.
+L'elenco viene letto in tempo reale dall'API di elenco modelli del fornitore stesso, con la stessa chiave che usano le chiamate dell'organizzazione a quel fornitore ([Da dove viene una chiave AI](secrets.md#where-an-ai-key-comes-from)). Un modello uscito dopo questa build è selezionabile lo stesso giorno in cui il fornitore inizia a servirlo.
 
-Restituisce `400` quando il vendor non pubblica alcuna API list-models (in tal caso inserire il nome del modello direttamente) o quando non è disponibile alcuna chiave.
+`{vendor}` può anche essere l'id di uno dei vostri endpoint AI abilitati. I suoi modelli vengono allora letti dall'indirizzo proprio dell'endpoint, con la chiave dell'endpoint.
+
+| Stato | Codice | Quando |
+|---|---|---|
+| `400` | `ai_models.vendor_has_no_model_api` | Il fornitore non pubblica alcuna API list-models e nessun endpoint abilitato ha quell'id. Inserite direttamente il nome del modello |
+| `409` | `ai.key_required` | Non c'è alcuna chiave da usare per il fornitore |
+| `409` | `ai.endpoint_key_unset` | La chiave dell'endpoint si risolve in nulla |
+| `409` | `ai.endpoint_key_from_server`, `ai.endpoint_address_from_server` | Su un server con molte organizzazioni, la chiave o l'indirizzo dell'endpoint viene dall'ambiente del server |
+| `502` | `ai_models.vendor_list_failed` | Il fornitore ha rifiutato l'elenco con un errore HTTP |
+| `502` | `ai_models.vendor_unreachable` | Il fornitore non è stato raggiungibile |
 
 ---
 
@@ -727,7 +765,7 @@ Il cambio non rimuove nulla. Viene rifiutato con `409` e il codice `settings.dom
 
 Restituisce fino a N span completati recenti dal buffer di span in memoria.
 
-**Parametri di query:** `limit` (predefinito 50, massimo 200)
+**Parametri di query.** `limit` (predefinito 50, massimo 200)
 
 **Risposta:** `{"traces": [...]}`
 
@@ -747,7 +785,7 @@ Ricarica a caldo un catalogo nominato nel coordinator del motore di federazione 
 
 Riavvia il container del motore di federazione (solo dev single-node).
 
-**Parametri di query:** `container` (predefinito la variabile d'ambiente `QUERY_ENGINE_CONTAINER`, poi `"trino"`)
+**Parametri di query.** `container` (predefinito la variabile d'ambiente `QUERY_ENGINE_CONTAINER`, poi `"trino"`)
 
 ---
 
@@ -755,20 +793,38 @@ Riavvia il container del motore di federazione (solo dev single-node).
 
 #### `POST /admin/discover/relationships`
 
-Innesca la discovery delle relazioni. Esegue sempre l'introspezione FK dal motore di federazione. Esegue l'inferenza LLM se `ANTHROPIC_API_KEY` è impostata.
+Esegue la discovery delle relazioni mentre attendete. L'esecuzione viene memorizzata come una avviata dalla finestra di discovery, e le sue proposte vengono conservate come candidati.
 
 **Corpo della richiesta:**
 
 ```json
 {
   "scope": "domain",
-  "domain_id": "sales"
+  "domain_id": "sales",
+  "kinds": ["foreign_keys", "semantics"]
 }
 ```
 
-`scope` deve essere uno tra `"table"`, `"domain"`, `"cross-domain"`. Per lo scope `"table"`, è richiesto `table_id` (integer). Per lo scope `"domain"`, è richiesto `domain_id`.
+`scope` è uno tra `"table"`, `"domain"` o `"cross-domain"`. Uno scope `"table"` confronta le tabelle del dominio di quella tabella e richiede `table_id` (integer). Uno scope `"domain"` richiede `domain_id`. Uno scope `"cross-domain"` confronta le tabelle di ogni dominio. Per confrontare domini o tabelle scelti, avviate un'esecuzione con `POST /admin/discover/runs`.
 
-**Risposta:** `{"candidates_found": 12, "stored_ids": [1, 2, 3, ...]}`
+Il chiamante deve avere la capability `create_relationship`.
+
+| Stato | Codice | Quando |
+|---|---|---|
+| `400` | `discovery.table_id_required` | `scope` è `"table"` e `table_id` manca |
+| `400` | `discovery.domain_id_required` | `scope` è `"domain"` e `domain_id` manca |
+| `404` | `discovery.table_not_found` | `table_id` non nomina alcuna tabella registrata |
+| `422` | — | Il corpo ha un campo non nominato qui, oppure `kinds` è vuoto |
+
+`kinds` nomina almeno uno tra `"foreign_keys"` e `"semantics"`. Il tipo `semantics` interroga il modello che la vostra organizzazione assegna all'inferenza delle relazioni. Quando il fornitore di quel modello non ha una chiave da usare, la richiesta viene rifiutata con `409` e codice `discovery.semantics_unavailable`.
+
+**Risposta.** L'esecuzione, il numero di candidati trovati, i loro id e un rapporto per ogni tipo eseguito:
+
+```json
+{"run": {...}, "candidates_found": 12, "stored_ids": [1, 2, 3], "foreign_keys": {...}, "semantics": {...}}
+```
+
+Un'esecuzione che fallisce risponde `502` con codice `discovery.run_failed`.
 
 #### `GET /admin/discover/candidates`
 
@@ -836,9 +892,13 @@ Riporta l'ingombro di storage dell'org attiva rispetto alla sua allocazione a li
 
 Quando l'org ha registrato un proprio DSN, le sue materializzazioni vanno lì e non vengono più conteggiate nell'allocazione. Il DSN stesso non viene mai restituito.
 
-#### `PUT /admin/org-storage`
+#### `GET /admin/platform/orgs/{org_id}/storage`
 
-Registra (o cancella) lo store di materializzazione proprio dell'org.
+Lo stesso rapporto per un'organizzazione nominata. Richiede un amministratore di piattaforma.
+
+#### `PUT /admin/platform/orgs/{org_id}/storage`
+
+Registra (o cancella) lo store di materializzazione proprio di un'organizzazione nominata. Richiede un amministratore di piattaforma; un'organizzazione che non esiste è un 404.
 
 **Corpo della richiesta:**
 
@@ -872,7 +932,7 @@ Imposta o ruota la chiave di cifratura at-rest dell'org.
 
 Omettete `key_b64` perché Provisa generi una chiave. È la scelta più sicura, perché la chiave non compare mai in un appunti né in un log delle richieste. Fornire `key_b64` significa portare la vostra chiave.
 
-La rotazione aggiunge una nuova voce attiva al key ring e mantiene quella precedente, così i dati scritti sotto la chiave precedente restano leggibili. La rotazione non è ri-cifratura. Non esiste un endpoint di eliminazione: ritirare l'ultima chiave renderebbe illeggibile ogni payload wrapped.
+La rotazione aggiunge una nuova voce attiva al key ring e mantiene quella precedente, così i dati scritti sotto la chiave precedente restano leggibili. La rotazione non è ri-cifratura. Non esiste un endpoint di eliminazione, perché ritirare l'ultima chiave renderebbe illeggibile ogni payload wrapped.
 
 Il ring live viene ricollegato nella stessa chiamata, così la successiva scrittura cifrata usa immediatamente la nuova chiave.
 
@@ -925,7 +985,7 @@ Carica una configurazione precedentemente anteprima nell'org attiva.
 
 Un import è un seed esplicito e unico del model store dell'organizzazione agente, la stessa applicazione di `PUT /admin/config`: aggiunge e aggiorna tramite il model store ciò che la configurazione importata dichiara, con protezioni e versioni, e non rimuove nulla che non menzioni. Non esiste un campo `replace`. I cataloghi del motore delle sorgenti che dichiara, i pool dell'organizzazione e i suoi schemi vengono ricostruiti prima che arrivi la risposta.
 
-**Risposta:** `{"summary": {...}}` — i conteggi di ciò che la configurazione importata dichiara.
+**Risposta.** `{"summary": {...}}` contiene i conteggi di ciò che la configurazione importata dichiara.
 
 ---
 
@@ -943,7 +1003,7 @@ Restituisce `text/yaml` con `Content-Disposition: attachment; filename=provisa.o
 
 Scarica il catalogo governato come `sources.yml` dbt, così come viene servito a un ruolo.
 
-**Parametro di query:** `role` — un ruolo che il chiamante detiene, o qualsiasi ruolo per il titolare di `access_config`.
+**Parametro di query.** `role` è un ruolo che il chiamante detiene, o qualsiasi ruolo per il titolare di `access_config`.
 
 Restituisce `text/yaml` con `Content-Disposition: attachment; filename=provisa.sources.yml`. Un ruolo sconosciuto è un `404` con il codice `dbt_sources.unknown_role`. Vedere [integrazioni](integrations.md#dbt-sources-file) per ciò che il file contiene.
 
@@ -951,7 +1011,7 @@ Restituisce `text/yaml` con `Content-Disposition: attachment; filename=provisa.s
 
 Analizza un documento Ossie YAML o JSON e restituisce proposte di registrazione per tabelle e relazioni.
 
-**Corpo della richiesta:** YAML o JSON Ossie grezzo. Il formato viene rilevato automaticamente.
+**Corpo della richiesta.** YAML o JSON Ossie grezzo. Il formato viene rilevato automaticamente.
 
 **Risposta:**
 
@@ -1023,9 +1083,9 @@ Registra una funzione tracciata (comando).
 | --- | --- | --- |
 | `name` | Sì | Nome comando univoco |
 | `kind` | Sì | `"query"` → campo GraphQL Query; `"mutation"` → campo Mutation |
-| `implKind` | No | Come viene eseguito il comando — vedi la tabella sotto (predefinito `source_procedure`) |
+| `implKind` | No | Come viene eseguito il comando (vedi la tabella sotto; predefinito `source_procedure`) |
 | `binding` | No | Dettagli di connessione specifici per `implKind` (oggetto JSON) |
-| `returnSchema` | No | JSON Schema `{type:"array", items:{type:"object", properties:{...}}}` — rende il comando set-returning su ogni superficie |
+| `returnSchema` | No | JSON Schema `{type:"array", items:{type:"object", properties:{...}}}` ; rende il comando set-returning su ogni superficie |
 | `arguments` | No | Definizioni argomento `[{name, type}]`; l'ordine posizionale conta per i chiamanti SQL e Bolt |
 | `visibleTo` | No | ID di ruolo a cui è assegnato il comando (vuoto: ogni ruolo). Una `mutation` richiede inoltre il diritto `write` |
 | `domainId` | No | Dominio per il posizionamento GraphQL e il controllo accessi |
@@ -1281,8 +1341,8 @@ Il server gRPC si avvia quando il modello caricato all'avvio definisce un serviz
 
 Quando una tabella ha `enable_aggregates` impostato, il proto generato include due RPC aggiuntivi accanto a `Query{TypeName}`:
 
-- **`Query{TypeName}Aggregate`** — restituisce scalari di aggregazione per la tabella (`count`; `sum`, `avg`, `stddev`, `variance` per colonna numerica; `min`, `max` per colonna comparabile)
-- **`Query{TypeName}GroupBy`** — restituisce una riga per chiave di gruppo con sotto-campi di aggregazione e, opzionalmente, scalari della tabella base e righe di dimensione unita in un campo `nodes`
+- **`Query{TypeName}Aggregate`.** Restituisce scalari di aggregazione per la tabella (`count`; `sum`, `avg`, `stddev`, `variance` per colonna numerica; `min`, `max` per colonna comparabile)
+- **`Query{TypeName}GroupBy`.** Restituisce una riga per chiave di gruppo con sotto-campi di aggregazione e, opzionalmente, scalari della tabella base e righe di dimensione unita in un campo `nodes`.
 
 Entrambi passano dalla stessa pipeline di aggregazione del compilatore dei campi radice GraphQL `{field}_aggregate` e `{field}_group_by`, quindi non c'è un'implementazione separata degli aggregati.
 
@@ -1300,7 +1360,7 @@ Il driver JDBC Provisa (`provisa-jdbc-<release>.jar`) espone il catalogo semanti
 
 I domini mappano su schemi JDBC. Le tabelle usano i propri alias registrati. Le colonne usano alias ed espongono le descrizioni come `REMARKS`. I metodi standard di metadati (`getPrimaryKeys`, `getImportedKeys`, `getExportedKeys`) espongono le relazioni semantiche come metadati PK/FK.
 
-**Supporto SQL:** `SELECT * FROM <alias> [WHERE col = 'value']`.
+**Supporto SQL.** `SELECT * FROM <alias> [WHERE col = 'value']`.
 
 Il driver richiede il redirect Arrow IPC per impostazione predefinita. I risultati vengono trasmessi in streaming batch-by-batch via `ArrowStreamReader`, limitati a un record batch in memoria.
 
@@ -1362,7 +1422,7 @@ Le colonne chiave non ricevono un termine normalizzato. Ogni colonna di una chia
 
 I termini sono **derivati dall'appartenenza al livello semantico**. Il repository delle tabelle è l'unico percorso di scrittura: riconcilia le colonne di una tabella a ogni salvataggio e sistema i termini che un'eliminazione lascia senza riferimenti.
 
-**Quando si aggiunge una colonna:** Provisa cerca il suo termine per nome. Se il termine esiste, la colonna ottiene un riferimento a esso, e un termine deprecato per aver perso la sua ultima colonna viene riattivato. Se non esiste ancora alcun termine, ne viene creato uno in bozza.
+**Quando si aggiunge una colonna.** Provisa cerca il suo termine per nome. Se il termine esiste, la colonna ottiene un riferimento a esso, e un termine deprecato per aver perso la sua ultima colonna viene riattivato. Se non esiste ancora alcun termine, ne viene creato uno in bozza.
 
 **Quando una colonna scompare** (una modifica di schema o la rimozione di una tabella), il suo riferimento viene eliminato e il termine viene **sistemato**. Un termine non curato senza riferimenti rimasti viene rimosso con i suoi archi. Un termine curato (con una definizione, un arco, un esperto, un tag o un ritiro) viene deprecato e conservato, così come ogni termine la cui rimozione lascerebbe un Concetto senza percorso verso i dati.
 
@@ -1374,8 +1434,8 @@ Tutti gli endpoint sono sotto `/admin/glossary` e richiedono un'organizzazione c
 
 | Metodo | Percorso | Descrizione |
 | --- | --- | --- |
-| `GET` | `/admin/glossary/terms` | Elenca i termini, ciascuno con il suo `status` e il numero di `findings`. Parametri di query: `q` (ricerca nome/definizione), `include_deprecated` (predefinito `true`) |
-| `GET` | `/admin/glossary/terms/{term_id}` | Ottiene il dettaglio del termine: definizione, stato, riferimenti fisici, archi tipizzati, esperti, tag |
+| `GET` | `/admin/glossary/terms` | Elenca i termini, ciascuno con il suo `status`, il suo `grounding`, `agent_visible` e il numero di `findings`. Parametri di query: `q` (ricerca nome/definizione), `include_deprecated` (predefinito `true`) |
+| `GET` | `/admin/glossary/terms/{term_id}` | Ottiene il dettaglio del termine: definizione, stato, ancoraggio, riferimenti fisici, archi tipizzati, esperti, tag e, per un termine `grounded_pending`, le bozze la cui approvazione lo ancora (`pending_on`) |
 | `POST` | `/admin/glossary/terms` | Crea un Concetto, un termine senza colonne né tabelle |
 | `PATCH` | `/admin/glossary/terms/{term_id}` | Rinomina, imposta la definizione, imposta i domini di un Concetto, o attiva/disattiva l'esclusione dall'esportazione |
 | `DELETE` | `/admin/glossary/terms/{term_id}` | Elimina un termine che non ha colonne |
@@ -1383,7 +1443,12 @@ Tutti gli endpoint sono sotto `/admin/glossary` e richiedono un'organizzazione c
 | `GET` | `/admin/glossary/terms/{term_id}/tables` | Elenca le tabelle in cui è ancorata una Classe |
 | `POST` | `/admin/glossary/terms/{term_id}/tables` | Ancora una tabella al termine, che diventa la Classe della tabella |
 | `DELETE` | `/admin/glossary/terms/{term_id}/tables/{table_id}` | Rimuove l'ancoraggio di una tabella; le sue chiavi tornano alla sua Classe proposta |
-| `POST` | `/admin/glossary/terms/{term_id}/deprecate` | Depreca un termine attivo |
+| `POST` | `/admin/glossary/terms/{term_id}/approve` | Approva un termine in bozza; ha bisogno di una definizione |
+| `GET` | `/admin/glossary/approvable` | Le bozze definite e ancorate che potete approvare insieme |
+| `POST` | `/admin/glossary/approve` | Approva insieme più bozze di questo tipo: `{"term_ids": [...]}`. Una che non è una tale bozza rifiuta l'intero lotto |
+| `GET` | `/admin/glossary/terms/{term_id}/impact` | Che cosa cambierebbe `action` (`approve`, `retire` con `successor`, o `bind` con `table_id` e `column_name` facoltativo), senza cambiare nulla |
+| `GET` | `/admin/glossary/stewardship` | I termini che gli agenti possono vedere, i termini `grounded_pending` ciascuno in attesa di un'approvazione, e i termini approvati che non raggiungono alcun dato |
+| `POST` | `/admin/glossary/terms/{term_id}/deprecate` | Depreca un termine approvato |
 | `POST` | `/admin/glossary/terms/{term_id}/retire` | Ritira un termine, spostando le sue colonne o tabelle su un successore |
 | `POST` | `/admin/glossary/terms/{term_id}/restore` | Annulla un ritiro o la deprecazione di un curatore |
 | `GET` | `/admin/glossary/terms/{term_id}/applied-history` | Le colonne e le tabelle di un termine ritirato al commit precedente il suo ritiro |
@@ -1392,8 +1457,9 @@ Tutti gli endpoint sono sotto `/admin/glossary` e richiedono un'organizzazione c
 | `DELETE` | `/admin/glossary/terms/{term_id}/edges` | Rimuove un arco (parametri di query: `to_term_id`, `rel_type`) |
 | `POST` | `/admin/glossary/terms/{term_id}/experts` | Tagga un utente come esperto o autore per un termine |
 | `DELETE` | `/admin/glossary/terms/{term_id}/experts/{user_id}` | Rimuove la designazione di esperto/autore di un utente |
-| `POST` | `/admin/glossary/terms/{term_id}/definition/generate` | Genera una bozza di definizione per un termine usando il modello IA dell'org — restituisce solo testo, nulla viene persistito finché non viene salvato |
-| `POST` | `/admin/glossary/definitions/generate` | Genera e persiste le definizioni per ogni termine che non ne ha — non sovrascrive mai il testo redatto da un umano |
+| `GET` | `/admin/glossary/people` | I membri dell'org che un termine può nominare come esperto o autore: `user_id`, `email`, `display_name`. Richiede `glossary_rw`, non `user_management` |
+| `POST` | `/admin/glossary/terms/{term_id}/definition/generate` | Genera una bozza di definizione per un termine usando il modello IA dell'org; restituisce solo testo, e nulla viene persistito finché non viene salvato |
+| `POST` | `/admin/glossary/definitions/generate` | Genera e persiste le definizioni per ogni termine che non ne ha; non sovrascrive mai il testo redatto da un umano |
 | `POST` | `/admin/glossary/relationships/generate` | Propone e persiste archi tipizzati sull'intero glossario usando il modello IA dell'org |
 
 Il ruolo di un termine è derivato da ciò in cui è ancorato e non viene mai impostato. Un `PATCH` o una creazione che imposta `is_abstract` viene rifiutato (`glossary.abstract_is_derived`).
@@ -1446,7 +1512,7 @@ Eliminare un termine che ha ancora colonne restituisce `400 glossary.invalid`, c
 {"reason": "Superseded by net revenue", "retire_on": "2026-12-31"}
 ```
 
-`reason` è obbligatorio. `retire_on` è facoltativo e non può essere nel passato; in quella data lo scheduler dell'organizzazione ritira il termine. Solo un termine attivo può essere deprecato.
+`reason` è obbligatorio. `retire_on` è facoltativo e non può essere nel passato; in quella data lo scheduler dell'organizzazione ritira il termine. Solo un termine approvato può essere deprecato.
 
 **Corpo di `POST /admin/glossary/terms/{term_id}/retire`:**
 
@@ -1503,7 +1569,7 @@ Risposta:
 
 **`POST /admin/glossary/relationships/generate`**
 
-Invia l'elenco completo dei termini al modello IA dell'org con un prompt che specifica i dieci tipi di arco consentiti (`KIND_OF`, `PART_OF`, `SYNONYM_OF`, `RELATED_TO`, `VALID_VALUE_OF`, `DERIVED_FROM`, `REPLACES`, `PREFERRED_TERM_FOR`, `TRANSLATION_OF`, `ANTONYM_OF`) e chiede solo proposte con alta confidenza. Il modello risponde con un array JSON; ogni voce viene validata prima di qualsiasi scrittura: nomi di termine sconosciuti, auto-archi e tipi di arco fuori dall'enum chiuso vengono scartati silenziosamente. Le proposte valide vengono upsertate in modo idempotente. Rieseguire l'azione non duplica gli archi. Una singola notifica di pubblicazione copre il batch. L'endpoint restituisce `{"added": 0}` immediatamente quando il glossario contiene meno di due termini non deprecati.
+Invia l'elenco completo dei termini al modello IA dell'org con un prompt che specifica i dieci tipi di arco consentiti (`KIND_OF`, `PART_OF`, `SYNONYM_OF`, `RELATED_TO`, `VALID_VALUE_OF`, `DERIVED_FROM`, `REPLACES`, `PREFERRED_TERM_FOR`, `TRANSLATION_OF`, `ANTONYM_OF`) e chiede solo proposte con alta confidenza. Il modello risponde con un array JSON; ogni voce viene validata prima di qualsiasi scrittura. Nomi di termine sconosciuti, auto-archi e tipi di arco fuori dall'enum chiuso vengono scartati silenziosamente. Le proposte valide vengono upsertate in modo idempotente. Rieseguire l'azione non duplica gli archi. Una singola notifica di pubblicazione copre il batch. L'endpoint restituisce `{"added": 0}` immediatamente quando il glossario contiene meno di due termini non deprecati.
 
 Risposta:
 
@@ -1519,7 +1585,7 @@ Risposta:
 search_terms(query, role=None, limit=25)
 ```
 
-Cerca nei nomi e nelle definizioni dei termini con una corrispondenza substring case-insensitive, fino a `limit` risultati. Ogni risultato è il dettaglio completo del termine: `name`, `definition`, `is_abstract`, `deprecated`, riferimenti fisici (con `source_id`, `schema_name`, `table_name`, `column_name`), archi tipizzati e assegnazioni di esperti.
+Cerca nei nomi e nelle definizioni dei termini con una corrispondenza substring case-insensitive, fino a `limit` risultati, tra i termini che un agente può vedere: i termini approvati su un percorso verso i dati e le bozze definite su un percorso che contiene un termine approvato. Ogni risultato ha `name`, `definition`, `status` (`approved` o `draft`), `grounding` (`grounded` o `grounded_pending`), riferimenti fisici (con `source_id`, `schema_name`, `table_name`, `column_name`), `bindings`, `experts`, `domains` e `paths`. Ogni percorso va dal termine fino al primo termine che detiene un legame. Un passo è un termine nominato, `{term_id, name, status}`, o un termine non definito come `{hop}` anonimo, distinto per termine; l'estremo dei dati elenca anche i suoi `bindings`.
 
 Usare `search_terms` prima di scrivere SQL per trovare ogni campo fisico che rappresenta un concetto per nome. Per esempio, cercare `"order date"` restituisce il termine e tutte le colonne `order_dt`, `orderDate`, `ORDER_DATE` in ogni tabella registrata.
 
@@ -1545,7 +1611,7 @@ Ogni strumento prende un dataset definito da `sql` e lo esegue nella stessa pipe
 
 Il motore calcola ciò che può su ogni riga che il ruolo legge: i conteggi, i conteggi distinti, le medie, le deviazioni standard, i minimi e i massimi di `describe`, e l'`n`, la media e la varianza di ogni gruppo per `compare`. Un modello adattato e i quantili e valori più frequenti di `describe` leggono al massimo `mcp.stats_max_rows` righe (Admin → Settings → Limits; 100.000 per impostazione predefinita). Ogni risposta che legge righe indica `rows_read`, `row_cap` e `truncated`, e il limite di righe proprio di un ruolo è riportato in `warnings` come per `run_sql`.
 
-Gli strumenti statistici restituiscono solo risultati, quindi le righe dietro un'analisi non entrano mai nel contesto del modello: minimizzazione dei dati per impostazione predefinita. È il controllo degli accessi a limitare ciò che un agente può apprendere. Per tenere le identità fuori dalla portata di un agente, concedete al suo ruolo solo le colonne che non identificano nessuno; un ruolo che può leggere una colonna può aggregarla, e aggregati su gruppi piccoli possono comunque identificare persone. Vedere [Sicurezza](security.md#statistics-over-mcp).
+Gli strumenti statistici restituiscono solo risultati, quindi le righe dietro un'analisi non entrano mai nel contesto del modello. È la minimizzazione dei dati per impostazione predefinita. È il controllo degli accessi a limitare ciò che un agente può apprendere. Per tenere le identità fuori dalla portata di un agente, concedete al suo ruolo solo le colonne che non identificano nessuno; un ruolo che può leggere una colonna può aggregarla, e aggregati su gruppi piccoli possono comunque identificare persone. Vedere [Sicurezza](security.md#statistics-over-mcp).
 
 ### Export dei metadati {: #metadata-export }
 
@@ -1553,11 +1619,11 @@ Il grafo dei termini del glossario è incluso in ogni `MetadataSnapshot` costrui
 
 L'export applica gli stessi filtri del resto dello snapshot:
 
-- Si pubblicano solo i termini attivi: in uso, definiti e collegati a un termine la cui colonna o tabella viene pubblicata.
-- Una colonna viene pubblicata quando supera sia il filtro **Data Product** (il flag `data_product` della tabella deve essere `true`) sia il filtro delle colonne **tecniche** (le colonne con tag `technical` vengono trattenute). Un termine i cui riferimenti sono tutti trattenuti in questo modo non è ancorato ai fini dell'esportazione.
-- Un Concetto viene pubblicato quando raggiunge un termine pubblicato attraverso il grafo delle relazioni.
+- Si pubblicano solo i termini approvati, ciascuno con il suo ancoraggio (`grounded`, `grounded_pending` o `not_grounded`), valutato sulle colonne e tabelle che vengono pubblicate.
+- Una colonna viene pubblicata quando supera sia il filtro **Data Product** (il flag `data_product` della tabella deve essere `true`) sia il filtro delle colonne **tecniche** (le colonne con tag `technical` vengono trattenute). Un termine i cui riferimenti sono tutti trattenuti in questo modo viene trattenuto con essi.
+- Un Concetto approvato viene pubblicato con il suo ancoraggio, `not_grounded` quando non raggiunge alcun termine pubblicato.
 - Un termine contrassegnato `export_excluded` viene trattenuto del tutto.
-- Un termine deprecato viene pubblicato con il suo `status`, `status_reason` e `retire_on`, perché ogni catalogo lo associ al proprio indicatore di deprecazione.
+- Un termine approvato che un curatore ha poi deprecato viene pubblicato con il suo `status`, `status_reason` e `retire_on`, perché ogni catalogo lo associ al proprio indicatore di deprecazione.
 - Un arco tra due termini viene pubblicato solo quando entrambi i termini endpoint vengono pubblicati.
 
 Ogni adattatore del fornitore pubblica il grafo dei termini in modo nativo, in un contenitore di glossario di proprietà di Provisa che crea in modo idempotente, mai in un glossario di catalogo esistente:
@@ -1570,7 +1636,7 @@ Ogni adattatore del fornitore pubblica il grafo dei termini in modo nativo, in u
 | OpenMetadata | Glossario Provisa via `/v1/glossaries` | PUT per fqn, i rename fanno PATCH-rebind per UUID memorizzato | KIND_OF → gerarchia genitore nativa, SYNONYM_OF → `synonyms`, altri → `relatedTerms` | `entityStatus` |
 | Collibra | Dominio di tipo Glossary "Provisa Glossary" | Asset Business Term via l'Import API | tipi di relazione Business Term nativi | stato dell'asset |
 
-Conta il legame, non il nome. L'id del fornitore di ogni termine pubblicato viene registrato in `catalog_bindings` sotto l'URN del termine (`provisa://<org>/terms/<name>`), e Provisa modifica o cancella una voce di glossario lato fornitore solo quando detiene quel legame, o quando la voce sta nel contenitore creato da Provisa. Una voce di glossario senza legame Provisa viene dal sistema esterno e non viene mai toccata. Gli aggiornamenti leggono e uniscono, così i campi aggiunti da uno steward ai termini di Provisa sopravvivono, e nulla viene cancellato quando un termine esce dallo snapshot. Ogni termine porta il suo ruolo (classe, proprietà o concetto) come proprietà del termine: `provisaRole` nelle proprietà personalizzate di DataHub, una proprietà personalizzata in OpenMetadata, gli attributi aggiuntivi del termine in Atlas, Purview e Atlan, e l'attributo `Provisa Role` in Collibra. In DataHub il nodo Provisa dell'organizzazione ha un nodo figlio per ruolo, chiamati Classes, Properties e Concepts. OpenMetadata non ha altro nodo di glossario che un termine, quindi ogni ruolo è un termine di gruppo che contiene i termini di primo livello di quel ruolo, e un termine con un genitore `KIND_OF` resta sotto quel genitore. Provisa assegna anche ogni termine ai dati che significa. Un termine di classe viene assegnato alle tabelle pubblicate che fonda, un termine di proprietà alle sue colonne pubblicate e un concetto a niente. Ogni assegnazione viene scritta come l'assegnazione automatica propria del catalogo e attribuita a Provisa: un'etichetta `Automated` in OpenMetadata, un'associazione di termine attribuita all'attore di Provisa in DataHub, un'assegnazione semantica la cui fonte è Provisa in Atlas e Atlan, e una relazione creata dall'utente di Provisa in Collibra. Provisa aggiunge e ritira solo quelle, quindi un'assegnazione fatta da uno steward non viene mai rimossa né duplicata. Un'assegnazione non viene ritirata perché una richiesta è fallita. Su Collibra le assegnazioni passano dall'API delle relazioni e non dalla Import API, perché l'importazione sostituirebbe le relazioni dello stesso tipo di uno steward. Su Collibra in particolare, la Import API sostituisce ciò che riceve, e la sicurezza si basa sul contenimento: il payload nomina solo asset dentro il dominio di glossario Provisa e relazioni solo tra termini Provisa, quindi i glossari degli steward e le loro relazioni restano fuori portata.
+Conta il legame. Un nome uguale non significa nulla. L'id del fornitore di ogni termine pubblicato viene registrato in `catalog_bindings` sotto l'URN del termine (`provisa://<org>/terms/<name>`), e Provisa modifica o cancella una voce di glossario lato fornitore solo quando detiene quel legame, o quando la voce sta nel contenitore creato da Provisa. Una voce di glossario senza legame Provisa viene dal sistema esterno e non viene mai toccata. Gli aggiornamenti leggono e uniscono, così i campi aggiunti da uno steward ai termini di Provisa sopravvivono, e nulla viene cancellato quando un termine esce dallo snapshot. Ogni termine porta il suo ruolo (classe, proprietà o concetto) come proprietà del termine: `provisaRole` nelle proprietà personalizzate di DataHub, una proprietà personalizzata in OpenMetadata, gli attributi aggiuntivi del termine in Atlas, Purview e Atlan, e l'attributo `Provisa Role` in Collibra. In DataHub il nodo Provisa dell'organizzazione ha un nodo figlio per ruolo, chiamati Classes, Properties e Concepts. OpenMetadata non ha altro nodo di glossario che un termine, quindi ogni ruolo è un termine di gruppo che contiene i termini di primo livello di quel ruolo, e un termine con un genitore `KIND_OF` resta sotto quel genitore. Provisa assegna anche ogni termine ai dati che significa. Un termine di classe viene assegnato alle tabelle pubblicate che fonda, un termine di proprietà alle sue colonne pubblicate e un concetto a niente. Ogni assegnazione viene scritta come l'assegnazione automatica propria del catalogo e attribuita a Provisa: un'etichetta `Automated` in OpenMetadata, un'associazione di termine attribuita all'attore di Provisa in DataHub, un'assegnazione semantica la cui fonte è Provisa in Atlas e Atlan, e una relazione creata dall'utente di Provisa in Collibra. Provisa aggiunge e ritira solo quelle, quindi un'assegnazione fatta da uno steward non viene mai rimossa né duplicata. Un'assegnazione non viene ritirata perché una richiesta è fallita. Su Collibra le assegnazioni passano dall'API delle relazioni e non dalla Import API, perché l'importazione sostituirebbe le relazioni dello stesso tipo di uno steward. Su Collibra in particolare, la Import API sostituisce ciò che riceve, e la sicurezza si basa sul contenimento. Il payload nomina solo asset dentro il dominio di glossario Provisa e relazioni solo tra termini Provisa, quindi i glossari degli steward e le loro relazioni restano fuori portata.
 
 ---
 
@@ -1653,7 +1719,7 @@ Eliminare un prodotto cancella `product_id` da ogni tabella membro, rimuovendone
 | Campo | Tipo | Obbligatorio | Note |
 | --- | --- | --- | --- |
 | `id` | `String` | Sì | Identificatore stabile leggibile dalla macchina, es. `customer_360` |
-| `domain_id` | `String` | Sì | Dominio proprietario. Le tabelle membro devono condividere questo `domain_id` — le discordanze vengono rifiutate al salvataggio |
+| `domain_id` | `String` | Sì | Dominio proprietario. Le tabelle membro devono condividere questo `domain_id`; le discordanze vengono rifiutate al salvataggio |
 | `name` | `String` | Sì | Nome visualizzato |
 | `owner_role` | `String` | No | Ruolo responsabile di questo prodotto; distinto dallo steward di dominio |
 | `team_role` | `String` | No | Ruolo i cui titolari mantengono questo prodotto giorno per giorno; si risolve in individui |
@@ -1662,7 +1728,7 @@ Eliminare un prodotto cancella `product_id` da ogni tabella membro, rimuovendone
 | `usage` | `String` | No | Come consumare questo prodotto |
 | `version` | `String` | No | es. `1.2.0` |
 | `status` | `String` | No | es. `proposed`, `active`, `deprecated`, `retired` |
-| `sla` | `String` | No | Impegni a livello di servizio; prosa — un prodotto abbraccia più tabelle e uno SLA strutturato non può nominare senza ambiguità quale membro descrive |
+| `sla` | `String` | No | Impegni a livello di servizio come prosa, perché un prodotto abbraccia più tabelle e uno SLA strutturato non può nominare senza ambiguità quale membro descrive |
 | `support` | `String` | No | Indicazioni di supporto in testo libero |
 | `custom_properties` | `JSON` | No | Metadati chiave-valore arbitrari non coperti dai campi standard |
 
@@ -1691,11 +1757,11 @@ Un prodotto senza membri esportati non ottiene una voce nello snapshot, perché 
 
 | Target | Rappresentazione del data product |
 | --- | --- |
-| Snowflake Horizon | Ogni prodotto diventa una `SHARE` sugli indirizzi fisici delle sue tabelle membro, avvolta in una `CREATE ORGANIZATION LISTING` interna — un Data Product nativo di Horizon Catalog. `publish=true` rende il listing live immediatamente; altrimenti atterra come DRAFT. |
+| Snowflake Horizon | Ogni prodotto diventa una `SHARE` sugli indirizzi fisici delle sue tabelle membro, avvolta in una `CREATE ORGANIZATION LISTING` interna, un Data Product nativo di Horizon Catalog. `publish=true` rende il listing live immediatamente; altrimenti atterra come DRAFT. |
 | BigQuery Dataplex | Ogni prodotto diventa un listing di Analytics Hub via `/v1/dataProducts`. |
 | OpenMetadata | Ogni prodotto diventa un'entità `DataProduct` nativa (`/api/v1/dataProducts`), con proprietà derivata dal dominio. |
 | DataHub | Ogni prodotto diventa un'entità `dataProduct` nativa (`urn:li:dataProduct:...`) con propri aspetti `dataProductProperties`/proprietà. |
 | Collibra | Ogni prodotto diventa un asset di un community type `Data Product`, correlato alle sue tabelle membro tramite una relazione `Data Product groups Table`. |
-| Atlan | Pubblicato come ipotesi di typedef personalizzato `DataProduct` — Atlan non ha un nome di tipo stabile documentato per questo concetto, quindi il mapping è best-effort. |
-| Apache Atlas | Pubblicato come typedef personalizzato `provisa_data_product` con una relazione `provisa_data_product_members` — Atlas non ha un tipo di entità data product nativo. |
+| Atlan | Pubblicato come ipotesi di typedef personalizzato `DataProduct`. Atlan non ha un nome di tipo stabile documentato per questo concetto, quindi il mapping è best-effort. |
+| Apache Atlas | Pubblicato come typedef personalizzato `provisa_data_product` con una relazione `provisa_data_product_members`, perché Atlas non ha un tipo di entità data product nativo. |
 | OpenLineage | Nessuna entità propria; le tabelle membro portano un facet personalizzato `provisa_data_product` che nomina il prodotto proprietario. |

@@ -12,6 +12,7 @@
 - **Python 3.12+**
 - **Node.js 24.12+**
 - **Git**
+- **Rust** (`cargo`, מ-[rustup](https://rustup.rs) או `brew install rust`). הסקריפטים `start-ui.sh` ו-`start-ui-install.sh` בונים את `provisa._encoders`, מקודדי ה-Rust שבהם משתמשים pgwire, gRPC ו-JSON, באמצעות `rust/build-local.sh` כאשר `provisa/_encoders.so` חסר או ישן ממקורותיו שמתחת ל-`rust/`, ועוצרים אם `cargo` חסר או שהבנייה נכשלת.
 
 ---
 
@@ -32,6 +33,15 @@ cd provisa
 ```bash
 ./start-ui.sh
 ```
+
+לפני הפעלת שירותי Docker, הסקריפט בודק אם `.venv` מסונכרן עם `uv.lock`. אם לא, למשל אחרי `git pull` שהוסיף או שינה תלות, הוא יוצא מיד ומדפיס את פקודת התיקון:
+
+```
+.venv is out of step with uv.lock. Run:
+  UV_PROJECT_ENVIRONMENT=.venv uv sync --locked --inexact
+```
+
+הריצו את הפקודה הזאת ואז הריצו שוב את `./start-ui.sh`.
 
 עם סיום ההפעלה תראו:
 

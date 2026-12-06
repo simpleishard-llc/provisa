@@ -43,9 +43,11 @@ from collections.abc import Collection
 from dataclasses import asdict, dataclass, replace
 from typing import TYPE_CHECKING, Any
 
+from sqlglot import exp
+
 from provisa.reference_library import graph, store, terms
 from provisa.reference_library.library import Embedder
-from provisa.vector.text_embedding import lit, vectors
+from provisa.vector.text_embedding import vectors
 from provisa.vector.text_search import cosine, search
 
 if TYPE_CHECKING:
@@ -121,12 +123,33 @@ def _place(key: str) -> tuple[int, int]:
 @dataclass(frozen=True)
 class SectionTable:
     """One domain's sections table as the caller searches it: the search_text column of its
-    ``natural_language`` body, and the caller's quoted names of its heading and page (None: a
-    column the caller does not read)."""
+    ``natural_language`` body, the table and the caller's names of its key, body, heading and page
+    (None: a column the caller does not read)."""
 
     column: SearchColumn
-    heading_sql: str | None
-    page_sql: str | None
+    table: exp.Table
+    key: str
+    body: str
+    heading: str | None
+    page: str | None
+
+    def read_tree(self, keys: Sequence[str]) -> exp.Select:
+        """The caller's read of the sections of ``keys``: key, heading, page and body, as a tree
+        (REQ-913): each name a quoted identifier, each key a literal node."""
+
+        def named(name: str | None) -> exp.Expr:
+            return exp.Null() if name is None else exp.column(name, quoted=True)
+
+        key = named(self.key)
+        listed = exp.In(
+            this=exp.Cast(this=key, to=exp.DataType(this=exp.DType.TEXT)),
+            expressions=[exp.Literal.string(k) for k in keys],
+        )
+        return exp.Select(
+            expressions=[key.copy(), named(self.heading), named(self.page), named(self.body)],
+            from_=exp.From(this=self.table.copy()),
+            where=exp.Where(this=listed),
+        )
 
 
 @dataclass(frozen=True)
@@ -202,14 +225,9 @@ class Library:
             todo = [k for k in wanted if k not in out]
             if not todo:
                 break
-            col = table.column
-            heading = table.heading_sql or "NULL"
-            page = table.page_sql or "NULL"
-            listed = ", ".join(lit(k) for k in todo)
-            rows = await self._read(
-                f"SELECT {col.key_sql[0]}, {heading}, {page}, {col.column_sql} "
-                f"FROM {col.table_ref} WHERE CAST({col.key_sql[0]} AS TEXT) IN ({listed})"
-            )
+            # The caller's read runs its statement through the governed pipeline as text:
+            # the tree rendered once in PostgreSQL, the pipeline's client dialect.
+            rows = await self._read(table.read_tree(todo).sql(dialect="postgres"))
             for key, head, at, body in rows:
                 if body is None:
                     continue
@@ -532,10 +550,6 @@ def role_domains(state: Any, role: str) -> frozenset[str] | None:
     return domains_within(sorted(domain_access_for_claims([role], state.roles)))
 
 
-def _quoted(name: str | None) -> str | None:
-    return None if name is None else '"' + name.replace('"', '""') + '"'
-
-
 async def caller_library(state: Any, role: str, model_id: str) -> Library:
     """The sections tables ``role`` searches (provisa.vector.text_runtime.searchable, the domains'
     library sections tables only), read as ``role``, their companions made by ``model_id``."""
@@ -543,11 +557,17 @@ async def caller_library(state: Any, role: str, model_id: str) -> Library:
 
     columns, _skipped = await searchable(state, role, sections_only=True)
     ctx = state.contexts[role]
+    names = ctx.physical_to_sql
     tables = [
         SectionTable(
             column=c.column,
-            heading_sql=_quoted(ctx.physical_to_sql.get((c.meta.table_id, "heading"))),
-            page_sql=_quoted(ctx.physical_to_sql.get((c.meta.table_id, "page"))),
+            table=exp.table_(c.column.table, db=c.column.domain, quoted=True),
+            # searchable admits a table only when the caller reads its key plainly: the sections
+            # table's key is its id (domain_tables.SECTION_COLUMNS).
+            key=names[(c.meta.table_id, "id")],
+            body=c.column.column,
+            heading=names.get((c.meta.table_id, "heading")),
+            page=names.get((c.meta.table_id, "page")),
         )
         for c in columns
     ]

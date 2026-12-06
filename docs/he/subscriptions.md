@@ -14,7 +14,7 @@ Provisa תומכת בדחיפה בזמן אמת מעל Server-Sent Events (SSE).
 
 ### התקנה אוטומטית של טריגר PostgreSQL {: #postgresql-trigger-auto-installation }
 
-Provisa מתקינה אוטומטית טריגרי `AFTER INSERT OR UPDATE OR DELETE` על כל טבלאות PostgreSQL **מאושרות-מראש** בעת ההפעלה. טריגרים אלה קוראים ל-`pg_notify('provisa_{table}', ...)` כך ש-DML גולמי (לא רק מוטציות Provisa) נקלט על ידי מנויים.
+Provisa מתקינה אוטומטית טריגרי `AFTER INSERT OR UPDATE OR DELETE` על כל טבלאות PostgreSQL **מאושרות-מראש** בעת ההפעלה. טריגרים אלה קוראים ל-`pg_notify('provisa_{table}', ...)` כך שמנויים קולטים DML גולמי וגם מוטציות Provisa.
 
 אם התקנת הטריגר נכשלת (לדוגמה הרשאה לא מספקת, כי תפקיד מסד הנתונים חייב להיות הבעלים של הטבלה), Provisa נופלת חזרה ל-polling מבוסס watermark עבור אותה טבלה, בתנאי שמוגדר `watermark_column`. אזהרה נרשמת ביומן.
 
@@ -67,11 +67,11 @@ data: {"event":"update","table":"orders","row":{"id":42,"amount":199.00,"region"
 
 ### LISTEN/NOTIFY
 
-Provisa מנפיקה `LISTEN <channel>` על חיבור PG מתמשך. מוטציות Provisa מפעילות `NOTIFY` אוטומטית. כותבים חיצוניים חייבים לקרוא ל-`NOTIFY <channel>, '<payload>'` לאחר כתיבות. אין צורך בתשתית נוספת.
+Provisa מנפיקה `LISTEN <channel>` על חיבור PG מתמשך. מוטציות Provisa מפעילות `NOTIFY` אוטומטית. כותבים חיצוניים חייבים לקרוא ל-`NOTIFY <channel>, '<payload>'` לאחר כתיבות. זה אינו דורש תשתית נוספת.
 
 ### Polling
 
-Provisa מבצעת מחדש את שאילתת המקור מעת לעת, בוחרת רק שורות שבהן `watermark_column > last_watermark`. הבדלים נפלטים כאירועי SSE. Polling אינו יכול לראות מחיקות קשות: שורה שהוסרה אינה משאירה watermark מתקדם. כדי להפוך מחיקה לגלויה, השתמשו במחיקה רכה (לדוגמה הגדרת דגל `deleted_at`) המקדמת את עמודת ה-watermark; המחיקה אז מגיעה כאירוע עדכון הנושא את סמן המחיקה-הרכה.
+Provisa מבצעת מחדש את שאילתת המקור מעת לעת, בוחרת רק שורות שבהן `watermark_column > last_watermark`. הבדלים נפלטים כאירועי SSE. Polling אינו יכול לראות מחיקות קשות, כי שורה שהוסרה אינה משאירה watermark מתקדם. כדי להפוך מחיקה לגלויה, השתמשו במחיקה רכה (לדוגמה הגדרת דגל `deleted_at`) המקדמת את עמודת ה-watermark; המחיקה אז מגיעה כאירוע עדכון הנושא את סמן המחיקה-הרכה.
 
 תצורת polling של טבלה (ב-`provisa.yaml`):
 
@@ -89,7 +89,7 @@ tables:
 
 ### Debezium CDC
 
-דורש מחבר Debezium פעיל הכותב ל-Kafka. Provisa צורכת את טופיק ה-Kafka ומעבירה אירועי שינוי ללקוחות SSE מחוברים.
+זה דורש מחבר Debezium פעיל הכותב ל-Kafka. Provisa צורכת את טופיק ה-Kafka ומעבירה אירועי שינוי ללקוחות SSE מחוברים.
 
 תעבורת CDC מוגדרת פעם אחת לכל מקור בבלוק `cdc`; טופיקים נגזרים כ-`{topic_prefix}.{schema}.{table}` ואינם חוזרים לכל טבלה. כל טבלה אז בוחרת `strategy: debezium`:
 
@@ -140,7 +140,7 @@ registry שאינו נגיש או שדוחה את האישורים נדחה בה
 | `bearer` | `schema_registry_token` | `Authorization: Bearer <token>` (טוקן סטטי) |
 | `mtls` | `schema_registry_client_cert`, `schema_registry_client_key` | תעודת לקוח, בלחיצת היד של TLS |
 
-`schema_registry_ca` אופציונלי בכל שיטה: חבילת CA שיש לבטוח בה כשתעודת ה-registry אינה חתומה על ידי רשות ציבורית.
+`schema_registry_ca` אופציונלי בכל שיטה. זו חבילת CA שיש לבטוח בה כשתעודת ה-registry אינה חתומה על ידי רשות ציבורית.
 
 הסיסמה והטוקן כפופים לחוזה הסודות. ערך שהוזן בטופס המקור נשמר בכספת של הארגון, והמקור שומר הפניית `${secret:NAME}`; הפניה שנכתבה בקובץ קונפיגורציה (`${env:...}`, `${secret:...}`) נשמרת כפי שנכתבה. התעודה, המפתח וחבילת ה-CA הם קבצים שתהליך השרת של Provisa פותח, הנקובים בנתיב מוחלט.
 

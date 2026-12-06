@@ -247,6 +247,73 @@ Le facteur de capacité est le nombre de requêtes par seconde que fournit un c�
 
 Pour chaque moteur, transport et source, côte à côte : le coût de base d'une requête sans cache, le coût qu'ajoutent chaque champ, filtre, ligne et jointure, et la qualité d'ajustement du modèle aux mesures (R², 1 étant un ajustement parfait). Une jointure entre sources a trois coûts, selon la façon dont ses deux extrémités sont lues : toutes deux en direct, toutes deux depuis des répliques, ou une de chaque. Un tiret signifie que les exécutions n'ont pas fait varier ce curseur. Quand le moteur s'exécute comme son propre serveur, un second tableau donne de la même façon le CPU du moteur : une requête que sert le moteur, comme une jointure entre sources, y montre son temps moteur. Servez-vous de ces chiffres pour voir ce que coûterait un changement de vos requêtes avant de l'effectuer : deux champs de plus dans chaque requête ajoutent le double du coût par champ.
 
+### Ce que les fonctionnalités de Provisa ajoutent à une requête {: #what-provisas-features-add-to-a-query }
+
+#### Payé une fois par forme de requête {: #paid-once-per-query-shape }
+
+Provisa vérifie et réécrit une instruction avant qu'aucune source ne la voie. Il vérifie les tables et les colonnes que le rôle peut lire (portée du domaine, scope, `visible_to`), place dans l'instruction les règles de lignes et les masques du rôle, et développe les vues et les métriques. Ces résultats sont conservés. Une répétition de la même forme saute ce travail.
+
+La forme est l'instruction dont chaque littéral est effacé : deux instructions qui ne diffèrent que par une valeur partagent donc une seule entrée. Une instruction préparée garde ses espaces réservés `$1` et lie les valeurs plus tard, de sorte que chaque exécution réutilise l'entrée. Il en va de même pour la pagination avec une nouvelle valeur de décalage. La clé porte aussi le rôle, la version du schéma et la génération de démarrage du serveur et, pour le résultat de la validation, la personne. Le plan gouverné qu'une répétition réutilise est en revanche indexé par le texte de l'instruction et les variables de session : liez donc les valeurs par des espaces réservés.
+
+Un changement de schéma, de règle de lignes, de masque ou de rôle jette les entrées. Chacun incrémente la version du schéma. Un plan conservé expire aussi lorsqu'un objet de gouvernance dont il est issu est remplacé, et lorsque la limite de lignes par défaut ou le mode de sécurité change.
+
+La route que Provisa choisit (votre source directement, ou le moteur de fédération) est elle aussi mise en cache, par forme, rôle, version du schéma, génération de démarrage et état des répliques, pendant 60 secondes par défaut. Quatre cas sautent ce cache et décident de nouveau à chaque appel :
+
+- la requête porte une indication de route ;
+- l'instruction nomme une table adossée à une API, car le cache et l'état de table hot de cette table changent d'un appel à l'autre ;
+- une vue matérialisée répond à l'instruction ;
+- l'instruction lit le catalogue.
+
+La mise en correspondance des vues matérialisées ne fait pas partie du travail effectué une fois par forme. Elle s'exécute à chaque appel, car elle dépend de la fraîcheur de la vue à cet instant.
+
+#### Payé à chaque exécution, par la base de données {: #paid-on-every-execution-by-the-database }
+
+Les règles de lignes et les masques que Provisa a placés sont du SQL ordinaire que votre source ou le moteur exécute à chaque exécution. Leur coût dépend de la façon dont la règle est écrite, ce que Provisa ne peut pas connaître.
+
+#### Vues {: #views }
+
+Une vue est développée en ligne pendant le travail effectué une fois par forme. Elle coûte à peu près ce que coûte le même SQL écrit à la main. Certaines bases de données précalculent une vue ; dans Provisa, c'est une vue matérialisée, traitée plus bas. Les vues sécurisées de certains entrepôts bloquent les optimisations sur le SQL qui se trouve dessous. La forme développée ne le fait pas.
+
+#### Si la requête reste optimisable {: #whether-the-query-stays-optimizable }
+
+Provisa place la règle de lignes du rôle dans le `WHERE` de chaque `SELECT` qui lit la table, ajoutée aux conditions propres de la requête. Les deux parviennent à la source comme des prédicats ordinaires, de sorte que les filtres sont poussés aussi loin que leur texte le permet. Un masque est différent. Provisa remplace la colonne masquée par l'expression du masque partout où l'instruction la mentionne, y compris dans `WHERE`, `JOIN ON` et `GROUP BY`. Un filtre ou une jointure sur une colonne masquée compare donc l'expression, et un index sur la colonne ne peut pas la servir.
+
+Provisa n'exécute une instruction directement sur sa source que si elle passe chacune de ces vérifications, dans l'ordre. La première vérification échouée envoie l'instruction au moteur de fédération, et la raison de la route la nomme :
+
+| Vérification | Échoue quand |
+|-------|------------|
+| une seule source | l'instruction lit plus d'une source, sauf si elles partagent une même base de données et un même identifiant |
+| dialecte | le dialecte de la source ne peut pas écrire une construction de l'instruction, y compris l'accès par chemin JSON et une fonction d'expression SQL qu'il ne peut pas écrire |
+| chemin d'accès | le type de source n'a pas de pilote direct (MongoDB, Cassandra, Redis, Neo4j, SQLite, JDBC, lakehouse, Kafka et quelques autres) |
+| non forcé | un plancher de l'opérateur place une table sur une réplique, l'instruction lit des colonnes factices, ou l'une des raisons ci-dessous s'applique |
+| jeu de données complet | la source a un proxy et il ne peut pas planifier la lecture comme le jeu de données complet de la table |
+
+« Non forcé » échoue aussi quand une vue matérialisée répond à l'instruction, quand l'instruction lit des lignes atterries, et quand une source n'a aucune connexion directe sur le nœud qui sert la requête. Une indication `route=engine` l'envoie au moteur sans les vérifications. Une indication `route=direct` les tente et est ignorée, avec la raison, quand l'une échoue.
+
+Sur la route du moteur, le moteur exécute l'instruction sur des lignes qu'il a atterries ou qu'il lit par un connecteur. Les tables mesurées ci-dessus chiffrent ainsi une jointure entre sources.
+
+Un cas refuse au lieu de lire entièrement une source. Une source en direct seulement (aujourd'hui, Qdrant) n'a pas de réplique. Quand le moteur répond à une instruction portant sur une telle source, il lit en direct la part de cette table et transmet les lignes. La part est constituée des colonnes de la table, des conditions qui ne touchent que cette table (ses règles de lignes comprises), et d'un tri par similarité avec son `LIMIT` quand la table est lue seule dans son `SELECT`. Une part sans condition et sans top-k lirait toute la table, une réplique sous un autre nom. Provisa la refuse et nomme la table. Ajoutez une condition sur la table, ou un `LIMIT` avec un tri par similarité.
+
+#### Vues matérialisées {: #materialized-views }
+
+Provisa met une vue en correspondance après la gouvernance, sur l'instruction qui porte déjà les règles de lignes et les masques du rôle. Les propres autorisations de la vue ne sont pas consultées. Une vue donne de la vitesse sans changer ce qu'un rôle voit.
+
+Pour une vue de jointure, une règle de lignes ou un masque portant sur une colonne que la vue conserve est reporté sur la colonne de la vue. Un masque ou une règle portant sur une colonne que la vue ne conserve pas laisse l'instruction sur les tables de base, de sorte que ce rôle paie le plein prix pendant qu'un autre rôle lit la vue. Concevez une vue pour qu'elle conserve chaque colonne que vos règles de lignes référencent. Une réponse issue d'une vue emprunte aussi la route du moteur, car la vue est stockée là où le moteur lit.
+
+Une vue d'agrégat ne répond qu'à une réagrégation exacte. La requête lit une seule table. Elle regroupe par un sous-ensemble des colonnes de regroupement de la vue, et ne lit en dehors de ses agrégats que ces colonnes. Elle ne demande que des agrégats que les mesures stockées de la vue permettent de réagréger : `SUM`, `COUNT`, `MIN`, `MAX`, et `AVG` quand la vue stocke à la fois la somme et le décompte. Une requête qui utilise `AVG` sur une vue sans somme ni décompte stockés, `COUNT(DISTINCT ...)` ou un agrégat d'agrégat est servie depuis les tables de base.
+
+#### Autres fonctionnalités {: #other-features }
+
+| Fonctionnalité | Ce qu'elle ajoute | Où elle s'exécute | Effet sur le routage |
+|---------|--------------|---------------|-------------------|
+| Fakes | une valeur calculée à la place de la colonne | le moteur qui sert | force la route du moteur |
+| Fonctions d'expression SQL | le modèle de la fonction, placé dans l'instruction avant la gouvernance | partout où l'instruction s'exécute, il est donc poussé avec elle | route du moteur seulement quand le dialecte de la source ne peut pas l'écrire |
+| Colonnes de chemin JSON | une extraction par chemin | partout où l'instruction s'exécute | route du moteur quand le dialecte de la source ne peut pas exécuter l'accès par chemin |
+| Jointures entre sources | une jointure de deux sources | le moteur | route du moteur ; voir les tables de jointure mesurées ci-dessus |
+| Recherche par similarité sur une source en direct seulement | un tri par `cosine_similarity` avec un `LIMIT` | la source, pour cette instruction | nécessaire pour éviter le refus de table entière quand aucune condition ne s'applique |
+| Cache de réponses | une réponse conservée d'une requête antérieure qui l'avait activé | Provisa | servi avant qu'aucune route ne soit choisie |
+| Limite de lignes | un `LIMIT` à la limite de lignes du rôle, et un plafond sur chaque liste imbriquée | la source ou le moteur, avec le reste de l'instruction | aucun |
+
 ### L'activation du cache de réponses {: #the-response-cache-opt-in }
 
 Pour chaque transport et chaque source : le CPU d'un échec, d'un succès et ce qu'économise un succès. Une requête n'est servie depuis le cache que si elle l'active et répète une requête antérieure ; l'économie s'applique donc aux requêtes répétées. Activez le cache pour les requêtes répétées.

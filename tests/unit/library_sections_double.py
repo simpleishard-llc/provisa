@@ -31,6 +31,7 @@ import duckdb
 
 from provisa.reference_library import library, retrieve, store
 from provisa.transpiler.transpile import transpile
+from sqlglot import exp
 from provisa.vector.text_embedding import Companion, KeyedText, declare, refresh
 from provisa.vector.text_search import SearchColumn
 
@@ -43,17 +44,17 @@ class DuckStore:
     def __init__(self, db: Any) -> None:
         self.db = db
 
-    def ref(self, schema_name: str, table_name: str) -> str:
-        return f'"{schema_name}"."{table_name}"'
+    def table(self, schema_name: str, table_name: str) -> exp.Table:
+        return exp.table_(table_name, db=schema_name, quoted=True)
 
-    def schema_ref(self, schema_name: str) -> str:
-        return f'"{schema_name}"'
+    def schema(self, schema_name: str) -> exp.Table:
+        return exp.Table(db=exp.to_identifier(schema_name, quoted=True))
 
-    async def run(self, pg_sql: str) -> None:
-        self.db.execute(transpile(pg_sql, "duckdb", generated=False))
+    async def run(self, statement: exp.Expr) -> None:
+        self.db.execute(transpile(statement, "duckdb", generated=False))
 
-    async def read(self, pg_sql: str) -> list[tuple]:
-        return self.db.execute(transpile(pg_sql, "duckdb", generated=False)).fetchall()
+    async def read(self, statement: exp.Expr) -> list[tuple]:
+        return self.db.execute(transpile(statement, "duckdb", generated=False)).fetchall()
 
 
 async def sections_of(conn: Any, allowed: AbstractSet[str] | None) -> list[tuple]:
@@ -131,13 +132,16 @@ async def caller_library(
                     domain=domain,
                     table=f"{domain}_library_sections",
                     column="body",
-                    table_ref=f'"{domain}"."library_sections"',
-                    column_sql='"body"',
-                    key_sql=('"id"',),
+                    table_ref=exp.table_("library_sections", db=domain, quoted=True),
+                    column_sql=exp.column(exp.to_identifier("body", quoted=True)),
+                    key_sql=(exp.column(exp.to_identifier("id", quoted=True)),),
                     state="plain",
                 ),
-                heading_sql='"heading"',
-                page_sql='"page"',
+                table=exp.table_("library_sections", db=domain, quoted=True),
+                key="id",
+                body="body",
+                heading="heading",
+                page="page",
             )
         )
 

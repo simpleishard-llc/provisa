@@ -100,7 +100,7 @@ Il convertitore da riga di comando stampa il rapporto su stderr come `Carried as
 | **Ruolo admin** | riportato | `org_admin` | Detiene ogni autorizzazione su ogni colonna e riga, ed è nominato su ogni colonna importata. |
 | **Relationship di oggetto** | riportato | `relationships[]` con `cardinality: many-to-one` | Approvate. Il campo GraphQL è il nome della relationship Hasura. |
 | **Relationship di array** | riportato | `relationships[]` con `cardinality: one-to-many` | Approvate. Il campo GraphQL è il nome della relationship Hasura. |
-| **Ruoli ereditati** (un ruolo) | riportato | `roles[].parent_role_id` | Il ruolo diventa il padre. |
+| **Ruoli ereditati** (un ruolo) | riportato | `roles[].parents` | Il ruolo diventa il padre e detiene ciò che è stato dato al figlio. Ogni altro ruolo importato non ha padri e detiene ciò che gli è stato dato, quindi legge ciò che Hasura gli ha dato e nessuna concessione di un ruolo standard. |
 | **Ruoli ereditati** (più ruoli) | mappato | Un ruolo che detiene l'unione delle loro autorizzazioni | I ruoli Provisa hanno un solo padre, quindi l'unione viene scritta esplicitamente sul ruolo. |
 | **Computed field** | da rifare | Una colonna di vista | L'esportazione nomina la funzione, non il suo corpo. Il rapporto indica il `SELECT` da aggiungere. |
 | **Funzioni tracciate** | riportato, altrimenti da rifare | Comandi `functions[]` | L'anteprima legge la firma dal database. Senza, aggiungete la funzione nella pagina Commands. |
@@ -118,13 +118,13 @@ Il convertitore da riga di comando stampa il rapporto su stderr come `Carried as
 - Una relationship che unisce su più coppie di colonne viene segnalata con un avviso e non viene creata, perché una relazione Provisa unisce su una coppia. Le regole di righe che la attraversano vengono comunque convertite.
 - Una relationship di oggetto dichiarata solo dalla colonna di chiave esterna viene risolta tramite la relationship di array inversa; senza una, viene segnalata.
 
-### Autorizzazioni di scrittura {: #write-grants }
+### Restrizioni di scrittura {: #write-restrictions }
 
 Un'autorizzazione indica che cosa un ruolo può scrivere in una tabella con un'operazione. Un `filter` o `check` vuoto significa ogni riga (`TRUE`). Un valore di `set` `X-Hasura-User-Id` diventa un preset `session` di `hasura_user_id`; qualsiasi altro valore diventa un preset `literal`. Una colonna con preset non compare anche nelle colonne dell'autorizzazione.
 
 ### Action, funzioni tracciate e trigger {: #actions-tracked-functions-and-triggers }
 
-- Una **action** diventa un comando che chiama il suo handler, visibile ai ruoli che le sue autorizzazioni nominano (al solo `org_admin` quando non ne nominano nessuno). Un'action asincrona viene segnalata: il comando attende la risposta dell'handler.
+- Una **action** diventa un comando che chiama il suo handler, visibile ai ruoli che le sue autorizzazioni nominano (al solo `org_admin` quando non ne nominano nessuno). Un'action asincrona viene segnalata, perché il comando attende la risposta dell'handler.
 - Una **funzione tracciata** diventa un comando quando l'anteprima può leggere i suoi argomenti e la sua tabella di ritorno da una sorgente PostgreSQL. Offline, e per qualsiasi funzione mancante, sovraccarica o che restituisce una tabella che l'importazione non registra, passa a da rifare.
 - Un **event trigger** scatta a ogni modifica della sua tabella, una volta per lotto, e invia la tabella e le righe modificate anziché un evento per riga con valori vecchi e nuovi. Un trigger che ascoltava meno di tutte e tre le operazioni viene segnalato.
 
@@ -148,7 +148,7 @@ Un'autorizzazione indica che cosa un ruolo può scrivere in una tabella con un'o
 ### La connessione viene da una variabile d'ambiente {: #connection-comes-from-an-environment-variable }
 
 Se il `database_url` della sorgente è un riferimento a una variabile d'ambiente (`{"from_env": "PG_URL"}`),
-il suo valore non è nell'esportazione. Il convertitore non ne indovina nessuno: la sorgente ha host,
+il suo valore non è nell'esportazione. Il convertitore non ne indovina nessuno. La sorgente ha host,
 database, utente e password vuoti, e il rapporto la elenca in `Redo by hand`.
 Inserisci la connessione nelle impostazioni delle sorgenti dell'importazione (o con `--source-overrides`) e converti
 di nuovo.
@@ -175,7 +175,7 @@ ma non compare in nessuno di questi, non comparirà nell'output.
 ### Campi radice personalizzati {: #custom-root-fields }
 
 I nomi di campo radice `select` e `select_by_pk` danno l'alias della tabella. Gli altri campi radice personalizzati
-(`select_aggregate`, `insert`, `update`, `delete`) vengono segnalati per nome: Provisa serve
+(`select_aggregate`, `insert`, `update`, `delete`) vengono segnalati per nome, perché Provisa serve
 una tabella come un solo campo, con aggregati e scritture come suo campo `_aggregate` e sue mutazioni.
 
 ## Esempio {: #example }

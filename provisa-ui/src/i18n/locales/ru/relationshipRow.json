@@ -66,6 +66,7 @@
       "grpc": "Прочитать {{name}} в gRPC",
       "jsonapi": "Прочитать {{name}} в JSON:API",
       "odata": "Прочитать {{name}} в OData",
+      "mcp": "Прочитать {{name}} в MCP",
       "surfaces": {
         "cypher": "Cypher",
         "sql": "SQL",
@@ -84,7 +85,8 @@
         "graphql": "Подсчитать {{name}} в GraphQL",
         "rest": "Подсчитать {{name}} в REST",
         "grpc": "Подсчитать {{name}} в gRPC",
-        "jsonapi": "Подсчитать {{name}} в JSON:API"
+        "jsonapi": "Подсчитать {{name}} в JSON:API",
+        "mcp": "Подсчитать {{name}} в MCP"
       }
     }
   }

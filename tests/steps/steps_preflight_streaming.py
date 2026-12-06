@@ -61,6 +61,9 @@ class _DuckEngine(RendersTrees):
     # The engine it stands for names a catalog in its SQL (REQ-1730).
     engine = SimpleNamespace(catalog_qualified=True)
 
+    def engine_physical(self, tree) -> str:
+        return tree.sql(dialect="postgres")
+
     async def execute_engine(self, sql, *a, **k):
         from provisa.executor.result import QueryResult
 

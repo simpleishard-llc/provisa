@@ -32,10 +32,10 @@ Declare la clave con `is_primary_key: true` en la columna. Una réplica sin clav
 
 Un aterrizaje nunca espera a los índices. La réplica se lee desde el momento en que se intercambia; el runner de réplicas construye después sus índices uno a uno, en una pasada aparte, bajo un bloqueo de índices por réplica. Cuente con que las primeras consultas tras un aterrizaje se ejecuten sin ellos.
 
-Cada aterrizaje registra los índices que solicitó, los construidos y los que fallaron, por nombre, en el registro de la réplica en el plano de control (`replica_state.index_state`).
+Cada aterrizaje registra los índices que solicitó, los construidos y los que fallaron, por nombre, en el registro de la réplica en el almacén del modelo (`replica_state.index_state`).
 
 - **Un índice fallido nunca hace fallar el aterrizaje.** Se registra con su causa y el siguiente aterrizaje vuelve a solicitarlo. La línea del registro dice `replica of <source>.<schema>.<table>: index <name> on (<columns>) failed: <cause>`.
-- **Las filas que repiten una clave declarada son un fallo aparte**, con el código `replica.index_duplicate_key`, que nombra las columnas de la clave. El origen contiene duplicados de un conjunto de columnas que el modelo declara único. Un reintento no lo arregla: corrija los datos en el origen o corrija la clave declarada.
+- **Las filas que repiten una clave declarada son un fallo aparte**, con el código `replica.index_duplicate_key`, que nombra las columnas de la clave. El origen contiene duplicados de un conjunto de columnas que el modelo declara único. Un reintento no lo arregla. Corrija los datos en el origen o corrija la clave declarada.
 - **Un aterrizaje que reemplaza la tabla durante una construcción** deja atrás las construcciones anteriores; se detienen y no registran nada, y la nueva tabla obtiene las suyas. En un almacén PostgreSQL, el intercambio cancela una construcción que aún se ejecuta sobre la tabla que reemplaza.
 - **El plan sigue al modelo en cada aterrizaje.** Una relación añadida más tarde obtiene su índice en el siguiente aterrizaje de la réplica.
 
@@ -54,7 +54,7 @@ La interfaz de administración no muestra el registro de índices. Lea el regist
 Un índice solo ayuda a una unión que se ejecuta donde está el índice. Dos motores leen su almacén sin usar sus índices para las uniones:
 
 - **DuckDB con su archivo integrado.** El motor nunca adjunta el archivo. Cada instrucción lee su propia copia local de cada tabla del almacén que nombra, rehecha cada vez que el almacén ha cambiado. Las uniones se ejecutan como uniones hash sobre esa copia, así que los índices de unión no las aceleran; los índices del archivo aplican la clave y sirven a todo lo que lee el archivo in situ.
-- **DuckDB con un almacén PostgreSQL.** DuckDB lee el almacén a través de su extensión `postgres` con el pushdown de filtros desactivado (error upstream duckdb/duckdb-postgres#564), así que escanea la réplica y filtra y une en DuckDB. Los índices del almacén se construyen, pero estas lecturas no los usan.
+- **DuckDB con un almacén PostgreSQL.** DuckDB lee el almacén a través de su extensión `postgres`, que empuja los filtros de la lectura hacia PostgreSQL, así que los índices del almacén los atienden; las uniones se ejecutan en DuckDB.
 
 Un almacén MotherDuck se adjunta y se lee in situ.
 
@@ -66,7 +66,7 @@ Cuando el motor ejecuta sus uniones dentro de una base de datos relacional, cons
 - **Un motor relacional** (`mysql`, `oracle`, `mssql`, el comodín `sqlalchemy` y el resto). Cada origen aterriza en esa base de datos y se consulta allí.
 - **Trino con su almacén PostgreSQL.** PostgreSQL es el único almacén que admite Trino; Trino lee las réplicas a través de su conector PostgreSQL. Un filtro o una unión que Trino delega en PostgreSQL usa los índices; el trabajo que hace Trino por sí mismo, no.
 
-Apunte un motor a un almacén con `PROVISA_MATERIALIZE_URL` o `materialize_store_url`; el almacén registrado por la propia organización tiene prioridad sobre ambos.
+Apunte un motor a un almacén con `PROVISA_MATERIALIZE_URL` o `materialize_store_url`; el almacén registrado por la propia organización tiene prioridad sobre ambos. El motor `pg` es la excepción: su almacén es su propia base de datos, y cualquier otro se rechaza.
 
 ```bash
 PROVISA_MATERIALIZE_URL="postgresql://provisa:secret@replicas.internal:5432/replicas"
@@ -85,14 +85,14 @@ El almacén es una palanca entre varias, y se solapan. Resuelva primero las dem�
 
 | Palanca | Qué hace | Dónde ayuda |
 | --- | --- | --- |
-| Tablas hot | Una tabla de consulta pequeña se mantiene en Redis y se incluye en cada consulta que la lee como un CTE (expresión de tabla común) `VALUES` en línea. | Uniones con tablas de consulta pequeñas, en cualquier almacén: las filas viajan dentro de la consulta. El destino de una relación muchos-a-uno, o una tabla con `hot_tables.auto_threshold` filas o menos (1000 por defecto), se hace hot en su primera lectura. `hot: true` obliga a incluir una tabla y `hot: false` la mantiene fuera. |
-| Vistas materializadas que usted define | Una vista con `materialize: true` se almacena y se refresca. Una consulta que lee la vista se responde desde las filas almacenadas cuando está fresca y el lector la ve completa: ninguna entrada lleva una regla de filas más estrecha que todo. | Agregados sobre tablas grandes. Usted decide cuáles existen; no se crea ninguna por usted. Consulte [Vistas](configuration.md#views-governed-computed-datasets). |
+| Tablas hot | Una tabla de consulta pequeña se mantiene en Redis y se incluye en cada consulta que la lee como un CTE (expresión de tabla común) `VALUES` en línea. | Uniones con tablas de consulta pequeñas, en cualquier almacén, porque las filas viajan dentro de la consulta. El destino de una relación muchos-a-uno, o una tabla con `hot_tables.auto_threshold` filas o menos (1000 por defecto), se hace hot en su primera lectura. `hot: true` obliga a incluir una tabla y `hot: false` la mantiene fuera. |
+| Vistas materializadas que usted define | Una vista con `materialize: true` se almacena y se refresca. Una consulta que lee la vista se responde desde las filas almacenadas cuando está fresca y el lector la ve completa, es decir, ninguna entrada lleva una regla de filas más estrecha que todo. | Agregados sobre tablas grandes. Usted decide cuáles existen; no se crea ninguna por usted. Consulte [Vistas](configuration.md#views-governed-computed-datasets). |
 | Relación con `materialize: true` | Una relación entre orígenes obtiene una vista padre-hijo almacenada y preunida. Una solicitud cuya unión coincide con el patrón, total o parcialmente, se reescribe para leerla, tanto si llega como SQL como si es una consulta que construye el compilador. | Uniones en un almacén que no construye índices de unión. Consulte [Automaterialización](configuration.md#auto-materialization). |
 | Ubicación | Los orígenes que el motor puede leer en vivo se leen en vivo; el resto se replica. Lo que acaba en el almacén se deduce del motor que elija. | Elegir el motor decide la mayor parte de lo que debe contener el almacén. |
 
 La materialización de relaciones y las uniones indexadas responden a la misma necesidad de dos maneras. En un almacén columnar o de data warehouse (el archivo DuckDB, ClickHouse, Snowflake, BigQuery, Databricks, Fabric, Synapse) no se construye ningún índice de unión, así que una vista preunida es la forma de abaratar una unión frecuente. En un almacén relacional las columnas de unión ya están indexadas, y las mismas uniones pueden ejecutarse rápido sin materializarlas.
 
-Lo que aún depende del almacén: los escaneos y uniones ad hoc sobre tablas grandes que ninguna vista materializada cubre y ninguna tabla hot atiende. Estos se ejecutan sobre los índices del almacén en una base de datos relacional, o sobre su velocidad de escaneo en una columnar.
+Los escaneos y uniones ad hoc sobre tablas grandes que ninguna vista materializada cubre y ninguna tabla hot atiende siguen dependiendo del almacén. Estos se ejecutan sobre los índices del almacén en una base de datos relacional, o sobre su velocidad de escaneo en una columnar.
 
 Los resultados varían según la carga. Mida antes y después de un cambio con la [herramienta de dimensionamiento](sizing.md); sus [ejecuciones en vivo o en réplica](sizing.md#live-or-replica-reads-and-the-ttl) dan el costo de una lectura en réplica frente al de una lectura en vivo en su despliegue.
 
@@ -107,12 +107,12 @@ Los orígenes empresariales rara vez admiten tiempo real. Los datos llegan por c
 | Lectura en vivo | `replicate: -1` | Actual al momento de la consulta | Cada consulta lee el origen |
 | TTL | `change_signal: ttl`, `cache_ttl` | Una réplica no más antigua que `cache_ttl` | Una reconstrucción por `cache_ttl`; con una `watermark_column`, solo las filas posteriores a la marca de agua |
 | Sonda de cambios | `change_signal: probe` o `ttl_probe`, `cache_ttl` | Se reconstruye solo cuando la sonda informa un cambio; la sonda se ejecuta cada `cache_ttl` | Una sonda por intervalo, y una reconstrucción solo si hay cambio |
-| Flujo de cambios push | Un origen Kafka o WebSocket; `change_signal: debezium` en un origen con bloque `cdc`; `change_signal: native` en PostgreSQL, MongoDB o Cosmos DB | Actual dentro del retraso del flujo y del debounce | Kafka, WebSocket y Debezium: ninguno tras la primera construcción, el flujo lleva las filas. PostgreSQL, MongoDB y Cosmos DB: una reconstrucción por ráfaga de cambios |
+| Flujo de cambios push | Un origen Kafka o WebSocket; `change_signal: debezium` en un origen con bloque `cdc`; `change_signal: native` en PostgreSQL, MongoDB o Cosmos DB | Actual dentro del retraso del flujo y del debounce | Kafka, WebSocket y Debezium: ninguno tras la primera construcción, porque el flujo lleva las filas. PostgreSQL, MongoDB y Cosmos DB: una reconstrucción por ráfaga de cambios |
 | Señal externa | `change_signal: signal` | Se reconstruye cada vez que `POST /data/sources/{source_id}/signal` indica que el origen cambió; nunca por reloj | Una reconstrucción por señal |
-| TTL por rol | `role_ttl` en una tabla | Un rol listado acepta una réplica de hasta su propio TTL; el `cache_ttl` de la tabla sigue siendo el piso | Menos reconstrucciones: la lectura de un rol tolerante nunca pide una |
+| TTL por rol | `role_ttl` en una tabla | Un rol listado acepta una réplica de hasta su propio TTL; el `cache_ttl` de la tabla sigue siendo el piso | Menos reconstrucciones, porque la lectura de un rol tolerante nunca pide una |
 | Protección de carga | `load_protected: true`, con `cache_ttl`, una sonda o una `off_peak_window` | Las consultas nunca leen el origen; solo el runner refresca la réplica, y con una ventana fuera de horas punta solo mientras está abierta | Solo los refrescos programados |
 | Compuerta de frescura | `freshness_gate: true` en un origen | Cada lectura se comprueba primero contra el `change_signal` y el `cache_ttl` del origen; un veredicto de obsoleto refresca antes de la lectura | Un refresco en la ruta de lectura cuando está obsoleta |
-| Nunca caduca | `cache_ttl: -1` en un origen o una tabla | Se carga una vez; cada lectura se responde desde la réplica, y la lectura de una tabla aún no cargada se rechaza indicando su nombre | Solo esa carga: un origen cuyas tablas se han cargado todas no se vuelve a adjuntar, sondear ni leer, y no necesita credenciales |
+| Nunca caduca | `cache_ttl: -1` en un origen o una tabla | Se carga una vez; cada lectura se responde desde la réplica, y la lectura de una tabla aún no cargada se rechaza indicando su nombre | Solo esa carga. Un origen cuyas tablas se han cargado todas no se vuelve a adjuntar, sondear ni leer, y no necesita credenciales |
 
 Una sonda que no tiene nada que comparar (sin marca de agua, centinela ni consulta de sonda) recurre al TTL.
 

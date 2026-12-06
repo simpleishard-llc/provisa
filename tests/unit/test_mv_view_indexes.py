@@ -92,8 +92,8 @@ class _Engine(RendersTrees):
     def materialize_store_target(self, org_id: str) -> tuple[str, str]:
         return self.catalog, "mv_cache"
 
-    def engine_physical(self, sql: str) -> str:
-        return sql
+    def engine_physical(self, tree) -> str:
+        return tree.sql(dialect="postgres")
 
     async def execute_engine(self, sql, *a, **k):
         self.sqls.append(sql)

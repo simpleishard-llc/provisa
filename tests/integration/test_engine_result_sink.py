@@ -25,6 +25,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+import sqlglot
 
 pytestmark = [pytest.mark.integration]
 
@@ -110,9 +111,11 @@ async def test_duckdb_writes_the_result_with_its_bound_values(store):
     from provisa.federation.engine import build_engine
 
     backend = build_engine("duckdb").backend
-    result = backend.ctas_redirect(
-        _state(), "SELECT range AS id FROM range(10) WHERE range >= ? ORDER BY 1", "parquet", [7]
+    # REQ-913: the physical tree, written with its value by the engine's own write.
+    physical = sqlglot.parse_one(
+        "SELECT range AS id FROM range(10) WHERE range >= $1 ORDER BY 1", read="duckdb"
     )
+    result = backend.ctas_redirect(_state(), physical, "parquet", [7])
     assert result["row_count"] == 3
     assert result["s3_prefix"].startswith(f"s3a://{_BUCKET}/results/")
     assert await _rows_at(result) == [{"id": 7}, {"id": 8}, {"id": 9}]
@@ -125,7 +128,9 @@ async def test_duckdb_refuses_a_format_it_does_not_write(store):
     from provisa.federation.result_sink import ResultFormatNotWritten
 
     with pytest.raises(ResultFormatNotWritten, match="does not write 'orc'"):
-        build_engine("duckdb").backend.ctas_redirect(_state(), "SELECT 1", "orc", None)
+        build_engine("duckdb").backend.ctas_redirect(
+            _state(), sqlglot.parse_one("SELECT 1"), "orc", []
+        )
 
 
 async def test_clickhouse_writes_the_result_with_its_bound_values(store, monkeypatch):
@@ -134,11 +139,9 @@ async def test_clickhouse_writes_the_result_with_its_bound_values(store, monkeyp
     # No engine URL: the embedded ClickHouse (chdb), in this process.
     monkeypatch.setattr("provisa.federation.engine.configured_engine_url", lambda: None)
     backend = build_engine("clickhouse").backend
-    result = backend.ctas_redirect(
-        _state(),
-        "SELECT number AS id FROM numbers(10) WHERE number >= $1 ORDER BY 1",
-        "parquet",
-        [7],
+    physical = sqlglot.parse_one(
+        "SELECT number AS id FROM numbers(10) WHERE number >= $1 ORDER BY 1", read="postgres"
     )
+    result = backend.ctas_redirect(_state(), physical, "parquet", [7])
     assert result["row_count"] == 3
     assert await _rows_at(result) == [{"id": 7}, {"id": 8}, {"id": 9}]

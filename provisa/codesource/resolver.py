@@ -93,22 +93,28 @@ def check_resolver(command: dict, source_key: str, target_key: str) -> None:
         raise ResolverRefused(command["name"], reason)
 
 
-def call_sql(command: dict, source_table: str, target_table: str) -> str:
+def call_tree(command: dict, source_table: str, target_table: str) -> exp.Select:
     """The statement that reads ``command``'s matches of ``source_table`` to ``target_table``
-    (each a table name as a statement writes it): the call, given the two in the order its table
-    parameters are declared -- the source table first."""
+    (each a table name as a statement writes it), as its tree (REQ-913): the call, given the two in
+    the order its table parameters are declared -- the source table first."""
     from provisa.core.command_bindings import offered_name
 
     values = [exp.Literal.string(source_table), exp.Literal.string(target_table)]
     call = exp.Anonymous(this=offered_name(command, "sql"), expressions=values)
     table = exp.Table(this=call, alias=exp.TableAlias(this=exp.to_identifier("m")))
-    return exp.select("*").from_(table).sql(dialect="postgres", normalize_functions=False)
+    return exp.select(exp.Star()).from_(table)
 
 
-def called(sql: str) -> str:
-    """The resolver a statement made by :func:`call_sql` calls."""
-    import sqlglot
+def call_sql(command: dict, source_table: str, target_table: str) -> str:
+    """:func:`call_tree` written as the bridge view's PostgreSQL definition, the function's name
+    as the command offers it."""
+    return call_tree(command, source_table, target_table).sql(
+        dialect="postgres", normalize_functions=False
+    )
 
-    table = sqlglot.parse_one(sql, read="postgres").find(exp.Table)
-    assert table is not None and isinstance(table.this, exp.Anonymous), sql
+
+def called(tree: exp.Expr) -> str:
+    """The resolver a statement made by :func:`call_tree` (``tree``) calls."""
+    table = tree.find(exp.Table)
+    assert table is not None and isinstance(table.this, exp.Anonymous), tree
     return table.this.name

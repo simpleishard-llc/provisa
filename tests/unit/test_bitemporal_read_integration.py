@@ -74,8 +74,8 @@ class DuckEngine(RendersTrees):
     def __init__(self, con):
         self.con = con
 
-    def engine_physical(self, sql):
-        return sql
+    def engine_physical(self, tree) -> str:
+        return tree.sql(dialect="postgres")
 
     def address_replicas(self, sql):
         return sql  # this stand-in's tables are all read where the statement names them
@@ -177,7 +177,7 @@ async def test_as_of_read_through_overlay_expand_and_engine(monkeypatch, mode):
 async def test_two_references_read_the_view_at_two_times(monkeypatch, mode):
     """REQ-1163 (amended 2026-10-25): time travel is an argument of the view, so one statement
     reads it at two times through two references, each lifted to its alias and read at it."""
-    from provisa.mv.time_travel import lift
+    from tests.sql_text import lift
     from tests.sql_text import read_views_at
 
     con, _view_sql_map, reads, _spec = await _materialize(monkeypatch, mode)

@@ -41,11 +41,12 @@ import pytest
 
 from tests.sql_text import entry_statement, compiled_query
 from provisa.api.errors import ApiError, RowLevelFilterRequired
-from provisa.compiler.pk_bounds import FilterBound
 from provisa.audit.context import audit_identity_scope
 from provisa.cache.store import NoopCacheStore
 from provisa.compiler.directives import NO_CACHE_HINT, cache_hint_for
+from provisa.compiler.pk_bounds import FilterBound
 from provisa.pgwire import _pipeline, governed_plan
+from provisa.transpiler.bind_style import DOLLAR
 from tests.helpers import RendersTrees
 from tests.unit.test_buffered_auto_threshold import _decision
 from tests.unit.test_governed_sql_engine_internals import _state as gov_state
@@ -100,7 +101,9 @@ def planning(monkeypatch):
     state.source_types = {"pg": "postgresql", "neo": "neo4j"}
     state.source_dialects = {"pg": "postgres"}
     state.source_catalogs = {"pg": "pg", "neo": "neo"}
-    state.source_pools = SimpleNamespace(source_ids=["pg"], has=lambda sid: sid == "pg")
+    state.source_pools = SimpleNamespace(
+        source_ids=["pg"], bind_style=lambda _sid: DOLLAR, has=lambda sid: sid == "pg"
+    )
     state.response_cache_store = NoopCacheStore()
     state.settings_overrides = {}
     state.federation_engine = _Engine(

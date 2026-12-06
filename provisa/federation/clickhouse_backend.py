@@ -13,16 +13,24 @@ NativeEngineBackend; this subclass supplies the ClickHouseFederationRuntime."""
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, Any
 
-from provisa.federation.clickhouse_runtime import ClickHouseFederationRuntime
-from provisa.federation.native_backend import NativeEngineBackend
+from provisa.federation.clickhouse_runtime import TYPED_PARAMETERS, ClickHouseFederationRuntime
+from provisa.federation.native_backend import NativeEngineBackend, runtime_args
+
+if TYPE_CHECKING:
+    import sqlglot.expressions as exp
+
+    from provisa.transpiler.bind_style import BoundStatement
 
 
 class ClickHouseBackend(NativeEngineBackend):
     """Every registered source mounts (via a ClickHouse integration/table engine) into ONE runtime;
     governed physical SQL runs against it. The runtime is a server (``clickhouse://``) or embedded
     chdb (``chdb://`` / default) per the configured engine URL."""
+
+    bind_style = TYPED_PARAMETERS
 
     @property
     def engine_kind(self) -> str:
@@ -74,23 +82,29 @@ class ClickHouseBackend(NativeEngineBackend):
     result_formats = frozenset({"parquet"})
 
     def ctas_redirect(
-        self, state: Any, physical_sql: str, output_format: str, params: list | None
+        self,
+        state: Any,
+        physical: exp.Expr,
+        output_format: str,
+        values: Sequence[object],  # object-ok: the statement's bound values
     ) -> dict:
         """REQ-1194: ClickHouse runs the statement and writes its result to the results bucket
         itself (``INSERT INTO FUNCTION s3(...) SELECT``). The statement's values are bound as
-        ClickHouse's typed server-side parameters (``bind_parameters``), never as SQL text."""
+        ClickHouse's typed server-side parameters (:attr:`bind_style`), never as SQL text."""
         from provisa.executor import redirect
         from provisa.federation import result_sink
-        from provisa.federation.clickhouse_runtime import bind_parameters
 
         result_sink.require_format(self.engine.name, output_format, self.result_formats)
         config = redirect.RedirectConfig.from_env()
         redirect.ensure_results_bucket_sync(config)
         target = result_sink.new_target(config)
-        select_sql, named = bind_parameters(physical_sql, params)
+        insert = self.bound_physical(physical, values, wrap=result_sink.clickhouse_insert)
         clickhouse = self._runtime_for(state).connection
-        insert_sql, store = result_sink.clickhouse_insert(select_sql, target, config)
-        clickhouse.command(insert_sql, {**named, **store})
+        # A statement written with no values names no parameter of its own.
+        named = insert.parameters if insert.values else {}
+        if not isinstance(named, dict):
+            raise TypeError(f"a ClickHouse statement's values are by name, not {type(named)}")
+        clickhouse.command(insert.text, {**named, **result_sink.clickhouse_store(target, config)})
         counted, _names = clickhouse.query(*result_sink.clickhouse_count(target, config))
         return {"s3_prefix": target.s3_prefix, "row_count": int(counted[0][0])}
 
@@ -100,8 +114,8 @@ class ClickHouseBackend(NativeEngineBackend):
     # TrinoBackend.execute_arrow / execute_stream. The SQL is already ClickHouse-dialect (transpiled
     # by the backend seam, like execute_sync). The native-TCP backend has no Arrow format and raises.
 
-    def execute_arrow(self, state: Any, sql: str, params: list | None = None) -> Any:
-        return self._runtime_for(state).run_arrow(sql, params)
+    def execute_arrow(self, state: Any, statement: BoundStatement) -> Any:
+        return self._runtime_for(state).run_arrow(*runtime_args(statement))
 
-    def execute_stream(self, state: Any, sql: str, params: list | None = None) -> Any:
-        return self._runtime_for(state).run_arrow_stream(sql, params)
+    def execute_stream(self, state: Any, statement: BoundStatement) -> Any:
+        return self._runtime_for(state).run_arrow_stream(*runtime_args(statement))

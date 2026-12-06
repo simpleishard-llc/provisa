@@ -29,6 +29,7 @@ from typing import Any
 
 from provisa.executor.drivers.pooled import SingleStatementConnectionDriver, run_dbapi
 from provisa.executor.result import QueryResult
+from provisa.transpiler.bind_style import QMARK, BoundStatement
 
 _SQL_COPT_SS_ACCESS_TOKEN = 1256
 _AAD_SCOPE = "https://database.windows.net/.default"
@@ -37,6 +38,9 @@ _AAD_SCOPE = "https://database.windows.net/.default"
 class MssqlWarehouseDriver(SingleStatementConnectionDriver):
     """pyodbc is DB-API ``threadsafety = 1``: a connection per statement, from the pool (see
     ``pooled``). Each connection opens with a fresh Azure AD token."""
+
+    #: REQ-913: pyodbc's ``?`` by occurrence.
+    bind_style = QMARK
 
     def __init__(self) -> None:
         self._extra: dict[str, str] = {}
@@ -108,14 +112,8 @@ class MssqlWarehouseDriver(SingleStatementConnectionDriver):
             _open, min_pool=min_pool, max_pool=max_pool, name=f"mssql_warehouse:{host}/{database}"
         )
 
-    def _run(self, conn: Any, sql: str, params: list | None) -> QueryResult:
-        # Most T-SQL reads on this path arrive fully formed from the governed pipeline with no
-        # `?` markers, but not all — introspect.py's fabric/synapse table listing binds
-        # TABLE_SCHEMA via a `?` placeholder. Discarding params unconditionally (as this used to)
-        # left that placeholder unbound: pyodbc raises "COUNT field incorrect or syntax error"
-        # (07002) on a `?` with no parameter supplied, which was being swallowed upstream into a
-        # silently empty table list — never a staleness or caching issue.
-        return run_dbapi(conn, sql, params, lambda cur: cur.cancel)
+    def _run(self, conn: Any, statement: BoundStatement) -> QueryResult:
+        return run_dbapi(conn, statement, self.bind_style, lambda cur: cur.cancel)
 
     def _is_broken(self, exc: BaseException) -> bool:
         import pyodbc

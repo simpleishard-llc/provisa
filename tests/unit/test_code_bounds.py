@@ -28,6 +28,7 @@ from pathlib import Path
 import duckdb
 import pyarrow as pa
 import pytest
+import sqlglot
 
 from provisa.codehost import front, residual
 from provisa.codesource import remote
@@ -174,7 +175,8 @@ def test_a_statement_before_any_bounds_is_refused_by_name(monkeypatch):
     unbounded = importlib.import_module("residual")
     try:
         with pytest.raises(unbounded.Unbounded, match="has no bounds yet"):
-            unbounded.answer("SELECT 1 AS n FROM t", "duckdb", "t", pa.table({"n": [1]}))
+            statement = sqlglot.parse_one("SELECT 1 AS n FROM t", read="duckdb")
+            unbounded.answer(statement, "t", pa.table({"n": [1]}))
     finally:
         sys.modules.pop("residual", None)
 
@@ -202,10 +204,12 @@ def test_a_spill_that_reaches_the_end_of_its_volume_as_the_answer_streams_is_ref
     )
     rows = pa.table({"n": list(range(200_000))})
     answer = residual.answer(
-        "SELECT CASE WHEN n = 150000 "
-        "THEN error('IO Error: Could not write file \"spill/x.tmp\": No space left on device') "
-        "ELSE n END AS n FROM t",
-        "duckdb",
+        sqlglot.parse_one(
+            "SELECT CASE WHEN n = 150000 "
+            "THEN error('IO Error: Could not write file \"spill/x.tmp\": No space left on device') "
+            "ELSE n END AS n FROM t",
+            read="duckdb",
+        ),
         "t",
         rows,
     )
@@ -333,6 +337,7 @@ import sys, threading, time
 sys.path.insert(0, sys.argv[1])
 import pyarrow as pa
 import residual
+import sqlglot
 residual.configure(memory_mb=128, threads=4, spill_cap_mb=1024, spill_dir=sys.argv[2])
 schema = pa.schema([("s", pa.utf8())])
 pulled = [0]
@@ -343,7 +348,7 @@ def rows():
         yield pa.RecordBatch.from_arrays([pa.array(["x" if i == 3 else "1"] * 1000)], schema=schema)
 reader = pa.RecordBatchReader.from_batches(schema, rows())
 try:
-    for _ in residual.answer("SELECT CAST(s AS INTEGER) AS n FROM t", "duckdb", "t", reader):
+    for _ in residual.answer(sqlglot.parse_one("SELECT CAST(s AS INTEGER) AS n FROM t"), "t", reader):
         pass
 except Exception as failed:
     print("FAILED", type(failed).__name__, flush=True)
@@ -382,6 +387,7 @@ import sys, threading
 sys.path.insert(0, sys.argv[1])
 import pyarrow as pa
 import residual
+import sqlglot
 residual.configure(memory_mb=128, threads=1, spill_cap_mb=1024, spill_dir=sys.argv[2])
 schema = pa.schema([("s", pa.utf8())])
 foreign = set()
@@ -393,7 +399,7 @@ def rows(bad):
 for bad in (-1, 20):
     reader = pa.RecordBatchReader.from_batches(schema, rows(bad))
     try:
-        for _ in residual.answer("SELECT CAST(s AS INTEGER) AS n FROM t", "duckdb", "t", reader):
+        for _ in residual.answer(sqlglot.parse_one("SELECT CAST(s AS INTEGER) AS n FROM t"), "t", reader):
             pass
         print("ANSWERED", flush=True)
     except Exception as failed:

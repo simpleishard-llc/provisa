@@ -32,13 +32,14 @@ import types
 import pyarrow as pa
 import pytest
 
-from provisa.core.connection_loop import connection_loop
 from provisa.api.airport.query import (
     _direct_typed_schema,
     _typed_batches_from_rows,
     governed_table_scan_schema,
     governed_table_scan_stream,
 )
+from provisa.core.connection_loop import connection_loop
+from tests.bound_statements import native
 
 
 class _RowStream:
@@ -105,6 +106,9 @@ def _plan(route, **kwargs):
         tier_plan=None,
         warnings=[],  # REQ-1350: what the statement's answer says about itself (nothing here)
         answered_in=None,  # REQ-1922: this node's region answers (residency puts it on the plan)
+        # REQ-913: the DIRECT statement written for the source's driver at the terminal.
+        bound_statement=lambda pools, values=None: native("SELECT id FROM orders"),
+        physical_tree=None,  # REQ-913: no row-level table for the key pushdown to read here
         **kwargs,
     )
 
@@ -128,8 +132,8 @@ def airport(monkeypatch, main_loop):
 
     engine = types.SimpleNamespace(
         dialect="trino",
-        execute_engine_stream=lambda sql, params: (engine_schema, reader),
-        execute_native_stream=lambda pools, source_id, sql, params, run=None: direct_stream,
+        execute_engine_stream=lambda statement: (engine_schema, reader),
+        execute_native_stream=lambda pools, source_id, statement, run=None: direct_stream,
     )
     pools = types.SimpleNamespace(has=lambda s: True, supports_stream=lambda s: True)
     state = types.SimpleNamespace(federation_engine=engine, source_pools=pools)
@@ -144,7 +148,7 @@ def airport(monkeypatch, main_loop):
     )
     monkeypatch.setattr(
         "provisa.api.airport.query._plan_for_scan",
-        lambda state, sql, role_id: holder.plan,
+        lambda state, sql, role_id, *_values: holder.plan,
     )
     return holder
 
@@ -204,6 +208,38 @@ def test_an_engine_scan_streams_the_engines_own_reader(airport, main_loop):
     assert schema == airport.engine_schema
     assert airport.reader.pulled == 0  # nothing pulled until the client reads
     assert len(list(batches)) == 1
+
+
+def test_an_engine_scan_binds_the_plans_values(airport, main_loop, monkeypatch):
+    """REQ-913: an engine scan whose governed statement carries values runs the plan's physical
+    tree written for the engine's driver with them, never its text without them."""
+    import sqlglot
+
+    from provisa.transpiler.bind_style import BoundStatement
+
+    tree = sqlglot.parse_one("SELECT id FROM orders WHERE id > $1", read="postgres")
+    airport.plan = _plan(
+        airport.route.ENGINE,
+        physical_sql="SELECT id FROM orders WHERE id > $1",
+        engine_explain=None,
+    )
+    airport.plan.exec_params = [5]
+    airport.plan.physical_tree = tree
+    seen: list = []
+    bound = BoundStatement("SELECT id FROM orders WHERE id > ?", (5,), None)
+    airport.state.federation_engine.bound = lambda physical, values, wrap=None: (
+        seen.append((physical, list(values))) or bound
+    )
+    ran: list = []
+    reader = airport.reader
+    airport.state.federation_engine.execute_engine_stream = lambda statement: (
+        ran.append(statement) or (airport.engine_schema, reader)
+    )
+
+    governed_table_scan_stream(airport.state, "SELECT id FROM orders", "analyst")
+
+    assert seen == [(tree, [5])]
+    assert ran == [bound]
 
 
 def test_a_direct_scan_streams_through_the_sources_cursor(airport, main_loop):

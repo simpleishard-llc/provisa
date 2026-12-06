@@ -132,6 +132,10 @@ Arguments : `sourceId`, `domainId`, `schemaName`, `tableName`, `cacheTtl`, `repl
 
 Artefacts qu'un renommage d'alias ou une suppression de colonne en attente casserait. C'est un avis : l'interface admin l'affiche avant l'enregistrement et l'administrateur décide. Doit être appelé *avant* l'enregistrement, car les dépendants ont été écrits contre le nom exposé que la colonne porte actuellement.
 
+#### `tableAccess(tableId: Int!, role: String!) → TableAccessType!`
+
+Les façons dont `role` atteint une table enregistrée, chacune prête à copier : `graphql` (une requête pour ses premières lignes), `sql` (l'instruction qu'exécute un client SQL), `pgwire` (la chaîne de connexion de ce client), `rest` (la lecture REST) et `mcp` (l'appel de l'outil `run_sql`), et `draft`, vrai quand la table est un brouillon. Chaque nom provient du schéma compilé du rôle. `pgwire` est nul quand l'écouteur pgwire n'est pas démarré, et `rest` est nul quand la surface REST n'est pas montée. Les deux sont nuls quand le déploiement ne nomme aucune origine publique (`mail.base_url`). L'appelant doit détenir `role`, ou détenir `access_config`. Un ensemble de rôles séparés par des virgules est lu comme leur méta-rôle, comme le lit `compileQuery`. Une table que le schéma du rôle ne sert pas est refusée. Un brouillon n'est servi qu'à un rôle qui détient l'enregistrement de tables dans le domaine du brouillon (détenu par le rôle lui-même, par un rôle dont il hérite ou par un membre d'un méta-rôle, comme les droits sont détenus) ; org_admin le détient dans chaque domaine. Pour tout autre rôle, un brouillon est refusé comme toute table qu'il ne sert pas.
+
 ---
 
 ### Relations {: #relationships }
@@ -320,13 +324,18 @@ Hash SHA-256 de l'état actuel du schéma (domaines, ID de table, ID de relation
 
 ### Assistants IA {: #ai-helpers }
 
-#### `generateTableDescription(tableId: String!) → String!`
+#### `generateTableDescription(tableId: String, sourceId: String, schemaName: String, tableName: String, columns: [String!]) → String!`
 
-Utiliser le LLM configuré pour générer une description d'une à deux phrases pour une table enregistrée. Enregistrez d'abord la table ; appeler ceci sur une table non enregistrée renvoie un message d'instruction.
+Utiliser le LLM configuré pour générer une description d'une à deux phrases d'une table. Nommez la table de l'une des deux façons :
 
-#### `generateColumnDescription(tableId: String!, columnName: String!) → String!`
+- `tableId` seul, pour une table enregistrée.
+- `sourceId`, `schemaName`, `tableName` et `columns` ensemble, pour une table pas encore enregistrée. Le formulaire Register table et l'éditeur de table les envoient pendant la création d'une table.
 
-Utiliser le LLM configuré pour générer une description d'une phrase pour une seule colonne.
+Toute autre combinaison d'arguments est refusée avec un message nommant les arguments donnés ou manquants. L'appelant a besoin de `table_registration` et doit pouvoir lire la source : une source ouverte à des domaines nommés est lue par un appelant qui atteint l'un d'eux. Un `tableId` qui ne correspond à aucune table enregistrée renvoie un message d'instruction.
+
+#### `generateColumnDescription(columnName: String!, tableId: String, sourceId: String, schemaName: String, tableName: String, columns: [String!]) → String!`
+
+Utiliser le LLM configuré pour générer une description d'une phrase d'une seule colonne. La table est nommée comme pour `generateTableDescription`, et les mêmes droits s'appliquent. L'invite liste les autres colonnes de la table à partir de `columns`, ou des colonnes de la table enregistrée quand `tableId` est donné.
 
 ---
 
@@ -397,6 +406,10 @@ Exécuter `ANALYZE` sur toutes les tables enregistrées d'une source. Améliore 
 #### `registerTable(input: TableInput!) → MutationResult`
 
 Enregistre une nouvelle table (ou vue) dans un domaine, avec chaque réglage que porte l'entrée, dont `gqlNamingConvention`, `roleTtl`, `replicate`, `writeGrants`, `cacheTtl`, `pagination`, `region`, `rowRules` et `draft`, en une transaction : si l'un d'eux est refusé, rien n'est enregistré. Requiert la capacité `table_registration` et l'appartenance au domaine cible ; porter `writeGrants` requiert aussi `masking_config` dans ce domaine. Un appelant sans `create_relationship` qui soumet une vue est mis en file comme demande de création, à approuver par un détenteur des droits.
+
+#### `registerTables(inputs: [TableInput!]!) → [TableRegistrationOutcome!]!`
+
+Enregistre plusieurs tables en une seule action. Chaque entrée est enregistrée par `registerTable`, avec les mêmes droits et les mêmes vérifications que si elle était enregistrée seule. Chaque résultat nomme sa table (`tableName`) et porte la réponse de l'enregistrement de cette table (`result`). Une table qu'une vérification refuse reçoit ce refus comme résultat, et `registerTables` enregistre quand même les autres.
 
 #### `updateTable(input: TableInput!) → MutationResult`
 
@@ -753,7 +766,7 @@ L'entrée principale d'enregistrement de table. Champs clés au-delà des bases 
 | `gqlNamingConvention` | Convention de nommage GraphQL de la table ; `null` hérite. Omise, une nouvelle table hérite et une mise à jour garde celle stockée |
 | `roleTtl` | La liste entière rôle vers TTL, `[{ role, ttl }]` |
 | `replicate` | Quand la table est servie depuis sa réplique ; `null` hérite la valeur de la source |
-| `writeGrants` | L'ensemble entier des droits d'écriture de la table ; requiert `masking_config` |
+| `writeGrants` | L'ensemble entier des restrictions d'écriture de la table ; requiert `masking_config` |
 | `draft` | `false` publie la table ; sinon un enregistrement commence en brouillon |
 | `cacheTtl` | Le Cache TTL propre à la table ; `null` n'en a pas |
 | `pagination` | La pagination déclarée de la table ; `null` n'en déclare aucune |

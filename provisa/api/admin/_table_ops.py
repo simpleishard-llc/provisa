@@ -491,10 +491,17 @@ def land_transform_view(input) -> None:  # REQ-2131
     by Provisa when the view is built, through the build every materialized view has (read its
     inputs, call the function in batches, store the result), refreshed as its freshness declares,
     and read by the engine as a stored table. ``input`` is a registration or an edit."""
-    from provisa.api.app import state
-    from provisa.codesource.columns_fold import called
+    import sqlglot
 
-    if input.view_sql and called(input.view_sql, getattr(state, "column_transforms", None) or {}):
+    from provisa.api.app import state
+    from provisa.codesource.columns_fold import called, mentions
+
+    transforms = getattr(state, "column_transforms", None) or {}
+    if not input.view_sql or not mentions(input.view_sql, transforms):
+        return
+    # REQ-913: admin-rule -- the view's definition as its administrator submits it, read once here.
+    tree = sqlglot.parse_one(input.view_sql, read="postgres")
+    if called(tree, transforms):
         input.materialize = True
 
 

@@ -16,7 +16,7 @@ Ela declara então a chave da entity como `business_key` junto com as colunas de
 
 Um **fato** é um join com chaves de entidade, reduzido a um grão declarado, com medidas agregadas. O Provisa escreve uma consulta de MV agregada (`GROUP BY` grão + colunas FK) e registra um relacionamento para cada vínculo de dimensão declarado. Um fato sem medidas é um conjunto puro de chaves, o padrão link do Data Vault.
 
-As duas construções são IR. As definições geradas passam de um motor a outro sem remodelar: materializadas no Oracle ou no Databricks, ou deixadas virtuais sobre um motor MPP.
+As duas construções são IR. As definições geradas passam de um motor a outro sem remodelar, sejam materializadas no Oracle ou no Databricks, sejam deixadas virtuais sobre um motor MPP.
 
 ## Modos de histórico {: #history-modes }
 
@@ -44,8 +44,8 @@ A agregação padrão é `sum`.
 
 ### As tabelas de fonte {: #the-source-tables }
 
-- `raw.customers` — id, name, region, tier, effective_date, updated_at
-- `raw.orders` — order_id, customer_id, amount, quantity
+- `raw.customers`: id, name, region, tier, effective_date, updated_at
+- `raw.orders`: order_id, customer_id, amount, quantity
 
 ### Registre a entity Customer {: #register-the-customer-entity }
 
@@ -145,9 +145,18 @@ Mais um relacionamento registrado: `Sales.customer_id → Customer` (cardinalida
 ## O formulário Model (UI de administração) {: #the-model-form-admin-ui }
 
 O botão **+ Model** aparece na página **Tables** (tooltip: "Model an entity or fact (star
-schema / Data Vault)").
+schema / Data Vault)"). Clique nele para abrir o formulário de entidade/fato. A seta ao lado dele abre um menu
+com três opções:
 
-Um controle segmentado no topo do modal alterna entre **Entity (dimension)** e **Fact**.
+| Item do menu | Abre |
+| --- | --- |
+| **Entity/Fact** | O formulário de entidade/fato, o mesmo de clicar em **+ Model** |
+| **Star Schema** | O [assistente de star schema](#the-modeling-wizards) |
+| **Data Vault** | O [assistente de Data Vault](#the-modeling-wizards) |
+
+Cada um abre no painel de detalhes ao lado da lista de tabelas.
+
+Um controle segmentado no topo do formulário de entidade/fato alterna entre **Entity (dimension)** e **Fact**.
 
 ### Campos de Entity {: #entity-fields }
 
@@ -156,9 +165,9 @@ Um controle segmentado no topo do modal alterna entre **Entity (dimension)** e *
 | Name | sim | O nome da MV no catálogo |
 | Source relation | sim | Relação com ponto, ex.: `raw.customers` |
 | Domain | sim | Domínio ao qual a MV pertence |
-| Entity key | sim | Coluna(s) de chave separadas por vírgula, ex.: `id` |
+| Business key | sim | Coluna(s) de chave separadas por vírgula, ex.: `id` |
 | Attributes | não | Colunas de atributo separadas por vírgula, ex.: `name, region, tier` |
-| History | não | `none` / `scd2` / `snapshot`; padrão é `none` |
+| Keep history (Time Travel) | não | `Off` ou `Bitemporal`; o padrão é `Off` |
 | Valid time | com histórico | A coluna com a data que o seu negócio dá ao registro |
 | Recorded time | com histórico | A coluna com o momento em que esta versão foi inserida ou alterada |
 
@@ -174,6 +183,77 @@ Um controle segmentado no topo do modal alterna entre **Entity (dimension)** e *
 | Dimensions | não | Pares `Entity:fk_column` separados por vírgula, ex.: `Customer:customer_id` |
 
 Quando `agg` é omitido em uma measure (`amount` em vez de `amount:sum`), o padrão é `sum`.
+
+## Os assistentes de modelagem {: #the-modeling-wizards }
+
+Se você pensa em star schemas ou em Data Vault, não precisa traduzir o seu desenho em entidades
+e fatos por conta própria. Os itens **Star Schema** e **Data Vault** do menu **+ Model** abrem cada um
+um assistente que faz as perguntas nas palavras do método. Ele então cria as entidades, os fatos e os
+relacionamentos que as respostas pedem. Os assistentes criam tabelas pelo mesmo rebaixamento `registerEntity`
+e `registerFact` do formulário, então o que eles criam são entidades e fatos comuns.
+
+Uma etapa incompleta diz o que ainda falta. Escolha o domínio na primeira etapa.
+Toda tabela que o assistente cria é registrada nele.
+
+### Assistente de star schema {: #star-schema-wizard }
+
+| Etapa | O que ela pergunta |
+| --- | --- |
+| Processo de negócio | O processo que o fato registra (ele dá nome à tabela de fatos), a tabela registrada onde seus eventos são gravados e o tipo do fato: transação, snapshot periódico ou snapshot acumulativo |
+| Grão | O que uma linha do fato representa, em palavras e como a(s) coluna(s) que a identificam |
+| Dimensões | Para cada dimensão: seu nome, a coluna do fato que aponta para ela e uma dimensão existente a compartilhar (uma dimensão conformada) ou a sua própria tabela, chave e atributos. Como ela trata a mudança: tipo 1 (sobrescrever), tipo 2 (guardar toda versão) ou snapshot. Tipo 2 e snapshot precisam de uma coluna de tempo válido e uma de tempo de registro |
+| Medidas | As colunas numéricas, cada uma com sua agregação e se é aditiva, semiaditiva ou não aditiva |
+
+Cada dimensão nova vira uma entidade com chave no seu business key, com histórico `scd2` ou `snapshot`
+para o tipo 2 ou snapshot. O fato vira um fato no grão declarado, com um vínculo de dimensão
+para cada dimensão.
+
+### Assistente de Data Vault {: #data-vault-wizard }
+
+| Etapa | O que ela pergunta |
+| --- | --- |
+| Hubs e business keys | Para cada conceito central do negócio: seu nome, a fonte de registro de onde é carregado, sua business key e uma tabela same-as opcional que pareia uma chave mestra com uma duplicada |
+| Links | Para cada unidade de trabalho: a tabela de link, os dois ou mais hubs que ela relaciona com a coluna de chave de cada hub, e se o relacionamento pode terminar |
+| Satélites | Para cada satélite: o hub ou link que ele descreve, sua tabela, a(s) coluna(s) que guardam a chave desse hub ou link, seus atributos, por que estão agrupados (fonte, taxa de mudança ou sensibilidade) e uma chave multiativa opcional. A profundidade do histórico (toda versão, ou só os valores atuais) vale para todos os satélites |
+| Business vault | Regras opcionais que derivam valores do raw vault, como `lifetime value = sum of order totals` |
+
+No que cada resposta se transforma:
+
+| Artefato do Data Vault | Criado como |
+| --- | --- |
+| Hub | Uma entidade com chave na business key, sem histórico |
+| Link same-as | Um fato sem medidas, relacionando o hub consigo mesmo |
+| Link | Um fato sem medidas cujo grão são as chaves participantes, relacionado a cada hub |
+| Satélite de efetividade (um link que pode terminar) | Uma entidade com chave nas chaves do link, com tempo válido e de registro, relacionada ao seu link |
+| Satélite | Uma entidade com chave na business key do seu hub (mais a chave multiativa, se houver), relacionada ao seu hub |
+| Satélite de link | Uma entidade com chave nas chaves do link, relacionada ao seu link |
+| Regra do business vault | Não é criada. É escrita na descrição da tabela da qual deriva, para você construir como uma view |
+
+Cada satélite e satélite de efetividade é relacionado ao seu hub ou link como many-to-one, de modo que uma consulta possa
+ir de um hub ao seu histórico descritivo. Com **Every version** escolhido, os satélites mantêm histórico `scd2`
+e precisam de colunas de tempo válido e de tempo de registro.
+
+### Revisar e criar {: #review-and-create }
+
+Antes de qualquer coisa ser criada, a última etapa mostra no que cada resposta se transforma no Provisa. Cada tabela é
+listada como entidade ou fato com sua chave ou grão, histórico, medidas, relacionamentos e uma descrição
+rascunho. O nome vem preenchido com a convenção do método, e você pode editá-lo ali.
+
+| Método | Prefixos |
+| --- | --- |
+| Star schema | `dim_`, `fact_` |
+| Data Vault | `hub_`, `lnk_`, `sat_` |
+
+Por exemplo, um hub para o conceito "Customer" é proposto como `hub_customer`, e um satélite de
+efetividade de um link "places order" como `sat_places_order_effectivity`. Apague o prefixo se
+quem consulta as tabelas não deve vê-lo.
+
+**Create** registra primeiro as entidades, depois os fatos, depois os relacionamentos. A primeira recusa
+o interrompe. As tabelas já criadas continuam criadas, e o resultado lista cada tabela como criada, recusada
+(com o motivo) ou não criada.
+
+O assistente apenas cria. Ele nunca edita nem regenera o que fez. Altere essas tabelas em
+**Registered Tables** ou no formulário de entidade/fato, e revise ali as descrições rascunho delas.
 
 ## A API GraphQL {: #the-graphql-api }
 
@@ -240,12 +320,14 @@ Em caso de sucesso, `registerFact` retorna uma mensagem no formato:
 
 Nenhum padrão exige ferramentas separadas. As mesmas duas primitivas compõem ambos.
 
+Os [assistentes de modelagem](#the-modeling-wizards) constroem qualquer um deles a partir de perguntas feitas nos termos do próprio método. Os walkthroughs abaixo mostram as primitivas por baixo, escritas à mão.
+
 ### Star schema Kimball {: #kimball-star-schema }
 
 Este walkthrough constrói um star de três dimensões. Duas tabelas de fonte são novas:
 
-- `raw.products` — `product_id`, `name`, `category`, `list_price`
-- `raw.date_spine` — `date_key`, `year`, `quarter`, `month`
+- `raw.products`: `product_id`, `name`, `category`, `list_price`
+- `raw.date_spine`: `date_key`, `year`, `quarter`, `month`
 
 `raw.orders` também ganha colunas `product_id` e `order_date` aqui.
 
@@ -266,7 +348,7 @@ O grão é o menor nível de detalhe que o fato responde. `order_id` dá uma lin
 
 #### Registre as dimensões {: #register-the-dimensions }
 
-**Customer** (SCD Type 2 — mudanças de tier devem ser preservadas):
+**Customer** (SCD Type 2, porque as mudanças de tier devem ser preservadas):
 
 ```graphql
 mutation {
@@ -290,7 +372,7 @@ SELECT "id", "name", "region", "tier", "effective_date", "updated_at" FROM "raw"
 -- bitemporal MV: business_key ["id"], valid_time effective_date, recorded_time updated_at
 ```
 
-**Product** (SCD Type 1 — catálogo atual, nenhum histórico de versão necessário):
+**Product** (SCD Type 1, porque só o catálogo atual é necessário):
 
 ```graphql
 mutation {
@@ -311,7 +393,7 @@ Gera uma MV comum reconstruída na atualização:
 SELECT "product_id", "name", "category", "list_price" FROM "raw"."products"
 ```
 
-**DateDim** (sem histórico — uma data é imutável):
+**DateDim** (sem histórico, porque uma data é imutável):
 
 ```graphql
 mutation {
@@ -334,7 +416,7 @@ SELECT "date_key", "year", "quarter", "month" FROM "raw"."date_spine"
 
 #### Registre o fact Sales através de três dimensões {: #register-the-sales-fact-across-three-dimensions }
 
-Grão: `order_id`. Três referências de dimensão, com uma coluna FK cada. As duas medidas são somas aditivas.
+O grão é `order_id`, com três referências de dimensão de uma coluna FK cada. As duas medidas são somas aditivas.
 
 ```graphql
 mutation {
@@ -357,8 +439,7 @@ mutation {
 ```
 
 O Provisa computa `group_cols = dedup([grain] + [dim FKs])`
-= `["order_id", "customer_id", "product_id", "order_date"]` e gera
-:
+= `["order_id", "customer_id", "product_id", "order_date"]` e gera:
 
 ```sql
 SELECT "order_id", "customer_id", "product_id", "order_date",
@@ -400,8 +481,7 @@ mutation {
 
 Tanto `Sales` quanto `Returns` apontam para as mesmas entities `Customer` e `Product`. Os caminhos
 de join do Provisa garantem que consultas através de qualquer fact percorram a mesma definição de
-dimensão
-.
+dimensão.
 
 ---
 
@@ -411,8 +491,8 @@ As mesmas primitivas mapeiam diretamente para o vocabulário do Data Vault:
 
 | Artefato DV | Primitiva | Histórico |
 | --- | --- | --- |
-| Hub | `entity` | `none` — somente chaves de entity |
-| Satellite | `entity` | `scd2` ou `snapshot` — histórico de atributo ao lado da chave do hub |
+| Hub | `entity` | `none` (somente chaves de entity) |
+| Satellite | `entity` | `scd2` ou `snapshot` (histórico de atributo ao lado da chave do hub) |
 | Link | `fact` sem medidas | — |
 | Bridge / aggregate link | `fact` com medidas | — |
 
@@ -518,8 +598,7 @@ SELECT "order_id", "customer_id" FROM "raw"."orders"
 ```
 
 Dois relacionamentos registrados: `OrderCustomerLink.customer_id → CustomerHub` e
-`OrderCustomerLink.order_id → OrderHub`, ambos many-to-one
-.
+`OrderCustomerLink.order_id → OrderHub`, ambos many-to-one.
 
 #### Bridge / link agregado {: #bridge-aggregate-link }
 
@@ -543,8 +622,7 @@ mutation {
 ```
 
 `group_cols = dedup(["order_id"] + ["customer_id", "order_id"])` = `["order_id", "customer_id"]`
-(o `order_id` duplicado da lista de dimensão é removido por `_dedup`). Gera
-:
+(o `order_id` duplicado da lista de dimensão é removido por `_dedup`). Gera:
 
 ```sql
 SELECT "order_id", "customer_id", SUM("amount") AS "amount"
@@ -557,7 +635,7 @@ permanecem decisões do modelador. O Provisa as executa.
 
 ## Metrics
 
-Uma **métrica** é uma definição de agregado com nome e governada, sem grão próprio. O grão, isto é, as dimensões pelas quais o agregado é detalhado, é fixado por quem consulta na hora da consulta e não na definição. É isso que distingue uma métrica de uma view: uma view fixa o grão ao ser criada, e uma métrica fica em aberto até ser consultada.
+Uma **métrica** é uma definição de agregado com nome e governada, sem grão próprio. O grão, isto é, as dimensões pelas quais o agregado é detalhado, é fixado por quem consulta na hora da consulta e não na definição. É isso que distingue uma métrica de uma view. Uma view fixa o grão ao ser criada, e uma métrica fica em aberto até ser consultada.
 
 ### O objeto Metric {: #the-metric-object }
 
@@ -567,7 +645,7 @@ Uma **métrica** é uma definição de agregado com nome e governada, sem grão 
 | `expression` | sim | ANSI-SQL agregado; deve incluir pelo menos uma função de agregação |
 | `datatype` | não | Dica de tipo de resultado, ex.: `number`, `integer` |
 | `description` | não | Definição de negócio legível por humano |
-| `ai_context` | não | Texto para consumidores de IA — projeta para ferramentas MCP, pg_description, docs GraphQL, e exportação Ossie |
+| `ai_context` | não | Texto para consumidores de IA; projeta para ferramentas MCP, pg_description, docs GraphQL, e exportação Ossie |
 | `visible_to` | não | Lista de função; padrão é `["*"]` (todas as funções) |
 | `from_fact` | — | Definido automaticamente quando o metric foi gerado de uma measure de fact |
 
@@ -672,6 +750,6 @@ e uma função de agregação (`SUM`, `AVG`, `COUNT`, `MIN`, `MAX`). O datatype 
 automaticamente: `COUNT → bigint`, `AVG → numeric`, `SUM/MIN/MAX → the measure column's type` (o tipo da coluna de measure).
 A área de texto de expressão permanece a válvula de escape para expressões arbitrárias.
 
-## O retorno do IR {: #the-ir-payoff }
+## Passagem entre motores {: #moving-between-engines }
 
 Toda chamada de registro segue o mesmo caminho de uma MV escrita à mão. A especificação de entity e fact é uma representação intermediária; não é um template nem uma macro. O warehouse de destino é uma propriedade do deployment, e o modelo não o nomeia. Troque o motor de destino, e as mesmas declarações `entity` / `fact` se materializam lá, porque o SQL gerado e o histórico bitemporal é neutro quanto ao motor por concepção.

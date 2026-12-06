@@ -1,9 +1,9 @@
 # מדריך CLI {: #cli-reference }
 
-הפקודה `provisa` היא נקודת הכניסה היחידה לשכבה המוטמעת שמותקנת ב-pip. היא מפעילה את סביבת הריצה, מנהלת רישיונות, מפעילה פרסום מטא-דאטה, פורסת מודלים ושולטת בבאנר התחזוקה. אינכם צריכים Docker, Node או שירותים חיצוניים.
+הפקודה `provisa` היא נקודת הכניסה היחידה לשכבה המוטמעת שמותקנת ב-pip. היא מפעילה את סביבת הריצה, מנהלת רישיונות, מפעילה פרסום מטא-דאטה, פורסת מודלים, שואלת כל דלת קדמית ושולטת בבאנר התחזוקה. אינכם צריכים Docker, Node או שירותים חיצוניים.
 
 Provisa זמינה ב-PyPI. התקן אותה עם התוסף `embedded`, שגם מושך את תוספי DuckDB האופליין
-ואת מישור הבקרה המוטבע של PostgreSQL:
+ואת מאגר המודל המוטבע של PostgreSQL:
 
 ```bash
 pip install 'provisa[embedded]'
@@ -60,9 +60,15 @@ export PROVISA_API_URL=https://acme.provisa.org
 export PROVISA_API_TOKEN=<token>
 ```
 
-תת-פקודות המקבלות דגלים אלה: `metadata export`, כל תת-פקודה של `env` (`list`, `show`,
-`create`, `delete`, `diff`, `merge`, `deploy`, `revert`, `redo`, `fetch`, `push`, `pull`),
-`maintenance on`, `maintenance off`, `maintenance status`.
+תת-פקודות המקבלות דגלים אלה: `api`, `query`, `explain`, `metadata export`, כל
+תת-פקודה של `env` (`list`, `show`, `create`, `delete`, `diff`, `merge`, `deploy`, `revert`,
+`redo`, `fetch`, `push`, `pull`), `maintenance on`, `maintenance off`, `maintenance status`.
+
+---
+
+## start-ui-install.sh --faulthandler
+
+`./start-ui-install.sh --faulthandler` מריץ את ה-backend עם `PYTHONFAULTHANDLER=1` ורושם את `SIGUSR1` בתהליך ה-backend ובתהליכי הבן של הטעינה מחדש. בזמן שה-backend תקוע, `kill -USR1 <pid>` כותב את מחסנית כל התהליכונים ליומן ה-backend (`backend.log` בתיקיית היומנים) והתהליך ממשיך לרוץ. בהפעלה הסקריפט מדפיס את ה-pid של ה-backend ואת הפקודה. תהליך בן של טעינה מחדש מדפיס את ה-pid שלו ליומן כשהוא מתחיל. בלי הדגל דבר אינו משתנה. הדגל משתלב עם שאר הדגלים, למשל `--demo --faulthandler`.
 
 ---
 
@@ -79,13 +85,15 @@ provisa run [--demo] [--host HOST] [--api-port PORT] [--ui-port PORT]
 
 | דגל | ברירת מחדל | הערות |
 | --- | --- | --- |
-| `--demo` | כבוי | טען את הדמו המצורף — תחומי דוגמה pet-store ו-shelter מעל SQLite מוטבע |
+| `--demo` | כבוי | טען את הדמו המצורף, עם תחומי דוגמה pet-store ו-shelter מעל SQLite מוטבע |
 | `--host` | `127.0.0.1` | כתובת קישור לשני השרתים |
 | `--api-port` | `8000` | פורט שרת ה-API |
 | `--ui-port` | `3000` | פורט שרת ה-UI static/proxy |
 | `--no-browser` | כבוי | דלג על פתיחת דפדפן כאשר ה-UI מוכן; עדיין מדפיס את ה-URL |
-| `--reset` | כבוי | מחק ובנה מחדש את חנות מישור הבקרה המוטבעת לפני ההפעלה; השתמש לאחר שדרוג Provisa אם ההפעלה מדווחת על אי-התאמת סכמה |
+| `--reset` | כבוי | מחק ובנה מחדש את חנות מאגר המודל המוטבעת לפני ההפעלה; השתמש לאחר שדרוג Provisa אם ההפעלה מדווחת על אי-התאמת סכמה |
 | `--data-dir` | `~/.provisa/native` | תיקייה המחזיקה את אשכול ה-PostgreSQL המוטבע ואת מטמון תוסף DuckDB |
+| `--mode` | `every` | מצב תהליך: `every` משרת בקשות ומריץ עבודת רקע; `query` משרת בקשות בלבד; `coordinator` מריץ עבודת רקע בלבד. ראו [How to Scale](how-to-scale.md) |
+| `--region` | _(אין)_ | אזור הפלטפורמה שהצומת הזה משרת. נדרש כשהפלטפורמה מצהירה על אזורים; נדחה כשהיא אינה מצהירה על אף אחד. נקבע דרך `PROVISA_REGION` |
 
 ### משתני סביבה {: #environment-variables }
 
@@ -99,15 +107,17 @@ provisa run [--demo] [--host HOST] [--api-port PORT] [--ui-port PORT]
 | `PROVISA_CONFIG` | קובץ הגדרות לטעינה; `--demo` קובע אותו להגדרות הדמו המצורפות |
 | `PROVISA_DEMO` | נקבע ל-`1` על ידי `--demo`; מסמן את הסשן כהרצת דמו |
 | `PROVISA_DEMO_DIR` | נתיב לתיקיית נתוני הדוגמה של הדמו; נקבע על ידי `--demo` |
-| `PROVISA_DUCKDB_EXT_DIR` | תיקיית תוסף DuckDB מוכנה מראש; נקבעת אוטומטית מהחבילה `provisa-duckdb-ext` אם קיימת; היעדרה משמעו ש-DuckDB מוריד מהרשת בשימוש הראשון |
+| `PROVISA_DUCKDB_EXT_DIR` | תיקיית תוסף DuckDB מוכנה מראש; מתמלאת פעם אחת על ידי `python -m provisa.runtime_deps.stage_assets` בהפעלה הראשונה; בצ'ק-אאוט של מקור, היעדרה משמעו התיקייה לכל משתמש של DuckDB, שמתמלאת על ידי `scripts/stage_duckdb_extensions.py`. דבר אינו מורד בזמן ריצה |
+| `PROVISA_MODE` | מצב התהליך של הצומת הזה: `every`, `query` או `coordinator`. נקבע אוטומטית על ידי `--mode`; קבעו אותו ישירות להפעלות של קונטיינר או VM שעוקפות את ה-CLI |
+| `PROVISA_REGION` | אזור הפלטפורמה של הצומת הזה. נקבע אוטומטית על ידי `--region`; משקף את אותם כללים |
 
 ### רצף ההפעלה {: #startup-sequence }
 
-1. בדיקת פלטפורמה — מפסיקה עם הודעה ברורה על Python לא נתמך או pgserver חסר.
-2. `--reset` (אם התבקש) — מוחק את אשכול ה-PostgreSQL המוטבע; הוא נבנה מחדש בשלב הבא.
-3. הגדרות דמו (אם `--demo`) — קובעות את `PROVISA_CONFIG` ו-`PROVISA_DEMO_DIR`.
-4. סביבה מוטבעת — מפעילה את מישור הבקרה של PostgreSQL, פותרת את כתובת ה-Socket שלו, ומכינה תוספי DuckDB אופליין אם `provisa-duckdb-ext` מותקן.
-5. בדיקת סחיפת סכמה (schema drift) — סורקת את מישור הבקרה החי לעמודות חסרות. אם נמצאות כלשהן,
+1. בדיקת פלטפורמה: מפסיקה עם הודעה ברורה על Python לא נתמך או pgserver חסר.
+2. `--reset` (אם התבקש): מוחק את אשכול ה-PostgreSQL המוטבע; הוא נבנה מחדש בשלב הבא.
+3. הגדרות דמו (אם `--demo`): קובעות את `PROVISA_CONFIG` ו-`PROVISA_DEMO_DIR`.
+4. סביבה מוטבעת: מפעילה את מאגר המודל של PostgreSQL, פותרת את כתובת ה-Socket שלו, ומכינה תוספי DuckDB אופליין אם `provisa-duckdb-ext` מותקן.
+5. בדיקת סחיפת סכמה (schema drift): סורקת את מאגר המודל החי לעמודות חסרות. אם נמצאות כלשהן,
    מדפיסה רמז `--reset` ויוצאת עם קוד 1. ל-V1 אין migrations; עמודה שנוספה בגרסה
    חדשה יותר דורשת reset.
 6. שני השרתים מתחילים במקביל. מכריז המוכנות סוקר `GET /ready` (לא `/health`, כי נקודת הקצה `/ready` מאשרת שהחנות מחוברת ושהמנוע חם) ופותח את הדפדפן כשהיא מחזירה 200.
@@ -128,11 +138,20 @@ provisa run --demo
 # Start on non-default ports, no browser
 provisa run --api-port 8080 --ui-port 4000 --no-browser
 
-# Upgrade: reset the control plane first, then start
+# Upgrade: reset the model store first, then start
 provisa run --reset
 
 # Point at an external Trino cluster instead of the embedded DuckDB engine
 TRINO_HOST=trino.internal TRINO_PORT=8080 provisa run
+
+# Run as a query node in a scaled deployment
+provisa run --mode query
+
+# Run as a coordinator node
+provisa run --mode coordinator
+
+# Query node in a regional deployment
+provisa run --mode query --region us-east-1
 ```
 
 ---
@@ -181,7 +200,7 @@ Licensed:     no (no license installed)
 
 ## provisa metadata export
 
-מפעיל את פרסום המטא-דאטה לפי דרישה של השרת הפועל. הפקודה שולחת אל `POST /admin/syncing/publish`, נקודת הקצה שהכפתור **פרסם כעת** בלשונית Admin קורא לה, כך ששני הנתיבים שולחים את אותה תמונת מצב מלאה.
+מפעיל את פרסום המטא-דאטה לפי דרישה של השרת הפועל. הפקודה שולחת אל `POST /admin/syncing/publish`, הפרסום ש**פרסם כעת** בעמוד Context Sync מריץ, לכל רשומה שהכיוון שלה כולל Export, כך ששני הנתיבים שולחים את אותה תמונת מצב מלאה.
 
 ```
 provisa metadata export [--api URL] [--token TOKEN] [--timeout SECONDS]
@@ -208,6 +227,156 @@ provisa metadata export \
 ```
 
 ב-[ייצוא מטא-דאטה](metadata-export.md#from-the-command-line) נמצא מדריך התצורה המלא, כולל ספקים, פרטי התחברות, `reconcile_cron` ותוכן תמונת המצב.
+
+---
+
+## provisa api
+
+קוראת לכל נקודת קצה במופע פועל. פקודה גנרית אחת מכסה כל נתיב ש-API מציע, בלי קוד לכל תכונה. הבדיקות של השרת חלות כמו על כל קורא אחר.
+
+```
+provisa api METHOD PATH [--data BODY] [--api URL] [--token TOKEN] [--timeout SECONDS]
+```
+
+| ארגומנט / דגל | הערות |
+| --- | --- |
+| `METHOD` | אחד מ-`GET`, `POST`, `PUT`, `PATCH`, `DELETE` |
+| `PATH` | נתיב במופע, כולל כל query string; כתובת הבסיס של המופע מתווספת לפניו |
+| `--data` | גוף בקשה ב-JSON. העבירו את הטקסט ישירות, `@file` כדי לקרוא קובץ, או `@-` כדי לקרוא מ-stdin |
+| `--api` | ראו [אפשרויות משותפות](#shared-options) |
+| `--token` | אסימון Bearer; ברירת מחדל `$PROVISA_API_TOKEN` |
+| `--timeout` | ברירת מחדל 30 שניות |
+
+ה-stdout הוא גוף התגובה, בית אחר בית, בהצלחה ובסירוב כאחד, כך שקוד השגיאה של סירוב זמין לקריאה. סטטוס ה-HTTP אינו מודפס חזרה אלא אם הוא שגיאה, שמדפיסה `HTTP <status>` ל-stderr.
+
+| קוד יציאה | משמעות |
+| --- | --- |
+| 0 | המופע ענה בסטטוס הצלחה |
+| 1 | המופע ענה בסטטוס שגיאה, או שלא ניתן היה להגיע אליו |
+| 2 | שגיאת שימוש; לא בוצעה קריאה |
+
+```bash
+# Read the acting org's settings
+provisa api GET /admin/settings \
+  --api "$PROVISA_API_URL" --token "$PROVISA_API_TOKEN"
+
+# Apply a config update from a file
+provisa api PUT /admin/config \
+  --data @./config/provisa.yaml \
+  --api "$PROVISA_API_URL" --token "$PROVISA_API_TOKEN"
+
+# Trigger a metadata publish and pipe the JSON response through jq
+provisa api POST /admin/syncing/publish \
+  --api "$PROVISA_API_URL" --token "$PROVISA_API_TOKEN" | jq .
+```
+
+---
+
+## provisa query
+
+שולחת הצהרה בכל שפה למופע פועל וקוראת את התשובה. היא עוברת דרך אותה דלת קדמית שלקוח משתמש בה, ולכן זכויות התפקיד, כללי השורות, המסכות והסירובים הם של השרת.
+
+אין מצב אינטראקטיבי. השתמשו ב-psql דרך pgwire ל-SQL וב-cypher-shell דרך Bolt ל-Cypher.
+
+```
+provisa query LANGUAGE [STATEMENT] [--file FILE] [--arguments JSON]
+              --role ROLE [--org ORG] [--expect-refused CODE]
+              [--api URL] [--token TOKEN] [--mcp-url URL] [--timeout SECONDS]
+```
+
+| ארגומנט / דגל | הערות |
+| --- | --- |
+| `LANGUAGE` | אחד מ-`sql`, `graphql`, `cypher`, `sparql`, `grpc`, `rest`, `mcp` |
+| `STATEMENT` | טקסט ההצהרה (`sql`, `graphql`, `cypher`, `sparql`), שם טיפוס ה-gRPC (`grpc`), הנתיב וה-query string (`rest`), או שם הכלי (`mcp`). העבירו `-` כדי לקרוא מ-stdin |
+| `--file` | קראו את ההצהרה מקובץ זה במקום |
+| `--arguments` | אובייקט JSON: משתני GraphQL, פרמטרי Cypher, גוף בקשת gRPC, או ארגומנטים של כלי MCP |
+| `--role` | נדרש. התפקיד שבו ההצהרה רצה; קובע את `X-Provisa-Role` |
+| `--org` | הארגון; קובע את `X-Org-Provisa` |
+| `--expect-refused CODE` | יציאה 0 רק כשההצהרה נדחית עם קוד השגיאה המדויק הזה |
+| `--api` | ראו [אפשרויות משותפות](#shared-options) |
+| `--token` | אסימון Bearer; ברירת מחדל `$PROVISA_API_TOKEN` |
+| `--mcp-url` | נקודת קצה של MCP; ברירת מחדל `$PROVISA_MCP_URL` |
+| `--timeout` | ברירת מחדל 300 שניות |
+
+ה-stdout הוא מסמך JSON אחד, המפתחות ממוינים. ה-stderr נושא את שורת הסטטוס (`refused: <code>: <detail>` או `failed: <code>: <detail>`).
+
+| קוד יציאה | משמעות |
+| --- | --- |
+| 0 | נענתה, או נדחתה עם הקוד ש-`--expect-refused` נוקב |
+| 1 | נדחתה: המופע סירב להצהרה (HTTP 4xx) |
+| 2 | שגיאת שימוש |
+| 3 | `--expect-refused` לא התקיים: ההצהרה נענתה, או נדחתה תחת קוד אחר |
+| 4 | נכשלה: לא ניתן היה להגיע למופע, או שענה 5xx |
+
+העבירו את `--expect-refused` עם קוד השגיאה המלא, לעולם לא חשוף. הצהרה עם שגיאת הקלדה נדחית גם היא, וקביעה חשופה הייתה עוברת עליה.
+
+```bash
+# Run a SQL query as the analyst role
+provisa query sql "SELECT id, name FROM customers LIMIT 5" \
+  --role analyst --api "$PROVISA_API_URL" --token "$PROVISA_API_TOKEN"
+
+# GraphQL query with variables
+provisa query graphql 'query GetOrders($limit: Int) { orders(limit: {value: $limit}) { id } }' \
+  --arguments '{"limit": 10}' \
+  --role analyst
+
+# Cypher query from a file
+provisa query cypher --file queries/find_account.cypher \
+  --arguments '{"id": "acct_42"}' \
+  --role analyst
+
+# Assert that a restricted role is refused on a column it cannot see
+provisa query sql "SELECT ssn FROM customers LIMIT 1" \
+  --role viewer \
+  --expect-refused governance.column_not_visible
+
+# MCP tool call
+provisa query mcp list_tables \
+  --role analyst --mcp-url "$PROVISA_MCP_URL"
+```
+
+---
+
+## provisa explain
+
+מציגה את ה-SQL שהצהרה בכל שפה מפיקה. כל הדגלים של `query` חלים; השרת מריץ כל שלב קומפילציה וממשל, ואז מחזיר את התוכנית במקום להריץ אותה.
+
+```
+provisa explain LANGUAGE [STATEMENT] [--file FILE] [--arguments JSON]
+                --role ROLE [--org ORG]
+                [--analyze] [--expect-refused CODE]
+                [--api URL] [--token TOKEN] [--mcp-url URL] [--timeout SECONDS]
+```
+
+הדגל `--analyze` מריץ את ההצהרה ומדווח על תזמונים אמיתיים לצד התוכנית. בלעדיו שום דבר אינו מורץ.
+
+ה-stdout הוא מסמך JSON אחד עם:
+
+| מפתח | תוכן |
+| --- | --- |
+| `semantic` | ההצהרה כפי שהקומפיילר פענח אותה, עם views מורחבים |
+| `governed` | ההצהרה אחרי החלת כללי הממשל |
+| `optimized` | ההצהרה אחרי האופטימייזר, עם הכללים שהופעלו |
+| `route` | איזה מנוע יריץ אותה, ולמה |
+| `native` | ההצהרה בדיאלקט ה-SQL של מנוע היעד |
+| `engine_plan` | תוכנית השאילתה של המנוע עצמו (כשזמינה) |
+| `timings` | תזמוני הרצה אמיתיים (`--analyze` בלבד) |
+
+הצהרה שהתפקיד אינו מורשה להריץ מדפיסה את הסירוב ויוצאת עם 1.
+
+קודי היציאה זהים ל-`provisa query`.
+
+```bash
+# See the SQL an analyst's GraphQL query becomes
+provisa explain graphql \
+  'query { orders { id customer { name } } }' \
+  --role analyst
+
+# Check what SQL a Cypher path produces, then run it and time it
+provisa explain cypher \
+  "MATCH (c:Customer)-[:PLACED]->(o:Order) RETURN c.name, count(o)" \
+  --role analyst --analyze
+```
 
 ---
 
@@ -352,7 +521,7 @@ provisa env deploy --org ORG --env ENV --ref REF [--dry-run] [--message MSG]
 | `--dry-run` | לא | מדווח מה הפריסה הייתה עושה; אינו מחיל דבר |
 | `--message` | לא | הערה שנישאת לבקשת האישור כשהיעד מוגן |
 
-טעינה לתוך סביבה קיימת לעולם אינה מחילה תפקידים. אין `--seed`: ה-API דוחה seed
+טעינה לתוך סביבה קיימת לעולם אינה מחילה תפקידים. אין `--seed`; ה-API דוחה seed
 עם `environments.seed_only_at_creation`.
 
 ```bash
@@ -499,7 +668,10 @@ Maintenance notice: ON
 |---|---|
 | `provisa run` | הפעל את ה-API + UI המוטבעים |
 | `provisa run --demo` | הפעל עם נתוני דוגמה pet-store / shelter |
-| `provisa run --reset` | בנה מחדש את מישור הבקרה לפני ההפעלה |
+| `provisa run --reset` | בנה מחדש את מאגר המודל לפני ההפעלה |
+| `provisa run --mode query` | הפעל כצומת לשאילתות בלבד (פריסה מורחבת) |
+| `provisa run --mode coordinator` | הפעל כצומת לעבודת רקע בלבד (פריסה מורחבת) |
+| `provisa run --mode query --region REGION` | הפעל כצומת לשאילתות באזור בעל שם |
 | `provisa license apply <file>` | התקן קובץ רישיון במצב אופליין |
 | `provisa license status` | הצג מזהה מכונה ומצב ניסיון / רישיון |
 | `provisa metadata export` | פרסם את תמונת המטא-דאטה על-פי דרישה |
@@ -515,12 +687,17 @@ Maintenance notice: ON
 | `provisa env fetch --org ORG` | מושך ענפים מרוחקים לתוך מאגר ה-Provisa |
 | `provisa env push --org ORG --env ENV` | שולח את הענף של סביבה למאגר המרוחק |
 | `provisa env pull --org ORG --env ENV` | מחיל את מה שהמאגר המרוחק מחזיק |
+| `provisa api METHOD PATH` | קרא לכל נקודת קצה במופע פועל |
+| `provisa query LANG STATEMENT --role ROLE` | הרץ הצהרה כפי שלקוח היה מריץ |
+| `provisa explain LANG STATEMENT --role ROLE` | הצג את ה-SQL שהצהרה מפיקה |
+| `provisa explain LANG STATEMENT --role ROLE --analyze` | הצג את התוכנית ותזמן אותה |
 | `provisa maintenance on` | הרם את באנר התחזוקה |
 | `provisa maintenance off` | נקה את באנר התחזוקה |
 | `provisa maintenance status` | הצג את מצב הבאנר הנוכחי |
 
 ## ראה גם {: #see-also }
 
-- [סביבות](environments.md) — מודל הסביבה, סביבות מוגנות, מחזור חיי אישור פריסה
-- [ייצוא מטא-דאטה](metadata-export.md) — ספקי קטלוג, הגדרות, ומה מכילה תמונת המצב
-- [פריסה](deployment.md) — שכבת קונטיינר ופריסה בענן
+- [סביבות](environments.md): מודל הסביבה, סביבות מוגנות, מחזור חיי אישור פריסה
+- [ייצוא מטא-דאטה](metadata-export.md): ספקי קטלוג, הגדרות, ומה מכילה תמונת המצב
+- [פריסה](deployment.md): שכבת קונטיינר ופריסה בענן
+- [How to Scale](how-to-scale.md): מצבי תהליך, צמתי שאילתות, coordinators ואזורים

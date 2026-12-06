@@ -45,6 +45,7 @@ import pyarrow as pa
 
 from provisa.core.ir_arrow import column_values
 from provisa.core.ir_types import landing_form
+from provisa.transpiler.bind_style import BoundStatement, oracle_cast_select
 
 #: The database types python-oracledb's data-frame fetch reads as Arrow.
 _ARROW_READABLE = frozenset(
@@ -86,9 +87,6 @@ _CAST_IN_DATABASE: dict[Any, str] = {
     oracledb.DB_TYPE_XMLTYPE: landing_form("xml", "oracle"),
 }
 
-#: The relation a statement with a cast column is read from, and its columns' names in it.
-_CAST_FROM, _CAST_COLUMN = "provisa_read", "c{}"
-
 #: The zone a local time zone value is given in: the session's (zoned.oracle_connection).
 _SESSION_ZONE = "UTC"
 
@@ -113,33 +111,25 @@ def _require_arrow_readable(description: Any) -> None:  # noqa: ANN401 — oracl
             raise OracleArrowUnsupported(column.name.lower(), column.type_code.name)
 
 
-def _cast_select(sql: str, description: Any) -> str:  # noqa: ANN401 — oracledb FetchInfo list
-    # ``sql`` with each column of a type that has no Arrow form cast in the database to one that
-    # has; ``sql`` itself when it has none. Its columns are named in a subquery factoring, so a
-    # column named by an expression is cast as any other.
-    casts = [_CAST_IN_DATABASE.get(d.type_code) for d in description]
-    if not any(casts):
-        return sql
-    names = [_CAST_COLUMN.format(i) for i in range(len(description))]
-    items = ", ".join(
-        name if cast is None else f"{cast.format(col=name)} AS {name}"
-        for name, cast in zip(names, casts)
-    )
-    return f"WITH {_CAST_FROM} ({', '.join(names)}) AS ({sql}) SELECT {items} FROM {_CAST_FROM}"
-
-
-def arrow_statement(cursor: Any, sql: str) -> tuple[str, Any]:  # noqa: ANN401 — oracledb cursor
-    """The statement to read ``sql`` as Arrow, and ``sql``'s described result (None for one that
-    answers no rows): ``sql`` is parsed on ``cursor`` (its result's columns described, nothing
-    run); a column of a type python-oracledb has no Arrow form for is cast in the database
-    (``_CAST_IN_DATABASE``), and one that cannot be is refused by name
+def arrow_statement(
+    cursor: Any,  # noqa: ANN401 — an oracledb cursor
+    statement: BoundStatement,
+) -> tuple[BoundStatement, Any]:
+    """The statement to read ``statement`` as Arrow, and its described result (None for one that
+    answers no rows): it is parsed on ``cursor`` (its result's columns described, nothing run); a
+    column of a type python-oracledb has no Arrow form for is cast in the database
+    (``_CAST_IN_DATABASE``), the statement written again from its tree inside the cast select
+    (``bind_style.oracle_cast_select``, REQ-913), and one that cannot be is refused by name
     (:class:`OracleArrowUnsupported`) before the statement runs."""
-    cursor.parse(sql)
+    cursor.parse(statement.text)
     described = cursor.description
     if not described:
-        return sql, described
+        return statement, described
     _require_arrow_readable(described)
-    return _cast_select(sql, described), described
+    forms = [_CAST_IN_DATABASE.get(d.type_code) for d in described]
+    if not any(forms):
+        return statement, described
+    return statement.wrapped(lambda tree: oracle_cast_select(tree, forms)), described
 
 
 def _local_zone_columns(description: Any) -> list[int]:  # noqa: ANN401 — oracledb FetchInfo list

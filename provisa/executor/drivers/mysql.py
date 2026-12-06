@@ -29,6 +29,8 @@ import pymysql.converters
 import pymysql.cursors
 from pymysql.constants import FIELD_TYPE
 
+from provisa.transpiler.bind_style import FORMAT, BoundStatement
+
 from provisa.core import request_deadline
 from provisa.core.sync_pool import BlockingPool
 from provisa.executor.drivers.base import DirectDriver
@@ -55,10 +57,11 @@ CONVERSIONS = {**pymysql.converters.conversions, FIELD_TYPE.TIMESTAMP: _timestam
 
 #: REQ-2167: a table's AUTO_INCREMENT column, with its place among the table's columns. A table
 #: named without its database is the connection's.
+#: Written in the driver's own bind style (FORMAT): ``%s`` by occurrence, a literal ``%`` doubled.
 _GENERATED_COLUMNS = """
 SELECT column_name, ordinal_position FROM information_schema.columns
-WHERE table_schema = coalesce($1, database()) AND table_name = $2
-  AND extra LIKE '%auto_increment%'
+WHERE table_schema = coalesce(%s, database()) AND table_name = %s
+  AND extra LIKE '%%auto_increment%%'
 ORDER BY ordinal_position
 """
 
@@ -67,6 +70,8 @@ class MySQLDriver(DirectDriver):  # REQ-052, REQ-068, REQ-229, REQ-550
     # Bounded wait for a pooled connection when all are checked out (request deadline permitting).
     _ACQUIRE_TIMEOUT = 10.0
     generated_keys = "last_insert_id"  # REQ-2167
+    #: REQ-913: PyMySQL's ``%s`` by occurrence; it %-formats a statement sent with values.
+    bind_style = FORMAT
 
     def __init__(self, require_ssl: bool = False) -> None:
         self._pool: BlockingPool[Any] | None = None
@@ -133,20 +138,13 @@ class MySQLDriver(DirectDriver):  # REQ-052, REQ-068, REQ-229, REQ-550
             killer.close()
 
     # Async only for the DirectDriver awaitable contract; executes synchronously in-thread.
-    async def execute(self, sql: str, params: list | None = None) -> QueryResult:
-        # PyMySQL binds %s positionally and %-formats the whole statement when values are bound,
-        # so a literal % is escaped first and the values are ordered by placeholder occurrence.
-        from provisa.compiler.params import bind_positionally
-
-        exec_sql, bound = sql, []
-        if params:
-            exec_sql, bound = bind_positionally(sql.replace("%", "%%"), params, "%s")
-
+    async def execute(self, statement: BoundStatement) -> QueryResult:
+        args = statement.args(self.bind_style)
         with self._require_pool().connection(is_broken=_is_broken) as conn:
             thread_id = conn.thread_id()
             with conn.cursor() as cur:
                 with request_deadline.cancel_on_deadline(lambda: self._kill_query(thread_id)):
-                    cur.execute(exec_sql, bound or None)
+                    cur.execute(*args)
                     rows = fetch_chunked(cur) if cur.description else []
                 columns = [desc[0] for desc in cur.description] if cur.description else []
                 # A statement with no result set (a data write) reports how many rows it changed:
@@ -157,29 +155,25 @@ class MySQLDriver(DirectDriver):  # REQ-052, REQ-068, REQ-229, REQ-550
     async def generated_columns(self, schema: str | None, table: str):  # REQ-2167
         from provisa.executor.drivers.base import GeneratedColumn
 
-        found = await self.execute(_GENERATED_COLUMNS, [schema, table])
+        found = await self.execute(BoundStatement(_GENERATED_COLUMNS, (schema, table), FORMAT))
         return tuple(GeneratedColumn(name, int(position)) for name, position in found.rows)
 
     # Async only for the DirectDriver awaitable contract; executes synchronously in-thread.
     async def execute_reporting_generated(
-        self, sql: str, params: list | None = None
+        self, statement: BoundStatement
     ) -> QueryResult:  # REQ-2167
         """The write, and LAST_INSERT_ID() as its own connection reports it. That value outlives
         the statement on a pooled connection, so it is set to 0 first -- a value no AUTO_INCREMENT
         column generates -- and a write that generated none leaves it there. For a statement
         that inserts several rows it is the first row's value, as MySQL's own LAST_INSERT_ID()."""
-        from provisa.compiler.params import bind_positionally
-
-        exec_sql, bound = sql, []
-        if params:
-            exec_sql, bound = bind_positionally(sql.replace("%", "%%"), params, "%s")
+        args = statement.args(self.bind_style)
 
         with self._require_pool().connection(is_broken=_is_broken) as conn:
             thread_id = conn.thread_id()
             with conn.cursor() as cur:
                 with request_deadline.cancel_on_deadline(lambda: self._kill_query(thread_id)):
                     cur.execute("SELECT LAST_INSERT_ID(0)")
-                    cur.execute(exec_sql, bound or None)
+                    cur.execute(*args)
                     rows = fetch_chunked(cur) if cur.description else []
                     columns = [desc[0] for desc in cur.description] if cur.description else []
                     affected = cur.rowcount if cur.description is None else None
@@ -197,20 +191,14 @@ class MySQLDriver(DirectDriver):  # REQ-052, REQ-068, REQ-229, REQ-550
         return True
 
     # Async only for the DirectDriver awaitable contract; opens synchronously in-thread.
-    async def open_stream(
-        self, sql: str, params: list | None = None
-    ) -> PooledCursorStream:  # REQ-1190
+    async def open_stream(self, statement: BoundStatement) -> PooledCursorStream:  # REQ-1190
         """The result a batch at a time, through PyMySQL's UNBUFFERED cursor: its default cursor
         reads the whole result into memory at execute, so a fetchmany over it bounds nothing."""
-        from provisa.compiler.params import bind_positionally
-
-        exec_sql, bound = sql, []
-        if params:
-            exec_sql, bound = bind_positionally(sql.replace("%", "%%"), params, "%s")
+        args = statement.args(self.bind_style)
         return PooledCursorStream(
             self._require_pool(),
             open_cursor=lambda conn: conn.cursor(pymysql.cursors.SSCursor),
-            execute=lambda cur: cur.execute(exec_sql, bound or None),
+            execute=lambda cur: cur.execute(*args),
             columns=lambda cur: [desc[0] for desc in cur.description],
             cancel=lambda conn, _cur: self._kill_query(conn.thread_id()),
         )

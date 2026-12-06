@@ -64,6 +64,11 @@ class _DuckEngine:
     def address_replicas(self, sql):
         return sql
 
+    @staticmethod
+    def bound(tree, values):
+        # REQ-913: the probe written from its tree for the engine's driver.
+        return tree.sql(dialect="duckdb")
+
     async def execute_engine(self, sql, *_a, **_k):
         cur = self.con.execute(sql)
         return SimpleNamespace(column_names=[d[0] for d in cur.description], rows=cur.fetchall())
@@ -131,7 +136,9 @@ def _sql(engine) -> str:
 def test_a_join_reached_replica_never_landed_is_created_before_the_probe_reads_it(cold_store):
     state = SimpleNamespace(federation_engine=cold_store.engine, org_id="acme")
     landed = asyncio.run(
-        qr.pushdown_row_materialize(state, _sql(cold_store.engine), "duckdb", reader_role=None)
+        qr.pushdown_row_materialize(
+            state, _physical(_sql(cold_store.engine), "duckdb"), reader_role=None
+        )
     )
     assert landed == {_EDGE}
     # The probe read the (empty) replica and found the join's keys off the resident side.
@@ -145,7 +152,9 @@ def test_a_statement_s_own_left_join_is_probed_as_one_left_join(cold_store):
     write one. The probe flips a join to LEFT; one already LEFT must not be flipped twice."""
     state = SimpleNamespace(federation_engine=cold_store.engine, org_id="acme")
     sql = _sql(cold_store.engine).replace(" JOIN ", " LEFT JOIN ")
-    landed = asyncio.run(qr.pushdown_row_materialize(state, sql, "duckdb", reader_role=None))
+    landed = asyncio.run(
+        qr.pushdown_row_materialize(state, _physical(sql, "duckdb"), reader_role=None)
+    )
     assert landed == {_EDGE}
     assert cold_store.fetched_keys == [[(7,), (8,)]]
 
@@ -155,3 +164,11 @@ def test_without_the_replica_the_probe_is_refused_by_the_engine(cold_store):
     exist -- the cold-store failure the test above guards against."""
     with pytest.raises(duckdb.CatalogException, match="does not exist"):
         asyncio.run(cold_store.engine.execute_engine(_sql(cold_store.engine)))
+
+
+def _physical(sql: str, dialect: str):
+    """``sql`` as the engine's physical tree in ``dialect`` (``EngineRuntime.physical_tree``):
+    what the key pushdown probes (REQ-913)."""
+    import sqlglot
+
+    return sqlglot.parse_one(sql, read=dialect)

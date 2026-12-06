@@ -33,6 +33,7 @@ from unittest.mock import patch
 import pyarrow as pa
 import pyarrow.flight as flight
 import pytest
+import sqlglot
 
 from provisa.api.flight import stream_slots
 from provisa.api.flight.server import ProvisaFlightServer
@@ -70,7 +71,7 @@ class _Engine:
         self._batches = batches
         self._guard = threading.Lock()
 
-    def execute_engine_stream(self, _sql, _params):
+    def execute_engine_stream(self, _statement):
         with self._guard:
             self.open += 1
             self.opened += 1
@@ -212,7 +213,7 @@ def test_a_stream_never_pulled_gives_its_slot_back():
 
 def test_a_failing_engine_call_gives_the_slot_back():
     class _Broken:
-        def execute_engine_stream(self, _sql, _params):
+        def execute_engine_stream(self, _statement):
             raise RuntimeError("engine down")
 
     server = _server(1, _Broken())
@@ -312,7 +313,7 @@ def test_a_column_transform_plan_streams_its_answer_from_the_engine(monkeypatch)
     pulled: list[int] = []
 
     class _InputEngine:
-        def execute_engine_stream(self, _sql, _params):
+        def execute_engine_stream(self, _statement):
             def gen():
                 for i in range(0, 10000, 500):
                     pulled.append(i)
@@ -335,7 +336,7 @@ def test_a_column_transform_plan_streams_its_answer_from_the_engine(monkeypatch)
         tier_caps=None,
         tier_plan=None,
         result_shape=None,
-        columns=Folded("SELECT id, v AS __provisa_columns_0_0 FROM t", (call,)),
+        columns=Folded(sqlglot.parse_one("SELECT id, v AS __provisa_columns_0_0 FROM t"), (call,)),
     )
     _hit, schema, batches = run_rpc(lambda: server._engine_arrow_through_cache(plan, []))
     assert schema.names == ["id", "label"]

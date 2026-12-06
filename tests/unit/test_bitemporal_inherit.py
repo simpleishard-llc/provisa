@@ -164,8 +164,8 @@ class DuckEngine(RendersTrees):
         self.con = con
         self.fail_upserts = False
 
-    def engine_physical(self, sql):
-        return sql
+    def engine_physical(self, tree) -> str:
+        return tree.sql(dialect="postgres")
 
     def address_replicas(self, sql):
         return sql

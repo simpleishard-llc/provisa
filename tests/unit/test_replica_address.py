@@ -22,6 +22,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import sqlglot
 
 from provisa.federation import engine as engine_module
 from provisa.federation.backend import EngineBackend
@@ -288,7 +289,9 @@ def test_the_transpile_seam_addresses_replicas_before_the_dialect_transpile():
         '<engine dialect> SELECT * FROM "provisa_admin"."org_acme_replicas"."src__public__orders" '
         'AS "o"'
     )
-    assert runtime.engine_physical('SELECT * FROM "src"."public"."orders" AS "o"') == (
+    assert runtime.engine_physical(
+        sqlglot.parse_one('SELECT * FROM "src"."public"."orders" AS "o"', read="postgres")
+    ) == (
         '<engine dialect> SELECT * FROM "provisa_admin"."org_acme_replicas"."src__public__orders" '
         'AS "o"'
     )

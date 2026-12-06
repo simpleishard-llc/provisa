@@ -15,6 +15,7 @@ alias role with a separator only on a text column."""
 from __future__ import annotations
 
 import pytest
+from sqlglot import exp
 
 from provisa.entities.build import Grounding, observation_select, transpiled
 from provisa.entities.groundings import check_role
@@ -23,11 +24,12 @@ from provisa.entities.model import Entity, EntityRefused
 PARTY = Entity(name="party")
 # REQ-2281 (amended 2026-12-02): a table's rows are located by its key.
 KEY = ("id",)
-NAME = Grounding("crm", "companies", '"companies"', "cname", "name", key_columns=KEY)
+COMPANIES = exp.table_("companies", quoted=True)
+NAME = Grounding("crm", "companies", COMPANIES, "cname", "name", key_columns=KEY)
 
 
 def _alias(**kw) -> Grounding:
-    return Grounding("crm", "companies", '"companies"', "aka", "alias", key_columns=KEY, **kw)
+    return Grounding("crm", "companies", COMPANIES, "aka", "alias", key_columns=KEY, **kw)
 
 
 def _select(dialect: str, alias: Grounding) -> str:
@@ -38,7 +40,8 @@ def _select(dialect: str, alias: Grounding) -> str:
 
 
 SPLIT_FORMS = {
-    "postgres": ("unnest(string_to_array(CAST(\"aka\" AS TEXT), ';'))",),
+    # A statement built as a tree, written as PostgreSQL's generator spells it (REQ-913).
+    "postgres": ("UNNEST(STRING_TO_ARRAY(CAST(\"aka\" AS TEXT), ';'))",),
     "duckdb": ("UNNEST(", "STR_SPLIT("),
     "trino": ("CROSS JOIN UNNEST(", "SPLIT("),
     "clickhouse": ("arrayJoin(", "splitByString("),
@@ -53,7 +56,7 @@ def test_a_separator_is_split_in_each_engines_own_form(dialect):
 
 
 ARRAY_FORMS = {
-    "postgres": ('unnest("aka")',),
+    "postgres": ('UNNEST("aka")',),
     "duckdb": ('UNNEST("aka")',),
     "trino": ('CROSS JOIN UNNEST("aka")',),
     "clickhouse": ('arrayJoin("aka")',),

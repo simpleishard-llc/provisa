@@ -22,13 +22,15 @@ import duckdb
 import pytest
 import sqlglot
 
+from provisa.transpiler.transpile import lowered_statement
+
 from provisa.compiler.row_limit import (
     ROLE,
     TABLE,
     RowLimit,
     binds_tree,
     cut_warning,
-    next_row_sql,
+    next_row_tree,
 )
 from provisa.compiler.stage2 import GovernanceContext, apply_governance
 from provisa.core.statement_warnings import collecting
@@ -92,6 +94,13 @@ def engine():
     return con
 
 
+def next_row_sql(sql: str, limit: int, dialect: str) -> str | None:
+    """The test's statement, written by hand as a client would, asked for the row after ``limit``
+    (:func:`next_row_tree` on its parse), written in ``dialect``; None when it is not bounded there."""
+    tree = next_row_tree(sqlglot.parse_one(sql, read=dialect), limit)
+    return None if tree is None else tree.sql(dialect=dialect)
+
+
 def test_the_next_row_exists_exactly_when_rows_were_left_out(engine):
     """One row past the limit is a cut read; a table of exactly the limit is not."""
     past = next_row_sql("SELECT id FROM t ORDER BY id LIMIT 10", 10, "duckdb")
@@ -137,13 +146,21 @@ def _plan(route=Route.ENGINE, limit: RowLimit | None = RowLimit(3, ROLE)) -> _pi
         source_id="pg",
         dialect="postgres",
         physical_sql='SELECT id FROM "pg"."public"."t" LIMIT 3',
+        # REQ-913: the ENGINE statement's tree, the one it is written from at execute time.
+        physical_tree=sqlglot.parse_one('SELECT id FROM "pg"."public"."t" LIMIT 3', read="duckdb"),
+        # REQ-913: the DIRECT statement lowered for its source, kept as its tree.
+        direct=lowered_statement("SELECT id FROM t LIMIT 3", "postgres", generated=False),
     )
     plan.row_limit = limit
     plan.stamp = "governed"  # as a plan the one pipeline minted
     return plan
 
 
-_STATE = SimpleNamespace(federation_engine=SimpleNamespace(dialect="duckdb"))
+def _render(tree) -> str:
+    return tree.sql(dialect="duckdb")
+
+
+_STATE = SimpleNamespace(federation_engine=SimpleNamespace(dialect="duckdb", render=_render))
 
 
 def _answer(rows: int, **kw) -> QueryResult:
@@ -266,6 +283,7 @@ def test_a_check_that_fails_is_said_in_the_answer_never_passed_over(monkeypatch)
     # A statement an optimization left without the governed bound outermost: said the same way.
     unbounded = _plan()
     unbounded.physical_sql = "SELECT id FROM t"
+    unbounded.physical_tree = sqlglot.parse_one("SELECT id FROM t", read="duckdb")
     asyncio.run(_pipeline._warn_if_cut(unbounded, _answer(3), _STATE))
     assert [w.code for w in unbounded.warnings] == ["statement.rows_cut_unchecked"]
     assert "outermost LIMIT 3" in unbounded.warnings[0].params["reason"]
@@ -362,7 +380,11 @@ class _SyncEngine:
         self._rows = rows
         self.asked: list[str] = []
 
-    def execute_engine_sync(self, sql, params=None, *, session_hints=None, authorization=None):
+    @staticmethod
+    def render(tree) -> str:
+        return _render(tree)
+
+    def execute_engine_sync(self, sql, *, session_hints=None, authorization=None):
         self.asked.append(sql)
         if isinstance(self._rows, Exception):
             raise self._rows
@@ -412,9 +434,9 @@ def test_a_stream_drained_after_its_request_returned_is_checked_in_the_requests_
     )
 
     class _OrgEngine(_SyncEngine):
-        def execute_engine_sync(self, sql, params=None, *, session_hints=None, authorization=None):
+        def execute_engine_sync(self, sql, *, session_hints=None, authorization=None):
             self.orgs.append(require_current_org())
-            return super().execute_engine_sync(sql, params)
+            return super().execute_engine_sync(sql)
 
     engine = _OrgEngine([(4,)])
     engine.orgs = []
@@ -633,7 +655,7 @@ def test_the_streams_second_read_is_authorized_by_the_plans_own_stamp(monkeypatc
     seen = {}
 
     class Engine(_SyncEngine):
-        def execute_engine_sync(self, sql, params=None, *, session_hints=None, authorization=None):
+        def execute_engine_sync(self, sql, *, session_hints=None, authorization=None):
             seen["authorization"] = authorization
             return SimpleNamespace(rows=lambda: [])
 
@@ -722,11 +744,11 @@ def test_what_is_landed_is_the_governed_statement_bounded_at_the_role_limit():
     ]
     governed, limit = _governed("SELECT id FROM t", 10)
     assert governed.endswith("LIMIT 10") and limit == RowLimit(10, ROLE)
-    # The delivery terminals land plan.physical_sql -- the lowering of that governed statement.
+    # The delivery terminals land plan.physical_tree -- the lowering of that governed statement.
     terminal = inspect.getsource(_pipeline._run_plan_terminal)
     landing = terminal[terminal.index("if plan.materialize is not None") :]
     landing = landing[: landing.index("if plan.auto_deliver is not None")]
-    assert "plan.physical_sql" in landing and "deliver(" in landing
+    assert "plan.physical_tree" in landing and "deliver(" in landing
     # ... and no route raises or drops the governed LIMIT on the way to it: the only rewrites of
     # a statement's LIMIT in the pipeline go through apply_row_cap, which can only lower one.
     source = inspect.getsource(_pipeline)

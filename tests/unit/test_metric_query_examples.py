@@ -278,8 +278,17 @@ async def _grpc(link: dict, model) -> str:
     return model.handed[-1]
 
 
+async def _graphql(link: dict, model) -> str:
+    """The GraphQL explorer's run of provisa.query_metric's served field (REQ-1319, amended
+    2026-12-05: a metric's GraphQL link calls that field)."""
+    assert link["to"] == "/query"
+    await _graphql_call(link["state"]["query"], model)
+    return model.handed[-1]
+
+
 _SURFACES = {
     "sql": _sql,
+    "graphql": _graphql,
     "mcp": _mcp,
     "cypher": _cypher,
     "rest": _rest,
@@ -322,7 +331,8 @@ async def test_each_example_compiles_to_the_metric_s_grand_total(model, surface)
 
 
 async def test_the_graphql_command_call_answers_the_metric_s_grand_total(model):
-    """The maintainer's exact query answers the grand total, not a 500."""
+    """The maintainer's exact query answers the grand total, not a 500, and is the GraphQL link."""
+    assert EXAMPLES["links"]["graphql"]["state"]["query"] == GRAPHQL_COMMAND_CALL
     rows = await _graphql_call(GRAPHQL_COMMAND_CALL, model)
     assert rows == [{"value": 3}]
     assert _expanded(model.handed[-1]) == EXAMPLES["expanded"]

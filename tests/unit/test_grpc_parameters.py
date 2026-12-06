@@ -175,7 +175,7 @@ async def test_the_servicer_hands_the_pipeline_the_parameters():
     govern, _sent = await harness._run(servicer, request, harness._context(), result)
 
     govern.assert_awaited_once()
-    assert "\"_nf_region\" = 'EU'" in govern.await_args.args[0].sql(dialect="postgres")
+    assert "\"_nf_region\" = 'EU'" in govern.await_args.args[0].text
 
 
 def _array_si() -> SchemaInput:

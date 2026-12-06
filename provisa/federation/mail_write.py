@@ -40,9 +40,9 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, cast
 
-import sqlglot
 from sqlglot import exp
 
+from provisa.transpiler.bind_style import TREE, BoundStatement
 from provisa.core import canonical_mail as cm
 from provisa.executor.drivers.base import DirectDriver
 from provisa.executor.result import QueryResult
@@ -204,6 +204,10 @@ class MailWriteDriver(DirectDriver):
     one account (an async context manager); ``accounts`` answers the source's accounts now;
     ``provider`` is ``canonical_mail.GOOGLE`` or ``MICROSOFT``."""
 
+    #: REQ-913: the statement read as its tree (each parameter a ``$N`` node, the values a
+    #: list), never as rendered text: the writes it states are read from the tree.
+    bind_style = TREE
+
     def __init__(
         self,
         provider: str,
@@ -225,14 +229,14 @@ class MailWriteDriver(DirectDriver):
     async def close(self) -> None:
         self._connected = False
 
-    async def execute(self, sql: str, params: list | None = None) -> QueryResult:
-        statement = sqlglot.parse_one(sql, read="postgres")
-        if isinstance(statement, exp.Insert):
-            count = await self._insert(statement, params)
-        elif isinstance(statement, exp.Update):
-            count = await self._change(statement, params, delete=False)
-        elif isinstance(statement, exp.Delete):
-            count = await self._change(statement, params, delete=True)
+    async def execute(self, statement: BoundStatement) -> QueryResult:
+        tree, params = statement.read_tree(self.bind_style)
+        if isinstance(tree, exp.Insert):
+            count = await self._insert(tree, params)
+        elif isinstance(tree, exp.Update):
+            count = await self._change(tree, params, delete=False)
+        elif isinstance(tree, exp.Delete):
+            count = await self._change(tree, params, delete=True)
         else:
             raise WriteRefused("a mail source takes INSERT, UPDATE and DELETE only")
         return QueryResult(rows=[], column_names=[], rowcount=count)

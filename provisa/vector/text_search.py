@@ -36,7 +36,10 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from provisa.vector.text_embedding import Companion, Store, key_values, lit, row_key, vectors
+from sqlglot import exp
+
+from provisa.entities.sql_tree import and_all, cast, eq, func, in_values, lit, or_all, paren, select
+from provisa.vector.text_embedding import Companion, Store, key_values, row_key, vectors
 
 #: How a hit's score weighs meaning and keyword where both are searched.
 MEANING_WEIGHT = 0.7
@@ -48,38 +51,41 @@ SNIPPET_CHARS = 240
 #: The shortest word a keyword search looks for.
 MIN_WORD = 3
 
+#: Runs a statement as the caller through the governed pipeline, which reads it where a client's
+#: statement enters (REQ-913: the client statement); the statements built here are trees, written
+#: as PostgreSQL text only for that call (:func:`_as_caller`).
 ReadAsCaller = Callable[[str], Awaitable[Sequence[Sequence[Any]]]]
 ReadState = Literal["plain", "faked"]
 
 
 @dataclass(frozen=True)
 class LinkRef:
-    """A domain's link table as the caller reads it: its reference and the caller's names of the
-    columns a mention is read from."""
+    """A domain's link table as the caller reads it: its table and the caller's columns a mention
+    is read from (REQ-913: nodes, not text)."""
 
-    ref: str
-    source_table: str
-    source_column: str
-    raw_value: str
-    entity: str
-    hub_key: str
-    norm_value: str
-    score: str
+    ref: exp.Table
+    source_table: exp.Column
+    source_column: exp.Column
+    raw_value: exp.Column
+    entity: exp.Column
+    hub_key: exp.Column
+    norm_value: exp.Column
+    score: exp.Column
 
 
 @dataclass(frozen=True)
 class SearchColumn:
     """One ``natural_language`` column the caller reads: its companion, the names it is shown by
-    (domain, table, column), the caller's SQL for the table, the column and its key columns, how
+    (domain, table, column), the caller's table, column and key columns as nodes (REQ-913), how
     the caller reads the text, and the domain's link table where the caller reads it."""
 
     companion: Companion
     domain: str
     table: str
     column: str
-    table_ref: str
-    column_sql: str
-    key_sql: tuple[str, ...]
+    table_ref: exp.Table
+    column_sql: exp.Column
+    key_sql: tuple[exp.Column, ...]
     state: ReadState
     link: LinkRef | None = None
 
@@ -137,23 +143,51 @@ def snippet(text: str, terms: Sequence[str]) -> str:
     return ("…" if start > 0 else "") + piece + ("…" if start + SNIPPET_CHARS < len(text) else "")
 
 
-def _select(col: SearchColumn) -> str:
-    return f"SELECT {', '.join(col.key_sql)}, {col.column_sql} FROM {col.table_ref}"
+def _as_caller(statement: exp.Expr) -> str:
+    """``statement`` as the text :data:`ReadAsCaller` takes."""
+    return statement.sql(dialect="postgres")
 
 
-def _keys_condition(col: SearchColumn, keys: Sequence[str]) -> str:
+def _cast_text(node: exp.Expr) -> exp.Cast:
+    return cast(node.copy(), "TEXT")
+
+
+def _select(col: SearchColumn, where: exp.Expr) -> exp.Select:
+    """``SELECT keys, column FROM table WHERE where``."""
+    columns = [k.copy() for k in col.key_sql] + [col.column_sql.copy()]
+    return select(columns, col.table_ref.copy(), where=where)
+
+
+def _keys_condition(col: SearchColumn, keys: Sequence[str]) -> exp.Expr:
+    """The rows of ``keys``: ``CAST(key AS TEXT) IN (...)``, or for a key of several columns
+    ``(CAST(k1 AS TEXT) = v1 AND ...) OR ...``."""
     width = len(col.key_sql)
     if width == 1:
-        listed = ", ".join(lit(k) for k in keys)
-        return f"CAST({col.key_sql[0]} AS TEXT) IN ({listed})"
-    rows = []
-    for key in keys:
-        parts = [
-            f"CAST({name} AS TEXT) = {lit(value)}"
-            for name, value in zip(col.key_sql, key_values(key, width))
-        ]
-        rows.append("(" + " AND ".join(parts) + ")")
-    return " OR ".join(rows)
+        return in_values(_cast_text(col.key_sql[0]), [lit(k) for k in keys])
+    rows = [
+        paren(
+            and_all(
+                [
+                    eq(_cast_text(name), lit(value))
+                    for name, value in zip(col.key_sql, key_values(key, width))
+                ]
+            )
+        )
+        for key in keys
+    ]
+    return or_all(rows)
+
+
+def _keyword_read(col: SearchColumn, terms: Sequence[str], limit: int) -> exp.Select:
+    """The rows whose text holds one of ``terms``: ``... WHERE (LOWER(column) LIKE '%t%' OR ...)
+    LIMIT limit``."""
+    likes = [
+        exp.Like(this=func("lower", col.column_sql.copy()), expression=lit("%" + t + "%"))
+        for t in terms
+    ]
+    statement = _select(col, paren(or_all(likes)))
+    statement.set("limit", exp.Limit(expression=exp.Literal.number(limit)))
+    return statement
 
 
 def _keyed(col: SearchColumn, rows: Sequence[Sequence[Any]]) -> dict[str, str]:
@@ -183,15 +217,13 @@ async def _column_hits(
         near = {k: cosine(question_vector, v) for k, v in held.items()}
     texts: dict[str, str] = {}
     if terms:
-        like = " OR ".join(f"LOWER({col.column_sql}) LIKE {lit('%' + t + '%')}" for t in terms)
-        texts.update(_keyed(col, await read(f"{_select(col)} WHERE ({like}) LIMIT {limit}")))
+        texts.update(_keyed(col, await read(_as_caller(_keyword_read(col, terms, limit)))))
     nearest = sorted(near, key=lambda k: -near[k])[:limit]
     wanted = [k for k in nearest if k not in texts]
     if wanted:
         # Read as the caller: a row its row rules hide is not returned, so it drops out.
-        texts.update(
-            _keyed(col, await read(f"{_select(col)} WHERE {_keys_condition(col, wanted)}"))
-        )
+        statement = _select(col, _keys_condition(col, wanted))
+        texts.update(_keyed(col, await read(_as_caller(statement))))
     hits = []
     for key, text in texts.items():
         kw = keyword_score(text, terms)
@@ -215,6 +247,19 @@ async def _column_hits(
     return hits
 
 
+def _mentions_read(col: SearchColumn, link: LinkRef, texts: set[str]) -> exp.Select:
+    """The link table's rows recorded for ``texts`` of ``col``'s column."""
+    columns = [link.raw_value, link.entity, link.hub_key, link.norm_value, link.score]
+    where = and_all(
+        [
+            eq(link.source_table.copy(), lit(col.companion.table_name)),
+            eq(link.source_column.copy(), lit(col.companion.column_name)),
+            in_values(link.raw_value.copy(), [lit(t) for t in sorted(texts)]),
+        ]
+    )
+    return select([c.copy() for c in columns], link.ref.copy(), where=where)
+
+
 async def _attach_mentions(hits: list[dict], read: ReadAsCaller) -> None:
     by_col: dict[int, list[dict]] = {}
     for h in hits:
@@ -226,14 +271,7 @@ async def _attach_mentions(hits: list[dict], read: ReadAsCaller) -> None:
         if col.link is None:
             continue
         link = col.link
-        listed = ", ".join(lit(t) for t in sorted({h["_text"] for h in group}))
-        rows = await read(
-            f"SELECT {link.raw_value}, {link.entity}, {link.hub_key}, {link.norm_value}, "
-            f"{link.score} FROM {link.ref} "
-            f"WHERE {link.source_table} = {lit(col.companion.table_name)} "
-            f"AND {link.source_column} = {lit(col.companion.column_name)} "
-            f"AND {link.raw_value} IN ({listed})"
-        )
+        rows = await read(_as_caller(_mentions_read(col, link, {h["_text"] for h in group})))
         found: dict[str, list[dict]] = {}
         for raw, entity, hub_key, name, score in rows:
             found.setdefault(str(raw), []).append(

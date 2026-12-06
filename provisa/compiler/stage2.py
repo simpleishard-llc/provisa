@@ -1915,8 +1915,15 @@ def unmark_views(sql: str | exp.Expr) -> str:  # pyright: ignore[reportPrivateIm
     its copy is unmarked; text is read once."""
     from provisa.compiler.view_expand import statement_tree
 
-    tree = sql.copy() if isinstance(sql, exp.Expr) else statement_tree(sql)
-    return _unmark_views(tree).sql(dialect="postgres")
+    if isinstance(sql, exp.Expr):
+        return unmarked_tree(sql).sql(dialect="postgres")
+    return _unmark_views(statement_tree(sql)).sql(dialect="postgres")
+
+
+def unmarked_tree(tree: exp.Expr) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]  # REQ-039, REQ-913
+    """:func:`unmark_views` of a statement tree (``view_read.semantic_trees``), as a tree: a new
+    statement without the marks; ``tree`` is read, never changed."""
+    return _unmark_views(tree.copy())
 
 
 def _unmark_views(tree: exp.Expr) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]

@@ -111,7 +111,12 @@ const SURFACES: [string, string][] = [
   ["rest", "REST"],
   ["grpc", "gRPC"],
   ["jsonapi", "JSON:API"],
+  ["mcp", "MCP"],
 ];
+
+// REQ-1319 (amended 2026-12-05): MCP on every Query it row, the MCP chat asked to run the same SQL.
+const runSql = (sql: string) =>
+  `Call the run_sql tool with these arguments: ${JSON.stringify({ sql })}`;
 
 const EXPECTED: Record<string, { to: string; state: Record<string, unknown> }> = {
   cypher: { to: "/graph", state: { query: "MATCH (n:Clients) RETURN n LIMIT 25" } },
@@ -139,6 +144,10 @@ const EXPECTED: Record<string, { to: string; state: Record<string, unknown> }> =
   jsonapi: {
     to: "/jsonapi",
     state: { jsonapiUrl: "/data/jsonapi/sales/customers?page%5Bsize%5D=25", autoRun: true },
+  },
+  mcp: {
+    to: "/explore",
+    state: { mcpQuestion: runSql('select * from "sales"."clients" limit 25') },
   },
 };
 
@@ -264,6 +273,18 @@ describe("a parameterized table's query links", () => {
     expect(got.state).not.toHaveProperty("autoRun");
     expect(got.state.query).not.toContain("<region>");
     expect(got.state.query).not.toContain("<since>");
+  });
+
+  it("MCP asks to run the SQL with its placeholders, left in the chat's draft (REQ-1319)", async () => {
+    expect(await open("mcp")).toEqual({
+      to: "/explore",
+      state: {
+        mcpDraft: runSql(
+          'select * from "sales"."clients" where "_nf_region" = \'<region>\' and ' +
+            "\"_nf_since\" = '<since>' limit 25",
+        ),
+      },
+    });
   });
 
   it("SQL binds each parameter as a condition on its column", async () => {
