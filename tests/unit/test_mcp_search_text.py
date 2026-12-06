@@ -116,15 +116,19 @@ def _caller(visible: set[str], *, links: list[tuple] = ()) -> tuple[list[str], o
     return sent, read
 
 
+def _col(name: str) -> exp.Column:
+    return exp.column(name, quoted=True)
+
+
 LINK = LinkRef(
-    ref='"sales"."entity_links"',
-    source_table='"source_table"',
-    source_column='"source_column"',
-    raw_value='"raw_value"',
-    entity='"entity"',
-    hub_key='"hub_key"',
-    norm_value='"norm_value"',
-    score='"score"',
+    ref=exp.table_("entity_links", db="sales", quoted=True),
+    source_table=_col("source_table"),
+    source_column=_col("source_column"),
+    raw_value=_col("raw_value"),
+    entity=_col("entity"),
+    hub_key=_col("hub_key"),
+    norm_value=_col("norm_value"),
+    score=_col("score"),
 )
 
 
@@ -134,9 +138,9 @@ def _column(state: str = "plain", link: LinkRef | None = None) -> SearchColumn:
         domain="sales",
         table="notes",
         column="body",
-        table_ref='"sales"."notes"',
-        column_sql='"body"',
-        key_sql=('"id"',),
+        table_ref=exp.table_("notes", db="sales", quoted=True),
+        column_sql=_col("body"),
+        key_sql=(_col("id"),),
         state=state,  # type: ignore[arg-type]
         link=link,
     )

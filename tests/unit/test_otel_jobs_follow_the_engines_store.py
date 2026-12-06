@@ -28,19 +28,23 @@ import pytest
 
 from provisa.federation.engine import build_engine
 from provisa.scheduler import jobs
+from tests.helpers import RendersTrees
 
 
-class _Runtime:
-    """The bound engine runtime: its declared capability, and every statement sent to it."""
+class _Runtime(RendersTrees):
+    """The bound engine runtime: its declared capability, and every statement sent to it, as the
+    text its terminal runs (REQ-913: a statement reaches the terminal as a tree)."""
 
     def __init__(self, kind: str) -> None:
         backend = build_engine(kind).backend
+        self.dialect = backend.dialect
         self.has_otel_catalog = backend.has_otel_catalog
         self.landed_signals = backend.landed_signals
         self.sent: list[str] = []
 
-    def execute_engine_sync(self, sql, params=None, *, session_hints=None, authorization=None):
-        self.sent.append(sql)
+    def execute_engine_sync(self, statement, *, session_hints=None, authorization=None):
+        self.sent.append(self.ran(statement))
+        return types.SimpleNamespace(rows=[])
 
 
 def _state(monkeypatch, runtime: _Runtime) -> None:
@@ -80,7 +84,8 @@ async def test_reclaim_runs_the_iceberg_procedures_on_trino(monkeypatch):
     procedures = [sql for sql in runtime.sent if "EXECUTE" in sql]
     assert len(procedures) == 6
     assert [sql for sql in runtime.sent if "EXECUTE" not in sql] == [
-        f"SELECT count(*) FROM otel.signals.{signal}" for signal in ("logs", "metrics", "traces")
+        runtime.ran(runtime.authored(f"SELECT count(*) FROM otel.signals.{signal}"))
+        for signal in ("logs", "metrics", "traces")
     ]
 
 
