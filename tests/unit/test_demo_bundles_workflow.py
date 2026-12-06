@@ -54,13 +54,27 @@ def test_the_plan_builds_only_the_published_demos_a_push_changed():
     assert "grep -qx 'published: true'" in run
 
 
+def _demo_image_steps(steps: list[dict]) -> list[dict]:
+    return [s for s in steps if "demo-bundle" in yaml.safe_dump(s)]
+
+
 def test_no_release_or_image_build_carries_a_demo():
+    """No release and no app image carries a demo. The demo image the sandbox and regions tiers
+    run (REQ-2006, amended 2026-12-05: the demo tier is a container image) is the one image built
+    with bundles: docker-image.yml builds it from docker/demo.Dockerfile on top of the app image,
+    and its every step that names the bundles is that build."""
     for path in WORKFLOWS.glob("*.yml"):
-        if path.name in ("demo-bundles.yml", "ci-leaf-check.yml"):
+        if path.name in ("demo-bundles.yml", "ci-leaf-check.yml", "docker-image.yml"):
             continue
         text = path.read_text()
         assert "demo_bundle.py" not in text and "demo-bundle" not in text, path.name
+    assert "demo_bundle.py" not in (WORKFLOWS / "docker-image.yml").read_text()
+    jobs = _load("docker-image.yml")["jobs"].values()
+    [build] = [s for job in jobs for s in _demo_image_steps(job.get("steps", []))]
+    assert "-f docker/demo.Dockerfile" in build["run"] and "provisa/provisa-demo:" in build["run"]
     assert "demo/named" not in (ROOT / "Dockerfile").read_text()
+    demo_image = (ROOT / "docker" / "demo.Dockerfile").read_text()
+    assert "FROM ${APP_IMAGE}" in demo_image and "demo/named" not in demo_image
 
 
 def test_demo_jobs_restore_the_staged_pgwire_bundles_and_fetch_none_themselves():
