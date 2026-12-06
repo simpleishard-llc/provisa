@@ -40,6 +40,11 @@ TRANSFORMS = {"enrich": ENRICH}
 STAND_IN = "length(note) AS score"  # what enrich(note) gives, as SQL
 
 
+def _tree(sql: str) -> sqlglot.exp.Expr:
+    """The governed statement ``sql`` as the pipeline hands it to the stage: a tree (REQ-913)."""
+    return sqlglot.parse_one(sql, read="postgres")
+
+
 def _classified(sql: str, cte: str = "c", computed=frozenset({"score"})):
     return classify(sqlglot.parse_one(sql, read="postgres"), cte, set(computed))
 
@@ -134,8 +139,8 @@ def test_no_rewrite_is_made_across_an_outer_join_an_aggregate_or_a_limit(outer):
 
 def test_a_statement_with_ctes_and_no_transform_is_left_untouched():
     sql = "WITH c AS (SELECT id FROM t) SELECT * FROM c WHERE c.id > 3"
-    assert not holds(sql, TRANSFORMS)
-    assert stage(sql, TRANSFORMS, lambda command, name: None) is None
+    assert not holds(_tree(sql), TRANSFORMS)
+    assert stage(_tree(sql), TRANSFORMS, lambda command, name: None) is None
     assert fold(sql, TRANSFORMS, lambda command, name: None).sql == sql
 
 
@@ -151,7 +156,7 @@ def test_a_statement_with_ctes_and_no_transform_is_left_untouched():
 def test_a_call_anywhere_but_a_select_list_item_is_still_refused_by_name(sql):
     from provisa.codesource.columns import ColumnTransformRefused
 
-    assert not holds(sql, TRANSFORMS)
+    assert not holds(_tree(sql), TRANSFORMS)
     with pytest.raises(ColumnTransformRefused, match="enrich"):
         fold(sql, TRANSFORMS, lambda command, name: None)
 
@@ -159,7 +164,7 @@ def test_a_call_anywhere_but_a_select_list_item_is_still_refused_by_name(sql):
 def test_each_call_in_a_cte_is_admitted_as_the_command_it_is():
     admitted: list = []
     stage(
-        "WITH c AS (SELECT id, enrich(note) FROM t) SELECT * FROM c",
+        _tree("WITH c AS (SELECT id, enrich(note) FROM t) SELECT * FROM c"),
         TRANSFORMS,
         lambda command, name: admitted.append(name),
     )
@@ -186,7 +191,7 @@ def _as_sql(sql: str) -> str:
 
 def _staged_answer(db, sql: str) -> tuple[list, int]:
     """The statement's answer run staged, and how many rows the staged step enriched."""
-    staged = stage(sql, TRANSFORMS, lambda command, name: None)
+    staged = stage(_tree(sql), TRANSFORMS, lambda command, name: None)
     assert staged is not None
     enriched = 0
     for s in staged.stages:
@@ -275,7 +280,7 @@ async def _staged_run(monkeypatch, governed_sql: str, answers, *, params=None, e
     from provisa.compiler import temp_tables
     from provisa.pgwire import _pipeline
 
-    staged = stage(governed_sql, TRANSFORMS, lambda command, name: None)
+    staged = stage(_tree(governed_sql), TRANSFORMS, lambda command, name: None)
     assert staged is not None
     governed = SimpleNamespace(
         role_id="analyst",
@@ -441,7 +446,7 @@ async def test_an_embed_call_is_folded_with_the_read_it_is_in(monkeypatch):
 def test_an_insert_whose_cte_holds_a_transform_is_refused_saying_so(sql):
     from provisa.codesource.columns import ColumnTransformRefused
 
-    assert stage(sql, TRANSFORMS, lambda command, name: None) is None
+    assert stage(_tree(sql), TRANSFORMS, lambda command, name: None) is None
     with pytest.raises(ColumnTransformRefused, match="INSERT ... SELECT") as refused:
         fold(sql, TRANSFORMS, lambda command, name: None)
     assert "common table expression" in str(refused.value)

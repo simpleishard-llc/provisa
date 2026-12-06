@@ -25,6 +25,7 @@ from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
+import sqlglot
 
 from provisa.executor.result import QueryResult
 from provisa.vector.embed_fn import (
@@ -273,9 +274,9 @@ async def test_a_plan_that_embeds_rows_does_not_stream_from_its_terminal():
         staged=None,
     )
     assert streams_from_terminal(plan)  # type: ignore[arg-type]
-    plan.embedded = Folded("SELECT 1", audit=({"id": "mini"},))
+    plan.embedded = Folded(sqlglot.parse_one("SELECT 1"), audit=({"id": "mini"},))
     assert streams_from_terminal(plan)  # type: ignore[arg-type]  # a literal embed is done
-    plan.embedded = Folded("SELECT 1", rows=(RowEmbed(0, "v", "mini"),))
+    plan.embedded = Folded(sqlglot.parse_one("SELECT 1"), rows=(RowEmbed(0, "v", "mini"),))
     assert not streams_from_terminal(plan)  # type: ignore[arg-type]
 
 
@@ -284,7 +285,9 @@ async def test_the_audit_record_names_the_models_used():
     from provisa.vector.embed_fn import Folded
 
     used = ({"id": "mini", "provider": "openai", "dimensions": 3, "version": "v"},)
-    plan = SimpleNamespace(limit_outcome=None, embedded=Folded("SELECT 1", audit=used))
+    plan = SimpleNamespace(
+        limit_outcome=None, embedded=Folded(sqlglot.parse_one("SELECT 1"), audit=used)
+    )
     resolved = _enforced_with_limit_outcome({"row_cap": 10}, plan)  # type: ignore[arg-type]
     assert resolved() == {"row_cap": 10, "embed": used}
 
@@ -315,7 +318,7 @@ async def test_the_audit_row_names_the_models_without_a_row_limit(monkeypatch):
         model_stamp=1,
         enforced={"row_cap": None},
     )
-    plan.embedded = Folded("SELECT 1", audit=used)
+    plan.embedded = Folded(sqlglot.parse_one("SELECT 1"), audit=used)
     await _pipeline.finalize_audit(plan, 200, SimpleNamespace())
     (audit,) = written
     enforced = audit.enforced() if callable(audit.enforced) else audit.enforced
