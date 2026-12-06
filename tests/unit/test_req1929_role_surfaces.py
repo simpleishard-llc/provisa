@@ -263,3 +263,58 @@ def test_a_grpc_table_read_compiles_to_the_sql_of_the_graphql_request_it_is_equi
     gql_sql, gql_params = _graphql_sql(model, text)
     assert grpc_sql == gql_sql
     assert grpc_params == gql_params
+
+
+# --- a command's arguments are declared as the command binds them (REQ-2168) --------------------
+
+_SEARCH_PETS = {
+    "name": "search_pets",
+    "domain_id": "petstore",
+    "kind": "query",
+    "visible_to": ["analyst"],
+    # IR type names, as a command's arguments are stored (core.models.FunctionArgument).
+    "arguments": [
+        {"name": "query", "type": "text"},
+        {"name": "k", "type": "integer", "default": 5},
+        {"name": "weight", "type": "double", "default": 0.5},
+        {"name": "exact", "type": "boolean", "default": False},
+    ],
+    "returns": "",
+}
+
+
+def _search_parameters() -> dict[str, dict]:
+    state = _state("analyst", [_SEARCH_PETS])
+    spec = generate_rest_openapi_spec(state, "analyst")
+    operation = spec["paths"]["/petstore/commands/search_pets"]["get"]
+    return {p["name"]: p for p in operation["parameters"]}
+
+
+def test_an_argument_without_a_default_is_a_required_get_parameter():
+    params = _search_parameters()
+    assert params["query"]["required"] is True  # the binder refuses a call that leaves it out
+    assert params["k"]["required"] is False  # left out, it takes its default
+
+
+def test_an_argument_is_declared_with_its_ir_type_so_its_default_is_valid_against_it():
+    import jsonschema
+
+    params = _search_parameters()
+    assert params["k"]["schema"] == {"type": ["integer", "null"], "default": 5}
+    assert params["weight"]["schema"]["type"] == ["number", "null"]
+    assert params["exact"]["schema"]["type"] == ["boolean", "null"]
+    for name in ("k", "weight", "exact"):
+        schema = params[name]["schema"]
+        jsonschema.validate(schema["default"], schema)
+
+
+def test_an_ir_typed_argument_is_its_graphql_scalar():
+    state = _state("analyst", [_SEARCH_PETS])
+    field = state.schemas["analyst"].query_type.fields["searchPets"]
+    declared = {a["name"] for a in _SEARCH_PETS["arguments"]}
+    assert {n: str(a.type) for n, a in field.args.items() if n in declared} == {
+        "query": "String",
+        "k": "Int",
+        "weight": "Float",
+        "exact": "Boolean",
+    }

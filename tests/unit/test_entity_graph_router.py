@@ -131,13 +131,16 @@ async def plane(monkeypatch, control_plane):
                         is_primary_key=(table, column) in KEYS,
                     )
                 )
-        for rel_id, column, target in (
-            ("level2_parent", "parent", "lei"),
-            ("level2_region", "kind", "region"),
+        # Level 2's parent is a hierarchy within the lei concept (REQ-2281 amended 2026-12-06:
+        # only a PART_OF term edge, proposed by a hierarchical relationship, runs from a term to
+        # itself); its kind is a related reference to level 1's region.
+        for rel_id, column, target, kind in (
+            ("level2_parent", "parent", "lei", "hierarchical"),
+            ("level2_region", "kind", "region", "related"),
         ):
             await conn.execute_core(
                 insert(relationships).values(
-                    relation_kind="related",  # REQ-2371
+                    relation_kind=kind,  # REQ-2371
                     id=rel_id,
                     source_table_id=ids["level2"],
                     target_table_id=ids["level1"],
@@ -191,10 +194,11 @@ TERMS: dict[str, int] = {}
 
 
 async def _confirm_edges() -> None:
-    """A steward states (so confirms) the term edges: lei LINKED_TO lei, the relation within
-    one concept level 2's parent states; lei RELATED_TO region, with no alias."""
+    """A steward states (so confirms) the term edges: lei PART_OF lei aliased CHILD_OF, the
+    hierarchy within one concept level 2's parent states (REQ-2281 amended 2026-12-06: the one
+    self-edge allowed); lei RELATED_TO region, with no alias."""
     async with appmod.state.model_db.acquire() as conn:
-        await glossary_repo.add_edge(conn, TERMS["lei"], TERMS["lei"], "RELATED_TO", "LINKED_TO")
+        await glossary_repo.add_edge(conn, TERMS["lei"], TERMS["lei"], "PART_OF", "CHILD_OF")
         await glossary_repo.add_edge(conn, TERMS["lei"], TERMS["region"], "RELATED_TO")
 
 
@@ -216,16 +220,16 @@ async def test_a_relationship_states_edges_only_under_a_confirmed_term_edge(plan
     # REQ-2281 rule 3: until a steward confirms the term edges, nothing states edges.
     assert await _stating() == []
     await _confirm_edges()
-    # Level 2's parent references level 1's key, so its end is level 1's row: a lei and a region
-    # hub row both, so lei RELATED_TO region covers it too.
+    # Level 2's parent is hierarchical, so it states only under PART_OF term edges: lei PART_OF
+    # lei, served under its alias. Its end at level 1 is a region hub row too, but no PART_OF edge
+    # runs from lei to region, so lei RELATED_TO region does not cover a hierarchy.
     assert await _stating() == [
-        ("level2_parent", "LINKED_TO", "term_edge"),
-        ("level2_parent", "RELATED_TO", "term_edge"),
+        ("level2_parent", "CHILD_OF", "term_edge"),
         ("level2_region", "RELATED_TO", "term_edge"),
     ]
     # A reader of the Entities domain alone sees no gleif relationship, only how many there are.
     hidden = await router.list_stating(_request("entity_steward"))  # type: ignore[arg-type]
-    assert (hidden["relationships"], hidden["hidden_count"]) == ([], 3)
+    assert (hidden["relationships"], hidden["hidden_count"]) == ([], 2)
 
 
 async def test_the_stating_list_needs_the_entities_domain(plane):
@@ -237,10 +241,7 @@ async def test_the_stating_list_needs_the_entities_domain(plane):
 
 async def test_an_identity_relationship_yields_no_edges_and_a_changed_kind_rederives(plane):
     await _confirm_edges()
-    parent = [
-        ("level2_parent", "LINKED_TO", "term_edge"),
-        ("level2_parent", "RELATED_TO", "term_edge"),
-    ]
+    parent = [("level2_parent", "CHILD_OF", "term_edge")]
     await _set_kind("level2_region", "identity")
     assert await _stating() == parent
     # Hierarchical gives PART_OF, which no confirmed term edge between lei and region is.
@@ -282,13 +283,13 @@ async def test_an_edge_exclusion_is_recorded_with_a_reason_and_reversible(plane)
     assert (refused.value.status_code, refused.value.code) == (404, "entity.edge_type_not_found")
     with pytest.raises(ApiError) as refused:
         await router.exclude(
-            _request(steward, {"edge_type": "LINKED_TO", "from_key": "a", "to_key": "b"})  # type: ignore[arg-type]
+            _request(steward, {"edge_type": "CHILD_OF", "from_key": "a", "to_key": "b"})  # type: ignore[arg-type]
         )
     assert refused.value.code == "entity.reason_required"
     made = await router.exclude(
         _request(  # type: ignore[arg-type]
             steward,
-            {"edge_type": "LINKED_TO", "from_key": "a", "to_key": "b", "reason": "ended"},
+            {"edge_type": "CHILD_OF", "from_key": "a", "to_key": "b", "reason": "ended"},
         )
     )
     await router.reverse(_request(steward, {"reason": "resumed"}), made["id"])  # type: ignore[arg-type]

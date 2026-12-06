@@ -463,21 +463,21 @@ async def test_a_money_column_registers_as_money_and_is_never_sampled_as_an_unsi
     pgwire conformance seed (run 40559811408)."""
     from provisa.api.admin.introspect import native_column_typings
 
-    class _Pool:
+    from tests.bound_statements import Binds
+
+    class _Pool(Binds):
+        """A postgresql source's pool: its driver's dialect and bind style (``SourcePool``)."""
+
         statements: list[str] = []
 
         def has(self, _source_id):
             return True
 
-        def authored(self, _source_id, pieces, values):
-            from provisa.transpiler.bind_style import BoundStatement, PYFORMAT
-
-            return BoundStatement.authored(pieces, values, PYFORMAT)
-
         async def execute(self, _source_id, statement, _params=None):
             sql = statement.text
             self.statements.append(sql)
-            if "scale(" in sql:
+            # The one render writes a function name in capitals (SCALE).
+            if "scale(" in sql.lower():
                 assert '"price"' in sql, sql  # only the unsized numeric is sampled
                 return SimpleNamespace(rows=[(2,)])
             return SimpleNamespace(
@@ -487,13 +487,13 @@ async def test_a_money_column_registers_as_money_and_is_never_sampled_as_an_unsi
                 ]
             )
 
-    pool = _Pool()
+    pool = _Pool("postgresql")
     typings = await native_column_typings("pg", "postgresql", "public", "t", pool)  # type: ignore[arg-type]
     assert [(n, t.data_type) for n, t in typings or []] == [
         ("fee", "money"),
         ("price", "numeric(38,2)"),
     ]
-    assert sum("scale(" in s for s in pool.statements) == 1
+    assert sum("scale(" in s.lower() for s in pool.statements) == 1
 
 
 def test_pgwire_sends_the_shapes_ranges_bit_strings_and_tsvector_in_binary_form():

@@ -25,6 +25,11 @@ The asset is resolved through the REST API instead: the release of the tag
 asset's API ``url`` with ``Accept: application/octet-stream``, whose 302 is minted for the request.
 ``GITHUB_TOKEN`` authenticates the API requests when it is set; without it they are anonymous.
 
+GitHub's front end answers a request it could not pass on with a gateway status (502, 503, 504):
+Docker Image run 47696767648 failed on one HTTP 502 from an asset's API ``url`` whose release lists
+the asset. A request so answered is sent again, unchanged, after a doubling pause, at most
+:data:`GATEWAY_RETRIES` times; an answer that stays a gateway status is reported as itself.
+
 A failure is reported as what it was: :class:`ReleaseAssetMissing` when the release or the asset is
 not there, :class:`ReleaseAssetHTTPError` with the status and the address for any other answer.
 """
@@ -34,6 +39,7 @@ from __future__ import annotations
 import hashlib
 import os
 import threading
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from http import HTTPStatus
@@ -51,6 +57,13 @@ _PAGE = 100
 #: A release listing is a small document; an asset may be hundreds of megabytes.
 LISTING_TIMEOUT = 60.0
 DOWNLOAD_TIMEOUT = 300.0
+#: Statuses GitHub's front end answers when it could not pass the request on (module docstring).
+GATEWAY_STATUSES = frozenset(
+    {HTTPStatus.BAD_GATEWAY, HTTPStatus.SERVICE_UNAVAILABLE, HTTPStatus.GATEWAY_TIMEOUT}
+)
+#: Times a request answered with a gateway status is sent again, and the first pause in seconds.
+GATEWAY_RETRIES = 3
+GATEWAY_FIRST_PAUSE = 2.0
 
 
 class ReleaseAssetError(Exception):
@@ -131,8 +144,28 @@ def client() -> httpx.Client:
     return httpx.Client(follow_redirects=True, timeout=DOWNLOAD_TIMEOUT)
 
 
+def _pause(seconds: float) -> None:
+    """The wait before a request answered with a gateway status is sent again. Replaced in tests."""
+    time.sleep(seconds)
+
+
+def _gateway_pauses() -> Iterator[float]:
+    """The pause before each resend of a request answered with a gateway status."""
+    return (GATEWAY_FIRST_PAUSE * 2**attempt for attempt in range(GATEWAY_RETRIES))
+
+
 def _get(http: httpx.Client, url: str) -> httpx.Response:
-    return http.get(url, headers=_headers("application/vnd.github+json"), timeout=LISTING_TIMEOUT)
+    pauses = _gateway_pauses()
+    while True:
+        response = http.get(
+            url, headers=_headers("application/vnd.github+json"), timeout=LISTING_TIMEOUT
+        )
+        if response.status_code not in GATEWAY_STATUSES:
+            return response
+        pause = next(pauses, None)
+        if pause is None:
+            return response
+        _pause(pause)
 
 
 def _list_assets(http: httpx.Client, repo: str, tag: str) -> dict[str, str]:
@@ -181,12 +214,20 @@ def _open(asset: ReleaseAsset) -> Iterator[httpx.Response]:
     """The asset's bytes as a streamed 200 response, through the REST API (module docstring)."""
     with client() as http:
         api_url = asset_api_url(http, asset)
-        # httpx drops the Authorization header on the redirect to the asset host (another origin).
-        with http.stream("GET", api_url, headers=_headers("application/octet-stream")) as response:
-            if response.status_code != HTTPStatus.OK:
+        pauses = _gateway_pauses()
+        while True:
+            # httpx drops the Authorization header on the redirect to the asset host (another origin).
+            with http.stream(
+                "GET", api_url, headers=_headers("application/octet-stream")
+            ) as response:
+                if response.status_code == HTTPStatus.OK:
+                    yield response
+                    return
                 response.read()
-                raise _refused(response, f"{asset.name} of release {asset.tag} of {asset.repo}")
-            yield response
+                pause = next(pauses, None) if response.status_code in GATEWAY_STATUSES else None
+                if pause is None:
+                    raise _refused(response, f"{asset.name} of release {asset.tag} of {asset.repo}")
+            _pause(pause)
 
 
 def download(asset: ReleaseAsset, dest: Path) -> str:

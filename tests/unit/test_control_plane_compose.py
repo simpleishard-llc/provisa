@@ -84,7 +84,7 @@ def test_the_sandbox_tier_reaches_the_control_plane_by_address_when_it_runs_alon
     # A sandbox VM publishes the tier on its VPC address; a node running both, on loopback only.
     assert services["provisa-sandbox"]["ports"] == [
         "${PROVISA_SANDBOX_PUBLISH:-127.0.0.1:18000}:8000",
-        "${PROVISA_SANDBOX_BIND_IP:-127.0.0.1}:18200-18239:18200-18239",
+        "${PROVISA_SANDBOX_BIND_IP:-127.0.0.1}:18200-18247:18200-18247",
     ]
     # Published on the VPC address only, as minio is: a sandbox node's tier reaches it there.
     assert services["redis"]["ports"] == [

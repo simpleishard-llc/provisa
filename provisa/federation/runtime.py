@@ -146,9 +146,10 @@ class EngineRuntime:  # REQ-825, REQ-840
         if isinstance(statement, BoundStatement):
             return statement
         if isinstance(statement, str):
+            # REQ-913: a statement reaches an engine terminal only as a tree.
             raise TypeError(
                 "an engine terminal was handed a str; it runs a physical tree or a "
-                "BoundStatement written from one (REQ-913: EngineRuntime.bound, physical_tree, "
+                "BoundStatement written from one (EngineRuntime.bound, physical_tree, "
                 "engine_physical or authored)"
             )
         return self.bound(statement, ())

@@ -123,7 +123,10 @@ def test_word_outside_dictionary_stays_as_written(word):
 
 def test_out_of_dictionary_cypher_and_glossary_stay_as_written():
     assert relationship_names.derive_cypher_alias("ordrs_id", "many-to-one") == "BELONGS_TO_ORDRS"
-    assert glossary.table_concept("fct_ordrs") == "fct ordrs"
+    # The star-schema prefix fct_ is dropped (REQ-2141 class derivation, maintainer 2026-12-05);
+    # the out-of-dictionary head noun stays as written.
+    assert glossary.table_concept("fct_ordrs") == "ordrs"
+    assert glossary.table_concept("lineitms") == "lineitms"
 
 
 def test_helper_preserves_case():

@@ -26,13 +26,16 @@ statement it is for, not the next one.
 
 from __future__ import annotations
 
+from tests.bound_statements import authored
 from tests.zaychik_double import ProxyConnection, backend_state, trino_backend
 
 
 def _run(session_hints=None, engine_session_hints=None) -> ProxyConnection:
     proxy = ProxyConnection()
     state = backend_state(proxy, engine_session_hints=engine_session_hints or {})
-    trino_backend().execute_sync(state, "SELECT id FROM orders", session_hints=session_hints).rows
+    trino_backend().execute_sync(
+        state, authored("SELECT id FROM orders", "trino"), session_hints=session_hints
+    ).rows
     return proxy
 
 
