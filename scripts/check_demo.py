@@ -32,7 +32,8 @@ Each check is the one the repo already has, run for this demo alone:
   bundle      requires_provisa a Provisa version (scripts/demo_bundle.py's rule), and the
               directory one this Provisa reads (provisa.core.demo_bundles.check_directory)
   config      config.yaml parsed as a demo open parses a template's seed, under this checkout's
-              ProvisaConfig (check_config); scripts/demo_bundle.py push refuses a bundle failing it
+              ProvisaConfig (provisa.core.demo_config_check); scripts/demo_bundle.py push and the
+              demo image build (provisa.core.demo_image verify) refuse a bundle failing it
   run-compose docker-compose.run.yml, for a demo with stores: each service labelled with the
               demo and its role, each store with where config.yaml reads it, every port on the
               loopback, and each store of a type the sandbox tier's node shares
@@ -50,7 +51,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
 import subprocess
 import sys
@@ -62,6 +62,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+
+from provisa.core.demo_config_check import check_config  # noqa: E402
 
 NAMED = ROOT / "demo" / "named"
 LOCALES = ROOT / "provisa-ui" / "src" / "i18n" / "locales"
@@ -302,56 +304,6 @@ def check_bundle(home: Path) -> list[str]:
     except bundles.BundleError as e:
         return [f"demo.yaml: {e}"]
     return check_features(home, required)
-
-
-#: A store config.yaml declares whose whole address a variable gives: ``url: ${env:NAME}``.
-_ADDRESS_VAR = re.compile(r"\$\{env:([A-Za-z_][A-Za-z0-9_]*)\}")
-
-
-def _region_store_addresses(config: dict) -> dict[str, str]:
-    """For a demo in regions, each region store's address variable (a store whose ``url`` is just
-    ``${env:NAME}``, named by a ``regions`` entry) that this process does not hold -- a regions
-    node is given them (packaging/linux/first-launch.sh) -- as an address of the kind its region
-    role needs (provisa.core.regions: a cache is Redis, every other role a PostgreSQL server), on
-    a host that cannot resolve (``<name>.unset.invalid``). Nothing connects while the config is
-    parsed."""
-    roles: dict[str, str] = {}
-    for region in config.get("regions") or []:
-        for role, store in region.items():
-            if role not in ("id", "engine") and isinstance(store, str):
-                roles[store] = role
-    addresses: dict[str, str] = {}
-    for store in config.get("stores") or []:
-        match = _ADDRESS_VAR.fullmatch(str(store.get("url", "")))
-        if not match or store.get("id") not in roles or match.group(1) in os.environ:
-            continue
-        host = f"{match.group(1).lower()}.unset.invalid"
-        if roles[store["id"]] == "cache":
-            addresses[match.group(1)] = f"redis://{host}:6379"
-        else:
-            addresses[match.group(1)] = f"postgresql://{host}/check"
-    return addresses
-
-
-def check_config(home: Path) -> list[str]:
-    """``home``'s config.yaml (a checkout's demo directory or an unpacked bundle) parsed as a demo
-    open parses its template's seed (provisa.api.demo_templates._demo_config, REQ-2006), under this
-    checkout's ProvisaConfig: a model this Provisa refuses -- a relation_kind it retired (cloud-dev,
-    2026-12-05: storefront's bundle still said ``association``) -- fails here, before the bundle is
-    published, never at a visitor's open. The stores' data names are the build's
-    (store_namespaces); a region store's address only a regions node holds is one that cannot
-    resolve (_region_store_addresses). Any other variable the config reads with no default that
-    this process does not hold fails the check, as it fails the open."""
-    from provisa.api.demo_templates import _demo_config
-    from provisa.core.demo_bundles import store_namespaces
-
-    values = store_namespaces(home)
-    values.update(_region_store_addresses(yaml.safe_load((home / "config.yaml").read_text()) or {}))
-    try:
-        _demo_config(f"check-{home.name}", home, values)
-    except (ValueError, KeyError) as refused:  # pydantic's ValidationError is a ValueError
-        return [f"config.yaml: this Provisa refuses it: {refused}"]
-    return []
 
 
 def _shared_type(role: str | None, image: str) -> str | None:
