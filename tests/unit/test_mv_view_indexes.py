@@ -92,10 +92,11 @@ class _Engine(RendersTrees):
     def materialize_store_target(self, org_id: str) -> tuple[str, str]:
         return self.catalog, "mv_cache"
 
-    def engine_physical(self, tree) -> str:
-        return tree.sql(dialect="postgres")
+    def engine_physical(self, tree):
+        return tree
 
-    async def execute_engine(self, sql, *a, **k):
+    async def execute_engine(self, statement, *a, **k):
+        sql = self.ran(statement)
         self.sqls.append(sql)
         if "COUNT(*)" in sql:
             return QueryResult(rows=[(5,)], column_names=[])

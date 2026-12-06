@@ -30,7 +30,8 @@ class _FakeEngine(RegisteredNames):
         self.watermark_values = watermark_values or {}
         self.queries: list[str] = []
 
-    async def execute_engine(self, sql, *a, **k):
+    async def execute_engine(self, statement, *a, **k):
+        sql = self.ran(statement)
         self.queries.append(sql)
         if _WATERMARK_SQL_MARK in sql:
             # Each registered table by its identity, with its watermark column.
@@ -100,10 +101,11 @@ async def test_mixed_sources_gather_independently():
 
 async def test_registry_lookup_failure_is_non_fatal():
     class _BrokenRegistryEngine(_FakeEngine):
-        async def execute_engine(self, sql, *a, **k):
+        async def execute_engine(self, statement, *a, **k):
+            sql = self.ran(statement)
             if _WATERMARK_SQL_MARK in sql:
                 raise RuntimeError("provisa_admin catalog unavailable")
-            return await super().execute_engine(sql, *a, **k)
+            return await super().execute_engine(statement, *a, **k)
 
     engine = _BrokenRegistryEngine(iceberg={"orders": 3})
     # Iceberg still gathered even though the watermark registry lookup blew up.
@@ -127,10 +129,11 @@ async def test_failing_watermark_read_raises_with_table_and_column():
     from provisa.mv.input_signals import WatermarkReadError
 
     class _BrokenWatermarkEngine(_FakeEngine):
-        async def execute_engine(self, sql, *a, **k):
+        async def execute_engine(self, statement, *a, **k):
+            sql = self.ran(statement)
             if sql.startswith("SELECT MAX("):
                 raise RuntimeError('column "updated_at" does not exist')
-            return await super().execute_engine(sql, *a, **k)
+            return await super().execute_engine(statement, *a, **k)
 
     engine = _BrokenWatermarkEngine(watermark_registry={"events": "updated_at"})
     with pytest.raises(WatermarkReadError, match=r"src/public\.events\.updated_at") as info:
@@ -176,7 +179,8 @@ def _view_runtime(monkeypatch, con):
             super().__init__(build_engine("duckdb"), state)
             self.executed: list[str] = []
 
-        async def execute_engine(self, sql, *a, **k):
+        async def execute_engine(self, statement, *a, **k):
+            sql = self._statement(statement).text
             self.executed.append(sql)
             if _WATERMARK_SQL_MARK in sql:
                 return QueryResult(

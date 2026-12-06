@@ -33,6 +33,7 @@ import sqlglot
 import provisa.executor.trino_flight as trf
 from provisa.federation.engine import build_trino_engine
 from provisa.transpiler.bind_style import BoundStatement
+from tests.bound_statements import authored
 
 
 # ---------------------------------------------------------------------------
@@ -52,7 +53,7 @@ def _immediate(sql: str, values: list | None) -> str:
 
 
 def _native(sql: str) -> BoundStatement:
-    return BoundStatement.native(sql)
+    return authored(sql, "trino")
 
 
 def _with_trino_types(table: pa.Table, types: list[str]) -> pa.Table:

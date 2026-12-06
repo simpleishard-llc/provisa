@@ -61,10 +61,11 @@ class _Engine(RendersTrees):
     # The engine seam names its SQL dialect; refresh resolves a view's settings in it.
     dialect = "duckdb"
 
-    def engine_physical(self, tree) -> str:
-        return tree.sql(dialect="postgres")
+    def engine_physical(self, tree):
+        return tree
 
-    async def execute_engine(self, sql, *a, **k):
+    async def execute_engine(self, statement, *a, **k):
+        sql = self.ran(statement)
         self.sqls.append(sql)
         if "_preflight" in sql:
             return QueryResult(rows=[(self.violations,)], column_names=["count"])
@@ -79,7 +80,8 @@ class _Engine(RendersTrees):
         if cap not in self._caps:
             raise UnsupportedCapabilityError(self.name, cap)
 
-    def execute_engine_stream(self, sql, *a, **k):
+    def execute_engine_stream(self, statement, *a, **k):
+        sql = self.ran(statement)
         self.sqls.append(sql)  # per-input scan, e.g. SELECT * FROM "orders"
         return object(), iter(pa.Table.from_pylist(self.arrow_rows).to_batches())
 
@@ -184,7 +186,8 @@ async def test_arrow_stream_used_for_non_sql_check() -> None:
     batches = pa.Table.from_pylist([{"id": 1, "qty": 1}]).to_batches()
 
     class _StreamEngine(_Engine):
-        def execute_engine_stream(self, sql, *a, **k):
+        def execute_engine_stream(self, statement, *a, **k):
+            sql = self.ran(statement)
             self.sqls.append(sql)
             return object(), iter(batches)
 

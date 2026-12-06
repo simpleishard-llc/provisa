@@ -106,7 +106,8 @@ class _Engine(RendersTrees):
     def __init__(self, con):
         self.con = con
 
-    async def execute_engine(self, sql, authorization=None):
+    async def execute_engine(self, statement, authorization=None):
+        sql = self.ran(statement)
         cur = self.con.execute(sql)
         return SimpleNamespace(column_names=[d[0] for d in cur.description or []])
 

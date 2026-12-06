@@ -51,7 +51,8 @@ class _Engine(_Source):
             backend=SimpleNamespace(replica_target=lambda state, **_kw: None),
         )
 
-    async def execute_engine(self, sql, params=None, **_kwargs):
+    async def execute_engine(self, statement, params=None, **_kwargs):
+        sql = self.ran(statement)
         self.engine_statements.append(sql)
         rows = self._store.duck.execute("SELECT id, note FROM t ORDER BY id").fetchall()
         return QueryResult(rows=rows, column_names=["id", "note"])

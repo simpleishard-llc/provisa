@@ -26,10 +26,10 @@ import pytest
 
 from tests.sql_text import mark_subtype_operations
 from provisa.executor.pool import SourcePool
-from provisa.transpiler.bind_style import BoundStatement
 from provisa.transpiler.transpile import transpile
 from tests.unit import range_corpus as corpus
 from tests.unit.pg17_range_answers import RECORDED
+from tests.bound_statements import authored
 
 pytestmark = [pytest.mark.integration]
 
@@ -116,7 +116,7 @@ async def _read(source_type: str, port: int, database: str, user: str, password:
         password=password,
     )
     try:
-        return (await pool.execute(f"ranges-{source_type}", BoundStatement.native(sql))).rows
+        return (await pool.execute(f"ranges-{source_type}", authored(sql))).rows
     finally:
         await pool.close_all()
 

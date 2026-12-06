@@ -108,13 +108,13 @@
     Accepts the Bind and keeps the values, then sends the statement it prepares without them.
   evidence: >-
     flightsql_statement.go:720-724, :659-687 and :555-556 at apache-arrow-adbc-24; against
-    Provisa's server, set_sql_query, bind, prepare and execute send no DoPut: the server runs
-    "SELECT 1 + $1" with no values, and its engine answers "Values were not provided".
+    Provisa's server, set_sql_query, bind, prepare and execute send no DoPut: the server receives
+    "SELECT 1 + $1" with no values and refuses it, "placeholder $1 has no value".
   workaround: >-
     Bind after Prepare, as the suite's other bind tests do.
-  # The engine's answer to a placeholder given no value: DuckDB 1.x words it "... the following
-  # prepared statement parameters", DuckDB 2.0 "... the following parameters".
-  reason: "Values were not provided for the following (prepared statement )?parameters"
+  # REQ-913: the engine statement is bound from its tree for the engine's driver
+  # (bind_style), which refuses a placeholder given no value by name before the engine is reached.
+  reason: "placeholder \\$1 has no value \\(0 value\\(s\\) were sent\\)"
   case: "^tests\\.test_statement\\.TestStatement::test_parameter_execute\\[provisa:flightsql\\]$"
 
 - group: Times and timestamps beyond microseconds

@@ -220,7 +220,8 @@ def test_the_engine_runtime_reads_no_statement_text():
 def _seam(runtime: Any, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     sent: list[str] = []
 
-    async def execute_engine(statement: str, **_kw: object) -> Any:
+    async def execute_engine(statement: Any, **_kw: object) -> Any:
+        statement = runtime._statement(statement).text
         sent.append(statement)
         return SimpleNamespace(rows=[])
 

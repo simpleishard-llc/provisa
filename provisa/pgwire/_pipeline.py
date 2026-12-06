@@ -370,15 +370,14 @@ class _Plan:
 
 def engine_statement(
     plan: Any, engine: Any, values: list | None = None
-) -> "str | DriverStatement":  # REQ-913
+) -> "DriverStatement":  # REQ-913
     """``plan``'s ENGINE statement as the bound engine runs it with the plan's values (or
-    ``values``): written from ``physical_tree`` for the engine's driver at execute time
-    (``EngineRuntime.bound``), inside its EXPLAIN when the plan explains; ``physical_sql``, the
-    tree's render, when it binds no value."""
+    ``values``, none when neither gives any): written from ``physical_tree`` for the engine's
+    driver at execute time (``EngineRuntime.bound``), inside its EXPLAIN when the plan
+    explains."""
     given = plan.exec_params if values is None else values
-    if not given:
-        assert plan.physical_sql is not None  # an ENGINE plan carries its render
-        return plan.physical_sql
+    if given is None:
+        given = []
     assert plan.physical_tree is not None  # an ENGINE plan always carries its tree
     if plan.engine_explain is None:
         return engine.bound(plan.physical_tree, given)

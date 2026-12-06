@@ -38,7 +38,7 @@ from provisa.executor.result import ArrowStreamResult
 from provisa.federation import runtime_support
 from provisa.federation.runtime import EngineRuntime
 from provisa.federation.runtime_support import ColumnTypeMismatch
-from tests.bound_statements import native
+from tests.bound_statements import authored
 
 # DuckDB answers i as BIGINT and d as DECIMAL(18,2); the model registers i as integer and d as
 # double precision, so each must be cast to what the model declares.
@@ -117,7 +117,7 @@ def _flight_plan(sql: str, shape):
         sql=sql,
         exec_params=[],
         # REQ-913: the DIRECT statement written for the source's driver at the terminal.
-        bound_statement=lambda pools, values=None: native(sql),
+        bound_statement=lambda pools, values=None: authored(sql),
     )
 
 
@@ -209,7 +209,7 @@ def _airport_plan(sql: str, shape):
         tier_plan=None,
         warnings=[],
         answered_in=None,
-        bound_statement=lambda pools, values=None: native(sql),
+        bound_statement=lambda pools, values=None: authored(sql),
     )
 
 
@@ -256,7 +256,7 @@ def test_the_airport_scan_refuses_a_lossy_cast_naming_the_column(monkeypatch, dr
 async def _replica(driver, sql: str, columns, batch_rows: int = 2):
     from provisa.federation.replica_source import DirectTableSource
 
-    source = DirectTableSource(lambda: driver.open_stream(native(sql)), columns)
+    source = DirectTableSource(lambda: driver.open_stream(authored(sql)), columns)
     return [batch async for batch in source.batches(batch_rows)]
 
 
@@ -302,7 +302,7 @@ def test_a_replica_column_held_as_text_is_the_text_the_row_read_writes(driver, m
         from provisa.federation.replica_source import DirectTableSource
 
         async def _open():
-            return _RowFace(await driver.open_stream(native(sql)))
+            return _RowFace(await driver.open_stream(authored(sql)))
 
         return [b async for b in DirectTableSource(_open, columns).batches(2)]
 
@@ -407,7 +407,7 @@ def test_bigquery_streams_the_record_batches_of_its_jobs_row_iterator():
     driver = _bigquery(fields, pages, pulled, cancelled)
 
     async def run():
-        stream = await driver.open_stream(native("SELECT id, amount FROM t"))
+        stream = await driver.open_stream(authored("SELECT id, amount FROM t"))
         first = await stream.fetch_arrow()
         await stream.close()
         return stream, first
@@ -436,7 +436,7 @@ def test_bigquery_through_the_direct_terminal_is_arrow_and_reads_as_rows():
     loop = asyncio.new_event_loop()
     try:
         stream = EngineRuntime.__new__(EngineRuntime).execute_native_stream(
-            _BQPools(), "bq", native("SELECT id FROM t"), run=loop.run_until_complete
+            _BQPools(), "bq", authored("SELECT id FROM t"), run=loop.run_until_complete
         )
         assert isinstance(stream, ArrowStreamResult) and stream.schema == schema
         assert list(stream.iter_rows()) == [(1,), (2,)]
@@ -449,4 +449,4 @@ def test_a_bigquery_column_with_no_arrow_type_is_refused_by_name():
 
     driver = _bigquery([SchemaField("span", "INTERVAL")], [], [], [])
     with pytest.raises(ValueError, match="span INTERVAL"):
-        asyncio.run(driver.open_stream(native("SELECT span FROM t")))
+        asyncio.run(driver.open_stream(authored("SELECT span FROM t")))

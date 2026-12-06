@@ -221,7 +221,8 @@ class _FakeEngine(RegisteredNames):
         self.count = count
         self.sqls: list[str] = []
 
-    async def execute_engine(self, sql, *args, **kwargs):
+    async def execute_engine(self, statement, *args, **kwargs):
+        sql = self.ran(statement)
         from provisa.executor.result import QueryResult
 
         self.sqls.append(sql)

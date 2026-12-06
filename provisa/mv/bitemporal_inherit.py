@@ -254,7 +254,7 @@ async def inherited_build(
     if build.scoped and build.select is not None:
         assert existing is not None  # a scoped build reads a log that exists
         shape = await engine.execute_engine(
-            engine.render(shape_probe(build.select)),
+            shape_probe(build.select),
             authorization=authorization,
         )
         managed = {c for c, _ in system_columns_ddl(_spec(mv))}

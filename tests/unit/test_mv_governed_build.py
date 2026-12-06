@@ -306,14 +306,15 @@ class _StagingEngine(_Engine):
 
     def __init__(self) -> None:
         self.landed: list[dict] = []
-        self.ran: list[str] = []
+        self.runs: list[str] = []
 
     async def land_source_table(self, **kw):
         self.landed.append(kw)
         return f"{kw['schema']}.{kw['table']}"
 
-    async def execute_engine(self, sql, **_kw):
-        self.ran.append(sql)
+    async def execute_engine(self, statement, **_kw):
+        sql = self.ran(statement)
+        self.runs.append(sql)
         return SimpleNamespace(column_names=["id", "home"], column_types=["INTEGER", "VARCHAR"])
 
 
@@ -360,6 +361,6 @@ async def test_a_source_that_reports_no_types_takes_its_shape_from_the_engine(pi
     pipeline.route = Route.DIRECT
     engine = _StagingEngine()
     await view_build_sql(_view(), engine)
-    assert engine.ran == ["SELECT * FROM (SELECT id, home FROM governed) AS _shape LIMIT 0"]
+    assert engine.runs == ["SELECT * FROM (SELECT id, home FROM governed) AS _shape LIMIT 0"]
     assert pipeline.routed[-1][2]["route_hint"] == "engine"
     assert engine.landed[0]["columns"] == [("id", "integer"), ("home", "text")]

@@ -72,14 +72,14 @@ class _Runtime(EngineRuntime):
         self.analyzed: list[tuple[str | None, str, str]] = []
         self.rows: list[tuple] = []
 
-    async def execute_engine(self, sql: str, *args: Any, **kwargs: Any) -> QueryResult:
+    async def execute_engine(self, statement: Any, *args: Any, **kwargs: Any) -> QueryResult:
         del args, kwargs
-        self.statements.append(sql)
+        self.statements.append(self._statement(statement).text)
         return QueryResult(rows=list(self.rows), column_names=[])
 
-    def execute_engine_stream(self, sql: str, *args: Any, **kwargs: Any) -> tuple[Any, Any]:
+    def execute_engine_stream(self, statement: Any, *args: Any, **kwargs: Any) -> tuple[Any, Any]:
         del args, kwargs
-        self.statements.append(sql)
+        self.statements.append(self._statement(statement).text)
         return object(), iter(pa.Table.from_pylist([{"id": 1}]).to_batches())
 
     async def analyze_landed_table(self, *, catalog: str | None, schema: str, table: str) -> None:
@@ -203,7 +203,8 @@ async def test_a_refresh_names_its_preflight_inputs_as_the_view_does(monkeypatch
     # The one pipeline's plan for the view reads its served input at its replica (the
     # transpile seam); the build hands that statement on (REQ-1922).
     build_through_a_stand_in_pipeline(
-        monkeypatch, lambda view: rt.engine_physical(sqlglot.parse_one(view.sql, read="postgres"))
+        monkeypatch,
+        lambda view: rt.render(rt.engine_physical(sqlglot.parse_one(view.sql, read="postgres"))),
     )
     select = await _build_refresh_sql(mv, rt)
     assert "org_acme_replicas" in select.sql()
