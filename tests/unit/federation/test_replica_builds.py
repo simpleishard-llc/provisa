@@ -28,6 +28,7 @@ from provisa.federation.data_replicator import (
 )
 from provisa.federation.replica_address import ReplicaAddress, replica_table_name
 from provisa.scheduler.executor import PER_WORKER_JOB_IDS, runs_in_every_worker
+from provisa.transpiler.bind_style import DOLLAR
 
 pytestmark = pytest.mark.unit
 
@@ -657,7 +658,7 @@ def _delta_state(backend):
         config=SimpleNamespace(sources=[source], tables=[_delta_table()]),
         federation_engine=SimpleNamespace(engine=eng),
         tenant_db=_Db(),
-        source_pools=SimpleNamespace(has=lambda _id: True),
+        source_pools=SimpleNamespace(bind_style=lambda _sid: DOLLAR, has=lambda _id: True),
     )
 
 

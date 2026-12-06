@@ -37,6 +37,7 @@
     "asOfHint": "संस्करण रखने वाले हर रिलेशन पर as_of लिखता है: उसे वैसे पढ़ें जैसा वह इस समय था",
     "asRecordedLabel": "इस समय दर्ज",
     "asRecordedHint": "संस्करण रखने वाले हर रिलेशन पर as_recorded लिखता है: उसे वैसे पढ़ें जैसा Provisa ने तब दर्ज किया था, बाद के सुधारों से पहले",
-    "boundParams": "अगले रन से बँधा: {{values}}"
+    "boundParams": "अगले रन से बँधा: {{values}}",
+    "convertToApi": "API में बदलें"
   }
 }

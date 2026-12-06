@@ -19,9 +19,14 @@ import grpc
 import grpc.aio
 import pytest
 
+from tests.sql_text import compiled_query
 from provisa.executor.result import QueryResult
 from provisa.grpc.server import ProvisaServicer, _nodes_field, _rpc_role
+from tests.bound_statements import native
 from tests.role_state import RoleState
+
+#: The DIRECT plan's statement as the terminal writes it for the source's driver (REQ-913).
+_ORDERS = native("SELECT id, amount FROM orders")
 
 
 class TestRpcRole:
@@ -147,7 +152,7 @@ class TestHandleQuery:
             ),
             patch(
                 "provisa.api.generated_plan.compile_generated_graphql",
-                return_value=[SimpleNamespace(sql="SELECT id, amount FROM orders", params=[])],
+                return_value=[compiled_query("SELECT id, amount FROM orders", params=[])],
             ),
             patch(
                 "provisa.pgwire._pipeline._govern_and_route_compiled",
@@ -192,7 +197,7 @@ class TestHandleQuery:
             ) as lowering,
             patch(
                 "provisa.api.generated_plan.compile_generated_graphql",
-                return_value=[SimpleNamespace(sql="SELECT id, amount FROM orders", params=[])],
+                return_value=[compiled_query("SELECT id, amount FROM orders", params=[])],
             ),
             patch(
                 "provisa.pgwire._pipeline._govern_and_route_compiled",
@@ -248,7 +253,7 @@ class TestHandleQuery:
             ),
             patch(
                 "provisa.api.generated_plan.compile_generated_graphql",
-                return_value=[SimpleNamespace(sql="SELECT id, amount FROM orders", params=[])],
+                return_value=[compiled_query("SELECT id, amount FROM orders", params=[])],
             ),
             patch(
                 "provisa.pgwire._pipeline._govern_and_route_compiled",
@@ -301,7 +306,7 @@ class TestHandleQuery:
             ),
             patch(
                 "provisa.api.generated_plan.compile_generated_graphql",
-                return_value=[SimpleNamespace(sql="SELECT id, amount FROM orders", params=[])],
+                return_value=[compiled_query("SELECT id, amount FROM orders", params=[])],
             ),
             patch(
                 "provisa.pgwire._pipeline._govern_and_route_compiled",
@@ -352,6 +357,8 @@ class TestHandleQuery:
             source_id="pg1",
             sql="SELECT id, amount FROM orders",
             exec_params=None,
+            # REQ-913: the DIRECT statement written for the source's driver at the terminal.
+            bound_statement=lambda pools, values=None: _ORDERS,
             audit_written=False,
             audit=MagicMock(),
             # The DIRECT terminal consults the response cache (REQ-544): an un-hinted plan.
@@ -376,7 +383,7 @@ class TestHandleQuery:
             ),
             patch(
                 "provisa.api.generated_plan.compile_generated_graphql",
-                return_value=[SimpleNamespace(sql="SELECT id, amount FROM orders", params=[])],
+                return_value=[compiled_query("SELECT id, amount FROM orders", params=[])],
             ),
             patch(
                 "provisa.pgwire._pipeline._govern_and_route_compiled",
@@ -418,9 +425,7 @@ class TestHandleQuery:
 
             # The correct native-execute terminal was called instead, against the DIRECT plan's
             # own source/sql/params.
-            mock_execute_native.assert_awaited_once_with(
-                state.source_pools, "pg1", "SELECT id, amount FROM orders", []
-            )
+            mock_execute_native.assert_awaited_once_with(state.source_pools, "pg1", _ORDERS)
             mock_finalize_audit.assert_awaited_once_with(fake_plan, 200, state)
 
     @pytest.mark.asyncio
@@ -459,6 +464,8 @@ class TestHandleQuery:
             source_id="pg1",
             sql="SELECT id, amount FROM orders",
             exec_params=None,
+            # REQ-913: the DIRECT statement written for the source's driver at the terminal.
+            bound_statement=lambda pools, values=None: _ORDERS,
             audit_written=False,
             audit=MagicMock(),
             # The DIRECT terminal consults the response cache (REQ-544): an un-hinted plan.
@@ -482,7 +489,7 @@ class TestHandleQuery:
             ),
             patch(
                 "provisa.api.generated_plan.compile_generated_graphql",
-                return_value=[SimpleNamespace(sql="SELECT id, amount FROM orders", params=[])],
+                return_value=[compiled_query("SELECT id, amount FROM orders", params=[])],
             ),
             patch(
                 "provisa.pgwire._pipeline._govern_and_route_compiled",
@@ -513,9 +520,7 @@ class TestHandleQuery:
             ]
 
             # The streaming terminal was used, not the fully-buffering one.
-            state.source_pools.open_stream.assert_awaited_once_with(
-                "pg1", "SELECT id, amount FROM orders", []
-            )
+            state.source_pools.open_stream.assert_awaited_once_with("pg1", _ORDERS)
             mock_execute_native.assert_not_awaited()
             mock_execute_plan.assert_not_awaited()
             fake_stream.close.assert_awaited_once()

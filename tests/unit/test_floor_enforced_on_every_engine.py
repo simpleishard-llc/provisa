@@ -30,7 +30,8 @@ import pytest
 
 from provisa.core.models import Source, SourceType
 from provisa.federation.engine import build_engine
-from provisa.federation.replica_address import ReplicaRoutes, address_replicas
+from provisa.federation.replica_address import ReplicaRoutes
+from tests.helpers import addressed_sql as address_replicas
 from provisa.federation.replica_routing import replica_routes
 from provisa.federation.strategy import Strategy, federate
 from tests.helpers import no_engine_store, no_promoted_tables

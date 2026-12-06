@@ -35,15 +35,26 @@ if TYPE_CHECKING:
     from provisa.core.database import Connection
 
 
-def validate_expression(expression: str) -> None:  # REQ-1317
-    """A metric expression must parse as SQL and contain at least one aggregate function."""
+def _is_aggregate(node: exp.Expr) -> bool:
+    """An aggregate function, or a ``metric('name')`` reference to a metric (REQ-1318): every
+    metric is itself an aggregate, so referencing one aggregates. The name resolves, and a cycle
+    is refused, where the save derives the metric's domains (``metric_read_tables``)."""
+    if isinstance(node, exp.AggFunc):
+        return True
+    return isinstance(node, exp.Anonymous) and node.name.lower() == "metric"
+
+
+def validate_expression(expression: str) -> None:  # REQ-1317, REQ-1318
+    """A metric expression must parse as SQL and contain at least one aggregate function or
+    ``metric('name')`` reference."""
     try:
         tree = sqlglot.parse_one(expression)
     except SqlglotError as e:
         raise ValueError(f"metric expression {expression!r} does not parse: {e}") from e
-    if not any(isinstance(node, exp.AggFunc) for node in tree.walk()):
+    if not any(_is_aggregate(node) for node in tree.walk()):
         raise ValueError(
-            f"metric expression {expression!r} must contain at least one aggregate function"
+            f"metric expression {expression!r} must contain at least one aggregate function "
+            "or metric('name') reference"
         )
 
 

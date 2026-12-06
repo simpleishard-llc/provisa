@@ -1735,12 +1735,16 @@ async def _maybe_invoke_metric_call(
     if metric is None or role_id not in metric.visible_to:
         raise ValueError(f"Unknown metric: {name!r}")
 
-    from provisa.compiler.metric_expand import metric_semantic_sql
+    from provisa.compiler.metric_expand import metric_semantic_statement
+    from provisa.compiler.params import bound_statement
     from provisa.pgwire._pipeline import _govern_and_route_compiled, _execute_plan
 
-    sql = metric_semantic_sql(name, dims)
     plan = await _govern_and_route_compiled(
-        sql, role_id, buffered=True, cache_hint=NO_CACHE_HINT, sdl_joins=False
+        bound_statement(metric_semantic_statement(name, dims), []),
+        role_id,
+        buffered=True,
+        cache_hint=NO_CACHE_HINT,
+        sdl_joins=False,
     )
     result = await _execute_plan(plan)
     return list(result.column_names), [list(row) for row in result.rows]
@@ -1950,19 +1954,17 @@ async def _execute_cypher(
         sql_ast = apply_graph_rewrites(sql_ast, graph_vars, label_map)
         sql_ast = seam.expand(sql_ast, label_map, model_map, temp)
 
-        try:
-            sql_str = sql_ast.sql(dialect="postgres")
-        except Exception as exc:
-            raise RuntimeError(f"SQL generation failed: {exc}") from exc
+        # REQ-913: the semantic statement stays the tree the translator built; the pipeline
+        # governs it as it is, never a parse of its text.
+        semantic = make_semantic_sql(sql_ast, ctx)
 
-        semantic = make_semantic_sql(sql_str, ctx)
         # REQ-2168: a command composed in the statement runs now, as the role, and its rows take
         # its place. Its argument values are in the statement, so it is never kept.
         composed = calls_commands(semantic)
         if composed:
             semantic = await put_command_rows(semantic, role_id, app_state)
         translation = CypherTranslation(
-            semantic_sql=semantic,
+            semantic=semantic,
             ordered_params=tuple(ordered_params),
             param_names=tuple(param_names),
             graph_vars=graph_vars,
@@ -1970,7 +1972,7 @@ async def _execute_cypher(
         if not composed and not involved:
             kept.record(translation)
 
-    semantic_sql, graph_vars = translation.semantic_sql, translation.graph_vars
+    graph_vars = translation.graph_vars
     try:
         resolved_params = translation.bind(parameters)
     except CypherParamError as exc:
@@ -1982,9 +1984,8 @@ async def _execute_cypher(
     # needs a first, un-buffered pass to keep it off the engine (github.com/simpleishard-llc/provisa/
     # issues/123), nor a DIRECT terminal of its own with its own cache read and write.
     plan = await _govern_and_route_compiled(
-        semantic_sql,
+        translation.statement(resolved_params),
         role_id,
-        exec_params=resolved_params or None,
         deliver=deliver,
         buffered=True,
         # REQ-544: the Cypher request's own `// @provisa cache` opt-in.
@@ -2043,9 +2044,9 @@ async def _execute_write_cypher(
         columns, rows, _ = await _execute_cypher(query, params, role_id, include_ops=include_ops)
         return columns, rows
 
-    async def _write(sql: str, bound: list) -> tuple[list[str], list[list[Any]], int | None]:
+    async def _write(statement: Any, bound: list) -> tuple[list[str], list[list[Any]], int | None]:
         # The one governed write statement every graph front door makes (REQ-2074).
-        result = await governed_statement(sql, bound, role_id, app_state)
+        result = await governed_statement(statement, bound, role_id, app_state)
         return result.column_names, [list(row) for row in result.rows], result.rowcount
 
     try:

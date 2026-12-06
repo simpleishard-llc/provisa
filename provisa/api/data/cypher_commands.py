@@ -26,7 +26,6 @@ from __future__ import annotations
 import json
 from typing import Any, TypeVar, cast
 
-import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.api.errors import ApiError
@@ -83,9 +82,18 @@ def expand_functions(sql_ast: _E, role_id: str, state: Any) -> _E:
     return cast(_E, sql_ast.transform(_put))
 
 
-def calls_commands(sql: str) -> bool:
+def _command_calls(tree: exp.Expr) -> list[exp.Table]:
+    """The composed command calls of ``tree``: each relation that is the marker table function."""
+    return [
+        table
+        for table in tree.find_all(exp.Table)
+        if isinstance(table.this, exp.Anonymous) and table.this.name.upper() == CALL_MARKER.upper()
+    ]
+
+
+def calls_commands(tree: exp.Expr) -> bool:
     """Whether the statement holds a composed command call to put in place."""
-    return CALL_MARKER.lower() in sql.lower()
+    return bool(_command_calls(tree))
 
 
 def _sql_type(values: list[Any]) -> exp.DataType:
@@ -177,20 +185,18 @@ def _check_yields(called: str, command: dict, yields: list[str]) -> None:
         )
 
 
-async def put_command_rows(sql: str, role_id: str, state: Any) -> str:
-    """``sql`` with each composed command call replaced by the command's rows, the command run
-    once per call through the one executor as ``role_id``."""
+async def put_command_rows(tree: exp.Expr, role_id: str, state: Any) -> exp.Expr:
+    """``tree`` with each composed command call replaced by the command's rows, the command run
+    once per call through the one executor as ``role_id``. The calls are replaced in ``tree``
+    itself (REQ-913: the statement stays a tree), which is returned."""
     from provisa.api.data.action_exec import (
         bind_command_args,
         command_named,
         invoke_tracked_function,
     )
 
-    tree = sqlglot.parse_one(sql, read="postgres")
-    for table in list(tree.find_all(exp.Table)):
+    for table in _command_calls(tree):
         marker = table.this
-        if not isinstance(marker, exp.Anonymous) or marker.name.upper() != CALL_MARKER.upper():
-            continue
         called, yields_json, values_json = (a.this for a in marker.expressions)
         yields: list[str] = json.loads(yields_json)
         name = command_named(state, role_id, "cypher", called)
@@ -202,7 +208,9 @@ async def put_command_rows(sql: str, role_id: str, state: Any) -> str:
             # REQ-2001: a VOID command's call yields nothing and keeps every row: one row of
             # no column the statement reads.
             keep = exp.select(exp.alias_(exp.Literal.number(1), "_void"))
-            table.replace(exp.Subquery(this=keep, alias=exp.TableAlias(this=table.alias_or_name)))
+            # REQ-913: named by the call's own alias Identifier, as a parse of the text names it.
+            alias = exp.TableAlias(this=table.args["alias"].this.copy())
+            table.replace(exp.Subquery(this=keep, alias=alias))
             continue
         returned = set(rows[0]) if rows else set(yields)
         missing = [c for c in yields if c not in returned]
@@ -215,4 +223,4 @@ async def put_command_rows(sql: str, role_id: str, state: Any) -> str:
                 reason="yield_not_returned",
             )
         table.replace(_relation(command, rows, yields, table.args["alias"].copy()))
-    return tree.sql(dialect="postgres")
+    return tree

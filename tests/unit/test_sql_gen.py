@@ -132,7 +132,7 @@ class TestViewSqlPhysicalRewrite:
     """
 
     def test_plain_rewrite_resolves_unquoted_semantic_ref(self, schema_and_ctx):
-        from provisa.compiler.sql_rewrite import rewrite_semantic_to_catalog_physical
+        from tests.sql_text import rewrite_semantic_to_catalog_physical
 
         _, ctx = schema_and_ctx
         sql = "SELECT id FROM sales.orders"
@@ -141,10 +141,7 @@ class TestViewSqlPhysicalRewrite:
         assert '"sales_pg"."public"."orders"' in out
 
     def test_normalize_then_rewrite_resolves_unquoted_ref(self, schema_and_ctx):
-        from provisa.compiler.sql_rewrite import (
-            normalize_table_refs,
-            rewrite_semantic_to_catalog_physical,
-        )
+        from tests.sql_text import normalize_table_refs, rewrite_semantic_to_catalog_physical
 
         _, ctx = schema_and_ctx
         sql = "SELECT id FROM sales.orders"
@@ -153,10 +150,7 @@ class TestViewSqlPhysicalRewrite:
         assert '"sales_pg"."public"."orders"' in out
 
     def test_quoted_physical_ref_still_catalog_qualified(self, schema_and_ctx):
-        from provisa.compiler.sql_rewrite import (
-            normalize_table_refs,
-            rewrite_semantic_to_catalog_physical,
-        )
+        from tests.sql_text import normalize_table_refs, rewrite_semantic_to_catalog_physical
 
         _, ctx = schema_and_ctx
         sql = 'SELECT id FROM "public"."orders"'
@@ -169,7 +163,7 @@ class TestViewSqlPhysicalRewrite:
         Postgres folds the unquoted qualifier to lowercase and it no longer matches the
         quoted, case-preserved alias ("missing FROM-clause entry for table ...").
         """
-        from provisa.compiler.sql_rewrite import normalize_table_refs
+        from tests.sql_text import normalize_table_refs
 
         _, ctx = schema_and_ctx
         sql = 'SELECT custRef."id" FROM customers AS custRef'
@@ -186,7 +180,7 @@ class TestViewSqlPhysicalRewrite:
         """
         import sqlglot
 
-        from provisa.compiler.sql_rewrite import normalize_table_refs
+        from tests.sql_text import normalize_table_refs
 
         _, ctx = schema_and_ctx
         sql = (

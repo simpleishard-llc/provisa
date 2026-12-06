@@ -26,11 +26,15 @@ from typing import Any
 
 from provisa.executor.drivers.pooled import SingleStatementConnectionDriver, run_dbapi
 from provisa.executor.result import QueryResult
+from provisa.transpiler.bind_style import PYFORMAT, BoundStatement
 
 
 class HiveDriver(SingleStatementConnectionDriver):
     """impyla is DB-API ``threadsafety = 1``: a connection per statement, from the pool (see
     ``pooled``)."""
+
+    #: REQ-913: impyla's ``paramstyle`` is pyformat, ``%(pN)s`` by name.
+    bind_style = PYFORMAT
 
     def __init__(self) -> None:
         self._extra: dict[str, str] = {}
@@ -74,8 +78,8 @@ class HiveDriver(SingleStatementConnectionDriver):
             _open, min_pool=min_pool, max_pool=max_pool, name=f"hive:{host}:{port}/{database}"
         )
 
-    def _run(self, conn: Any, sql: str, params: list | None) -> QueryResult:
-        return run_dbapi(conn, sql, params, lambda cur: cur.cancel_operation)
+    def _run(self, conn: Any, statement: BoundStatement) -> QueryResult:
+        return run_dbapi(conn, statement, self.bind_style, lambda cur: cur.cancel_operation)
 
     def _stream_cancel(self, conn: Any, cursor: Any) -> None:
         cursor.cancel_operation()  # impyla's cancel of the running HiveServer2 operation

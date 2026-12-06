@@ -2087,6 +2087,42 @@ async def list_term_tables(request: Request, term_id: int) -> list[dict]:
     return [t for t in grounds if reader.column(t["table_id"], None)]
 
 
+@router.get("/terms/{term_id}/class-tables")
+async def list_class_tables(request: Request, term_id: int) -> list[dict]:
+    """For each table the caller is served, whether the term can be its Class and the columns
+    that block it (REQ-2141 amended 2026-12-05): the term editor offers Grounded in tables on the
+    rule the grounding itself is refused by. ``groundable`` is the answer; ``blocking`` names only
+    the columns the caller reads (REQ-2152), and ``unread`` counts the others."""
+    _require_glossary_read(request)
+    require_active_org_id(request)
+    from provisa.api.admin.read_rights import reader_for_request
+
+    reader = reader_for_request(request)
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        _conn = cast("Connection", conn)
+        await _require_term_readable(_conn, term_id, request)
+        try:
+            found = await glossary_repo.class_tables(_conn, term_id)
+        except glossary_repo.TermNotFound as exc:
+            raise ApiError(404, "glossary.term_not_found", str(exc)) from exc
+    out = []
+    for t in found:
+        if not reader.column(t["table_id"], None):
+            continue
+        told = [c for c in t["blocking"] if reader.column(c["table_id"], c["column_name"])]
+        out.append(
+            {
+                "table_id": t["table_id"],
+                "keyed": t["keyed"],
+                "groundable": t["keyed"] and not t["blocking"],
+                "blocking": told,
+                "unread": len(t["blocking"]) - len(told),
+            }
+        )
+    return out
+
+
 @router.post("/terms/{term_id}/tables")
 async def add_term_table(request: Request, term_id: int) -> dict:
     _require_glossary_rw(request)

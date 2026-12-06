@@ -30,7 +30,7 @@
       "contextHealth": "Vea de un vistazo el estado de la capa de contexto y apruebe los términos pendientes de revisión.",
       "glossary": "Lea los términos aprobados del glosario, de la A a la Z o por dominio.",
       "ontology": "Edite la ontología: sus clases, propiedades y conceptos, y cómo se asignan a las tablas.",
-      "contextMetrics": "Lea las métricas definidas en el modelo. Las métricas se editan en Derivados.",
+      "contextMetrics": "Lea las métricas definidas en el modelo. Las métricas se editan en Datos.",
       "contextTags": "Lea las etiquetas y los objetos a los que se aplica cada una. Las etiquetas se editan en Administración.",
       "contextClassification": "Vea los tipos de datos que clasifica el perfilador y dónde se detectó cada tipo.",
       "contextSync": "Mantenga los catálogos y sistemas externos sincronizados con Provisa, y vea cuándo se actualizó cada uno por última vez.",

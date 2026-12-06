@@ -23,12 +23,33 @@ import asyncio
 from collections.abc import Iterator
 from typing import Any
 
+from provisa.transpiler.bind_style import BIGQUERY, BoundStatement
 from provisa.executor.drivers.arrow_result import source_arrow_result
 from provisa.executor.drivers.base import DirectDriver
 from provisa.executor.result import QueryResult
 
 
+def _job_config(statement: BoundStatement) -> Any:  # noqa: ANN401 — a QueryJobConfig, or None
+    """The statement's values as BigQuery query parameters, each typed by its value as the
+    client's DB-API types it (``scalar_to_query_parameter``); None for a statement with none."""
+    text, *values = statement.args(BIGQUERY)
+    del text
+    if not values:
+        return None
+    from google.cloud import bigquery
+    from google.cloud.bigquery.dbapi._helpers import scalar_to_query_parameter
+
+    (named,) = values
+    assert isinstance(named, dict)  # BIGQUERY binds by name (BoundStatement.parameters)
+    return bigquery.QueryJobConfig(
+        query_parameters=[scalar_to_query_parameter(v, name=k) for k, v in named.items()]
+    )
+
+
 class BigQueryDriver(DirectDriver):
+    #: REQ-913: BigQuery's named query parameters, ``@pN``, sent typed beside the statement.
+    bind_style = BIGQUERY
+
     def __init__(self) -> None:
         self._client: Any = None
         self._extra: dict[str, str] = {}
@@ -76,13 +97,14 @@ class BigQueryDriver(DirectDriver):
 
         self._client = await asyncio.to_thread(_open)
 
-    async def execute(self, sql: str, params: list | None = None) -> QueryResult:
-        del params  # BigQuery read SQL arrives fully formed from the governed pipeline
+    async def execute(self, statement: BoundStatement) -> QueryResult:
+        config = _job_config(statement)
 
         def _run() -> QueryResult:
             # REQ-2194: the job's result through the client's Arrow interface (the Storage Read
             # API where the result spans more than its first page), never its rows.
-            return source_arrow_result(self._client.query(sql).to_arrow())
+            job = self._client.query(statement.text, job_config=config)
+            return source_arrow_result(job.to_arrow())
 
         return await asyncio.to_thread(_run)
 
@@ -90,10 +112,10 @@ class BigQueryDriver(DirectDriver):
     def supports_streaming(self) -> bool:  # REQ-1190
         return True
 
-    async def open_stream(self, sql: str, params: list | None = None) -> Any:  # REQ-1190, REQ-2194
+    async def open_stream(self, statement: BoundStatement) -> Any:  # REQ-1190, REQ-2194
         """The result a batch at a time, as the record batches the job's row iterator yields
         (``to_arrow_iterable``), one page at a time; ``job.cancel()`` stops a job still running."""
-        del params  # BigQuery read SQL arrives fully formed from the governed pipeline
+        config = _job_config(statement)
         from provisa.core.ir_arrow import column_values
         from provisa.executor.drivers.cursor_stream import ArrowCursorStream
 
@@ -102,7 +124,7 @@ class BigQueryDriver(DirectDriver):
             raise RuntimeError("BigQueryDriver is not connected")
         return ArrowCursorStream(
             open_cursor=lambda: _JobCursor(client),
-            execute=lambda cur: cur.execute(sql),
+            execute=lambda cur: cur.execute(statement.text, config),
             cancel=lambda cur: cur.cancel(),
             to_rows=lambda batch: list(zip(*(column_values(c) for c in batch.columns))),
         )
@@ -130,10 +152,10 @@ class _JobCursor:
         self.description: list[tuple[str]] | None = None
         self.schema: Any = None
 
-    def execute(self, sql: str) -> None:
+    def execute(self, sql: str, config: Any) -> None:  # noqa: ANN401 — a QueryJobConfig, or None
         from google.cloud.bigquery._pandas_helpers import bq_to_arrow_field
 
-        self._job = self._client.query(sql)
+        self._job = self._client.query(sql, job_config=config)
         result = self._job.result()
         if not result.schema:
             return

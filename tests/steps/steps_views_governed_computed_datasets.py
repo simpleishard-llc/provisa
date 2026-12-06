@@ -38,7 +38,7 @@ from provisa.compiler.schema_gen import SchemaInput, generate_schema
 from provisa.compiler.sql_gen import ColumnRef, CompiledQuery
 from provisa.mv.models import JoinPattern, MVDefinition, MVStatus, TableIdentity
 from provisa.mv.registry import MVRegistry
-from provisa.mv.view_reinject import reinject
+from tests.sql_text import reinject
 from provisa.compiler.sql_types import CompilationContext, TableMeta
 
 # ---------------------------------------------------------------------------

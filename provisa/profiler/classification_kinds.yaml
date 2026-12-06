@@ -30,6 +30,8 @@
 #   threshold    the share of tested values that must pass
 #   term         the glossary Property term an accepted suggestion links the column to
 #   mask_preset  an id of provisa/security/mask_presets.py (sensitive kinds only)
+#   whole_value_only  optional: the kind is read from whole values only, never searched for inside
+#                text (the free-text name and address kinds, whose shape is any run of words)
 #
 # Sensitive kinds come first: where several kinds pass, the first is the column's plausible type.
 
@@ -348,6 +350,71 @@ kinds:
     term: ip address
     mask_preset: all_but_last4
 
+  # Names and addresses (REQ-2147, amended 2026-12-05): free text, so their share that must pass is
+  # lower than the identifier kinds' 90%. A name that is also a word or a place (Rose, Paris, Will)
+  # passes alone; a column is judged on its share, never on one value.
+  - id: first_name
+    label: First name
+    noun: a first name
+    passes: are known given names (Wikidata, any language)
+    sensitive: true
+    test: reference:given_names
+    families: [text]
+    threshold: 0.8
+    term: first name
+    mask_preset: all_but_last4
+
+  - id: last_name
+    label: Last name
+    noun: a last name
+    passes: are known family names (Wikidata, any language; US Census)
+    sensitive: true
+    test: reference:family_names
+    families: [text]
+    threshold: 0.8
+    term: last name
+    mask_preset: all_but_last4
+
+  - id: full_name
+    label: Full name
+    noun: a person's full name
+    passes: are two to four words, a known given name first and a known family name last (or the family name first, then a comma), with no word of an organisation's name
+    sensitive: true
+    # Two to four words of letters, each word allowed an apostrophe, a dot or a hyphen inside or after.
+    pattern: '[^\W\d_](?:[^\W\d_]|[''’.-])*(?:,? +[^\W\d_](?:[^\W\d_]|[''’.-])*){1,3}'
+    check: full_name
+    whole_value_only: true
+    families: [text]
+    threshold: 0.7
+    term: full name
+    mask_preset: all_but_last4
+
+  - id: street_address
+    label: Street address
+    noun: a street address
+    passes: are a house number and a street name of the shipped street-type list (USPS suffixes; the common European forms), a unit allowed
+    sensitive: true
+    pattern: '[\w''’.,/#° -]+'
+    check: street_address
+    whole_value_only: true
+    families: [text]
+    threshold: 0.7
+    term: street address
+    mask_preset: all_but_last4
+
+  - id: postal_address
+    label: Postal address
+    noun: a postal address
+    passes: are a street address followed by a postal code or a known city
+    sensitive: true
+    pattern: '[\w''’.,/#°\n -]+'
+    check: postal_address
+    whole_value_only: true
+    families: [text]
+    threshold: 0.7
+    term: postal address
+    mask_preset: all_but_last4
+
   - id: country
     label: Country name
     noun: a country
@@ -397,3 +464,27 @@ kinds:
     families: [text]
     threshold: 0.9
     term: city
+
+  - id: guid
+    label: GUID / UUID
+    noun: a GUID
+    passes: have the 8-4-4-4-12 hexadecimal GUID form
+    sensitive: false
+    # An identifier, a key to join on: braces optional, either case.
+    pattern: '(?:\{[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})'
+    ignore_case: true
+    families: [text]
+    threshold: 0.9
+    term: uuid
+
+  - id: street_name
+    label: Street name
+    noun: a street name
+    passes: are street names of the shipped street-type list (USPS suffixes; the common European forms) with no house number
+    sensitive: false
+    pattern: '[\w''’./ -]+'
+    check: street_name
+    whole_value_only: true
+    families: [text]
+    threshold: 0.7
+    term: street name

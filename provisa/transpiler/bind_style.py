@@ -58,7 +58,18 @@ class BindStyle:
     driver formats the statement (pyformat, format) doubles every literal ``%``; SQLAlchemy's
     ``text()`` reads ``:name`` inside quotes too, so its style writes a quoted colon ``\\:``.
     ``literal`` is set for a style whose values are written into the statement as literals by the
-    :func:`execute_immediate` wrapper instead of being sent beside it."""
+    :func:`execute_immediate` wrapper instead of being sent beside it. ``as_list`` is set for a
+    style that writes a parameter by its number but takes the values as a list (DuckDB's ``$N``);
+    ``key`` names the value of parameter ``n`` for a style that takes them by name. ``inline``
+    is set for a driver with no way to send values beside a statement (pyexasol): each value is
+    written into the statement as a literal node of the dialect, and none is sent. ``own`` is set
+    for an engine runtime that binds a parameter as its dialect writes it (``$1`` in DuckDB and
+    PostgreSQL): each parameter is written by the dialect's own generator, the values a list.
+    ``tree`` is set for a driver that reads the statement as a tree (``TREE``): the statement it
+    gets carries a copy of the written tree (:attr:`BoundStatement.tree`) beside its values.
+
+    The escapes are written only into a statement written with values: a driver runs a statement
+    with none as its text, unformatted (:meth:`BoundStatement.args`)."""
 
     name: str
     positional: bool
@@ -66,6 +77,11 @@ class BindStyle:
     percent_escaped: bool = False
     colons_escaped: bool = False
     literal: Callable[[object], str] | None = field(default=None, compare=False)
+    as_list: bool = False
+    key: Callable[[int], str] = field(default=lambda n: f"p{n}", compare=False)
+    inline: bool = False
+    own: bool = False
+    tree: bool = False
 
 
 def _pyformat(n: int, _value: object) -> str:  # object-ok: any bound value
@@ -88,11 +104,17 @@ def _numeric(k: int, _value: object) -> str:  # object-ok: any bound value
     return f":{k}"
 
 
+def _dollar(n: int, _value: object) -> str:  # object-ok: any bound value
+    return f"${n}"
+
+
 #: psycopg and PyAthena: ``%(pN)s`` by name, a literal ``%`` doubled.
 PYFORMAT = BindStyle("pyformat", positional=False, placeholder=_pyformat, percent_escaped=True)
-#: clickhouse-connect's client-side ``%(pN)s`` by name, as the ClickHouse driver writes it today
-#: (no ``%`` doubled).
-CLICKHOUSE_CONNECT = BindStyle("clickhouse_connect", positional=False, placeholder=_pyformat)
+#: clickhouse-connect's client-side ``%(pN)s`` by name: it formats the statement with Python's
+#: ``%`` when values are given, so a literal ``%`` is doubled (``LIKE 'a%'``).
+CLICKHOUSE_CONNECT = BindStyle(
+    "clickhouse_connect", positional=False, placeholder=_pyformat, percent_escaped=True
+)
 #: SQLAlchemy ``text()``: ``:pN`` by name, a colon inside quotes written ``\\:``.
 NAMED = BindStyle("named", positional=False, placeholder=_colon_named, colons_escaped=True)
 #: The Trino client, pyodbc (SQL Server): ``?`` by occurrence.
@@ -101,6 +123,30 @@ QMARK = BindStyle("qmark", positional=True, placeholder=_qmark)
 FORMAT = BindStyle("format", positional=True, placeholder=_format, percent_escaped=True)
 #: python-oracledb: ``:k`` for the k-th occurrence.
 NUMERIC = BindStyle("numeric", positional=True, placeholder=_numeric)
+#: DuckDB: ``$N`` by number, the values a list (``$1`` the first).
+DOLLAR = BindStyle("dollar", positional=False, placeholder=_dollar, as_list=True)
+#: The Databricks SQL connector's native parameters: ``:pN`` by name, read by the server, so a
+#: colon inside a string is the string's.
+DATABRICKS = BindStyle("databricks", positional=False, placeholder=_colon_named)
+#: Neo4j's HTTP API: Cypher's own ``$N`` by number, each value named by its number.
+CYPHER = BindStyle("cypher", positional=False, placeholder=_dollar, key=str)
+
+
+def _at_named(n: int, _value: object) -> str:  # object-ok: any bound value
+    return f"@p{n}"
+
+
+#: BigQuery query parameters: ``@pN`` by name, each sent typed as a ScalarQueryParameter.
+BIGQUERY = BindStyle("bigquery", positional=False, placeholder=_at_named)
+#: pyexasol, which sends no values beside a statement: each value written as a literal.
+INLINE = BindStyle("inline", positional=False, placeholder=_dollar, inline=True)
+#: A native engine runtime (``NativeEngineBackend``): each parameter as the engine's dialect
+#: writes it, the values a list (``$1`` the first).
+DIALECT = BindStyle("dialect", positional=False, placeholder=_dollar, as_list=True, own=True)
+#: A driver that reads the statement as a tree (Qdrant): the statement's tree, each parameter a
+#: ``$N`` node, the values a list (``$1`` the first). Its text is the PostgreSQL ``$N`` render,
+#: for the trace and the span.
+TREE = BindStyle("tree", positional=False, placeholder=_dollar, as_list=True, tree=True)
 
 
 @functools.cache
@@ -125,19 +171,105 @@ def trino_execute_immediate(literal: Callable[[object], str]) -> BindStyle:
 @dataclass(frozen=True)
 class BoundStatement:
     """A statement written for a driver: its text, and its values in the order the driver binds
-    them (by occurrence for a positional style; ``p1`` to ``pN`` for a named one)."""
+    them (by occurrence for a positional style; ``p1`` to ``pN`` for a named one). ``style`` is
+    None for a statement with no values (:meth:`native`)."""
 
     text: str
     values: tuple[object, ...]
-    style: BindStyle
+    style: BindStyle | None
+    #: Writes the statement again from its tree with a tree wrapper applied first (the Oracle
+    #: Arrow cast select, which a driver chooses only once it has described the statement); None
+    #: for a statement with no tree (:meth:`native`).
+    rerender: Callable[[Callable[[exp.Expr], exp.Expr]], BoundStatement] | None = field(
+        default=None, compare=False, repr=False
+    )
+    #: For a ``TREE`` style: a copy of the statement's tree as written, each parameter an
+    #: ``exp.Parameter`` ``$N`` node whose value is ``values[N-1]``. The copy is this statement's
+    #: own, shared with no plan; None for every other style.
+    tree: exp.Expr | None = field(default=None, compare=False, repr=False)
+
+    def wrapped(self, wrap: Callable[[exp.Expr], exp.Expr]) -> BoundStatement:
+        """The statement written again from its tree inside ``wrap`` (a tree wrapper of this
+        module), its values bound as before."""
+        if self.rerender is None:
+            raise TypeError(
+                "a statement written by its author as text has no tree to wrap; it is run as "
+                "written"
+            )
+        return self.rerender(wrap)
+
+    @classmethod
+    def authored(
+        cls,
+        pieces: Sequence[str],
+        values: Sequence[object],  # object-ok: the statement's bound values
+        style: BindStyle,
+    ) -> BoundStatement:
+        """A statement its author wrote in the driver's own SQL around its values: ``pieces`` is
+        the text before the first value, between each two and after the last, each written as
+        the author wrote it (its ``%`` doubled for a style whose driver formats the statement);
+        the k-th value is written in ``style`` between pieces k-1 and k. No text is rewritten:
+        the placeholders are put where the author left them."""
+        if len(pieces) != len(values) + 1:
+            raise ValueError(f"{len(values)} value(s) need {len(values) + 1} pieces of text")
+        if style.inline or style.tree:
+            raise TypeError(
+                f"a {style.name} driver is written for at the one render, from a statement's tree"
+            )
+        if style.colons_escaped and any(":" in piece for piece in pieces):
+            # SQLAlchemy text() reads any :name as a bind, quotes included.
+            raise ValueError(
+                "an authored statement for a named-bind driver holds a colon; it is written for "
+                "the driver at the one render instead (transpile.Lowered.bound)"
+            )
+        if not values:
+            return cls.native(pieces[0])
+        written = [pieces[0].replace("%", "%%") if style.percent_escaped else pieces[0]]
+        for k, (value, piece) in enumerate(zip(values, pieces[1:]), start=1):
+            written.append(style.placeholder(k, value))
+            written.append(piece.replace("%", "%%") if style.percent_escaped else piece)
+        return cls("".join(written), tuple(values), style)
+
+    @classmethod
+    def native(cls, text: str) -> BoundStatement:
+        """A statement with no parameters, written by its author in the driver's own SQL (a
+        catalog listing, SHOW, PRAGMA): run as its text, nothing bound."""
+        return cls(text, (), None)
 
     @property
     def parameters(self) -> list[object] | dict[str, object]:
-        """The values as the driver takes them: a list for a positional style, ``{"pN": value}``
-        for a named one."""
-        if self.style.positional:
+        """The values as the driver takes them: a list for a positional style (or one taking
+        them as a list), ``{"pN": value}`` for a named one."""
+        style = self.style
+        if style is None:
+            raise TypeError("a statement with no values has no parameters to send")
+        if style.positional or style.as_list:
             return list(self.values)
-        return {f"p{n}": value for n, value in enumerate(self.values, start=1)}
+        return {style.key(n): value for n, value in enumerate(self.values, start=1)}
+
+    def read_tree(self, style: BindStyle) -> tuple[exp.Expr, list[object] | None]:
+        """What a driver of a ``TREE`` style reads: the statement's tree and its values as a list
+        (None when it has none). A statement written in another style has no tree and is
+        refused."""
+        if self.tree is None or (self.values and self.style != style):
+            raise TypeError(
+                f"a statement written for {self.style.name if self.style else 'no'} binding "
+                f"was sent to a {style.name} driver"
+            )
+        return self.tree, (list(self.values) if self.values else None)
+
+    def args(self, style: BindStyle) -> tuple[str] | tuple[str, list[object] | dict[str, object]]:
+        """The arguments a driver of ``style`` runs the statement with: its text alone when it
+        has no values (run unformatted), else its text and :attr:`parameters`. A statement
+        written in another style is refused: its placeholders are not the driver's."""
+        if not self.values:
+            return (self.text,)
+        if self.style != style:
+            raise TypeError(
+                f"a statement written for {self.style.name if self.style else 'no'} binding "
+                f"was sent to a {style.name} driver"
+            )
+        return (self.text, self.parameters)
 
 
 # -- writer nodes -------------------------------------------------------------------------------
@@ -181,6 +313,13 @@ class ExecuteImmediate(exp.Expression):
     (:class:`Statement`), its parameters written ``?`` and its values as literals."""
 
     arg_types: ClassVar[dict[str, bool]] = {"this": True}
+
+
+class Explained(exp.Expression):
+    """A statement run as the engine's EXPLAIN of it: ``prefix`` is the dialect's EXPLAIN text
+    (``explain.explain_prefix``), ``this`` the statement (:class:`Statement`)."""
+
+    arg_types: ClassVar[dict[str, bool]] = {"this": True, "prefix": True}
 
 
 # -- wrappers -----------------------------------------------------------------------------------
@@ -244,6 +383,12 @@ def trino_ctas(tree: exp.Expr, table: exp.Table, file_format: str, location: str
     )
 
 
+def explained(tree: exp.Expr, prefix: str) -> Explained:
+    """``tree`` run as the engine's EXPLAIN of it, ``prefix`` the dialect's EXPLAIN
+    (``explain.explain_prefix``): the EXPLAIN ``explain.wrap_explain`` writes."""
+    return Explained(this=Statement(this=tree), prefix=prefix)
+
+
 def execute_immediate(tree: exp.Expr) -> ExecuteImmediate:
     """``tree`` run as Trino's ``EXECUTE IMMEDIATE`` with its values as literals
     (``trino_flight.bound_statement``); written with :func:`trino_execute_immediate`'s style.
@@ -283,38 +428,60 @@ class _Binding:
         self.written: list[object] = []  # positional: each write's value, by write
         self.numbered = False
         self.bare = 0
+        # A statement with no values is run as its text, unformatted (BoundStatement.args).
+        self.percent = style.percent_escaped and bool(self.values)
+        self.colons = style.colons_escaped and bool(self.values)
 
-    def write(self, number: int) -> str:
+    def write(self, number: int, generator: Generator) -> str:
         if not 1 <= number <= len(self.values):
             raise ParametersDoNotFit(
                 f"placeholder ${number} has no value ({len(self.values)} value(s) were sent)"
             )
         value = self.values[number - 1]
+        if self.style.inline:
+            # The value as a literal node of the dialect, written by its generator.
+            return generator.sql(exp.convert(value))
         if not self.style.positional:
             return self.style.placeholder(number, value)
         self.written.append(value)
         return f"{_MARK_OPEN}{len(self.written) - 1}{_MARK_CLOSE}"
 
-    def parameter(self, node: exp.Parameter) -> str:
+    def parameter(self, node: exp.Parameter, generator: Generator) -> str:
         number = node.this
         if not (isinstance(number, exp.Literal) and number.is_int):
             raise ParametersDoNotFit(f"parameter {node.sql(dialect='postgres')} has no number")
         self.numbered = True
         self._unmixed()
-        return self.write(int(number.this))
+        if self.style.own:
+            return self._own(int(number.this), node, generator)
+        return self.write(int(number.this), generator)
 
-    def placeholder(self, node: exp.Placeholder) -> str:
+    def _own(self, number: int, node: exp.Expr, generator: Generator) -> str:
+        """``node`` as the dialect's own generator writes it, its value checked to be given."""
+        if not 1 <= number <= len(self.values):
+            raise ParametersDoNotFit(
+                f"placeholder ${number} has no value ({len(self.values)} value(s) were sent)"
+            )
+        base = type(generator).__bases__[0]
+        handler = base.TRANSFORMS.get(type(node)) or getattr(base, f"{node.key}_sql")
+        return handler(generator, node)
+
+    def placeholder(self, node: exp.Placeholder, generator: Generator) -> str:
         name = node.this
         if isinstance(name, str) and name:
             if not name.isdigit():
                 raise ParametersDoNotFit(f"placeholder :{name} has no number")
             self.numbered = True
             self._unmixed()
-            return self.write(int(name))
+            if self.style.own:
+                return self._own(int(name), node, generator)
+            return self.write(int(name), generator)
         # A bare ``?`` takes the next value, as a positional driver binds it.
         self.bare += 1
         self._unmixed()
-        return self.write(self.bare)
+        if self.style.own:
+            return self._own(self.bare, node, generator)
+        return self.write(self.bare, generator)
 
     def _unmixed(self) -> None:
         if self.numbered and self.bare:
@@ -343,13 +510,12 @@ class _Binding:
 
 
 def _escaped(text: str, binding: _Binding, node: exp.Expr) -> str:
-    style = binding.style
-    if style.percent_escaped and isinstance(node, _PERCENT_LEAVES):
+    if binding.percent and isinstance(node, _PERCENT_LEAVES):
         # The driver formats the statement, so the leaf's own % is written as its escape, %%.
         text = text.replace("%", "%%")
     quoted = not isinstance(node, exp.Identifier) or node.quoted
     is_text = not isinstance(node, exp.Literal) or node.is_string
-    if style.colons_escaped and isinstance(node, _COLON_LEAVES) and quoted and is_text:
+    if binding.colons and isinstance(node, _COLON_LEAVES) and quoted and is_text:
         # SQLAlchemy text() reads :name inside quotes as a bind; \: is its literal colon.
         text = text.replace(":", "\\:")
     return text
@@ -366,12 +532,14 @@ def _leaf_writer(base: type[Generator], cls: type[exp.Expr]) -> Callable[..., st
 
 def _statement_text(self: Any, node: exp.Expr, copy: bool) -> str:  # noqa: ANN401
     """``node`` written as a whole statement by a generator of the same binding: on Trino its
-    routine definitions ahead of it, unless it holds a wrapped statement that writes them."""
+    routine definitions ahead of it, unless it holds a wrapped statement that writes them or is
+    headed by the writer node that does (``pg_forms_geometric.RoutinesHead``)."""
     from provisa.transpiler import pg_forms_geometric
 
     binding: _Binding = self.binding
     text = _generator(binding, self.identify, node).generate(node, copy=copy)
-    if binding.dialect == "trino" and node.find(Statement) is None:
+    headed = isinstance(node, pg_forms_geometric.RoutinesHead)
+    if binding.dialect == "trino" and not headed and node.find(Statement) is None:
         # REQ-913: writer -- a Trino routine definition, which SQLGlot cannot parse or write, is
         # written once at emission ahead of the statement (pg_forms_geometric.routines_head).
         text = pg_forms_geometric.routines_head(node) + text
@@ -396,6 +564,12 @@ def _factored_alias_sql(self: Any, node: FactoredAlias) -> str:  # noqa: ANN401
 
 def _result_property_sql(self: Any, node: ResultProperty) -> str:  # noqa: ANN401
     return f"{self.property_name(node)} = {self.sql(node, 'value')}"
+
+
+def _explained_sql(self: Any, node: Explained) -> str:  # noqa: ANN401
+    # REQ-913: writer -- the dialect's EXPLAIN prefix (explain.explain_prefix), which SQLGlot
+    # cannot write for every engine, written once at emission ahead of its statement.
+    return node.text("prefix") + self.sql(node, "this")
 
 
 def _execute_immediate_sql(self: Any, node: ExecuteImmediate) -> str:  # noqa: ANN401
@@ -423,14 +597,15 @@ def _generator_class(base: type[Generator], percent: bool, colons: bool) -> type
     transforms: dict[type[exp.Expr], Callable[..., str]] = {
         **base.TRANSFORMS,
         **{cls: _leaf_writer(base, cls) for cls in leaves},
-        exp.Parameter: lambda self, e: self.binding.parameter(e),
-        exp.Placeholder: lambda self, e: self.binding.placeholder(e),
+        exp.Parameter: lambda self, e: self.binding.parameter(e, self),
+        exp.Placeholder: lambda self, e: self.binding.placeholder(e, self),
         Statement: _statement_sql,
         Form: _form_sql,
         FactoredAlias: _factored_alias_sql,
         BareIdentifier: lambda _self, e: e.name,
         ResultProperty: _result_property_sql,
         ExecuteImmediate: _execute_immediate_sql,
+        Explained: _explained_sql,
     }
     attributes: dict[str, Any] = {
         "TRANSFORMS": transforms,
@@ -472,7 +647,7 @@ def _writer_of(name: str, tree: exp.Expr) -> tuple[type[Generator], Dialect]:
 
 def _generator(binding: _Binding, identify: Any, tree: exp.Expr) -> Generator:  # noqa: ANN401
     base, dialect = _writer_of(binding.dialect, tree)
-    cls = _generator_class(base, binding.style.percent_escaped, binding.style.colons_escaped)
+    cls = _generator_class(base, binding.percent, binding.colons)
     generator = cls(dialect=dialect, identify=identify)
     generator.binding = binding  # type: ignore[attr-defined]
     return generator
@@ -484,6 +659,8 @@ def bound_text(
     """``tree`` written in ``dialect`` with its parameters in ``style``: the one render's bound
     form (``transpile._written``). The tree is the caller's and is written in place unless it
     still has a parent."""
+    # A tree-reading driver's copy, taken before the render writes the tree in place.
+    copy = tree.copy() if style.tree else None
     binding = _Binding(style, values, dialect)
     holder = _generator(binding, identify, tree)
     text = _statement_text(holder, tree, copy=tree.parent is not None)
@@ -495,5 +672,26 @@ def bound_text(
             raise ParametersDoNotFit(
                 f"{len(values)} value(s) given, but the statement has no placeholder"
             )
-        return BoundStatement(text, tuple(ordered), style)
-    return BoundStatement(text, binding.values, style)
+        return BoundStatement(text, tuple(ordered), style if ordered else None)
+    if style.inline:
+        return BoundStatement(text, (), None)  # the values are written into the text
+    kept = None if copy is None else _parameter_nodes(copy)
+    return BoundStatement(text, binding.values, style if binding.values else None, tree=kept)
+
+
+def _parameter_nodes(tree: exp.Expr) -> exp.Expr:
+    """``tree`` (a copy, changed in place) with each numbered placeholder ``:N`` written as the
+    ``$N`` parameter node of its value. The render of the same statement (:class:`_Binding`) has
+    already refused a placeholder with no number or no value. A bare ``?`` is numbered by where the
+    render writes it, which the tree's own order does not give, so it is refused."""
+    for node in list(tree.find_all(exp.Placeholder)):
+        name = node.this
+        if not (isinstance(name, str) and name):
+            raise ParametersDoNotFit(
+                "a tree-reading driver takes numbered parameters; the statement holds a bare ?"
+            )
+        replacement = exp.Parameter(this=exp.Literal.number(int(name)))
+        if node is tree:
+            return replacement
+        node.replace(replacement)
+    return tree

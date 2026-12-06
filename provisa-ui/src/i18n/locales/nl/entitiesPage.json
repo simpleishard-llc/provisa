@@ -122,6 +122,15 @@
     "linkCount_one": "{{count}} koppeling",
     "linkCount_other": "{{count}} koppelingen",
     "hiddenReferences": "Verwijzingen in domeinen die u niet kunt lezen: {{count}}",
+    "rungCount": "{{rung}}: {{count}}",
+    "rung": {
+      "locator": "Rijlocator {{space}}",
+      "identifier": "Identificatie {{space}}",
+      "key": "Gezaghebbende sleutel {{space}}",
+      "name": "Naamovereenkomst",
+      "probabilistic": "Probabilistische overeenkomst",
+      "unresolved": "Niet opgelost"
+    },
     "edgesTitle": "Randen",
     "edgesIntro": "De geregistreerde relaties die de randen van deze entiteit vastleggen. Randen volgen uit relatiesoorten; wijzig ze op de pagina Relaties.",
     "noEdges": "Geen relatie legt een rand van deze entiteit vast.",

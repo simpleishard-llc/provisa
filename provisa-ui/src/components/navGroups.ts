@@ -55,6 +55,8 @@ export interface DropdownItem {
   // REQ-1327: where the org has regions, the right that opens the entry to read them, a demo
   // sandbox's visitor reading them too (RegionReadableGate).
   regionsCapability?: Capability;
+  // The tour's anchor on the entry's sub-tab (data-tour), for a step that points at it.
+  tour?: string;
 }
 
 /** REQ-1327: the gate of a page every member of the org opens: it asks no right. */
@@ -82,12 +84,36 @@ export function activeGroupId(pathname: string): string | null {
 
 export const NAV_GROUPS: NavGroup[] = [
   {
-    id: "model",
-    labelKey: "navBar.groupModel",
+    // REQ-2259 (amended 2026-12-05, FIVE COMPONENTS IN THE TOP BAR): Data is one group like
+    // Context, its pages as sub-tabs in this order. Derived is no longer a group: its pages are
+    // lifted into Data, so no page sits two levels deep. Page addresses do not change.
+    id: "data",
+    labelKey: "navBar.groupData",
     items: [
+      {
+        to: "/sources",
+        labelKey: "navBar.sources",
+        tour: "nav-sources",
+        capability: "source_registration",
+      },
+      {
+        to: "/tables",
+        labelKey: "navBar.tables",
+        tour: "nav-tables",
+        capability: "table_registration",
+        anyOf: HIDING_RIGHTS,
+      },
+      // Same capability the /relationships route gates on -- an ungated entry led an analyst
+      // straight to "You do not have permission to view this page."
+      {
+        to: "/relationships",
+        labelKey: "navBar.relationships",
+        tour: "nav-relationships",
+        capability: "create_relationship",
+      },
       { to: "/views", labelKey: "navBar.itemViews", capability: "create_view" },
       { to: "/metrics", labelKey: "navBar.itemMetrics", capability: "create_view" }, // REQ-1317
-      // Gated with the rest of the Model group: the endpoints behind Commands require no capability
+      // Gated with the rest of the derived pages: the endpoints behind Commands require no capability
       // of their own, and `admin` is the platform wildcard, so naming it here hid the entry from
       // every org role.
       {
@@ -96,7 +122,7 @@ export const NAV_GROUPS: NavGroup[] = [
         capability: "table_registration",
         orCapability: "command_execution",
       },
-      // REQ-1160/1161: gated with the rest of the Model group. `admin` is the platform wildcard, so
+      // REQ-1160/1161: gated with the rest of the derived pages. `admin` is the platform wildcard, so
       // naming it here hid Lineage from every org role while the endpoint required nothing.
       { to: "/lineage", labelKey: "navBar.itemLineage", capability: "view_governance" },
     ],
@@ -142,7 +168,7 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     // REQ-2259: the context layer -- documents, ontology, glossary, metrics, tags, classification --
     // in one group, in this order. Context Health holds the steward summary and the health
-    // cards. Metrics, Tags and Classification are read-only views; editing stays in Derived and
+    // cards. Metrics, Tags and Classification are read-only views; editing stays in Data and
     // Admin.
     id: "context",
     labelKey: "navBar.groupContext",
@@ -390,15 +416,24 @@ export function entryItem(
   capabilities: string[],
   commercial = true,
 ): DropdownItem | undefined {
-  const reachable = group.items.filter(
+  const reachable = reachableItems(group, capabilities, commercial);
+  const remembered = readLastSubnav()[group.id];
+  return reachable.find((i) => i.to === remembered) ?? reachable[0];
+}
+
+/** The group's items the caller's rights and the deployment open, in the group's order. */
+function reachableItems(
+  group: NavGroup,
+  capabilities: string[],
+  commercial: boolean,
+): DropdownItem[] {
+  return group.items.filter(
     (i) =>
       !i.comingSoon &&
       meetsRequirement(capabilities, i) &&
       !(i.commercial && !commercial) &&
       !(i.installedOnly && commercial),
   );
-  const remembered = readLastSubnav()[group.id];
-  return reachable.find((i) => i.to === remembered) ?? reachable[0];
 }
 
 /** A top-level link of the navigation bar, gated as its route is. */
@@ -409,7 +444,15 @@ export interface NavBarLink extends CapabilityRequirement {
   tour: string;
 }
 
-export type NavBarEntry = NavBarLink | { kind: "group"; group: NavGroup };
+/** A group of the navigation bar. `apart`: drawn set apart at the bar's far right, after a
+ * divider (REQ-2259: Security). */
+export interface NavBarGroup {
+  kind: "group";
+  group: NavGroup;
+  apart?: boolean;
+}
+
+export type NavBarEntry = NavBarLink | NavBarGroup;
 
 function group(id: string): NavGroup {
   const found = NAV_GROUPS.find((g) => g.id === id);
@@ -423,39 +466,13 @@ function group(id: string): NavGroup {
  * the bar shows.
  */
 export const NAV_BAR: NavBarEntry[] = [
-  {
-    kind: "link",
-    to: "/sources",
-    labelKey: "navBar.sources",
-    tour: "nav-sources",
-    capability: "source_registration",
-  },
-  {
-    kind: "link",
-    to: "/tables",
-    labelKey: "navBar.tables",
-    tour: "nav-tables",
-    capability: "table_registration",
-    anyOf: HIDING_RIGHTS,
-  },
-  // Same capability the /relationships route gates on — an ungated link led an analyst straight
-  // to "You do not have permission to view this page."
-  {
-    kind: "link",
-    to: "/relationships",
-    labelKey: "navBar.relationships",
-    tour: "nav-relationships",
-    capability: "create_relationship",
-  },
-  // Maintainer 2026-11-22: build order. Raw data is modeled (Sources, Tables, Relationships),
-  // derived datasets are built (Derived), meaning is attached to both (Context), and products
-  // bundle datasets with their meaning (Products).
-  { kind: "group", group: group("model") },
-  // REQ-2259: the context layer's one group.
+  // REQ-2259 (amended 2026-12-05, TOP BAR ORDER): Data and Context are the providers' workbenches,
+  // Explore is the consumers', and Products sits between them because a product has both sides.
+  // Security is set apart at the far right.
+  { kind: "group", group: group("data") },
   { kind: "group", group: group("context") },
   // REQ-1634: Data Products is a top-level list/detail page. It is its own entry, gated on the data
-  // product read right every standard role but platform_admin holds, so it stays in the bar where
-  // Derived is not drawn.
+  // product read right every standard role but platform_admin holds.
   {
     kind: "link",
     to: "/data-products",
@@ -463,8 +480,8 @@ export const NAV_BAR: NavBarEntry[] = [
     tour: "nav-data-products",
     capability: "data_product_read",
   },
-  { kind: "group", group: group("security") },
   { kind: "group", group: group("explore") },
+  { kind: "group", group: group("security"), apart: true },
 ];
 
 /** Where a bar entry goes for this caller, or `undefined` when the bar does not show it. */
@@ -485,10 +502,14 @@ export function barEntryTarget(
  * Admin, then Docs, which every member opens. No caller lands on a refusal.
  */
 export function landingPath(capabilities: string[], commercial = true): string {
-  // REQ-1327 (amended 2026-11-29): Sources is the bar's first entry, so every role the bar shows
-  // Sources to opens on it; any other role opens on its first entry in bar order.
+  // REQ-1327 (amended 2026-11-29): Sources is the bar's first page, so every role the bar shows
+  // Sources to opens on it; any other role opens on its first page in bar order. The first page
+  // the rights open, never a remembered sub-tab, so Sources is always the page opened on.
   for (const entry of NAV_BAR) {
-    const target = barEntryTarget(entry, capabilities, commercial);
+    const target =
+      entry.kind === "link"
+        ? barEntryTarget(entry, capabilities, commercial)
+        : reachableItems(entry.group, capabilities, commercial)[0]?.to;
     if (target !== undefined) return target;
   }
   // REQ-1469: Billing, shown only where the deployment mounts it, on the org right that owns it.

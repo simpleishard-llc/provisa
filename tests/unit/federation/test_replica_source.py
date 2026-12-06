@@ -14,7 +14,6 @@ import pyarrow as pa
 import pytest
 
 import provisa.api.app  # noqa: F401 -- the API layer says whether the deployment holds many orgs, which reading a source's secrets asks
-
 from provisa.events.source_loader import SourceRowLoader, UnsupportedSourceFetch
 from provisa.federation.data_replicator import (
     EngineCaps,
@@ -32,6 +31,7 @@ from provisa.federation.replica_source import (
     EngineTableSource,
 )
 from provisa.federation.replica_target import PostgresStoreTarget, build_table_name
+from provisa.transpiler.bind_style import DOLLAR
 
 COLUMNS = [("id", "bigint"), ("name", "text")]
 
@@ -125,7 +125,12 @@ async def test_a_document_is_held_whole_and_written_in_bounded_batches():
 
 def _state(*, streams=False):
     return SimpleNamespace(
-        source_pools=SimpleNamespace(has=lambda _id: True, supports_stream=lambda _id: streams),
+        source_pools=SimpleNamespace(
+            bind_style=lambda _sid: DOLLAR,
+            dialect_for=lambda _sid: "postgres",
+            has=lambda _id: True,
+            supports_stream=lambda _id: streams,
+        ),
         source_dialects={"src": "postgres"},
     )
 

@@ -37,6 +37,7 @@
     "asOfHint": "在每个保留版本的关系上写入 as_of：按此时的状态读取",
     "asRecordedLabel": "记录于",
     "asRecordedHint": "在每个保留版本的关系上写入 as_recorded：按 Provisa 当时的记录读取，早于之后的更正",
-    "boundParams": "绑定到下次运行：{{values}}"
+    "boundParams": "绑定到下次运行：{{values}}",
+    "convertToApi": "转换为 API"
   }
 }

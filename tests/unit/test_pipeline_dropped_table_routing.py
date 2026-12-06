@@ -28,21 +28,22 @@ the "_inlined" set used to reduce the routing source set.
 from __future__ import annotations
 
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import sqlglot
-from unittest.mock import AsyncMock, MagicMock, patch
 
-from provisa.federation.replica_address import ReplicaRoutes
 from provisa.api_source.engine_cache import CacheLocation
 from provisa.api_source.models import ApiColumn, ApiColumnType, ParamType
+from provisa.compiler.rls import RLSContext
 from provisa.compiler.sql_gen import CompilationContext
 from provisa.compiler.sql_types import TableMeta
 from provisa.compiler.stage2 import build_governance_context
-from provisa.compiler.rls import RLSContext
-from provisa.pgwire._pipeline import _optimize_and_route
-from provisa.transpiler.router import Route
+from provisa.federation.replica_address import ReplicaRoutes
 from provisa.mv.registry import MVRegistry
+from provisa.pgwire._pipeline import _optimize_and_route
+from provisa.transpiler.bind_style import DOLLAR
+from provisa.transpiler.router import Route
 from tests.helpers import unscoped_role
 
 SOURCE_ID = "ghsrc"
@@ -91,7 +92,9 @@ def _state() -> SimpleNamespace:
         source_types={SOURCE_ID: "graphql_api"},
         source_dialects={SOURCE_ID: None},
         source_dsns={},
-        source_pools=SimpleNamespace(source_ids={SOURCE_ID}, has=lambda _: False),
+        source_pools=SimpleNamespace(
+            source_ids={SOURCE_ID}, bind_style=lambda _sid: DOLLAR, has=lambda _: False
+        ),
         # as the schema build publishes it: no table is served from a replica (REQ-826)
         replica_routes=ReplicaRoutes(),
     )
@@ -126,7 +129,7 @@ async def test_a_lone_read_lacking_a_required_parameter_is_refused_naming_it():
 
     with pytest.raises(ValueError, match=r"Table 'pets' requires the parameter\(s\) \['name'\]"):
         await _optimize_and_route(
-            "SELECT * FROM pets",
+            sqlglot.parse_one("SELECT * FROM pets", read="postgres"),
             "SELECT * FROM pets",
             gov_ctx,
             ctx,
@@ -273,7 +276,9 @@ async def test_openapi_path_param_table_routes_through_engine_cache_not_tenant_d
                 sources,
                 _opts,
             ) = await _optimize_and_route(
-                "SELECT * FROM get_pet_by_id WHERE \"_nf_petId\" = '1'",
+                sqlglot.parse_one(
+                    "SELECT * FROM get_pet_by_id WHERE \"_nf_petId\" = '1'", read="postgres"
+                ),
                 "SELECT * FROM get_pet_by_id WHERE \"_nf_petId\" = '1'",
                 gov_ctx,
                 ctx,
@@ -305,7 +310,9 @@ def _pg_state(*, pooled: bool) -> SimpleNamespace:
         source_types={SOURCE_ID: "postgresql"},
         source_dialects={SOURCE_ID: "postgres"},
         source_dsns={},
-        source_pools=SimpleNamespace(source_ids={SOURCE_ID}, has=lambda _: pooled),
+        source_pools=SimpleNamespace(
+            source_ids={SOURCE_ID}, bind_style=lambda _sid: DOLLAR, has=lambda _: pooled
+        ),
         replica_routes=ReplicaRoutes(),
     )
 
@@ -316,7 +323,7 @@ async def _route_pets(state, *, is_mutation=False):
         "analyst", RLSContext.empty(), {}, ctx, tables=[], role=unscoped_role("analyst")
     )
     return await _optimize_and_route(
-        "SELECT id FROM pets",
+        sqlglot.parse_one("SELECT id FROM pets", read="postgres"),
         "SELECT id FROM pets",
         gov_ctx,
         ctx,
@@ -363,7 +370,7 @@ async def test_a_statement_that_reads_no_source_is_the_engines(statement):
         "analyst", RLSContext.empty(), {}, ctx, tables=[], role=unscoped_role("analyst")
     )
     _, decision, _optimized, sources, _ = await _optimize_and_route(
-        sql,
+        sqlglot.parse_one(sql, read="postgres"),
         sql,
         gov_ctx,
         ctx,

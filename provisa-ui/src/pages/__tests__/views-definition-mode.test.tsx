@@ -41,6 +41,7 @@ const METRICS: Metric[] = [
     fromFact: null,
     term: null,
     dimensions: ["customers.region"],
+    domains: ["sales"],
   },
 ];
 

@@ -21,6 +21,7 @@ pooled connection that never enters a transaction is returned without a ROLLBACK
 from __future__ import annotations
 
 from provisa.executor.drivers.postgresql import PostgreSQLDriver
+from provisa.transpiler.bind_style import BoundStatement
 
 
 class PgwireServerDriver(PostgreSQLDriver):
@@ -31,8 +32,8 @@ class PgwireServerDriver(PostgreSQLDriver):
     def supports_streaming(self) -> bool:
         return False
 
-    async def open_stream(self, sql: str, params: list | None = None):
-        del sql, params
+    async def open_stream(self, statement: BoundStatement):
+        del statement
         raise NotImplementedError(
             "a source's pgwire server is not read through a server-side cursor: it would open a "
             "transaction the server cannot roll back"

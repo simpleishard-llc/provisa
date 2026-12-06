@@ -33,6 +33,8 @@ from provisa.pgwire.generated_keys import (
     inserted_table,
     returning_rewrite,
 )
+from provisa.transpiler.bind_style import FORMAT
+from tests.bound_statements import bound, native
 
 ID = (GeneratedColumn("id", 1),)
 
@@ -159,11 +161,22 @@ def test_a_statement_without_lastval_is_left_alone():
 # --- the plan -----------------------------------------------------------------------------------
 
 
-def _write_plan(sql: str, dialect: str = "postgres"):
+def _write_plan(pg_sql: str, dialect: str = "postgres", *, writes: bool = True):
+    """A DIRECT plan as govern_pgwire_plan mints it: the PostgreSQL statement lowered for the
+    source's dialect and kept as its tree, ``sql`` its render (REQ-913)."""
     from provisa.pgwire._pipeline import _Plan
     from provisa.transpiler.router import Route
+    from provisa.transpiler.transpile import lowered_statement
 
-    return _Plan(route=Route.DIRECT, sql=sql, source_id="src", dialect=dialect, writes_tables=True)
+    direct = lowered_statement(pg_sql, dialect, generated=False)
+    return _Plan(
+        route=Route.DIRECT,
+        sql=direct.text(),
+        source_id="src",
+        dialect=dialect,
+        writes_tables=writes,
+        direct=direct,
+    )
 
 
 def _state(driver) -> SimpleNamespace:
@@ -193,8 +206,9 @@ async def test_a_mysql_insert_is_reported_by_its_connection():
     driver = SimpleNamespace(
         generated_keys=LAST_INSERT_ID, generated_columns=AsyncMock(return_value=ID)
     )
-    sql = "INSERT INTO `t` (`x`) VALUES (@1)"
-    plan = await reporting_generated(_write_plan(sql, "mysql"), _state(driver))
+    written = _write_plan('INSERT INTO "t" ("x") VALUES ($1)', "mysql")
+    sql = written.sql
+    plan = await reporting_generated(written, _state(driver))
     assert plan.sql == sql
     assert plan.generated_key == GeneratedKey(LAST_INSERT_ID)
 
@@ -214,22 +228,19 @@ async def test_a_table_with_no_generated_column_is_not_rewritten():
     from provisa.pgwire._pipeline import reporting_generated
 
     driver = SimpleNamespace(generated_keys=RETURNING, generated_columns=AsyncMock(return_value=()))
-    sql = "INSERT INTO t (x) VALUES (1)"
-    plan = await reporting_generated(_write_plan(sql), _state(driver))
+    written = _write_plan("INSERT INTO t (x) VALUES (1)")
+    sql = written.sql
+    plan = await reporting_generated(written, _state(driver))
     assert plan.sql == sql and plan.generated_key is None
 
 
 @pytest.mark.asyncio
 async def test_a_read_or_an_update_is_not_asked():
-    from provisa.pgwire._pipeline import _Plan, reporting_generated
-    from provisa.transpiler.router import Route
+    from provisa.pgwire._pipeline import reporting_generated
 
     driver = SimpleNamespace(generated_keys=RETURNING, generated_columns=AsyncMock(return_value=ID))
     await reporting_generated(_write_plan("UPDATE t SET x = 1"), _state(driver))
-    await reporting_generated(
-        _Plan(route=Route.DIRECT, sql="SELECT 1", source_id="src", dialect="postgres"),
-        _state(driver),
-    )
+    await reporting_generated(_write_plan("SELECT 1", writes=False), _state(driver))
     driver.generated_columns.assert_not_awaited()
 
 
@@ -239,7 +250,7 @@ async def test_a_read_or_an_update_is_not_asked():
 def _session_running(monkeypatch, executed: QueryResult) -> tuple[Any, list[str]]:
     from provisa.cache.store import NoopCacheStore
     from provisa.pgwire import _pipeline
-    from provisa.pgwire._pipeline import _Plan, _mint_stamp
+    from provisa.pgwire._pipeline import _mint_stamp, _Plan
     from provisa.pgwire.server import ProvisaSession
     from provisa.transpiler.router import Route
 
@@ -415,7 +426,8 @@ def _mysql(generates: int):
 @pytest.mark.asyncio
 async def test_mysql_reports_last_insert_id_from_the_writes_own_connection():
     driver, conn = _mysql(generates=31)
-    result = await driver.execute_reporting_generated("INSERT INTO t (x) VALUES ($1)", ["a"])
+    statement = bound("INSERT INTO t (x) VALUES ($1)", ["a"], style=FORMAT, dialect="mysql")
+    result = await driver.execute_reporting_generated(statement)
     assert conn.ran == [
         "SELECT LAST_INSERT_ID(0)",
         "INSERT INTO t (x) VALUES ('a')",
@@ -427,14 +439,14 @@ async def test_mysql_reports_last_insert_id_from_the_writes_own_connection():
 @pytest.mark.asyncio
 async def test_a_mysql_write_that_generated_nothing_reports_nothing_not_an_earlier_value():
     driver, _ = _mysql(generates=0)
-    result = await driver.execute_reporting_generated("INSERT INTO t (id) VALUES (5)")
+    result = await driver.execute_reporting_generated(native("INSERT INTO t (id) VALUES (5)"))
     assert result.generated_key is None
 
 
 @pytest.mark.asyncio
 async def test_a_mysql_write_reports_how_many_rows_it_changed():
     driver, _ = _mysql(generates=0)
-    result = await driver.execute("UPDATE t SET x = 1")
+    result = await driver.execute(native("UPDATE t SET x = 1"))
     assert result.rowcount == 2
 
 
@@ -443,8 +455,8 @@ async def test_mysql_reads_auto_increment_from_its_catalog():
     driver, _ = _mysql(generates=0)
     driver.execute = AsyncMock(return_value=QueryResult(rows=[("id", 1)], column_names=["c", "p"]))
     assert await driver.generated_columns(None, "t") == (GeneratedColumn("id", 1),)
-    sql, params = driver.execute.await_args.args
-    assert "auto_increment" in sql and params == [None, "t"]
+    (statement,) = driver.execute.await_args.args
+    assert "auto_increment" in statement.text and statement.parameters == [None, "t"]
 
 
 @pytest.mark.asyncio
@@ -454,10 +466,10 @@ async def test_postgresql_reads_identity_serial_and_nextval_defaults_from_its_ca
     driver = PostgreSQLDriver()
     driver.execute = AsyncMock(return_value=QueryResult(rows=[("id", 1)], column_names=["c", "p"]))
     assert await driver.generated_columns("s", "t") == (GeneratedColumn("id", 1),)
-    sql, params = driver.execute.await_args.args
+    (statement,) = driver.execute.await_args.args
     for read in ("attidentity", "pg_get_serial_sequence", "nextval("):
-        assert read in sql
-    assert params == ["s", "t"]
+        assert read in statement.text
+    assert statement.parameters == {"p1": "s", "p2": "t"}
     assert driver.generated_keys == RETURNING
 
 

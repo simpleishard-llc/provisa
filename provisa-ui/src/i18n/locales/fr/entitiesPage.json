@@ -122,6 +122,15 @@
     "linkCount_one": "{{count}} lien",
     "linkCount_other": "{{count}} liens",
     "hiddenReferences": "Références dans des domaines que vous ne pouvez pas lire : {{count}}",
+    "rungCount": "{{rung}} : {{count}}",
+    "rung": {
+      "locator": "Localisateur de ligne {{space}}",
+      "identifier": "Identifiant {{space}}",
+      "key": "Clé de référence {{space}}",
+      "name": "Correspondance de nom",
+      "probabilistic": "Correspondance probabiliste",
+      "unresolved": "Non résolu"
+    },
     "edgesTitle": "Arêtes",
     "edgesIntro": "Les relations enregistrées qui déclarent les arêtes de cette entité. Les arêtes découlent des types de relation ; modifiez-les sur la page Relations.",
     "noEdges": "Aucune relation ne déclare d'arête de cette entité.",

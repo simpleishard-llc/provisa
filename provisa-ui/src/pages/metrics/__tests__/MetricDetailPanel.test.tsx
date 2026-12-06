@@ -25,6 +25,7 @@ const revenue: Metric = {
   fromFact: "orders",
   term: null,
   dimensions: ["dim_pet.species", "dim_pet.breed_name"],
+  domains: ["sales"],
 };
 
 function fields(name: string): [string, string][] {
@@ -33,12 +34,13 @@ function fields(name: string): [string, string][] {
     .map((dt) => [dt.textContent ?? "", dt.nextElementSibling?.textContent ?? ""]);
 }
 
-const show = (m: Metric, dependentViews: string[] = []) =>
+const show = (m: Metric, dependentViews: string[] = [], outOfReach: string[] = []) =>
   render(
     <MetricDetailPanel
       m={m}
       actingRole={null}
       dependentViews={dependentViews}
+      outOfReach={outOfReach}
       onEdit={vi.fn()}
       onDuplicate={vi.fn()}
       onDelete={vi.fn()}
@@ -57,6 +59,7 @@ describe("a metric's read view", () => {
       ["Glossary term", "—"],
       ["Tags", ""],
       ["Source fact", "orders"],
+      ["Domains", "sales"],
       ["Dimensions", "dim_pet.species, dim_pet.breed_name"],
       ["Visible to", "analyst, finance"],
       ["Dependent metric views", "sales_by_month"],
@@ -79,6 +82,7 @@ describe("a metric's read view", () => {
       fromFact: null,
       visibleTo: null,
       dimensions: [],
+      domains: [],
     });
     const shown = Object.fromEntries(fields("revenue"));
     expect(shown["Datatype"]).toBe("—");
@@ -86,7 +90,24 @@ describe("a metric's read view", () => {
     expect(shown["AI Context"]).toBe("—");
     expect(shown["Source fact"]).toBe("hand-authored");
     expect(shown["Dimensions"]).toBe("None");
+    expect(shown["Domains"]).toBe("None");
     expect(shown["Visible to"]).toBe("not shown");
     expect(shown["Dependent metric views"]).toBe("—");
+  });
+});
+
+// REQ-1319 (amended 2026-12-04): editing a metric needs the edit right in every one of its domains.
+describe("a metric's Edit and Delete", () => {
+  it("are offered when the user reaches every one of its domains", () => {
+    show({ ...revenue, domains: ["sales", "finance"] });
+    expect(screen.getByTestId("metric-detail-edit-revenue")).toBeEnabled();
+    expect(screen.getByTestId("metric-detail-delete-revenue")).toBeEnabled();
+  });
+
+  it("are disabled while one of its domains is out of the user's reach", () => {
+    show({ ...revenue, domains: ["sales", "finance"] }, [], ["finance"]);
+    expect(screen.getByTestId("metric-detail-edit-revenue")).toBeDisabled();
+    expect(screen.getByTestId("metric-detail-delete-revenue")).toBeDisabled();
+    expect(screen.getByTestId("metric-detail-duplicate-revenue")).toBeEnabled();
   });
 });

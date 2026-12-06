@@ -2067,8 +2067,8 @@
         "description": "銷售在 <strong>CRM</strong> 管理客戶，財務在 <strong>billing</strong>，服務在 <strong>support</strong>。同一家公司經常出現兩三次，拼寫各有不同。本導覽一步步建立答案：接入數據、關聯表格、命名其含義、解析客戶。"
       },
       "realcustomersRecap": {
-        "title": "回顧",
-        "description": "接入並即時讀取三個數據源；帶類型的關係；表示表格含義的術語，排除了載入時間戳。下一步，記錄解析為客戶：實體 customer 和 document。"
+        "title": "您看到了甚麼",
+        "description": "三個數據來源和 GLEIF 參考數據已接入並即時讀取；帶有類型的關係；表示表格含義的術語，排除了載入時間戳；客戶先按身份、再按 LEI、再按名稱解析，置信度更高的匹配為最終結果，各自帶有其在 GLEIF 中的母公司。"
       },
       "realcustomersIngest": {
         "title": "三個數據源，即時讀取",
@@ -2116,7 +2116,7 @@
       },
       "realcustomersRecordsAnswer": {
         "title": "向記錄提問",
-        "description": "每條 CRM 記錄一行，附其賬戶、未付發票和未結工單。Northwind、Contoso、Adventure Works、Wide World 和 Fourth Coffee 各出現不止一次：記錄還不是客戶。"
+        "description": "每條 CRM 記錄一行，附其賬戶、未付發票和未結工單。Northwind、Contoso、Adventure Works、Wide World 和 Fourth Coffee 各出現不止一次，每條記錄都有自己的計費賬戶。"
       },
       "realcustomersGraphql": {
         "title": "每個賬戶的收費",
@@ -2132,11 +2132,83 @@
       },
       "realcustomersByEntity": {
         "title": "按實體提出的問題",
-        "description": "同一個問題，每個客戶一行：每條 CRM 記錄都連結到其名稱解析到的客戶。Northwind Traders 和 Northwind Traders Inc. 現在是擁有兩條記錄的同一個客戶。"
+        "description": "同一個問題，每個客戶一行：每條 CRM 記錄都連結到其解析到的客戶。IS_CUSTOMER 先將每條記錄與其自己的計費賬戶一起解析，置信度更高的匹配即為最終結果：Northwind Traders 和 Northwind Traders Inc. 仍是兩個客戶，任何名稱匹配都不會合併它們。"
       },
       "realcustomersEntityGraph": {
         "title": "從記錄到客戶",
-        "description": "每條 CRM 記錄及其解析到的客戶，以圖的形式呈現：同一家公司的兩條記錄匯聚到一個客戶節點。"
+        "description": "每條 CRM 記錄及其解析到的客戶，以圖的形式呈現：每條記錄連到自己的客戶節點，即它與其計費賬戶共享的節點。"
+      },
+      "realcustomersReference": {
+        "title": "參考數據：GLEIF",
+        "description": "<strong>gleif</strong> 保存來自公司外部的參考數據：GLEIF 法人實體及其直接母公司的一小份摘錄，以檔案形式隨示範提供，並登記在 <strong>reference</strong> 域中。每個實體以其 LEI（Legal Entity Identifier）識別。"
+      },
+      "realcustomersGleifHierarchy": {
+        "title": "GLEIF 中的母公司",
+        "description": "<strong>CONSOLIDATED_BY</strong> 將每個 GLEIF 實體連接到直接合併它的實體，由子公司的 LEI 到母公司的 LEI。其類型為層級：HSBC Bank USA 經由 HSBC USA Inc. 和兩家控股公司上溯至 HSBC Holdings plc。"
+      },
+      "realcustomersGlobalId": {
+        "title": "LEI，全球識別碼",
+        "description": "CRM 的 <strong>lei</strong> 與 GLEIF 的 LEI 是同一個識別碼：帶有 LEI 的記錄在比較任何名稱之前，就與該公司的 GLEIF 記錄精確關聯。GLEIF 的法定名稱是權威名稱，GLEIF 的母公司為客戶提供層級 <strong>CHILD_OF</strong>。"
+      },
+      "realcustomersLeiAnswer": {
+        "title": "按 LEI 或按名稱關聯",
+        "description": "每條 CRM 記錄及其解析到的客戶。HSBC Bank USA, N.A. 和 Nike 帶有 LEI，因此即使 HSBC 的名稱不同，各自亦與 GLEIF 記錄精確關聯，得分 1。State Street Corporation 沒有 LEI：它按名稱與 GLEIF 記錄關聯。Tailspin Toys 不在任何 GLEIF 摘錄中，仍只是 CRM 的記錄。"
+      },
+      "gleifScenario": {
+        "title": "誰擁有誰",
+        "description": "GLEIF(全球法律實體識別編碼體系)為每個法律實體分配一個 LEI,並記錄哪個實體合併哪個實體。本示範從 AskAmerica 的政府數據中即時讀取全部內容:不會向 Provisa 複製任何數據。"
+      },
+      "gleifEntities": {
+        "title": "每個 LEI 一個節點",
+        "description": "GLEIF 登記的每個法律實體(約 350 萬個)在這裏是一行,在圖中是一個節點。"
+      },
+      "gleifParents": {
+        "title": "擁有權邊",
+        "description": "每一行是一間附屬公司及其母公司:直接母公司,或位於集團頂端的最終母公司。"
+      },
+      "gleifParentOf": {
+        "title": "遍歷擁有權",
+        "description": "這個關係沿直接母公司的邊由母公司走到附屬公司,因此 Cypher 可以沿控股公司鏈追溯到任何深度。"
+      },
+      "gleifPollyCount": {
+        "title": "GLEIF 有多大?",
+        "description": "Polly 統計法律實體和企業集團(下面有實體的最終母公司)的數量,並顯示它執行的 SQL。它的答案在建立示範時產生,並隨示範一併儲存。"
+      },
+      "gleifPollyLargest": {
+        "title": "最大的集團",
+        "description": "接着,哪些最終母公司的附屬公司最多。大型銀行位居榜首。"
+      },
+      "gleifPollyTree": {
+        "title": "一個集團的樹",
+        "description": "Polly 繪製 HSBC Holdings plc 的擁有權樹,由控股公司經過每一層中間控股公司直到附屬公司。"
+      },
+      "gleifPollyShared": {
+        "title": "同一母公司下的姊妹公司",
+        "description": "哪些實體與 HSBC Bank USA 擁有同一個最終母公司:HSBC 集團中的每個實體,無論在鏈條中多深。"
+      },
+      "gleifFamilyGraph": {
+        "title": "以圖呈現的集團",
+        "description": "整個圖無法繪製,因此這個 Cypher 查詢由 HSBC Holdings plc 沿 PARENT_OF 遍歷:幾百個實體,最多七層,即時讀取。"
+      },
+      "gleifFamiliesSql": {
+        "title": "用 SQL 查看所有集團",
+        "description": "同樣的集團用 SQL 表示:每個最終母公司,以及有多少實體將其報告為本集團的頂端。"
+      },
+      "gleifAliases": {
+        "title": "各來源的每種寫法",
+        "description": "每一行是 SEC、FEC、專利、衛生、環境、能源、運輸或財政數據中寫出的一個組織名稱，附帶它匹配的 GLEIF LEI 和一個分數。GLEIF 是規範來源，這些寫法是它的別名；分數低於 0.85 表示沒有可信的匹配。"
+      },
+      "gleifRollup": {
+        "title": "一間母公司貫穿政府數據",
+        "description": "SEC、專利和 FEC 記錄中提到的 Alphabet Inc. 家族：每個別名連接到它的 LEI，再匯總到最終母公司，因此 Google LLC 和 Verily 都計入 Alphabet。實時讀取。"
+      },
+      "gleifExample": {
+        "title": "用 GraphQL 給出答案",
+        "description": "再次列出最大的集團,作為對集團檢視的 GraphQL 查詢。"
+      },
+      "gleifRecap": {
+        "title": "您看到了甚麼",
+        "description": "一個包含數百萬實體的公共登記冊,無需複製即以圖的形式提供:一個即時讀取的數據來源,一個用於遍歷擁有權的關係,以及 Polly、Cypher、SQL 和 GraphQL 中的答案。"
       }
     },
     "status": {
@@ -2282,6 +2354,10 @@
       "realcustomers": {
         "title": "真正的客戶",
         "summary": "CRM、賬單和支援系統各自保存客戶記錄；關係、術語和實體將它們解析為您真正擁有的客戶。"
+      },
+      "gleif": {
+        "title": "GLEIF 中誰擁有誰",
+        "summary": "全球法律實體之間誰擁有誰?從政府數據即時讀取整個 GLEIF,呈現為 Cypher 圖:最大的企業集團和一個集團的擁有權樹,透過 Polly 提問。"
       }
     }
   }

@@ -50,6 +50,7 @@ if TYPE_CHECKING:
     from sqlalchemy.engine import URL
 
     from provisa.executor.result import QueryResult, ResultStream
+    from provisa.transpiler.bind_style import BoundStatement
 
 _log = logging.getLogger(__name__)
 
@@ -156,6 +157,14 @@ def _mongo_column_fields(tables: list[Any]) -> dict[tuple[str, str, str], list[t
         if renamed:
             fields[(row["source_id"], row["schema_name"], row["table_name"])] = renamed
     return fields
+
+
+def runtime_args(
+    statement: BoundStatement,
+) -> tuple[str, list[object] | dict[str, object] | None]:
+    """What a native runtime runs ``statement`` with: its text and its values as the engine's
+    driver takes them (``EngineBackend.bind_style``), None when it has none."""
+    return statement.text, (statement.parameters if statement.values else None)
 
 
 class NativeEngineBackend(EngineBackend):
@@ -621,6 +630,15 @@ class NativeEngineBackend(EngineBackend):
             if isinstance(connector, CodeHost) and is_dev(src) and not connector.dev_ready(src.id):
                 complete = False
                 return
+            # REQ-2267 (amended 2026-12-04, A QUERY IS NOT ATTACHED): a dev-mode code source's
+            # table its code does not serve as a table -- a built-in's parameterised read,
+            # generated as a query -- is read through its endpoint path, never attached. Decided
+            # from its type's descriptor (``serves_as_table``), not by catching the failure.
+            if isinstance(connector, CodeHost) and is_dev(src):
+                from provisa.codesource.attach import code_serves_as_table
+
+                if not code_serves_as_table(state, src.type.value, src.id, table_name):
+                    return
             merged = SimpleNamespace(
                 id=getattr(src, "id", None),
                 type=getattr(src, "type", SimpleNamespace(value="")),
@@ -817,7 +835,7 @@ class NativeEngineBackend(EngineBackend):
                         table=address.table,
                         replace=outcome == "recreated",
                     )
-            except Exception as exc:  # allow-ble: any failure to reconcile IS this table's state — recorded, logged, and raised to every read that names it (replica_address.address_replicas); the other tables still reconcile
+            except Exception as exc:  # allow-ble: any failure to reconcile IS this table's state — recorded, logged, and raised to every read that names it (replica_address.addressed_replicas); the other tables still reconcile
                 self._unreconciled[(src.id, table_name)] = exc
                 _log.error(
                     "%s: the replica of %s.%s.%s could not be reconciled; reads of it are "
@@ -1112,8 +1130,7 @@ class NativeEngineBackend(EngineBackend):
     async def execute(
         self,
         state: Any,
-        sql: str,
-        params: list | None = None,
+        statement: BoundStatement,
         *,
         session_hints: dict[str, str] | None = None,  # pyright: ignore[reportUnusedParameter]
         fresh: bool = False,  # pyright: ignore[reportUnusedParameter]
@@ -1134,6 +1151,7 @@ class NativeEngineBackend(EngineBackend):
         span_name = f"provisa.query.{self.dialect}" if span_attrs else f"{self.dialect}.execute"
         with _stage(_tracer, span_name, name="execute") as span:
             span.set_attribute("db.system", self.dialect)
+            sql, params = runtime_args(statement)
             span.set_attribute("db.statement", sql[:1000])
             if span_attrs:
                 for k, v in span_attrs.items():
@@ -1149,25 +1167,22 @@ class NativeEngineBackend(EngineBackend):
             runtime = await self._attached_runtime(state)
             return await runtime.run(sql, params)
 
-    def describe_sync(
-        self, state: Any, sql: str, params: list | None = None
-    ) -> ResultStream | None:
+    def describe_sync(self, state: Any, statement: BoundStatement) -> ResultStream | None:
         runtime = self._runtime_for(state)
         describe = getattr(runtime, "describe_sync", None)
-        return None if describe is None else describe(sql, params)
+        return None if describe is None else describe(*runtime_args(statement))
 
     def execute_sync(
         self,
         state: Any,
-        sql: str,
-        params: list | None = None,
+        statement: BoundStatement,
         *,
         session_hints: dict[str, str] | None = None,
     ) -> ResultStream:
         # A native runtime ignores session_hints exactly as its async ``execute`` does — the
         # hints (FTE retry_policy etc.) are Trino session properties with no native analogue.
         del session_hints
-        return self._runtime_for(state).run_sync(sql, params)
+        return self._runtime_for(state).run_sync(*runtime_args(statement))
 
     def refresh_live_relations(self, state: Any, sql: str) -> None:
         """REQ-1867: re-point the in-place reads ``sql`` names at their sources' current data,
@@ -1195,7 +1210,8 @@ class NativeEngineBackend(EngineBackend):
     # zero-copy. This is a genuine strategy choice, not a silent row fallback — the engine DECLARES
     # ARROW/ARROW_STREAM only because this adapter backs it.
 
-    def execute_arrow(self, state: Any, sql: str, params: list | None = None):
+    def execute_arrow(self, state: Any, statement: BoundStatement):
+        sql, params = runtime_args(statement)
         rt = self._runtime_for(state)
         if hasattr(rt, "run_arrow"):
             return rt.run_arrow(sql, params)
@@ -1206,7 +1222,8 @@ class NativeEngineBackend(EngineBackend):
         schema, batches = arrow_batches_from_rows(rt.run_sync(sql, params))
         return pa.Table.from_batches(list(batches), schema=schema)
 
-    def execute_stream(self, state: Any, sql: str, params: list | None = None):
+    def execute_stream(self, state: Any, statement: BoundStatement):
+        sql, params = runtime_args(statement)
         rt = self._runtime_for(state)
         if hasattr(rt, "run_arrow_stream"):
             return rt.run_arrow_stream(sql, params)

@@ -175,6 +175,41 @@ class TestSimpleTable:
         assert "LIMIT 1" in result
         assert "LIMIT 10000" not in result
 
+    def test_a_column_named_as_its_table_alias_is_read_as_the_column(self):
+        # REQ-913: a column is read from the tree, so an alias that is also a column's name
+        # renames only the table it qualifies.
+        ctx, lm = _make_simple_ctx_and_label_map()
+        sql = 'SELECT "name"."id" FROM "public"."persons" AS "name" WHERE "name"."name" = \'x\''
+        result = semantic_sql_to_cypher(sql, lm, ctx)
+        assert result is not None
+        assert "WHERE a.name = 'x'" in result, result
+
+    def test_a_string_literal_naming_a_column_stays_the_string(self):
+        ctx, lm = _make_simple_ctx_and_label_map()
+        sql = (
+            'SELECT "persons"."name" FROM "public"."persons" '
+            'WHERE "persons"."name" = \'persons.id\''
+        )
+        result = semantic_sql_to_cypher(sql, lm, ctx)
+        assert result is not None
+        assert "WHERE a.name = 'persons.id'" in result, result
+
+    def test_a_not_like_condition_is_the_negated_match(self):
+        ctx, lm = _make_simple_ctx_and_label_map()
+        sql = (
+            'SELECT "persons"."name" FROM "public"."persons" WHERE "persons"."name" NOT LIKE \'A%\''
+        )
+        result = semantic_sql_to_cypher(sql, lm, ctx)
+        assert result is not None
+        assert "WHERE NOT a.name =~ '(?s)^A.*$'" in result, result
+
+    def test_a_computed_return_item_reads_its_columns_by_variable(self):
+        ctx, lm = _make_simple_ctx_and_label_map()
+        sql = 'SELECT UPPER("persons"."name") AS loud FROM "public"."persons"'
+        result = semantic_sql_to_cypher(sql, lm, ctx)
+        assert result is not None
+        assert "RETURN UPPER(a.name) AS loud" in result, result
+
 
 class TestDomainPrefixedFieldName:
     """Regression: field_name with __ prefix must still resolve in domain_to_label."""

@@ -36,6 +36,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from tests.write_governance import run_after_write
 
 import pytest
+import sqlglot
 from pytest_bdd import given, when, then, scenarios
 
 from provisa.gql.label_map import (
@@ -470,6 +471,7 @@ def when_transpiled_through_write_translator_and_wrapped(shared_data):
     # Wrap in MutationResult — the standard envelope for the write pipeline.
     mutation_result = MutationResult(
         sql=sql_text,
+        statement=sqlglot.parse_one(sql_text, read="postgres"),
         source_id="pg-main",
         params=params or {},
         mutation_type="insert",

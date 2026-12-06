@@ -49,9 +49,10 @@ import { useCodeResolverForm } from "../components/relationships/useCodeResolver
 import { tagLossInput, tagLossOf } from "../components/relationships/tagLoss";
 import { fetchActions } from "../api/actions";
 import type { TrackedFunction } from "../api/actions";
-import type { MutationResult, Relationship } from "../types/admin";
+import { RELATION_KINDS, type MutationResult, type Relationship } from "../types/admin";
 import {
   EMPTY_FORM,
+  kindLabel,
   relationshipRowTexts,
   SHAPE_CODE,
   tableRef,
@@ -100,6 +101,8 @@ export function RelationshipsPage() {
   const [saveProblem, setSaveProblem] = useState("");
   // REQ-1586: the Rel type column's filter (fk / jct / dim), as the list's column filters are.
   const [relTypeFilter, setRelTypeFilter] = useState<FilterSpec | null>(null);
+  // REQ-2371 (amended 2026-12-05): the Kind column's filter, as the Rel type column's is.
+  const [kindFilter, setKindFilter] = useState<FilterSpec | null>(null);
   const [discoverError, setDiscoverError] = useState("");
   const [discoverMsg, setDiscoverMsg] = useState("");
   // REQ-2277: the dialog is open while the URL names it (`?discover=`).
@@ -197,7 +200,7 @@ export function RelationshipsPage() {
   const listableRels = listableRelationships(rels, tables);
   // REQ-2277 rule 9: a relationship is open only while the list shows its row; the ERD in the
   // list's place shows every relationship.
-  const { listNarrowings, relTypeNarrowing } = relationshipNarrowings(t, {
+  const { listNarrowings, relTypeNarrowing, kindNarrowing } = relationshipNarrowings(t, {
     checkedDomains: erdCheckedDomains,
     tables,
     addDomain: ensureDomainChecked,
@@ -206,6 +209,8 @@ export function RelationshipsPage() {
     rowTexts: (r) => relationshipRowTexts(r, t, tableDomainById, domainsEnabled),
     relTypeFilter,
     clearRelTypeFilter: () => setRelTypeFilter(null),
+    kindFilter,
+    clearKindFilter: () => setKindFilter(null),
   });
   // REQ-2241: `?relationship=<id>` (a graph's link, lib/entityHref) is the open relationship's panel.
   // REQ-2260: and the one left open is open again on coming back.
@@ -216,6 +221,7 @@ export function RelationshipsPage() {
       : detailListOf(t, relsLoading ? null : listableRels, (r) => String(r.id), relName, [
           ...listNarrowings,
           relTypeNarrowing,
+          kindNarrowing,
         ]),
   );
   const expanded = detail.id;
@@ -572,13 +578,17 @@ export function RelationshipsPage() {
 
   // REQ-1940: sort and group are the shared list mechanism.
   const listedRels = shownBy(listableRels, listNarrowings);
-  const filteredRels = shownBy(listedRels, [relTypeNarrowing]);
+  const filteredRels = shownBy(listedRels, [relTypeNarrowing, kindNarrowing]);
   const relTypeValues = (["fk", "jct", "dim"] as const)
     .map((value) => ({
       value,
       count: listedRels.filter((r) => SHAPE_CODE[r.shape] === value).length,
     }))
     .filter((v) => v.count > 0);
+  const kindValues = RELATION_KINDS.map((kind) => ({
+    value: kindLabel(t, kind),
+    count: listedRels.filter((r) => r.relationKind === kind).length,
+  })).filter((v) => v.count > 0);
   const relDomain = (r: Relationship) =>
     r.sourceDomainId ? domainToSqlName(r.sourceDomainId) : t("relationshipsPage.none");
   const relColumns: ListColumn<Relationship>[] = [
@@ -599,6 +609,12 @@ export function RelationshipsPage() {
       label: t("relShape.label"),
       sortValue: (r) => SHAPE_CODE[r.shape],
       groupValue: (r) => SHAPE_CODE[r.shape],
+    },
+    {
+      key: "kind",
+      label: t("relationshipRow.relationKind"),
+      sortValue: (r) => kindLabel(t, r.relationKind),
+      groupValue: (r) => kindLabel(t, r.relationKind),
     },
     {
       key: "cardinality",
@@ -931,6 +947,23 @@ export function RelationshipsPage() {
                         />
                       ),
                     },
+                    {
+                      col: "kind",
+                      width: "1%",
+                      // Gives way last, after the columns of settings.
+                      hide: 5,
+                      filter: (
+                        <ColumnFilterMenu
+                          col={t("relationshipRow.relationKind")}
+                          kind="text"
+                          current={kindFilter}
+                          values={kindValues}
+                          valuesFromPage={false}
+                          rowsHeld={listedRels.length}
+                          onApply={setKindFilter}
+                        />
+                      ),
+                    },
                     // The columns of settings give way, first to last, when the detail panel
                     // leaves the list too little room.
                     { label: t("relationshipsPage.gqlCqlAlias"), hide: 3 },
@@ -946,7 +979,7 @@ export function RelationshipsPage() {
 
                     if (filtered.length === 0) {
                       return (
-                        <ListEmpty colSpan={domainsEnabled ? 8 : 7} testId="relationships-empty">
+                        <ListEmpty colSpan={domainsEnabled ? 9 : 8} testId="relationships-empty">
                           {/* A list a filter emptied says so, never that nothing is registered. */}
                           {listableRels.length === 0
                             ? t("relationshipsPage.empty")
@@ -958,7 +991,7 @@ export function RelationshipsPage() {
                     return (
                       <ListItems
                         state={sortGroup}
-                        colSpan={domainsEnabled ? 8 : 7}
+                        colSpan={domainsEnabled ? 9 : 8}
                         rowKey={(r) => r.id}
                         render={(r) => {
                           const id = String(r.id);

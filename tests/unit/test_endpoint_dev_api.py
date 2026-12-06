@@ -29,6 +29,7 @@ from httpx import ASGITransport, AsyncClient
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.sql_gen import CompilationContext, TableMeta
 from provisa.executor.result import QueryResult
+from provisa.transpiler.bind_style import PYFORMAT, BoundStatement
 
 # asyncio_mode = "auto" (pyproject.toml) picks up async defs automatically.
 
@@ -153,6 +154,8 @@ async def sql_client(monkeypatch):
         }
     ]
     app_mod.state.source_pools = MagicMock()
+    # REQ-913: the pg source's driver binds as psycopg does.
+    app_mod.state.source_pools.bind_style = lambda _source_id: PYFORMAT
     app_mod.state.view_sql_map = {}
     app_mod.state.proto_files = {}
     # A served app with a role's schema has its build cache, the registry's column types in it
@@ -453,11 +456,12 @@ class TestSqlEndpointStatsAndFormat:
                 },
             )
         assert resp.status_code == 200, resp.text
-        (call,) = [*direct.call_args_list, *engine.call_args_list]
-        sent = [*call.args, *call.kwargs.values()]
-        statement = next(a for a in sent if isinstance(a, str) and "orders" in a.lower())
-        assert [7, "o'brien; DROP TABLE orders"] in sent, "the values were not handed on as values"
-        assert "o'brien" not in statement and "DROP TABLE" not in statement
+        engine.assert_not_awaited()
+        (call,) = direct.call_args_list
+        # REQ-913: the DIRECT statement written for the source's driver, its values beside it.
+        (statement,) = [a for a in call.args if isinstance(a, BoundStatement)]
+        assert statement.values == (7, "o'brien; DROP TABLE orders"), "the values were not bound"
+        assert "o'brien" not in statement.text and "DROP TABLE" not in statement.text
 
     @pytest.mark.parametrize(
         "sql, params, reason",

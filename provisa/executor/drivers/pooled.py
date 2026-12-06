@@ -28,6 +28,7 @@ from typing import Any
 from provisa.core.sync_pool import BlockingPool
 from provisa.executor.drivers.base import DirectDriver
 from provisa.executor.result import QueryResult
+from provisa.transpiler.bind_style import BindStyle, BoundStatement
 
 
 class SingleStatementConnectionDriver(DirectDriver):
@@ -54,7 +55,7 @@ class SingleStatementConnectionDriver(DirectDriver):
         )
 
     @abstractmethod
-    def _run(self, conn: Any, sql: str, params: list | None) -> QueryResult:
+    def _run(self, conn: Any, statement: BoundStatement) -> QueryResult:
         """Run one statement on ``conn``, cancellable by the request deadline."""
 
     @abstractmethod
@@ -62,11 +63,11 @@ class SingleStatementConnectionDriver(DirectDriver):
         """A failure after which ``conn`` cannot be trusted: it is closed, not pooled."""
 
     # Async only for the DirectDriver awaitable contract; executes synchronously in-thread.
-    async def execute(self, sql: str, params: list | None = None) -> QueryResult:
+    async def execute(self, statement: BoundStatement) -> QueryResult:
         if self._pool is None:
             raise RuntimeError(f"{type(self).__name__} is not connected")
         with self._pool.connection(is_broken=self._is_broken) as conn:
-            return self._run(conn, sql, params)
+            return self._run(conn, statement)
 
     # -- REQ-1190: a DIRECT read a batch at a time ----------------------------------------------
 
@@ -79,20 +80,15 @@ class SingleStatementConnectionDriver(DirectDriver):
         the server as ``fetchmany`` asks."""
         return conn.cursor()
 
-    def _stream_execute(self, cursor: Any, sql: str, params: list | None) -> None:
-        if params:
-            cursor.execute(sql, params)
-        else:
-            cursor.execute(sql)
+    def _stream_execute(self, cursor: Any, statement: BoundStatement) -> None:
+        cursor.execute(*statement.args(self.bind_style))
 
     def _stream_cancel(self, conn: Any, cursor: Any) -> None:
         """Stop a statement still sending rows (the request's deadline, or a stream closed
         early). The DB-API driver's own cursor cancel by default."""
         cursor.cancel()
 
-    async def open_stream(  # REQ-1190
-        self, sql: str, params: list | None = None
-    ) -> Any:
+    async def open_stream(self, statement: BoundStatement) -> Any:  # REQ-1190
         """The result a batch at a time on a pooled connection (``PooledCursorStream``): one
         batch held, never the result. A stream read to its end gives the connection back; one
         closed early has its statement cancelled and the connection discarded."""
@@ -103,7 +99,7 @@ class SingleStatementConnectionDriver(DirectDriver):
         return PooledCursorStream(
             self._pool,
             open_cursor=self._stream_cursor,
-            execute=lambda cursor: self._stream_execute(cursor, sql, params),
+            execute=lambda cursor: self._stream_execute(cursor, statement),
             columns=lambda cursor: [d[0] for d in cursor.description],
             cancel=self._stream_cancel,
         )
@@ -120,19 +116,19 @@ class SingleStatementConnectionDriver(DirectDriver):
 
 
 def run_dbapi(
-    conn: Any, sql: str, params: list | None, cancel_of: Callable[[Any], Callable[[], None]]
+    conn: Any,
+    statement: BoundStatement,
+    style: BindStyle,
+    cancel_of: Callable[[Any], Callable[[], None]],
 ) -> QueryResult:
-    """One statement on a DB-API connection: a cursor of its own, the request deadline wired to
-    the cursor's cancel (``cancel_of(cursor)``), rows as tuples."""
+    """One statement on a DB-API connection taking values in ``style``: a cursor of its own, the
+    request deadline wired to the cursor's cancel (``cancel_of(cursor)``), rows as tuples."""
     from provisa.core import request_deadline
 
     cur = conn.cursor()
     try:
         with request_deadline.cancel_on_deadline(cancel_of(cur)):
-            if params:
-                cur.execute(sql, params)
-            else:
-                cur.execute(sql)
+            cur.execute(*statement.args(style))
             cols = [d[0] for d in cur.description] if cur.description else []
             rows = cur.fetchall() if cur.description else []
         return QueryResult(rows=[tuple(r) for r in rows], column_names=cols)

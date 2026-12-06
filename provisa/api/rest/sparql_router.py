@@ -176,9 +176,10 @@ async def compiled_query(query: str, surface: Any, role_id: str, state: Any) -> 
 
 def semantic_statement(  # REQ-2135, REQ-2222
     compiled: Any, read: Any, surface: Any, role_id: str, state: Any
-) -> tuple[str, Any] | Response:
-    """The semantic SQL a compiled query hands the one pipeline and its graph variables, or the
-    refusal. Its one lowering: the route runs it, and an EXPLAIN stops here (REQ-2222)."""
+) -> tuple[Any, Any] | Response:
+    """The semantic statement a compiled query hands the one pipeline (the tree, REQ-913) and its
+    graph variables, or the refusal. Its one lowering: the route runs it, and an EXPLAIN stops
+    here (REQ-2222). The statement is shared by every run of it: the pipeline never changes it."""
     from provisa.api.rest.cypher_router import access_violations
     from provisa.compiler.sql_rewrite import make_semantic_sql
     from provisa.gql.graph_rewriter import apply_graph_rewrites
@@ -193,17 +194,17 @@ def semantic_statement(  # REQ-2135, REQ-2222
     sql_ast = apply_graph_rewrites(sql_ast, graph_vars, read.graph)
     # REQ-2176: the graph session's relations in place, as a Cypher read's (seam.expand).
     sql_ast = read.expand(sql_ast)
-    semantic_sql = make_semantic_sql(sql_ast.sql(dialect="postgres"), surface.context)
+    semantic = make_semantic_sql(sql_ast, surface.context)
     assert not ordered_params, "a SPARQL statement binds no parameters"
-    refusal = access_violations(semantic_sql, surface, role_id, state)
+    refusal = access_violations(semantic, surface, role_id, state)
     if refusal is not None:
         return refusal
-    return semantic_sql, graph_vars
+    return semantic, graph_vars
 
 
 async def answer_rows(  # REQ-2135, REQ-2165
     query: str,
-    lowered: tuple[str, Any],
+    lowered: tuple[Any, Any],
     role_id: str,
     state: Any,
     *,
@@ -214,15 +215,16 @@ async def answer_rows(  # REQ-2135, REQ-2165
     """The rows of a lowered statement (:func:`semantic_statement`), its plan and its result, run
     through the one pipeline at ``as_of`` (``AsOf.key``, REQ-1163), or the refusal."""
     from provisa.api.rest.cypher_router import _dict_rows, _run_plan
+    from provisa.compiler.params import bound_statement
     from provisa.gql.assembler import assemble_rows, take_cut
     from provisa.pgwire._pipeline import _govern_and_route_compiled
 
-    semantic_sql, graph_vars = lowered
+    semantic, graph_vars = lowered
     try:
         # The one pipeline: governed whole (REQ-264's relationship guard, the role's rights,
         # masks and row filters), routed, executed and audited as every read is.
         plan = await _govern_and_route_compiled(
-            semantic_sql,
+            bound_statement(semantic, []),
             role_id,
             buffered=True,
             cache_hint=cache_hint,
@@ -743,7 +745,7 @@ async def _export_of(request: Request, body: RdfExportRequest) -> Any:
     except ScopeRefused as exc:
         return cypher_error(404, "sparql.export_scope_refused", str(exc), reason=str(exc))
 
-    lowered: dict[str, tuple[str, Any] | None] = {}
+    lowered: dict[str, tuple[Any, Any] | None] = {}
     for query in plan.queries:
         made = await compiled_query(query, surface, role_id, state)
         if isinstance(made, Response):

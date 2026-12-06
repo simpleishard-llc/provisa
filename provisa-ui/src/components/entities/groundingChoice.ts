@@ -40,19 +40,31 @@ export function initialChoice(g: TermGrounding, suggest: boolean): GroundingRole
   return suggest && g.suggested !== null ? { survivorship: null, ...g.suggested } : null;
 }
 
-/** REQ-2281 (amended 2026-12-02): the roles grounding ``g`` is offered. An integer key column
- * (its table's key, declared or inferred) is offered only the authoritative key (amended
- * 2026-12-03): otherwise it locates its table's rows. A text key column is also offered the
- * authoritative key, and any other column never is. Another integer column is an attribute, and an
- * identifier only when the org declares a numeric code kind; never a name, nor an alias (amended
- * 2026-12-03: an alias column holds text or arrays of text). */
+/** REQ-2281 (amended 2026-12-02, 2026-12-05): the roles grounding ``g`` is offered. An integer
+ * key column (its table's key, declared or inferred) is offered only the authoritative key
+ * (amended 2026-12-03): otherwise it locates its table's rows. A text key column is also offered
+ * the authoritative key, and any other column never is. Another integer column is an attribute,
+ * and an identifier only when the org declares a numeric code kind; never a name, nor an alias
+ * (amended 2026-12-03: an alias column holds text or arrays of text). A value-kind column (typed
+ * or named as a date, time, timestamp, number, etc., amended 2026-12-05) is an attribute; Name
+ * and Alias are not offered, and Identifier only when the org declares an identifier kind. */
 export function rolesFor(g: TermGrounding, kinds: IdentifierKind[]): GroundingRole[] {
   const key: GroundingRole[] = g.key ? ["key"] : [];
-  if (!g.integer) return [...GROUNDING_ROLES.filter((r) => r !== "key"), ...key];
-  if (g.key) return key;
-  return GROUNDING_ROLES.filter(
-    (r) => r === "attribute" || (r === "identifier" && kinds.some((k) => k.numeric)),
-  );
+  if (g.integer) {
+    if (g.key) return key;
+    return GROUNDING_ROLES.filter(
+      (r) => r === "attribute" || (r === "identifier" && kinds.some((k) => k.numeric)),
+    );
+  }
+  if (g.value_kind) {
+    return [
+      ...GROUNDING_ROLES.filter(
+        (r) => r === "attribute" || (r === "identifier" && kinds.length > 0),
+      ),
+      ...key,
+    ];
+  }
+  return [...GROUNDING_ROLES.filter((r) => r !== "key"), ...key];
 }
 
 /** REQ-2281 (amended 2026-12-03): the kind of entity a set of choices makes -- keyed when one of

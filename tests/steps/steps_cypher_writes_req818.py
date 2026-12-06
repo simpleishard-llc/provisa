@@ -27,6 +27,7 @@ import types
 import pytest
 from pytest_bdd import given, scenarios, then, when
 
+from tests.sql_text import entry_parts
 from provisa.auth.models import AuthIdentity
 from provisa.compiler.write_admission import WriteNotAdmitted
 from provisa.cypher.write_translator import CypherLabelMap, NodeMapping
@@ -79,9 +80,11 @@ def _r818_when_execute(r818: dict, monkeypatch) -> None:
 
     sent: dict = {}
 
-    async def _govern(sql, role_id, *, exec_params=None, state=None, cache_hint, sdl_joins):
+    async def _govern(statement, role_id, *, state=None, cache_hint, sdl_joins):
         # The one pipeline's governance stage, as it receives the route's write: required
         # keywords as the real one declares them, so a call that drifts fails here by name.
+        # REQ-913: the write arrives as its tree, carrying its values.
+        sql, exec_params = entry_parts(statement)
         sent.update(sql=sql, role_id=role_id, params=exec_params, sdl_joins=sdl_joins)
         return types.SimpleNamespace(sql=sql)
 

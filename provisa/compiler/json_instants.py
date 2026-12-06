@@ -19,7 +19,6 @@ says it. This runs in both physical rewrites, beside the subtype markers.
 
 from __future__ import annotations
 
-import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.compiler.native_subtype import SubtypeColumns, _resolve
@@ -33,21 +32,10 @@ def _said(col: exp.Column) -> bool:
     return isinstance(parent, exp.Cast) and parent.to.is_type(exp.DataType.Type.TIMESTAMPTZ)
 
 
-def state_json_instants(sql: str, instant_columns: SubtypeColumns) -> str:
-    """``sql`` (PostgreSQL dialect, physical table names) with each column of
-    ``instant_columns`` inside a to_json or to_jsonb call cast to timestamptz. Idempotent, and a
-    statement that calls neither or names no such table is returned as given, unparsed."""
-    if not instant_columns:
-        return sql
-    lowered = sql.lower()
-    if "to_json" not in lowered or not any(table in lowered for (_s, table) in instant_columns):
-        return sql
-    tree = sqlglot.parse_one(sql, read="postgres")
-    return tree.sql(dialect="postgres") if state_json_instants_tree(tree, instant_columns) else sql
-
-
 def state_json_instants_tree(tree: exp.Expr, instant_columns: SubtypeColumns) -> bool:  # REQ-913
-    """:func:`state_json_instants` on the statement's tree, in place; whether it changed."""
+    """The statement ``tree`` (PostgreSQL dialect, physical table names), in place, with each
+    column of ``instant_columns`` inside a to_json or to_jsonb call cast to timestamptz.
+    Idempotent; whether it changed."""
     if not instant_columns:
         return False
     from provisa.compiler.sql_rewrite import _scope_tables
@@ -73,4 +61,4 @@ def state_json_instants_tree(tree: exp.Expr, instant_columns: SubtypeColumns) ->
     return changed
 
 
-__all__ = ["INSTANT", "state_json_instants", "state_json_instants_tree"]
+__all__ = ["INSTANT", "state_json_instants_tree"]

@@ -29,6 +29,7 @@ from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.executor import source_operation as ops
 from provisa.executor.result import QueryResult
 from provisa.otel_compat import MemoryUdfTraceSink
+from provisa.transpiler.bind_style import BoundStatement
 
 SF = "sf"
 DDL = (
@@ -52,6 +53,14 @@ class _Pool:
     def has(self, source_id: str) -> bool:
         return source_id == SF
 
+    def bind_style(self, _source_id: str):
+        from provisa.transpiler.bind_style import PYFORMAT
+
+        return PYFORMAT  # the Snowflake connector's (SnowflakeDriver.bind_style)
+
+    def dialect_for(self, _source_id: str) -> str:
+        return "snowflake"
+
     @staticmethod
     def _rows(found: list[dict]) -> QueryResult:
         names = ["created_on", "name", "comment", "text"]
@@ -59,7 +68,8 @@ class _Pool:
             rows=[tuple(row.get(n) for n in names) for row in found], column_names=names
         )
 
-    async def execute(self, source_id: str, sql: str, params: list | None = None) -> QueryResult:
+    async def execute(self, source_id: str, statement: BoundStatement) -> QueryResult:
+        sql = statement.text
         self.statements.append(sql)
         if sql.startswith("SHOW DYNAMIC TABLES"):
             return self._rows(self.dynamic)

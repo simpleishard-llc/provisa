@@ -302,7 +302,7 @@ async def test_a_template_whose_process_cannot_start_failed_and_is_queued_again(
 
 async def test_a_template_queued_again_in_its_process_takes_its_place_in_the_queue():
     """A visitor's open asks for a failed template, or for a newer version, in its process
-    (demo_templates.follow_latest): it waits there for a turn the supervisor gives in order."""
+    (demo_templates.serve_ready): it waits there for a turn the supervisor gives in order."""
     machine = _Machine([_demo("a"), _demo("b"), _demo("c")])
     order = machine.order(at_once=1)
     await _pass(order)

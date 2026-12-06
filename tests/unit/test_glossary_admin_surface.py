@@ -408,8 +408,9 @@ async def test_mcp_search_terms_requires_role_and_returns_refs(control_plane, mo
         assert hits[0]["refs"][0]["column_name"] == "cust_id"
         with pytest.raises(PermissionError):
             await search_commands.search_terms(state, "nobody", "customer")
-        with pytest.raises(ValueError):
+        with pytest.raises(ApiError) as exc:
             await search_commands.search_terms(state, "analyst", "   ")
+        assert exc.value.status_code == 400
 
 
 async def test_relationship_assistant_steers_to_grounding_types(control_plane, monkeypatch):

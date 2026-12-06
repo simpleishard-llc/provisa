@@ -111,15 +111,17 @@ async def _execute_cypher(
     bind_params(param_names, {})
     sql_ast, _, graph_vars = cypher_to_sql(ast, label_map, {})
     sql_ast = apply_graph_rewrites(sql_ast, graph_vars, label_map)
-    # Render to postgres SQL; make_semantic_sql handles catalog-qualified refs
-    sql_str = sql_ast.sql(dialect="postgres")
-    semantic_sql = make_semantic_sql(sql_str, ctx)
+    # Semantic refs on the tree (make_semantic_sql handles catalog-qualified refs); REQ-913: the
+    # pipeline takes that tree as it is.
+    semantic = make_semantic_sql(sql_ast, ctx)
 
     # Route through the ONE compiled pipeline (_govern_and_route_compiled → _execute_plan) —
     # same entrypoint the real Bolt/Cypher session uses (provisa/bolt/session.py) — so governance,
     # API-table hydration/materialization, and cache rewrites all apply exactly as they do there.
+    from provisa.compiler.params import bound_statement
+
     plan = await _govern_and_route_compiled(
-        semantic_sql,
+        bound_statement(semantic, []),
         role,
         state=app_state,
         deliver=deliver,
@@ -178,9 +180,8 @@ async def _compile_and_execute_graphql(
     out: list[tuple[CompiledQuery, QueryResult]] = []
     for cq in compiled_queries:
         plan = await _govern_and_route_compiled(
-            cq.sql,
+            cq.pipeline_statement(),
             role,
-            exec_params=cq.params or None,
             state=app_state,
             deliver=deliver,
             # An aggregate's answer is always small (its nodes aside): only a row read, or one

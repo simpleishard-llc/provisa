@@ -81,7 +81,7 @@ def _cypher_rows(con, ctx, cypher: str) -> list[tuple]:
     lm = CypherLabelMap.from_schema(ctx, domain_access=["*"])
     sql_ast, _, graph_vars = cypher_to_sql(parse_cypher(cypher), lm, {})
     sql_ast = apply_graph_rewrites(sql_ast, graph_vars, lm)
-    return _rows(con, make_semantic_sql(sql_ast.sql(dialect="postgres"), ctx))
+    return _rows(con, make_semantic_sql(sql_ast, ctx).sql(dialect="postgres"))
 
 
 def test_each_root_field_is_its_own_cypher_statement_running_to_its_sql_s_rows(compiled, con):
@@ -94,7 +94,9 @@ def test_each_root_field_is_its_own_cypher_statement_running_to_its_sql_s_rows(c
     assert orders is not None and "Orders" in orders and "Customers" not in orders
     for root, (cypher, _) in zip(roots, statements, strict=True):
         assert cypher is not None
-        sql_rows = _rows(con, make_semantic_sql(root.sql, ctx))
+        sql_rows = _rows(
+            con, make_semantic_sql(root.statement_tree.copy(), ctx).sql(dialect="postgres")
+        )
         assert sql_rows and _cypher_rows(con, ctx, cypher) == sql_rows
 
 

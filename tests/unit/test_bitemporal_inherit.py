@@ -21,6 +21,7 @@ from types import SimpleNamespace
 
 import duckdb
 import pytest
+import sqlglot
 
 from provisa.executor.result import QueryResult
 from provisa.mv import refresh as refresh_mod
@@ -28,10 +29,11 @@ from provisa.mv.bitemporal import (
     MODE_DELTA,
     WATERMARK_COLUMN,
     AsOf,
-    append_sql,
-    create_sql,
+    append_trees,
+    create_tree,
     declared_spec,
     request_as_of,
+    timestamp_node,
     view_read,
 )
 from provisa.mv.bitemporal_inherit import inherited_spec
@@ -39,7 +41,7 @@ from provisa.mv.bitemporal_tables import VersionedTable, version_read
 from provisa.mv.models import MVDefinition, MVStatus
 from provisa.mv.refresh import _target_ref, refresh_failure, refresh_mv
 from provisa.mv.registry import MVRegistry
-from tests.helpers import build_through_a_stand_in_pipeline, hold_registered_tables
+from tests.helpers import RendersTrees, build_through_a_stand_in_pipeline, hold_registered_tables
 from sqlglot import exp
 
 
@@ -92,7 +94,7 @@ def test_a_view_grouping_one_versioned_table_inherits_its_versions():
     )
     assert spec.inherited is not None
     assert (spec.inherited.ref, spec.inherited.valid_time, spec.inherited.recorded_time) == (
-        '"fin"."payments"',
+        ("fin", "payments"),
         "business_date",
         "updated_at",
     )
@@ -153,7 +155,7 @@ def test_a_view_otherwise_inherits_nothing(sql, tables):
 # ── a stand-in engine over DuckDB ───────────────────────────────────────────────────────────
 
 
-class DuckEngine:
+class DuckEngine(RendersTrees):
     engine = SimpleNamespace(catalog_qualified=True)
     dialect = "duckdb"
     native_store = "duckdb"
@@ -221,8 +223,9 @@ class World:
         )
         self.registry.register(self.mv)
         self.target = _target_ref(self.mv)
-        self._stamps = iter(f"TIMESTAMP '{s}'" for s in (S1, S2, S3, S4))
-        monkeypatch.setattr(refresh_mod, "_now_ts_literal", lambda: next(self._stamps))
+        self._stamps = iter(dt.datetime.fromisoformat(s) for s in (S1, S2, S3, S4))
+        # The wall clock a live refresh stamps with; a sealed build stamps its calendar's close.
+        monkeypatch.setattr(refresh_mod, "_now", lambda: next(self._stamps))
 
         async def _execute_plan(plan):
             cur = self.con.execute(plan.physical_sql)
@@ -496,12 +499,13 @@ def declared():
     for i, (rows, stamp) in enumerate(steps):
         con.execute("DELETE FROM base")
         con.executemany("INSERT INTO base VALUES (?, ?, ?, ?)", rows)
-        now = f"TIMESTAMP '{stamp}'"
+        now = timestamp_node(dt.datetime.fromisoformat(stamp))
+        trades, log = sqlglot.parse_one(_TRADES), exp.to_table("log")
         if i == 0:
-            con.execute(create_sql("log", _TRADES, spec, now))
+            con.execute(create_tree(log, trades, spec, now).sql(dialect="duckdb"))
         else:
-            for stmt in append_sql("log", _TRADES, spec, _TRADE_COLS, now, "duckdb"):
-                con.execute(stmt)
+            for stmt in append_trees(log, trades, spec, _TRADE_COLS, now):
+                con.execute(stmt.sql(dialect="duckdb"))
 
     def read(as_of=None, as_recorded=None) -> set[tuple]:
         key = request_as_of(as_of, as_recorded)

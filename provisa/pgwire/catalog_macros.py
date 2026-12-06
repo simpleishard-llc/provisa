@@ -18,7 +18,7 @@ a select list too, a scalar macro of the same name unnests its rows."""
 from __future__ import annotations
 
 from provisa.federation.duckdb_pg_functions import register as register_pg_functions
-from provisa.pgwire.catalog_pg17_overloads import PG_KEYWORDS, TS_TOKEN_TYPES
+from provisa.pgcatalog_core.pg17_overloads import PG_KEYWORDS, TS_TOKEN_TYPES
 from provisa.pgwire.catalog_rewrite import _CATALOG_CLASS_OIDS, _PG_TYPE_DISPLAY_NAMES, next_txid
 from provisa.pgwire.catalog_server_answers import PG_ONLY_TYPES, macros as server_macros
 from provisa.transpiler.rows.base import quoted_identifier

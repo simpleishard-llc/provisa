@@ -308,7 +308,7 @@ async def test_a_role_with_a_row_rule_is_governed_the_same_through_both_forms(mo
         captured: dict = {}
 
         async def _route(exec_sql, governed_sql, gov_ctx, ctx, state, **kwargs):
-            captured["exec_sql"] = exec_sql
+            captured["exec_sql"] = exec_sql.sql(dialect="postgres")
             raise _Captured
 
         with patch.object(_pipeline, "_optimize_and_route", new=AsyncMock(side_effect=_route)):

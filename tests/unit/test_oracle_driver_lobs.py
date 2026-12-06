@@ -20,6 +20,8 @@ import oracledb  # pyright: ignore[reportMissingImports]
 import pyarrow as pa
 
 from provisa.executor.drivers.oracle import OracleDriver
+from provisa.transpiler.bind_style import NUMERIC
+from tests.bound_statements import bound
 
 
 class _Col(NamedTuple):
@@ -87,6 +89,8 @@ async def test_a_lob_is_fetched_as_its_value():
     seen: list = []
     driver = OracleDriver()
     driver._pool = _Pool(seen)  # pyright: ignore[reportAttributeAccessIssue]
-    result = await driver.execute("SELECT c, nc, b FROM t WHERE id = $1", [1])
-    assert seen == ["SELECT c, nc, b FROM t WHERE id = :1"]
+    result = await driver.execute(
+        bound("SELECT c, nc, b FROM t WHERE id = $1", [1], style=NUMERIC, dialect="oracle")
+    )
+    assert seen == ['SELECT "c", "nc", "b" FROM "t" WHERE "id" = :1']
     assert result.rows == [("text", "texte", b"\x00\x01")]

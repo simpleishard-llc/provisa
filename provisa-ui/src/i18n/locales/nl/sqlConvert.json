@@ -1,0 +1,8 @@
+{
+  "sqlConvert": {
+    "title": "Omzetten naar API",
+    "converting": "De instructie wordt omgezet…",
+    "open": "Openen in {{surface}}",
+    "noEquivalent": "Geen equivalent in {{surface}}. Dit deel van de instructie heeft er geen:"
+  }
+}

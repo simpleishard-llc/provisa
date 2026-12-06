@@ -3,7 +3,7 @@
 # Canary: 3f6b2d18-9c41-4e07-b5a2-8d17e0c4a963
 #
 # This source code is licensed under the Business Source License 1.1
-"""Generate provisa/pgwire/catalog_pg17_viewdefs.py from a real PostgreSQL 17: how
+"""Generate provisa/pgcatalog_core/pg17_viewdefs.py from a real PostgreSQL 17: how
 pg_get_viewdef(view, wrap column) writes each system view, as data (REQ-2167).
 
 PostgreSQL's pretty printer starts each target of a target list on a new line where the line it
@@ -28,7 +28,7 @@ import shlex
 import subprocess
 from pathlib import Path
 
-OUT_PATH = Path("provisa/pgwire/catalog_pg17_viewdefs.py")
+OUT_PATH = Path("provisa/pgcatalog_core/pg17_viewdefs.py")
 
 #: Past every line PostgreSQL writes: a wrap column at or beyond it writes what this one does.
 TOP = 3000
@@ -165,7 +165,7 @@ def view_wraps(changes: list[list]) -> dict[int, tuple]:
 
 
 def written(texts: tuple[str, ...], separators: tuple, wrap: int) -> str:
-    """A definition at ``wrap``, as catalog_pg17_viewdefs' data says it."""
+    """A definition at ``wrap``, as pg17_viewdefs' data says it."""
     parts = [texts[0]]
     for (form, one_line, spans), text in zip(separators, texts[1:], strict=True):
         on = wrap >= 0 and any(a <= wrap and (b is None or wrap <= b) for a, b in spans)

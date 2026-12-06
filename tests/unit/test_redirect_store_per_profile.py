@@ -26,12 +26,15 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
+import sqlglot
 
 import provisa.core.settings_catalog  # noqa: F401 -- declares the settings read here
 from provisa.audit.context import audit_identity_scope
 from provisa.core.request_context import current_org
 from provisa.executor import local_results, redirect
 from provisa.executor.redirect import Delivery, RedirectConfig, run_materialize
+from provisa.transpiler.bind_style import BoundStatement
+from tests.bound_statements import physical_bound
 from provisa.executor.result import QueryResult
 
 FORMATS = sorted(local_results.FILE_FORMATS)
@@ -69,12 +72,16 @@ class _ParquetEngine:
     def writes_result_file(self, fmt: str) -> bool:
         return False
 
-    def ctas_redirect(self, sql: str, fmt: str, params: list | None) -> dict:
-        self.ctas.append((sql, fmt, params))
+    def bound(self, physical, values) -> BoundStatement:
+        # REQ-913: the physical tree written for the engine's driver at execute time.
+        return physical_bound(physical, values)
+
+    def ctas_redirect(self, physical, fmt: str, values) -> dict:
+        self.ctas.append((physical.sql(), fmt, list(values)))
         return {"s3_prefix": "s3a://provisa-results/results/default/abc", "row_count": 3}
 
-    def execute_engine_sync(self, sql: str, params: list | None = None) -> QueryResult:
-        self.ran.append(sql)
+    def execute_engine_sync(self, statement: BoundStatement) -> QueryResult:
+        self.ran.append(statement.text)
         return QueryResult(rows=[(1, "a"), (2, "b"), (3, "c")], column_names=["id", "name"])
 
 
@@ -95,7 +102,7 @@ async def _deliver(engine, fmt: str, config: RedirectConfig) -> dict:
     state.federation_engine = engine
     with audit_identity_scope("ada@example.com", "http"):
         return await run_materialize(
-            state, "SELECT 1", Delivery(output_format=fmt, config=config), None
+            state, sqlglot.parse_one("SELECT 1"), Delivery(output_format=fmt, config=config), []
         )
 
 
@@ -156,7 +163,7 @@ async def test_with_an_object_store_every_format_is_written_there_and_presigned(
     assert handle["content_type"] == local_results.FILE_FORMATS[fmt][0]
     assert not (org_folder / "results").exists() or not any((org_folder / "results").iterdir())
     if fmt == "parquet":
-        assert engine.ctas == [("SELECT 1", "parquet", None)]
+        assert engine.ctas == [("SELECT 1", "parquet", [])]
         s3.put_object.assert_not_called()
     else:
         assert engine.ctas == []

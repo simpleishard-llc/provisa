@@ -16,7 +16,8 @@ from decimal import Decimal
 
 import duckdb
 
-from provisa.compiler.native_nested import NestedColumn, mark_native_nested_reads
+from provisa.compiler.native_nested import NestedColumn
+from tests.sql_text import mark_native_nested_reads
 from provisa.transpiler.transpile import transpile
 
 _NESTED = {

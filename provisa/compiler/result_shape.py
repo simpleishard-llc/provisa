@@ -28,13 +28,14 @@ it.
 
 from __future__ import annotations
 
-import re
+import functools
 from collections.abc import Callable
 from typing import Any, cast
 
-import sqlglot
 import sqlglot.expressions as exp
+from sqlglot.dialects.postgres import Postgres
 from sqlglot.errors import SqlglotError
+from sqlglot.tokens import TokenType
 
 from provisa.core.ir_types import base_type
 from provisa.transpiler.node_names import pg_type_name
@@ -242,40 +243,104 @@ def _sublink_name(query: exp.Expr) -> str:
     return _figured(item)[0]
 
 
-#: A call as PostgreSQL writes it: its name, then its arguments, an ARRAY[...]'s elements, or
-#: nothing (CURRENT_DATE).
-_PG_CALL_HEAD = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\s*(?:[([]|$)")
+#: An argument the probe keeps as written, since it decides how the call is spelled rather than
+#: standing for a value: a type (CAST's), a keyword (date_trunc's unit) or a JSON path (``->>``
+#: or json_extract_path_text by the path's shape).
+_PROBE_KEEPS = (exp.DataType, exp.Var, exp.JSONPath)
+
+#: Tokens whose text is not their spelling (a quoted name or a string loses its quotes): never a
+#: call's name.
+_QUOTED_TOKENS = frozenset(
+    {
+        TokenType.IDENTIFIER,
+        TokenType.STRING,
+        TokenType.NATIONAL_STRING,
+        TokenType.RAW_STRING,
+        TokenType.BIT_STRING,
+        TokenType.HEX_STRING,
+        TokenType.BYTE_STRING,
+        TokenType.HEREDOC_STRING,
+        TokenType.UNICODE_STRING,
+    }
+)
+
+_PG_TOKENIZER = Postgres.Tokenizer()
+
+
+class UnnamedCall(LookupError):
+    """A call of a class sqlglot cannot write as PostgreSQL, so it has no PostgreSQL name."""
+
+
+_ProbeArgs = tuple[tuple[str, Any], ...]
+
+
+def _probe_arg(key: str, value: object, index: int) -> object:
+    """One argument of a call's probe: a value becomes a quoted placeholder column (a name no
+    call's name can start with), a spelling-deciding argument (:data:`_PROBE_KEEPS`) and a flag
+    (LPAD's ``is_left``) stay."""
+    if isinstance(value, _PROBE_KEEPS):
+        return value.copy()
+    if isinstance(value, exp.Expr):
+        return exp.column(exp.to_identifier(f"{key}{index}", quoted=True))
+    return value
+
+
+def _probe_args(node: exp.Func) -> _ProbeArgs:
+    """The arguments of ``node``'s probe, in a hashable form: what decides the spelling (the call's
+    class, which arguments it has, how many in a list, its types, keywords and flags) and none of
+    its values."""
+    out: list[tuple[str, Any]] = []
+    for key, value in node.args.items():
+        if isinstance(value, list):
+            out.append((key, tuple(_probe_arg(key, v, i) for i, v in enumerate(value))))
+        elif value is not None:
+            out.append((key, _probe_arg(key, value, 0)))
+    return tuple(out)
+
+
+@functools.lru_cache(maxsize=4096)
+def _pg_spelled_name(cls: type[exp.Func], args: _ProbeArgs) -> tuple[str, int]:
+    """The name PostgreSQL gives a call of ``cls`` with these probe arguments: the probe -- the
+    call alone over placeholder columns -- written as PostgreSQL writes it, named by its first
+    token when that token is a word followed by the call's ``(`` or an ARRAY's ``[``, or standing
+    alone (CURRENT_DATE). Anything else is written as an operator or an expression (``"this0" @>
+    "expression0"``, ``CASE WHEN ...``) and named as PostgreSQL names an operator, ?column?. A probe
+    sqlglot cannot build or write raises, naming the class."""
+    try:
+        probe = cls(**{key: list(v) if isinstance(v, tuple) else v for key, v in args})
+        tokens = _PG_TOKENIZER.tokenize(probe.sql(dialect="postgres"))
+    except Exception as err:  # re-raised naming the class: sqlglot fails a write many ways
+        raise UnnamedCall(
+            f"cannot name a {cls.__name__} call as PostgreSQL spells it: {err}"
+        ) from err
+    if not tokens:
+        raise UnnamedCall(f"a {cls.__name__} call writes no PostgreSQL text to name it by")
+    head = tokens[0]
+    if (
+        head.token_type in _QUOTED_TOKENS
+        or not (head.text.isascii() and head.text.isidentifier())
+        or (
+            len(tokens) > 1 and tokens[1].token_type not in (TokenType.L_PAREN, TokenType.L_BRACKET)
+        )
+    ):
+        return "?column?", 0
+    return head.text.lower(), 2
 
 
 def _pg_function_name(node: exp.Func) -> tuple[str, int]:
     """A parsed call named as PostgreSQL spells it, not by sqlglot's node for it (REQ-2204):
     string_agg parses as GroupConcat, bool_and as LogicalAnd, date_trunc as TimestampTrunc. A call
-    PostgreSQL writes as an operator is named as PostgreSQL names an operator, ?column?: also one
-    whose text starts with its operand's call (``ARRAY[1] @> ARRAY[2]``, ``lower(a) ~ b``)."""
-    written = node.sql(dialect="postgres")
-    operand = node.this if isinstance(node.this, exp.Expr) else None
-    head = _PG_CALL_HEAD.match(written)
-    if head is None or (
-        operand is not None and written.startswith(operand.sql(dialect="postgres"))
-    ):
-        return "?column?", 0
-    return head.group(1).lower(), 2
-
-
-def pg_named(sql: str) -> str:
-    """``sql`` with each unaliased result column of a computed value aliased by the name PostgreSQL
-    gives it: an engine names ``SELECT 1`` 1, where PostgreSQL names it ?column?. A column keeps the
-    name it has on every engine."""
-    tree = sqlglot.parse_one(sql, read="postgres")
-    if not isinstance(tree, exp.Query):
-        return sql
-    name_as_postgres(tree)
-    return tree.sql(dialect="postgres")
+    PostgreSQL writes as an operator is named as PostgreSQL names an operator, ?column?
+    (``ARRAY[1] @> ARRAY[2]``, ``lower(a) ~ b``). The name is read from the call's probe
+    (:func:`_pg_spelled_name`, once per class and argument shape), never from the statement's
+    text (REQ-913)."""
+    return _pg_spelled_name(type(node), _probe_args(node))
 
 
 def name_as_postgres(tree: exp.Query) -> None:
     """Alias, in place, each unaliased result column of a computed value of ``tree`` by the name
-    PostgreSQL gives it, so whatever the statement is rewritten or transpiled to, its columns keep
+    PostgreSQL gives it (an engine names ``SELECT 1`` 1, where PostgreSQL names it ?column?; a
+    column keeps the name it has on every engine), so whatever the statement is rewritten or transpiled to, its columns keep
     the names of the statement as written (REQ-2204: string_agg stays string_agg where an engine
     calls it listagg or group_concat)."""
     for select in list(tree.selects):
@@ -290,16 +355,16 @@ def _untyped_is_text(node: exp.Expr) -> bool:
     return isinstance(node, (exp.Null, exp.Placeholder, exp.Parameter))
 
 
-def derive_result_shape(
-    governed_sql: str,
+def derive_result_shape(  # REQ-913
+    governed: exp.Expr,
     table_map: dict[str, int],
     ctx: Any,
     column_types: dict,
     *,
     each: bool = False,
 ) -> list[tuple[str, str]]:
-    """(column name, type) for every result column of ``governed_sql`` (the governed semantic SQL),
-    in order. An empty list is a statement that returns no rows (a write without RETURNING).
+    """(column name, type) for every result column of ``governed`` (the governed semantic
+    statement, read and never changed), in order. An empty list is a statement that returns no rows (a write without RETURNING).
 
     ``table_map`` is the governance context's name -> table id resolution, ``ctx`` the role's
     compilation context and ``column_types`` the registry's per-table column types.
@@ -309,7 +374,7 @@ def derive_result_shape(
     :class:`Underived` and every other column keeps its type (REQ-1961: a read types each
     registered column by the model, whatever stands beside it); a statement that cannot be
     described at all still raises."""
-    tree = sqlglot.parse_one(governed_sql, read="postgres")
+    tree = governed
     if isinstance(tree, exp.TruncateTable):
         return []  # REQ-1942: a TRUNCATE returns no rows
     if isinstance(tree, (exp.Insert, exp.Update, exp.Delete, exp.Merge)):

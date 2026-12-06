@@ -30,7 +30,7 @@ import sqlglot
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from provisa.api.data.materialization import would_materialize_optimize
+from tests.sql_text import would_materialize_optimize
 from provisa.compiler.compiled_query_cache import CompiledQueryCache
 from provisa.federation.replica_address import ReplicaRoutes
 from provisa.compiler.rls import RLSContext
@@ -136,7 +136,7 @@ async def test_cache_hit_skips_optimize_and_route_recompute():
 
     with patch("provisa.pgwire._pipeline._optimize_and_route", wraps=_optimize_and_route) as m_opt:
         r1 = await _optimize_and_route_cached(
-            sql,
+            sqlglot.parse_one(sql, read="postgres"),
             sql,
             gov_ctx,
             ctx,
@@ -150,7 +150,7 @@ async def test_cache_hit_skips_optimize_and_route_recompute():
         assert r1[1].route == Route.DIRECT
 
         r2 = await _optimize_and_route_cached(
-            sql,
+            sqlglot.parse_one(sql, read="postgres"),
             sql,
             gov_ctx,
             ctx,
@@ -176,7 +176,7 @@ async def test_cache_populates_routing_cache_entry():
     sql = "SELECT * FROM sales.orders"
     assert len(state.routing_cache) == 0
     await _optimize_and_route_cached(
-        sql,
+        sqlglot.parse_one(sql, read="postgres"),
         sql,
         gov_ctx,
         ctx,
@@ -202,7 +202,7 @@ async def test_schema_version_bump_invalidates_routing_cache():
 
     with patch("provisa.pgwire._pipeline._optimize_and_route", wraps=_optimize_and_route) as m_opt:
         await _optimize_and_route_cached(
-            sql,
+            sqlglot.parse_one(sql, read="postgres"),
             sql,
             gov_ctx,
             ctx,
@@ -218,7 +218,7 @@ async def test_schema_version_bump_invalidates_routing_cache():
         state.schema_version += 1
 
         await _optimize_and_route_cached(
-            sql,
+            sqlglot.parse_one(sql, read="postgres"),
             sql,
             gov_ctx,
             ctx,
@@ -241,7 +241,7 @@ async def test_a_change_to_the_replica_served_tables_invalidates_the_routing_cac
 
     with patch("provisa.pgwire._pipeline._optimize_and_route", wraps=_optimize_and_route) as m_opt:
         await _optimize_and_route_cached(
-            sql,
+            sqlglot.parse_one(sql, read="postgres"),
             sql,
             gov_ctx,
             ctx,
@@ -260,7 +260,7 @@ async def test_a_change_to_the_replica_served_tables_invalidates_the_routing_cac
         )
 
         await _optimize_and_route_cached(
-            sql,
+            sqlglot.parse_one(sql, read="postgres"),
             sql,
             gov_ctx,
             ctx,
@@ -283,7 +283,7 @@ async def test_role_change_uses_a_different_cache_key():
 
     with patch("provisa.pgwire._pipeline._optimize_and_route", wraps=_optimize_and_route) as m_opt:
         await _optimize_and_route_cached(
-            sql,
+            sqlglot.parse_one(sql, read="postgres"),
             sql,
             gov_ctx,
             ctx,
@@ -294,7 +294,7 @@ async def test_role_change_uses_a_different_cache_key():
             views_read=(),
         )
         await _optimize_and_route_cached(
-            sql,
+            sqlglot.parse_one(sql, read="postgres"),
             sql,
             gov_ctx,
             ctx,
@@ -327,7 +327,7 @@ async def test_hot_table_query_never_cached_and_route_tracks_live_state():
     # branch reachable) -> eligible for caching.
     assert would_materialize_optimize(sql, state, table_ids=_ORDERS_IDS) is False
     r1 = await _optimize_and_route_cached(
-        sql,
+        sqlglot.parse_one(sql, read="postgres"),
         sql,
         gov_ctx,
         ctx,
@@ -346,7 +346,7 @@ async def test_hot_table_query_never_cached_and_route_tracks_live_state():
 
     with patch("provisa.pgwire._pipeline._optimize_and_route", wraps=_optimize_and_route) as m_opt:
         r2 = await _optimize_and_route_cached(
-            sql,
+            sqlglot.parse_one(sql, read="postgres"),
             sql,
             gov_ctx,
             ctx,
@@ -372,7 +372,7 @@ async def test_hot_table_query_never_cached_and_route_tracks_live_state():
     hot_mgr.hot.discard(1)
     with patch("provisa.pgwire._pipeline._optimize_and_route", wraps=_optimize_and_route) as m_opt3:
         r3 = await _optimize_and_route_cached(
-            sql,
+            sqlglot.parse_one(sql, read="postgres"),
             sql,
             gov_ctx,
             ctx,

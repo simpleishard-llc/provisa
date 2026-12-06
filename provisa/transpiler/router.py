@@ -36,7 +36,7 @@ if TYPE_CHECKING:
 
     from provisa.federation.engine import FederationEngine
 
-# Requirements: REQ-027, REQ-028, REQ-030, REQ-031, REQ-066, REQ-067, REQ-151, REQ-152
+# Requirements: REQ-027, REQ-028, REQ-030, REQ-031, REQ-066, REQ-067, REQ-151, REQ-152, REQ-2378
 
 
 class Route(str, Enum):
@@ -149,7 +149,21 @@ def _dialect_supports(i: RouteInputs) -> str | None:
     construct = unsupported(i.statement, i.tree, dialect, json_path=i.json_path)
     if construct is None:
         construct = _unwritable_function(i.statement, dialect, i.tree)  # REQ-2168
+    if construct is None:
+        construct = _inexact_computed(i.statement, dialect, i.tree)  # REQ-2378
     return None if construct is None else f"source {sid!r} cannot run {construct}"
+
+
+def _inexact_computed(statement: str, dialect: str, tree: exp.Expr) -> str | None:
+    """A computed column the statement reads that ``dialect`` has no exact form of (REQ-2378): the
+    statement goes to the engine, which computes it from the input columns it reads."""
+    from provisa.transpiler.computed_pushdown import computed_reads, inexact
+
+    for read in computed_reads(statement, tree):
+        why = inexact(read.expression, dialect)
+        if why is not None:
+            return f"computed column {read.name} exactly ({why})"
+    return None
 
 
 def _unwritable_function(statement: str, dialect: str, tree: exp.Expr) -> str | None:

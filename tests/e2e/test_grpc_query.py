@@ -23,6 +23,7 @@ import grpc
 import grpc.aio
 import pytest
 
+from tests.sql_text import compiled_query
 from provisa.executor.result import QueryResult
 from provisa.grpc.server import ProvisaServicer
 from tests.role_state import RoleState
@@ -118,7 +119,7 @@ def _pipeline_patches(result, *, govern=None):
         ),
         patch(
             "provisa.api.generated_plan.compile_generated_graphql",
-            return_value=[SimpleNamespace(sql="SELECT id, amount FROM orders", params=[])],
+            return_value=[compiled_query("SELECT id, amount FROM orders", params=[])],
         ),
         govern_patch,
         patch(

@@ -124,29 +124,25 @@ def version_read(
 
 
 def read_versions(
-    sql: str, state: Any, gov: "GovernanceContext", travel: "Travel | str | None"
-) -> str:
-    """``sql`` with every reference to a bitemporal table replaced by its read at that
-    reference's time (``travel``: per alias, else the request's; REQ-1163), in one pass: the read
-    names the table itself, which stays the registered table governance judges."""
+    tree: "exp.Expr", state: Any, gov: "GovernanceContext", travel: "Travel | str | None"
+) -> bool:  # REQ-2109, REQ-913
+    """The governed statement ``tree``, changed in place, with every reference to a bitemporal
+    table replaced by its read at that reference's time (``travel``: per alias, else the request's;
+    REQ-1163), in one pass: the read names the table itself, which stays the registered table
+    governance judges. Whether a reference was read so (the tree changed)."""
     from provisa.mv.time_travel import as_travel  # noqa: PLC0415
 
     travel = as_travel(travel)
     tables = versioned_tables(state)
     if not tables:
-        return sql
-    import sqlglot  # noqa: PLC0415
-
+        return False
     from provisa.compiler.naming import table_id_of  # noqa: PLC0415
 
-    tree = sqlglot.parse_one(sql, read="postgres")
     found = [
         (node, tables[tid])
         for node in tree.find_all(exp.Table)
         if (tid := table_id_of(node, gov.table_map)) in tables
     ]
-    if not found:
-        return sql
     for node, table in found:
         columns = _readable_columns(table, gov)
         alias = node.alias or node.name
@@ -154,7 +150,7 @@ def read_versions(
         bare.set("alias", None)
         read = version_read(bare, table, columns, travel.at(alias))
         node.replace(exp.Subquery(this=read, alias=exp.TableAlias(this=exp.to_identifier(alias))))
-    return tree.sql(dialect="postgres")
+    return bool(found)
 
 
 def _readable_columns(table: VersionedTable, gov: "GovernanceContext") -> list[str]:

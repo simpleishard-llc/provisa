@@ -15,15 +15,16 @@ over a junction, which is no node of the graph."""
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 
 import sqlglot.expressions as exp
 
 from provisa.cypher.sql_to_cypher_helpers import (
     UntranslatableSubquery,
+    CypherText,
     _resolve_label,
-    _sql_to_cypher_expr,
+    cypher_expr,
+    is_true,
 )
 from provisa.gql.label_map import CypherLabelMap, RelationshipMapping
 
@@ -387,11 +388,11 @@ def _end_subquery(sub: exp.Subquery, variables: dict, near: str, label_of) -> st
 
 
 def _cypher_in(node: exp.In, render) -> str:
-    """``x IN (a, b)`` as Cypher's ``x IN [a, b]``, each part rendered by ``render``."""
+    """``x IN (a, b)`` as Cypher's ``x IN [a, b]``, each part written as Cypher by ``render``."""
     if node.args.get("query") is not None or not node.expressions:
         raise UntranslatableSubquery(f"IN over {node.sql()}")
-    items = ", ".join(_sql_to_cypher_expr(render(e)) for e in node.expressions)
-    return f"{_sql_to_cypher_expr(render(node.this))} IN [{items}]"
+    items = ", ".join(render(e) for e in node.expressions)
+    return f"{render(node.this)} IN [{items}]"
 
 
 def _junction_columns(
@@ -534,16 +535,9 @@ def _junction_root_cypher(
             for e in select_exprs:
                 col = e.this if isinstance(e, exp.Alias) else e
                 name = e.alias_or_name
-                items.append(
-                    f"{_sql_to_cypher_expr(col.copy().transform(_cypher).sql(dialect='postgres'))}"
-                    f" AS {name}"
-                )
+                items.append(f"{cypher_expr(col.transform(_cypher))} AS {name}")
             where = tree.args.get("where")
-            condition = (
-                _sql_to_cypher_expr(where.this.copy().transform(_cypher).sql(dialect="postgres"))
-                if where is not None
-                else None
-            )
+            condition = cypher_expr(where.this.transform(_cypher)) if where is not None else None
         except UntranslatableSubquery:
             return None
         lines = [
@@ -565,7 +559,10 @@ def _junction_root_cypher(
             statement += f"\nORDER BY {keys}"
         limit = override_limit
         if limit is None and tree.args.get("limit") is not None:
-            limit = int(tree.args["limit"].expression.sql())
+            limit_value = tree.args["limit"].expression
+            if not isinstance(limit_value, exp.Literal):
+                return None
+            limit = int(limit_value.this)
         if limit is not None:
             statement += f"\nLIMIT {limit}"
     return statement
@@ -591,7 +588,6 @@ def junction_exists(
     outer_var, _outer_label = scope[outer]
     rel_var, far_var = f"r{len(scope)}", f"x{len(scope)}"
     far_scope = {**scope}
-    nested: dict[str, str] = {}
 
     def _far_conditions(node: exp.Exists) -> list[exp.Expression] | None:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         sub = node.this.this if isinstance(node.this, exp.Subquery) else node.this
@@ -624,14 +620,12 @@ def junction_exists(
 
     def _cypher(n: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         if isinstance(n, exp.Exists):
-            key = f"__exists_{far_var}_{len(nested)}"
             folded = _far_conditions(n)
             if folded is not None:
-                texts = [_text(c) for c in folded]
-                nested[key] = " AND ".join(t for t in texts if t.strip("() ").lower() != "true")
-                nested[key] = f"({nested[key]})" if nested[key] else "true"
-            else:
-                nested[key] = exists_pattern(
+                kept = _texts(folded)
+                return CypherText(this=f"({' AND '.join(kept)})" if kept else "true")
+            return CypherText(
+                this=exists_pattern(
                     n,
                     far_scope,
                     domain_to_label,
@@ -640,29 +634,23 @@ def junction_exists(
                     prop_map_for_label,
                     junction_of,
                 )
-            return exp.column(key)
-        if isinstance(n, exp.In):
-            key = f"__in_{far_var}_{len(nested)}"
-            nested[key] = _cypher_in(
-                n, lambda e: e.copy().transform(_cypher).sql(dialect="postgres")
             )
-            return exp.column(key)
+        if isinstance(n, exp.In):
+            return CypherText(this=_cypher_in(n, lambda e: cypher_expr(e.transform(_cypher))))
         if isinstance(n, exp.Column) and n.table in ("", alias):
-            key = f"__col_{far_var}_{len(nested)}"
-            nested[key] = hop.column(n.name, outer_var, rel_var, far_var, optional=False)
-            return exp.column(key)
+            return CypherText(this=hop.column(n.name, outer_var, rel_var, far_var, optional=False))
         if isinstance(n, exp.Column) and n.table in far_scope:
             v, lbl = far_scope[n.table]
             return exp.column(prop_map_for_label(lbl).get(n.name, n.name), table=v)
         return n
 
-    def _text(c: exp.Expression) -> str:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-        return _sql_to_cypher_expr(c.copy().transform(_cypher).sql(dialect="postgres"))
+    def _texts(conditions: list[exp.Expression]) -> list[str]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        """Each condition but TRUE, written as Cypher."""
+        read = [c.transform(_cypher) for c in conditions]
+        return [cypher_expr(c) for c in read if not is_true(c)]
 
-    conditions = [t for t in (_text(c) for c in hop.rest) if t.strip("() ").lower() != "true"]
+    conditions = _texts(hop.rest)
     body = f"MATCH ({outer_var}){hop.arrow(rel_var)}({far_var}:{hop.far_label})"
     if conditions:
         body += " WHERE " + " AND ".join(conditions)
-    for key, pattern in reversed(list(nested.items())):
-        body = re.sub(rf"\b{key}\b", lambda _m, p=pattern: p, body)
     return "EXISTS { " + body + " }"

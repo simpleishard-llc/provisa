@@ -28,8 +28,10 @@ import pytest
 from buenavista.postgres import BVTYPE_TO_OID
 
 from provisa.compiler.introspect import ColumnMetadata
-from provisa.compiler.native_nested import NestedColumn, mark_native_nested_reads
-from provisa.compiler.result_shape import derive_result_shape, registered_type
+from provisa.compiler.native_nested import NestedColumn
+from tests.sql_text import mark_native_nested_reads
+from provisa.compiler.result_shape import registered_type
+from tests.sql_text import derive_result_shape
 from provisa.transpiler.transpile import transpile
 from tests.unit.pgwire_encoder.python_ref import query_result, wired_encode
 

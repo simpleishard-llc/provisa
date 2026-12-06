@@ -152,6 +152,12 @@ class SourceDescriptor:
     #: Whether Provisa reads a table of it itself, once per statement, under the statement's
     #: arguments: ``(table, state) -> bool`` for a ``state.tables`` row. None: never.
     read_once_per_statement: Callable[[dict, Any], bool] | None = None
+    #: REQ-2267 (amended 2026-12-04, A QUERY IS NOT ATTACHED): whether its code serves a
+    #: registered table as a table, which the engine may attach live through its sidecar:
+    #: ``(state, source_id, table_name) -> bool``. A built-in's parameterised read, generated as
+    #: a query, is not one: it is read through its endpoint path. None: its code serves every
+    #: registered table of it as a table (a code source in a language, REQ-2100).
+    serves_as_table: Callable[[Any, str, str], bool] | None = None
 
 
 def _declaring_modules() -> list[str]:
@@ -235,5 +241,5 @@ _BOOLEAN_FACTS = frozenset(f.name for f in fields(SourceDescriptor) if f.type ==
 _VALUED_FACTS = frozenset(
     f.name
     for f in fields(SourceDescriptor)
-    if f.type != "bool" and f.name not in ("name", "read_once_per_statement")
+    if f.type != "bool" and f.name not in ("name", "read_once_per_statement", "serves_as_table")
 )

@@ -39,14 +39,14 @@ import sqlglot.expressions as exp
 from provisa.transpiler.node_names import pg_type_name
 
 from provisa.core.ir_types import SUBTYPES
-from provisa.pgwire.catalog_pg17 import FUNCTION_RETURNS, RELATION_CLASS, TYPES
-from provisa.pgwire.catalog_pg17_procs import (
+from provisa.pgcatalog_core.pg17 import FUNCTION_RETURNS, RELATION_CLASS, TYPES
+from provisa.pgcatalog_core.pg17_procs import (
     ORDERED_SET_ARGUMENTS,
     SYSTEM_CONSTRAINTS,
     SYSTEM_INDEXES,
     VIEW_DEFINITIONS,
 )
-from provisa.pgwire.catalog_pg17_viewdefs import VIEW_WRAPS
+from provisa.pgcatalog_core.pg17_viewdefs import VIEW_WRAPS
 from provisa.transpiler.form_templates import template
 from provisa.transpiler.metadata_arguments import strict_null
 from provisa.transpiler.metadata_facts import (
@@ -57,10 +57,10 @@ from provisa.transpiler.metadata_facts import (
     CatalogFacts,
     relation,
 )
+from provisa.pgcatalog_core.types import PG_CATALOG_OID
 from provisa.transpiler.metadata_oids import (
     FIRST_METRIC_OID,
     KEY_OID_BASE,
-    PG_CATALOG_OID,
     SYSTEM_SCHEMA_OIDS,
     key_id_sql,
 )
@@ -816,7 +816,7 @@ _LISTS, _ITEMS = "\x1e", "\x1f"
 def _wrap_literal(texts: tuple[str, ...], separators: tuple) -> str:
     """A view's definition at a wrap column as one literal: its texts, and before each but the
     first its separator's form, its one-line form and the wrap columns (``low:high``, ``low:``
-    unbounded) at which the form is written (catalog_pg17_viewdefs.VIEW_WRAPS)."""
+    unbounded) at which the form is written (pg17_viewdefs.VIEW_WRAPS)."""
     forms, lines, spans = [""], [""], [""]
     for form, one_line, at in separators:
         forms.append(form)

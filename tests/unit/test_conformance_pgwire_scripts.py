@@ -1001,7 +1001,7 @@ def test_a_real_argument_is_given_to_no_function_but_those_named():
 
 
 def test_every_postgresql_17_function_has_a_family_and_the_old_groups_kept_theirs():
-    from provisa.pgwire.catalog_pg17_overloads import FUNCTION_OVERLOADS
+    from provisa.pgcatalog_core.pg17_overloads import FUNCTION_OVERLOADS
 
     declared = function_probe.families()
     assert declared[-1].family == "Other"

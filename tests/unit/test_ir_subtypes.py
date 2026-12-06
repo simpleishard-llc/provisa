@@ -33,7 +33,7 @@ from buenavista.postgres import BVTYPE_TO_OID
 from tests.unit.pgwire import wire_cells as wire
 from provisa.api.admin.introspect import _pg_column_typing
 from provisa.compiler.introspect import ColumnMetadata, introspect_tables
-from provisa.compiler.result_shape import derive_result_shape
+from tests.sql_text import derive_result_shape
 from provisa.core import secrets_store
 from provisa.core.ir_types import HELD_AS_TEXT, SUBTYPES, column_typing, to_ir, to_physical
 from provisa.core.models import Column, Table
@@ -421,7 +421,10 @@ def _kept(table_map, sql="SELECT id, ip FROM net.hosts"):
     from provisa.pgwire._pipeline import _kept_result_shape
 
     state = SimpleNamespace(schema_build_cache={"column_types": {**_HOSTS, 2: _HOSTS[1][:1]}})
-    return _kept_result_shape({}, sql, table_map, _catalog_ctx(), state)
+    import sqlglot
+
+    tree = sqlglot.parse_one(sql, read="postgres")
+    return _kept_result_shape({}, tree, table_map, _catalog_ctx(), state)
 
 
 def test_only_a_statement_reading_a_subtyped_column_derives_its_shape_for_the_wire():
@@ -466,7 +469,13 @@ async def test_a_money_column_registers_as_money_and_is_never_sampled_as_an_unsi
         def has(self, _source_id):
             return True
 
-        async def execute(self, _source_id, sql, _params=None):
+        def authored(self, _source_id, pieces, values):
+            from provisa.transpiler.bind_style import BoundStatement, PYFORMAT
+
+            return BoundStatement.authored(pieces, values, PYFORMAT)
+
+        async def execute(self, _source_id, statement, _params=None):
+            sql = statement.text
             self.statements.append(sql)
             if "scale(" in sql:
                 assert '"price"' in sql, sql  # only the unsized numeric is sampled

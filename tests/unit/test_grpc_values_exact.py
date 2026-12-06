@@ -32,6 +32,7 @@ import grpc.aio
 import pyarrow as pa
 import pytest
 
+from tests.sql_text import compiled_query
 from provisa.core.ir_types import infinite_date, infinite_timestamp
 from provisa.executor.result import ArrowResult, QueryResult
 from provisa.grpc.descriptor import OrgDescriptor
@@ -100,7 +101,7 @@ async def _answered(result, *, cached: bool = False) -> list:
         ),
         patch(
             "provisa.api.generated_plan.compile_generated_graphql",
-            return_value=[SimpleNamespace(sql=f"SELECT {column} FROM orders", params=[])],
+            return_value=[compiled_query(f"SELECT {column} FROM orders", params=[])],
         ),
         patch(
             "provisa.pgwire._pipeline._govern_and_route_compiled",

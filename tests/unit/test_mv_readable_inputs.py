@@ -27,7 +27,7 @@ from provisa.mv import readable_inputs
 from provisa.mv.models import MVDefinition, TableIdentity
 from provisa.mv.readable_inputs import ViewInputNotReadable
 from provisa.mv.registry import MVRegistry
-from tests.helpers import build_through_a_stand_in_pipeline
+from tests.helpers import RendersTrees, build_through_a_stand_in_pipeline
 from tests.role_state import RoleState
 
 
@@ -199,7 +199,7 @@ def test_a_config_load_fails_on_the_first_view_it_cannot_build(state):
     assert "'contact' is a API table that needs arguments" in str(raised.value)
 
 
-class _Engine:
+class _Engine(RendersTrees):
     # The engine it stands for names a catalog in its SQL (REQ-1730).
     engine = SimpleNamespace(catalog_qualified=True)
 
@@ -212,7 +212,7 @@ class _Engine:
     dialect = "duckdb"
 
     def engine_physical(self, sql):
-        return self.address_replicas(sql)
+        return sql
 
     def address_replicas(self, sql):
         return sql  # this stand-in's tables are all read where the statement names them

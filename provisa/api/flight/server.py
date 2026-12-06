@@ -2087,22 +2087,18 @@ class ProvisaFlightServer(
 
             sql_ast = apply_graph_rewrites(sql_ast, graph_vars, label_map)
 
-            try:
-                sql_str = sql_ast.sql(dialect="postgres")
-            except Exception as exc:
-                raise _flight_error(f"Cypher SQL render failed: {exc}", exc) from exc
-
             from provisa.compiler.sql_rewrite import make_semantic_sql
 
             translation = CypherTranslation(
-                semantic_sql=make_semantic_sql(sql_str, ctx),
+                # REQ-913: the translator's tree, which the pipeline governs as it is.
+                semantic=make_semantic_sql(sql_ast, ctx),
                 ordered_params=tuple(ordered_params),
                 param_names=tuple(param_names),
                 graph_vars=graph_vars,
             )
             kept.record(translation)
 
-        semantic_sql, graph_vars = translation.semantic_sql, translation.graph_vars
+        graph_vars = translation.graph_vars
         try:
             resolved_params = translation.bind(params)
         except CypherParamError as exc:
@@ -2111,9 +2107,8 @@ class ProvisaFlightServer(
         try:
             plan = self._run_on_loop(
                 _govern_and_route_compiled(
-                    semantic_sql,
+                    translation.statement(resolved_params),
                     role_id,
-                    exec_params=resolved_params or None,
                     state=self._state,
                     # REQ-544: the Cypher request's own `// @provisa cache` opt-in.
                     cache_hint=cache_hint_for("cypher", query_text),
@@ -2193,9 +2188,10 @@ class ProvisaFlightServer(
                 _permits = acquire_plan_permits(self._state, plan)
                 # REQ-1882: the sync engine terminal runs on this handler thread (not a raw cursor,
                 # and not a second thread).
+                from provisa.pgwire._pipeline import engine_statement
+
                 res = engine.execute_engine_sync(
-                    physical_sql,
-                    resolved_params or [],
+                    engine_statement(plan, engine),
                     authorization=plan_authorization(plan),
                 )
                 # REQ-1897: write-through to the raw-SQL response cache (stored as the drain ends,
@@ -2516,8 +2512,7 @@ class ProvisaFlightServer(
                         return self._state.federation_engine.execute_native_stream(
                             self._state.source_pools,
                             plan.source_id,
-                            plan.sql,
-                            plan.exec_params or [],
+                            plan.bound_statement(self._state.source_pools),
                             run=current_connection_loop().run,
                         )
 
@@ -2602,12 +2597,13 @@ class ProvisaFlightServer(
             raise
 
     async def _native_read_in_slot(self, plan, params: list):  # REQ-1905
-        """A buffered read of the plan's own source, holding a stream slot for the read. Called by
-        the response cache only on a MISS, so a HIT takes no slot."""
+        """A buffered read of the plan's own source with ``params``, holding a stream slot for the
+        read. Called by the response cache only on a MISS, so a HIT takes no slot."""
         release = self._acquire_stream_slot()
         try:
+            pools = self._state.source_pools
             return await self._state.federation_engine.execute_native(
-                self._state.source_pools, plan.source_id, plan.sql, params
+                pools, plan.source_id, plan.bound_statement(pools, params)
             )
         finally:
             release()
@@ -2669,8 +2665,11 @@ class ProvisaFlightServer(
             release()
             raise
         try:
-            arrow_schema, batch_gen = self._state.federation_engine.execute_engine_stream(
-                plan.physical_sql, params
+            from provisa.pgwire._pipeline import engine_statement
+
+            engine = self._state.federation_engine
+            arrow_schema, batch_gen = engine.execute_engine_stream(
+                engine_statement(plan, engine, params)
             )
             if plan.columns is not None:
                 # REQ-2131: the engine reads the calls' input columns; each batch of 1000 rows goes
@@ -2712,10 +2711,10 @@ class ProvisaFlightServer(
         try:
             plan = self._run_on_loop(
                 _govern_and_route_compiled(
-                    compiled.sql,
+                    # The bound values ride on the statement: part of the plan (and so of its
+                    # cache key, REQ-1897).
+                    compiled.pipeline_statement(),
                     role_id,
-                    # The bound values are part of the plan (and so of its cache key, REQ-1897).
-                    exec_params=list(compiled.params) or None,
                     state=self._state,
                     # REQ-544: the GraphQL request's own @cached opt-in.
                     cache_hint=cache_hint_for("graphql", str(request.get("query", ""))),

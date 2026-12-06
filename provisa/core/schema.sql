@@ -290,6 +290,7 @@ CREATE TABLE IF NOT EXISTS registered_tables (
     mv_expected_events JSONB,  -- REQ-961: preflight freshness contract (NULL = all lineage inputs)
     mv_business_day_grain BOOLEAN NOT NULL DEFAULT FALSE,  -- REQ-962: gate windows to business days
     unique_constraints JSONB NOT NULL DEFAULT '[]',  -- REQ-1093: table-level UNIQUE constraints
+    computed_columns JSONB NOT NULL DEFAULT '[]',  -- REQ-2378: [{name, expression}] over the row's own columns
     modeling_role TEXT,     -- REQ-1320: 'dimension' | 'fact' | NULL (entity/fact lowering metadata)
     modeling_history TEXT,  -- REQ-1320: originating entity history mode ('scd2' | 'snapshot' | NULL)
     view_metrics JSONB,     -- REQ-1318: declarative metric-view spec {metrics, dimensions, filters}; view_sql holds the generated SELECT
@@ -327,6 +328,7 @@ ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS off_peak_tz TEXT;
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS pagination JSONB;
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS arguments JSONB;
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS landing_filter TEXT;
+ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS computed_columns JSONB NOT NULL DEFAULT '[]';  -- REQ-2378
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS gql_naming_convention TEXT;
 -- REQ-194, REQ-627: Hasura custom root field -> its name.
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS root_fields JSONB NOT NULL DEFAULT '{}';
@@ -1506,9 +1508,17 @@ CREATE TABLE IF NOT EXISTS entity_aliases (
     created_by TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     tenant_id  UUID,
+    alias_text     TEXT,
+    canonical_text TEXT,
     PRIMARY KEY (entity, alias),
     CONSTRAINT entity_aliases_negative_has_no_canonical CHECK ((canonical IS NULL) = negative)
 );
+-- REQ-2281 (amended 2026-12-04, AN ALIAS KEEPS ITS OWN TEXT): the alias and its canonical name as
+-- written, folded with the entity's current name rules each time they are read. alias and canonical
+-- hold their fold as of the write (the key: two spellings folding together are one alias). A row
+-- stored before this has no text of its own and is refused by name when read.
+ALTER TABLE entity_aliases ADD COLUMN IF NOT EXISTS alias_text TEXT;
+ALTER TABLE entity_aliases ADD COLUMN IF NOT EXISTS canonical_text TEXT;
 
 -- REQ-2281: the formatting rules a column adds to its entity's (never a meaning rule), by the
 -- column's registered table name.

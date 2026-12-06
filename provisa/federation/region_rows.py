@@ -33,6 +33,7 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     import pyarrow as pa
+    import sqlglot.expressions as exp
 
 #: The name the fetched batch is bound under while it is governed.
 _RELATION = "region_fetched_rows"
@@ -52,11 +53,12 @@ class RowRuleNotEvaluable(RuntimeError):
         )
 
 
-def fetch_predicate(state: Any, table: Any) -> str | None:
-    """The administrator's row rule on ``table`` with this region's values resolved — PostgreSQL
-    text a source's own keyed fetch can carry, so a row this region may not keep never leaves the
-    source. None with no platform regions, no rule, or a rule that reads another relation (no
-    source fetch of this one table can evaluate it; the rows are judged after the fetch)."""
+def fetch_rule(state: Any, table: Any) -> exp.Expr | None:
+    """The administrator's row rule on ``table`` with this region's values resolved, as a
+    PostgreSQL tree a source's own fetch can carry, so a row this region may not keep never
+    leaves the source. None with no platform regions, no rule, or a rule that reads another
+    relation (no source fetch of this one table can evaluate it; the rows are judged after the
+    fetch). Each call's tree is its own."""
     from provisa.core import region_admin
 
     if not region_admin.governs_region_work():
@@ -71,8 +73,14 @@ def fetch_predicate(state: Any, table: Any) -> str | None:
     resolved = resolve_settings(rule.copy(), region_admin.session_vars(state))
     if resolved.find(exp.Select) is not None or resolved.find(exp.Table) is not None:
         return None
+    return resolved
+
+
+def fetch_predicate(state: Any, table: Any) -> str | None:
+    """:func:`fetch_rule` as PostgreSQL text, for a keyed fetch that carries it as text."""
+    rule = fetch_rule(state, table)
     # REQ-913: rendered once, where it leaves: a source's keyed fetch carries PostgreSQL text.
-    return resolved.sql(dialect="postgres")
+    return None if rule is None else rule.sql(dialect="postgres")
 
 
 def admit_rows(state: Any, table: Any, data: "pa.Table") -> "pa.Table":

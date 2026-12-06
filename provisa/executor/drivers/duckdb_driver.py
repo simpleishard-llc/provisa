@@ -18,6 +18,7 @@ from typing import Any
 
 import duckdb
 
+from provisa.transpiler.bind_style import DOLLAR, BoundStatement
 from provisa.core import engine_memory, request_deadline
 from provisa.core.sync_pool import BlockingPool
 from provisa.executor.drivers.base import DirectDriver
@@ -76,12 +77,13 @@ class _ArrowCursor:
     def description(self) -> Any:  # noqa: ANN401 — DuckDB's description
         return self._description
 
-    def execute(self, sql: str, params: list | None) -> None:
+    def execute(self, statement: BoundStatement) -> None:
         self._cursor.execute(LOSSLESS_ARROW)
         # The statement as a relation: DuckDB 2.0's DB-API result hands its Arrow reader over only
         # once it has computed the whole result, so a later batch's error would be raised here,
         # not as that batch is read.
-        rel = self._cursor.sql(sql, params=params) if params else self._cursor.sql(sql)
+        text, *values = statement.args(DOLLAR)
+        rel = self._cursor.sql(text, params=values[0]) if values else self._cursor.sql(text)
         self._description = rel.description
         if self._description:
             reader = rel.to_arrow_reader(FETCH_CHUNK_ROWS)
@@ -116,6 +118,9 @@ class DuckDBDriver(DirectDriver):  # REQ-027, REQ-068, REQ-1997
     process's holders of the file (``federation.file_locks.exclusive``: this pool, the engine's
     attach), opens it read-write for that statement alone and closes it; when another process or
     node has the file open the open cannot take its lock, and the write is refused as locked."""
+
+    #: REQ-913: DuckDB's own ``$N`` by number, the values a list.
+    bind_style = DOLLAR
 
     # Bounded wait for a pooled connection when all are checked out (request deadline permitting).
     _ACQUIRE_TIMEOUT = 10.0
@@ -201,22 +206,22 @@ class DuckDBDriver(DirectDriver):  # REQ-027, REQ-068, REQ-1997
             return any(s.type not in _READS for s in conn.extract_statements(sql))
 
     # Async only for the DirectDriver awaitable contract; executes synchronously in-thread.
-    async def execute(self, sql: str, params: list | None = None) -> QueryResult:
+    async def execute(self, statement: BoundStatement) -> QueryResult:
+        args = statement.args(self.bind_style)
         with self._gate.read():
-            writes = self._writes(sql)
+            writes = self._writes(statement.text)
             if not writes:
-                return self._read(sql, params)
-        return self._write(sql, params)
+                return self._read(args)
+        return self._write(args)
 
-    def _read(self, sql: str, params: list | None) -> QueryResult:
-        # DuckDB uses $1, $2 natively (like PG)
+    def _read(self, args: tuple) -> QueryResult:
         with self._require_pool().connection(is_broken=_is_broken) as conn:
             conn.execute(LOSSLESS_ARROW)
             with request_deadline.cancel_on_deadline(conn.interrupt):
-                conn.execute(sql, params) if params else conn.execute(sql)
+                conn.execute(*args)
                 return _arrow_result(conn)
 
-    def _write(self, sql: str, params: list | None) -> QueryResult:
+    def _write(self, args: tuple) -> QueryResult:
         from provisa.federation import file_locks
 
         file_locks.refuse_unprotected(self._database, self._shown)
@@ -230,7 +235,7 @@ class DuckDBDriver(DirectDriver):  # REQ-027, REQ-068, REQ-1997
             try:
                 conn.execute(LOSSLESS_ARROW)
                 with request_deadline.cancel_on_deadline(conn.interrupt):
-                    conn.execute(sql, params) if params else conn.execute(sql)
+                    conn.execute(*args)
                     return _arrow_result(conn)
             finally:
                 conn.close()
@@ -240,7 +245,7 @@ class DuckDBDriver(DirectDriver):  # REQ-027, REQ-068, REQ-1997
     def supports_streaming(self) -> bool:  # REQ-1190
         return True
 
-    async def open_stream(self, sql: str, params: list | None = None) -> Any:  # REQ-1190
+    async def open_stream(self, statement: BoundStatement) -> Any:  # REQ-1190
         """The result a batch at a time: a cursor of the pooled connection, read through its
         Arrow reader (:class:`_ArrowCursor`) and handed on as its record batches (REQ-2194);
         DuckDB's own ``interrupt`` stops a statement still running."""
@@ -249,7 +254,7 @@ class DuckDBDriver(DirectDriver):  # REQ-027, REQ-068, REQ-1997
         return PooledArrowCursorStream(
             self._require_pool(),
             open_cursor=_ArrowCursor,
-            execute=lambda cur: cur.execute(sql, params),
+            execute=lambda cur: cur.execute(statement),
             columns=lambda cur: [desc[0] for desc in cur.description],
             cancel=lambda _conn, cur: cur.interrupt(),
             to_rows=arrow_rows,

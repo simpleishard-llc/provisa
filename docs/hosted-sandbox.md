@@ -20,10 +20,11 @@ It is a lightweight version of Provisa, the same product with these limits:
 | Engine | A single-process DuckDB engine, not the engine production organizations use | |
 | Memory | 256 MB for the sandbox's engine; a query that needs more is refused | `sandbox.memory_limit` |
 | Disk | 512 MB for the sandbox's data and uploaded files together; a write past that is refused | `sandbox.disk_limit` |
-| Inactivity | Deleted, with everything in it, after 1 hour without use | `sandbox.idle_ttl` |
+| Inactivity | Deleted, with everything in it, after 30 minutes without use | `sandbox.idle_ttl` |
 | Open at once | 10 sandboxes; past that, a visitor is asked to try again shortly | `sandbox.max_concurrent` |
 | Demos being prepared | 2 demos' templates are built at a time after the tier starts; a demo still waiting is built next when a visitor opens it, and the visitor is told it is still being prepared | `sandbox.template_builds_at_once` |
 | Demo databases | Kept running for 30 minutes after a demo's last sandbox closes, then the demo's own services are stopped; its data stays loaded, so the next visitor to open it waits only while they start again | `sandbox.demo_stores_linger` |
+| Usage records | The sandbox's trace records (what its ops tables report) are kept for 7 days, then removed a day at a time | `sandbox.telemetry_retention_days` |
 
 The sandbox also holds back what reaches past it:
 
