@@ -225,9 +225,49 @@ def prepare(staged_dir: Path, image: str, work: Path, out: Path, timeout: float)
         "/work/templates",
     )
     if done != 0:
+        print(stores_report(stores_env), file=sys.stderr, flush=True)
         raise StageError(f"the templates were not all prepared in {image} ({done})")
     shutil.move(str(work / "templates"), str(out))
     return demos
+
+
+#: How much of the shared Kafka's own log a failed preparation shows.
+_KAFKA_LOG_TAIL = "300"
+
+
+def stores_report(stores_env: dict[str, str]) -> str:
+    """What the stores a failed preparation read were doing when it failed (REQ-2006): every
+    container and its state, this host's memory, the shared Kafka's own log, and the end offsets
+    it answers now from inside its container. Each command's own output is shown as it came,
+    its exit code with it."""
+    shared = [
+        "docker",
+        "compose",
+        "-p",
+        stores_env["DEMO_STORES_PROJECT"],
+        "-f",
+        stores_env["DEMO_STORES_SHARED"],
+    ]
+    commands = (
+        ["docker", "ps", "-a", "--format", "{{.Names}}\t{{.Status}}"],
+        ["free", "-m"],
+        ["docker", "stats", "--no-stream", "--format", "{{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}"],
+        [*shared, "logs", "--no-color", "--tail", _KAFKA_LOG_TAIL, "kafka"],
+        [
+            *shared,
+            "exec",
+            "-T",
+            "kafka",
+            "kafka-get-offsets",
+            "--bootstrap-server",
+            "localhost:9092",
+        ],
+    )
+    parts = []
+    for cmd in commands:
+        done = subprocess.run(cmd, env=stores_env, capture_output=True, text=True, check=False)
+        parts.append(f"$ {' '.join(cmd)}  (exit {done.returncode})\n{done.stdout}{done.stderr}")
+    return "the demo stores when the preparation failed:\n" + "\n".join(parts)
 
 
 def _in_image(

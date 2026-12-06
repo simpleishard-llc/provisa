@@ -433,14 +433,24 @@ async def test_the_build_serves_each_class_and_keeps_why_one_is_refused(
         [SimpleNamespace(term_id=t, table_id=i, column_name=c) for t, i, c in _REFS],
     )
     tables = _tables()
-    await register_class_tables(conn, tables)
+    from provisa.core.request_context import reset_current_org, set_current_org
+
+    token = set_current_org("acme")
+    try:
+        await register_class_tables(conn, tables)
+    finally:
+        reset_current_org(token)
     assert [t["table_name"] for t in tables][-1] == "customer" and len(tables) == 4
     assert set(state.view_sql_map) == {"a_view", "ontology.customer"}
     assert state.view_sql_map["ontology.customer"] == whole_body(
         state.class_tables["ontology.customer"]
     )
     assert list(state.refused_classes) == [ORDER]
-    assert any(r.levelname == "ERROR" and "2nd order" in r.getMessage() for r in caplog.records)
+    # The refusal names the org whose model holds the Class: a tier logs many orgs' builds.
+    assert any(
+        r.levelname == "ERROR" and "2nd order" in r.getMessage() and "org acme" in r.getMessage()
+        for r in caplog.records
+    )
 
 
 def test_a_terms_api_row_says_why_its_class_is_not_offered(monkeypatch) -> None:
