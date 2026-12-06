@@ -20,10 +20,26 @@
     never staged: code and its demos travel together. A published demo with no such bundle fails
     the staging, by name.
 
-docker/demo.Dockerfile then copies DIR into the app image and verifies it there
-(``python -m provisa.core.demo_image verify``).
+``prepare --staged DIR --image APP_IMAGE --work WORK --out TEMPLATES``
+    every demo template the sandbox tier serves prepared and exported (REQ-2006, HOW THE DEMO
+    IMAGE IS PREPARED): the staged bundles are copied into ``WORK/data/demo-bundles``, their stores
+    started here from them (scripts/demo_stores.py up-all, at their published ports on this host),
+    and the app image the demo image is built from prepares each template against a throwaway
+    control plane and exports it (``python -m provisa.api.demo_template_prepare``), so the code
+    that imports a template is the code that made it. A store that does not start, or a template
+    that fails to prepare, fails the job by name, and the image with it. The exports land in
+    ``TEMPLATES/<demo>``.
+
+``open --prepared-work WORK --image DEMO_IMAGE --work OPEN``
+    a sandbox of every demo opened in the built demo image, on a fresh control plane, reading the
+    stores ``prepare`` left up: each template is imported at the tier's start, never prepared.
+
+docker/demo.Dockerfile then copies DIR and TEMPLATES into the app image and verifies both there
+(``python -m provisa.core.demo_image verify``, ``verify-templates``).
 
 Usage: python scripts/demo_image.py stage --commit "$(git rev-parse HEAD)" --out dist/demo-image
+       python scripts/demo_image.py prepare --staged dist/demo-image --image provisa/provisa:ci \
+           --work dist/demo-prepare --out dist/demo-templates
 """
 
 # Requirements: REQ-2006
@@ -32,6 +48,8 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -134,8 +152,151 @@ def stage(names: list[str], commit: str, out: Path, registry: bundles.Registry) 
     return staged
 
 
+#: The sandbox tier's list: the demos whose templates the demo image carries prepared. The
+#: regions tier's templates are its regions' seeds, prepared on the tier (demo_templates.from_image).
+SANDBOX_TIER_LIST = TIER_LISTS[0]
+#: The shared demo stores' compose file, as the node runs it.
+_SHARED = _REPO / "packaging" / "linux" / "demo-stores" / "docker-compose.shared.yml"
+#: A variable a demo's config.yaml reads: ${env:NAME} or ${env:NAME:-default}.
+_CONFIG_VAR = re.compile(r"\$\{env:([A-Za-z_][A-Za-z0-9_]*)")
+
+
+def prepared_demos(staged: StagedDemos, listed: Path = SANDBOX_TIER_LIST) -> list[str]:
+    """The demos of ``staged`` whose templates are prepared for the image: each the sandbox tier
+    offers, in its list's order. One it offers that was not staged is refused by name."""
+    offered = offered_demos((listed,))
+    missing = [name for name in offered if name not in staged.demos]
+    if missing:
+        raise StageError(f"the sandbox tier offers demos not staged: {', '.join(missing)}")
+    return offered
+
+
+def _config_vars(bundles: Path, staged: StagedDemos, demos: list[str]) -> list[str]:
+    """The variables the demos' configurations read that this process holds -- a live source's
+    account key -- handed on to the preparing tier: its environment is otherwise the image's."""
+    names: set[str] = set()
+    for name in demos:
+        names |= set(
+            _CONFIG_VAR.findall((bundles / name / staged.demos[name] / "config.yaml").read_text())
+        )
+    return sorted(name for name in names if name in os.environ)
+
+
+def prepare(staged_dir: Path, image: str, work: Path, out: Path, timeout: float) -> list[str]:
+    """Prepare and export every template the sandbox tier serves from the bundles staged in
+    ``staged_dir`` (module docstring); the demos exported into ``out``."""
+    from provisa.core.port_lease import lease_ports
+
+    if out.exists():
+        raise StageError(f"{out} exists; the templates are exported into a new directory")
+    if work.exists():
+        raise StageError(f"{work} exists; the templates are prepared in a new directory")
+    staged = StagedDemos.read(staged_dir)
+    demos = prepared_demos(staged)
+    bundles = work / "data" / "demo-bundles"
+    shutil.copytree(staged_dir, bundles)
+    stores_env = {
+        **os.environ,
+        "DEMO_BUNDLES_DIR": str(bundles),
+        "DEMO_STORES_PROJECT": "provisa-demo-prepare",
+        "DEMO_STORES_SHARED": str(_SHARED),
+        "DEMO_STORES_KAFKA_PORT": str(lease_ports(1)[0]),
+        # The preparing tier runs on this host's network: stores at their published ports.
+        "DEMO_STORES_NETWORK": "",
+    }
+    up = subprocess.run(
+        [sys.executable, str(_REPO / "scripts" / "demo_stores.py"), "up-all"],
+        env=stores_env,
+        check=False,
+    )
+    if up.returncode != 0:
+        raise StageError(
+            f"the demo stores did not all start (demo_stores.py up-all: {up.returncode})"
+        )
+    (work / "home").mkdir()
+    done = _in_image(
+        image,
+        work,
+        _config_vars(bundles, staged, demos),
+        "prepare",
+        demos,
+        timeout,
+        "--out",
+        "/work/templates",
+    )
+    if done != 0:
+        raise StageError(f"the templates were not all prepared in {image} ({done})")
+    shutil.move(str(work / "templates"), str(out))
+    return demos
+
+
+def _in_image(
+    image: str,
+    work: Path,
+    passed: list[str],
+    command: str,
+    demos: list[str],
+    timeout: float,
+    *extra: str,
+) -> int:
+    """Run ``provisa.api.demo_template_prepare <command>`` in ``image`` on this host's network,
+    ``work`` mounted as /work, handing on the variables ``passed``; its exit code."""
+    return subprocess.run(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "--network",
+            "host",
+            "--user",
+            f"{os.getuid()}:{os.getgid()}",
+            "-e",
+            "HOME=/work/home",
+            *(arg for name in passed for arg in ("-e", name)),
+            "-v",
+            f"{work.resolve()}:/work",
+            "-v",
+            f"{(_REPO / 'db' / 'init.sql').resolve()}:/init.sql:ro",
+            image,
+            "python",
+            "-m",
+            "provisa.api.demo_template_prepare",
+            command,
+            "/work",
+            "--demos",
+            ",".join(demos),
+            "--init-sql",
+            "/init.sql",
+            "--timeout",
+            str(timeout),
+            *extra,
+        ],
+        check=False,
+    ).returncode
+
+
+def open_every_demo(prepared_work: Path, image: str, work: Path, timeout: float) -> list[str]:
+    """Open a sandbox of every demo the demo image ``image`` prepared, in the image, on a fresh
+    control plane and data directory, reading the stores ``prepare`` left up from
+    ``prepared_work``'s bundles (their stores.env). Refused by name when any demo does not open."""
+    if work.exists():
+        raise StageError(f"{work} exists; the demos are opened in a new directory")
+    bundles = prepared_work / "data" / "demo-bundles"
+    staged = StagedDemos.read(bundles)
+    demos = prepared_demos(staged)
+    shutil.copytree(bundles, work / "data" / "demo-bundles")
+    (work / "home").mkdir()
+    done = _in_image(image, work, _config_vars(bundles, staged, demos), "open", demos, timeout)
+    if done != 0:
+        raise StageError(f"the demos did not all open in {image} ({done})")
+    return demos
+
+
+_DESCRIPTION = "Stage, prepare and open the demo image (REQ-2006)."
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser = argparse.ArgumentParser(description=_DESCRIPTION)
     sub = parser.add_subparsers(dest="command", required=True)
     s = sub.add_parser("stage", help="pull the bundles of a commit's build into a directory")
     s.add_argument("--commit", required=True)
@@ -143,7 +304,34 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument(
         "--registry", default=os.environ.get("PROVISA_DEMO_REGISTRY", bundles.PUBLISHED_AT)
     )
+    p = sub.add_parser("prepare", help="prepare and export every template for the demo image")
+    p.add_argument("--staged", type=Path, required=True)
+    p.add_argument("--image", required=True, help="the app image the demo image is built from")
+    p.add_argument("--work", type=Path, required=True)
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--timeout", type=float, default=3600.0)
+    o = sub.add_parser("open", help="open a sandbox of every demo in the built demo image")
+    o.add_argument("--prepared-work", type=Path, required=True, help="prepare's --work")
+    o.add_argument("--image", required=True, help="the demo image")
+    o.add_argument("--work", type=Path, required=True)
+    o.add_argument("--timeout", type=float, default=900.0)
     args = parser.parse_args(argv)
+    if args.command == "open":
+        try:
+            demos = open_every_demo(args.prepared_work, args.image, args.work, args.timeout)
+        except StageError as refused:
+            print(f"ERROR: {refused}", file=sys.stderr)
+            return 2
+        print(f"opened all {len(demos)} demos in {args.image}")
+        return 0
+    if args.command == "prepare":
+        try:
+            demos = prepare(args.staged, args.image, args.work, args.out, args.timeout)
+        except StageError as refused:
+            print(f"ERROR: {refused}", file=sys.stderr)
+            return 2
+        print(f"prepared {len(demos)} templates into {args.out}")
+        return 0
     try:
         staged = stage(offered_demos(), args.commit, args.out, bundles.Registry(args.registry))
     except (StageError, bundles.BundleError) as refused:

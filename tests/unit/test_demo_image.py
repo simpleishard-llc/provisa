@@ -252,10 +252,27 @@ def test_the_demo_image_is_the_app_image_with_the_staged_bundles_verified_inside
         if line.strip() and not line.lstrip().startswith("#")
     ]
     assert lines[0] == "ARG APP_IMAGE"
-    assert lines[1] == "FROM ${APP_IMAGE}"
+    assert lines[1] == "FROM ${APP_IMAGE} AS bundles"
     assert f"COPY --from=demo-bundles . {demo_image.BAKED}/" in lines
-    # The verify is the build's last step: nothing after it can change what was verified.
-    assert lines[-1] == f"RUN python -m provisa.core.demo_image verify {demo_image.BAKED}"
+    second = lines.index("FROM bundles")
+    # The bundles are verified in the first stage, before the templates are copied in.
+    assert lines[second - 1] == f"RUN python -m provisa.core.demo_image verify {demo_image.BAKED}"
+
+
+def test_the_demo_image_carries_the_prepared_templates_in_a_second_stage_verified_last():
+    lines = [
+        line.strip()
+        for line in (_REPO / "docker" / "demo.Dockerfile").read_text().splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+    second = lines.index("FROM bundles")
+    after = lines[second + 1 :]
+    assert f"COPY --from=demo-templates . {demo_image.TEMPLATES}/" in after
+    assert f"ENV {demo_image.TEMPLATES_ENV}={demo_image.TEMPLATES}" in after
+    # A template that is not the one the tier imports fails the build: the build's last step.
+    assert lines[-1] == (
+        f"RUN python -m provisa.core.demo_image verify-templates {demo_image.BAKED}"
+    )
 
 
 def test_ci_stages_and_builds_the_demo_image_from_the_app_image_it_built():
@@ -272,3 +289,129 @@ def test_ci_stages_and_builds_the_demo_image_from_the_app_image_it_built():
     assert "--build-arg APP_IMAGE=provisa/provisa:ci" in runs[build]
     assert re.search(r"--build-context demo-bundles=\S+", runs[build])
     assert "push" not in runs[build].split()
+
+
+def test_ci_prepares_every_template_in_the_app_image_then_opens_every_demo_in_the_demo_image():
+    workflow = yaml.safe_load((_REPO / ".github" / "workflows" / "docker-image.yml").read_text())
+    steps = workflow["jobs"]["image"]["steps"]
+    runs = [str(step.get("run", "")) for step in steps]
+    stage = next(i for i, run in enumerate(runs) if "scripts/demo_image.py stage" in run)
+    prepare = next(i for i, run in enumerate(runs) if "scripts/demo_image.py prepare" in run)
+    build = next(i for i, run in enumerate(runs) if "docker/demo.Dockerfile" in run)
+    opened = next(i for i, run in enumerate(runs) if "scripts/demo_image.py open" in run)
+    assert stage < prepare < build < opened
+    # Prepared by the app image just built, from the bundles just staged.
+    assert "--image provisa/provisa:ci" in runs[prepare]
+    staged_to = re.search(r'--out "?(\S+?)"?(\s|$)', runs[stage]).group(1)
+    assert f'--staged "{staged_to}"' in runs[prepare]
+    templates = re.search(r'--out "?(\S+?)"?(\s|$)', runs[prepare]).group(1)
+    assert f'--build-context demo-templates="{templates}"' in runs[build]
+    # Every demo is opened against the demo image built, reading the stores prepare left up.
+    assert "--image provisa/provisa-demo:ci" in runs[opened]
+    work = re.search(r'--work "?(\S+?)"?(\s|$)', runs[prepare]).group(1)
+    assert f'--prepared-work "{work}"' in runs[opened]
+
+
+# -- the prepared templates ------------------------------------------------------------------------
+
+
+def _export(templates: Path, name: str, version: str) -> Path:
+    from provisa.core.template_export import FOLDER, POST_DATA, PRE_DATA, TemplateExport
+
+    home = templates / name
+    home.mkdir(parents=True)
+    TemplateExport(f"sbxtpl{name}", version, [], {}, {}, {}).write(home)
+    for f in (PRE_DATA, POST_DATA, FOLDER):
+        (home / f).write_text("")
+    return home
+
+
+def _this_image(version: str) -> str:
+    from provisa.core.schema_org import ddl_fingerprint
+
+    return f"{version}@{bundles.running_provisa()}@{ddl_fingerprint()}"
+
+
+def test_templates_prepared_by_this_image_for_the_staged_versions_verify(tmp_path):
+    root = _staged(tmp_path, weblogs="1-aaaa")
+    templates = root / "templates"
+    _export(templates, "weblogs", _this_image("1-aaaa"))
+    assert demo_image.verify(root) == []
+    assert demo_image.verify_templates(root, templates) == []
+
+
+def test_a_template_prepared_by_other_code_fails_the_image_build(tmp_path, capsys):
+    root = _staged(tmp_path, weblogs="1-aaaa")
+    templates = root / "templates"
+    _export(templates, "weblogs", "1-aaaa@0.0.1@0123456789abcdef")
+    code = demo_image._main(["verify-templates", str(root), "--templates", str(templates)])
+    assert code == 1
+    err = capsys.readouterr().err
+    assert "weblogs: prepared for 1-aaaa@0.0.1@0123456789abcdef" in err
+
+
+def test_a_template_of_a_demo_not_staged_or_of_another_version_fails_the_image_build(tmp_path):
+    root = _staged(tmp_path, weblogs="1-aaaa")
+    templates = root / "templates"
+    _export(templates, "weblogs", _this_image("0-old"))
+    _export(templates, "stranger", _this_image("1-bbbb"))
+    problems = demo_image.verify_templates(root, templates)
+    assert any(p.startswith("weblogs: prepared for 0-old@") for p in problems)
+    assert "stranger: a template is prepared but its bundle is not staged" in problems
+
+
+def test_an_image_with_no_prepared_template_fails_its_build(tmp_path):
+    root = _staged(tmp_path, weblogs="1-aaaa")
+    assert demo_image.verify_templates(root, root / "templates") == [
+        f"{root / 'templates'} holds no prepared template"
+    ]
+
+
+def test_a_template_that_fails_to_prepare_fails_the_job(tmp_path, monkeypatch, capsys):
+    """The preparing run in the app image exits non-zero naming the template; the job's prepare
+    step fails with it, and no templates are handed to the image build."""
+    staged = _staged(tmp_path, weblogs="1-aaaa")
+    monkeypatch.setattr(stager, "prepared_demos", lambda staged: ["weblogs"])
+    ran: list[list[str]] = []
+
+    class _Done:
+        def __init__(self, code: int) -> None:
+            self.returncode = code
+
+    def _run(cmd, **kwargs):
+        ran.append(list(cmd))
+        # The stores start; the preparing run in the image fails.
+        return _Done(0 if "up-all" in cmd else 1)
+
+    monkeypatch.setattr(stager.subprocess, "run", _run)
+    monkeypatch.setattr(stager, "_config_vars", lambda bundles, staged, demos: [])
+    out = tmp_path / "templates"
+    code = stager.main(
+        [
+            "prepare",
+            "--staged",
+            str(staged),
+            "--image",
+            "provisa/provisa:ci",
+            "--work",
+            str(tmp_path / "work"),
+            "--out",
+            str(out),
+        ]
+    )
+    assert code == 2
+    assert "the templates were not all prepared in provisa/provisa:ci" in capsys.readouterr().err
+    assert not out.exists()
+    image_run = next(cmd for cmd in ran if cmd[:2] == ["docker", "run"])
+    assert "provisa.api.demo_template_prepare" in image_run and "prepare" in image_run
+    assert image_run[image_run.index("--demos") + 1] == "weblogs"
+
+
+def test_the_templates_prepared_are_those_the_sandbox_tier_serves():
+    listed = stager.offered_demos((stager.SANDBOX_TIER_LIST,))
+    staged = demo_image.StagedDemos(_COMMIT, {name: "1-aaaa" for name in listed})
+    assert stager.prepared_demos(staged) == listed
+    partial = demo_image.StagedDemos(_COMMIT, {listed[0]: "1-aaaa"})
+    if len(listed) > 1:
+        with pytest.raises(stager.StageError, match="offers demos not staged"):
+            stager.prepared_demos(partial)
