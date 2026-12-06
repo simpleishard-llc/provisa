@@ -200,18 +200,15 @@ describe("the top bar's rows", () => {
     // Row 2: every page link, and nothing else.
     expect(links).toHaveClass("navbar-links");
     const row2 = within(links as HTMLElement);
-    expect(row2.getAllByRole("link").map((a) => a.textContent)).toEqual([
-      "Sources",
-      "Tables",
-      "Relationships",
-      "Products",
-    ]);
+    expect(row2.getAllByRole("link").map((a) => a.textContent)).toEqual(["Products"]);
+    // REQ-2259 (amended 2026-12-05): Data, Context, Products, Explore, then Security set apart.
     expect(row2.getAllByRole("button").map((b) => b.textContent)).toEqual([
-      "Derived",
+      "Data",
       "Context",
-      "Security",
       "Explore",
+      "Security",
     ]);
+    expect(row2.getByTestId("nav-apart-security")).toBeInTheDocument();
     expect(row2.queryByRole("button", { name: "Env picker" })).toBeNull();
   });
 
