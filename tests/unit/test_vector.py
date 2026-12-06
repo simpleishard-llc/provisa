@@ -69,7 +69,11 @@ class TestProviders:
     async def test_get_provider_resolves_three_backends(self):
         from provisa.vector.providers import (
             HuggingFaceLocalProvider,
+        )
+        from provisa.vector.providers import (
             OllamaProvider as _Ol,
+        )
+        from provisa.vector.providers import (
             OpenAICompatibleProvider as _Oa,
         )
 
@@ -235,8 +239,9 @@ class TestProviders:
                 captured["headers"] = headers
                 return _Resp()
 
-        import httpx
         from contextlib import asynccontextmanager
+
+        import httpx
 
         @asynccontextmanager
         async def fake_bound_to_request_org():
@@ -297,8 +302,8 @@ class _Driver:
         self.rows = rows
         self.asked: list[str] = []
 
-    async def execute(self, sql, params=None):
-        self.asked.append(sql)
+    async def execute(self, statement):
+        self.asked.append(statement.text)
         return types.SimpleNamespace(rows=self.rows)
 
 

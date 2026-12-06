@@ -28,21 +28,22 @@ the "_inlined" set used to reduce the routing source set.
 from __future__ import annotations
 
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import sqlglot
-from unittest.mock import AsyncMock, MagicMock, patch
 
-from provisa.federation.replica_address import ReplicaRoutes
 from provisa.api_source.engine_cache import CacheLocation
 from provisa.api_source.models import ApiColumn, ApiColumnType, ParamType
+from provisa.compiler.rls import RLSContext
 from provisa.compiler.sql_gen import CompilationContext
 from provisa.compiler.sql_types import TableMeta
 from provisa.compiler.stage2 import build_governance_context
-from provisa.compiler.rls import RLSContext
-from provisa.pgwire._pipeline import _optimize_and_route
-from provisa.transpiler.router import Route
+from provisa.federation.replica_address import ReplicaRoutes
 from provisa.mv.registry import MVRegistry
+from provisa.pgwire._pipeline import _optimize_and_route
+from provisa.transpiler.bind_style import DOLLAR
+from provisa.transpiler.router import Route
 from tests.helpers import unscoped_role
 
 SOURCE_ID = "ghsrc"
@@ -91,7 +92,9 @@ def _state() -> SimpleNamespace:
         source_types={SOURCE_ID: "graphql_api"},
         source_dialects={SOURCE_ID: None},
         source_dsns={},
-        source_pools=SimpleNamespace(source_ids={SOURCE_ID}, has=lambda _: False),
+        source_pools=SimpleNamespace(
+            source_ids={SOURCE_ID}, bind_style=lambda _sid: DOLLAR, has=lambda _: False
+        ),
         # as the schema build publishes it: no table is served from a replica (REQ-826)
         replica_routes=ReplicaRoutes(),
     )
@@ -307,7 +310,9 @@ def _pg_state(*, pooled: bool) -> SimpleNamespace:
         source_types={SOURCE_ID: "postgresql"},
         source_dialects={SOURCE_ID: "postgres"},
         source_dsns={},
-        source_pools=SimpleNamespace(source_ids={SOURCE_ID}, has=lambda _: pooled),
+        source_pools=SimpleNamespace(
+            source_ids={SOURCE_ID}, bind_style=lambda _sid: DOLLAR, has=lambda _: pooled
+        ),
         replica_routes=ReplicaRoutes(),
     )
 

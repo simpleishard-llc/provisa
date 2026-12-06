@@ -32,6 +32,7 @@ import asyncio
 from collections import Counter
 from typing import Any
 
+from provisa.transpiler.bind_style import INLINE, BoundStatement
 from provisa.executor.drivers.base import DirectDriver
 from provisa.executor.result import QueryResult
 
@@ -81,23 +82,13 @@ def parameters(state: Any, table_ids: Any, tree: Any) -> set[str]:
     }
 
 
-def _bound(sql: str, params: list | None) -> str:
-    """``sql`` with its positional parameters as the literals they are bound to."""
-    if not params:
-        return sql
-    import sqlglot
-    from sqlglot import exp
-
-    tree = sqlglot.parse_one(sql, read=DIALECT)
-    for node in list(tree.find_all(exp.Parameter, exp.Placeholder)):
-        index = int(str(node.this.this if isinstance(node.this, exp.Expr) else node.this))
-        node.replace(exp.convert(params[index - 1]))
-    return tree.sql(dialect=DIALECT)
-
-
 class CodeDriver(DirectDriver):  # REQ-2100
     """A code source's DIRECT driver: its tables' functions called, the statement applied to
     their rows."""
+
+    #: REQ-913: each value written into the statement as a literal at the one render: the
+    #: statement is applied by DuckDB to the rows the functions answer.
+    bind_style = INLINE
 
     def __init__(self) -> None:
         self._source_id: str | None = None
@@ -124,11 +115,12 @@ class CodeDriver(DirectDriver):  # REQ-2100
     def is_connected(self) -> bool:
         return True
 
-    async def execute(self, sql: str, params: list | None = None) -> QueryResult:
+    async def execute(self, statement: BoundStatement) -> QueryResult:
         from provisa.api.app import state
 
         assert self._source_id is not None  # bound when the pool was built (SourcePool.add)
-        answer = await read(state, self._source_id, _bound(sql, params))
+        text = statement.args(self.bind_style)[0]  # an inline statement carries no values
+        answer = await read(state, self._source_id, text)
         columns = [c.to_pylist() for c in answer.columns]
         return QueryResult(rows=list(zip(*columns)), column_names=answer.column_names)
 

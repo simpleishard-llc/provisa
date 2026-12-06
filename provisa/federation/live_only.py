@@ -32,6 +32,8 @@ one on the table's column, and is not the part's.
 
 from __future__ import annotations
 
+from provisa.transpiler.bind_style import BoundStatement
+
 from dataclasses import dataclass
 from typing import Any
 
@@ -238,7 +240,7 @@ async def read(state: Any, part: Part) -> Any:
     reason = await driver.reason(part.sql, table)
     if reason is not None:
         raise LiveReadRefused(table["table_name"], reason)
-    result = await driver.execute(part.sql)
+    result = await driver.execute(BoundStatement.native(part.sql))
     names = result.column_names
     columns = {c["column_name"]: c for c in table["columns"]}
     return PipelineRead(

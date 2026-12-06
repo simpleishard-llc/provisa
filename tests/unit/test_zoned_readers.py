@@ -101,6 +101,14 @@ def test_oracle_reads_a_local_time_zone_value_in_the_sessions_utc():
         assert _oracle_output_type(_Cursor(), _Meta(plain)) is None
 
 
+def _oracle(sql: str):
+    """``sql`` as Oracle's driver is sent it (REQ-913: a tree written at the one render)."""
+    from provisa.transpiler.bind_style import NUMERIC
+    from provisa.transpiler.transpile import Lowered
+
+    return Lowered(sqlglot.parse_one(sql, read="oracle"), "oracle").bound(NUMERIC, [])
+
+
 class _Described:
     def __init__(self, name, type_code):
         self.name, self.type_code = name, type_code
@@ -119,7 +127,7 @@ class _StatementCursor:
         self.parsed.append(sql)
         self.description = self._description
 
-    def execute(self, sql, bound, **kw):
+    def execute(self, sql, *bound, **kw):
         assert kw == {"fetch_lobs": False}
         assert self.parsed, "described before it runs"
         self.ran.append(sql)
@@ -132,14 +140,15 @@ def test_a_zoned_column_is_cast_to_its_instant_in_the_database():
     statement's."""
     import oracledb
 
-    sql = "SELECT TIMESTAMP '2024-01-02 03:04:05 +02:00', n FROM dual"
+    statement = _oracle("SELECT TIMESTAMP '2024-01-02 03:04:05 +02:00', n FROM dual")
+    sql = statement.text
     cur = _StatementCursor(
         [
             _Described("TIMESTAMP'2024-01-0203:04:05+02:00'", oracledb.DB_TYPE_TIMESTAMP_TZ),
             _Described("N", oracledb.DB_TYPE_NUMBER),
         ]
     )
-    assert execute_instants(cur, sql, [], fetch_lobs=False) == [
+    assert execute_instants(cur, statement, fetch_lobs=False) == [
         "timestamp'2024-01-0203:04:05+02:00'",
         "n",
     ]
@@ -154,11 +163,13 @@ def test_a_statement_with_no_zoned_column_runs_as_given_once():
     import oracledb
 
     cur = _StatementCursor([_Described("N", oracledb.DB_TYPE_NUMBER)])
-    assert execute_instants(cur, "SELECT n FROM t", [], fetch_lobs=False) == ["n"]
-    assert cur.ran == ["SELECT n FROM t"]
+    read = _oracle("SELECT n FROM t")
+    assert execute_instants(cur, read, fetch_lobs=False) == ["n"]
+    assert cur.ran == [read.text]
     writes = _StatementCursor(None)
-    assert execute_instants(writes, "UPDATE t SET n = 1", [], fetch_lobs=False) is None
-    assert writes.ran == ["UPDATE t SET n = 1"]
+    write = _oracle("UPDATE t SET n = 1")
+    assert execute_instants(writes, write, fetch_lobs=False) is None
+    assert writes.ran == [write.text]
 
 
 def test_an_instant_lands_and_reads_as_utc_with_its_zone_marked():

@@ -31,7 +31,9 @@ from provisa.cache.store import NoopCacheStore
 from provisa.core import request_deadline
 from provisa.executor.result import QueryResult
 from provisa.pgwire import _pipeline
+from provisa.transpiler.bind_style import DOLLAR
 from provisa.transpiler.router import Route
+from provisa.transpiler.transpile import lowered_statement
 
 pytestmark = pytest.mark.asyncio
 
@@ -45,7 +47,7 @@ class _Engine:
         self.statements = 0
         self.deadline_seen: request_deadline.Deadline | None = None
 
-    async def execute_native(self, pools, source_id, sql, params=None, span_attrs=None):
+    async def execute_native(self, pools, source_id, statement, span_attrs=None):
         self.deadline_seen = request_deadline.current()
         end = time.monotonic() + self.seconds
         while time.monotonic() < end:
@@ -59,7 +61,7 @@ def _state(engine, roles=None):
     return SimpleNamespace(
         federation_engine=engine,
         response_cache_store=NoopCacheStore(),
-        source_pools=SimpleNamespace(has=lambda sid: True),
+        source_pools=SimpleNamespace(bind_style=lambda _sid: DOLLAR, has=lambda sid: True),
         source_types={"pg": "postgresql"},
         roles=roles or {"analyst": {"id": "analyst"}},
     )
@@ -88,6 +90,8 @@ def _plan(*, surface: str | None = "http"):
         audit=audit,
         role_id="analyst",
         stamp=_pipeline._mint_stamp(),
+        # REQ-913: the DIRECT statement kept as its tree, written for the driver at the terminal.
+        direct=lowered_statement("SELECT 1", "postgres", generated=False),
     )
 
 

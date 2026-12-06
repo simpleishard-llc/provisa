@@ -23,6 +23,7 @@ import itertools
 from types import SimpleNamespace
 
 import pytest
+import sqlglot
 
 from provisa.compiler.pk_bounds import PkBound
 from provisa.core.models import Column, Source, Table
@@ -790,8 +791,12 @@ async def test_a_no_rows_read_requests_the_build_and_reads_the_table_as_empty(wi
     assert done.built == [] and done.replicas_read == {}
     assert backend.plans == 1 and kicked  # the build was asked for, and the runner told
     address = backend.replica_address(state, source_id="s", schema_name="sch", table_name="orders")
+    physical = f'SELECT a.id FROM "{address.schema}"."{address.table}" AS a'
     plan = SimpleNamespace(
-        physical_sql=f'SELECT a.id FROM "{address.schema}"."{address.table}" AS a',
+        physical_sql=physical,
+        # REQ-913: the statement's tree, the one it is written from at execute time.
+        physical_tree=sqlglot.parse_one(physical, read="duckdb"),
+        engine_explain=None,
         replicas_read=None,
         answered_in=None,
         no_rows_yet=False,
@@ -799,6 +804,7 @@ async def test_a_no_rows_read_requests_the_build_and_reads_the_table_as_empty(wi
     put_on_plan(plan, done)
     assert plan.no_rows_yet
     assert address.table not in plan.physical_sql
+    assert address.table not in plan.physical_tree.sql(dialect="duckdb")
 
 
 @pytest.mark.asyncio
@@ -815,19 +821,21 @@ def test_read_as_empty_keeps_the_statement_and_answers_its_columns():
     from provisa.federation.query_residency import NoRows, read_as_empty
 
     no_rows = NoRows("duckdb", {"s__orders": [("id", "integer"), ("note", "varchar")]})
-    sql = read_as_empty(
+
+    def read_as_empty_sql(sql: str) -> str:
+        # REQ-913: on the statement's physical tree, written once.
+        return read_as_empty(sqlglot.parse_one(sql, read="duckdb"), no_rows).sql(dialect="duckdb")
+
+    sql = read_as_empty_sql(
         'SELECT o.id, o.note, x.y FROM "r"."s__orders" AS o '
-        "RIGHT JOIN (SELECT 1 AS y) AS x ON x.y = o.id",
-        no_rows,
+        "RIGHT JOIN (SELECT 1 AS y) AS x ON x.y = o.id"
     )
     assert duckdb.sql(sql).columns == ["id", "note", "y"]
     assert duckdb.sql(sql).fetchall() == [(None, None, 1)]  # the join answers over an empty table
-    bare = read_as_empty('SELECT * FROM "r"."s__orders"', no_rows)
+    bare = read_as_empty_sql('SELECT * FROM "r"."s__orders"')
     assert duckdb.sql(bare).columns == ["id", "note"]
     assert duckdb.sql(bare).fetchall() == []
-    assert duckdb.sql(read_as_empty('SELECT COUNT(*) FROM "s__orders"', no_rows)).fetchall() == [
-        (0,)
-    ]
+    assert duckdb.sql(read_as_empty_sql('SELECT COUNT(*) FROM "s__orders"')).fetchall() == [(0,)]
 
 
 def test_an_answer_read_as_empty_is_not_kept_in_the_response_cache():

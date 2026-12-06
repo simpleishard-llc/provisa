@@ -35,6 +35,8 @@ from provisa.core.ir_types import infinite_date, infinite_timestamp, interval_va
 from provisa.core.json_refusal import JsonRefused, JsonResponseRefused, JsonValueRefused
 from provisa.executor.result import QueryResult
 from provisa.executor.serialize import result_records
+from provisa.transpiler.bind_style import PYFORMAT
+from tests.bound_statements import bound
 from tests.unit.json_encoder.rows import encoded, serialize_aggregate, serialize_rows
 
 
@@ -671,7 +673,8 @@ class TestPostgresJsonIsText:
         await driver.connect("127.0.0.1", embedded_postgres.port, DATABASE, ROLE, PASSWORD)
         try:
             literals = ", ".join("$%d::jsonb" % (i + 1) for i in range(len(_PG_JSON_TEXTS)))
-            result = await driver.execute(f"SELECT {literals}", list(_PG_JSON_TEXTS))
+            statement = bound(f"SELECT {literals}", list(_PG_JSON_TEXTS), style=PYFORMAT)
+            result = await driver.execute(statement)
         finally:
             await driver.close()
         assert list(result.rows[0]) == [
@@ -850,9 +853,8 @@ class TestIntegersAreNumbers:
 def test_a_json_path_leaf_is_text_even_when_its_value_is_an_array():
     from graphql import parse
 
-    from provisa.compiler.sql_gen import compile_query
-
     from provisa.compiler.rls import RLSContext
+    from provisa.compiler.sql_gen import compile_query
     from provisa.compiler.stage2 import apply_governance, build_governance_context
 
     columns = ["id", {"column_name": "prefs", "alias": "tags", "path": "tags"}]

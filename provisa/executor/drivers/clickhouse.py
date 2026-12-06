@@ -42,6 +42,7 @@ from typing import Any
 
 from provisa.core import request_deadline
 from provisa.core.sync_pool import BlockingPool
+from provisa.transpiler.bind_style import CLICKHOUSE_CONNECT, BindStyle, BoundStatement
 from provisa.executor.drivers.arrow_result import arrow_table_rows, source_arrow_result
 from provisa.executor.drivers.base import DirectDriver
 from provisa.executor.drivers.clickhouse_arrow import (
@@ -150,9 +151,23 @@ def _converted(table: Any, types: list[Any] | None, zone_of: Any) -> Any:  # noq
     return pa.Table.from_batches([bytes_where_not_text(whole)])
 
 
+def _client_args(statement: BoundStatement, style: BindStyle) -> tuple[str, dict[str, Any] | None]:
+    """The statement's text and its values as clickhouse-connect's ``parameters`` (None: run
+    unformatted)."""
+    text, *values = statement.args(style)
+    if not values:
+        return text, None
+    (parameters,) = values
+    assert isinstance(parameters, dict)  # a named style's values (BoundStatement.parameters)
+    return text, parameters
+
+
 class ClickHouseDriver(DirectDriver):  # REQ-986
     # Bounded wait for a pooled client when all are checked out (request deadline permitting).
     _ACQUIRE_TIMEOUT = 10.0
+    #: REQ-913: clickhouse-connect's client-side ``%(pN)s`` by name
+    #: (``clickhouse_connect.driver.binding.finalize_query`` escapes each value).
+    bind_style = CLICKHOUSE_CONNECT
 
     def __init__(self) -> None:
         self._pool: BlockingPool[Any] | None = None
@@ -227,29 +242,8 @@ class ClickHouseDriver(DirectDriver):  # REQ-986
             killer.close()
 
     # Async only for the DirectDriver awaitable contract; executes synchronously in-thread.
-    async def execute(self, sql: str, params: list | None = None) -> QueryResult:
-        # Confirmed live (federated_join via GraphQL against a real ClickHouse server): the
-        # governed pipeline's `@N` positional placeholders reach here UNSUBSTITUTED for a
-        # cross-engine push-down, the same shape trino.py/trino_flight.py already handle for
-        # Trino — "arrives fully formed" only held for the single-source path this driver was
-        # first written against. `@N` -> ClickHouse's own `%(pN)s` dict-substitution placeholder
-        # (clickhouse_connect.driver.binding.finalize_query does real value escaping, not raw
-        # string interpolation); see substitute_positional_placeholders for why the reverse-order
-        # replacement is centralized but the placeholder spelling isn't.
-        from provisa.compiler.params import (
-            extract_params_comment,
-            substitute_positional_placeholders,
-        )
-
-        exec_sql, embedded = extract_params_comment(sql)
-        effective_params = params if params is not None else embedded
-        ch_params: dict[str, Any] | None = None
-        if effective_params:
-            exec_sql = substitute_positional_placeholders(
-                exec_sql, effective_params, lambda i: f"%(p{i})s"
-            )
-            ch_params = {f"p{i}": v for i, v in enumerate(effective_params, start=1)}
-
+    async def execute(self, statement: BoundStatement) -> QueryResult:
+        exec_sql, ch_params = _client_args(statement, self.bind_style)
         query_id = uuid.uuid4().hex
         with self._require_pool().connection(is_broken=_is_broken) as client:
             context = client.create_query_context(query=exec_sql, parameters=ch_params)
@@ -273,25 +267,14 @@ class ClickHouseDriver(DirectDriver):  # REQ-986
     def supports_streaming(self) -> bool:  # REQ-1190
         return True
 
-    async def open_stream(self, sql: str, params: list | None = None) -> Any:  # REQ-1190
+    async def open_stream(self, statement: BoundStatement) -> Any:  # REQ-1190
         """The result a batch at a time: ClickHouse's Arrow stream (REQ-2194), read batch by batch
         as a fetch asks, on a pooled client, each batch converted as ``execute`` converts a whole
         result, so both reads give the same values; ``KILL QUERY`` by the statement's id stops one
         still sending batches."""
-        from provisa.compiler.params import (
-            extract_params_comment,
-            substitute_positional_placeholders,
-        )
         from provisa.executor.drivers.cursor_stream import PooledArrowCursorStream
 
-        exec_sql, embedded = extract_params_comment(sql)
-        effective_params = params if params is not None else embedded
-        ch_params: dict[str, Any] | None = None
-        if effective_params:
-            exec_sql = substitute_positional_placeholders(
-                exec_sql, effective_params, lambda i: f"%(p{i})s"
-            )
-            ch_params = {f"p{i}": v for i, v in enumerate(effective_params, start=1)}
+        exec_sql, ch_params = _client_args(statement, self.bind_style)
         query_id = uuid.uuid4().hex
         # The stream's one cursor: its rows are built with the types it resolved as it opened.
         opened: list[_ArrowStreamCursor] = []

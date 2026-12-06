@@ -16,34 +16,8 @@ import functools
 import math
 from dataclasses import dataclass
 import re as _re
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from typing import Any
-
-
-def substitute_positional_placeholders(
-    sql: str, params: Sequence[object] | None, placeholder_for: Callable[[int], str]
-) -> str:
-    """Replace the governed pipeline's canonical 1-indexed ``@N``/``$N`` positional placeholders
-    (SQLGlot's generic bind-parameter rendering — neither Trino's nor ClickHouse's SQLGlot dialect
-    defines its own native placeholder syntax, so both fall back to the same spelling) with
-    ``placeholder_for(i)``'s target-specific text.
-
-    Every DIRECT-route driver needs a *different* final form here — Trino's DBAPI wants bare
-    ``?``, ClickHouse's client wants a named ``%(pN)s`` dict slot, trino_flight inlines escaped
-    literals — so the driver-specific rendering can't be centralized. What CAN be, and is: the
-    reverse-index-order replacement itself, so ``@10`` is never corrupted by an ``@1``
-    replacement running first. That exact logic was independently reimplemented per driver
-    (trino.py, trino_flight.py) before this helper existed, and a since-fixed ClickHouse bug
-    (confirmed live: `@N` reaching ClickHouse unsubstituted, rejected as a syntax error) was
-    exactly a driver that never got its own copy written. Centralizing it here means the next new
-    driver calls one shared, tested helper instead of writing a fourth copy from scratch."""
-    if not params:
-        return sql
-    for i in range(len(params), 0, -1):
-        text = placeholder_for(i)
-        sql = sql.replace(f"@{i}", text)
-        sql = sql.replace(f"${i}", text)
-    return sql
 
 
 class ParametersDoNotFit(ValueError):
@@ -94,39 +68,6 @@ def require_parameters_fit(sql: str, params: Sequence[object]) -> None:
         f"the statement holds {len(numbered)} placeholder(s) and {len(params)} value(s) were "
         f"sent: {detail}"
     )
-
-
-_PLACEHOLDER_RE = _re.compile(r"[$@](\d+)")
-
-
-def bind_positionally(
-    sql: str, params: Sequence[object] | None, placeholder: str | Callable[[int], str]
-) -> tuple[str, list[object]]:
-    """Rewrite the canonical ``$N``/``@N`` placeholders for a driver that binds POSITIONALLY
-    (``?``, ``%s``, Oracle ``:N`` in SQL): each occurrence becomes ``placeholder`` (or
-    ``placeholder(k)`` for the k-th occurrence, 1-based) and the values are returned in OCCURRENCE
-    order.
-
-    Binding the caller's list as-is is only right when every placeholder appears once, in number
-    order — true of the compiler's own output, not of a client's SQL (pgwire, REQ-589), where
-    ``... $2 ... $1`` or a repeated ``$1`` silently bound the wrong values."""
-    if not params:
-        return sql, []
-    ordered: list[object] = []
-
-    def _sub(m: _re.Match) -> str:
-        n = int(m.group(1))
-        if not 1 <= n <= len(params):
-            raise ValueError(f"placeholder ${n} has no bound value ({len(params)} supplied)")
-        ordered.append(params[n - 1])
-        return placeholder if isinstance(placeholder, str) else placeholder(len(ordered))
-
-    bound = _PLACEHOLDER_RE.sub(_sub, sql)
-    if not ordered:
-        # Values with no $N to bind them to: the driver would run the statement with none bound
-        # (a `?` written for it bound nothing -- SQL Server: "07002 COUNT field incorrect").
-        raise ValueError(f"{len(params)} value(s) given, but the statement has no $N placeholder")
-    return bound, ordered
 
 
 def _comment_value(val: object, index: int) -> str:  # object-ok: one bound parameter value

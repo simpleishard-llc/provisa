@@ -28,7 +28,7 @@ from __future__ import annotations
 import logging
 from contextlib import contextmanager
 from enum import Enum
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Sequence
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -39,6 +39,7 @@ if TYPE_CHECKING:
     from provisa.federation.engine import FederationEngine
     from provisa.federation.execution_auth import ExecutionAuthorization
     from provisa.mv.models import TableIdentity
+    from provisa.transpiler.bind_style import BoundStatement
     from provisa.transpiler.router import RouteDecision
 
 log = logging.getLogger(__name__)
@@ -72,6 +73,16 @@ class UnsupportedCapabilityError(Exception):  # REQ-825
         self.engine = engine
         self.capability = capability
         super().__init__(f"engine {engine!r} does not support transport {capability.value!r}")
+
+
+def _statement(statement: "str | BoundStatement") -> "BoundStatement":
+    """What an engine terminal runs: a statement written with its values
+    (:meth:`EngineRuntime.bound`), or text, a statement with none (REQ-913)."""
+    if isinstance(statement, str):
+        from provisa.transpiler.bind_style import BoundStatement
+
+        return BoundStatement.native(statement)
+    return statement
 
 
 def _authorized(authorization: "ExecutionAuthorization | None", sql: str) -> None:
@@ -122,6 +133,18 @@ class EngineRuntime:  # REQ-825, REQ-840
         """A physical tree (:meth:`physical_tree`) written in the bound engine's dialect: the one
         render (REQ-913)."""
         return self._backend.render_physical(physical)
+
+    def bound(
+        self,
+        physical: exp.Expr,
+        values: Sequence[object],  # object-ok: the statement's bound values
+        *,
+        wrap: Callable[[exp.Expr], exp.Expr] | None = None,
+    ) -> "BoundStatement":
+        """A physical tree (:meth:`physical_tree`) written for the bound engine's driver with
+        ``values`` (``$1`` first), ``wrap`` (a ``bind_style`` tree wrapper) applied first: the one
+        render with values, at execute time (REQ-913). ``physical`` is not changed."""
+        return self._backend.bound_physical(physical, values, wrap=wrap)
 
     def physical_tree(self, pg: str | exp.Expr, *, generated: bool) -> exp.Expr:
         """Governed PostgreSQL-dialect SQL as the bound engine's physical tree (REQ-913): each
@@ -336,8 +359,7 @@ class EngineRuntime:  # REQ-825, REQ-840
 
     async def execute_engine(
         self,
-        sql: str,
-        params: list | None = None,
+        statement: "str | BoundStatement",
         *,
         session_hints: dict[str, str] | None = None,
         fresh: bool = False,
@@ -353,12 +375,13 @@ class EngineRuntime:  # REQ-825, REQ-840
         the engine supplies its own reconnection parameters, so callers never touch a raw
         connection.
 
-        ``authorization`` (REQ-1760): see :func:`_authorized`."""
-        _authorized(authorization, sql)
+        ``statement``: text (a statement with no values) or a statement written with its values
+        from its tree (:meth:`bound`). ``authorization`` (REQ-1760): see :func:`_authorized`."""
+        bound = _statement(statement)
+        _authorized(authorization, bound.text)
         return await self._backend.execute(
             self._state,
-            sql,
-            params,
+            bound,
             session_hints=session_hints,
             fresh=fresh,
             conn_kwargs=conn_kwargs,
@@ -368,8 +391,7 @@ class EngineRuntime:  # REQ-825, REQ-840
 
     def execute_engine_sync(
         self,
-        sql: str,
-        params: list | None = None,
+        statement: "str | BoundStatement",
         *,
         session_hints: dict[str, str] | None = None,
         authorization: "ExecutionAuthorization | None" = None,
@@ -380,15 +402,17 @@ class EngineRuntime:  # REQ-825, REQ-840
         lazily (batched cursor), Trino materializes; consumers that call ``.rows`` buffer
         explicitly. ``session_hints`` carries per-plan session properties (e.g. the FTE
         ``retry_policy`` for non-replayable sources); Trino injects them, native engines ignore
-        them exactly as their async ``execute`` does. ``authorization``: see :func:`_authorized`."""
-        _authorized(authorization, sql)
-        return self._backend.execute_sync(self._state, sql, params, session_hints=session_hints)
+        them exactly as their async ``execute`` does. ``statement``: as :meth:`execute_engine`'s.
+        ``authorization``: see :func:`_authorized`."""
+        bound = _statement(statement)
+        _authorized(authorization, bound.text)
+        return self._backend.execute_sync(self._state, bound, session_hints=session_hints)
 
-    def describe_engine_sync(self, sql: str, params: list | None = None) -> ResultStream | None:
+    def describe_engine_sync(self, statement: "str | BoundStatement") -> ResultStream | None:
         """The result SHAPE of governed physical SQL — column names and declared types, zero rows —
         without running the statement (the pgwire Describe, REQ-589). ``None`` when this engine
         cannot describe a statement without running it; the caller then runs it (documented)."""
-        return self._backend.describe_sync(self._state, sql, params)
+        return self._backend.describe_sync(self._state, _statement(statement))
 
     @contextmanager
     def isolated_sync(self):
@@ -403,13 +427,13 @@ class EngineRuntime:  # REQ-825, REQ-840
         self,
         source_pools: Any,
         source_id: str,
-        sql: str,
-        params: list | None = None,
+        statement: "BoundStatement",
         span_attrs: dict[str, str] | None = None,
         *,
         reports_generated: bool = False,
     ) -> QueryResult:
-        """DIRECT terminal (REQ-825): execute on a single reachable source's native driver.
+        """DIRECT terminal (REQ-825): execute on a single reachable source's native driver the
+        statement written for it (REQ-913: ``transpile.Lowered.bound``).
 
         ``span_attrs`` carries the governed plan's OTel attributes so the DIRECT terminal is
         observable on the same footing as ENGINE (REQ-1425). ``reports_generated``: the write's
@@ -420,8 +444,7 @@ class EngineRuntime:  # REQ-825, REQ-840
         return await execute_direct(
             source_pools,
             source_id,
-            sql,
-            params,
+            statement,
             span_attrs,
             reports_generated=reports_generated,
         )
@@ -430,8 +453,7 @@ class EngineRuntime:  # REQ-825, REQ-840
         self,
         source_pools: Any,
         source_id: str,
-        sql: str,
-        params: list | None,
+        statement: "BoundStatement",
         *,
         run: Callable[[Coroutine[Any, Any, Any]], Any],
     ) -> ResultStream:
@@ -456,7 +478,7 @@ class EngineRuntime:  # REQ-825, REQ-840
         from provisa.executor.result import ArrowStreamResult, StreamingQueryResult
         from provisa.federation.runtime_support import _STREAM_BATCH_ROWS
 
-        ds = run(open_direct_stream(source_pools, source_id, sql, params))
+        ds = run(open_direct_stream(source_pools, source_id, statement))
 
         released = [False]
 
@@ -947,40 +969,41 @@ class EngineRuntime:  # REQ-825, REQ-840
             and self._backend.is_connected(self._state)
         )
 
-    def ctas_redirect(self, physical_sql: str, output_format: str, params: list | None) -> dict:
+    def ctas_redirect(
+        self,
+        physical: exp.Expr,
+        output_format: str,
+        values: Sequence[object],  # object-ok: the statement's bound values
+    ) -> dict:
         """Execute a query as CTAS-to-object-store and return the redirect manifest
-        (engine-specific). ``params``: the statement's bound values, None when it binds none."""
-        return self._backend.ctas_redirect(self._state, physical_sql, output_format, params)
+        (engine-specific). ``physical``: the statement's physical tree (:meth:`physical_tree`),
+        written around at execute time with ``values`` (``$1`` first) (REQ-913)."""
+        return self._backend.ctas_redirect(self._state, physical, output_format, values)
 
     def writes_result_file(self, output_format: str) -> bool:
         """Whether this engine writes a result in ``output_format`` to a file on this host itself
         (REQ-1195, the backend's ``local_result_formats``)."""
         return output_format.lower() in self._backend.local_result_formats
 
-    def write_result_file(
-        self, physical_sql: str, output_format: str, params: list | None, path: str
-    ) -> int:
+    def write_result_file(self, statement: "BoundStatement", output_format: str, path: str) -> int:
         """Execute a query and have the engine write its result to ``path``; the rows written
-        (REQ-1195). ``params``: the statement's bound values, None when it binds none."""
-        return self._backend.write_result_file(
-            self._state, physical_sql, output_format, params, path
-        )
+        (REQ-1195). ``statement``: written with its values (:meth:`bound`)."""
+        return self._backend.write_result_file(self._state, statement, output_format, path)
 
     # -- engine-specific transports (REQ-825): designed, capability-gated ENGINE terminals ----
 
-    def execute_engine_arrow(self, sql: str, params: list | None = None) -> pa.Table:
+    def execute_engine_arrow(self, statement: "str | BoundStatement") -> pa.Table:
         """ENGINE terminal returning a materialized Arrow table (requires ARROW capability).
 
         Synchronous: consumers (Flight server, COPY-to) call it from handler threads and off-load
         to executors themselves. The transport call is blocking (REQ-143, REQ-144).
         """
         self.require(EngineCapability.ARROW)
-        return self._backend.execute_arrow(self._state, sql, params)
+        return self._backend.execute_arrow(self._state, _statement(statement))
 
     def execute_engine_stream(
         self,
-        sql: str,
-        params: list | None = None,
+        statement: "str | BoundStatement",
         *,
         authorization: "ExecutionAuthorization | None" = None,
     ):
@@ -992,15 +1015,16 @@ class EngineRuntime:  # REQ-825, REQ-840
         streaming its SELECT) proves its identity the same way.
         """
         self.require(EngineCapability.ARROW_STREAM)
+        bound = _statement(statement)
         if authorization is not None:
             from provisa.federation.execution_auth import verify_execution_authorization
 
-            verify_execution_authorization(authorization, sql)
-        return self._backend.execute_stream(self._state, sql, params)
+            verify_execution_authorization(authorization, bound.text)
+        return self._backend.execute_stream(self._state, bound)
 
     async def execute(
         self,
-        decision: RouteDecision,
+        decision: "RouteDecision",
         sql: str,
         params: list | None = None,
         *,
@@ -1011,7 +1035,11 @@ class EngineRuntime:  # REQ-825, REQ-840
         extra_table_attrs: list[dict[str, str]] | None = None,
         authorization: "ExecutionAuthorization | None" = None,
     ) -> QueryResult:
-        """Dispatch a decided route to its terminal: DIRECT native driver, else ENGINE (REQ-825)."""
+        """Dispatch a decided route to its terminal: DIRECT native driver, else ENGINE (REQ-825).
+        ``sql`` is PostgreSQL SQL on both routes, its values ``params`` (``$1`` first): on the
+        DIRECT route lowered for the source and written for its driver (``SourcePool.bound``), on
+        the ENGINE route lowered to the engine's physical tree (:meth:`physical_tree`) and written
+        for its driver (:meth:`bound`) (REQ-913)."""
         from provisa.transpiler.router import Route
 
         if (
@@ -1019,12 +1047,13 @@ class EngineRuntime:  # REQ-825, REQ-840
             and decision.source_id
             and source_pools.has(decision.source_id)
         ):
+            statement = source_pools.bound(decision.source_id, sql, params or [])
             return await self.execute_native(
-                source_pools, decision.source_id, sql, params, span_attrs
+                source_pools, decision.source_id, statement, span_attrs
             )
+        physical = self.physical_tree(sql, generated=False)
         return await self.execute_engine(
-            sql,
-            params,
+            self.bound(physical, params or []),
             session_hints=session_hints,
             conn_kwargs=conn_kwargs,
             span_attrs=span_attrs,

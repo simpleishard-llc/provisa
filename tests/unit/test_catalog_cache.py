@@ -23,6 +23,8 @@ from provisa.discovery.catalog_cache import (
     read_cache,
     write_cache,
 )
+from provisa.transpiler.bind_style import BoundStatement
+from tests.bound_statements import Binds
 
 
 def _pool_with_conn(conn) -> MagicMock:
@@ -1081,23 +1083,25 @@ def test_both_admin_column_fields_keep_what_a_selection_fetched():
 # ---------------------------------------------------------------------------
 
 
-class _DriverPool:
-    """A source's own driver: records each statement and answers (table, column) rows."""
+class _DriverPool(Binds):
+    """A source's own driver: records each statement (written for the driver of ``kind``) and
+    answers (table, column) rows."""
 
-    def __init__(self, rows=None, *, has: bool = True) -> None:
+    def __init__(self, rows=None, *, has: bool = True, kind: str = "postgresql") -> None:
+        super().__init__(kind)
         self._rows = (
             rows if rows is not None else [("orders", "id"), ("orders", "total"), ("items", "sku")]
         )
         self._has = has
-        self.asked: list[tuple[str, list | None]] = []
+        self.asked: list[BoundStatement] = []
 
     def has(self, source_id):
         return self._has
 
-    async def execute(self, source_id, sql, params=None):
+    async def execute(self, source_id, statement):
         from types import SimpleNamespace
 
-        self.asked.append((sql, params))
+        self.asked.append(statement)
         return SimpleNamespace(rows=self._rows)
 
 
@@ -1113,13 +1117,15 @@ _WRITTEN_IN_KINDS = ["clickhouse", "snowflake", "exasol"]
 async def test_a_schemas_columns_are_one_statement_through_the_drivers_catalog(kind):
     from provisa.api.admin.introspect import native_schema_columns
 
-    pool = _DriverPool()
+    pool = _DriverPool(kind=kind)
     columns = await native_schema_columns("src", kind, "sales", pool)  # type: ignore[arg-type]
     assert columns == {"orders": ["id", "total"], "items": ["sku"]}
     assert len(pool.asked) == 1
-    statement, params = pool.asked[0]
-    assert params == ["sales"]  # the schema is bound, never a table
-    assert "table_name" in statement.lower() and "order by" in statement.lower()
+    (statement,) = pool.asked
+    assert statement.values == ("sales",)  # the schema is bound, never a table
+    assert statement.style == pool.bind_style("src")
+    text = statement.text.lower()
+    assert "table_name" in text and "order by" in text
 
 
 @pytest.mark.asyncio
@@ -1127,11 +1133,11 @@ async def test_a_schemas_columns_are_one_statement_through_the_drivers_catalog(k
 async def test_a_driver_that_binds_nothing_has_the_schema_written_into_its_one_statement(kind):
     from provisa.api.admin.introspect import native_schema_columns
 
-    pool = _DriverPool()
+    pool = _DriverPool(kind=kind)
     columns = await native_schema_columns("src", kind, "sales", pool)  # type: ignore[arg-type]
     assert columns == {"orders": ["id", "total"], "items": ["sku"]}
-    assert len(pool.asked) == 1 and pool.asked[0][1] is None
-    assert "'sales'" in pool.asked[0][0]
+    assert len(pool.asked) == 1 and pool.asked[0].values == ()
+    assert "'sales'" in pool.asked[0].text
 
 
 @pytest.mark.asyncio
@@ -1151,10 +1157,10 @@ async def test_a_warehouse_qualifies_its_one_statement_by_the_sources_catalog(
         return "main"
 
     monkeypatch.setattr(introspect, "_source_database", _database)
-    pool = _DriverPool()
+    pool = _DriverPool(kind=kind)
     columns = await introspect.native_schema_columns("src", kind, "sales", pool, object())  # type: ignore[arg-type]
     assert columns == {"orders": ["id", "total"], "items": ["sku"]}
-    assert len(pool.asked) == 1 and qualified in pool.asked[0][0]
+    assert len(pool.asked) == 1 and qualified in pool.asked[0].text
 
 
 @pytest.mark.asyncio
@@ -1257,12 +1263,12 @@ async def test_a_driver_with_no_schema_wide_view_is_filled_a_table_at_a_time_off
             for t in ("logs", "users")
         ],
     )
-    pool = _DriverPool(rows=[("id", "int"), ("name", "string")])
+    pool = _DriverPool(rows=[("id", "int"), ("name", "string")], kind="hiveserver2")
     state = _fetch_state(monkeypatch, pool=pool)
     state.tenant_db = tenant_db
     columns = await cc.fetch_schema_columns("hs", "hiveserver2", "default", state)
     assert columns == {"logs": ["id", "name"], "users": ["id", "name"]}
-    assert sorted(sql for sql, _ in pool.asked) == [
+    assert sorted(statement.text for statement in pool.asked) == [
         "DESCRIBE default.logs",
         "DESCRIBE default.users",
     ]

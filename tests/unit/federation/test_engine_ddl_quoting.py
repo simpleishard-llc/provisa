@@ -994,9 +994,6 @@ PENDING: frozenset[tuple[str, str, str]] = frozenset(
         # databricks_runtime.py
         # databricks_store.py
         # delta.py
-        ("delta.py", "apply_sql_delta", "field_list"),
-        ("delta.py", "apply_sql_delta", "src"),
-        ("delta.py", "apply_sql_delta", "wm"),
         ("delta.py", "source_max_watermark", "src"),
         ("delta.py", "source_max_watermark", "wm"),
         # duckdb_extensions.py

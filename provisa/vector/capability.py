@@ -20,6 +20,8 @@ nearest-neighbour search is a pipeline or search table (REQ-1980, REQ-1982, REQ-
 
 from __future__ import annotations
 
+from provisa.transpiler.bind_style import BoundStatement
+
 from typing import Any
 
 _PGVECTOR_PROBE = "SELECT 1 FROM pg_extension WHERE extname = 'vector'"
@@ -29,7 +31,7 @@ async def detect_vector_capability(dialect: str, driver: Any) -> str | None:  # 
     """``"pgvector"`` for a PostgreSQL source with the extension, ``"snowflake"`` for Snowflake,
     else None. ``driver`` is the source's connected direct driver."""
     if dialect == "postgres":
-        result = await driver.execute(_PGVECTOR_PROBE)
+        result = await driver.execute(BoundStatement.native(_PGVECTOR_PROBE))
         return "pgvector" if result.rows else None
     if dialect == "snowflake":
         return "snowflake"

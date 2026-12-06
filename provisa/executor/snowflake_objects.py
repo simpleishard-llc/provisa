@@ -22,6 +22,8 @@ Each statement names its object as an identifier, and only an object SHOW has ju
 
 from __future__ import annotations
 
+from provisa.transpiler.bind_style import BoundStatement
+
 from dataclasses import dataclass
 
 import sqlglot.expressions as exp
@@ -79,7 +81,7 @@ async def _execute(pool, source_id: str, sql: str, operation: str) -> QueryResul
     from provisa.executor.source_operation import _refused
 
     try:
-        return await pool.execute(source_id, sql)
+        return await pool.execute(source_id, BoundStatement.native(sql))
     except connector_error() as exc:
         raise _refused(source_id, operation, None, str(exc)) from exc
 

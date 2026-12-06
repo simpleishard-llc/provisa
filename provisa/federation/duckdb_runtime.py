@@ -298,6 +298,7 @@ def _typed_back(schema: Any) -> exp.Star:
 
 def _local_store_table(schema: str, table: str) -> exp.Table:
     """:func:`_local_store_name` as a table node."""
+    # naming-ok: the connection-local copy of a store table, as _local_store_name names it
     return exp.table_(f"{schema}__{table}", db=_LOCAL_STORE_SCHEMA, quoted=True)
 
 

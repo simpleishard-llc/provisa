@@ -305,11 +305,20 @@ class _SourcePool:
     def __init__(self, dsn: str) -> None:
         self.dsn = dsn
 
-    async def execute(self, source_id: str, sql: str, params: list | None = None) -> Any:
+    async def execute(
+        self, source_id: str, sql: Any, params: list | None = None
+    ) -> Any:  # REQ-913: sql is BoundStatement
         from types import SimpleNamespace
 
+        from provisa.transpiler.bind_style import BoundStatement
+
         with psycopg.connect(self.dsn, autocommit=True) as conn:
-            return SimpleNamespace(rows=conn.execute(sql, params or []).fetchall())
+            # REQ-913: pool.execute now takes BoundStatement; extract text and values.
+            text = sql.text if isinstance(sql, BoundStatement) else sql
+            vals = (
+                list(sql.values) if isinstance(sql, BoundStatement) and sql.values else params or []
+            )
+            return SimpleNamespace(rows=conn.execute(text, vals).fetchall())
 
 
 def _sized_numeric(pg_dsn: str, column: str, table: str = FIXTURE_TABLE) -> dict[str, Any]:

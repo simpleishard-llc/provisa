@@ -20,8 +20,6 @@ preparation is stood in with the code's manifest, read by the real reader."""
 # Requirements: REQ-2100
 from __future__ import annotations
 
-import sqlglot
-
 import json
 import subprocess
 import sys
@@ -31,13 +29,16 @@ from types import SimpleNamespace
 
 import pyarrow as pa
 import pytest
+import sqlglot
 
 from provisa.codehost import residual
 from provisa.codesource import source as code_source
 from provisa.codesource import worker as w
 from provisa.codesource.manifest import PYTHON_RULES, read_manifest
 from provisa.python.source import HOST, READER
+from provisa.transpiler.bind_style import INLINE
 from provisa.transpiler.router import Route, decide_route
+from tests.bound_statements import bound
 
 pytestmark = pytest.mark.unit
 
@@ -456,16 +457,24 @@ async def test_the_driver_answers_its_statement_with_its_bound_values(prepared, 
     monkeypatch.setattr("provisa.api.app.state", _state())
     driver = CodeDriver()
     driver.bind_source("scores-src")
-    sql = "SELECT id FROM main.scores WHERE region = $1 ORDER BY id"
-    first = await driver.execute(sql, ["EU"])
+    # REQ-913: a code source takes no values beside a statement; each is written in as a literal.
+    statement = bound(
+        "SELECT id FROM main.scores WHERE region = $1 ORDER BY id",
+        ["EU"],
+        style=INLINE,
+        dialect="duckdb",
+    )
+    assert statement.values == () and "'EU'" in statement.text
+    first = await driver.execute(statement)
     # The terminal may run it again (the row after its limit): it answers the same.
-    again = await driver.execute(sql, ["EU"])
+    again = await driver.execute(statement)
     assert first.rows == again.rows == [(1,), (3,)]
     assert first.column_names == ["id"]
 
 
 def test_a_statement_is_read_direct_when_it_reads_one_code_sources_tables_each_once():
-    from tests.sql_text import direct_tables, direct_parameters as parameters
+    from tests.sql_text import direct_parameters as parameters
+    from tests.sql_text import direct_tables
 
     one = "SELECT id FROM main.scores WHERE _nf_region = 'EU'"
     assert [t["table_name"] for t in direct_tables(_state(), {9}, one)] == ["scores"]

@@ -23,6 +23,8 @@ untyped for the administrator to finish.
 # Requirements: REQ-1426, REQ-1691
 
 from __future__ import annotations
+
+from provisa.transpiler.bind_style import BoundStatement
 from provisa.compiler.sql_literals import sql_literal
 
 from typing import Any
@@ -63,7 +65,8 @@ async def _discover(pool: Any, source: Source, schema: str, table: str) -> dict[
         return dict(typings or [])
     dialect = source.dialect or "postgres"
     result = await pool.execute(
-        source.id, _COLUMNS_SQL % (_quote(schema, dialect), _quote(table, dialect)), []
+        source.id,
+        BoundStatement.native(_COLUMNS_SQL % (_quote(schema, dialect), _quote(table, dialect))),
     )
     found: dict[str, ColumnTyping] = {}
     for name, native in result.rows:
@@ -208,7 +211,10 @@ async def _discover_function(
     the database's catalog: Hasura tracks a function returning rows of a tracked table."""
     sid, schema, name = pending["source_id"], pending["schema_name"], pending["name"]
     result = await pool.execute(
-        sid, _FUNCTION_SQL % (_quote(schema, "postgres"), _quote(name, "postgres")), []
+        sid,
+        BoundStatement.native(
+            _FUNCTION_SQL % (_quote(schema, "postgres"), _quote(name, "postgres"))
+        ),
     )
     rows = list(result.rows)
     if len(rows) != 1:

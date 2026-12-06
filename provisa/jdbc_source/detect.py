@@ -27,6 +27,8 @@ Changing the dialect means pressing Detect again.
 
 from __future__ import annotations
 
+from provisa.transpiler.bind_style import BoundStatement
+
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
@@ -153,7 +155,9 @@ async def detect(hints: dict[str, str], user: str, password: str, engine: Any) -
         attach_failure = failure
         if not failure:
             try:
-                await driver.execute(_written(_ANSWERS, settings.sql_dialect))
+                await driver.execute(
+                    BoundStatement.native(_written(_ANSWERS, settings.sql_dialect))
+                )
             except Exception as exc:  # noqa: BLE001 -- the source's own error is the reason
                 attach_failure = _reason(exc)
         checks = [_attach(settings.url, engine, attach_failure)]
@@ -163,7 +167,7 @@ async def detect(hints: dict[str, str], user: str, password: str, engine: Any) -
             if not failure:
                 try:
                     sql = statement(capability, settings.sql_dialect)
-                    rows = (await driver.execute(sql)).rows
+                    rows = (await driver.execute(BoundStatement.native(sql))).rows
                 except Exception as exc:  # noqa: BLE001 -- the source's own error is the reason
                     reason = _reason(exc)
             checks.append(_check_rows(capability, rows, reason))

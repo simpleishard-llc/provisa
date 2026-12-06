@@ -61,6 +61,11 @@ class _NoEngineCalls:
     def address_replicas(self, sql):
         return sql  # this stand-in's tables are all read where the statement names them
 
+    @staticmethod
+    def bound(tree, values):
+        # REQ-913: the probe written from its tree for the engine's driver.
+        return tree.sql(dialect="duckdb")
+
     async def execute_engine(self, sql, *_a, **_k):
         self.calls.append(sql)
         return SimpleNamespace(column_names=[], rows=[])
@@ -124,7 +129,10 @@ def test_a_declared_attach_table_runs_no_key_pushdown(registry):
     engine = _NoEngineCalls()
     state = SimpleNamespace(federation_engine=engine, org_id="acme")
     sql = 'SELECT o.id FROM "s"."orders" AS o JOIN "s"."order_docs" AS d ON d.id = o.id'
-    assert asyncio.run(pushdown_row_materialize(state, sql, "duckdb", reader_role=None)) == set()
+    assert (
+        asyncio.run(pushdown_row_materialize(state, _physical(sql, "duckdb"), reader_role=None))
+        == set()
+    )
     assert engine.calls == []  # no probe query at all
     assert registry.ensured == []  # and no replica created for it
 
@@ -135,7 +143,7 @@ def test_a_non_attachable_row_materialize_join_still_probes(registry):
     engine = _NoEngineCalls()
     state = SimpleNamespace(federation_engine=engine, org_id="acme")
     sql = f'SELECT o.id FROM "s"."orders" AS o JOIN {_NODE_REPLICA} AS n ON n.id = o.id'
-    asyncio.run(pushdown_row_materialize(state, sql, "duckdb", reader_role=None))
+    asyncio.run(pushdown_row_materialize(state, _physical(sql, "duckdb"), reader_role=None))
     assert len(engine.calls) == 1
     assert registry.ensured == ["graph__s__order_node"]  # created before the probe read it
 
@@ -183,7 +191,7 @@ def test_a_failed_key_pushdown_probe_raises(registry):
     state = SimpleNamespace(federation_engine=_FailingProbe(), org_id="acme")
     sql = f'SELECT o.id FROM "s"."orders" AS o JOIN {_NODE_REPLICA} AS n ON n.id = o.id'
     with pytest.raises(RuntimeError, match="probe boom"):
-        asyncio.run(pushdown_row_materialize(state, sql, "duckdb", reader_role=None))
+        asyncio.run(pushdown_row_materialize(state, _physical(sql, "duckdb"), reader_role=None))
 
 
 class _ProbeFindsKeys(_NoEngineCalls):
@@ -228,4 +236,12 @@ def test_a_failed_keyed_fetch_raises(registry, monkeypatch):
     state = SimpleNamespace(federation_engine=_ProbeFindsKeys(), org_id="acme")
     sql = f'SELECT o.id FROM "s"."orders" AS o JOIN {_NODE_REPLICA} AS n ON n.id = o.id'
     with pytest.raises(RuntimeError, match="Max query size exceeded"):
-        asyncio.run(pushdown_row_materialize(state, sql, "duckdb", reader_role=None))
+        asyncio.run(pushdown_row_materialize(state, _physical(sql, "duckdb"), reader_role=None))
+
+
+def _physical(sql: str, dialect: str):
+    """``sql`` as the engine's physical tree in ``dialect`` (``EngineRuntime.physical_tree``):
+    what the key pushdown probes (REQ-913)."""
+    import sqlglot
+
+    return sqlglot.parse_one(sql, read=dialect)

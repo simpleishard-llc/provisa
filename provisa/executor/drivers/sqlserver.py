@@ -31,6 +31,7 @@ from provisa.executor.drivers.base import DirectDriver
 from provisa.executor.drivers.cursor_stream import PooledCursorStream, fetch_chunked
 from provisa.executor.drivers.zoned import mssql_connection
 from provisa.executor.result import QueryResult
+from provisa.transpiler.bind_style import QMARK, BoundStatement
 
 
 def _is_broken(exc: BaseException) -> bool:
@@ -40,6 +41,8 @@ def _is_broken(exc: BaseException) -> bool:
 class SQLServerDriver(DirectDriver):  # REQ-052, REQ-068, REQ-229, REQ-550
     # Bounded wait for a pooled connection when all are checked out (request deadline permitting).
     _ACQUIRE_TIMEOUT = 10.0
+    #: REQ-913: pyodbc's ``?`` by occurrence.
+    bind_style = QMARK
 
     def __init__(self) -> None:
         self._pool: BlockingPool[Any] | None = None
@@ -81,17 +84,13 @@ class SQLServerDriver(DirectDriver):  # REQ-052, REQ-068, REQ-229, REQ-550
         return self._pool
 
     # Async only for the DirectDriver awaitable contract; executes synchronously in-thread.
-    async def execute(self, sql: str, params: list | None = None) -> QueryResult:
-        # pyodbc binds ? positionally: the values are ordered by placeholder occurrence.
-        from provisa.compiler.params import bind_positionally
-
-        exec_sql, bound = bind_positionally(sql, params, "?")
-
+    async def execute(self, statement: BoundStatement) -> QueryResult:
+        args = statement.args(self.bind_style)
         with self._require_pool().connection(is_broken=_is_broken) as conn:
             cur = conn.cursor()
             try:
                 with request_deadline.cancel_on_deadline(cur.cancel):
-                    cur.execute(exec_sql, bound)
+                    cur.execute(*args)
                     rows = fetch_chunked(cur) if cur.description else []
                 columns = [desc[0] for desc in cur.description] if cur.description else []
             finally:
@@ -103,17 +102,13 @@ class SQLServerDriver(DirectDriver):  # REQ-052, REQ-068, REQ-229, REQ-550
         return True
 
     # Async only for the DirectDriver awaitable contract; opens synchronously in-thread.
-    async def open_stream(
-        self, sql: str, params: list | None = None
-    ) -> PooledCursorStream:  # REQ-1190
+    async def open_stream(self, statement: BoundStatement) -> PooledCursorStream:  # REQ-1190
         """The result a batch at a time: pyodbc reads from the server as fetchmany asks."""
-        from provisa.compiler.params import bind_positionally
-
-        exec_sql, bound = bind_positionally(sql, params, "?")
+        args = statement.args(self.bind_style)
         return PooledCursorStream(
             self._require_pool(),
             open_cursor=lambda conn: conn.cursor(),
-            execute=lambda cur: cur.execute(exec_sql, bound),
+            execute=lambda cur: cur.execute(*args),
             columns=lambda cur: [desc[0] for desc in cur.description],
             cancel=lambda _conn, cur: cur.cancel(),
         )
