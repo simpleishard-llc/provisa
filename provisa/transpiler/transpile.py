@@ -15,6 +15,7 @@ Supports PG SQL → Trino, and PG SQL → any target dialect for direct executio
 
 # Requirements: REQ-066, REQ-068, REQ-229
 
+import dataclasses
 import functools
 import re
 from collections.abc import Callable, Sequence
@@ -24,6 +25,7 @@ from sqlglot.dialects.postgres import Postgres
 
 from provisa.core.pg_error import MARK, raising
 from provisa.transpiler import (
+    clickhouse_case_fold,
     function_macros,
     opengauss_bytea_like,
     opengauss_regexp,
@@ -37,6 +39,7 @@ from provisa.transpiler import (
     zoned_instants,
 )
 from provisa.transpiler.bind_style import BindStyle, BoundStatement, bound_text
+from provisa.transpiler import catalog_writers  # noqa: F401 -- the driver statements' writers
 from provisa.transpiler.metadata_server_forms import SERVER_FORM_RAISE
 from provisa.transpiler.native_json import resolve_native_json
 from provisa.transpiler.native_subtype import resolve_reads
@@ -162,9 +165,24 @@ def transpile_to_trino(
     ``utc_wall`` (:func:`rewrite_instants_for_trino`) and ``label_columns``
     (:func:`rewrite_prometheus_labels_for_trino`): the engine's catalogs' own reads, where the
     statement runs on the engine."""
+    tree = trino_lowered(
+        pg_sql, generated=generated, utc_wall=utc_wall, label_columns=label_columns
+    )
+    return _written(tree, "trino", identifies("trino"))
+
+
+def trino_lowered(
+    pg_sql: str | exp.Expr,
+    *,
+    generated: bool,
+    utc_wall: dict[tuple[str, str, str], set[str]] | None = None,
+    label_columns: dict[tuple[str, str], set[str]] | None = None,
+) -> exp.Expr:  # REQ-913
+    """:func:`transpile_to_trino`'s tree, every step taken, ready to be written (:func:`written`).
+    A tree ``pg_sql`` is this call's and is changed in place."""
     tree, said = _statement(pg_sql)
     tree = rewrite_correlated_subqueries_for_trino(tree)
-    tree, identify = _lowered(
+    tree, _identify = _lowered(
         tree,
         said,
         "trino",
@@ -180,7 +198,7 @@ def transpile_to_trino(
         tree = rewrite_instants_for_trino(tree, utc_wall)
     if label_columns:
         tree = rewrite_prometheus_labels_for_trino(tree, label_columns)
-    return _written(tree, "trino", identify)
+    return tree
 
 
 def _trino_rewrites(tree: exp.Expr) -> exp.Expr:
@@ -860,12 +878,26 @@ def _rewrite_json_arrayagg_for_trino(tree: exp.Expr) -> exp.Expr:
 
 
 def transpile_to_duckdb(pg_sql: str, *, generated: bool) -> str:  # REQ-066, REQ-068
-    """Transpile PostgreSQL-dialect SQL to DuckDB SQL. ``generated``: see :func:`transpile`."""
-    from provisa.observability.stage_trace import trace_stage
+    """Transpile PostgreSQL-dialect SQL to DuckDB SQL. ``generated``: see :func:`transpile`.
+    The one render traces the stage (``transpile.duckdb``), a kept statement's too."""
+    return _written(duckdb_lowered(pg_sql, generated=generated), "duckdb", identifies("duckdb"))
 
-    duckdb_sql = _duckdb_form(pg_sql, generated)
-    trace_stage("transpile.duckdb", duckdb_sql)
-    return duckdb_sql
+
+def duckdb_lowered(pg_sql: str | exp.Expr, *, generated: bool) -> exp.Expr:  # REQ-913
+    """:func:`transpile_to_duckdb`'s tree, every step taken, ready to be written
+    (:func:`written`). A statement given as text is lowered once and kept (:func:`_duckdb_form`),
+    each call handed its own copy; a tree (:func:`duckdb_statement`) is this call's and is changed
+    in place."""
+    if isinstance(pg_sql, str):
+        return _duckdb_form(pg_sql, generated).copy()
+    return _duckdb_steps(pg_sql, pg_sql.sql(dialect="postgres"), generated)
+
+
+def duckdb_statement(pg_sql: str) -> exp.Expr:  # REQ-913
+    """``pg_sql`` as DuckDB's lowering reads it (:class:`DuckDBInput`)."""
+    # REQ-913: client-statement -- the statement as the engine is given it, read once; every step
+    # after this reads and writes the tree.
+    return sqlglot.parse_one(pg_sql, read=DuckDBInput)
 
 
 class DuckDBInput(Postgres):
@@ -885,14 +917,17 @@ _LITERALS_SAID = re.compile(r"::|cast|null", re.IGNORECASE)
 
 
 @functools.lru_cache(maxsize=2048)
-def _duckdb_form(pg_sql: str, generated: bool) -> str:
-    """``pg_sql`` in DuckDB's SQL, derived once: every step is a function of the text and its
-    origin (``generated``, see :func:`transpile`) alone. A statement a client repeats reaches here
-    on each run, its plan kept or not. A refusal raises and is not kept."""
-    # REQ-913: client-statement -- the statement as the engine is given it, read once; every step
-    # after this reads and writes the tree.
-    tree = sqlglot.parse_one(pg_sql, read=DuckDBInput)
-    said = pg_sql
+def _duckdb_form(pg_sql: str, generated: bool) -> exp.Expr:
+    """``pg_sql`` lowered to DuckDB's tree, derived once: every step is a function of the text and
+    its origin (``generated``, see :func:`transpile`) alone. A statement a client repeats reaches
+    here on each run, its plan kept or not. A refusal raises and is not kept. The tree kept is
+    never handed out: :func:`duckdb_lowered` copies it."""
+    return _duckdb_steps(duckdb_statement(pg_sql), pg_sql, generated)
+
+
+def _duckdb_steps(tree: exp.Expr, said: str, generated: bool) -> exp.Expr:
+    """``tree`` (read by :class:`DuckDBInput`) with every DuckDB step taken; ``said`` is the text
+    the steps' mention tests read (REQ-913: walk-test)."""
     # REQ-2236: a literal PostgreSQL's input refuses raises its error before any form reads it.
     refuse_past_inputs(said, tree)
     refuse_past_stamps(said, tree)  # REQ-2236: a timestamp past DuckDB's, as its grid row states
@@ -900,7 +935,7 @@ def _duckdb_form(pg_sql: str, generated: bool) -> str:
         before = hash(tree)
         tree = step(said, tree)
         said = said_again(tree, said, before)
-    tree, identify = _lowered(
+    tree, _identify = _lowered(
         tree,
         said,
         "duckdb",
@@ -922,7 +957,7 @@ def _duckdb_form(pg_sql: str, generated: bool) -> str:
     tree = tree.transform(duckdb_eras, copy=False)  # REQ-2236: a literal BC
     # REQ-2006: nested JSON objects written once, within a sandbox's memory cap.
     tree = json_written_once(tree)
-    return _written(tree, "duckdb", identify)
+    return tree
 
 
 def _duckdb_literals(said: str, tree: exp.Expr) -> exp.Expr:
@@ -2316,8 +2351,34 @@ def transpile(
         # PostgreSQL's empty query holds no statement, so it is written as none in every dialect,
         # as SQLGlot's own transpile of it answered before the steps read one tree.
         return ""
+    tree = lowered(
+        pg_sql,
+        target_dialect,
+        pgvector=pgvector,
+        quote_identifiers=quote_identifiers,
+        column_types=column_types,
+        generated=generated,
+        engine_kind=engine_kind,
+        json_build_object=json_build_object,
+    )
+    return _written(tree, target_dialect, identifies(target_dialect, quote_identifiers))
+
+
+def lowered(
+    pg_sql: str | exp.Expr,
+    target_dialect: str,
+    *,
+    pgvector: bool = False,
+    quote_identifiers: bool = False,
+    column_types: ColumnTypes | None = None,
+    generated: bool,
+    engine_kind: str | None = None,
+    json_build_object: bool = False,
+) -> exp.Expr:  # REQ-913
+    """:func:`transpile`'s tree, every step taken, ready to be written by :func:`written` (with
+    the same ``quote_identifiers``). A tree ``pg_sql`` is this call's and is changed in place."""
     tree, said = _statement(pg_sql)
-    tree, identify = _lowered(
+    tree, _identify = _lowered(
         tree,
         said,
         target_dialect,
@@ -2328,7 +2389,107 @@ def transpile(
         engine_kind=engine_kind,
         json_build_object=json_build_object,
     )
-    return _written(tree, target_dialect, identify)
+    return tree
+
+
+def identifies(target_dialect: str, quote_identifiers: bool = False) -> bool:
+    """Whether a statement lowered for ``target_dialect`` is written with every identifier quoted
+    (see :func:`_lowered`, REQ-1730): asked for, or a dialect folding an unquoted name to upper
+    case."""
+    return quote_identifiers or target_dialect in ("snowflake", "oracle")
+
+
+def written(
+    tree: exp.Expr, target_dialect: str, *, quote_identifiers: bool = False
+) -> str:  # REQ-913
+    """A lowered tree (:func:`lowered`, :func:`trino_lowered`, :func:`duckdb_lowered`) written
+    in ``target_dialect``: the one render."""
+    return _written(tree, target_dialect, identifies(target_dialect, quote_identifiers))
+
+
+@dataclasses.dataclass(frozen=True)
+class Lowered:  # REQ-913
+    """A statement lowered for one dialect (:func:`lowered`) and kept as its tree, so a value
+    never reaches what is kept: written as text (:meth:`text`) or, at execute time, for a
+    driver's bind style with the values (:meth:`bound`), each render on its own copy."""
+
+    tree: exp.Expr
+    dialect: str
+    quote_identifiers: bool = False
+    #: A read of the engine's own catalog (its data dictionary: ``all_tables``, Snowflake's
+    #: ``information_schema``), whose names are written as their author wrote them: unquoted,
+    #: folded by the engine as its dictionary's names are, unless quoted. A dialect that quotes
+    #: every identifier (:func:`identifies`) would write ``"all_tables"``, which names no
+    #: dictionary view on an engine folding to upper case.
+    dictionary: bool = False
+
+    @property
+    def identify(self) -> bool:
+        """Whether every identifier is written quoted."""
+        return not self.dictionary and identifies(self.dialect, self.quote_identifiers)
+
+    def text(self) -> str:
+        """The statement written in its dialect, its parameters as the dialect writes them."""
+        return _written(self.tree.copy(), self.dialect, self.identify)
+
+    def bound(
+        self,
+        style: BindStyle,
+        values: Sequence[object],  # object-ok: the statement's bound values, of any bindable type
+        *,
+        wrap: Callable[[exp.Expr], exp.Expr] | None = None,
+    ) -> BoundStatement:
+        """The statement written for a driver of ``style`` with ``values`` (``$1`` first),
+        ``wrap`` (a :mod:`bind_style` tree wrapper) applied first. For a ``TREE`` style it also
+        carries its own copy of the written tree (:attr:`BoundStatement.tree`), independent of
+        :attr:`tree`; the text is still written once, for the trace and the span."""
+        tree = self.tree.copy()
+        if wrap is not None:
+            tree = wrap(tree)
+        bound = bound_text(tree, self.dialect, self.identify, style, values)
+        _traced(self.dialect, bound.text)
+
+        def rerender(outer: Callable[[exp.Expr], exp.Expr]) -> BoundStatement:
+            inner = wrap
+            return self.bound(
+                style, values, wrap=outer if inner is None else (lambda t: outer(inner(t)))
+            )
+
+        return dataclasses.replace(bound, rerender=rerender)
+
+    def edited(self, edit: Callable[[exp.Expr], exp.Expr | None]) -> "Lowered | None":
+        """A copy of the statement changed by ``edit`` (which changes the copy and answers it, or
+        answers None when the edit does not apply: then None)."""
+        changed = edit(self.tree.copy())
+        return None if changed is None else dataclasses.replace(self, tree=changed)
+
+
+def lowered_statement(
+    pg_sql: str | exp.Expr,
+    target_dialect: str,
+    *,
+    pgvector: bool = False,
+    quote_identifiers: bool = False,
+    column_types: ColumnTypes | None = None,
+    generated: bool,
+    engine_kind: str | None = None,
+    json_build_object: bool = False,
+    dictionary: bool = False,
+) -> Lowered:  # REQ-913
+    """:func:`lowered` kept with what renders it (:class:`Lowered`). A tree ``pg_sql`` is this
+    call's and is changed in place. ``dictionary``: a read of the engine's own catalog, its names
+    written as authored (:attr:`Lowered.dictionary`)."""
+    tree = lowered(
+        pg_sql,
+        target_dialect,
+        pgvector=pgvector,
+        quote_identifiers=quote_identifiers,
+        column_types=column_types,
+        generated=generated,
+        engine_kind=engine_kind,
+        json_build_object=json_build_object,
+    )
+    return Lowered(tree, target_dialect, quote_identifiers, dictionary)
 
 
 def transpile_bound(
@@ -2376,7 +2537,9 @@ def _written(tree: exp.Expr, target_dialect: str, identify: bool) -> str:
     # In place, the tree being this call's; a root a step lifted out of its parent keeps its copy,
     # for the generator reads a root's parent.
     result = tree.sql(dialect=target_dialect, identify=identify, copy=tree.parent is not None)
-    if target_dialect == "trino":
+    if target_dialect == "trino" and tree.find(pg_forms_geometric.RoutinesHead) is None:
+        # A tree holding its writer node writes its routines itself: at its root, or beneath a
+        # statement built over a physical tree (CREATE TABLE AS, INSERT, ``store_sql``).
         result = pg_forms_geometric.routines_head(tree) + result
     _traced(target_dialect, result)
     return result
@@ -2453,7 +2616,7 @@ def _lowered(
     # UNQUOTED (verified live: `CreateTable` compiled `product_id` bare) — fixed at the DDL side
     # too (materialize_exec.py's `build_table`, `quoted_name(..., quote=True)`) so both sides of
     # the seam agree on always-quoted.
-    identify = quote_identifiers or target_dialect in ("snowflake", "oracle")
+    identify = identifies(target_dialect, quote_identifiers)
     if target_dialect in ("trino", "athena") and isinstance(tree, (exp.Insert, exp.Update)):
         # REQ-1981: Trino's INSERT and UPDATE grammar has no target alias (``UPDATE t AS x SET``
         # is a syntax error, verified live on Athena); a DIRECT write reaches here with the
@@ -2570,6 +2733,10 @@ def _lowered(
     if target_dialect == "postgres":
         tree = pg_syntax.overlaps_restored(tree)
     tree = ported.restored(tree)
+    if target_dialect == "clickhouse":
+        # REQ-2236: last, so a lower() or upper() any step wrote folds every letter as PostgreSQL's
+        # does, in the form the ClickHouse product (engine_kind) runs.
+        tree = clickhouse_case_fold.folded(tree, engine_kind)
     if json_build_object:
         if target_dialect != "postgres":
             raise ValueError(f"json_build_object is PostgreSQL's; the target is {target_dialect}")

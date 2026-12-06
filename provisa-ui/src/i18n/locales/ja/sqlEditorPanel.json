@@ -37,6 +37,7 @@
     "asOfHint": "バージョンを保持する各リレーションに as_of を書き込みます: この時点の状態で読みます",
     "asRecordedLabel": "記録時点",
     "asRecordedHint": "バージョンを保持する各リレーションに as_recorded を書き込みます: 後の訂正の前に、Provisa が当時記録していたとおりに読みます",
-    "boundParams": "次の実行にバインド: {{values}}"
+    "boundParams": "次の実行にバインド: {{values}}",
+    "convertToApi": "API に変換"
   }
 }

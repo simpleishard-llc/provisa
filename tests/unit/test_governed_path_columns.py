@@ -113,17 +113,22 @@ def _governed(sql: str, gov: GovernanceContext) -> str:
     return apply_governance(sql, gov)
 
 
-def _run(con, governed: str) -> list[tuple]:
+def _read_paths(sql: str, paths) -> str:
+    """The statement read, its path columns read at their paths on its tree (REQ-913), written
+    back when it changed."""
     from provisa.compiler.sql_rewrite import read_document_paths
 
-    routed = read_document_paths(governed, "postgres", _PATHS)
+    tree = sqlglot.parse_one(sql, read="postgres")
+    return tree.sql(dialect="postgres") if read_document_paths(tree, paths) else sql
+
+
+def _run(con, governed: str) -> list[tuple]:
+    routed = _read_paths(governed, _PATHS)
     return con.execute(sqlglot.transpile(routed, read="postgres", write="duckdb")[0]).fetchall()
 
 
 def _no_star_read_of_the_table(governed: str) -> bool:
-    from provisa.compiler.sql_rewrite import read_document_paths
-
-    tree = sqlglot.parse_one(read_document_paths(governed, "postgres", _PATHS), read="postgres")
+    tree = sqlglot.parse_one(_read_paths(governed, _PATHS), read="postgres")
     for table in tree.find_all(sqlglot.exp.Table):
         if table.name != "order_docs":
             continue
@@ -254,9 +259,7 @@ def test_an_unread_path_column_under_every_level_is_read_at_no_level(con):
 
 
 def _paths(sql: str) -> str:
-    from provisa.compiler.sql_rewrite import read_document_paths
-
-    return read_document_paths(sql, "postgres", _PATHS)
+    return _read_paths(sql, _PATHS)
 
 
 def test_a_path_column_in_a_select_list_keeps_its_name():
@@ -277,10 +280,8 @@ def test_a_path_column_in_an_expression_is_its_path():
 
 def test_a_one_key_path_names_a_top_level_field():
     paths = {("mongo", "db", "products"): {"product_id": "_id"}}
-    from provisa.compiler.sql_rewrite import read_document_paths
-
     sql = 'SELECT "p"."product_id" FROM "mongo"."db"."products" AS "p"'
-    assert read_document_paths(sql, "postgres", paths) == (
+    assert _read_paths(sql, paths) == (
         'SELECT "p"."_id" AS "product_id" FROM "mongo"."db"."products" AS "p"'
     )
 

@@ -230,6 +230,7 @@ def entity_schema_rows(
         for table_id, columns in column_types.items()
         for c in columns
     }
+    kinds_of = _kinds_of(config)
     sources = []
     for name, block in declared.items():
         for g in block.groundings:
@@ -247,6 +248,9 @@ def entity_schema_rows(
                     "role": g.role,
                     "key_space": g.key_space,
                     "data_type": data_type,
+                    # REQ-2281 (amended 2026-12-04): a Property the entity owns, its term no kind
+                    # of the entity's (``groundings.entity_sources``).
+                    "owned": g.term is not None and g.term.strip().lower() not in kinds_of[name],
                 }
             )
     # A term's id stands for it in its hub's and values table's ids; any distinct ids serve.
@@ -286,6 +290,26 @@ def entity_schema_rows(
         for t in tables
     }
     return tables, rels, added_types
+
+
+def _kinds_of(config: dict) -> dict[str, set[str]]:
+    """Each glossary term of the demo with the terms its KIND_OF edges reach it from (its kind-of
+    closure), by their names as stored (lower case)."""
+    narrower: dict[str, set[str]] = {}
+    for t in config.get("glossary_terms") or []:
+        for e in t.get("edges") or []:
+            if e["rel_type"] == "KIND_OF":
+                narrower.setdefault(e["to"].strip().lower(), set()).add(t["name"].strip().lower())
+    out: dict[str, set[str]] = {}
+    for t in config.get("glossary_terms") or []:
+        name = t["name"].strip().lower()
+        seen, todo = {name}, [name]
+        while todo:
+            for n in narrower.get(todo.pop(), set()) - seen:
+                seen.add(n)
+                todo.append(n)
+        out[name] = seen
+    return out
 
 
 def _term_ids(config: dict) -> dict[str, int]:

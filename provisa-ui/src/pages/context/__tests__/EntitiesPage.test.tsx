@@ -135,6 +135,7 @@ const grounding = (over: Partial<TermGrounding>): TermGrounding => ({
   column_name: "email",
   data_type: "varchar",
   integer: false,
+  value_kind: false,
   key: false,
   role: "identifier",
   key_space: "email_address",
@@ -360,12 +361,30 @@ describe("EntitiesPage", () => {
         crm: {
           customers: {
             email: [
-              { raw_value: "a@x.com", hub_key: "k1", score: 1, rung: "identifier", rung_key_space: "email_address" },
-              { raw_value: "b@x.com", hub_key: "k2", score: 1, rung: "identifier", rung_key_space: "email_address" },
+              {
+                raw_value: "a@x.com",
+                hub_key: "k1",
+                score: 1,
+                rung: "identifier",
+                rung_key_space: "email_address",
+              },
+              {
+                raw_value: "b@x.com",
+                hub_key: "k2",
+                score: 1,
+                rung: "identifier",
+                rung_key_space: "email_address",
+              },
             ],
             full_name: [
               { raw_value: "Bob", hub_key: "k1", score: 1, rung: "name", rung_key_space: null },
-              { raw_value: "Bobb", hub_key: "k3", score: 0.8, rung: "probabilistic", rung_key_space: null },
+              {
+                raw_value: "Bobb",
+                hub_key: "k3",
+                score: 0.8,
+                rung: "probabilistic",
+                rung_key_space: null,
+              },
             ],
           },
         },
@@ -690,6 +709,30 @@ describe("EntitiesPage", () => {
     render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
     await userEvent.click(await screen.findByTestId("entity-refresh-party"));
     expect(api.refreshEntity).toHaveBeenCalledWith("party");
+  });
+
+  it("shows the server's refusal of an entity in its panel", async () => {
+    const refusal =
+      "Entity 'party' has aliases stored before aliases kept their own text: 'bobby'; remove them and add them again, or reset the store";
+    api.fetchEntities.mockResolvedValue({ can_create: true, entities: [PARTY] });
+    api.fetchEntity.mockRejectedValue(new Error(refusal));
+    render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
+    const shown = await screen.findByTestId("entity-detail-error-party");
+    expect(shown.textContent).toBe(refusal);
+    // In the detail panel, not above the list.
+    expect(screen.getByTestId("entities-split")).toContainElement(shown);
+    expect(screen.getByTestId("entity-row-party")).toBeInTheDocument();
+  });
+
+  it("shows a refresh the server refuses in the panel by its message", async () => {
+    const refusal =
+      "Aliases 'Acme, Inc' and 'acme inc' of entity 'party' fold together under its name rules but mean different things; remove one";
+    api.fetchEntities.mockResolvedValue({ can_create: true, entities: [PARTY] });
+    api.fetchEntity.mockResolvedValue(detail(true));
+    api.refreshEntity.mockRejectedValue(new Error(refusal));
+    render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
+    await userEvent.click(await screen.findByTestId("entity-refresh-party"));
+    expect((await screen.findByTestId("entity-problem-party")).textContent).toBe(refusal);
   });
 
   it("finds each entity by every text its row shows", async () => {

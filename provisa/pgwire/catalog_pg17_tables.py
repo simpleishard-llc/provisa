@@ -10,7 +10,7 @@
 
 """PostgreSQL 17 catalog relations served with PostgreSQL 17's own columns (REQ-2167).
 
-Each relation here is a catalog DB table created from its PG 17 shape (catalog_pg17.RELATIONS),
+Each relation here is a catalog DB table created from its PG 17 shape (pgcatalog_core.relations),
 in PG 17's column order, typed as the rest of the catalog stores those types. It holds what
 Provisa has to list in it, derived from the relations the catalog already serves; a relation of
 something Provisa has none of (publications, security labels, extended statistics) is empty.
@@ -18,69 +18,13 @@ something Provisa has none of (publications, security labels, extended statistic
 
 from __future__ import annotations
 
-import functools
-
-import sqlglot.expressions as exp
-
-from provisa.pgwire.catalog_pg17 import RELATIONS, STATIC_ROWS
-
-# A PG 17 column type, as the catalog DB stores it (the types catalog_types then describes it as).
-_DUCKDB_TYPES: dict[str, str] = {
-    "bigint": "BIGINT",
-    "integer": "INTEGER",
-    "smallint": "SMALLINT",
-    "boolean": "BOOLEAN",
-    "real": "FLOAT",
-    "double precision": "DOUBLE",
-    "numeric": "DECIMAL(38,9)",
-    "oid": "INTEGER",
-    "regproc": "INTEGER",
-    "regtype": "INTEGER",
-    "xid": "UINTEGER",
-    "int2vector": "SMALLINT[]",
-    "oidvector": "INTEGER[]",
-    "name": "VARCHAR",
-    "text": "VARCHAR",
-    '"char"': "VARCHAR",
-    "pg_node_tree": "VARCHAR",
-    "pg_lsn": "VARCHAR",
-    "inet": "VARCHAR",
-    "aclitem": "VARCHAR",
-    "information_schema.sql_identifier": "VARCHAR",
-    "information_schema.character_data": "VARCHAR",
-    "information_schema.yes_or_no": "VARCHAR",
-    "information_schema.cardinal_number": "INTEGER",
-    "information_schema.time_stamp": "TIMESTAMPTZ",
-    "timestamp with time zone": "TIMESTAMPTZ",
-    "interval": "INTERVAL",
-    "bytea": "BLOB",
-    # Only the always-empty statistics relations have these (STATISTICS_RELATIONS): no value of
-    # one is ever served, so each is held as text (an array of them as a text list).
-    "anyarray": "VARCHAR",
-    "pg_ndistinct": "VARCHAR",
-    "pg_dependencies": "VARCHAR",
-    "pg_mcv_list": "VARCHAR",
-    "pg_statistic[]": "VARCHAR[]",
-}
-
-
-def duckdb_type(pg_type: str) -> str:
-    if pg_type in _DUCKDB_TYPES:
-        return _DUCKDB_TYPES[pg_type]
-    if pg_type.endswith("[]"):
-        return f"{duckdb_type(pg_type[:-2])}[]"
-    return _DUCKDB_TYPES[pg_type]
+from provisa.pgcatalog_core.pg17 import RELATIONS, STATIC_ROWS
+from provisa.pgcatalog_core.relations import create_relation, insert_rows
 
 
 def served_table(schema: str, name: str) -> str:
     """The catalog DB table serving ``schema.name``."""
     return f"_{name}" if schema == "pg_catalog" else f"_is_{name}"
-
-
-def create_relation(db, schema: str, name: str) -> None:
-    """``schema.name``'s table, empty, with PG 17's columns in PG 17's order."""
-    columns = ", ".join(f'"{col}" {duckdb_type(t)}' for col, t, _ in RELATIONS[(schema, name)])
-    db.execute(f"CREATE TABLE {served_table(schema, name)} ({columns})")
 
 
 # What pgAdmin, DBeaver and psql read to browse a table, a schema or a role (REQ-2167, tier 1):
@@ -169,7 +113,7 @@ def populate_client_relations(db) -> None:  # REQ-2167
     the available ones, and the roles in pg_authid (never a password, as the
     catalog has none to give) and the sequences in pg_sequences, from pg_roles and pg_sequence."""
     for schema, name in (*CLIENT_RELATIONS, *STATISTICS_RELATIONS, *OBJECT_TYPE_RELATIONS):
-        create_relation(db, schema, name)
+        create_relation(db, schema, name, served_table(schema, name))
     db.execute(
         "INSERT INTO _pg_authid SELECT oid, rolname, rolsuper, rolinherit, rolcreaterole, "
         "rolcreatedb, rolcanlogin, rolreplication, rolbypassrls, rolconnlimit, NULL, "
@@ -191,14 +135,6 @@ def populate_client_relations(db) -> None:  # REQ-2167
         "FALSE, FALSE, e.extrelocatable, n.nspname, NULL, NULL "
         "FROM _pg_extension e JOIN _pg_namespace n ON n.oid = e.extnamespace"
     )
-
-
-@functools.lru_cache(maxsize=256)
-def insert_rows(table: str, width: int, count: int = 1) -> str:
-    """``INSERT INTO table VALUES (?, ...)``: ``count`` rows of ``width`` parameters each."""
-    row = exp.Tuple(expressions=[exp.Placeholder() for _ in range(width)])
-    values = exp.Values(expressions=[row.copy() for _ in range(count)])
-    return exp.insert(values, exp.to_table(table)).sql(dialect="duckdb")
 
 
 # What each other PostgreSQL 17 relation holds (REQ-2167, tier 4), where Provisa has
@@ -289,7 +225,7 @@ def populate_unqueried_relations(db, relations) -> None:  # REQ-2167
     conformance tables, and otherwise none (no statistic, setting or server internal is made
     up)."""
     for schema, name in relations:
-        create_relation(db, schema, name)
+        create_relation(db, schema, name, served_table(schema, name))
         table = served_table(schema, name)
         if table in _DERIVED_ROWS:
             db.execute(_DERIVED_ROWS[table])

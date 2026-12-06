@@ -13,16 +13,16 @@ from unittest.mock import MagicMock, patch
 import pytest
 from fastapi import HTTPException
 
+from tests.sql_text import entry_parts, compiled_query
 from provisa.api.data.endpoint import _handle_normalized
 from provisa.compiler.normalize import NormalizeError, NormalizedTable
-from provisa.compiler.sql_gen import CompiledQuery
 
 
 def _ntable(name, path, sql):
     return NormalizedTable(
         table_name=name,
         path=path,
-        compiled=CompiledQuery(
+        compiled=compiled_query(
             sql=sql,
             params=[],
             root_field=name,
@@ -38,8 +38,9 @@ def _pipeline(handles):
     asked: list[dict] = []
     it = iter(handles)
 
-    async def _govern(sql, role_id, **kwargs):
-        asked.append({"sql": sql, "role_id": role_id, **kwargs})
+    async def _govern(statement, role_id, **kwargs):
+        sql, exec_params = entry_parts(statement)
+        asked.append({"sql": sql, "role_id": role_id, "exec_params": exec_params, **kwargs})
         return SimpleNamespace(sql=sql)
 
     async def _execute(plan, state):

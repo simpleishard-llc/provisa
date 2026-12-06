@@ -24,7 +24,7 @@ import duckdb
 import pytest
 import sqlglot
 
-from provisa.compiler.native_subtype import mark_subtype_operations
+from tests.sql_text import mark_subtype_operations
 from provisa.transpiler.native_subtype import SubtypeOperationRefused
 from provisa.transpiler.transpile import transpile
 
@@ -219,7 +219,7 @@ def test_the_physical_rewrite_marks_a_registered_subtype_column():
     from provisa.compiler.context import build_context
     from provisa.compiler.introspect import ColumnMetadata
     from provisa.compiler.schema_gen import SchemaInput
-    from provisa.compiler.sql_rewrite import rewrite_semantic_to_catalog_physical
+    from tests.sql_text import rewrite_semantic_to_catalog_physical
 
     si = SchemaInput(
         tables=[

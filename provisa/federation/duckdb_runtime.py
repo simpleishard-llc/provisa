@@ -298,6 +298,7 @@ def _typed_back(schema: Any) -> exp.Star:
 
 def _local_store_table(schema: str, table: str) -> exp.Table:
     """:func:`_local_store_name` as a table node."""
+    # naming-ok: the connection-local copy of a store table, as _local_store_name names it
     return exp.table_(f"{schema}__{table}", db=_LOCAL_STORE_SCHEMA, quoted=True)
 
 
@@ -946,7 +947,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
             # a synthetic lane bound to its store). It gets an attach of its own, named for the
             # catalog it is read under; an environment inheriting the connection shares the one
             # already attached, the ATTACH being the same.
-            catalog_alias = f"{raw_alias}__{self._catalog_of(source)}"
+            catalog_alias = f"{raw_alias}__{self._catalog_of(source)}"  # naming-ok: internal DuckDB catalog attach alias
             attach = attach.replace(ident(raw_alias), ident(catalog_alias))
             if (
                 catalog_alias in self._raw_attached

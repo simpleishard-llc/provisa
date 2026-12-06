@@ -840,7 +840,11 @@ async def request_entity_grounding(
                     tableId=table_id,
                     column=column,
                 )
-            if term_id not in await groundings.kind_of_closure(c, found["term_id"]):
+            spanned = {
+                (g["table_id"], g["column_name"])
+                for g in await groundings.entity_groundings_of(c, found["term_id"])
+            }
+            if (int(table_id), column) not in spanned:
                 await groundings.refuse_last_grounding(c, table_id, column)
                 payload["to_term_id"] = found["term_id"]
             elif grounding_role is None:

@@ -23,7 +23,6 @@ with the governed statement and kept with it.
 
 from __future__ import annotations
 
-import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.core.ir_types import SUBTYPES
@@ -165,25 +164,12 @@ def _reads_a_range(parent: exp.Expr | None) -> bool:
     return name in _RANGE_FUNCTION_NAMES or name.startswith(("range_", "multirange_"))
 
 
-def mark_subtype_operations(sql: str, subtype_columns: SubtypeColumns) -> str:
-    """``sql`` (PostgreSQL dialect, physical table names) with every sort, filter, join or
-    operator use of a subtyped column wrapped in the native-semantics marker. Idempotent, and a
-    statement that names no affected table is returned as given, unparsed."""
-    if not subtype_columns:
-        return sql
-    lowered = sql.lower()
-    if not any(table in lowered for (_schema, table) in subtype_columns):
-        return sql
-    tree = sqlglot.parse_one(sql, read="postgres")
-    return (
-        tree.sql(dialect="postgres") if mark_subtype_operations_tree(tree, subtype_columns) else sql
-    )
-
-
 def mark_subtype_operations_tree(
     tree: exp.Expr, subtype_columns: SubtypeColumns
 ) -> bool:  # REQ-913
-    """:func:`mark_subtype_operations` on the statement's tree, in place; whether it changed."""
+    """The statement ``tree`` (PostgreSQL dialect, physical table names), in place, with every
+    sort, filter, join or operator use of a subtyped column wrapped in the native-semantics marker.
+    Idempotent; whether it changed."""
     if not subtype_columns or not any(
         (t.db.lower(), t.name.lower()) in subtype_columns for t in tree.find_all(exp.Table) if t.db
     ):
@@ -207,21 +193,10 @@ def mark_subtype_operations_tree(
     return changed
 
 
-def mark_subtype_reads(sql: str, read_columns: SubtypeColumns) -> str:
-    """``sql`` (PostgreSQL dialect, physical table names) with every column of ``read_columns``
-    projected by a select list wrapped in the read marker, keeping its output name. Idempotent, and
-    a statement that names no affected table is returned as given, unparsed."""
-    if not read_columns:
-        return sql
-    lowered = sql.lower()
-    if not any(table in lowered for (_schema, table) in read_columns):
-        return sql
-    tree = sqlglot.parse_one(sql, read="postgres")
-    return tree.sql(dialect="postgres") if mark_subtype_reads_tree(tree, read_columns) else sql
-
-
 def mark_subtype_reads_tree(tree: exp.Expr, read_columns: SubtypeColumns) -> bool:  # REQ-913
-    """:func:`mark_subtype_reads` on the statement's tree, in place; whether it changed."""
+    """The statement ``tree`` (PostgreSQL dialect, physical table names), in place, with every
+    column of ``read_columns`` projected by a select list wrapped in the read marker, keeping its
+    output name. Idempotent; whether it changed."""
     if not read_columns or not any(
         (t.db.lower(), t.name.lower()) in read_columns for t in tree.find_all(exp.Table) if t.db
     ):
@@ -250,8 +225,6 @@ def mark_subtype_reads_tree(tree: exp.Expr, read_columns: SubtypeColumns) -> boo
 
 __all__ = [
     "SubtypeColumns",
-    "mark_subtype_operations",
     "mark_subtype_operations_tree",
-    "mark_subtype_reads",
     "mark_subtype_reads_tree",
 ]

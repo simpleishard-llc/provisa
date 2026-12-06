@@ -56,6 +56,8 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
+from provisa.transpiler.bind_style import TREE
+from tests.bound_statements import bound
 from tests.env_creds import unset
 
 pytestmark = [
@@ -148,7 +150,7 @@ def _ours(rows: list[dict], key: str = "title") -> list[dict]:
 
 
 def _run(sql: str, account: directory.ServiceAccount, params: list | None = None) -> int:
-    result = asyncio.run(_driver(account).execute(sql, params))
+    result = asyncio.run(_driver(account).execute(bound(sql, params or [], style=TREE)))
     assert result.rowcount is not None
     return result.rowcount
 

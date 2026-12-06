@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import contextlib
 from collections.abc import Awaitable, Callable, Iterator
+from datetime import datetime
 from typing import Any
 
 from provisa.core.runtime_gone import RuntimeNotBuilt
@@ -830,7 +831,7 @@ async def wire_event_loop(scheduler: Any, *, state: Any, log: Any, seed: bool = 
         # ``engine`` is the FederationEngine (execute_engine + dialect), the same handle refresh_mv
         # uses; ``system_ts`` (from the calendar window.end) makes a periodic seal deterministic.
         def mv_bitemporal_append(mv: Any) -> Any:
-            async def _append(system_ts: str | None) -> None:
+            async def _append(system_ts: datetime | None) -> None:
                 from provisa.mv.refresh import apply_bitemporal_append
 
                 await apply_bitemporal_append(engine, mv, system_ts=system_ts)

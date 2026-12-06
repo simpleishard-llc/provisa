@@ -69,7 +69,14 @@
       "country_code": "Landcode (ISO 3166)",
       "currency_code": "Valutacode (ISO 4217)",
       "language_code": "Taalcode (ISO 639)",
-      "city": "Wereldstad"
+      "city": "Wereldstad",
+      "guid": "GUID / UUID",
+      "street_name": "Straatnaam",
+      "street_address": "Adres (straat en huisnummer)",
+      "postal_address": "Postadres",
+      "first_name": "Voornaam",
+      "last_name": "Achternaam",
+      "full_name": "Volledige naam"
     },
     "test": {
       "us_ssn": "Negen cijfers, geschreven als 123-45-6789 of aaneen: het area-deel is nooit 000, 666 of 900 tot 999, de groep nooit 00, het volgnummer nooit 0000.",
@@ -100,7 +107,14 @@
       "country_code": "Een landcode van twee of drie letters volgens ISO 3166.",
       "currency_code": "Een valutacode van drie letters volgens ISO 4217.",
       "language_code": "Een taalcode van twee of drie letters volgens ISO 639.",
-      "city": "De naam van een stad met 15.000 of meer inwoners, uit de meegeleverde lijst."
+      "city": "De naam van een stad met 15.000 of meer inwoners, uit de meegeleverde lijst.",
+      "guid": "32 hexadecimale cijfers in groepen 8-4-4-4-12, verbonden door koppeltekens, in hoofd- of kleine letters, accolades eromheen toegestaan.",
+      "street_name": "Woorden die een straat zonder huisnummer noemen: een straattype uit de meegeleverde lijst (USPS-achtervoegsels en de gangbare Europese vormen) aan het eind, een straatwoord als Rue of Calle aan het begin, of een samenstelling als Hauptstraße.",
+      "street_address": "Een huisnummer voor of na een straatnaam uit de meegeleverde straattypelijst (12 Rue de Rivoli, Hauptstraße 5), met daarna eventueel een appartement, suite of unit.",
+      "postal_address": "Een volledig adres in één waarde: straat en huisnummer, dan na een komma of regeleinde een postcode (Amerikaanse ZIP, Britse, Canadese, Nederlandse en de vormen van 4 tot 6 cijfers) of een stad uit de meegeleverde lijst.",
+      "first_name": "Een voornaam uit de meegeleverde lijst, ontleend aan Wikidata in elke taal die het vastlegt.",
+      "last_name": "Een achternaam uit de meegeleverde lijst, ontleend aan Wikidata in elke taal die het vastlegt en aan de achternamen van de Amerikaanse volkstelling van 2010.",
+      "full_name": "Twee tot vier woorden van letters, eerst een bekende voornaam en als laatste een bekende achternaam (of eerst de achternaam, gevolgd door een komma); een bedrijfswoord als Inc, Ltd of Bank, of een waarde die ook een straat noemt, slaagt niet."
     },
     "noun": {
       "us_ssn": "een Amerikaans social security number",
@@ -131,7 +145,14 @@
       "country_code": "een ISO 3166-landcode",
       "currency_code": "een ISO 4217-valutacode",
       "language_code": "een ISO 639-taalcode",
-      "city": "een wereldstad"
+      "city": "een wereldstad",
+      "guid": "een GUID",
+      "street_name": "een straatnaam",
+      "street_address": "een adres met straat en huisnummer",
+      "postal_address": "een postadres",
+      "first_name": "een voornaam",
+      "last_name": "een achternaam",
+      "full_name": "een volledige naam"
     }
   }
 }

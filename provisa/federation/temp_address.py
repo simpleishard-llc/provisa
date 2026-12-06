@@ -17,6 +17,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import sqlglot.expressions as exp
+
 from provisa.compiler import temp_tables
 from provisa.compiler.temp_tables import TempSession
 
@@ -32,19 +34,15 @@ def quoted(*parts: str | None) -> str:
     return ".".join('"' + p.replace('"', '""') + '"' for p in parts if p)
 
 
-def address(pg_sql: str, state: Any) -> str:
-    """``pg_sql`` with each of the session's temporary tables named at its address in the
-    engine's store. A statement that names none is returned as written."""
+def address(tree: exp.Expr, state: Any) -> bool:
+    """``tree`` with each of the session's temporary tables named at its address in the engine's
+    store, changed in place; whether it names one."""
     session = temp_tables.current()
     if session is None or not session.tables:
-        return pg_sql
-    import sqlglot
-    import sqlglot.expressions as exp
-
-    tree = sqlglot.parse_one(pg_sql, read="postgres")
+        return False
     named = [t for t in tree.find_all(exp.Table) if not t.db and t.name in session.tables]
     if not named:
-        return pg_sql
+        return False
     catalog = state.federation_engine.engine.backend.replica_read_catalog(state)
     schema = schema_of(session)
     for t in named:
@@ -53,4 +51,10 @@ def address(pg_sql: str, state: Any) -> str:
         if catalog:
             t.set("catalog", exp.to_identifier(catalog, quoted=True))
         t.set("alias", exp.TableAlias(this=exp.to_identifier(alias, quoted=True)))
-    return tree.sql(dialect="postgres")
+    return True
+
+
+def applies() -> bool:
+    """Whether the current session holds a temporary table a statement may name (REQ-615)."""
+    session = temp_tables.current()
+    return session is not None and bool(session.tables)

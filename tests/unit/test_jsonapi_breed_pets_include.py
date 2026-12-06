@@ -26,6 +26,7 @@ from unittest.mock import MagicMock
 import httpx
 import pytest
 
+from tests.sql_text import entry_parts
 from provisa.compiler import naming as _naming
 from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
@@ -202,9 +203,8 @@ def client(monkeypatch):
     state.source_dialects = {"pet-store-pg": "postgres", "graphql-demo": "postgres"}
 
     async def _fake_govern(
-        sql,
+        statement,
         role_id,
-        exec_params=None,
         state=None,
         deliver=None,
         buffered=False,
@@ -213,6 +213,7 @@ def client(monkeypatch):
         serve_cached,
         sdl_joins,
     ):
+        sql, _ = entry_parts(statement)
         return SimpleNamespace(_is_count="COUNT(*)" in sql)
 
     async def _fake_execute(plan, state):

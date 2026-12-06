@@ -115,7 +115,7 @@ async def test_metric_call_executes_governed_path():
     govern.assert_awaited_once()
     assert govern.await_args is not None
     assert (
-        govern.await_args.args[0]
+        govern.await_args.args[0].text
         == "SELECT region, value FROM metrics.total_revenue GROUP BY region"
     )
     assert govern.await_args.args[1] == "admin"
@@ -137,7 +137,7 @@ async def test_metric_call_no_dimensions():
         )
     assert out == (["value"], [[42]])
     assert govern.await_args is not None
-    assert govern.await_args.args[0] == "SELECT value FROM metrics.total_revenue"
+    assert govern.await_args.args[0].text == "SELECT value FROM metrics.total_revenue"
 
 
 @_asyncio

@@ -251,11 +251,8 @@ async def test_a_table_whose_replica_cannot_be_reconciled_is_not_read(monkeypatc
     from provisa.federation import replica_routing
     from provisa.federation.engine import build_engine
     from provisa.federation.native_backend import NativeEngineBackend
-    from provisa.federation.replica_address import (
-        ReplicaRoute,
-        ReplicaRoutes,
-        address_replicas,
-    )
+    from provisa.federation.replica_address import ReplicaRoute, ReplicaRoutes
+    from tests.helpers import addressed_sql as address_replicas
 
     refused = ReplicaTargetError(
         '"org_acme_replicas"."src__public__orders"', "foreign table", "reconcile the replica at"

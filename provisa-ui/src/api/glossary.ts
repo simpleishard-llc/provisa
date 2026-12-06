@@ -751,6 +751,23 @@ export async function listTermTables(termId: number): Promise<GlossaryTermTable[
   return res.json();
 }
 
+/** REQ-2141 (amended 2026-12-05): whether a term can be a table's Class -- the table is keyed
+ * (declared or inferred) and every column the term holds is its key or a reference to it -- and
+ * the columns that block it: those the caller reads, and how many it does not. */
+export interface ClassTable {
+  table_id: number;
+  keyed: boolean;
+  groundable: boolean;
+  blocking: { table_id: number; column_name: string }[];
+  unread: number;
+}
+
+export async function listClassTables(termId: number): Promise<ClassTable[]> {
+  const res = await fetch(`${API_BASE}/admin/glossary/terms/${termId}/class-tables`);
+  if (!res.ok) throw await mutationError(res, "listClassTables");
+  return res.json();
+}
+
 export async function groundTermTable(termId: number, tableId: number): Promise<void> {
   const res = await fetch(`${API_BASE}/admin/glossary/terms/${termId}/tables`, {
     method: "POST",

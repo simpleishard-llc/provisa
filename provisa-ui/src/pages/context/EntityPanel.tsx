@@ -359,7 +359,7 @@ export function EntityPanel({
       await fn();
       await onChanged();
     } catch (e) {
-      setProblem(String(e));
+      setProblem(e instanceof Error ? e.message : String(e));
     }
   };
   const byKey = new Map(entity.groundings.map((g) => [`${g.table_id}.${g.column_name}`, g]));
@@ -395,7 +395,11 @@ export function EntityPanel({
           </fieldset>
         </PanelActions>
       )}
-      {problem && <Alert color="red">{problem}</Alert>}
+      {problem && (
+        <Alert color="red" data-testid={`entity-problem-${entity.name}`}>
+          {problem}
+        </Alert>
+      )}
       <Tabs value={tab} onChange={(next) => next !== null && onTab(next)} keepMounted={false}>
         <Tabs.List aria-label={t("entitiesPage.panelTabs")}>
           <Tabs.Tab value="overview" data-testid="entity-tab-overview">

@@ -36,6 +36,10 @@ from provisa.executor import local_results
 from provisa.executor.local_results import schedule_removal as _real_schedule_removal
 from provisa.executor.result import QueryResult
 from provisa.federation import result_sink
+from provisa.transpiler.bind_style import DIALECT, BoundStatement
+
+#: The statement a delivery runs, written with its value (``EngineRuntime.bound``, REQ-913).
+STATEMENT = BoundStatement("SELECT $1", (7,), DIALECT)
 
 ROWS = [(1, "ada", 9.5), (2, "ben", None), (3, "cy", 1.25)]
 #: The base URI of the HTTP request a result is written for (the TestClient's own host).
@@ -58,13 +62,13 @@ class _RowsEngine:
     """An engine that writes no result file itself: Provisa writes it from the rows."""
 
     def __init__(self) -> None:
-        self.ran: list[tuple[str, list | None]] = []
+        self.ran: list[tuple[str, tuple]] = []
 
     def writes_result_file(self, fmt: str) -> bool:
         return False
 
-    def execute_engine_sync(self, sql: str, params: list | None = None) -> QueryResult:
-        self.ran.append((sql, params))
+    def execute_engine_sync(self, statement: BoundStatement) -> QueryResult:
+        self.ran.append((statement.text, statement.values))
         return QueryResult(rows=list(ROWS), column_names=list(COLUMNS))
 
 
@@ -77,8 +81,8 @@ class _FileEngine:
     def writes_result_file(self, fmt: str) -> bool:
         return fmt == "csv"
 
-    def write_result_file(self, sql: str, fmt: str, params: list | None, path: str) -> int:
-        self.written.append((sql, fmt, params, path))
+    def write_result_file(self, statement: BoundStatement, fmt: str, path: str) -> int:
+        self.written.append((statement.text, fmt, statement.values, path))
         Path(path).write_text("id\n1\n2\n")
         return 2
 
@@ -95,9 +99,7 @@ def _no_timers(monkeypatch):
 
 def _write(engine, fmt: str, *, user: str = "ada@example.com", ttl: int = 600) -> dict:
     with audit_identity_scope(user, "http"), local_results.bound_request_base(BASE + "/"):
-        return local_results.write(
-            SimpleNamespace(federation_engine=engine), "SELECT 1", fmt, [7], ttl
-        )
+        return local_results.write(SimpleNamespace(federation_engine=engine), STATEMENT, fmt, ttl)
 
 
 def _path(handle: dict, folder: Path) -> Path:
@@ -113,7 +115,7 @@ def test_an_engine_that_writes_the_format_writes_the_file(org_folder, _no_timers
     engine = _FileEngine()
     handle = _write(engine, "csv", ttl=900)
     path = _path(handle, org_folder)
-    assert engine.written == [("SELECT 1", "csv", [7], str(path))]
+    assert engine.written == [("SELECT $1", "csv", (7,), str(path))]
     assert path.read_text() == "id\n1\n2\n"
     assert handle == {
         "sink": "local",
@@ -130,7 +132,7 @@ def test_provisa_writes_the_file_from_the_rows_otherwise(org_folder, fmt):
     engine = _RowsEngine()
     handle = _write(engine, fmt)
     path = _path(handle, org_folder)
-    assert engine.ran == [("SELECT 1", [7])]
+    assert engine.ran == [("SELECT $1", (7,))]
     assert handle["row_count"] == 3
     assert handle["content_type"] == local_results.FILE_FORMATS[fmt][0]
     assert path.suffix == local_results.FILE_FORMATS[fmt][1]
@@ -164,14 +166,17 @@ def test_a_format_no_file_is_written_in_is_refused_by_name(org_folder):
 def test_a_result_with_no_user_to_serve_it_to_is_not_written(org_folder):
     with pytest.raises(local_results.ResultOwnerUnknown):
         local_results.write(
-            SimpleNamespace(federation_engine=_RowsEngine()), "SELECT 1", "csv", None, 60
+            SimpleNamespace(federation_engine=_RowsEngine()),
+            BoundStatement.native("SELECT 1"),
+            "csv",
+            60,
         )
     assert not (org_folder / "results").exists() or not list((org_folder / "results").iterdir())
 
 
 def test_a_write_that_fails_leaves_no_file(org_folder):
     class _Failing(_FileEngine):
-        def write_result_file(self, sql, fmt, params, path):
+        def write_result_file(self, statement, fmt, path):
             Path(path).write_text("partial")
             raise RuntimeError("engine died")
 
@@ -184,11 +189,25 @@ def test_duckdb_writes_each_file_format_itself(tmp_path):
     """REQ-1195: DuckDB's own COPY ... TO writes the file, with the statement's bound values."""
     import duckdb
 
+    import sqlglot
+
+    from provisa.transpiler.bind_style import DIALECT
+    from provisa.transpiler.transpile import Lowered
+
     con = duckdb.connect()
-    select = "SELECT * FROM (VALUES (1, 'a'), (2, 'b'), (3, 'c')) t(id, name) WHERE id >= ?"
+    select = Lowered(
+        sqlglot.parse_one(
+            "SELECT * FROM (VALUES (1, 'a'), (2, 'b'), (3, 'c')) t(id, name) WHERE id >= $1",
+            read="duckdb",
+        ),
+        "duckdb",
+    )
     for fmt in sorted(result_sink.DUCKDB_FILE_FORMATS):
         path = tmp_path / f"r.{fmt}"
-        written = con.execute(result_sink.duckdb_copy_file(select, str(path), fmt), [2]).fetchone()
+        copy = select.bound(
+            DIALECT, [2], wrap=lambda t: result_sink.duckdb_copy_file(t, str(path), fmt)
+        )
+        written = con.execute(copy.text, list(copy.values)).fetchone()
         assert written == (2,), fmt
         assert path.stat().st_size > 0
     assert (tmp_path / "r.csv").read_text().splitlines() == ["id,name", "2,b", "3,c"]

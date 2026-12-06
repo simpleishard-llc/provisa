@@ -27,7 +27,7 @@ import pytest
 
 from provisa.compiler.sql_types import CompilationContext, TableMeta
 from provisa.mv.models import JoinPattern, MVDefinition, MVStatus, TableIdentity
-from provisa.mv.view_reinject import reinject
+from tests.sql_text import reinject
 
 _ORDERS = '"pg"."public"."orders"'
 _CUSTOMERS = '"pg"."public"."customers"'

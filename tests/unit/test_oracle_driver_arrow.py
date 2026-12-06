@@ -31,6 +31,13 @@ from provisa.core.ir_types import interval_value
 from provisa.executor.drivers.oracle import OracleDriver
 from provisa.executor.drivers.oracle_arrow import OracleArrowUnsupported
 from provisa.executor.result import ArrowResult
+from provisa.transpiler.bind_style import NUMERIC
+from tests.bound_statements import bound
+
+
+def _oracle(sql: str, values: list | None = None):
+    """``sql`` written for python-oracledb as the DIRECT terminal writes it, from its tree."""
+    return bound(sql, values or (), style=NUMERIC, dialect="oracle")
 
 
 class _Col(NamedTuple):
@@ -53,7 +60,7 @@ class _Cursor:
         self._conn.parsed.append(sql)
         self.description = self._conn.described
 
-    def execute(self, sql, params, **kwargs):
+    def execute(self, sql, params=None, **kwargs):
         self._conn.executed.append((sql, params, kwargs))
 
     def close(self) -> None:
@@ -72,11 +79,11 @@ class _Conn:
     def cursor(self) -> _Cursor:
         return _Cursor(self)
 
-    def fetch_df_all(self, statement, parameters, arraysize=None, *, fetch_decimals=None):
+    def fetch_df_all(self, statement, parameters=None, arraysize=None, *, fetch_decimals=None):
         self.df_calls.append(("all", statement, parameters, fetch_decimals))
         return pa.concat_tables(self._frames)
 
-    def fetch_df_batches(self, statement, parameters, size=None, *, fetch_decimals=None):
+    def fetch_df_batches(self, statement, parameters=None, size=None, *, fetch_decimals=None):
         self.df_calls.append(("batches", statement, parameters, fetch_decimals))
         yield from self._frames
 
@@ -143,11 +150,11 @@ def _typed_frame() -> pa.Table:
 async def test_a_result_is_read_through_the_arrow_fetch_with_its_declared_types():
     conn = _Conn(_TYPED, [_typed_frame()])
     driver, _ = _driver(conn)
-    result = await driver.execute("SELECT * FROM t WHERE id = $1", [7])
+    result = await driver.execute(_oracle("SELECT * FROM t WHERE id = $1", [7]))
 
     assert isinstance(result, ArrowResult)
     # The statement is read as Arrow, its NUMBER(p,s) columns as decimals, never run as rows.
-    assert conn.df_calls == [("all", "SELECT * FROM t WHERE id = :1", [7], True)]
+    assert conn.df_calls == [("all", 'SELECT * FROM "t" WHERE "id" = :1', [7], True)]
     assert conn.executed == []
     assert conn.commits == 1
     assert result.column_names == ["amount", "born", "seen", "note", "photo"]
@@ -175,7 +182,7 @@ async def test_a_local_time_zone_column_is_read_as_its_utc_instant():
         [pa.table({"AT": pa.array([datetime(2026, 3, 1, 12, 0)], pa.timestamp("us"))})],
     )
     driver, _ = _driver(conn)
-    result = await driver.execute("SELECT at FROM t")
+    result = await driver.execute(_oracle("SELECT at FROM t"))
     assert isinstance(result, ArrowResult)
     assert result.table.schema.field("at").type == pa.timestamp("us", tz="UTC")
     assert result.rows == [(datetime(2026, 3, 1, 12, 0, tzinfo=timezone.utc),)]
@@ -187,9 +194,9 @@ async def test_a_zoned_column_is_cast_in_the_database_and_read_as_its_utc_instan
         [pa.table({"C0": pa.array([datetime(2026, 3, 1, 12, 0)], pa.timestamp("us"))})],
     )
     driver, _ = _driver(conn)
-    result = await driver.execute("SELECT at FROM t")
+    result = await driver.execute(_oracle("SELECT at FROM t"))
     (_, statement, _, _) = conn.df_calls[0]
-    assert statement.startswith("WITH provisa_read (c0) AS (SELECT at FROM t)")
+    assert statement.startswith('WITH provisa_read (c0) AS (SELECT "at" FROM "t")')
     assert "CAST(c0 AS TIMESTAMP WITH LOCAL TIME ZONE)" in statement
     assert isinstance(result, ArrowResult)
     assert result.column_names == ["at"]
@@ -203,7 +210,7 @@ async def test_an_interval_is_read_as_its_ir_interval():
     )
     conn = _Conn([_Col("SPAN", oracledb.DB_TYPE_INTERVAL_YM)], [pa.table({"SPAN": month_day_nano})])
     driver, _ = _driver(conn)
-    result = await driver.execute("SELECT span FROM t")
+    result = await driver.execute(_oracle("SELECT span FROM t"))
     assert result.rows == [(interval_value(14, 0, 0),), (interval_value(0, 3, 4_000_000),)]
 
 
@@ -228,10 +235,11 @@ async def test_a_type_without_an_arrow_form_is_cast_to_its_text_in_the_database(
         ],
     )
     driver, _ = _driver(conn)
-    result = await driver.execute("SELECT id, r FROM t")
+    result = await driver.execute(_oracle("SELECT id, r FROM t"))
     (_, statement, _, _) = conn.df_calls[0]
     assert statement == (
-        f"WITH provisa_read (c0, c1) AS (SELECT id, r FROM t) SELECT c0, {cast} FROM provisa_read"
+        f'WITH provisa_read (c0, c1) AS (SELECT "id", "r" FROM "t") '
+        f"SELECT c0, {cast} FROM provisa_read"
     )
     assert isinstance(result, ArrowResult)
     assert result.column_names == ["id", "r"]
@@ -245,10 +253,10 @@ async def test_a_json_column_is_read_as_its_text_typed_as_json():
         [pa.table({"C0": pa.array(['{"a":[1,2]}', None], pa.large_string())})],
     )
     driver, _ = _driver(conn)
-    result = await driver.execute("SELECT doc FROM t")
+    result = await driver.execute(_oracle("SELECT doc FROM t"))
     (_, statement, _, _) = conn.df_calls[0]
     assert statement == (
-        "WITH provisa_read (c0) AS (SELECT doc FROM t) "
+        'WITH provisa_read (c0) AS (SELECT "doc" FROM "t") '
         "SELECT JSON_SERIALIZE(c0 RETURNING CLOB) AS c0 FROM provisa_read"
     )
     assert isinstance(result, ArrowResult)
@@ -264,7 +272,7 @@ async def test_a_streamed_json_column_is_typed_as_json():
         [pa.table({"C0": pa.array(['{"a":1}'], pa.large_string())})],
     )
     cursor = _ArrowCursor(conn)
-    cursor.execute("SELECT doc FROM t", [])
+    cursor.execute(_oracle("SELECT doc FROM t"))
     (_, statement, _, _) = conn.df_calls[0]
     assert "JSON_SERIALIZE(c0 RETURNING CLOB) AS c0" in statement
     batch = cursor.fetch_batch()
@@ -279,7 +287,7 @@ async def test_a_type_without_an_arrow_form_is_refused_by_name_before_it_runs(un
     conn = _Conn([_Col("ID", oracledb.DB_TYPE_NUMBER), _Col("R", unreadable)], [])
     driver, _ = _driver(conn)
     with pytest.raises(OracleArrowUnsupported) as refused:
-        await driver.execute("SELECT id, r FROM t")
+        await driver.execute(_oracle("SELECT id, r FROM t"))
     assert refused.value.column == "r"
     assert refused.value.type_name == unreadable.name
     # Never retried as Python rows, nor run at all.
@@ -290,8 +298,8 @@ async def test_a_type_without_an_arrow_form_is_refused_by_name_before_it_runs(un
 async def test_a_statement_without_rows_is_run_on_a_cursor():
     conn = _Conn(None, [])
     driver, _ = _driver(conn)
-    result = await driver.execute("UPDATE t SET n = $1", [1])
-    assert conn.executed == [("UPDATE t SET n = :1", [1], {})]
+    result = await driver.execute(_oracle("UPDATE t SET n = $1", [1]))
+    assert conn.executed == [('UPDATE "t" SET "n" = :1', [1], {})]
     assert conn.df_calls == []
     assert result.rows == [] and result.column_names == []
     assert conn.commits == 1
@@ -304,8 +312,8 @@ async def test_a_stream_reads_arrow_batches_and_builds_only_the_rows_asked_for()
     ]
     conn = _Conn([_Col("N", oracledb.DB_TYPE_NUMBER)], frames)
     driver, pool = _driver(conn)
-    stream = await driver.open_stream("SELECT n FROM t")
-    assert conn.df_calls == [("batches", "SELECT n FROM t", [], True)]
+    stream = await driver.open_stream(_oracle("SELECT n FROM t"))
+    assert conn.df_calls == [("batches", 'SELECT "n" FROM "t"', None, True)]
     assert stream.column_names == ["n"]
 
     fetched = []
@@ -327,7 +335,7 @@ async def test_a_stream_hands_on_the_record_batches_as_fetched():
     frames = [pa.table({"N": pa.array([1.5, 2.5], pa.float64())})]
     conn = _Conn([_Col("N", oracledb.DB_TYPE_NUMBER)], frames)
     cursor = _ArrowCursor(conn)
-    cursor.execute("SELECT n FROM t", [])
+    cursor.execute(_oracle("SELECT n FROM t"))
     batch = cursor.fetch_batch()
     assert isinstance(batch, pa.RecordBatch)
     assert batch.schema.names == ["n"] and batch.column(0).to_pylist() == [1.5, 2.5]

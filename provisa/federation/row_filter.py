@@ -46,7 +46,10 @@ import hashlib
 import os
 import tempfile
 from datetime import UTC, datetime, timedelta
-from typing import Any, NoReturn
+from typing import TYPE_CHECKING, Any, NoReturn
+
+if TYPE_CHECKING:
+    import sqlglot.expressions as exp
 
 #: Rows per batch read from the source and written to the spool.
 BATCH_ROWS = 50_000
@@ -67,17 +70,15 @@ def _store_dialect(dsn: str) -> str | None:
     return dialects().get({"mssql": "sqlserver"}.get(backend, backend))
 
 
-def source_sql(table: Any, columns: list[str], predicate: str, dialect: str | None) -> str:
-    """``SELECT <columns> FROM <schema>.<table> WHERE <predicate>`` in the source's ``dialect``."""
-    import sqlglot
+def source_select(table: Any, columns: list[str], where: exp.Expr) -> exp.Select:
+    """``SELECT <columns> FROM <schema>.<table> WHERE <where>`` as a PostgreSQL tree, lowered for
+    the source and written for its driver at the one render (REQ-913)."""
     import sqlglot.expressions as exp
 
-    where = sqlglot.parse_one(predicate, read="postgres")
     return (
         exp.select(*[exp.column(c, quoted=True) for c in columns])
         .from_(exp.table_(table.table_name, db=table.schema_name, quoted=True))
         .where(where)
-        .sql(dialect=dialect)
     )
 
 
@@ -129,7 +130,7 @@ async def spool_filtered_rows(
     from provisa.core import request_deadline
     from provisa.executor.direct import open_direct_stream
     from provisa.executor.drivers.registry import has_driver
-    from provisa.federation.region_rows import admit_rows, fetch_predicate
+    from provisa.federation.region_rows import admit_rows, fetch_rule
     from provisa.core.ir_arrow import arrow_schema
     from provisa.federation.replica_source import DirectTableSource
 
@@ -144,15 +145,16 @@ async def spool_filtered_rows(
     # REQ-1922: the region's row rule travels with the filter where it can (a rule on this one
     # table's columns), so a row this region may not keep never leaves the source; admit_rows
     # below still judges every fetched row, for a rule no source fetch can carry.
-    region = fetch_predicate(state, table)
-    pushed = predicate if region is None else f"({predicate}) AND ({region})"
-    sql = source_sql(
-        table,
-        names,
-        pushed,
-        state.source_dialects.get(source.id) or None,
-    )
-    reader = DirectTableSource(lambda: open_direct_stream(pools, source.id, sql, []), columns)
+    import sqlglot
+    import sqlglot.expressions as exp
+
+    region = fetch_rule(state, table)
+    # REQ-913: the recorded filter, read once; the region's rule joins it as a tree.
+    where = sqlglot.parse_one(predicate, read="postgres")
+    if region is not None:
+        where = exp.and_(where, region)
+    statement = pools.bound(source.id, source_select(table, names, where), [])
+    reader = DirectTableSource(lambda: open_direct_stream(pools, source.id, statement), columns)
 
     from provisa.core import org_files
 

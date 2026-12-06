@@ -31,7 +31,7 @@ _TARGET_INSTRUCTIONS: dict[NlTarget, str] = {
     "cypher": (
         "Generate a read-only Cypher query (no CREATE, MERGE, SET, DELETE, DETACH, REMOVE).\n"
         "Use MATCH/OPTIONAL MATCH/WHERE/WITH/RETURN/ORDER BY/SKIP/LIMIT only.\n"
-        "Name every reference (REQ-2376): give every node its label, e.g. (o:Shop:Orders), and "
+        "Name every reference: give every node its label, e.g. (o:Shop:Orders), and "  # REQ-2376
         "every relationship its type, e.g. -[r:PLACED_BY]->; a node may be written bare only as a "
         "variable a labelled node binds earlier. Never write (n), (), --, -->, -[r]- or -[*]-.\n"
         "Variable-length paths name their relationship types and have an explicit upper bound "

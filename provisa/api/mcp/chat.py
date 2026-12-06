@@ -349,7 +349,15 @@ _TOOLS: list[Any] = [
             "result is then also delivered as a file the user downloads in the chat, and you "
             "still get its first rows. A result with more rows than the cap, asked for without a "
             "limit, is also delivered as a CSV file the user can download, alongside the first "
-            "rows."
+            "rows. It reads registered tables and the meta and ontology system schemas. "
+            "Ontology tables: ontology._terms (id, name, definition, is_class, is_property, "
+            "retired), ontology._term_refs (term_id, table_id, column_name, schema_name, "
+            "table_name), ontology._term_edges (from_term_id, to_term_id, rel_type, from_term, "
+            "to_term). A table's class term is meta.registered_tables.class_term_id; there is "
+            "no ontology._class_terms or meta.tables. "
+            "there is no information_schema "
+            "-- list schemas, tables and columns with list_schemas, list_tables and "
+            "describe_table."
         ),
         "input_schema": {
             "type": "object",
@@ -582,7 +590,9 @@ _TOOLS: list[Any] = [
             "draft (the default), approved, deprecated or retired; its `grounding` is computed: "
             "grounded, grounded_pending (it reaches data only through terms not yet approved) "
             "or not_grounded. Use this before create_glossary_term to avoid creating a "
-            "duplicate."
+            "duplicate. The columns a term is grounded to are not listed here: read them with "
+            "run_sql over ontology._term_refs (term_id, table_id, column_name, schema_name, "
+            "table_name)."
         ),
         "input_schema": {
             "type": "object",
@@ -1670,6 +1680,10 @@ _SYSTEM = (
     + " "
     + model_tool_specs.TAG_SYSTEM_SECTION
     + "\n\n"
+    + polly_pages.CATALOG_READS
+    + "\n\n"
+    + polly_pages.TECHNICAL_TAGS
+    + "\n\n"
     "THE QUERY SURFACES: Provisa has TEN query surfaces under Explore, each its "
     "own route and each with its own exact deep-link format — never assume one surface's names or "
     "state shape transfer to another. Route + navigate `state` key per surface: GraphQL /query "
@@ -1717,7 +1731,7 @@ _SYSTEM = (
     "`(o:Shop:Orders)-[:PLACED_BY]->(c:Shop:Customers)`. Write a pattern as one path, e.g. "
     "`(o:Shop:Orders)<-[:ON_ORDER]-(i:Shop:OrderItems)-[:OF_PRODUCT]->(p:Shop:Products)`, or one "
     "MATCH per path: comma-separated patterns do not parse here, and a join on columns in WHERE "
-    "draws no relationship. Name every reference (REQ-2376): every node its label and every "
+    "draws no relationship. Name every reference: every node its label and every "  # REQ-2376
     "relationship its type, a variable-length path its types and an upper bound, e.g. "
     "`-[:KNOWS*1..3]-` -- never `(n)`, `()`, `--`, `-[r]-` or `-[*]-`, which reach only what the "
     "user's domain filter selects; a node may be written bare only as a variable a labelled node "
@@ -2002,18 +2016,6 @@ async def _run_sql(state: Any, role: str, sql: str, args: dict) -> dict:
     return result
 
 
-def _capped_rows(rows: list[dict]) -> dict:
-    """A command's rows for the chat, capped at run_sql's row ceiling (mcp.max_rows) with
-    run_sql's summary: the rows shown, their count, the total, and whether rows were left out."""
-    window = rows[: mcp_tools._max_rows()]
-    return {
-        "rows": window,
-        "row_count": len(window),
-        "total_rows": len(rows),
-        "truncated": len(window) < len(rows),
-    }
-
-
 async def _render_graph(state: Any, role: str, cypher: str, layout: str, *, request: Any) -> dict:
     """render_graph for the chat: the statement checked as a Graph page navigate is, run under
     the role, and drawn as a PNG the chat panel shows with its download and its way to the Graph
@@ -2262,7 +2264,8 @@ async def _dispatch_tool(
         return result
     if name == "call_command":  # REQ-2246
         ran = await command_tools.call_served(state, role, args["name"], args["arguments"])
-        return _capped_rows(ran["rows"])
+        # Capped at run_sql's row ceiling (mcp.max_rows) with run_sql's summary.
+        return mcp_tools.capped_rows(ran["rows"], mcp_tools._max_rows())
     if name == "render_graph":
         return await _render_graph(
             state, role, args["cypher"], args.get("layout", "force"), request=request
@@ -2709,14 +2712,65 @@ def _result_text(content: Any) -> str:
     return "".join(str(_block_field(b, "text") or "") for b in content or ())
 
 
+# A round that answered nothing -- blank text and no tool call -- while the turn has rounds left
+# is asked once to answer, not ended: after a refused tool call (run_sql on information_schema,
+# V006) the model ended its turn blank with seven rounds unused, and the user saw only "The model
+# returned no answer". Told this, it tries another tool or says what failed and why. A second
+# blank round ends the turn with _no_answer.
+#
+# REQ-1838/2114: when tool calls failed this turn, the nudge names each one and its error
+# explicitly so the model can retry with corrected SQL or explain what it could not read.
+#: First phrase common to both the static and dynamic answer-now messages; _failed_tool_calls
+#: skips messages that start with it so they are not counted as the user's question.
+_ANSWER_NOW_PREFIX = "Your last reply was empty."
+
+_ANSWER_NOW = (
+    _ANSWER_NOW_PREFIX + " Reply now. If a tool call failed, its error is above: call "
+    "another tool that can do what was asked (the catalog is read with list_schemas, "
+    "list_tables, describe_table, search_catalog and list_glossary_terms, and run_sql reads the "
+    "meta and ontology system schemas; there is no information_schema). If no tool can, say "
+    "in plain text what you tried, what failed and why."
+)
+
+
+def _answer_now(convo: list[Any]) -> dict:
+    """The user turn that asks a blank round's model to reply.
+
+    When tool calls failed this turn, names each one and its error explicitly so the model can
+    either retry with corrected SQL or explain what it could not read and why — not just 'the
+    error is above'. When no call failed, returns the static _ANSWER_NOW message.
+    """  # REQ-1838, REQ-2114
+    failed = _failed_tool_calls(convo)
+    if not failed:
+        return {"role": "user", "content": _ANSWER_NOW}
+    lines = [
+        f"- {name}: {error}" + (f" ({times} times)" if times > 1 else "")
+        for name, error, times in failed
+    ]
+    return {
+        "role": "user",
+        "content": (
+            f"{_ANSWER_NOW_PREFIX} These tool calls failed:\n" + "\n".join(lines) + "\n\n"
+            "Reply now. Call a different tool that can answer the question (the catalog is read "
+            "with list_schemas, list_tables, describe_table, search_catalog and "
+            "list_glossary_terms; run_sql reads the meta and ontology system schemas; there is no "
+            "information_schema). If no tool can answer, say in plain text what you tried, what "
+            "failed and why."
+        ),
+    }
+
+
 def _failed_tool_calls(convo: list[Any]) -> list[tuple[str, str, int]]:
     """This turn's failed tool calls -- since the user's question, rounds resumed after a client
-    tool included -- as (tool, error, times), each distinct one once, in the order first seen."""
+    tool included, and the request to reply after a blank round (_ANSWER_NOW) not a question --
+    as (tool, error, times), each distinct one once, in the order first seen."""
     start = 0
     for i in range(len(convo) - 1, -1, -1):
         message = convo[i]
         role = message["role"] if isinstance(message, dict) else message.role
         content = message["content"] if isinstance(message, dict) else message.content
+        if isinstance(content, str) and content.startswith(_ANSWER_NOW_PREFIX):
+            continue
         if role == "user" and (
             isinstance(content, str)
             or any(_block_field(b, "type") != "tool_result" for b in content)
@@ -2914,8 +2968,10 @@ async def _run_chat_anthropic(
     prior_messages: list[Any] = []
     # REQ-2012: the turn's token usage, summed over every call, tool round trips included.
     usage = polly_usage.Usage()
+    asked_to_answer = False  # _ANSWER_NOW is sent at most once a turn
 
     for round_no in range(max_iterations):
+        ask_to_answer = False
         # REQ-1838: the last round the turn allows calls no tool, so the model answers from what
         # it has rather than the turn ending in silence mid-search.
         tool_choice: Any = {"type": "none"} if round_no == max_iterations - 1 else omit
@@ -2995,9 +3051,19 @@ async def _run_chat_anthropic(
                 text = "".join(b.text for b in resp.content if b.type == "text" and b.text)
                 if _is_answer(text):
                     yield {"type": "text", "text": text}
-                elif resp.stop_reason != "max_tokens":  # that ends with its own note below
+                elif resp.stop_reason == "max_tokens":
+                    pass  # that ends with its own note below
+                elif round_no < max_iterations - 1 and not asked_to_answer:
+                    ask_to_answer = True
+                else:
                     yield _no_answer(convo, str(resp.stop_reason))
 
+        if ask_to_answer:
+            asked_to_answer = True
+            nudge = _answer_now(convo)  # REQ-1838/2114: names failed calls when present
+            convo.append(nudge)
+            prior_messages.append(nudge)  # REQ-1850: the resumed convo keeps it
+            continue
         if resp.stop_reason == "max_tokens":
             # REQ-1838: never end the turn silently on this — the user sees exactly the same
             # "said she'd do it, then nothing" symptom whether the cause is a truncated tool call
@@ -3275,6 +3341,7 @@ async def _run_chat_aisuite(
     prior_messages: list[Any] = []  # REQ-1850, same reasoning as the Anthropic loop above
     usage = polly_usage.Usage()
     billed: float | None = None
+    asked_to_answer = False  # _ANSWER_NOW is sent at most once a turn
 
     for round_no in range(max_iterations):
         last_round = round_no == max_iterations - 1
@@ -3339,6 +3406,12 @@ async def _run_chat_aisuite(
                 reasoning = getattr(message, "reasoning", None)
                 if reasoning:
                     yield {"type": "reasoning", "text": reasoning}
+                if not last_round and not asked_to_answer:
+                    asked_to_answer = True
+                    nudge = _answer_now(convo)  # REQ-1838/2114: names failed calls when present
+                    convo.append(nudge)
+                    prior_messages.append(nudge)  # REQ-1850: the resumed convo keeps it
+                    continue
                 yield _no_answer(convo, str(resp.choices[0].finish_reason))
             break
         if last_round:

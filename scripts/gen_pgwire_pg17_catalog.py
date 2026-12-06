@@ -3,7 +3,7 @@
 # Canary: a9e6142c-2275-4bae-8cad-a6ad3b03acd8
 #
 # This source code is licensed under the Business Source License 1.1
-"""Generate provisa/pgwire/catalog_pg17.py from a real PostgreSQL 17: the column shape of every
+"""Generate provisa/pgcatalog_core/pg17.py from a real PostgreSQL 17: the column shape of every
 pg_catalog and information_schema relation, the rows of the information_schema tables whose
 content is fixed by PostgreSQL itself (sql_features, sql_implementation_info, sql_parts,
 sql_sizing), every pg_catalog and information_schema type, and each pg_catalog function's return
@@ -26,7 +26,7 @@ import shlex
 import subprocess
 from pathlib import Path
 
-OUT_PATH = Path("provisa/pgwire/catalog_pg17.py")
+OUT_PATH = Path("provisa/pgcatalog_core/pg17.py")
 
 _SHAPES_SQL = """
 select json_agg(json_build_array(n.nspname, c.relname, c.oid::int, c.relkind,

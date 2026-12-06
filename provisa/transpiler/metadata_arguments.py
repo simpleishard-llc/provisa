@@ -23,8 +23,8 @@ import sqlglot.expressions as exp
 from provisa.transpiler.node_names import pg_type_name
 
 from provisa.core.pg_error import PostgresError
-from provisa.pgwire.catalog_pg17 import TYPES
-from provisa.pgwire.catalog_pg17_procs import PROCS
+from provisa.pgcatalog_core.pg17 import TYPES
+from provisa.pgcatalog_core.pg17_procs import PROCS
 
 #: oidin's range (src/backend/utils/adt/oid.c, uint32in_subr): an unsigned 32-bit value, or a
 #: negative one an int4 holds, which it reads as that int4's unsigned value.

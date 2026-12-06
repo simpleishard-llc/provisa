@@ -30,7 +30,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from provisa.compiler.nf_extractor import bind_parameters
+from tests.sql_text import bind_parameters
 from provisa.core.parameter_binding import (
     ParameterBindingRefused,
     ParameterByEqualityOnly,
@@ -198,8 +198,8 @@ class _Surface:
         self.calls.append(cypher)
         return ["_id"], [["1"]]
 
-    async def write(self, sql: str, bound: list):
-        self.calls.append(sql)
+    async def write(self, statement, bound: list):
+        self.calls.append(statement.sql(dialect="postgres"))
         return [], [], 1
 
 

@@ -21,7 +21,8 @@ from types import SimpleNamespace
 import pytest
 
 from provisa.compiler.introspect import ColumnMetadata
-from provisa.compiler.result_shape import UnderivableColumn, derive_result_shape, table_columns
+from provisa.compiler.result_shape import UnderivableColumn, table_columns
+from tests.sql_text import derive_result_shape
 
 _COLUMNS = {
     1: [

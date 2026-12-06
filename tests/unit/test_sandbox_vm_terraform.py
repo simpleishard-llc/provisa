@@ -11,7 +11,7 @@
 stores on a VM of their own, against the coordinator's control plane, waking and stopping by
 the Compute API -- and nothing changed for a deployment that does not ask for it."""
 
-# Requirements: REQ-2006
+# Requirements: REQ-1335, REQ-2006
 
 from __future__ import annotations
 
@@ -214,7 +214,10 @@ def test_a_patch_rewrites_the_vm_sync_settings_when_they_differ_and_runs_the_syn
     deploy = _DEPLOY.read_text()
     body = deploy[deploy.index("deploy_sandbox_vm() {") :]
     body = body[: body.index("\n}\n")]
-    assert "push_demo_stores; push_demo_stores_env; push_compose; push_overlay" in body
+    assert (
+        "push_demo_stores; push_demo_stores_env; push_compose; push_askamerica_env; push_overlay"
+        in body
+    )
     push = _function("push_demo_stores_env")
     assert 'demo_stores_env > "$STAGE/demo-stores.env"' in push
     assert '[ "$want" = "$have" ]' in push  # rewritten only when it differs
@@ -275,3 +278,14 @@ def test_a_wake_with_the_startup_script_it_last_completed_sets_nothing_up(tmp_pa
         script_tail = after[: after.index("    SHELL\n")].rstrip().splitlines()
         assert script_tail[-1].strip() == record, tf
         assert sum(line.strip() == record for line in script_tail) == 1, tf
+
+
+def test_the_coordinator_is_sized_for_the_sandbox_tiers_control_db():
+    """REQ-1335, REQ-2006: the coordinator runs the control DB the sandbox tier's template
+    processes and visitor sandbox starts read; e2-standard-2 starved on 2026-12-05, so the default
+    is e2-standard-4 and terraform does not move a resized coordinator back."""
+    variables = (_TF / "variables.tf").read_text()
+    declared = variables[variables.index('variable "coordinator_machine_type"') :]
+    declared = declared[: declared.index("\n}\n")]
+    assert 'default     = "e2-standard-4"' in declared
+    assert "2026-12-05" in declared

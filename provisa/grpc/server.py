@@ -1099,9 +1099,8 @@ class ProvisaServicer:  # REQ-045, REQ-143
             # REQ-1897: serve_cached — an opted-in request whose entry exists comes back as a
             # Route.CACHE plan read BEFORE routing, which this handler serves below.
             plan = await _govern_and_route_compiled(
-                compiled.sql,
+                compiled.pipeline_statement(),
                 role_id,
-                exec_params=compiled.params or None,
                 state=state,
                 deliver=delivery,
                 cache_hint=cache_hint_from_grpc_metadata(context.invocation_metadata()),
@@ -1184,8 +1183,7 @@ class ProvisaServicer:  # REQ-045, REQ-143
             await ensure_rows_resident(state, plan.pk_bounds, reader_role=plan.role_id)
             await pushdown_row_materialize(
                 state,
-                plan.physical_sql,
-                state.federation_engine.dialect,
+                plan.physical_tree,
                 plan.exec_params,
                 reader_role=plan.role_id,
             )
@@ -1199,14 +1197,17 @@ class ProvisaServicer:  # REQ-045, REQ-143
             # served above from the plan itself; a plan that reaches here is a MISS (or did not
             # opt in), so the engine runs and an opted-in result is written through.
             from provisa.federation.live_concurrency import acquire_plan_permits
-            from provisa.pgwire._pipeline import finalize_audit, response_cache_tee
+            from provisa.pgwire._pipeline import (
+                engine_statement,
+                finalize_audit,
+                response_cache_tee,
+            )
 
             # REQ-1909: held from execution until the stream drains, fails or closes.
             permits = acquire_plan_permits(state, plan)
             try:
                 stream = state.federation_engine.execute_engine_sync(
-                    plan.physical_sql,
-                    plan.exec_params,
+                    engine_statement(plan, state.federation_engine),
                     session_hints=plan.session_hints,
                     authorization=plan_authorization(plan),
                 )
@@ -1300,7 +1301,7 @@ class ProvisaServicer:  # REQ-045, REQ-143
                     from provisa.federation.runtime_support import _STREAM_BATCH_ROWS
 
                     ds = await state.source_pools.open_stream(
-                        plan.source_id, plan.sql, plan.exec_params or []
+                        plan.source_id, plan.bound_statement(state.source_pools)
                     )
                     _said = self._emit_trailing_metadata(context, plan.warnings)
                     encoder = _encoder_for(ds.column_names)
@@ -1350,7 +1351,7 @@ class ProvisaServicer:  # REQ-045, REQ-143
                     return
 
                 result = await state.federation_engine.execute_native(
-                    state.source_pools, plan.source_id, plan.sql, plan.exec_params or []
+                    state.source_pools, plan.source_id, plan.bound_statement(state.source_pools)
                 )
                 # REQ-1949: the rows are all read here, so the cut is settled before anything
                 # is said or sent.
@@ -1545,9 +1546,8 @@ class ProvisaServicer:  # REQ-045, REQ-143
             return None
         try:
             plan = await _govern_and_route_compiled(
-                compiled.sql,
+                compiled.pipeline_statement(),
                 role_id,
-                exec_params=compiled.params or None,
                 state=state,
                 deliver=delivery,
                 cache_hint=cache_hint_from_grpc_metadata(context.invocation_metadata()),  # REQ-544
@@ -1661,9 +1661,8 @@ class ProvisaServicer:  # REQ-045, REQ-143
             return
         try:
             plan = await _govern_and_route_compiled(
-                compiled.sql,
+                compiled.pipeline_statement(),
                 role_id,
-                exec_params=compiled.params or None,
                 state=state,
                 deliver=delivery,
                 cache_hint=cache_hint_from_grpc_metadata(context.invocation_metadata()),  # REQ-544

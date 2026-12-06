@@ -29,7 +29,8 @@ import sqlglot
 
 from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
-from provisa.compiler.nf_extractor import bind_parameters, name_parameters_by_column
+from provisa.compiler.nf_extractor import name_parameters_by_column
+from tests.sql_text import bind_parameters
 from provisa.compiler.parser import parse_query
 from provisa.compiler.schema_gen import SchemaInput, generate_schema
 from provisa.compiler.sql_gen import compile_query

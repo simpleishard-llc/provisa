@@ -27,20 +27,17 @@ from dataclasses import dataclass
 import sqlglot.expressions as exp
 
 from provisa.executor.result import QueryResult
+from provisa.transpiler.catalog_writers import OBJECT_OPERATIONS, ObjectOperation
 
 SNOWFLAKE = "snowflake"
 
-_DYNAMIC_TABLE_STATEMENTS = {
-    "refresh_dynamic_table": "ALTER DYNAMIC TABLE {} REFRESH",
-    "suspend_dynamic_table": "ALTER DYNAMIC TABLE {} SUSPEND",
-    "resume_dynamic_table": "ALTER DYNAMIC TABLE {} RESUME",
-}
-_TASK_STATEMENTS = {
-    "execute_task": "EXECUTE TASK {}",
-    "suspend_task": "ALTER TASK {} SUSPEND",
-    "resume_task": "ALTER TASK {} RESUME",
-}
-_STATEMENTS = {**_DYNAMIC_TABLE_STATEMENTS, **_TASK_STATEMENTS}
+_DYNAMIC_TABLE_STATEMENTS = (
+    "refresh_dynamic_table",
+    "suspend_dynamic_table",
+    "resume_dynamic_table",
+)
+_TASK_STATEMENTS = ("execute_task", "suspend_task", "resume_task")
+_STATEMENTS = OBJECT_OPERATIONS
 
 
 @dataclass(frozen=True)
@@ -57,29 +54,33 @@ def names_operation(function_name: str) -> bool:
     return bool(dot) and verb in _STATEMENTS
 
 
-def _schema(schema_name: str) -> str:
-    return exp.to_identifier(schema_name, quoted=True).sql(dialect=SNOWFLAKE)
-
-
-def _object(schema_name: str, name: str) -> str:
-    return exp.Table(
+def _operation(schema_name: str, operation: str) -> ObjectOperation:
+    verb, _, name = operation.partition(".")
+    if verb not in _STATEMENTS:
+        raise KeyError(verb)  # an operation this module does not offer
+    table = exp.Table(
         this=exp.to_identifier(name, quoted=True),
         db=exp.to_identifier(schema_name, quoted=True),
-    ).sql(dialect=SNOWFLAKE)
+    )
+    return ObjectOperation(this=table, verb=exp.Literal.string(verb))
 
 
 def _statement(schema_name: str, operation: str) -> str:
-    verb, _, name = operation.partition(".")
-    return _STATEMENTS[verb].format(_object(schema_name, name))
+    """The statement ``operation`` runs, as the one render writes it (what a command shows)."""
+    from provisa.transpiler.transpile import Lowered
+
+    return Lowered(_operation(schema_name, operation), SNOWFLAKE, dictionary=True).text()
 
 
-async def _execute(pool, source_id: str, sql: str, operation: str) -> QueryResult:
-    """Run ``sql``; a statement Snowflake refuses comes back as it stated it."""
+async def _execute(pool, source_id: str, statement: exp.Expr, operation: str) -> QueryResult:
+    """Run ``statement`` (a node written by the one render, ``catalog_read``); a statement
+    Snowflake refuses comes back as it stated it."""
     from provisa.executor.drivers.snowflake import connector_error
     from provisa.executor.source_operation import _refused
+    from provisa.transpiler.catalog_read import catalog_read
 
     try:
-        return await pool.execute(source_id, sql)
+        return await pool.execute(source_id, catalog_read(pool, source_id, statement))
     except connector_error() as exc:
         raise _refused(source_id, operation, None, str(exc)) from exc
 
@@ -89,7 +90,7 @@ async def _show(pool, source_id: str, what: str, schema_name: str) -> list[dict]
     show = exp.Show(
         this=what, scope_kind="SCHEMA", scope=exp.to_identifier(schema_name, quoted=True)
     )
-    result = await _execute(pool, source_id, show.sql(dialect=SNOWFLAKE), f"SHOW {what}")
+    result = await _execute(pool, source_id, show, f"SHOW {what}")
     names = [c.lower() for c in result.column_names]
     return [dict(zip(names, row, strict=True)) for row in result.rows]
 
@@ -117,5 +118,5 @@ async def run(pool, source_id: str, schema_name: str, operation: str) -> list[di
     """Run ``operation`` on the source's connection, its answer as the rows a command returns."""
     from provisa.executor.serialize import result_records
 
-    sql = _statement(schema_name, operation)
-    return result_records(await _execute(pool, source_id, sql, operation))
+    statement = _operation(schema_name, operation)
+    return result_records(await _execute(pool, source_id, statement, operation))

@@ -27,6 +27,7 @@ from typing import Any
 
 import pytest
 
+from tests.sql_text import entry_parts, compiled_query
 from provisa.compiler.directives import CacheHint
 from provisa.compiler.sql_types import ColumnRef, CompiledQuery
 from provisa.executor.result import QueryResult
@@ -46,7 +47,7 @@ def _compiled(root_field: str = "orders", **over) -> CompiledQuery:
         canonical_field="orders",
     )
     kw.update(over)
-    return CompiledQuery(**kw)
+    return compiled_query(**kw)
 
 
 def _plan(route=Route.DIRECT, cache_hit=None, materialize=None):
@@ -72,8 +73,9 @@ def pipeline(monkeypatch):
     plans: list = []
     results: list = []
 
-    async def _govern(sql, role_id, **kwargs):
-        asked.append({"sql": sql, "role_id": role_id, **kwargs})
+    async def _govern(statement, role_id, **kwargs):
+        sql, exec_params = entry_parts(statement)
+        asked.append({"sql": sql, "role_id": role_id, "exec_params": exec_params, **kwargs})
         return plans.pop(0) if plans else _plan()
 
     async def _execute(plan, state):

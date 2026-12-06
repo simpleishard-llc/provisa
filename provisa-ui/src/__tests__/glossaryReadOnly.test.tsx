@@ -34,6 +34,7 @@ vi.mock("../api/glossary", async (importOriginal) => ({
   // A term with no findings: the findings list names none.
   fetchGlossaryFindings: vi.fn(async () => []),
   listTermTables: vi.fn(async () => []),
+  listClassTables: vi.fn(async () => []),
 }));
 
 vi.mock("../components/admin/claimColumns", async (importOriginal) => ({

@@ -34,7 +34,7 @@ from provisa.quickbooks import read as qb_read
 from provisa.quickbooks import token as qb_token
 from provisa.quickbooks.entities import columns_of, entity
 from provisa.quickbooks.persist import QuickBooksTableRefused, build_endpoint, table_paging
-from provisa.quickbooks.pushdown import pushed_arguments
+from tests.sql_text import quickbooks_pushed_arguments as pushed_arguments
 from provisa.quickbooks.rows import page_rows
 from provisa.quickbooks.settings import (
     TOKEN_URL,

@@ -15,7 +15,7 @@ provisa-admin route, which is how the admin Reports viewer reads its tables.
 
 import pytest
 
-from provisa.compiler.sql_rewrite import rewrite_semantic_to_physical
+from tests.sql_text import rewrite_semantic_to_physical
 from provisa.compiler.sql_types import CompilationContext, TableMeta
 
 

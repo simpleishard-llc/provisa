@@ -222,14 +222,18 @@ async def _term_names(conn: "Connection") -> dict[int, str]:
     return {r.id: r.name for r in rows}
 
 
-async def _confirmed(conn: "Connection", term_ids: list[int]) -> list[Any]:
-    return (
+async def _confirmed(
+    conn: "Connection", term_ids: list[int], owned: set[tuple[int, str]]
+) -> list[Any]:
+    """The confirmed groundings of ``term_ids`` and those at ``owned`` (table, column) pairs."""
+    rows = (
         await conn.execute_core(
-            select(entity_groundings)
-            .where(entity_groundings.c.term_id.in_(term_ids))
-            .order_by(entity_groundings.c.table_id, entity_groundings.c.column_name)
+            select(entity_groundings).order_by(
+                entity_groundings.c.table_id, entity_groundings.c.column_name
+            )
         )
     ).fetchall()
+    return [r for r in rows if r.term_id in term_ids or (r.table_id, r.column_name) in owned]
 
 
 async def declared(conn: "Connection", name_of: dict[int, str]) -> dict[int, dict[str, Any]]:
@@ -242,6 +246,11 @@ async def declared(conn: "Connection", name_of: dict[int, str]) -> dict[int, dic
     out: dict[int, dict[str, Any]] = {}
     for entity in await store.list_entities(conn):
         closure = await groundings.kind_of_closure(conn, entity["term_id"])
+        # REQ-2281 (amended 2026-12-04): the properties it owns, beside its closure's groundings.
+        owned = {
+            (g["table_id"], g["column_name"])
+            for g in await groundings.owned_groundings(conn, entity["term_id"])
+        }
         listed = await store.aliases(conn, entity["name"])
         normalization = entity["normalization"]
         decl = EntityBlockConfig.model_validate(
@@ -259,7 +268,11 @@ async def declared(conn: "Connection", name_of: dict[int, str]) -> dict[int, dic
                     }
                     # By what names each grounding, never its serial: the same model reads the same.
                     for g in sorted(
-                        (g for g in await _confirmed(conn, closure) if g.table_id in name_of),
+                        (
+                            g
+                            for g in await _confirmed(conn, closure, owned)
+                            if g.table_id in name_of
+                        ),
                         key=lambda g: (name_of[g.table_id], g.column_name),
                     )
                 ],

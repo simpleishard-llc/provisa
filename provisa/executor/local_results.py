@@ -33,7 +33,10 @@ import time
 import uuid
 from contextvars import ContextVar
 from pathlib import Path
-from typing import Any, Iterator
+from typing import TYPE_CHECKING, Any, Iterator
+
+if TYPE_CHECKING:
+    from provisa.transpiler.bind_style import BoundStatement
 
 log = logging.getLogger(__name__)
 
@@ -190,12 +193,13 @@ def store_bytes(
     )
 
 
-def result_table(state: Any, physical_sql: str, params: list | None):  # -> pa.Table
-    """Run the statement on the bound engine and return its rows as an Arrow table: the result
-    of an engine that does not write the asked-for format itself."""
+def result_table(state: Any, statement: BoundStatement):  # -> pa.Table
+    """Run the statement (written with its values, ``EngineRuntime.bound``) on the bound engine
+    and return its rows as an Arrow table: the result of an engine that does not write the
+    asked-for format itself."""
     import pyarrow as pa
 
-    stream = state.federation_engine.execute_engine_sync(physical_sql, params)
+    stream = state.federation_engine.execute_engine_sync(statement)
     names = list(stream.column_names)
     rows = stream.rows
     return pa.table({name: [row[i] for row in rows] for i, name in enumerate(names)})
@@ -219,19 +223,18 @@ def serialize_table(table, output_format: str) -> bytes:
     return _serialize_arrow_table(table, fmt)[0]
 
 
-def write_from_rows(
-    state: Any, physical_sql: str, output_format: str, params: list | None, path: Path
-) -> int:
+def write_from_rows(state: Any, statement: BoundStatement, output_format: str, path: Path) -> int:
     """Run the statement and write its rows to ``path`` in ``output_format``: the result file of
     an engine that does not write one itself. Returns the rows written."""
-    table = result_table(state, physical_sql, params)
+    table = result_table(state, statement)
     path.write_bytes(serialize_table(table, output_format))
     return table.num_rows
 
 
-def write(state: Any, physical_sql: str, output_format: str, params: list | None, ttl: int) -> dict:
-    """The local tier of ``redirect.run_materialize``: write the statement's result to a file in
-    the bound org's folder and return its delivery handle. The engine writes it where it writes
+def write(state: Any, statement: BoundStatement, output_format: str, ttl: int) -> dict:
+    """The local tier of ``redirect.run_materialize``: write the statement's result (written with
+    its values, ``EngineRuntime.bound``) to a file in the bound org's folder and return its
+    delivery handle. The engine writes it where it writes
     the format to a file; Provisa writes it from the rows otherwise."""
     owner = current_owner()
     base = serve_base()
@@ -240,9 +243,9 @@ def write(state: Any, physical_sql: str, output_format: str, params: list | None
     engine = state.federation_engine
     try:
         if engine.writes_result_file(fmt):
-            rows = engine.write_result_file(physical_sql, fmt, params, str(path))
+            rows = engine.write_result_file(statement, fmt, str(path))
         else:
-            rows = write_from_rows(state, physical_sql, fmt, params, path)
+            rows = write_from_rows(state, statement, fmt, path)
     except BaseException:
         remove(path)
         raise

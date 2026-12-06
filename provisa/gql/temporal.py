@@ -241,6 +241,7 @@ def duration_of_computed_text(text: exp.Expression) -> exp.Expression:
     parts: dict[str, exp.Expression] = {}
     for n, name in enumerate(_ISO_COMPONENTS, start=2):
         number = exp.TryCast(
+            safe=True,
             this=exp.Nullif(this=group(n), expression=exp.Literal.string("")),
             to=exp.DataType.build("DOUBLE"),
         )
@@ -278,6 +279,7 @@ def _times(value: exp.Expression, unit: str) -> exp.Expression:
     if unit == "microsecond":
         whole = exp.Cast(this=value, to=exp.DataType.build("BIGINT"))
         text = exp.DPipe(
+            safe=True,
             this=exp.Cast(this=whole, to=exp.DataType.build("VARCHAR")),
             expression=exp.Literal.string(" microseconds"),
         )
@@ -347,16 +349,16 @@ def returned(value: exp.Expression) -> exp.Expression:
     if isinstance(value, exp.Null):
         return value
     if isinstance(value, (exp.Column, exp.Literal, exp.Parameter)):
-        return exp.Array(expressions=list(parts(value)))
+        return exp.Array(value_constructor=False, expressions=list(parts(value)))
     # A computed duration is computed once, each part read from it.
-    return _let(value, [], exp.Array(expressions=list(parts(_c("_dv")))))
+    return _let(value, [], exp.Array(value_constructor=False, expressions=list(parts(_c("_dv")))))
 
 
 def returned_list(value: exp.Expression) -> exp.Expression:
     """A list of durations as it leaves the engine: each item's three parts (:func:`returned`)."""
     if isinstance(value, exp.Null):
         return value
-    each = exp.Array(expressions=list(parts(_c("_de"))))
+    each = exp.Array(value_constructor=False, expressions=list(parts(_c("_de"))))
     return exp.Transform(
         this=value, expression=exp.Lambda(this=each, expressions=[exp.to_identifier("_de")])
     )
@@ -815,7 +817,7 @@ def _part_text(value: exp.Expression, suffix: str) -> exp.Expression:
         ifs=[
             exp.If(
                 this=exp.NEQ(this=value, expression=exp.Literal.number(0)),
-                true=exp.DPipe(this=_text(value), expression=exp.Literal.string(suffix)),
+                true=exp.DPipe(safe=True, this=_text(value), expression=exp.Literal.string(suffix)),
             )
         ],
         default=exp.Literal.string(""),
@@ -906,13 +908,17 @@ def iso_text(value: exp.Expression) -> exp.Expression:
             ),
             exp.If(
                 this=exp.EQ(this=_c("_df"), expression=exp.Literal.number(0)),
-                true=exp.DPipe(this=_text(_c("_dw")), expression=exp.Literal.string("S")),
+                true=exp.DPipe(
+                    safe=True, this=_text(_c("_dw")), expression=exp.Literal.string("S")
+                ),
             ),
         ],
         default=exp.DPipe(
+            safe=True,
             this=exp.DPipe(
-                this=exp.DPipe(this=sign, expression=_text(_c("_dw"))),
-                expression=exp.DPipe(this=exp.Literal.string("."), expression=digits),
+                safe=True,
+                this=exp.DPipe(safe=True, this=sign, expression=_text(_c("_dw"))),
+                expression=exp.DPipe(safe=True, this=exp.Literal.string("."), expression=digits),
             ),
             expression=exp.Literal.string("S"),
         ),
@@ -920,14 +926,20 @@ def iso_text(value: exp.Expression) -> exp.Expression:
     steps.append(
         {
             "_dtm": exp.DPipe(
+                safe=True,
                 this=exp.DPipe(
-                    this=_part_text(_c("_dh"), "H"), expression=_part_text(_c("_dmi"), "M")
+                    safe=True,
+                    this=_part_text(_c("_dh"), "H"),
+                    expression=_part_text(_c("_dmi"), "M"),
                 ),
                 expression=seconds,
             ),
             "_ddt": exp.DPipe(
+                safe=True,
                 this=exp.DPipe(
-                    this=_part_text(_c("_dy"), "Y"), expression=_part_text(_c("_dmr"), "M")
+                    safe=True,
+                    this=_part_text(_c("_dy"), "Y"),
+                    expression=_part_text(_c("_dmr"), "M"),
                 ),
                 expression=_part_text(_c("_ddd"), "D"),
             ),
@@ -940,12 +952,13 @@ def iso_text(value: exp.Expression) -> exp.Expression:
                 true=exp.Literal.string(""),
             )
         ],
-        default=exp.DPipe(this=exp.Literal.string("T"), expression=_c("_dtm")),
+        default=exp.DPipe(safe=True, this=exp.Literal.string("T"), expression=_c("_dtm")),
     )
     steps.append(
         {
             "_dtx": exp.DPipe(
-                this=exp.DPipe(this=exp.Literal.string("P"), expression=_c("_ddt")),
+                safe=True,
+                this=exp.DPipe(safe=True, this=exp.Literal.string("P"), expression=_c("_ddt")),
                 expression=with_time,
             )
         }
@@ -1230,8 +1243,9 @@ def _offset_text(seconds: exp.Expression) -> exp.Expression:
         default=exp.Literal.string("+"),
     )
     return exp.DPipe(
-        this=exp.DPipe(this=sign, expression=two(hours)),
-        expression=exp.DPipe(this=exp.Literal.string(":"), expression=two(minutes)),
+        safe=True,
+        this=exp.DPipe(safe=True, this=sign, expression=two(hours)),
+        expression=exp.DPipe(safe=True, this=exp.Literal.string(":"), expression=two(minutes)),
     )
 
 
@@ -1330,7 +1344,7 @@ def composed_value(
         # The wall clock the map gives (its time of day the other value's, in that value's own
         # zone), as an instant; it is presented in the zone the map names (REQ-2173).
         if time_kind == TIME and source_offset is not None:
-            text = exp.DPipe(this=_text(local), expression=_offset_text(source_offset))
+            text = exp.DPipe(safe=True, this=_text(local), expression=_offset_text(source_offset))
             return exp.Cast(this=text, to=exp.DataType.build("TIMESTAMPTZ"))
         if time_kind == DATETIME:
             return zoned(local, source_zone)
@@ -1361,7 +1375,7 @@ def composed_value(
         offset = _offset_text(source_offset)
     else:
         offset = exp.Literal.string("+00:00")
-    text = exp.DPipe(this=_text(local), expression=offset)
+    text = exp.DPipe(safe=True, this=_text(local), expression=offset)
     return exp.Cast(this=text, to=exp.DataType.build(SQL_TYPES[kind]))
 
 
@@ -1484,7 +1498,8 @@ def temporal_value(
         clock = _text(exp.Cast(this=wall, to=exp.DataType.build("TIME")))
         offset = _offset_text(offset_seconds_of(lower(given), zone))
         return exp.Cast(
-            this=exp.DPipe(this=clock, expression=offset), to=exp.DataType.build("TIMETZ")
+            this=exp.DPipe(safe=True, this=clock, expression=offset),
+            to=exp.DataType.build("TIMETZ"),
         )
     entries = dict(given.entries)
     written_whole = all(
@@ -1613,7 +1628,7 @@ def truncated(
         if kind == TIME and zone is not None and _OFFSET.fullmatch(zone):
             # A time keeps its value's offset: the wall clock cut, at that offset.
             local = exp.Cast(this=cut, to=exp.DataType.build("TIME"))
-            text = exp.DPipe(this=_text(local), expression=exp.Literal.string(zone))
+            text = exp.DPipe(safe=True, this=_text(local), expression=exp.Literal.string(zone))
             return exp.Cast(this=text, to=exp.DataType.build(SQL_TYPES[TIME]))
         return exp.Cast(this=cut, to=exp.DataType.build(SQL_TYPES[kind]))
     return composed_value(kind, entries, {}, lower, base=cut, base_kind=LOCALDATETIME, zone=zone)
@@ -1801,7 +1816,7 @@ def zoned(wall: exp.Expression, zone: str | None) -> exp.Expression:
     """A wall clock (a timestamp without a zone) in ``zone``: the instant it is there."""
     if is_region(zone):
         return exp.AtTimeZone(this=exp.Paren(this=wall), zone=exp.Literal.string(str(zone)))
-    text = exp.DPipe(this=_text(wall), expression=exp.Literal.string(zone or "+00:00"))
+    text = exp.DPipe(safe=True, this=_text(wall), expression=exp.Literal.string(zone or "+00:00"))
     return exp.Cast(this=text, to=exp.DataType.build("TIMESTAMPTZ"))
 
 
@@ -1819,7 +1834,7 @@ def returned_in_zone(value: exp.Expression, zone: str) -> exp.Expression:
         ),
         to=exp.DataType.build("BIGINT"),
     )
-    return exp.Array(expressions=[_text(micros), exp.Literal.string(zone)])
+    return exp.Array(value_constructor=False, expressions=[_text(micros), exp.Literal.string(zone)])
 
 
 def zoned_value(micros: int, zone: str) -> "datetime.datetime":

@@ -277,7 +277,7 @@ async def test_run_sql_in_a_chat_runs_within_the_selection(monkeypatch):
     assert selected_domains.current() is None  # unbound once the call returns
 
 
-async def test_a_selection_lists_only_metrics_within_it(monkeypatch):
+async def test_a_selection_lists_only_metrics_within_it():
     state = _state(["*"])
     metric = SimpleNamespace(
         name="revenue",
@@ -300,14 +300,36 @@ async def test_a_selection_lists_only_metrics_within_it(monkeypatch):
     ]
     state.relationships = []
     state.contexts["analyst"].physical_to_sql = {}
-    monkeypatch.setattr(
-        "provisa.compiler.metric_expand.metric_reference_tables", lambda _n, _e: ["customers"]
-    )
     from provisa.api.metric_commands import list_metrics
 
     with selected_domains.within(frozenset({"sales"})):
         assert await list_metrics({}, state, "analyst") == []
     assert [m["name"] for m in await list_metrics({}, state, "analyst")] == ["revenue"]
+
+
+async def test_a_selection_resolves_metric_references_the_role_cannot_see():
+    state = _state(["*"])
+
+    def _metric(name: str, expression: str, visible_to: list[str]) -> SimpleNamespace:
+        return SimpleNamespace(
+            name=name,
+            description="",
+            ai_context="",
+            datatype="decimal",
+            from_fact=None,
+            expression=expression,
+            visible_to=visible_to,
+        )
+
+    hidden = _metric("hidden_total", "SUM(customers.id)", ["steward"])
+    ratio = _metric("ratio", "metric('hidden_total') * 2", ["analyst"])
+    # The registry the build publishes holds both; the role sees only the ratio.
+    state.metrics = {hidden.name: hidden, ratio.name: ratio}
+    from provisa.api.metric_commands import visible_metrics
+
+    with selected_domains.within(frozenset({"sales"})):
+        assert visible_metrics(state, "analyst") == []
+    assert visible_metrics(state, "analyst") == [ratio]
 
 
 # -- the chat request ---------------------------------------------------------------------------

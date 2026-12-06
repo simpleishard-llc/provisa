@@ -145,6 +145,10 @@ def semantic_sql_to_cypher(  # REQ-345, REQ-347, REQ-351, REQ-355
     # A relationship's condition, compiled as the row's key IN its related rows' keys
     # (sql_where.RelationshipConditions.exists), is the EXISTS it states.
     tree = cast(exp.Select, tree.transform(_relationship_exists))
+    if tree.args.get("having") is not None:
+        # REQ-2377: a group's condition has no form in the RETURN this writes; dropping it would
+        # return every group, so the statement has no Cypher form.
+        return None
 
     if params:
         # The Cypher stands on its own -- it is run as written, with no parameters of its own --
@@ -180,6 +184,8 @@ def semantic_sql_to_cypher(  # REQ-345, REQ-347, REQ-351, REQ-355
         )
 
     sql_base_alias = from_tbl.alias or from_tbl.name
+    if not tree.args.get("joins"):
+        _qualify_own_columns(tree, sql_base_alias)
 
     # A to-many field over a junction is the relationships it holds beside the root's row.
     fields = junction_fields(
@@ -546,6 +552,21 @@ def semantic_sql_to_cypher(  # REQ-345, REQ-347, REQ-351, REQ-355
     )
 
     return "\n".join(cypher_lines)
+
+
+def _qualify_own_columns(tree: exp.Select, alias: str) -> None:
+    """Each unqualified column of ``tree``'s own clauses (not a nested query's), in a statement
+    of one table, qualified by that table's ``alias``: it is the only relation it can name, and
+    the RETURN, WHERE and ORDER BY this writes read a node's property only through its variable
+    (REQ-2377: ``SUM(amount)`` is ``SUM(a.amount)``). A select-list alias an ORDER BY names is
+    left as written."""
+    aliases = {e.alias for e in tree.expressions if isinstance(e, exp.Alias)}
+    for col in list(tree.find_all(exp.Column)):
+        if col.table or col.find_ancestor(exp.Select) is not tree:
+            continue
+        if not isinstance(col.this, exp.Identifier) or col.name in aliases:
+            continue
+        col.set("table", exp.to_identifier(alias))
 
 
 def _read_call_values(cypher_lines: list[str], call_vars: dict[str, dict[str, str]]) -> None:

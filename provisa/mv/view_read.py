@@ -340,7 +340,7 @@ def view_names(
 
 
 def views_read(
-    sql: str, view_sql_map: dict[str, str], names: ViewNames | None = None
+    sql: "str | exp.Expr", view_sql_map: dict[str, str], names: ViewNames | None = None
 ) -> dict[str, str]:
     """Every view ``sql`` reads, directly or through another view, with its SQL; ``names``, each
     view's other qualified names (:func:`view_names`). A column named like a view (a shared
@@ -349,14 +349,18 @@ def views_read(
 
 
 def _views_read_here(
-    sql: str, view_sql_map: dict[str, str], home_copies: set[str], names: ViewNames | None
+    sql: "str | exp.Expr",
+    view_sql_map: dict[str, str],
+    home_copies: set[str],
+    names: ViewNames | None,
 ) -> dict[str, str]:
     """``views_read`` stopping at a view in ``home_copies`` (another region keeps it): what its
     SQL reads is read there."""
-    from provisa.compiler.view_expand import parse_marked, parsed_view, read_views  # noqa: PLC0415
+    from provisa.compiler.view_expand import parsed_view, read_views, statement_tree  # noqa: PLC0415
 
     read: dict[str, str] = {}
-    pending = [parse_marked(sql)]
+    # A tree is read as it is, never changed here (REQ-913).
+    pending = [statement_tree(sql)]
     while pending:
         tree = pending.pop()
         for view in sorted(read_views(tree, view_sql_map, names=names) - read.keys()):
@@ -372,7 +376,28 @@ def semantic_statement(
     state: Any,
     gov: "GovernanceContext",
 ) -> tuple[str, str]:
-    """``sql`` as ONE semantic statement for governance: ``(governed, validated)``.
+    """``sql`` as ONE semantic statement for governance: ``(governed, validated)``, as text --
+    :func:`semantic_trees` of the statement read once, as the validator reads it
+    (``sql_validator.READ``). A statement that reads no view is handed back as it came, both."""
+    from provisa.compiler.sql_validator import READ  # noqa: PLC0415
+    from provisa.compiler.view_expand import statement_tree  # noqa: PLC0415
+
+    trees = semantic_trees(statement_tree(sql, READ), view_sql_map, state, gov)
+    if trees is None:
+        return sql, sql
+    marked, validated = trees
+    return marked.sql(dialect="postgres"), validated.sql(dialect="postgres")
+
+
+def semantic_trees(
+    tree: "exp.Expr",
+    view_sql_map: dict[str, str],
+    state: Any,
+    gov: "GovernanceContext",
+) -> "tuple[exp.Expr, exp.Expr] | None":  # REQ-913
+    """The statement ``tree`` -- read as the validator reads it (``sql_validator.READ``), read
+    and never changed here -- as ONE semantic statement for governance: ``(governed,
+    validated)``, each a new tree; None when it reads no view, so both are ``tree`` itself.
 
     ``governed`` has every view it reads, directly or through another view, replaced by its SQL
     with the view table's own rules on top -- except a view answered after governance, which stays
@@ -382,20 +407,20 @@ def semantic_statement(
     own log, which is no relation a reader could name. A view another region keeps is not: it is
     read from its copy there, its inputs are not read here, and its own rules are what a reader
     is held to (REQ-1921) -- it stays the registered table it is in both."""
-    from provisa.compiler.view_expand import expand_view_refs  # noqa: PLC0415
+    from provisa.compiler.view_expand import expanded_statement  # noqa: PLC0415
 
     names = view_names(view_sql_map, gov.table_map)
-    definitions = _class_bodies(sql, _definitions(view_sql_map, state), state, gov)
+    definitions = _class_bodies(tree, _definitions(view_sql_map, state), state, gov)
     # REQ-2282: an owned view is held like another region's copy: the registered table it is, in
     # both statements, its inputs not read here.
     owned = _owned_reads(state)
     home_copies = {
         view
-        for view in views_read(sql, definitions, names)
+        for view in views_read(tree, definitions, names)
         if _home_copy(view, state) or view in owned
     }
     bodies: dict[str, str | exp.Expr] = {}
-    for view, view_sql in _views_read_here(sql, definitions, home_copies, names).items():
+    for view, view_sql in _views_read_here(tree, definitions, home_copies, names).items():
         require_inputs_in_service(view_sql, state)
         if not _answered_after_governance(view, view_sql_map, state, gov):
             require_inputs_reached(view_sql, gov)
@@ -404,26 +429,37 @@ def semantic_statement(
     # governance reads a marked body as the administrator's (REQ-039: its select lists are judged
     # against the reader, its other clauses may read what the reader is not served) and removes
     # the marks; the guard reads each as the view it is (provisa.compiler.join_guard).
-    marked = expand_view_refs(sql, bodies, mark=True, views=definitions, names=names)
+    # Each expansion changes the tree it is given in place: the statement's own is read, never
+    # changed (REQ-913), so each is given a copy.
+    marked = expanded_statement(tree.copy(), bodies, mark=True, views=definitions, names=names)
+    governed = tree if marked is None else marked
     judged = {view: body for view, body in definitions.items() if view not in home_copies}
-    return marked, expand_view_refs(marked, judged, mark=True, views=definitions, names=names)
+    validated = expanded_statement(
+        governed.copy(), judged, mark=True, views=definitions, names=names
+    )
+    if marked is None and validated is None:
+        return None
+    return governed.copy() if marked is None else marked, (
+        governed.copy() if validated is None else validated
+    )
 
 
-def expanded_views(marked_sql: str, table_map: Mapping[str, int]) -> tuple[int, ...]:
+def expanded_views(marked_sql: "str | exp.Expr", table_map: Mapping[str, int]) -> tuple[int, ...]:
     """The registered tables of the views ``marked_sql`` -- a statement :func:`semantic_statement`
     governs -- reads through their expansion, a view nested in another's body among them: each is
     read, though the statement no longer names it (REQ-2099: a relationship whose source is one
     feeds the code table the statement joins). ``table_map``: the reader's, by which governance
     reads the view's registered table. A view no registered table is stored under for the reader
     is no table a relationship names, and is not among them."""
-    from provisa.compiler.view_expand import VIEW_MARK, marked_view, parse_marked  # noqa: PLC0415
+    from provisa.compiler.view_expand import VIEW_MARK, marked_view, statement_tree  # noqa: PLC0415
 
-    if VIEW_MARK not in marked_sql:
+    # REQ-913: walk-test -- text that holds no mark expands no view; a tree is walked.
+    if isinstance(marked_sql, str) and VIEW_MARK not in marked_sql:
         return ()
     import sqlglot.expressions as exp  # noqa: PLC0415
 
     ids: list[int] = []
-    for sub in parse_marked(marked_sql).find_all(exp.Subquery):
+    for sub in statement_tree(marked_sql).find_all(exp.Subquery):
         view = marked_view(sub.alias)
         table_id = None if view is None else table_map.get(view)
         if table_id is not None and table_id not in ids:
@@ -438,39 +474,42 @@ def statement_as_read(
     statement touches, read before anything judges a view for its reader (REQ-2219). A view
     another region keeps stays: its inputs are not read here. ``gov``: the reader's context, whose
     names for each view are read as the view (:func:`view_names`)."""
-    from provisa.compiler.view_expand import expand_view_refs  # noqa: PLC0415
+    from provisa.compiler.view_expand import expanded_statement, statement_tree  # noqa: PLC0415
 
     names = view_names(view_sql_map, gov.table_map)
     definitions = _definitions(view_sql_map, state)
     # REQ-2282: an owned view's rows are its stored table's; it touches no system table for a reader.
     owned = _owned_reads(state)
+    tree = statement_tree(sql)  # REQ-913: read once; the expansion is given a copy
     home_copies = {
         view
-        for view in views_read(sql, definitions, names)
+        for view in views_read(tree, definitions, names)
         if _home_copy(view, state) or view in owned
     }
-    return expand_view_refs(
-        sql,
+    expanded = expanded_statement(
+        tree.copy(),
         {view: body for view, body in definitions.items() if view not in home_copies},
         views=definitions,
         names=names,
     )
+    # A statement that reads no view is handed back as it came.
+    return sql if expanded is None else expanded.sql(dialect="postgres")
 
 
 def _class_bodies(
-    sql: str, definitions: dict[str, str], state: Any, gov: "GovernanceContext"
+    sql: "str | exp.Expr", definitions: dict[str, str], state: Any, gov: "GovernanceContext"
 ) -> dict[str, str]:
     """``definitions`` with each Class table ``sql`` reads given the body made for this reader
     (REQ-2163): a branch for each of its tables the reader is served a column of, each column it
-    is not served there read as null (provisa.compiler.ontology_classes.reader_body). Lowered to
+    is not served there read as null (provisa.compiler.ontology_classes.reader_tree). Lowered to
     the physical plan as every view's entry is, once per reader's visibility of its tables."""
     classes = getattr(state, "class_tables", None) or {}
     names = view_names(definitions, gov.table_map)
     read = [view for view in views_read(sql, definitions, names) if view in classes]
     if not read:
         return definitions
-    from provisa.compiler.ontology_classes import reader_body  # noqa: PLC0415
-    from provisa.compiler.sql_rewrite import lower_to_catalog_physical  # noqa: PLC0415
+    from provisa.compiler.ontology_classes import reader_tree  # noqa: PLC0415
+    from provisa.compiler.sql_rewrite import lowered_to_catalog_physical  # noqa: PLC0415
 
     bodies = dict(definitions)
     for view in read:
@@ -482,9 +521,9 @@ def _class_bodies(
         key = (view, seen)
         if key not in memo:
             served = dict(seen)
-            memo[key] = lower_to_catalog_physical(
-                reader_body(row, served.__getitem__), state.view_context
-            )
+            memo[key] = lowered_to_catalog_physical(
+                reader_tree(row, served.__getitem__), state.view_context
+            ).sql(dialect="postgres")
         bodies[view] = memo[key]
     return bodies
 
@@ -507,14 +546,15 @@ def _definitions(view_sql_map: dict[str, str], state: Any) -> dict[str, str]:
 
 
 def unnarrowed_view_bodies(
-    sql: str, view_sql_map: dict[str, str], state: Any, *, as_of: str | None = None
+    statement: "exp.Expr", view_sql_map: dict[str, str], state: Any, *, as_of: str | None = None
 ) -> dict[str, "str | exp.Expr"]:
-    """Optimization: what replaces each view ``sql`` still references, directly or through another
+    """Optimization: what replaces each view the statement tree ``statement`` (read, never
+    changed: REQ-913) still references, directly or through another
     view -- its region's copy, an as-of read of a bitemporal view's append log, its stored rows
     when it is materialized and its build is fresh, else its own SQL. For a governed statement
     these are the views :func:`semantic_statement` kept; for a read that acts for no role (an MV
     refresh builds a view whole) every view."""
-    from provisa.compiler.view_expand import parse_marked, parsed_view, read_views  # noqa: PLC0415
+    from provisa.compiler.view_expand import parsed_view, read_views  # noqa: PLC0415
     from provisa.mv.bitemporal import AsOf, view_read  # noqa: PLC0415
 
     # A bitemporal view is read from its log, as a tree: as of the request's time, else its
@@ -523,7 +563,7 @@ def unnarrowed_view_bodies(
     point = AsOf.from_key(as_of) if as_of else None
     catalog = lowered_view_catalog(state)
     bodies: dict[str, str | exp.Expr] = {}
-    pending = [parse_marked(sql)]
+    pending = [statement]
     while pending:
         tree = pending.pop()
         # A lowered statement: every catalog in it is a real one (no reader's names), its views
@@ -546,40 +586,40 @@ def unnarrowed_view_bodies(
     return bodies
 
 
-def answer_views(
-    sql: str, view_sql_map: dict[str, str], state: Any, *, as_of: str | None = None
-) -> str:
-    """Optimization, applied: ``sql`` -- lowered, its views named under the org's derived catalog
-    (REQ-1266) -- with each view it still references replaced by what
-    :func:`unnarrowed_view_bodies` answers it with. The one stage every statement bound for the
-    engine passes a view through: the query pipeline's raw-SQL and compiled stages, and a
-    statement built from registered tables (``EngineRuntime.engine_physical``)."""
-    from provisa.compiler.view_expand import expand_view_refs  # noqa: PLC0415
+def answered_views(
+    tree: "exp.Expr", view_sql_map: dict[str, str], state: Any, *, as_of: str | None = None
+) -> "exp.Expr":  # REQ-135, REQ-913
+    """Optimization, applied: the statement ``tree`` -- lowered, its views named under the org's
+    derived catalog (REQ-1266) -- with each view it still references replaced by what
+    :func:`unnarrowed_view_bodies` answers it with, in place; the statement returned. The one
+    stage every statement bound for the engine passes a view through: the query pipeline's
+    raw-SQL and compiled stages, and a statement built from registered tables
+    (``EngineRuntime.engine_physical``)."""
+    from provisa.compiler.view_expand import expand_view_tree  # noqa: PLC0415
 
-    return expand_view_refs(
-        sql,
-        unnarrowed_view_bodies(sql, view_sql_map, state, as_of=as_of),
+    return expand_view_tree(
+        tree,
+        unnarrowed_view_bodies(tree, view_sql_map, state, as_of=as_of),
         view_catalog=lowered_view_catalog(state),
     )
 
 
-def read_views_at(sql: str, state: Any, travel: Any) -> str:
-    """``sql`` with each reference to a bitemporal view that says its own time (``travel``'s
-    per-alias times, REQ-1163) replaced by the view's read over its append log at that time,
-    under the reference's alias. A reference that says none is answered at the request's time by
+def read_views_at(tree: "exp.Expr", state: Any, travel: Any) -> "exp.Expr":  # REQ-1163, REQ-913
+    """The statement ``tree`` with each reference to a bitemporal view that says its own time
+    (``travel``'s per-alias times, REQ-1163) replaced by the view's read over its append log at
+    that time, under the reference's alias, in place; the statement returned is ``tree``. A
+    reference that says none is answered at the request's time by
     :func:`unnarrowed_view_bodies`."""
-    from provisa.compiler.view_expand import parse_marked, view_of, view_table  # noqa: PLC0415
+    from provisa.compiler.view_expand import view_of, view_table  # noqa: PLC0415
     from provisa.mv.bitemporal import AsOf, view_read  # noqa: PLC0415
     from provisa.mv.time_travel import as_travel  # noqa: PLC0415
 
     travel = as_travel(travel)
     reads = _bitemporal_reads(state)
     if not travel.by_alias or not reads:
-        return sql
+        return tree
     from sqlglot import exp  # noqa: PLC0415
 
-    tree = parse_marked(sql)
-    changed = False
     catalog = lowered_view_catalog(state)
     for node in list(tree.find_all(exp.Table)):
         view = view_of(node, reads, view_catalog=catalog)
@@ -592,8 +632,7 @@ def read_views_at(sql: str, state: Any, travel: Any) -> str:
         log, spec = reads[view]
         read = view_read(log, spec, AsOf.from_key(at))
         node.replace(exp.Subquery(this=read, alias=exp.TableAlias(this=exp.to_identifier(alias))))
-        changed = True
-    return tree.sql(dialect="postgres") if changed else sql
+    return tree
 
 
 def _stored_views(state: Any) -> dict[str, str]:
@@ -608,8 +647,22 @@ def _stored_views(state: Any) -> dict[str, str]:
 
 
 async def read_stored_views(sql: str, state: Any, gov: "GovernanceContext") -> str:
-    """REQ-2131 (amended 2026-11-16), REQ-2249: the governed ``sql`` with each reference to a
-    stored view -- applying a column transform or calling a code command -- read under the
+    """:func:`read_stored_view_tree` of a governed statement given as text, read once; handed
+    back as it came when it reads no stored view."""
+    if not _stored_views(state):
+        return sql
+    from provisa.compiler.view_expand import statement_tree  # noqa: PLC0415
+
+    tree = statement_tree(sql)
+    changed = await read_stored_view_tree(tree, state, gov)
+    return tree.sql(dialect="postgres") if changed else sql
+
+
+async def read_stored_view_tree(
+    tree: "exp.Expr", state: Any, gov: "GovernanceContext"
+) -> bool:  # REQ-913
+    """REQ-2131 (amended 2026-11-16), REQ-2249: the governed statement ``tree``, changed in
+    place, with each reference to a stored view -- applying a column transform or calling a code command -- read under the
     reader's rules: its row rules on the view's inputs filter the stored rows, over the input
     columns its stored table holds, and an output computed from a column masked for the reader is
     masked as that column is (:func:`transform_view_rules.reader_rows`). The reference stays
@@ -618,10 +671,10 @@ async def read_stored_views(sql: str, state: Any, gov: "GovernanceContext") -> s
     view's own columns only: the input columns its build keeps are offered to none, and a
     statement naming one is refused. Applied to the governed
     statement, as a row rule is: Provisa's own read of the kept columns, which no reader is
-    offered."""
+    offered. Whether a reference was read so (the tree changed)."""
     views = _stored_views(state)
     if not views:
-        return sql
+        return False
     from sqlglot import exp  # noqa: PLC0415
 
     from provisa.mv.transform_view_rules import (  # noqa: PLC0415
@@ -630,12 +683,11 @@ async def read_stored_views(sql: str, state: Any, gov: "GovernanceContext") -> s
         reader_rows,
         stored_rule_inputs,
     )
-    from provisa.compiler.view_expand import parse_marked, view_of, view_table  # noqa: PLC0415
+    from provisa.compiler.view_expand import view_of, view_table  # noqa: PLC0415
     from provisa.pgwire._pipeline import view_commands  # noqa: PLC0415
 
     commands = view_commands(state)
     definitions = _definitions(state.view_sql_map, state)
-    tree = parse_marked(sql)
     for column in tree.find_all(exp.Column):
         if column.name.startswith(RULE_INPUT_PREFIX):
             # The input columns a build keeps for row rules are no column of any view.
@@ -672,4 +724,4 @@ async def read_stored_views(sql: str, state: Any, gov: "GovernanceContext") -> s
         alias = node.alias_or_name
         node.replace(exp.Subquery(this=read, alias=exp.TableAlias(this=exp.to_identifier(alias))))
         changed = True
-    return tree.sql(dialect="postgres") if changed else sql
+    return changed

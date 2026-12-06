@@ -26,20 +26,30 @@ import duckdb
 import pytest
 
 from provisa.discovery import fk_introspect as fk
+from provisa.transpiler.bind_style import DOLLAR, BoundStatement
+from provisa.transpiler.catalog_read import catalog_statement
 
 
 class _DuckDriver:
-    """The driver seam ``_pg_fks`` reads through, over a DuckDB connection."""
+    """The driver seam ``_pg_fks`` reads through, over a DuckDB connection: it binds as DuckDB's
+    client does (``$N``, the values a list)."""
+
+    bind_style = DOLLAR
 
     def __init__(self, con) -> None:
         self._con = con
         self.closed = False
 
-    async def execute(self, sql, params=None):
-        return SimpleNamespace(rows=self._con.execute(sql, params or []).fetchall())
+    async def execute(self, statement: BoundStatement):
+        return SimpleNamespace(rows=self._con.execute(*statement.args(DOLLAR)).fetchall())
 
     async def close(self) -> None:
         self.closed = True
+
+
+def _keys_of(sql: str, schema: str, table: str) -> BoundStatement:
+    # REQ-913: authored in PostgreSQL SQL and written for DuckDB's client, as the driver seam is.
+    return catalog_statement(sql, "duckdb", DOLLAR, (schema, table))
 
 
 @pytest.fixture
@@ -59,26 +69,28 @@ def keyed():
 
 @pytest.mark.asyncio
 async def test_a_single_column_key_is_paired_with_the_column_it_references(keyed):
-    rows = (await keyed.execute(fk._PG_OUTBOUND, ["s", "child"])).rows
+    rows = (await keyed.execute(_keys_of(fk._PG_OUTBOUND, "s", "child"))).rows
     assert ("r", "ref", "id") in rows
 
 
 @pytest.mark.asyncio
 async def test_a_composite_key_keeps_its_pairing_column_by_column(keyed):
     """Two pairs, not the four that listing the referenced columns without pairing gave."""
-    rows = (await keyed.execute(fk._PG_OUTBOUND, ["s", "child"])).rows
+    rows = (await keyed.execute(_keys_of(fk._PG_OUTBOUND, "s", "child"))).rows
     assert [r for r in rows if r[1] == "parent"] == [("pa", "parent", "a"), ("pb", "parent", "b")]
     assert not [r for r in rows if r[1] == "other"]
 
 
 @pytest.mark.asyncio
 async def test_keys_pointing_at_a_table_are_read_from_its_side(keyed):
-    assert (await keyed.execute(fk._PG_INBOUND, ["s", "parent"])).rows == [
+    assert (await keyed.execute(_keys_of(fk._PG_INBOUND, "s", "parent"))).rows == [
         ("child", "pa", "a"),
         ("child", "pb", "b"),
     ]
-    assert (await keyed.execute(fk._PG_INBOUND, ["s", "ref"])).rows == [("child", "r", "id")]
-    assert (await keyed.execute(fk._PG_INBOUND, ["s", "other"])).rows == []
+    assert (await keyed.execute(_keys_of(fk._PG_INBOUND, "s", "ref"))).rows == [
+        ("child", "r", "id")
+    ]
+    assert (await keyed.execute(_keys_of(fk._PG_INBOUND, "s", "other"))).rows == []
 
 
 @pytest.mark.asyncio
@@ -90,7 +102,8 @@ async def test_registering_either_table_finds_the_same_keys(keyed):
 
 
 def test_the_query_asks_only_for_views_every_postgres_wire_source_serves():
-    for sql in (fk._PG_OUTBOUND, fk._PG_INBOUND):
+    for pieces in (fk._PG_OUTBOUND, fk._PG_INBOUND):
+        sql = "".join(pieces)
         assert "constraint_column_usage" not in sql
         assert "referential_constraints" in sql and "position_in_unique_constraint" in sql
 
@@ -123,6 +136,7 @@ async def test_a_pgwire_adapter_source_is_read_through_its_servers_endpoint(
         async def connect(self, host, port, database, user, password):
             dialled.append((host, port, database, user, password))
 
+        bind_style = keyed.bind_style
         execute = keyed.execute
         close = keyed.close
 
@@ -185,7 +199,9 @@ async def test_tracking_a_starting_adapters_keys_tracks_none_and_any_other_failu
     assert await fk.auto_register_fk_relationships(_pools(), "govdata", "src", "s", "t", None) == 0
 
     class _Broken:
-        async def execute(self, sql, params=None):
+        bind_style = DOLLAR
+
+        async def execute(self, statement):
             raise RuntimeError("catalog unreachable")
 
     with pytest.raises(RuntimeError, match="catalog unreachable"):

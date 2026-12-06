@@ -191,8 +191,8 @@ class TestTypedFilterValues:
     def test_typed_filters_reach_trino_as_typed_positional_binds(self):
         """Trino has no implicit varchar→timestamp/date comparison: the cast is in the statement
         and the values bind positionally, in order (``executor.trino`` binds with ``?``)."""
-        from provisa.compiler.params import bind_positionally
-        from provisa.transpiler.transpile import transpile
+        from provisa.transpiler import bind_style
+        from provisa.transpiler.transpile import transpile_bound
 
         sql, params = _lower(
             {
@@ -204,11 +204,14 @@ class TestTypedFilterValues:
             }
         )
         where = " AND ".join(_predicates(sql))
-        statement, bound = bind_positionally(
-            transpile(f"SELECT order_id FROM orders WHERE {where}", "trino", generated=False),
+        written = transpile_bound(
+            f"SELECT order_id FROM orders WHERE {where}",
+            "trino",
+            bind_style.QMARK,
             params,
-            "?",
+            generated=False,
         )
+        statement, bound = written.text, list(written.values)
         assert statement == (
             'SELECT order_id FROM orders WHERE "amount" = ? AND "shipped" = ? '
             'AND "placed_at" = CAST(? AS TIMESTAMP) '

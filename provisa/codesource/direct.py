@@ -32,6 +32,7 @@ import asyncio
 from collections import Counter
 from typing import Any
 
+from provisa.transpiler.bind_style import INLINE, BoundStatement
 from provisa.executor.drivers.base import DirectDriver
 from provisa.executor.result import QueryResult
 
@@ -39,11 +40,11 @@ from provisa.executor.result import QueryResult
 DIALECT = "duckdb"
 
 
-def direct_tables(state: Any, table_ids: Any, sql: str) -> list[dict]:
-    """The tables (``state.tables`` rows) of the statement ``sql`` reads DIRECT from their code:
+def direct_tables(state: Any, table_ids: Any, tree: Any) -> list[dict]:
+    """The tables (``state.tables`` rows) the statement ``tree`` (a sqlglot statement, read and
+    never changed: REQ-913) reads DIRECT from their code:
     every table it reads is one code source's, each read once and answered live (not floored,
     kept for good or given a landing TTL, ``attach.answered_live``). Empty for any other statement."""
-    import sqlglot
     from sqlglot import exp
 
     from provisa.codesource.attach import answered_live
@@ -59,7 +60,7 @@ def direct_tables(state: Any, table_ids: Any, sql: str) -> list[dict]:
         return []
     if not all(answered_live(state, t) for t in tables):
         return []
-    reads = Counter(t.name for t in sqlglot.parse_one(sql, read="postgres").find_all(exp.Table))
+    reads = Counter(t.name for t in tree.find_all(exp.Table))
     # Every relation it reads is one of these tables, and each is read once: a table read twice
     # may be read under two argument sets, which one row set cannot hold.
     if set(reads) != {t["table_name"] for t in tables} or any(v != 1 for v in reads.values()):
@@ -67,36 +68,27 @@ def direct_tables(state: Any, table_ids: Any, sql: str) -> list[dict]:
     return tables
 
 
-def parameters(state: Any, table_ids: Any, sql: str) -> set[str]:
-    """The parameter columns (``_nf_{name}``) of the tables ``sql`` reads DIRECT: their conditions
+def parameters(state: Any, table_ids: Any, tree: Any) -> set[str]:
+    """The parameter columns (``_nf_{name}``) of the tables the statement ``tree`` reads DIRECT:
+    their conditions
     stay in the statement, whose arguments they are."""
     from provisa.core.parameters import NF_PREFIX, is_parameter
 
     return {
         c["column_name"]
-        for t in direct_tables(state, table_ids, sql)
+        for t in direct_tables(state, table_ids, tree)
         for c in t["columns"]
         if is_parameter(c) and c["column_name"].startswith(NF_PREFIX)
     }
 
 
-def _bound(sql: str, params: list | None) -> str:
-    """``sql`` with its positional parameters as the literals they are bound to."""
-    if not params:
-        return sql
-    import sqlglot
-    from sqlglot import exp
-
-    tree = sqlglot.parse_one(sql, read=DIALECT)
-    for node in list(tree.find_all(exp.Parameter, exp.Placeholder)):
-        index = int(str(node.this.this if isinstance(node.this, exp.Expr) else node.this))
-        node.replace(exp.convert(params[index - 1]))
-    return tree.sql(dialect=DIALECT)
-
-
 class CodeDriver(DirectDriver):  # REQ-2100
     """A code source's DIRECT driver: its tables' functions called, the statement applied to
     their rows."""
+
+    #: REQ-913: each value written into the statement as a literal at the one render: the
+    #: statement is applied by DuckDB to the rows the functions answer.
+    bind_style = INLINE
 
     def __init__(self) -> None:
         self._source_id: str | None = None
@@ -123,11 +115,12 @@ class CodeDriver(DirectDriver):  # REQ-2100
     def is_connected(self) -> bool:
         return True
 
-    async def execute(self, sql: str, params: list | None = None) -> QueryResult:
+    async def execute(self, statement: BoundStatement) -> QueryResult:
         from provisa.api.app import state
 
         assert self._source_id is not None  # bound when the pool was built (SourcePool.add)
-        answer = await read(state, self._source_id, _bound(sql, params))
+        text = statement.args(self.bind_style)[0]  # an inline statement carries no values
+        answer = await read(state, self._source_id, text)
         columns = [c.to_pylist() for c in answer.columns]
         return QueryResult(rows=list(zip(*columns)), column_names=answer.column_names)
 

@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+from provisa.transpiler.bind_style import PYFORMAT, BoundStatement
 from provisa.executor.drivers.arrow_result import source_arrow_result
 from provisa.executor.drivers.base import DirectDriver
 from provisa.executor.result import QueryResult
@@ -44,6 +45,10 @@ def _json_format_result(cur: Any) -> QueryResult:  # noqa: ANN401 — a Snowflak
 
 
 class SnowflakeDriver(DirectDriver):  # REQ-988
+    #: REQ-913: the connector's default paramstyle, pyformat: ``%(pN)s`` by name, formatted by
+    #: the client, so a literal ``%`` is doubled.
+    bind_style = PYFORMAT
+
     def __init__(self) -> None:
         self._conn: Any = None
         self._extra: dict[str, str] = {}
@@ -83,11 +88,13 @@ class SnowflakeDriver(DirectDriver):  # REQ-988
 
         self._conn = await asyncio.to_thread(_open)
 
-    async def execute(self, sql: str, params: list | None = None) -> QueryResult:
+    async def execute(self, statement: BoundStatement) -> QueryResult:
+        args = statement.args(self.bind_style)
+
         def _run() -> QueryResult:
             cur = self._conn.cursor()
             try:
-                cur.execute(sql, params or None)
+                cur.execute(*args)
                 if not cur.description:
                     return QueryResult(rows=[], column_names=[])
                 if cur._query_result_format != "arrow":  # pyright: ignore[reportPrivateUsage]
@@ -102,7 +109,7 @@ class SnowflakeDriver(DirectDriver):  # REQ-988
     def supports_streaming(self) -> bool:  # REQ-1190
         return True
 
-    async def open_stream(self, sql: str, params: list | None = None) -> Any:  # REQ-1190
+    async def open_stream(self, statement: BoundStatement) -> Any:  # REQ-1190
         """The result a batch at a time: the connector's cursor fetches result chunks as
         ``fetchmany`` asks; ``abort_query`` stops a statement still running."""
         from provisa.executor.drivers.cursor_stream import CursorStream
@@ -112,7 +119,7 @@ class SnowflakeDriver(DirectDriver):  # REQ-988
             raise RuntimeError("SnowflakeDriver is not connected")
         return CursorStream(
             open_cursor=conn.cursor,
-            execute=lambda cur: cur.execute(sql, params or None),
+            execute=lambda cur: cur.execute(*statement.args(self.bind_style)),
             cancel=lambda cur: cur.abort_query(cur.sfqid) if cur.sfqid else None,
         )
 

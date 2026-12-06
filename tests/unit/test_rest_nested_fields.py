@@ -26,6 +26,8 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+
+from tests.sql_text import entry_parts
 from fastapi import FastAPI, HTTPException, Request
 
 from provisa.api.rest import generator as rest_generator
@@ -222,7 +224,9 @@ class _Pipeline:
         self.rows = rows
         self.sql: list[str] = []
 
-    async def govern(self, sql, role_id, *, exec_params=None, state=None, **_kwargs):
+    async def govern(self, statement, role_id, *, state=None, **_kwargs):
+
+        sql, exec_params = entry_parts(statement)
         self.sql.append(sql)
         return SimpleNamespace(sql=sql, params=list(exec_params or []))
 

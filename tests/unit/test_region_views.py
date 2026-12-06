@@ -164,7 +164,8 @@ def test_every_reader_is_served_from_its_regions_copy_never_its_inputs(
     """The copy holds what an administrator in its region may see; a reader here reads it with
     the view's own rules on it — not the view's SQL over inputs read here."""
     from provisa.compiler.stage2 import GovernanceContext
-    from provisa.mv.view_read import semantic_statement, unnarrowed_view_bodies
+    from provisa.mv.view_read import semantic_statement
+    from tests.sql_text import unnarrowed_view_bodies
 
     state = _state(eu_state_db, _Backend(), monkeypatch)
     view_sql_map = {"views.eu_sales": "SELECT * FROM sales.orders WHERE home = 'eu'"}

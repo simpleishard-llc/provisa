@@ -18,7 +18,8 @@ from __future__ import annotations
 import pytest
 
 from provisa.api_source.models import ApiColumn, ApiColumnType, ApiEndpoint
-from provisa.sparql.pushdown import QUERY_ARG, narrowed_query, pushed_arguments
+from provisa.sparql.pushdown import QUERY_ARG
+from tests.sql_text import narrowed_query, sparql_pushed_arguments as pushed_arguments
 
 T = ApiColumnType
 TEMPLATE = (

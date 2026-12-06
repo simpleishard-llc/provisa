@@ -100,6 +100,7 @@ def _rebuild_relationship_input(payload: dict):
 def _rebuild_table_input(payload: dict):
     from provisa.api.admin.types import (
         ColumnInput,
+        ComputedColumnInput,
         TableInput,
         UniqueConstraintInput,
     )
@@ -109,6 +110,8 @@ def _rebuild_table_input(payload: dict):
     data["unique_constraints"] = [
         UniqueConstraintInput(**u) for u in payload.get("unique_constraints", [])
     ]  # REQ-1792: an MCP-proposed table can declare these; a GraphQL-queued view/table already did
+    if isinstance(payload.get("computed_columns"), list):  # REQ-2378: unset or null stays so
+        data["computed_columns"] = [ComputedColumnInput(**c) for c in payload["computed_columns"]]
     return TableInput(**data)
 
 

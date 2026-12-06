@@ -20,6 +20,8 @@ import sqlglot.expressions as exp
 
 import hashlib
 
+from provisa.pgcatalog_core.types import INFORMATION_SCHEMA_OID, PG_CATALOG_OID
+
 #: PostgreSQL's first oid for a user's object: a table's is this plus its registered id.
 FIRST_USER_OID = 16384
 #: A key's number is its table's id times this, plus its slot on the table (meta.table_keys).
@@ -32,9 +34,8 @@ UNIQUE_QUERY_NAME_SLOT = 1023
 #: of every table's oid.
 KEY_OID_BASE = 1_000_000
 
-#: PostgreSQL's own schemas, at PostgreSQL 17's oids, and the role that owns every table.
-PG_CATALOG_OID = 11
-INFORMATION_SCHEMA_OID = 13283
+#: PostgreSQL's own schemas, at PostgreSQL 17's oids (pgcatalog_core.types), and the role that
+#: owns every table.
 #: The system schemas, as SQL's list of their oids.
 SYSTEM_SCHEMA_OIDS = f"({PG_CATALOG_OID}, {INFORMATION_SCHEMA_OID})"
 PUBLIC_OID = 2200

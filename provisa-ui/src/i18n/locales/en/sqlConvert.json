@@ -1,0 +1,8 @@
+{
+  "sqlConvert": {
+    "title": "Convert to API",
+    "converting": "Converting the statement…",
+    "open": "Open in {{surface}}",
+    "noEquivalent": "No {{surface}} equivalent. This part of the statement has none:"
+  }
+}

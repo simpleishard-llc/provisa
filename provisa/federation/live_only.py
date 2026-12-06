@@ -32,10 +32,11 @@ one on the table's column, and is not the part's.
 
 from __future__ import annotations
 
+from provisa.transpiler.bind_style import TREE
+
 from dataclasses import dataclass
 from typing import Any
 
-import sqlglot
 from sqlglot import exp
 
 from provisa.compiler.governed_relation import ReadThrough, relation_of
@@ -54,10 +55,12 @@ class LiveReadRefused(ValueError):
 
 @dataclass(frozen=True)
 class Part:
-    """The statement's read of one live-only table: a single-table SELECT in PostgreSQL text."""
+    """The statement's read of one live-only table: a single-table SELECT, its tree and its
+    PostgreSQL text."""
 
     table: dict
     sql: str
+    tree: exp.Expr
 
 
 def live_only_tables(state: Any, table_ids: tuple[int, ...]) -> list[dict]:
@@ -177,10 +180,10 @@ def _top_k(select: exp.Select) -> tuple[exp.Expr, exp.Expr] | None:
     return ordered, limit.expression
 
 
-def cut(sql: str, table: dict) -> Part:
-    """``table``'s part of the governed physical ``sql``, or :class:`LiveReadRefused`."""
+def cut(tree: exp.Expr, table: dict) -> Part:
+    """``table``'s part of the governed physical statement ``tree`` (REQ-913: its tree, read and
+    never changed), or :class:`LiveReadRefused`."""
     name = table["table_name"]
-    tree = sqlglot.parse_one(sql, read="postgres")
     places = [
         place
         for tbl in tree.find_all(exp.Table)
@@ -225,7 +228,7 @@ def cut(sql: str, table: dict) -> Part:
     if top is not None:
         ordered, limit = top
         part = part.order_by(ordered).limit(limit)
-    return Part(table, part.sql(dialect="postgres"))
+    return Part(table, part.sql(dialect="postgres"), part)
 
 
 async def read(state: Any, part: Part) -> Any:
@@ -239,7 +242,9 @@ async def read(state: Any, part: Part) -> Any:
     reason = await driver.reason(part.sql, table)
     if reason is not None:
         raise LiveReadRefused(table["table_name"], reason)
-    result = await driver.execute(part.sql)
+    from provisa.transpiler.transpile import Lowered
+
+    result = await driver.execute(Lowered(part.tree, "postgres").bound(TREE, ()))
     names = result.column_names
     columns = {c["column_name"]: c for c in table["columns"]}
     return PipelineRead(

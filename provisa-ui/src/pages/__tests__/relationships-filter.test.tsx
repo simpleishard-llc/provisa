@@ -45,6 +45,8 @@ const RELS = {
       graphqlAlias: "permitBudget",
       shape: "direct",
       autoSuggested: true,
+      relationKind: "related",
+      relationKindConfirmed: true,
     },
     {
       ...BASE,
@@ -63,6 +65,8 @@ const RELS = {
       computedCypherAlias: "PLACED_BY",
       graphqlAlias: null,
       shape: "junction",
+      relationKind: "identity",
+      relationKindConfirmed: false,
       viaTableName: "order_links",
       cypherType: "LINKED",
       properties: ["weight"],

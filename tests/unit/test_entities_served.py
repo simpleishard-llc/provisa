@@ -38,6 +38,7 @@ DECLARED = [
         "data_type": "varchar",
         "role": "identifier",
         "key_space": "email_address",
+        "owned": False,
     },
     {
         "entity": "party",
@@ -50,6 +51,7 @@ DECLARED = [
         "data_type": "varchar",
         "role": "identifier",
         "key_space": "email_address",
+        "owned": False,
     },
 ]
 ENTITIES = [{"name": "party", "term_id": 3}]

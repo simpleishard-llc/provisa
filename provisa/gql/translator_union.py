@@ -193,7 +193,8 @@ def _node_value(nm: "NodeMapping") -> exp.Expression:  # pyright: ignore[reportP
         props.append(exp.JSONKeyValue(this=exp.Literal.string(prop), expression=value))
     kv.append(
         exp.JSONKeyValue(
-            this=exp.Literal.string("properties"), expression=exp.JSONObject(expressions=props)
+            this=exp.Literal.string("properties"),
+            expression=exp.JSONObject(return_type=False, encoding=False, expressions=props),
         )
     )
     if is_session_node(nm):
@@ -210,7 +211,7 @@ def _node_value(nm: "NodeMapping") -> exp.Expression:  # pyright: ignore[reportP
                 ),
             )
         )
-    return exp.JSONObject(expressions=kv)
+    return exp.JSONObject(return_type=False, encoding=False, expressions=kv)
 
 
 class _UnionMixin:  # mixin for _Translator
@@ -434,8 +435,11 @@ class _UnionMixin:  # mixin for _Translator
                     ],
                 )
                 edge_id: exp.Expression = exp.DPipe(
+                    safe=True,
                     this=exp.DPipe(
-                        this=node_key_text(sa, src_nm), expression=exp.Literal.string("-")
+                        safe=True,
+                        this=node_key_text(sa, src_nm),
+                        expression=exp.Literal.string("-"),
                     ),
                     expression=node_key_text(ta, tgt_nm),
                 )
@@ -452,6 +456,8 @@ class _UnionMixin:  # mixin for _Translator
                         edge_props.append(exp.Literal.string(prop_name))
                         edge_props.append(via_column(via_alias, col))
                 edge_json = exp.JSONObject(
+                    return_type=False,
+                    encoding=False,
                     expressions=[
                         exp.JSONKeyValue(this=exp.Literal.string("id"), expression=edge_id),
                         exp.JSONKeyValue(
@@ -476,7 +482,7 @@ class _UnionMixin:  # mixin for _Translator
                                 )
                             ]
                         ),
-                    ]
+                    ],
                 )
 
                 branch = exp.select(
@@ -595,12 +601,12 @@ class _UnionMixin:  # mixin for _Translator
                 _none(edge_properties_column(rel_col)),
                 *held_keys,
             ).where(exp.false())
-            return exp.alias_(exp.Subquery(this=nothing), alias=alias)  # pyright: ignore[reportReturnType]
+            return exp.alias_(exp.Subquery(this=nothing), alias=alias, table=True)  # pyright: ignore[reportReturnType]
 
         union: exp.Expression = branches[0]  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         for b in branches[1:]:
             union = exp.Union(this=union, expression=b, distinct=False)
-        return exp.alias_(exp.Subquery(this=union), alias=alias)  # pyright: ignore[reportReturnType]
+        return exp.alias_(exp.Subquery(this=union), alias=alias, table=True)  # pyright: ignore[reportReturnType]
 
     def _build_domain_union(self, var: str, domain_name: str) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """Build UNION ALL subquery over all types in a domain."""
@@ -696,7 +702,9 @@ class _UnionMixin:  # mixin for _Translator
                     labels = (
                         exp.Column(this=exp.Identifier(this=LABELS_COLUMN, quoted=True))
                         if nm.catalog_name == walk.catalog_name
-                        else exp.Array(expressions=[exp.Literal.string(nm.label)])
+                        else exp.Array(
+                            value_constructor=False, expressions=[exp.Literal.string(nm.label)]
+                        )
                     )
                     branch.select(exp.alias_(labels, alias=LABELS_COLUMN), copy=False)
                 self._labels_unions.add(var)
@@ -728,7 +736,7 @@ class _UnionMixin:  # mixin for _Translator
                 ]
                 empty = exp.select(*typed).where(exp.false())
                 self._union_columns[var] = empty.named_selects
-                return exp.alias_(exp.Subquery(this=empty), alias=var)  # pyright: ignore[reportReturnType]
+                return exp.alias_(exp.Subquery(this=empty), alias=var, table=True)  # pyright: ignore[reportReturnType]
             # All types exist but none have the required properties — return zero rows without
             # scanning any tables (metadata resolved this at translation time).
             zero_items: list[exp.Expr] = [
@@ -738,10 +746,10 @@ class _UnionMixin:  # mixin for _Translator
             ] + [exp.alias_(exp.null(), alias=exp.Identifier(this=p, quoted=True)) for p in props]
             zero_row = exp.select(*zero_items).where(exp.false())
             self._union_columns[var] = zero_row.named_selects
-            return exp.alias_(exp.Subquery(this=zero_row), alias=var)  # pyright: ignore[reportReturnType]
+            return exp.alias_(exp.Subquery(this=zero_row), alias=var, table=True)  # pyright: ignore[reportReturnType]
 
         self._union_columns[var] = branches[0].named_selects
         union: exp.Expression = branches[0]  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         for branch in branches[1:]:
             union = exp.Union(this=union, expression=branch, distinct=False)
-        return exp.alias_(exp.Subquery(this=union), alias=var)  # pyright: ignore[reportReturnType]
+        return exp.alias_(exp.Subquery(this=union), alias=var, table=True)  # pyright: ignore[reportReturnType]

@@ -276,7 +276,9 @@ async def test_key_pushdown_never_touches_a_row_materialize_clickhouse_table(mon
         f'SELECT o.order_id FROM "pg"."public"."orders" AS o JOIN {_PHYS} AS order_events '
         "ON o.order_id = order_events.order_id"
     )
-    assert await pushdown_row_materialize(state, sql, "duckdb", reader_role=None) == set()
+    assert (
+        await pushdown_row_materialize(state, _physical(sql, "duckdb"), reader_role=None) == set()
+    )
 
 
 def _runtime_with_relation(base_url: str):
@@ -419,3 +421,11 @@ def test_a_pruned_governed_relation_answers_what_it_answered():
     con.execute("CREATE TABLE events (order_id BIGINT, event_type VARCHAR)")
     con.execute("INSERT INTO events VALUES (7, 'view'), (7, 'view'), (8, 'buy')")
     assert con.execute(local).fetchall() == [("view", 2)]
+
+
+def _physical(sql: str, dialect: str):
+    """``sql`` as the engine's physical tree in ``dialect`` (``EngineRuntime.physical_tree``):
+    what the key pushdown probes (REQ-913)."""
+    import sqlglot
+
+    return sqlglot.parse_one(sql, read=dialect)
