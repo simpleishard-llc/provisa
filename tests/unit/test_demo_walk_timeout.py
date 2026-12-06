@@ -82,6 +82,8 @@ class _SiteWithTimeout:
             )
         if path == "/data/sql":
             return httpx.Response(200, json={"sql": [{"n": 3}]})
+        if path == "/data/graphql":
+            return httpx.Response(200, json={"data": {"__schema": {"queryType": {"name": "Q"}}}})
         if path.endswith("/openapi.json"):
             return httpx.Response(200, json={"openapi": "3.1.0"})
         return httpx.Response(404, json={"detail": path})
@@ -144,6 +146,10 @@ def test_walk_step_timeout_recorded_as_failed_and_demo_continues(tmp_path):
                 raise httpx.ReadTimeout("sql step timed out", request=request)
             if path == "/data/sql":
                 return httpx.Response(200, json={"sql": [{"n": 1}]})
+            if path == "/data/graphql":
+                return httpx.Response(
+                    200, json={"data": {"__schema": {"queryType": {"name": "Q"}}}}
+                )
             if path.endswith("/openapi.json"):
                 return httpx.Response(200, json={"openapi": "3.1.0"})
             return httpx.Response(404, json={"detail": path})
