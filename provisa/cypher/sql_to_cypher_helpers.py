@@ -21,6 +21,7 @@ import sqlglot.expressions as exp
 from sqlglot.dialects.postgres import Postgres
 
 from provisa.gql.label_map import RelationshipMapping
+from provisa.transpiler import dialects
 
 
 class UntranslatableSubquery(Exception):
@@ -179,7 +180,7 @@ def _is_word(name: str) -> bool:
     return bool(name) and all(c.isalnum() or c == "_" for c in name)
 
 
-class _CypherGenerator(Postgres.Generator):
+class _CypherGenerator(dialects.ProvisaPostgresGenerator):
     """An expression written as Cypher writes it: SQL's own form (PostgreSQL's spelling) for
     what the two languages share, with a string literal written as Cypher writes a string, a
     boolean in lower case, a name of word characters unquoted, ``x LIKE 'p'`` / ``x ILIKE 'p'`` /

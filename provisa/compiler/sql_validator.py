@@ -54,6 +54,7 @@ from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
 from provisa.compiler.sql_where import SERVED_WITH_EVERY_TABLE
 from provisa.compiler import temp_tables
 from provisa.compiler.cte_utils import cte_in_scope, cte_names, names_a_cte_in_scope
+from provisa.transpiler import dialects, sqlglot_ext
 from provisa.transpiler.node_names import pg_call_name
 from provisa.compiler.sql_gen import CompilationContext, TableMeta
 from provisa.compiler.sql_types import key_list
@@ -84,16 +85,18 @@ _EXPLODE_NAMES = frozenset({"EXPLODE", "EXPLODE_OUTER", "POSEXPLODE", "POSEXPLOD
 _STRING_TO_ARRAY_NAMES = frozenset({"SPLIT_BY_STRING"})
 
 
-class PostgresAsWritten(Postgres):
+class PostgresAsWritten(dialects.Postgres):
     """PostgreSQL as the validator reads it (REQ-039, REQ-266): a function is read by the name it
     is written with -- ``explode`` is an unknown function, never PostgreSQL's unnest."""
 
-    class Parser(Postgres.Parser):
-        FUNCTIONS = {
-            name: build
-            for name, build in Postgres.Parser.FUNCTIONS.items()
-            if name not in _EXPLODE_NAMES | _STRING_TO_ARRAY_NAMES
-        }
+    Parser = sqlglot_ext.PostgresAsWrittenParser
+
+
+sqlglot_ext.PostgresAsWrittenParser.FUNCTIONS = {
+    name: build
+    for name, build in Postgres.Parser.FUNCTIONS.items()
+    if name not in _EXPLODE_NAMES | _STRING_TO_ARRAY_NAMES
+}
 
 
 #: The dialect a statement is parsed in for validation (:func:`validate_sql`).

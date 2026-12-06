@@ -37,6 +37,7 @@ taught to its parser here:
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from sqlglot import exp
@@ -68,32 +69,27 @@ def _varbit(parser: Any) -> exp.DataType:
     )
 
 
-def _reads_types(parser: type) -> None:
-    parse_types = parser._parse_types
-
-    def _parse_types(self, *args: Any, **kwargs: Any) -> exp.Expr | None:
-        this = parse_types(self, *args, **kwargs)
-        if (
-            isinstance(this, exp.DataType)
-            and this.is_type(exp.DataType.Type.BIT)
-            and not this.expressions
-            and self._curr is not None
-            and self._curr.token_type == TokenType.VAR
-            and self._curr.text.upper() == "VARYING"
-        ):
-            self._advance()
-            return _varbit(self)
-        if isinstance(this, _ARRAYED) and self._match_pair(
-            TokenType.L_BRACKET, TokenType.R_BRACKET
-        ):
-            while self._match_pair(TokenType.L_BRACKET, TokenType.R_BRACKET):
-                pass
-            return exp.DataType(
-                this=exp.DataType.Type.USERDEFINED, kind=exp.to_identifier(f"_{this.name.lower()}")
-            )
-        return this
-
-    parser._parse_types = _parse_types
+def types_read(parser: Any, this: exp.Expr | None) -> exp.Expr | None:
+    """The type sqlglot's ``_parse_types`` read (``this``), as PostgreSQL reads it: ``bit varying``
+    and an object identifier's or pseudo-type's array. Called by Provisa's parsers' override
+    (provisa.transpiler.sqlglot_ext) after sqlglot's own reading."""
+    if (
+        isinstance(this, exp.DataType)
+        and this.is_type(exp.DataType.Type.BIT)
+        and not this.expressions
+        and parser._curr is not None
+        and parser._curr.token_type == TokenType.VAR
+        and parser._curr.text.upper() == "VARYING"
+    ):
+        parser._advance()
+        return _varbit(parser)
+    if isinstance(this, _ARRAYED) and parser._match_pair(TokenType.L_BRACKET, TokenType.R_BRACKET):
+        while parser._match_pair(TokenType.L_BRACKET, TokenType.R_BRACKET):
+            pass
+        return exp.DataType(
+            this=exp.DataType.Type.USERDEFINED, kind=exp.to_identifier(f"_{this.name.lower()}")
+        )
+    return this
 
 
 def collation_name(name: exp.Expr) -> exp.Expr:
@@ -107,14 +103,14 @@ def collation_name(name: exp.Expr) -> exp.Expr:
     return name
 
 
-def _reads_collation_names(parser: type) -> None:  # REQ-2204
-    def _normalize_collate(self: Any, collate: exp.Collate) -> None:
-        collate.set("expression", collation_name(collate.expression))
+#: The meta key of an interval sqlglot read whose text PostgreSQL reads otherwise: the expression
+#: PostgreSQL's reading is. Set by Provisa's parsers' ``_parse_interval_span``, which must return
+#: sqlglot's Interval, and swapped in by their ``_parse_column_ops``, which sqlglot calls on the
+#: interval it read next (``Parser._parse_type``) and which may return any expression.
+INTERVAL_READ_AS = "provisa_interval_read_as"
 
-    parser._normalize_collate = _normalize_collate
 
-
-def _reads_interval_literals(parser: type) -> None:
+def interval_read_as(text: str | None, span: exp.Expr | None) -> exp.Expr | None:
     """``interval 'text'`` is ``'text'::interval`` (REQ-2167): sqlglot keeps the first amount and
     its unit of the text and drops the rest ('1 day 02:03' is read as 1 day, '1 day ago' as
     1 day), and writes a unit word as it is ('3 mons' is no unit of an engine). The text is read
@@ -122,24 +118,29 @@ def _reads_interval_literals(parser: type) -> None:
     engine reads alike stays sqlglot's INTERVAL 'n' UNIT; any other interval it reads is the cast
     of its fields' text, which each engine reads exactly; a text it does not read (ISO 8601, the
     SQL standard's) is the cast of the text, as the statement's ``::interval`` would be. A unit
-    written after the text (``interval '1' day``) is read by sqlglot, as before."""
-    parse_span = parser._parse_interval_span
+    written after the text (``interval '1' day``) is read by sqlglot, as before: None, sqlglot's
+    ``span`` stands."""
+    if text is None or not isinstance(span, exp.Interval) or span.this is None:
+        return None
+    if span.args.get("unit") is not None and span.this.name == text:
+        return None  # the unit is written after the text
+    one = interval_input.one_amount(text)
+    if one is not None:
+        return exp.Interval(this=exp.Literal.string(one[0]), unit=exp.Var(this=one[1]))
+    read = interval_input.interval_read(text)
+    written = text if read is None else interval_input.canonical(*read)
+    return exp.Cast(this=exp.Literal.string(written), to=exp.DataType.build("interval"))
 
-    def _parse_interval_span(self: Any, this: exp.Expr, parse_function_unit: bool = True) -> Any:
-        text = this.name if this is not None and this.is_string else None
-        span = parse_span(self, this, parse_function_unit=parse_function_unit)
-        if text is None or not isinstance(span, exp.Interval) or span.this is None:
-            return span
-        if span.args.get("unit") is not None and span.this.name == text:
-            return span  # the unit is written after the text
-        one = interval_input.one_amount(text)
-        if one is not None:
-            return exp.Interval(this=exp.Literal.string(one[0]), unit=exp.Var(this=one[1]))
-        read = interval_input.interval_read(text)
-        written = text if read is None else interval_input.canonical(*read)
-        return exp.Cast(this=exp.Literal.string(written), to=exp.DataType.build("interval"))
 
-    parser._parse_interval_span = _parse_interval_span
+def intervals_read(this: exp.Expr | None) -> exp.Expr | None:
+    """``this`` (what ``_parse_interval`` read: an interval, or a sum of intervals) with each
+    interval :data:`INTERVAL_READ_AS` marks replaced by PostgreSQL's reading of it."""
+    if isinstance(this, exp.Interval):
+        return this.meta.get(INTERVAL_READ_AS, this)
+    if isinstance(this, exp.Add) and isinstance(this.this, (exp.Interval, exp.Add)):
+        this.set("this", intervals_read(this.this))
+        this.set("expression", intervals_read(this.expression))
+    return this
 
 
 def _overlaps(args: list[exp.Expr]) -> exp.Anonymous:
@@ -153,21 +154,17 @@ def _qualified(name: str, call: exp.Anonymous) -> exp.Expr | None:
     return None
 
 
-def _reads_qualified_calls(parser: type) -> None:
-    parse_column_ops = parser._parse_column_ops
-
-    def _parse_column_ops(self, this: exp.Expr | None) -> exp.Expr | None:
-        this = parse_column_ops(self, this)
-        if (
-            isinstance(this, exp.Dot)
-            and isinstance(this.expression, exp.Anonymous)
-            and isinstance(this.this, (exp.Column, exp.Identifier, exp.Var))
-            and this.this.name.lower() == "pg_catalog"
-        ):
-            return _qualified(this.expression.name.lower(), this.expression) or this
-        return this
-
-    parser._parse_column_ops = _parse_column_ops
+def column_ops_read(this: exp.Expr | None) -> exp.Expr | None:
+    """What sqlglot's ``_parse_column_ops`` read (``this``), with pg_catalog's qualified call read
+    as its bare call reads."""
+    if (
+        isinstance(this, exp.Dot)
+        and isinstance(this.expression, exp.Anonymous)
+        and isinstance(this.this, (exp.Column, exp.Identifier, exp.Var))
+        and this.this.name.lower() == "pg_catalog"
+    ):
+        return _qualified(this.expression.name.lower(), this.expression) or this
+    return this
 
 
 def of_array(current: Token | None, following: Token | None) -> bool:
@@ -234,49 +231,41 @@ def _pg_json_object(self: Any) -> exp.Expr:
     return _JSON_OBJECT(self)
 
 
-def _reads_negative_inner_product(parser: type) -> None:
-    """``a <#> b``, which tokenizes as ``<`` then ``#>``: sqlglot refused it."""
-    parse_bitwise = parser._parse_bitwise
-
-    def _parse_bitwise_with_inner_product(self) -> exp.Expr | None:
-        this = parse_bitwise(self)
-        while self._curr is not None and self._next is not None:
-            if not (
-                self._curr.token_type == TokenType.LT
-                and self._next.token_type == TokenType.HASH_ARROW
-                and self._curr.end + 1 == self._next.start
-            ):
-                return this
-            self._advance(2)
-            this = self.expression(NegativeInnerProduct(this=this, expression=parse_bitwise(self)))
-        return this
-
-    parser._parse_bitwise = _parse_bitwise_with_inner_product
+def inner_product_read(parser: Any, operand: Callable[[], exp.Expr | None]) -> exp.Expr | None:
+    """``a <#> b``, which tokenizes as ``<`` then ``#>``: sqlglot refused it. ``operand`` reads one
+    side, as the parser's ``_parse_bitwise`` would without this operator."""
+    this = operand()
+    while parser._curr is not None and parser._next is not None:
+        if not (
+            parser._curr.token_type == TokenType.LT
+            and parser._next.token_type == TokenType.HASH_ARROW
+            and parser._curr.end + 1 == parser._next.start
+        ):
+            return this
+        parser._advance(2)
+        this = parser.expression(NegativeInnerProduct(this=this, expression=operand()))
+    return this
 
 
-def _reads_keyword_labels(parser: type) -> None:
+def keyword_label(parser: Any, this: exp.Expr | None) -> exp.Expr | None:
     """``expr AS <keyword>``: PostgreSQL takes any keyword as a label after AS. A word token
     sqlglot does not take as an identifier becomes one, quoted and folded to lower case as
-    PostgreSQL folds it."""
-    parse_alias = parser._parse_alias
-
-    def _parse_alias(self, this: exp.Expr | None, explicit: bool = False) -> exp.Expr | None:
-        current, following = self._curr, self._next
-        if (
-            this is not None
-            and current is not None
-            and current.token_type == TokenType.ALIAS
-            and following is not None
-            and following.text.isalpha()
-            and following.token_type not in self.ID_VAR_TOKENS
-            and following.token_type != TokenType.STRING
-        ):
-            self._advance(2)
-            label = exp.to_identifier(following.text.lower(), quoted=True)
-            return self.expression(exp.Alias(this=this, alias=label))
-        return parse_alias(self, this, explicit)
-
-    parser._parse_alias = _parse_alias
+    PostgreSQL folds it. None when the parser is at no such label: sqlglot's ``_parse_alias``
+    reads what follows."""
+    current, following = parser._curr, parser._next
+    if (
+        this is not None
+        and current is not None
+        and current.token_type == TokenType.ALIAS
+        and following is not None
+        and following.text.isalpha()
+        and following.token_type not in parser.ID_VAR_TOKENS
+        and following.token_type != TokenType.STRING
+    ):
+        parser._advance(2)
+        label = exp.to_identifier(following.text.lower(), quoted=True)
+        return parser.expression(exp.Alias(this=this, alias=label))
+    return None
 
 
 #: PostgreSQL's template patterns, as to_date and to_timestamp read them, by the strptime
@@ -362,15 +351,10 @@ def _to_char_sql(self: Any, expression: exp.TimeToStr) -> str:
 
 _JSON_OBJECT = Postgres.Parser.FUNCTION_PARSERS["JSON_OBJECT"]
 
-_reads_types(Postgres.Parser)
-_reads_qualified_calls(Postgres.Parser)
-_reads_negative_inner_product(Postgres.Parser)
-_reads_keyword_labels(Postgres.Parser)
-_reads_interval_literals(Postgres.Parser)
-_reads_collation_names(Postgres.Parser)
-# describe(...) is a call, as PostgreSQL reads it: sqlglot takes the keyword for its DESCRIBE
-# statement in every position, so provisa.describe(sql) (REQ-1008, REQ-2090) read as a table.
-Postgres.Parser.FUNC_TOKENS = Postgres.Parser.FUNC_TOKENS | {TokenType.OVERLAPS, TokenType.DESCRIBE}
+# REQ-2242: the readings above that replace a parser method are Provisa's parsers' overrides
+# (provisa.transpiler.sqlglot_ext), as is the call reading of overlaps(...) and describe(...)
+# (FUNC_TOKENS there). The function tables below are sqlglot's shared tables, which those parsers
+# read as sqlglot's own do.
 Postgres.Parser.FUNCTIONS["OVERLAPS"] = _overlaps
 Postgres.Parser.FUNCTIONS["TO_DATE"] = _formatted(exp.StrToDate)
 Postgres.Parser.FUNCTIONS["TO_TIMESTAMP"] = _to_timestamp
@@ -382,18 +366,17 @@ Postgres.Generator.TRANSFORMS[NegativeInnerProduct] = lambda self, e: self.binar
 Postgres.Generator.TRANSFORMS[exp.TimeToStr] = _to_char_sql
 
 
-def _anonymous_sql(self: Any, expression: exp.Anonymous) -> str:
+def quoted_call_sql(generator: Any, expression: exp.Anonymous) -> str | None:
     """A call by a quoted name keeps the name's case: PostgreSQL resolves a quoted name as written,
-    so ``pg_catalog."json_to_record"`` in FROM is not ``"JSON_TO_RECORD"``. Any other call is
-    written as sqlglot writes it."""
+    so ``pg_catalog."json_to_record"`` in FROM is not ``"JSON_TO_RECORD"``. None for any other
+    call, which is written as sqlglot writes it (Provisa's generators' ``anonymous_sql``,
+    provisa.transpiler.dialects)."""
     name = expression.this
     if isinstance(name, exp.Identifier) and name.quoted:
-        return self.func(self.sql(expression, "this"), *expression.expressions, normalize=False)
-    return _BASE_ANONYMOUS_SQL(self, expression)
-
-
-_BASE_ANONYMOUS_SQL = Postgres.Generator.anonymous_sql
-Postgres.Generator.anonymous_sql = _anonymous_sql
+        return generator.func(
+            generator.sql(expression, "this"), *expression.expressions, normalize=False
+        )
+    return None
 
 
 def overlaps_restored(tree: exp.Expr) -> exp.Expr:
