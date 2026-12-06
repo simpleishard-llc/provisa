@@ -348,7 +348,12 @@ def test_every_ci_image_build_is_given_this_commits_duckdb_extension_wheels():
 
     # The app image: docker-image.yml's build, and the AppImage's (release and NixOS).
     image = _workflow_jobs("docker-image.yml")["image"]["steps"]
-    [build] = [i for i, s in enumerate(image) if "docker build" in (s.get("run") or "")]
+    # The demo image's build (docker/demo.Dockerfile, REQ-2006) is FROM this one and stages none.
+    [build] = [
+        i
+        for i, s in enumerate(image)
+        if "docker build" in (s.get("run") or "") and "demo.Dockerfile" not in s["run"]
+    ]
     assert _action_step(image, "prime") < build
     assert '--build-context duckdb-ext-wheels="$PROVISA_DUCKDB_EXT_WHEELS"' in image[build]["run"]
     for workflow, job in (("release-linux.yml", "build-linux"), ("nixos.yml", "appimage-build")):

@@ -31,6 +31,9 @@ Each check is the one the repo already has, run for this demo alone:
               (provisa.core.demo.tour_image)
   bundle      requires_provisa a Provisa version (scripts/demo_bundle.py's rule), and the
               directory one this Provisa reads (provisa.core.demo_bundles.check_directory)
+  config      config.yaml parsed as a demo open parses a template's seed, under this checkout's
+              ProvisaConfig (provisa.core.demo_config_check); scripts/demo_bundle.py push and the
+              demo image build (provisa.core.demo_image verify) refuse a bundle failing it
   run-compose docker-compose.run.yml, for a demo with stores: each service labelled with the
               demo and its role, each store with where config.yaml reads it, every port on the
               loopback, and each store of a type the sandbox tier's node shares
@@ -59,6 +62,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+
+from provisa.core.demo_config_check import check_config  # noqa: E402
 
 NAMED = ROOT / "demo" / "named"
 LOCALES = ROOT / "provisa-ui" / "src" / "i18n" / "locales"
@@ -232,7 +237,9 @@ def _uses_export_inputs(home: Path) -> bool:
         with tarfile.open(archive) as tar:
             for member in tar.getmembers():
                 if member.isfile() and member.name.endswith((".py", ".ts", ".js", ".mjs")):
-                    text = tar.extractfile(member).read().decode("utf-8", "replace")
+                    extracted = tar.extractfile(member)
+                    assert extracted is not None  # a regular file member always extracts
+                    text = extracted.read().decode("utf-8", "replace")
                     if _INPUTS.search(text):
                         return True
     return False
@@ -405,6 +412,7 @@ def checks(name: str, home: Path) -> dict[str, Callable[[], list[str]]]:
         "card": lambda: check_card(home),
         "images": lambda: check_images(home),
         "bundle": lambda: check_bundle(home),
+        "config": lambda: check_config(home),
         "run-compose": lambda: check_run_compose(home, name),
         "locales": lambda: check_locales(name, home),
         "regions": lambda: check_regions(name, home),

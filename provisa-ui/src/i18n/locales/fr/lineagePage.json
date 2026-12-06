@@ -15,6 +15,6 @@
     "cycleFeedback": "(légal : franchit une frontière matérialisée)",
     "cycleError": "(aucune frontière de matérialisation : probablement une erreur de conception)",
     "emptyTitle": "Rien à afficher",
-    "emptyBody": "Aucune traçabilité trouvée. La traçabilité complète couvre vos vues enregistrées, et aucune n'est encore définie. Enregistrez une vue (Dérivés → Vues) ou analysez une requête ci-dessus pour voir sa traçabilité."
+    "emptyBody": "Aucune traçabilité trouvée. La traçabilité complète couvre vos vues enregistrées, et aucune n'est encore définie. Enregistrez une vue (Données → Vues) ou analysez une requête ci-dessus pour voir sa traçabilité."
   }
 }

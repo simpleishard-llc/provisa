@@ -299,7 +299,11 @@ async def test_the_tiers_once_only_work_runs_in_one_designated_process(superviso
 
     busy = {"now": False}
     keeping = sandbox_supervisor.Housekeeping(
-        supervisor, idle_s=lambda: 3600.0, busy=lambda: busy["now"], housekeep=_housekeep
+        supervisor,
+        idle_s=lambda: 3600.0,
+        busy=lambda: busy["now"],
+        housekeep=_housekeep,
+        telemetry_days=lambda: 7,
     )
     started = supervisor.started().isoformat()
     supervisor.clock.now += 120  # the passes run a minute and more after the supervisor started
@@ -325,7 +329,11 @@ async def test_with_no_template_process_ready_nothing_is_designated(supervisor):
         raise AssertionError("a sandbox's own process is never designated")
 
     keeping = sandbox_supervisor.Housekeeping(
-        supervisor, idle_s=lambda: 3600.0, busy=lambda: False, housekeep=_housekeep
+        supervisor,
+        idle_s=lambda: 3600.0,
+        busy=lambda: False,
+        housekeep=_housekeep,
+        telemetry_days=lambda: 7,
     )
     assert await keeping.step() is None
 

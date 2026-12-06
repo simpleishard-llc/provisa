@@ -776,6 +776,10 @@
         "label": "Demo stores kept after use",
         "help": "How long a demo's databases stay up after its last sandbox closes. Opened again before then, it opens at once; after it, they are stopped, and its next visitor waits while they start."
       },
+      "telemetry_retention_days": {
+        "label": "Demo trace records kept",
+        "help": "How many days the trace records of each demo sandbox and demo template (what its ops tables report) are kept. Older days are removed, one day at a time."
+      },
       "ai_base_url": {
         "label": "Sandbox AI endpoint",
         "help": "The OpenAI-wire endpoint (OpenRouter's is https://openrouter.ai/api/v1) every demo sandbox's AI features use. Unset: no AI in sandboxes."

@@ -283,7 +283,7 @@ class TestServicerReadMask:
         govern, _sent = await _run(servicer, _request(["order_id", "amount"]), _context(), result)
 
         govern.assert_awaited_once()
-        assert _selected(govern.await_args.args[0].sql(dialect="postgres")) == [
+        assert _selected(govern.await_args.args[0].text) == [
             "order_id",
             "amount",
         ]
@@ -295,7 +295,7 @@ class TestServicerReadMask:
         request = _request(["order_id", "order_meta.source_id"])
         govern, sent = await _run(servicer, request, _context(), result)
 
-        assert _selected(govern.await_args.args[0].sql(dialect="postgres")) == [
+        assert _selected(govern.await_args.args[0].text) == [
             "order_id",
             "order_meta",
         ]

@@ -22,8 +22,8 @@ SITE="${SITE:-https://cloud.provisa.dev}"
 SQL_IMAGE="${SQL_IMAGE:-postgres:16}"
 API_CONTAINER="${API_CONTAINER:-compose-provisa-1}"
 
-ssh_node() { gcloud compute ssh "$NODE" --zone "$ZONE" --project "$PROJECT" --command "$1"; }
-scp_node() { gcloud compute scp "$1" "$NODE:$2" --zone "$ZONE" --project "$PROJECT"; }
+ssh_node() { gcloud compute ssh "$NODE" --zone "$ZONE" --project "$PROJECT" --ssh-flag="-o ConnectTimeout=20" --ssh-flag="-o ServerAliveInterval=15" --ssh-flag="-o ServerAliveCountMax=3" --command "$1"; }
+scp_node() { gcloud compute scp --ssh-flag="-o ConnectTimeout=20" --ssh-flag="-o ServerAliveInterval=15" --ssh-flag="-o ServerAliveCountMax=3" "$1" "$NODE:$2" --zone "$ZONE" --project "$PROJECT"; }
 
 # A step that changes what the stack is created from (a compose file, provisa.env, the image) does
 # not recreate the stack itself: it records that $NODE's stack must be recreated, and the arm's one
@@ -579,7 +579,7 @@ SANDBOX_NODE="${SANDBOX_NODE:-provisa-saas-sandbox}"
 # woken. Each bound passed is refused by name, the ssh one with ssh's last error (an IAP 4003
 # "failed to connect to backend" while the VM's sshd is not yet up).
 wake_vm() {
-  local name="$1" status="" now err="" i
+  local name="$1" hold_url_arg="${2:-}" status="" now err="" i
   for i in $(seq 1 120); do
     status="$(gcloud compute instances describe "$name" --zone "$ZONE" --project "$PROJECT" \
       --format='value(status)')" || { echo "wake: cannot describe $name" >&2; exit 1; }
@@ -602,6 +602,11 @@ wake_vm() {
     [ "$i" = 120 ] && { echo "wake: $name still $status after 600s" >&2; exit 1; }
     sleep 5
   done
+  # Start the keepalive before the ssh wait: the node is RUNNING but sshd may take a few seconds to
+  # answer IAP probes. Without the hold, the front door sees no /health traffic during this window
+  # and can re-suspend the coordinator (patch 5, 2026-12-05: re-suspended at 21:12 ET after the
+  # resume at 20:51 ET because the first IAP ssh probe hung and hold_awake had not yet started).
+  [ -z "$hold_url_arg" ] || hold_awake "$hold_url_arg"
   for i in $(seq 1 60); do
     if err="$(NODE="$name" ssh_node true 2>&1 >/dev/null)"; then
       echo "== wake: $name RUNNING, ssh answers after $((i * 5 - 5))s"
@@ -649,11 +654,13 @@ release_awake() {
 # Each of the instances $@ woken (wake_vm), in order, and held awake from the moment it is up.
 # Named coordinator first, sandbox VM second: the coordinator is held while the sandbox VM wakes,
 # and the sandbox VM's hold (hold_url) then holds both.
+# The hold URL is passed to wake_vm so hold_awake starts before the ssh wait: a resume at 20:51 ET
+# was followed by an IAP ssh probe that hung, and without a hold the front door re-suspended the
+# coordinator at 21:12 ET because it saw no /health traffic during the wait (patch 5, 2026-12-05).
 wake_and_hold() {
   local vm url
   for vm in "$@"; do
-    wake_vm "$vm"
     url="$(hold_url "$vm")"
-    hold_awake "$url"
+    wake_vm "$vm" "$url"
   done
 }

@@ -195,6 +195,22 @@ def test_json_object_of_pairs_is_read_as_sql_s() -> None:
     assert tree.sql(dialect="duckdb") == "SELECT JSON_OBJECT('a', 1)"
 
 
+def test_named_path_json_object_in_colon_form_reparses_without_error() -> None:
+    # Named paths build JSON_OBJECT('nodes', arr, 'edges', arr). calls_as_read converts this to
+    # JSONObject (key-value form), which writes as JSON_OBJECT('nodes': ...) with ':' syntax.
+    # When _pipeline.py re-serialises the exec_tree for the routing key, redact_sql calls
+    # sqlglot.parse_one(sql, read="postgres").  _of_cast_to_array must stop at ':' (the key-value
+    # separator) and never trigger the PostgreSQL array-call branch for this form.
+    sql = (
+        "SELECT JSON_OBJECT('nodes': ARRAY_CAT(CAST(ARRAY[a, b] AS JSON[]), c),"
+        " 'edges': ARRAY_CAT(CAST(ARRAY[r] AS JSON[]), e))"
+    )
+    # Must not raise ParseError; before the fix _of_cast_to_array falsely triggers and breaks
+    # the parse (Match6[14] and Match7[19] fail with 400 internal error).
+    tree = sqlglot.parse_one(sql, read="postgres")
+    assert tree is not None
+
+
 def test_negative_inner_product_reads_and_writes_back() -> None:
     tree = sqlglot.parse_one("SELECT v <#> w FROM t ORDER BY v <#> '[1,2]'", read="postgres")
     assert tree.sql(dialect="postgres") == "SELECT v <#> w FROM t ORDER BY v <#> '[1,2]'"

@@ -549,10 +549,13 @@ async def _undeclared_references(
         )
     ).fetchall()
     by_concept: dict[str, list[tuple[str, int]]] = {}
+    concepts = set(wanted.values())
     for t in tables:
+        concept = table_concept(t.alias or t.table_name)
+        if concept not in concepts:
+            continue  # asks ``assume`` only of the tables it reads (class_tables relies on it)
         class_id = assume[t.id] if t.id in assume else t.class_term_id
         if class_id is not None:
-            concept = table_concept(t.alias or t.table_name)
             by_concept.setdefault(concept, []).append((t.domain_id, class_id))
     for col, concept in wanted.items():
         if col in out:
@@ -2782,12 +2785,14 @@ _ROLES_EXCLUSIVE = (
 
 
 class TermIsProperty(ValueError):
-    """A table grounding refused: the term owns column refs (it is a Property)."""
+    """A table grounding refused: the term holds columns that do not refer to the table's rows --
+    value columns, not the table's key nor a reference to it (REQ-2141 amended 2026-12-05)."""
 
     def __init__(self, term: str, columns: list[str]) -> None:
         super().__init__(
-            f"term {term!r} owns column refs ({', '.join(columns)}), so it cannot ground a table: "
-            + _ROLES_EXCLUSIVE
+            f"term {term!r} holds columns that are not the table's key or a reference to it "
+            f"({', '.join(columns)}), so it cannot ground the table: those columns make it a "
+            "Property"
         )
         self.term = term
         self.columns = columns
@@ -2852,31 +2857,75 @@ async def _term_table_ids(conn: "Connection", term_id: int) -> set[int]:
 async def _non_key_refs(
     conn: "Connection", term_id: int, *, also_grounding: "Iterable[int]" = ()
 ) -> list[str]:
+    """The column refs ``term_id`` holds that a Class may not (:func:`_non_key_columns`), as
+    source.schema.table.column."""
+    return [
+        address
+        for _, _, address in await _non_key_columns(conn, term_id, also_grounding=also_grounding)
+    ]
+
+
+async def _non_key_columns(
+    conn: "Connection", term_id: int, *, also_grounding: "Iterable[int]" = ()
+) -> list[tuple[int, str, str]]:
     """The column refs ``term_id`` holds that a Class may not (REQ-2141): every ref but the names
     it holds (:func:`_class_targets`, REQ-1387 amended 2026-12-01) and the key
     refs that target it -- its tables' primary keys (with ``also_grounding``, the tables it is
-    about to ground) and the foreign keys referring to them. As source.schema.table.column."""
+    about to ground) and the foreign keys referring to them. Each as its table id, its column and
+    its source.schema.table.column address."""
     assume = dict.fromkeys(also_grounding, term_id)
-    rows = (
-        await conn.execute_core(
-            select(
-                glossary_term_refs.c.table_id,
-                glossary_term_refs.c.column_name,
-                *_TABLE_ADDRESS[:3],
+    rows = await _held_refs(conn, term_id)
+    targets = {
+        t: await _class_targets(conn, t, assume=assume)
+        for t in dict.fromkeys(r.table_id for r in rows)
+    }
+    return _not_targeting(rows, targets, term_id)
+
+
+async def _held_refs(conn: "Connection", term_id: int) -> list[Any]:
+    """The column refs ``term_id`` holds, with their tables' addresses, in address order."""
+    return list(
+        (
+            await conn.execute_core(
+                select(
+                    glossary_term_refs.c.table_id,
+                    glossary_term_refs.c.column_name,
+                    *_TABLE_ADDRESS[:3],
+                )
+                .join(registered_tables, glossary_term_refs.c.table_id == registered_tables.c.id)
+                .where(glossary_term_refs.c.term_id == term_id)
+                .order_by(*_TABLE_ADDRESS[:3], glossary_term_refs.c.column_name)
             )
-            .join(registered_tables, glossary_term_refs.c.table_id == registered_tables.c.id)
-            .where(glossary_term_refs.c.term_id == term_id)
-            .order_by(*_TABLE_ADDRESS[:3], glossary_term_refs.c.column_name)
-        )
-    ).fetchall()
-    targets: dict[int, dict[str, int]] = {}
-    out = []
-    for r in rows:
-        if r.table_id not in targets:
-            targets[r.table_id] = await _class_targets(conn, r.table_id, assume=assume)
-        if targets[r.table_id].get(r.column_name) != term_id:
-            out.append(f"{_address(r)}.{r.column_name}")
-    return out
+        ).fetchall()
+    )
+
+
+def _not_targeting(
+    rows: "list[Any]", targets: "Mapping[int, Mapping[str, int]]", term_id: int
+) -> list[tuple[int, str, str]]:
+    """Each of ``rows`` (held refs) whose column ``targets`` places on a term other than
+    ``term_id``, as its table id, its column and its address."""
+    return [
+        (r.table_id, r.column_name, f"{_address(r)}.{r.column_name}")
+        for r in rows
+        if targets[r.table_id].get(r.column_name) != term_id
+    ]
+
+
+class _Asked(dict[int, int]):
+    """An empty ``assume`` that records which tables :func:`_class_targets` asks it of: a run that
+    never asked of a table is the same run with that table assumed (class_tables)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.asked: set[object] = set()
+
+    def __bool__(self) -> bool:  # kept, not replaced by ``assume or {}``
+        return True
+
+    def __contains__(self, key: object) -> bool:
+        self.asked.add(key)
+        return False
 
 
 async def _term_table_addresses(conn: "Connection", term_id: int) -> list[str]:
@@ -2896,6 +2945,55 @@ async def refuse_class_on_property(conn: "Connection", term_id: int, table_id: i
     columns = await _non_key_refs(conn, term_id, also_grounding=(table_id,))
     if columns:
         raise TermIsProperty(await term_name(conn, term_id), columns)
+
+
+async def class_tables(conn: "Connection", term_id: int) -> list[dict]:
+    """For each registered table, whether ``term_id`` can be its Class (REQ-2141 amended
+    2026-12-05, "a term with row-reference columns can be grounded in a table"): ``keyed``, the
+    table has a key, declared or inferred; ``blocking``, each column the term holds that does not
+    refer to the table's rows (:func:`_non_key_columns`), as its ``table_id`` and
+    ``column_name``. The term can be the table's Class when it is keyed and nothing blocks."""
+    if not await term_exists(conn, term_id):
+        raise TermNotFound(f"term {term_id} not found")
+    tables = (
+        await conn.execute_core(select(registered_tables.c.id).order_by(*_TABLE_ADDRESS[:3]))
+    ).fetchall()
+    refs = await _held_refs(conn, term_id)
+    # Each ref table's targets with no table assumed, and the tables that run asked of: assuming a
+    # table it never asked of changes nothing, so only the runs that asked are made again.
+    base: dict[int, dict[str, int]] = {}
+    asked: dict[int, set[object]] = {}
+    for table_id in dict.fromkeys(r.table_id for r in refs):
+        recorder = _Asked()
+        base[table_id] = await _class_targets(conn, table_id, assume=recorder)
+        asked[table_id] = recorder.asked
+    held = _not_targeting(refs, base, term_id)
+    # table_key, the declared primary keys read once: a table declaring none has its inferred key.
+    declared = {
+        r.table_id
+        for r in (
+            await conn.execute_core(
+                select(table_columns.c.table_id).where(table_columns.c.is_primary_key).distinct()
+            )
+        ).fetchall()
+    }
+    out = []
+    for r in tables:
+        keyed = r.id in declared or await inferred_key(conn, r.id) is not None
+        blocking = []
+        if keyed and held:
+            targets = dict(base)
+            for table_id in (t for t in base if r.id in asked[t]):
+                targets[table_id] = await _class_targets(conn, table_id, assume={r.id: term_id})
+            blocking = _not_targeting(refs, targets, term_id)
+        out.append(
+            {
+                "table_id": r.id,
+                "keyed": keyed,
+                "blocking": [{"table_id": t, "column_name": c} for t, c, _ in blocking],
+            }
+        )
+    return out
 
 
 async def refuse_property_on_class(conn: "Connection", term_id: int) -> None:
@@ -3047,22 +3145,16 @@ async def term_tables(conn: "Connection", term_id: int) -> list[dict]:
 
 
 async def _keyed_table(conn: "Connection", table_id: int) -> str:
-    """The address of ``table_id``, refused when it has no primary key -- its rows are then not
-    identifiable instances of a class."""
+    """The address of ``table_id``, refused when it has no key, declared or inferred -- its rows
+    are then not identifiable instances of a class."""
     table = (
         await conn.execute_core(select(*_TABLE_ADDRESS).where(registered_tables.c.id == table_id))
     ).fetchone()
     if table is None:
         raise TableNotFound(f"table {table_id} not found")
     address = f"{table.source_id}.{table.schema_name}.{table.table_name}"
-    keyed = (
-        await conn.execute_core(
-            select(table_columns.c.id).where(
-                (table_columns.c.table_id == table_id) & table_columns.c.is_primary_key
-            )
-        )
-    ).first()
-    if keyed is None:
+    # REQ-2141 (amended 2026-12-02): a table declaring no primary key is keyed by its inferred key.
+    if not await table_key(conn, table_id):
         raise TableHasNoPrimaryKey(address)
     return address
 

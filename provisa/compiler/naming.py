@@ -188,6 +188,12 @@ def entity_stage_name(entity_name: str, part: str) -> str:  # REQ-2361
     return f"{entity_name}__{part}"
 
 
+def store_scoped_table(schema: str, table: str) -> str:  # REQ-2361
+    """The name used to store a table in a staging or local-store area: ``schema__table``
+    (e.g. ``public__orders``)."""
+    return f"{schema}__{table}"
+
+
 # Pure string -> string, and asked for every column of every table each role's schema and context
 # name (a schema rebuild and a role's compile): a repeated name is answered from the memo.
 @functools.lru_cache(maxsize=65536)

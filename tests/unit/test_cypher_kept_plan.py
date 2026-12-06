@@ -397,16 +397,20 @@ async def test_a_repeated_http_statement_is_translated_once(monkeypatch, builds)
 
 
 def _handed_trees(pipe: _Pipeline, values: list[list]) -> None:
-    """REQ-913: each request handed the pipeline the translator's tree, carrying its own values as
-    its provisa-params, never the statement rendered as text -- and a copy of the kept tree, so
-    one request's values never ride on another's statement."""
+    """REQ-913: each request handed the pipeline the translator's tree, never the statement
+    rendered as text, with its own values beside it (``BoundStatement``), never on the tree -- so
+    one request's values never ride on another's statement. REQ-1877: the kept translation's one
+    tree and its one rendering, neither copied nor written again per request."""
     import sqlglot.expressions as exp
 
-    from provisa.compiler.params import params_of
+    from provisa.compiler.params import BoundStatement
 
-    assert all(isinstance(s, exp.Expr) for s in pipe.statements), pipe.statements
-    assert [params_of(s) for s in pipe.statements] == values
-    assert len({id(s) for s in pipe.statements}) == len(pipe.statements)
+    assert all(isinstance(s, BoundStatement) for s in pipe.statements), pipe.statements
+    assert all(isinstance(s.tree, exp.Expr) for s in pipe.statements), pipe.statements
+    assert [list(s.params) for s in pipe.statements] == values
+    assert len({id(s.tree) for s in pipe.statements}) == 1, "the kept tree was copied"
+    assert len({id(s.text) for s in pipe.statements}) == 1, "the kept tree was rendered again"
+    assert pipe.statements[0].text == pipe.statements[0].tree.sql(dialect="postgres")
 
 
 async def test_bolt_hands_the_pipeline_the_translated_tree_with_its_values(monkeypatch):
