@@ -67,6 +67,7 @@ from typing import TYPE_CHECKING, Any
 
 import pyarrow as pa
 import pyarrow.flight as flight
+import sqlglot.expressions as exp
 
 from provisa.api.flight.compression import generator_stream
 from provisa.api.airport import pushdown, wire
@@ -888,41 +889,41 @@ class ProvisaAirportServer(
             return 0  # nothing to change beyond the identity itself
         total = 0
         for row, pk_vals in zip(rows, pk_tuples):
-            assignments = ", ".join(f'"{c}" = {_literal(row[c])}' for c in set_cols)
-            where = " AND ".join(f'"{col}" = {_literal(val)}' for col, val in zip(pk, pk_vals))
-            sql = (
-                f'UPDATE "{schema}"."{table}" SET {assignments} WHERE {where} '
-                f"RETURNING {', '.join(chr(34) + c + chr(34) for c in pk)}"
+            update = exp.Update(
+                this=_target(schema, table),
+                expressions=[exp.EQ(this=_name(c), expression=_literal(row[c])) for c in set_cols],
+                where=exp.Where(this=_key_match(pk, pk_vals)),
+                returning=_returning(pk),
             )
-            total += governed_mutation(self._state, sql, role_id)
+            total += governed_mutation(self._state, _statement(update), role_id)
         return total
 
     @staticmethod
     def _build_delete_sql(
         schema: str, table: str, pk: list[str], pk_tuples: list[list[Any]]
     ) -> str:
-        pk_ret = ", ".join(f'"{c}"' for c in pk)
         if len(pk) == 1:
-            values = ", ".join(_literal(t[0]) for t in pk_tuples)
-            where = f'"{pk[0]}" IN ({values})'
+            where: exp.Expr = exp.In(
+                this=_name(pk[0]), expressions=[_literal(t[0]) for t in pk_tuples]
+            )
         else:
             # Composite PK — OR of per-row equality tuples.
-            clauses = [
-                "(" + " AND ".join(f'"{c}" = {_literal(v)}' for c, v in zip(pk, t)) + ")"
-                for t in pk_tuples
-            ]
-            where = " OR ".join(clauses)
-        return f'DELETE FROM "{schema}"."{table}" WHERE {where} RETURNING {pk_ret}'
+            where = exp.or_(*(exp.paren(_key_match(pk, t)) for t in pk_tuples))
+        delete = exp.Delete(
+            this=_target(schema, table), where=exp.Where(this=where), returning=_returning(pk)
+        )
+        return _statement(delete)
 
     @staticmethod
     def _build_insert_sql(schema: str, table: str, data: pa.Table) -> str:
         cols = list(data.schema.names)
-        col_sql = ", ".join(f'"{c}"' for c in cols)
-        rows = data.to_pylist()
-        values = []
-        for row in rows:
-            values.append("(" + ", ".join(_literal(row[c]) for c in cols) + ")")
-        return f'INSERT INTO "{schema}"."{table}" ({col_sql}) VALUES ' + ", ".join(values)
+        rows = [exp.Tuple(expressions=[_literal(row[c]) for c in cols]) for row in data.to_pylist()]
+        insert = exp.insert(
+            exp.Values(expressions=rows),
+            _target(schema, table),
+            columns=[exp.to_identifier(c, quoted=True) for c in cols],
+        )
+        return _statement(insert)
 
 
 def _as_str(value: Any) -> str:
@@ -1008,9 +1009,33 @@ def _trace_pushdown(sql: str) -> None:
         fh.write(sql + "\n")
 
 
-def _literal(value: Any) -> str:
-    """A value from an Arrow row as a literal of the governed statement, which is PostgreSQL SQL
-    re-parsed and re-governed by _compile_govern_execute: the dialect's one literal rule."""
-    from provisa.compiler.sql_literals import sql_literal
+def _literal(value: Any) -> exp.Expr:
+    """A value from an Arrow row as a literal node of the governed statement (PostgreSQL), by
+    the dialect's one literal rule (``sql_literals.literal_expr``)."""
+    from provisa.compiler.sql_literals import literal_expr
 
-    return sql_literal(value, "postgres")
+    return literal_expr(value)
+
+
+def _name(column: str) -> exp.Column:
+    return exp.column(column, quoted=True)
+
+
+def _target(schema: str, table: str) -> exp.Table:
+    return exp.table_(table, db=schema, quoted=True)
+
+
+def _key_match(pk: list[str], values: list[Any]) -> exp.Expr:
+    """``"pk1" = v1 AND "pk2" = v2 ...`` for one row's key."""
+    return exp.and_(*(exp.EQ(this=_name(c), expression=_literal(v)) for c, v in zip(pk, values)))
+
+
+def _returning(pk: list[str]) -> exp.Returning:
+    return exp.Returning(expressions=[_name(c) for c in pk])
+
+
+def _statement(tree: exp.Expr) -> str:
+    """REQ-913: a mutation built as a tree, written once as the client statement the governed
+    pipeline reads (PostgreSQL): its values are literal nodes of the statement airport authors,
+    as a client's own literals are."""
+    return tree.sql(dialect="postgres")

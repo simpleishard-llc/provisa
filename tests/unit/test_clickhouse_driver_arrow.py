@@ -333,7 +333,7 @@ def test_iter_arrow_batches_direct_with_nonutf8_string_returns_bytes_column():
     driver2._pool = BlockingPool(  # noqa: SLF001
         lambda: client2, lambda c: c.close(), minsize=1, maxsize=1, wait_s=5.0, name="ch:test2"
     )
-    for batch in driver2.iter_arrow_batches("SELECT name, raw FROM t"):
+    for batch in driver2.iter_arrow_batches(native("SELECT name, raw FROM t")):
         batches.append(batch)
 
     assert len(batches) >= 1

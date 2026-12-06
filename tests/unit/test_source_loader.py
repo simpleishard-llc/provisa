@@ -41,8 +41,15 @@ class _Engine:
     def address_replicas(self, sql):
         return sql  # this stand-in's tables are all read where the statement names them
 
-    async def execute_engine(self, sql, *a, **k):
-        self.sql = sql
+    dialect = "postgres"
+
+    def bound(self, physical, values, wrap=None):
+        from tests.bound_statements import physical_bound
+
+        return physical_bound(physical, values, self.dialect)
+
+    async def execute_engine(self, statement, *a, **k):
+        self.sql = statement.text
         return self._result
 
 
@@ -342,14 +349,14 @@ def test_a_sqlite_files_table_is_named_alone_and_quoted():
     from provisa.events.source_loader import direct_relation
 
     table = SimpleNamespace(schema_name="default", table_name="events")
-    assert direct_relation(table, "sqlite") == '"events"'
+    assert direct_relation(table, "sqlite").sql(dialect="sqlite") == '"events"'
 
 
 def test_another_sources_table_keeps_its_schema():
     from provisa.events.source_loader import direct_relation
 
     table = SimpleNamespace(schema_name="public", table_name="orders")
-    assert direct_relation(table, "postgres") == "public.orders"
+    assert direct_relation(table, "postgres").sql(dialect="postgres") == "public.orders"
 
 
 async def test_a_floored_sqlite_source_is_read_by_its_table_alone(monkeypatch):
@@ -362,7 +369,9 @@ async def test_a_floored_sqlite_source_is_read_by_its_table_alone(monkeypatch):
         ran.append(statement.text)
         return SimpleNamespace(column_names=["id"], rows=[(1,)])
 
-    state = SimpleNamespace(source_dialects={"tx": "sqlite"}, source_pools=object())
+    from tests.bound_statements import Binds
+
+    state = SimpleNamespace(source_dialects={"tx": "sqlite"}, source_pools=Binds("sqlite"))
     engine = SimpleNamespace(execute_native=execute_native)
     source = SimpleNamespace(id="tx", type="sqlite")
     table = SimpleNamespace(
