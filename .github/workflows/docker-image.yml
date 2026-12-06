@@ -23,7 +23,8 @@ jobs:
   image:
     name: build + render_graph smoke
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # The demo templates are prepared in the app image (REQ-2006): every demo's stores and template.
+    timeout-minutes: 150
     steps:
       # The whole history: the demo image's staging places each bundle's commit in it (REQ-2006).
       - uses: actions/checkout@v4
@@ -76,8 +77,9 @@ jobs:
         run: docker run --rm -e PROVISA_CONFIG=/app/config/provisa-install-base.yaml -i -v "$PWD/tests/fixtures/rust_source:/fixture:ro" provisa/provisa:ci python - /fixture < scripts/ci/rust_source_smoke.py
 
       # REQ-2006: the demo image the sandbox and regions tiers run -- this app image with this
-      # commit's demo bundles baked in (docker/demo.Dockerfile). Its build verifies every bundle
-      # inside the image and fails on one this code cannot serve.
+      # commit's demo bundles and every prepared template baked in (docker/demo.Dockerfile). Its
+      # build verifies every bundle and template inside the image and fails on one this code cannot
+      # serve.
       - uses: ./.github/actions/setup-python
         with:
           cache: "true"
@@ -85,10 +87,36 @@ jobs:
       - name: Stage this commit's demo bundles
         run: uv run --frozen python scripts/demo_image.py stage --commit "$GITHUB_SHA" --out "$RUNNER_TEMP/demo-image"
 
+      # REQ-2006 (HOW THE DEMO IMAGE IS PREPARED): the staged bundles' stores started here, and
+      # every template the sandbox tier serves prepared by the app image itself against a
+      # throwaway control plane, then exported. A template that fails to prepare fails this job,
+      # and the demo image with it. A live source's account key reaches the preparing tier.
+      - name: Prepare and export every demo template in the app image
+        env:
+          ASKAMERICA_API_KEY: ${{ secrets.ASKAMERICA_API_KEY }}
+        run: >-
+          uv run --frozen python scripts/demo_image.py prepare
+          --staged "$RUNNER_TEMP/demo-image"
+          --image provisa/provisa:ci
+          --work "$RUNNER_TEMP/demo-prepare"
+          --out "$RUNNER_TEMP/demo-templates"
+
       - name: Build the demo image (linux/amd64, not pushed)
         run: >-
           docker build --platform linux/amd64
           -f docker/demo.Dockerfile
           --build-arg APP_IMAGE=provisa/provisa:ci
           --build-context demo-bundles="$RUNNER_TEMP/demo-image"
+          --build-context demo-templates="$RUNNER_TEMP/demo-templates"
           -t provisa/provisa-demo:ci .
+
+      # Every demo opens against the demo image: its tier, on a fresh control plane, imports each
+      # template at its start (no landing, profiling or scanning) and a sandbox of each is opened.
+      - name: Every demo opens in the demo image
+        env:
+          ASKAMERICA_API_KEY: ${{ secrets.ASKAMERICA_API_KEY }}
+        run: >-
+          uv run --frozen python scripts/demo_image.py open
+          --prepared-work "$RUNNER_TEMP/demo-prepare"
+          --image provisa/provisa-demo:ci
+          --work "$RUNNER_TEMP/demo-open"

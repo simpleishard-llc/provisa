@@ -17,10 +17,11 @@ or an ancestor of it -- into one directory, ``BAKED``, beside a record of what w
 (``RECORD``: the commit and each demo's version). Code and demos cannot drift: they are one image,
 and a rollback runs the previous image.
 
-``python -m provisa.core.demo_image verify <dir>`` runs inside the image as its build's last step:
+``python -m provisa.core.demo_image verify <dir>`` runs inside the image as its first stage's step:
 each staged bundle is one this Provisa reads (provisa.core.demo_bundles.check_runs_here) and its
 config.yaml one this Provisa accepts (provisa.core.demo_config_check). A bundle that fails fails
-the image build, never a running server.
+the image build, never a running server. ``verify-templates`` runs as its second stage's, once the
+prepared templates (``TEMPLATES``) are copied in: each must be the one the tier imports.
 """
 
 # Requirements: REQ-2006
@@ -106,7 +107,11 @@ def verify(root: Path) -> list[str]:
 
     staged = StagedDemos.read(root)
     problems: list[str] = []
-    unlisted = sorted(p.name for p in root.iterdir() if p.is_dir() and p.name not in staged.demos)
+    unlisted = sorted(
+        p.name
+        for p in root.iterdir()
+        if p.is_dir() and p.name not in staged.demos and p.name != TEMPLATES.name
+    )
     problems.extend(f"{name}: staged but not in {RECORD}" for name in unlisted)
     running = running_provisa()
     for name, version in sorted(staged.demos.items()):
@@ -132,6 +137,50 @@ def verify(root: Path) -> list[str]:
     return problems
 
 
+def verify_templates(root: Path, templates: Path) -> list[str]:
+    """What is wrong with the prepared templates in ``templates`` beside the bundles staged in
+    ``root``, each named by its demo; none when each is an export of its demo's template, of the
+    version staged, prepared by this Provisa release under this code's DDL -- the readiness version
+    the tier imports it under (demo_templates.readiness_version). One prepared by other code would
+    be refused at every start, so it fails the image build instead."""
+    from provisa.core.demo_bundles import running_provisa
+    from provisa.core.org_ids import TEMPLATE_PREFIX
+    from provisa.core.schema_org import ddl_fingerprint
+    from provisa.core.template_export import (
+        FOLDER,
+        POST_DATA,
+        PRE_DATA,
+        TemplateExport,
+        TemplateExportError,
+    )
+
+    staged = StagedDemos.read(root)
+    exports = sorted(p for p in templates.iterdir() if p.is_dir()) if templates.is_dir() else []
+    if not exports:
+        return [f"{templates} holds no prepared template"]
+    problems: list[str] = []
+    for home in exports:
+        name = home.name
+        version = staged.demos.get(name)
+        if version is None:
+            problems.append(f"{name}: a template is prepared but its bundle is not staged")
+            continue
+        try:
+            export = TemplateExport.read(home)
+        except TemplateExportError as refused:
+            problems.append(f"{name}: {refused}")
+            continue
+        if export.org != f"{TEMPLATE_PREFIX}{name}":
+            problems.append(f"{name}: {home} holds template {export.org}")
+        wanted = f"{version}@{running_provisa()}@{ddl_fingerprint()}"
+        if export.version != wanted:
+            problems.append(f"{name}: prepared for {export.version}, this image is {wanted}")
+        missing = [f for f in (PRE_DATA, POST_DATA, FOLDER) if not (home / f).is_file()]
+        if missing:
+            problems.append(f"{name}: its export lacks {', '.join(missing)}")
+    return problems
+
+
 def _main(argv: list[str] | None = None) -> int:
     import argparse
 
@@ -139,7 +188,24 @@ def _main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     v = sub.add_parser("verify", help="fail unless every staged bundle is one this Provisa serves")
     v.add_argument("root", type=Path, nargs="?", default=BAKED)
+    t = sub.add_parser(
+        "verify-templates", help="fail unless every prepared template is one this image imports"
+    )
+    t.add_argument("root", type=Path, nargs="?", default=BAKED)
+    t.add_argument("--templates", type=Path, default=TEMPLATES)
     args = parser.parse_args(argv)
+    if args.command == "verify-templates":
+        try:
+            problems = verify_templates(args.root, args.templates)
+        except DemoImageError as refused:
+            print(f"ERROR: {refused}", file=sys.stderr)
+            return 2
+        for problem in problems:
+            print(f"ERROR: {problem}", file=sys.stderr)
+        if problems:
+            return 1
+        print(f"demo image: prepared templates in {args.templates} verified")
+        return 0
     try:
         problems = verify(args.root)
     except DemoImageError as refused:
