@@ -1064,7 +1064,7 @@ services:
     # a compose port cannot be left out by a variable, so there both are published on loopback only.
     ports:
       - "\${PROVISA_SANDBOX_PUBLISH:-127.0.0.1:18000}:8000"
-      - "\${PROVISA_SANDBOX_BIND_IP:-127.0.0.1}:18200-18239:18200-18239"
+      - "\${PROVISA_SANDBOX_BIND_IP:-127.0.0.1}:18200-18247:18200-18247"
     volumes:
       - ${CERT_DIR}:/app/certs:ro
       # A host directory, not a named volume: the node's demo stores sync
@@ -1076,10 +1076,10 @@ services:
       # The supervisor's children: a port each of this range (published above), listening on the
       # container's every address, with the deployment's certificate. As many as every demo the
       # tier offers (PROVISA_DEMO_BUNDLES), whose template's process is kept, and
-      # sandbox.max_concurrent sandboxes, each in one of its own, need
-      # (tests/unit/test_sandbox_supervisor_deploy.py); past it a start is refused (503).
-      PROVISA_SANDBOX_PORTS: "18200-18239"
-      PROVISA_SANDBOX_MAX_PROCESSES: "40"
+      # sandbox.max_concurrent sandboxes, each in one of its own, need, with room for a few more
+      # demos (tests/unit/test_sandbox_supervisor_deploy.py); past it a start is refused (503).
+      PROVISA_SANDBOX_PORTS: "18200-18247"
+      PROVISA_SANDBOX_MAX_PROCESSES: "48"
       # How many of them may be starting at once (their interpreter and imports, CPU-bound): the
       # CPUs the supervisor may run on. Past it a start waits its turn, a visitor's ahead of the
       # templates' background starts; ~31 started at once on 8 vCPUs took over 3 minutes each to
@@ -1090,14 +1090,14 @@ services:
       # given its own as PROVISA_PGWIRE_PORTS, so two children starting at once never pick the
       # same port (provisa/sandbox_supervisor.py, CHILD_PGWIRE_PORTS). Inside the container on
       # its loopback: never published.
-      PROVISA_SANDBOX_PGWIRE_PORTS: "19000-19639"
+      PROVISA_SANDBOX_PGWIRE_PORTS: "19000-19767"
       # REQ-2006: the control-plane connections the children hold together, divided over the
       # processes above (provisa/core/sandbox_pg_budget.py): 36 each, a pool of 10 per handle,
       # the least a child runs its open, its background loops and its requests at once in
       # (CHILD_POOL_FLOOR). Under the control-db's max_connections
       # (terraform/gcp-saas/control-db.compose.yml.tftpl) with room for the coordinator's API and
       # UI server and the regions tier's nodes (tests/unit/test_sandbox_supervisor_deploy.py).
-      PROVISA_SANDBOX_PG_CONNECTIONS: "1440"
+      PROVISA_SANDBOX_PG_CONNECTIONS: "1728"
       PROVISA_SANDBOX_CHILD_HOST: "0.0.0.0"
       PROVISA_SANDBOX_TLS_CERT: "/app/certs/provisa.crt"
       PROVISA_SANDBOX_TLS_KEY: "/app/certs/provisa.key"
