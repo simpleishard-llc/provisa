@@ -627,7 +627,7 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         schema (MongoDB); file/relational engines ignore it.
 
         The view lives at ``live_view_schema(source.catalog, schema_name)``: the schema the engine
-        route's SQL names it by on this catalog-incapable engine (``fold_catalog_into_schema``,
+        route's SQL names it by on this catalog-incapable engine (``catalog_folded_into_schema``,
         REQ-1730), and a name carrying the source's org and environment (its catalog name,
         REQ-1266/1529), as every database the engine keeps for the source does.
         """

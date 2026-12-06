@@ -184,7 +184,15 @@ async def compile_endpoint(  # REQ-161, REQ-163
         results = await _compile_only(role_id, request.query, request.variables)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    serializable_results = [{**r, "enforcement": asdict(r["enforcement"])} for r in results]
+    # The semantic tree is in-process only (dev_queries.compile_query); the client is given
+    # semantic_sql.
+    serializable_results = [
+        {
+            **{key: value for key, value in r.items() if key != "semantic_tree"},
+            "enforcement": asdict(r["enforcement"]),
+        }
+        for r in results
+    ]
     return JSONResponse({"compiled": serializable_results})
 
 

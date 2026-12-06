@@ -578,7 +578,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         """Expose ``remote`` (a relation expression) as the source's live view, at the name the
         engine route's physical SQL reads."""
         # REQ-1730: the ENGINE route's own physical SQL, on this catalog-incapable engine, folds
-        # catalog.schema into one schema segment (fold_catalog_into_schema, provisa/compiler/
+        # catalog.schema into one schema segment (catalog_folded_into_schema, provisa/compiler/
         # sql_rewrite.py) — "{source_to_catalog(source_id)}_{schema_name}" — because two sources
         # whose registered tables share a bare schema_name (e.g. two elasticsearch-type sources
         # both reporting "default") would otherwise collide once the catalog segment vanished.
