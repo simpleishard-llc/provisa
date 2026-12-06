@@ -43,7 +43,7 @@ from provisa.google_workspace.workspace_api import WorkspaceApi
 from provisa.microsoft365.calendar_write import GraphWriter
 from provisa.microsoft365.graph import Answer, Graph
 from provisa.transpiler.bind_style import TREE
-from tests.bound_statements import bound
+from tests.bound_statements import authored, bound
 
 pytestmark = pytest.mark.asyncio
 
@@ -179,16 +179,14 @@ async def test_the_driver_reads_the_statement_tree_and_parses_no_rendered_text(m
 async def test_a_statement_written_as_text_is_refused():
     """A statement written for a text bind style carries no tree; the mail driver refuses it
     rather than parse its text."""
-    from provisa.transpiler.bind_style import DOLLAR, BoundStatement
+    from provisa.transpiler.bind_style import DOLLAR
 
     with pytest.raises(TypeError, match="sent to a tree driver"):
         await _driver(_Writer([])).execute(
             bound("DELETE FROM events WHERE id = $1", ["e1"], style=DOLLAR)
         )
     with pytest.raises(TypeError, match="sent to a tree driver"):
-        await _driver(_Writer([])).execute(
-            BoundStatement.native("DELETE FROM events WHERE id = 'e1'")
-        )
+        await _driver(_Writer([])).execute(authored("DELETE FROM events WHERE id = 'e1'"))
 
 
 async def test_an_update_changes_only_the_rows_its_whole_where_holds_for():

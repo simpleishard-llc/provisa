@@ -103,13 +103,12 @@ async def _in_executor(fn):
     return await asyncio.get_running_loop().run_in_executor(None, fn)
 
 
-def _create_schema_sql(engine, catalog: str, schema: str) -> str:
-    """The statement that creates the store schema ``schema`` if it is absent, in the engine's
-    dialect. An engine whose SQL names no catalog (REQ-1730: PostgreSQL,
+def _create_schema_tree(engine, catalog: str, schema: str) -> exp.Expr:
+    """The statement that creates the store schema ``schema`` if it is absent, as the engine's
+    tree. An engine whose SQL names no catalog (REQ-1730: PostgreSQL,
     ``catalog_qualified=False``) materializes into its own database and names the schema alone;
     every other engine qualifies it with the catalog."""
-    statement = create_schema(catalog, schema, catalog_qualified=engine.engine.catalog_qualified)
-    return statement.sql(dialect=engine.dialect)
+    return create_schema(catalog, schema, catalog_qualified=engine.engine.catalog_qualified)
 
 
 def _list_tables_sql(engine, catalog: str, schema: str) -> str:
@@ -137,8 +136,8 @@ async def _store_statement(engine, statement: exp.Expr | str, authorization: Sys
     if broker is not None:
         sql = statement if isinstance(statement, str) else statement.sql(dialect="duckdb")
         return await _in_executor(lambda: broker.execute(sql))
-    sql = statement if isinstance(statement, str) else statement.sql(dialect=engine.dialect)
-    return (await engine.execute_engine(sql, authorization=authorization)).rows
+    tree = engine.authored(statement) if isinstance(statement, str) else statement
+    return (await engine.execute_engine(tree, authorization=authorization)).rows
 
 
 async def _target_columns(
@@ -151,7 +150,7 @@ async def _target_columns(
     broker = _mv_store_broker(engine)
     if broker is not None:
         return await _in_executor(lambda: broker.table_columns(mv.target_schema, mv.target_table))
-    probe = select_all(mv.stored_table()).limit(0).sql(dialect=engine.dialect)
+    probe = select_all(mv.stored_table()).limit(0)
     try:
         result = await engine.execute_engine(probe, authorization=authorization)
     except Exception:
@@ -252,9 +251,7 @@ def _write_via_broker(
     terminal."""
     import pyarrow as pa  # noqa: PLC0415
 
-    schema, batches = engine.execute_engine_stream(
-        engine.render(select), authorization=authorization
-    )
+    schema, batches = engine.execute_engine_stream(select, authorization=authorization)
     try:
         reader = pa.RecordBatchReader.from_batches(schema, batches)
         return broker.write_mv(
@@ -300,17 +297,13 @@ async def _refresh_bitemporal(
     table = mv.stored_table()
     created = create_tree(table, select, spec, now_ts, watermark)
     if not table_exists:
-        await engine.execute_engine(engine.render(created), authorization=authorization)
+        await engine.execute_engine(created, authorization=authorization)
         return
 
     sys_names = {c for c, _ in system_columns_ddl(spec)}
     existing_business = [c for c in existing_cols if c not in sys_names]
     new_cols = list(
-        (
-            await engine.execute_engine(
-                engine.render(shape_probe(select)), authorization=authorization
-            )
-        ).column_names
+        (await engine.execute_engine(shape_probe(select), authorization=authorization)).column_names
     )
     if new_cols != existing_business:
         if scope is not None:
@@ -325,14 +318,14 @@ async def _refresh_bitemporal(
             len(existing_business),
             len(new_cols),
         )
-        await engine.execute_engine(engine.render(drop_table(table)), authorization=authorization)
-        await engine.execute_engine(engine.render(created), authorization=authorization)
+        await engine.execute_engine(drop_table(table), authorization=authorization)
+        await engine.execute_engine(created, authorization=authorization)
         return
 
     for stmt in append_trees(
         table, select, spec, new_cols, now_ts, watermark=watermark, scope=scope
     ):
-        await engine.execute_engine(engine.render(stmt), authorization=authorization)
+        await engine.execute_engine(stmt, authorization=authorization)
 
 
 async def apply_bitemporal_append(
@@ -366,7 +359,7 @@ async def apply_bitemporal_append(
         )
         return target
     await engine.execute_engine(
-        _create_schema_sql(engine, mv.target_catalog, mv.target_schema),
+        _create_schema_tree(engine, mv.target_catalog, mv.target_schema),
         authorization=authorization,
     )
     existing = await _target_columns(engine, mv, target, authorization)
@@ -452,7 +445,7 @@ async def _landed_count(engine, mv: MVDefinition, target: str, authorization: Sy
         rows = await _in_executor(lambda: broker.execute(counting))
         return int(rows[0][0])
     counted = await engine.execute_engine(
-        count_rows(mv.stored_table()).sql(dialect=engine.dialect), authorization=authorization
+        count_rows(mv.stored_table()), authorization=authorization
     )
     return int(counted.rows[0][0])
 
@@ -576,9 +569,7 @@ async def _read_target_rows(
 ) -> list[dict]:  # REQ-877
     """Read the full target row set as column-keyed dicts — the snapshot the row-level delta diff
     (REQ-877) is computed on. Only called when an MV opts into row-delta capture."""
-    res = await engine.execute_engine(
-        select_all(mv.stored_table()).sql(dialect=engine.dialect), authorization=authorization
-    )
+    res = await engine.execute_engine(select_all(mv.stored_table()), authorization=authorization)
     return [dict(zip(res.column_names, row, strict=True)) for row in res.rows]
 
 
@@ -637,7 +628,7 @@ async def _probe_source_count(
             exp.Subquery(this=s, alias=exp.TableAlias(this=exp.to_identifier("_probe")))
         ),
     )
-    res = await engine.execute_engine(engine.render(probe), authorization=authorization)
+    res = await engine.execute_engine(probe, authorization=authorization)
     return res.rows[0][0]
 
 
@@ -1050,7 +1041,7 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
             # Ensure the target schema exists before the CTAS. The store's MV-cache schema is created on
             # demand (it need not pre-exist — e.g. a fresh deployment where no source has landed yet).
             await engine.execute_engine(
-                _create_schema_sql(engine, mv.target_catalog, mv.target_schema),
+                _create_schema_tree(engine, mv.target_catalog, mv.target_schema),
                 authorization=authorization,
             )
 
@@ -1085,7 +1076,7 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
                 if table_exists:
                     new_cols = (
                         await engine.execute_engine(
-                            engine.render(shape_probe(select)),
+                            shape_probe(select),
                             authorization=authorization,
                         )
                     ).column_names
@@ -1098,7 +1089,7 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
                             len(new_cols),
                         )
                         await engine.execute_engine(
-                            drop_table(mv.stored_table()).sql(dialect=engine.dialect),
+                            drop_table(mv.stored_table()),
                             authorization=authorization,
                         )
                         table_exists = False
@@ -1111,16 +1102,16 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
                     table_exists = await _create_keyed(engine, mv, select, authorization)
                 if table_exists:
                     await engine.execute_engine(
-                        delete_all(mv.stored_table()).sql(dialect=engine.dialect),
+                        delete_all(mv.stored_table()),
                         authorization=authorization,
                     )
                     await engine.execute_engine(
-                        engine.render(insert_select(mv.stored_table(), select)),
+                        insert_select(mv.stored_table(), select),
                         authorization=authorization,
                     )
                 else:
                     await engine.execute_engine(
-                        engine.render(create_as(mv.stored_table(), select)),
+                        create_as(mv.stored_table(), select),
                         authorization=authorization,
                     )
                 # REQ-1652/1654/1655: the MV's keys, descriptions and tags converge onto the store table
@@ -1135,7 +1126,7 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
             # Get row count
             row_count = (
                 await engine.execute_engine(
-                    count_rows(mv.stored_table()).sql(dialect=engine.dialect),
+                    count_rows(mv.stored_table()),
                     authorization=authorization,
                 )
             ).rows[0][0]

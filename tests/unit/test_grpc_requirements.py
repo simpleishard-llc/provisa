@@ -20,7 +20,7 @@ from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.schema_gen import SchemaInput
 from provisa.grpc.proto_gen import generate_proto
 from provisa.grpc.server import ProvisaServicer, _rpc_role
-from tests.bound_statements import native
+from tests.bound_statements import authored
 from tests.role_state import RoleState
 
 
@@ -385,7 +385,7 @@ class TestREQ617RoleSelectionViaMetadata:
             sql="SELECT id, amount FROM orders",
             exec_params=None,
             # REQ-913: the DIRECT statement written for the source's driver at the terminal.
-            bound_statement=lambda pools, values=None: native("SELECT id, amount FROM orders"),
+            bound_statement=lambda pools, values=None: authored("SELECT id, amount FROM orders"),
             audit_written=False,
             audit=MagicMock(),
             # The DIRECT terminal consults the response cache (REQ-544): an un-hinted plan.

@@ -30,7 +30,7 @@ import pytest
 import sqlglot
 
 from provisa.cache.store import NoopCacheStore
-from tests.bound_statements import Binds, native
+from tests.bound_statements import Binds, authored
 
 _otel_missing = importlib.util.find_spec("opentelemetry") is None
 _skip_otel = pytest.mark.skipif(_otel_missing, reason="opentelemetry SDK not installed")
@@ -57,7 +57,7 @@ class TestExecuteTrinoSpanEmission:
         conn = self._make_conn()
         execute_trino_flight(
             conn,
-            native("SELECT 1"),
+            authored("SELECT 1", "trino"),
             span_attrs={
                 "provisa.table": "pets",
                 "provisa.domain": "pet-store",
@@ -74,7 +74,7 @@ class TestExecuteTrinoSpanEmission:
         conn = self._make_conn()
         execute_trino_flight(
             conn,
-            native("SELECT 1"),
+            authored("SELECT 1", "trino"),
             span_attrs={
                 "provisa.table": "pets",
                 "provisa.domain": "pet-store",
@@ -94,7 +94,7 @@ class TestExecuteTrinoSpanEmission:
         conn = self._make_conn()
         execute_trino_flight(
             conn,
-            native("SELECT 1"),
+            authored("SELECT 1", "trino"),
             span_attrs={
                 "provisa.table": "pets",
                 "provisa.domain": "pet-store",
@@ -111,7 +111,7 @@ class TestExecuteTrinoSpanEmission:
         from provisa.executor.trino_flight import execute_trino_flight
 
         conn = self._make_conn()
-        execute_trino_flight(conn, native("SELECT 1"), span_attrs=None)
+        execute_trino_flight(conn, authored("SELECT 1", "trino"), span_attrs=None)
         spans = otel_spans.get_finished_spans()
         names = [s.name for s in spans]
         assert any("trino.execute" in n for n in names), (
@@ -727,7 +727,7 @@ class TestNonEngineTerminalsAreReported:
     async def test_direct_terminal_emits_an_attributed_query_span(self, otel_spans):
         from provisa.executor.direct import execute_direct
 
-        await execute_direct(self._Pool(), "pg", native("SELECT 1"), self._ATTRS)
+        await execute_direct(self._Pool(), "pg", authored("SELECT 1", "trino"), self._ATTRS)
         target = next(
             (s for s in otel_spans.get_finished_spans() if s.name == "provisa.query.direct"), None
         )
@@ -738,7 +738,7 @@ class TestNonEngineTerminalsAreReported:
     async def test_unattributed_direct_execution_keeps_the_plain_span_name(self, otel_spans):
         from provisa.executor.direct import execute_direct
 
-        await execute_direct(self._Pool(), "pg", native("SELECT 1"))
+        await execute_direct(self._Pool(), "pg", authored("SELECT 1", "trino"))
         names = [s.name for s in otel_spans.get_finished_spans()]
         assert "direct.execute" in names
         assert "provisa.query.direct" not in names

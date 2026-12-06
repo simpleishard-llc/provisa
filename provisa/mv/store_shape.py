@@ -56,7 +56,7 @@ async def output_columns(
 
     probe = await engine.execute_engine(
         # Its columns alone: never its rows, a column transform's among them.
-        engine.render(shape_probe(select, "_mv_probe")),
+        shape_probe(select, "_mv_probe"),
         authorization=authorization,
     )
     if probe.column_types is None:

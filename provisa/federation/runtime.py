@@ -75,16 +75,6 @@ class UnsupportedCapabilityError(Exception):  # REQ-825
         super().__init__(f"engine {engine!r} does not support transport {capability.value!r}")
 
 
-def _statement(statement: "str | BoundStatement") -> "BoundStatement":
-    """What an engine terminal runs: a statement written with its values
-    (:meth:`EngineRuntime.bound`), or text, a statement with none (REQ-913)."""
-    if isinstance(statement, str):
-        from provisa.transpiler.bind_style import BoundStatement
-
-        return BoundStatement.native(statement)
-    return statement
-
-
 def _authorized(authorization: "ExecutionAuthorization | None", sql: str) -> None:
     """REQ-1760: what authorizes an engine call — a governed plan's stamp (GovernedPlanAuth) or
     the system's own work (SystemAuth), verified here. Not yet required: the query paths that do
@@ -145,6 +135,33 @@ class EngineRuntime:  # REQ-825, REQ-840
         ``values`` (``$1`` first), ``wrap`` (a ``bind_style`` tree wrapper) applied first: the one
         render with values, at execute time (REQ-913). ``physical`` is not changed."""
         return self._backend.bound_physical(physical, values, wrap=wrap)
+
+    def _statement(self, statement: "exp.Expr | BoundStatement") -> "BoundStatement":
+        """What an engine terminal runs (REQ-913): a statement written with its values
+        (:meth:`bound`), or a physical tree (:meth:`physical_tree`, :meth:`engine_physical`,
+        :meth:`authored`) written for the engine's driver with none. Text is refused: a
+        statement reaches an engine terminal only as a tree or as one written from its tree."""
+        from provisa.transpiler.bind_style import BoundStatement
+
+        if isinstance(statement, BoundStatement):
+            return statement
+        if isinstance(statement, str):
+            raise TypeError(
+                "an engine terminal was handed a str; it runs a physical tree or a "
+                "BoundStatement written from one (REQ-913: EngineRuntime.bound, physical_tree, "
+                "engine_physical or authored)"
+            )
+        return self.bound(statement, ())
+
+    def authored(self, sql: str) -> exp.Expr:
+        """A statement Provisa authors in the bound engine's own SQL (its housekeeping: a catalog
+        listing, SHOW, a telemetry table's DDL) as the physical tree the engine terminals run,
+        read once where it enters (REQ-913)."""
+        import sqlglot
+
+        # REQ-913: client-statement -- the system author's statement read once where it enters
+        # the engine seam; every step after this reads and writes the tree.
+        return sqlglot.parse_one(sql, read=self._backend.dialect)
 
     def physical_tree(self, pg: str | exp.Expr, *, generated: bool) -> exp.Expr:
         """Governed PostgreSQL-dialect SQL as the bound engine's physical tree (REQ-913): each
@@ -291,10 +308,11 @@ class EngineRuntime:  # REQ-825, REQ-840
         catalog, schema, name = await self.read_key(table)
         return sg.table_(name, db=schema, catalog=catalog, quoted=True)
 
-    def engine_physical(self, tree: exp.Expr) -> str:
+    def engine_physical(self, tree: exp.Expr) -> exp.Expr:
         """The catalog-physical (``"catalog"."schema"."table"``) PostgreSQL-dialect statement
-        ``tree`` as the bound engine executes it: tables in the engine's own addressing, then its
-        dialect. ``tree`` is this call's and is changed in place; no text is read here.
+        ``tree`` as the bound engine's physical tree (an engine terminal runs it): tables in the
+        engine's own addressing, then its dialect. ``tree`` is this call's and is changed in
+        place; no text is read here.
 
         REQ-1730: an engine whose SQL cannot express a catalog-qualified reference (``pg`` —
         PostgreSQL has no cross-database queries, ``catalog_qualified=False``) addresses a
@@ -306,7 +324,7 @@ class EngineRuntime:  # REQ-825, REQ-840
         :meth:`read_table` names one) is first answered as the query pipeline answers it
         (``mv.view_read.answered_views``): a view has no address on any engine.
 
-        REQ-913: both are steps of the statement's tree, rendered once with the physical tree.
+        REQ-913: both are steps of the statement's tree; the terminal renders the physical tree once.
         REQ-2236: a statement built from registered tables, not compiled from a graph IR."""
         from provisa.mv.view_read import answered_views
 
@@ -317,7 +335,7 @@ class EngineRuntime:  # REQ-825, REQ-840
             from provisa.compiler.naming import fold_catalogs
 
             fold_catalogs(tree)
-        return self.render(self.physical_tree(tree, generated=False))
+        return self.physical_tree(tree, generated=False)
 
     def connector_pushdown(self, source):
         """The bound engine's declared pushdown Capability for ``source`` — the same
@@ -357,7 +375,7 @@ class EngineRuntime:  # REQ-825, REQ-840
 
     async def execute_engine(
         self,
-        statement: "str | BoundStatement",
+        statement: "exp.Expr | BoundStatement",
         *,
         session_hints: dict[str, str] | None = None,
         fresh: bool = False,
@@ -373,9 +391,10 @@ class EngineRuntime:  # REQ-825, REQ-840
         the engine supplies its own reconnection parameters, so callers never touch a raw
         connection.
 
-        ``statement``: text (a statement with no values) or a statement written with its values
-        from its tree (:meth:`bound`). ``authorization`` (REQ-1760): see :func:`_authorized`."""
-        bound = _statement(statement)
+        ``statement``: a physical tree (a statement with no values) or a statement written with
+        its values from its tree (:meth:`bound`); text is refused (:meth:`_statement`).
+        ``authorization`` (REQ-1760): see :func:`_authorized`."""
+        bound = self._statement(statement)
         _authorized(authorization, bound.text)
         return await self._backend.execute(
             self._state,
@@ -389,7 +408,7 @@ class EngineRuntime:  # REQ-825, REQ-840
 
     def execute_engine_sync(
         self,
-        statement: "str | BoundStatement",
+        statement: "exp.Expr | BoundStatement",
         *,
         session_hints: dict[str, str] | None = None,
         authorization: "ExecutionAuthorization | None" = None,
@@ -402,15 +421,15 @@ class EngineRuntime:  # REQ-825, REQ-840
         ``retry_policy`` for non-replayable sources); Trino injects them, native engines ignore
         them exactly as their async ``execute`` does. ``statement``: as :meth:`execute_engine`'s.
         ``authorization``: see :func:`_authorized`."""
-        bound = _statement(statement)
+        bound = self._statement(statement)
         _authorized(authorization, bound.text)
         return self._backend.execute_sync(self._state, bound, session_hints=session_hints)
 
-    def describe_engine_sync(self, statement: "str | BoundStatement") -> ResultStream | None:
+    def describe_engine_sync(self, statement: "exp.Expr | BoundStatement") -> ResultStream | None:
         """The result SHAPE of governed physical SQL — column names and declared types, zero rows —
         without running the statement (the pgwire Describe, REQ-589). ``None`` when this engine
         cannot describe a statement without running it; the caller then runs it (documented)."""
-        return self._backend.describe_sync(self._state, _statement(statement))
+        return self._backend.describe_sync(self._state, self._statement(statement))
 
     @contextmanager
     def isolated_sync(self):
@@ -990,18 +1009,18 @@ class EngineRuntime:  # REQ-825, REQ-840
 
     # -- engine-specific transports (REQ-825): designed, capability-gated ENGINE terminals ----
 
-    def execute_engine_arrow(self, statement: "str | BoundStatement") -> pa.Table:
+    def execute_engine_arrow(self, statement: "exp.Expr | BoundStatement") -> pa.Table:
         """ENGINE terminal returning a materialized Arrow table (requires ARROW capability).
 
         Synchronous: consumers (Flight server, COPY-to) call it from handler threads and off-load
         to executors themselves. The transport call is blocking (REQ-143, REQ-144).
         """
         self.require(EngineCapability.ARROW)
-        return self._backend.execute_arrow(self._state, _statement(statement))
+        return self._backend.execute_arrow(self._state, self._statement(statement))
 
     def execute_engine_stream(
         self,
-        statement: "str | BoundStatement",
+        statement: "exp.Expr | BoundStatement",
         *,
         authorization: "ExecutionAuthorization | None" = None,
     ):
@@ -1013,7 +1032,7 @@ class EngineRuntime:  # REQ-825, REQ-840
         streaming its SELECT) proves its identity the same way.
         """
         self.require(EngineCapability.ARROW_STREAM)
-        bound = _statement(statement)
+        bound = self._statement(statement)
         if authorization is not None:
             from provisa.federation.execution_auth import verify_execution_authorization
 

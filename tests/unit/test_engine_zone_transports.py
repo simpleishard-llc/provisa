@@ -23,7 +23,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from tests.bound_statements import native
+from tests.bound_statements import authored
 from provisa.core.pg_error import PostgresError
 from provisa.core.session_time_zone import StatementZone, bind_zone, reset_zone
 from provisa.executor import trino as trino_exec
@@ -60,7 +60,7 @@ _ORG = TrinoContext(source="provisa/org-1", catalog="system", schema="org_1")
 @pytest.mark.parametrize("on_zone", [_TOKYO], indirect=True)
 def test_trino_gets_the_zone_in_the_statements_own_session(on_zone):
     proxy = ProxyConnection()
-    execute_trino_flight(proxy, native("SELECT 1"), context=_ORG)
+    execute_trino_flight(proxy, authored("SELECT 1", "trino"), context=_ORG)
     (session,) = proxy.sessions
     assert session["timeZone"] == "Asia/Tokyo"
     assert session["source"] == "provisa/org-1"
@@ -70,23 +70,23 @@ def test_trino_gets_the_zone_in_the_statements_own_session(on_zone):
 @pytest.mark.parametrize("on_zone", [_HALF], indirect=True)
 def test_trino_reads_an_offset_where_the_tz_database_names_none(on_zone):
     proxy = ProxyConnection()
-    execute_trino_flight(proxy, native("SELECT 1"), context=_ORG)
+    execute_trino_flight(proxy, authored("SELECT 1", "trino"), context=_ORG)
     assert proxy.sessions[0]["timeZone"] == "+05:30"
 
 
 @pytest.mark.parametrize("on_zone", [_TOKYO], indirect=True)
 def test_trino_gets_the_zone_on_a_statement_sent_with_no_context(on_zone):
     proxy = ProxyConnection()
-    execute_trino_flight(proxy, native("SELECT 1"))
+    execute_trino_flight(proxy, authored("SELECT 1", "trino"))
     assert proxy.sessions == [{"timeZone": "Asia/Tokyo"}]
 
 
 def test_trino_on_utc_names_no_zone():
     proxy = ProxyConnection()
-    execute_trino_flight(proxy, native("SELECT 1"), context=_ORG)
+    execute_trino_flight(proxy, authored("SELECT 1", "trino"), context=_ORG)
     assert "timeZone" not in proxy.sessions[0]
     bare = ProxyConnection()
-    execute_trino_flight(bare, native("SELECT 1"))
+    execute_trino_flight(bare, authored("SELECT 1", "trino"))
     assert bare.sessions == []  # nothing to send: the proxy's own session
 
 
@@ -100,14 +100,14 @@ def test_a_trino_retry_keeps_the_zone(on_zone, monkeypatch):
             raise failures.pop()
 
     proxy = ProxyConnection(on_execute=fail_once)
-    execute_trino_flight(proxy, native("SELECT 1"), context=_ORG)
+    execute_trino_flight(proxy, authored("SELECT 1", "trino"), context=_ORG)
     assert [session["timeZone"] for session in proxy.sessions] == ["Asia/Tokyo"] * 2
 
 
 @pytest.mark.parametrize("on_zone", [_TOKYO], indirect=True)
 def test_the_streamed_read_gets_the_zone(on_zone):
     proxy = ProxyConnection()
-    execute_trino_flight_sync(proxy, native("SELECT 1"), context=_ORG)
+    execute_trino_flight_sync(proxy, authored("SELECT 1", "trino"), context=_ORG)
     assert proxy.sessions[0]["timeZone"] == "Asia/Tokyo"
 
 
@@ -115,7 +115,7 @@ def test_the_streamed_read_gets_the_zone(on_zone):
 @pytest.mark.parametrize("on_zone", [_TOKYO], indirect=True)
 async def test_the_backend_carries_the_zone_to_the_executor_thread(on_zone):
     proxy = ProxyConnection()
-    await trino_backend().execute(backend_state(proxy), native("SELECT 1"))
+    await trino_backend().execute(backend_state(proxy), authored("SELECT 1", "trino"))
     assert proxy.sessions[0]["timeZone"] == "Asia/Tokyo"
 
 
@@ -123,7 +123,9 @@ async def test_the_backend_carries_the_zone_to_the_executor_thread(on_zone):
 def test_trino_refuses_what_could_depend_on_a_zone_it_cannot_read(on_zone):
     proxy = ProxyConnection()
     with pytest.raises(PostgresError, match="Trino cannot run this statement"):
-        execute_trino_flight(proxy, native("SELECT CAST(c AS VARCHAR) FROM t"), context=_ORG)
+        execute_trino_flight(
+            proxy, authored("SELECT CAST(c AS VARCHAR) FROM t", "trino"), context=_ORG
+        )
     assert proxy.statements == []
 
 

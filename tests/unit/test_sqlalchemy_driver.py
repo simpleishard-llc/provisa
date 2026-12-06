@@ -21,7 +21,7 @@ import pytest
 
 from provisa.executor.drivers.sqlalchemy_driver import SQLAlchemyDriver, _executable
 from provisa.transpiler.bind_style import NAMED
-from tests.bound_statements import bound, native
+from tests.bound_statements import authored, bound
 
 # ---- what a statement is run as (REQ-913) -----------------------------------
 
@@ -41,7 +41,7 @@ def test_each_parameter_binds_by_its_own_number():
 
 
 def test_a_statement_with_no_values_is_run_as_its_text():
-    executable, bind = _executable(native("SELECT 1"), NAMED)
+    executable, bind = _executable(authored("SELECT 1"), NAMED)
     assert str(executable) == "SELECT 1"
     assert bind == {}
 
@@ -67,12 +67,12 @@ async def test_write_then_read_roundtrip(tmp_path):
     drv = SQLAlchemyDriver("sqlite")
     await drv.connect("", 0, str(tmp_path / "db.sqlite"), "", "")
     try:
-        await drv.execute_ddl(native("CREATE TABLE person (id INTEGER, name TEXT)"))
+        await drv.execute_ddl(authored("CREATE TABLE person (id INTEGER, name TEXT)"))
         # WRITE — the whole point: a mutation reaches the store and commits.
         await drv.execute(_sqlite("INSERT INTO person (id, name) VALUES ($1, $2)", [1, "ada"]))
         await drv.execute(_sqlite("INSERT INTO person (id, name) VALUES ($1, $2)", [2, "grace"]))
         # READ — returns QueryResult(rows as tuples, column_names) like the native drivers.
-        result = await drv.execute(native("SELECT id, name FROM person ORDER BY id"))
+        result = await drv.execute(authored("SELECT id, name FROM person ORDER BY id"))
         assert result.column_names == ["id", "name"]
         assert result.rows == [(1, "ada"), (2, "grace")]
     finally:
@@ -85,14 +85,14 @@ async def test_write_commits_across_connections(tmp_path):
     db = str(tmp_path / "db.sqlite")
     w = SQLAlchemyDriver("sqlite")
     await w.connect("", 0, db, "", "")
-    await w.execute_ddl(native("CREATE TABLE t (n INTEGER)"))
+    await w.execute_ddl(authored("CREATE TABLE t (n INTEGER)"))
     await w.execute(_sqlite("INSERT INTO t (n) VALUES ($1)", [42]))
     await w.close()
 
     r = SQLAlchemyDriver("sqlite")
     await r.connect("", 0, db, "", "")
     try:
-        result = await r.execute(native("SELECT n FROM t"))
+        result = await r.execute(authored("SELECT n FROM t"))
         assert result.rows == [(42,)]
     finally:
         await r.close()

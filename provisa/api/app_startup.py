@@ -68,8 +68,10 @@ async def _warmup_readiness(_log: logging.Logger) -> None:
     try:
         if state.federation_engine.is_connected():
             state.federation_engine.cache_catalog()  # attach + boot-validate the store
+            import sqlglot.expressions as exp
+
             await state.federation_engine.execute_engine(
-                "SELECT 1", authorization=system_auth("startup warm-up")
+                exp.select(exp.Literal.number(1)), authorization=system_auth("startup warm-up")
             )  # warm the engine terminal
     except Exception:
         _log.exception("readiness warmup probe failed; serving anyway")

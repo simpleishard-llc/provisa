@@ -61,8 +61,8 @@ async def _open_input_streams(engine: Any, input_nodes: Iterable[str]) -> dict[s
         # engine's physical tree, REQ-913); the stream keeps the input's own name as its key,
         # which is what the check names.
         read = exp.select(exp.Star()).from_(_quoted_from(node))
-        sql = engine.render(engine.physical_tree(read, generated=False))
-        _schema, batches = await asyncio.to_thread(engine.execute_engine_stream, sql)
+        physical = engine.physical_tree(read, generated=False)
+        _schema, batches = await asyncio.to_thread(engine.execute_engine_stream, physical)
         del _schema  # the reader carries its own schema; we only stream batches
         streams[node] = BatchRows(batches)
     return streams
@@ -91,7 +91,7 @@ async def evaluate_streams(
     sqlpf = translate(source)
     if sqlpf is not None:
         # REQ-1912: the probe counts the input where the engine reads it (its physical tree).
-        probe = engine.render(engine.physical_tree(sqlpf.count_tree(), generated=False))
+        probe = engine.physical_tree(sqlpf.count_tree(), generated=False)
         res = await engine.execute_engine(probe, authorization=system_auth("view preflight"))
         return sqlpf.verdict_for(res.rows[0][0])
     from provisa.federation.runtime import EngineCapability  # noqa: PLC0415

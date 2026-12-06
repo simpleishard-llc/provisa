@@ -17,7 +17,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from tests.bound_statements import native
+from tests.bound_statements import authored
 
 
 async def _run_in_thread(fn, *args):
@@ -103,7 +103,7 @@ async def test_direct_write_not_retried():
     pool.execute = AsyncMock(side_effect=ConnectionError("db down"))
 
     with pytest.raises(ConnectionError):
-        await execute_direct(pool, "src1", native("INSERT INTO t VALUES (1)"))
+        await execute_direct(pool, "src1", authored("INSERT INTO t VALUES (1)"))
 
     assert pool.execute.call_count == 1
 
@@ -128,7 +128,7 @@ async def test_direct_read_retries_on_connection_error():
         patch("provisa.executor.direct._retry_budget", return_value=10.0),
         patch("provisa.executor.direct._backoff_secs", return_value=0.0),
     ):
-        result = await execute_direct(pool, "src1", native("SELECT 1"))
+        result = await execute_direct(pool, "src1", authored("SELECT 1"))
 
     assert result.rows == [(1,)]
     assert len(calls) == 3

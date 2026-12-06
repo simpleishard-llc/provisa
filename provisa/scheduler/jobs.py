@@ -466,7 +466,9 @@ def _compact_signal(
     from provisa.observability.ops_trino import metadata_files_gone, metadata_missing
 
     def _rows(sql: str):
-        return engine.execute_engine_sync(sql, authorization=system_auth("scheduled job")).rows
+        return engine.execute_engine_sync(
+            engine.authored(sql), authorization=system_auth("scheduled job")
+        ).rows
 
     def _keys_under(bucket: str, prefix: str):
         for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
@@ -628,12 +630,16 @@ def _ensure_iceberg_table(
         f"({', '.join(col_defs)}) "
         f"WITH (partitioning = ARRAY[{', '.join(partition_cols)}], format = 'PARQUET')"
     )
-    engine.execute_engine_sync(create_ddl, authorization=system_auth("scheduled job"))
+    engine.execute_engine_sync(
+        engine.authored(create_ddl), authorization=system_auth("scheduled job")
+    )
     if signal == "traces":
         try:
             engine.execute_engine_sync(
-                f"ALTER TABLE otel.signals.{signal} "
-                f"SET PROPERTIES partitioning = ARRAY[{', '.join(partition_cols)}]",
+                engine.authored(
+                    f"ALTER TABLE otel.signals.{signal} "
+                    f"SET PROPERTIES partitioning = ARRAY[{', '.join(partition_cols)}]"
+                ),
                 authorization=system_auth("scheduled job"),
             )
         except Exception as exc:
@@ -758,7 +764,8 @@ def _execute_batch_inserts(
         over_chars = pending + len(rendered) > _MAX_INSERT_SQL_CHARS
         if values and (over_chars or len(values) >= batch_size):
             engine.execute_engine_sync(
-                prefix + ", ".join(values), authorization=system_auth("scheduled job")
+                engine.authored(prefix + ", ".join(values)),
+                authorization=system_auth("scheduled job"),
             )
             values = []
             pending = len(prefix)
@@ -766,7 +773,7 @@ def _execute_batch_inserts(
         pending += len(rendered) + 2
     if values:
         engine.execute_engine_sync(
-            prefix + ", ".join(values), authorization=system_auth("scheduled job")
+            engine.authored(prefix + ", ".join(values)), authorization=system_auth("scheduled job")
         )
 
 
@@ -823,7 +830,7 @@ async def reclaim_otel_storage() -> None:  # REQ-302, REQ-303
     )
 
     def _rows(sql: str):
-        return engine.execute_engine_sync(sql).rows
+        return engine.execute_engine_sync(engine.authored(sql)).rows
 
     def _unreadable(signal: str, keys_under) -> bool:
         # As compaction asks: the engine's probe, then the bucket, which the catalog's metadata
@@ -843,8 +850,10 @@ async def reclaim_otel_storage() -> None:  # REQ-302, REQ-303
             try:
                 await asyncio.to_thread(
                     engine.execute_engine_sync,
-                    f"ALTER TABLE otel.signals.{signal} EXECUTE {proc}"
-                    f"(retention_threshold => '{threshold}')",
+                    engine.authored(
+                        f"ALTER TABLE otel.signals.{signal} EXECUTE {proc}"
+                        f"(retention_threshold => '{threshold}')"
+                    ),
                     session_hints={f"{OTEL_CATALOG}.{hint}": threshold},
                 )
             except Exception:
@@ -854,7 +863,8 @@ async def reclaim_otel_storage() -> None:  # REQ-302, REQ-303
 def _insert_otel_iceberg(engine, signal: str, table: pa.Table, dt: datetime) -> None:
     """Create Iceberg table from schema and INSERT the rows (runs in thread, sync engine)."""
     engine.execute_engine_sync(
-        "CREATE SCHEMA IF NOT EXISTS otel.signals", authorization=system_auth("scheduled job")
+        engine.authored("CREATE SCHEMA IF NOT EXISTS otel.signals"),
+        authorization=system_auth("scheduled job"),
     )
 
     col_defs = _build_iceberg_col_defs(signal, table)
@@ -866,7 +876,8 @@ def _insert_otel_iceberg(engine, signal: str, table: pa.Table, dt: datetime) -> 
     # store this job writes, read where it writes them. They are not tables of a registered
     # source and have no replica, so nothing here passes the address seam (REQ-1912).
     _cols = engine.execute_engine_sync(
-        f"SHOW COLUMNS FROM otel.signals.{signal}", authorization=system_auth("scheduled job")
+        engine.authored(f"SHOW COLUMNS FROM otel.signals.{signal}"),
+        authorization=system_auth("scheduled job"),
     )
     engine_cols = {row[0].lower(): row[1].lower() for row in _cols.rows}
     table = _cast_table_to_physical_schema(signal, table, engine_cols)

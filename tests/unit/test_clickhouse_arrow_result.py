@@ -37,7 +37,7 @@ from provisa.core.ir_arrow import column_values, text_of
 from provisa.core.sync_pool import BlockingPool
 from provisa.executor.drivers.clickhouse import ClickHouseDriver
 from provisa.executor.result import ArrowResult, is_arrow
-from tests.bound_statements import native
+from tests.bound_statements import authored
 
 _UTC = "session_timezone = 'UTC'"
 
@@ -117,7 +117,7 @@ def _typed(rows: list[tuple]) -> list[tuple]:
 
 
 def _execute(sql: str, client: _ChdbClient | None = None) -> ArrowResult:
-    result = asyncio.run(_driver(client or _ChdbClient()).execute(native(sql)))
+    result = asyncio.run(_driver(client or _ChdbClient()).execute(authored(sql, "clickhouse")))
     assert is_arrow(result)
     assert isinstance(result, ArrowResult)
     return result
@@ -160,7 +160,7 @@ def test_a_statement_with_no_result_set_is_run_as_a_command():
 
     client = _Commands()
     result = asyncio.run(
-        _driver(client).execute(native("CREATE TABLE t (id Int64) ENGINE = Memory"))
+        _driver(client).execute(authored("CREATE TABLE t (id Int64) ENGINE = Memory", "clickhouse"))
     )
     assert not is_arrow(result)
     assert client.calls[0][:2] == ("query", "CREATE TABLE t (id Int64) ENGINE = Memory")
@@ -332,7 +332,7 @@ def test_a_streamed_read_gives_what_a_whole_read_gives():
     stream_client = _ChdbStreamClient({"max_block_size": "2"})
 
     async def read_stream() -> tuple[Any, list[pa.RecordBatch]]:
-        stream = await _driver(stream_client).open_stream(native(_AMBIGUOUS))
+        stream = await _driver(stream_client).open_stream(authored(_AMBIGUOUS, "clickhouse"))
         batches = []
         while (batch := await stream.fetch_arrow()) is not None:
             batches.append(batch)
@@ -351,7 +351,7 @@ def test_a_streamed_read_gives_what_a_whole_read_gives():
     # The row face of the stream gives the whole read's rows, typed alike.
     async def stream_rows() -> list[tuple]:
         stream = await _driver(_ChdbStreamClient({"max_block_size": "2"})).open_stream(
-            native(_AMBIGUOUS)
+            authored(_AMBIGUOUS, "clickhouse")
         )
         return await stream.fetch(100)
 
@@ -393,10 +393,10 @@ def test_a_keyed_fetch_and_a_replica_stream_convert_as_execute_does():
     hold the same table execute does: one conversion for every read path (REQ-2194)."""
     whole = _execute(_TEMPORALS).table
 
-    fetched = asyncio.run(_driver(_ChdbClient()).execute_arrow(native(_TEMPORALS)))
+    fetched = asyncio.run(_driver(_ChdbClient()).execute_arrow(authored(_TEMPORALS, "clickhouse")))
     assert fetched.equals(whole)
 
     stream_client = _ChdbStreamClient({"max_block_size": "2"})
-    batches = list(_driver(stream_client).iter_arrow_batches(native(_TEMPORALS)))
+    batches = list(_driver(stream_client).iter_arrow_batches(authored(_TEMPORALS, "clickhouse")))
     assert len(batches) == 3
     assert pa.Table.from_batches(batches).equals(whole)

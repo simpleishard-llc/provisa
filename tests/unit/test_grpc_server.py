@@ -22,11 +22,11 @@ import pytest
 from tests.sql_text import compiled_query
 from provisa.executor.result import QueryResult
 from provisa.grpc.server import ProvisaServicer, _nodes_field, _rpc_role
-from tests.bound_statements import native
+from tests.bound_statements import authored
 from tests.role_state import RoleState
 
 #: The DIRECT plan's statement as the terminal writes it for the source's driver (REQ-913).
-_ORDERS = native("SELECT id, amount FROM orders")
+_ORDERS = authored("SELECT id, amount FROM orders")
 
 
 class TestRpcRole:

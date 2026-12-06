@@ -277,9 +277,12 @@ async def fetch_schema_columns(
     if await unattached_source(state, source_id) is not None:
         return {}  # neither a driver nor a live attach of the engine lists its columns
     catalog = state.catalog_for(source_id)
-    res = await state.federation_engine.execute_engine(
-        f'SELECT table_name, column_name FROM "{catalog}".information_schema.columns '
-        f"WHERE table_schema = '{schema_name}' ORDER BY table_name, ordinal_position",
+    engine = state.federation_engine
+    res = await engine.execute_engine(
+        engine.authored(
+            f'SELECT table_name, column_name FROM "{catalog}".information_schema.columns '
+            f"WHERE table_schema = '{schema_name}' ORDER BY table_name, ordinal_position"
+        ),
         authorization=system_auth("catalog index"),
     )
     listed = {}
@@ -532,8 +535,10 @@ async def _index_source_once(
         catalog = state.catalog_for(source_id)
         try:
             res = await engine.execute_engine(
-                f'SELECT schema_name FROM "{catalog}".information_schema.schemata '
-                f"ORDER BY schema_name",
+                engine.authored(
+                    f'SELECT schema_name FROM "{catalog}".information_schema.schemata '
+                    f"ORDER BY schema_name"
+                ),
                 authorization=system_auth("catalog index"),
             )
             schemas = [row[0] for row in res.rows]
@@ -581,9 +586,11 @@ async def _index_source_once(
                 catalog = state.catalog_for(source_id)
                 try:
                     res = await engine.execute_engine(
-                        f'SELECT table_name FROM "{catalog}".information_schema.tables '
-                        f"WHERE table_schema = '{schema}' AND table_type = 'BASE TABLE' "
-                        f"ORDER BY table_name",
+                        engine.authored(
+                            f'SELECT table_name FROM "{catalog}".information_schema.tables '
+                            f"WHERE table_schema = '{schema}' AND table_type = 'BASE TABLE' "
+                            f"ORDER BY table_name"
+                        ),
                         authorization=system_auth("catalog index"),
                     )
                     table_names = [row[0] for row in res.rows]
