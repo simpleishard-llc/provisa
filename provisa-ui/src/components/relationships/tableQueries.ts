@@ -13,7 +13,9 @@
 // triples of its class's subjects, GraphQL reads its columns from its root field, REST reads its
 // root, gRPC calls its Query method, JSON:API reads its resources, and OData reads its entity set
 // (amended 2026-11-29). Each by the names the acting role is served and with a row limit; a surface
-// that does not serve the table to the role has no query.
+// that does not serve the table to the role has no query. MCP asks the Explore MCP chat to run the
+// SQL query with run_sql, wherever SQL is offered (REQ-1319, amended 2026-12-05: MCP on every
+// Query it row).
 //
 // A parameterized table's query carries each of its parameters (REQ-1986), in the syntax its
 // surface takes them: a ``_nf_`` condition in Cypher and SQL, a root-field argument in GraphQL,
@@ -24,6 +26,7 @@ import { rootKey, type MetaReader } from "../../api/metaGraph";
 import { quoteIdent, tableSqlRef } from "../../naming";
 import { parameterName } from "../nativeParams";
 import { explorerHandoff, type ExplorerHold } from "../../lib/explorerHandoff";
+import type { McpAsk } from "../commands/commandQueries";
 import { allPrefixes, compactIri, withUsedPrefixes, type SparqlVocabulary } from "../graph/sparql";
 import { grpcExample, grpcMethod } from "../../pages/data-products/tableExamples";
 import { SERVICE_ROOT } from "../../api/odata";
@@ -32,6 +35,7 @@ import { buildQueryUrl, EMPTY_QUERY } from "../../pages/odata/queryUrl";
 import {
   RELATIONSHIP_QUERY_LIMIT,
   RELATIONSHIP_SURFACES,
+  sqlMcpLink,
   type GraphSchemaDoc,
   type QueryLink,
   type RelationshipQueryTable,
@@ -206,10 +210,11 @@ export function tableGrpc(tb: TableQueryRef, reader: MetaReader): QueryLink | nu
 
 /** Each surface's query of ``tb`` as an Explore hand-off, in the order the relationship links
  * show them, run at once unless it carries parameters to fill in; a surface the role is not
- * served the table on is left out. */
+ * served the table on is left out. ``mcpAsk`` words the MCP chat's request. */
 export function tableQueryLinks(
   tb: TableQueryRef,
   surfaces: RelationshipSurfaces,
+  mcpAsk: McpAsk,
 ): { surface: RelationshipSurface; link: QueryLink }[] {
   const { reader, graph, vocabulary, odata } = surfaces;
   // A query carrying the table's parameter placeholders opens unrun for the user to fill them
@@ -222,9 +227,10 @@ export function tableQueryLinks(
     hold: ExplorerHold | null = params,
   ): QueryLink | null =>
     text === null ? null : { to, state: explorerHandoff(to, { [key]: text }, hold) };
+  const sql = reader ? tableSql(tb, reader) : null;
   const built: Record<RelationshipSurface, QueryLink | null> = {
     cypher: graph ? run("/graph", "query", tableCypher(tb, graph)) : null,
-    sql: reader ? run("/sql", "sql", tableSql(tb, reader)) : null,
+    sql: run("/sql", "sql", sql),
     // tableSparql writes no parameter placeholders, so nothing holds it.
     // SPARQL is offered wherever Cypher is (REQ-2252, amended 2026-11-29): a table the graph does
     // not serve gets neither.
@@ -239,6 +245,8 @@ export function tableQueryLinks(
     // An entity set is served only where it is read without arguments, so its read carries no
     // parameter placeholders and nothing holds it.
     odata: reader && odata ? run("/odata", "odataUrl", tableOData(tb, reader, odata), null) : null,
+    // The SQL read's parameter placeholders hold its MCP request in the chat's draft too.
+    mcp: sql === null ? null : sqlMcpLink(sql, mcpAsk, params),
   };
   return RELATIONSHIP_SURFACES.flatMap((surface) => {
     const link = built[surface];
@@ -396,17 +404,20 @@ export function tableAggregateGrpc(tb: AggregateQueryTable, reader: MetaReader):
 }
 
 /** Each surface's aggregate query of ``tb`` as an Explore hand-off, run at once, in the order the
- * table's links show them; a surface that does not serve the role its aggregates is left out. */
+ * table's links show them; a surface that does not serve the role its aggregates is left out.
+ * ``mcpAsk`` words the MCP chat's request. */
 export function tableAggregateLinks(
   tb: AggregateQueryTable,
   surfaces: RelationshipSurfaces,
+  mcpAsk: McpAsk,
 ): { surface: RelationshipSurface; link: QueryLink }[] {
   const { reader, graph, vocabulary } = surfaces;
   const run = (to: string, key: string, text: string | null): QueryLink | null =>
     text === null ? null : { to, state: explorerHandoff(to, { [key]: text }, null) };
+  const sql = reader ? tableAggregateSql(tb, reader) : null;
   const built: Record<RelationshipSurface, QueryLink | null> = {
     cypher: graph ? run("/graph", "query", tableAggregateCypher(tb, graph)) : null,
-    sql: reader ? run("/sql", "sql", tableAggregateSql(tb, reader)) : null,
+    sql: run("/sql", "sql", sql),
     sparql:
       graph && reader && vocabulary
         ? run("/sparql", "query", tableAggregateSparql(tb, graph, reader, vocabulary))
@@ -418,6 +429,7 @@ export function tableAggregateLinks(
     // The OData service serves no aggregate read ($apply is refused: provisa/api/odata/query.py
     // NOT_IMPLEMENTED), so no surface serves the role its aggregates over OData.
     odata: null,
+    mcp: sql === null ? null : sqlMcpLink(sql, mcpAsk, null),
   };
   return RELATIONSHIP_SURFACES.flatMap((surface) => {
     const link = built[surface];

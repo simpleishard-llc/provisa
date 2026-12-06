@@ -197,7 +197,9 @@ export function RelationshipQueryLinks({
   const { t } = useTranslation();
   return (
     <QueryLinkRow
-      links={relationshipQueryLinks(rel, surfaces)}
+      links={relationshipQueryLinks(rel, surfaces, (tool, args) =>
+        t("commandQuery.mcpAsk", { tool, args }),
+      )}
       labelOf={(surface) => t(`relationshipRow.queryLinks.${surface}`, { name })}
       heading={heading}
       testIdPrefix={testIdPrefix}

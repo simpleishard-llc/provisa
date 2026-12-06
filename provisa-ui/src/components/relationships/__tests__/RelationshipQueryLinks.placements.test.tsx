@@ -64,16 +64,22 @@ function routed(ui: ReactElement) {
 
 const opened = () => JSON.parse(screen.getByTestId("opened").textContent ?? "null");
 
+/** What each read the panel makes answers: the role's graph schema, the relationship's entity
+ * edges (REQ-2281: a related relationship whose ends resolve to no entity yields none), and the
+ * SPARQL vocabulary. */
+function served(url: string): unknown {
+  if (url === "/data/graph-schema") return GRAPH;
+  if (url.startsWith("/admin/entity-graph/relationships/"))
+    return { relation_kind: "related", relation_kind_confirmed: false, edges: null };
+  return VOCABULARY;
+}
+
 let role = 0;
 beforeEach(() => {
   vi.stubGlobal(
     "fetch",
     vi.fn((url: string) =>
-      Promise.resolve(
-        new Response(JSON.stringify(url === "/data/graph-schema" ? GRAPH : VOCABULARY), {
-          status: 200,
-        }),
-      ),
+      Promise.resolve(new Response(JSON.stringify(served(url)), { status: 200 })),
     ),
   );
   vi.mocked(metaReader).mockImplementation(() => Promise.resolve(reader()));
@@ -117,6 +123,7 @@ const SURFACE_NAMES: [string, string][] = [
   ["rest", "REST"],
   ["grpc", "gRPC"],
   ["jsonapi", "JSON:API"],
+  ["mcp", "MCP"],
 ];
 
 describe("the relationship detail panel", () => {
@@ -203,6 +210,20 @@ describe("the relationship detail panel", () => {
       state: {
         sql: 'select * from "sales"."orders" as s join "sales"."clients" as t on s."customer_id" = t."id" limit 25',
         autoRun: true,
+      },
+    });
+  });
+
+  it("opens the MCP chat asking it to run the join with run_sql, at once (REQ-1319)", async () => {
+    // Amended 2026-12-05: MCP on every Query it row, the same SQL as the SQL link.
+    routed(detail());
+    fireEvent.click(await screen.findByTestId("relationship-detail-query-mcp"));
+    const sql =
+      'select * from "sales"."orders" as s join "sales"."clients" as t on s."customer_id" = t."id" limit 25';
+    expect(opened()).toEqual({
+      to: "/explore",
+      state: {
+        mcpQuestion: `Call the run_sql tool with these arguments: ${JSON.stringify({ sql })}`,
       },
     });
   });

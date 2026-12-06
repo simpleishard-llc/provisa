@@ -66,6 +66,7 @@
       "grpc": "{{name}} को gRPC में पढ़ें",
       "jsonapi": "{{name}} को JSON:API में पढ़ें",
       "odata": "{{name}} को OData में पढ़ें",
+      "mcp": "{{name}} को MCP में पढ़ें",
       "surfaces": {
         "cypher": "Cypher",
         "sql": "SQL",
@@ -84,7 +85,8 @@
         "graphql": "{{name}} को GraphQL में गिनें",
         "rest": "{{name}} को REST में गिनें",
         "grpc": "{{name}} को gRPC में गिनें",
-        "jsonapi": "{{name}} को JSON:API में गिनें"
+        "jsonapi": "{{name}} को JSON:API में गिनें",
+        "mcp": "{{name}} को MCP में गिनें"
       }
     }
   }
