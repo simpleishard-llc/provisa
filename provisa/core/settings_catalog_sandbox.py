@@ -74,10 +74,13 @@ DECLARED: list[Setting] = [
         card="limits",
         type="int",
         effect="live",  # read when a sandbox is opened and on each request it serves
-        # REQ-2006, REQ-1600: a sandbox no request has reached for this long is deleted.
+        # REQ-2006, REQ-1600: a sandbox no request has reached for this long is deleted. 30
+        # minutes is the design's default (maintainer, 2026-12-06): each open sandbox holds a
+        # process and its control-DB connections, and at an hour idle visitors' sandboxes added
+        # to the template processes' load until the control DB starved (2026-12-05).
         req="REQ-2006",
         env="PROVISA_SANDBOX_IDLE_TTL",
-        default=3600,
+        default=1800,
         min=300,
         unit="seconds",
     ),
