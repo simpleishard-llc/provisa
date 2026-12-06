@@ -1918,7 +1918,7 @@ def governed_statement_is_current(
     )
 
 
-async def _entitlement_statement(tree: Any, gov_ctx: Any, state: Any) -> Any:
+def _entitlement_statement(tree: Any, gov_ctx: Any, state: Any) -> Any:
     """``tree`` with its views replaced by their definitions, for the entitlement rule (REQ-2219):
     a new tree, ``tree`` itself read and never changed (REQ-913); ``tree`` itself when no mask
     narrows this reader or there are no views."""
@@ -1927,7 +1927,7 @@ async def _entitlement_statement(tree: Any, gov_ctx: Any, state: Any) -> Any:
         return tree
     from provisa.mv.view_read import statement_as_read
 
-    return await _off_loop(statement_as_read, tree, view_map, state, gov_ctx)
+    return statement_as_read(tree, view_map, state, gov_ctx)
 
 
 async def _guard_complexity(
@@ -2129,7 +2129,7 @@ async def govern_statement(
 
     _outside = entitlement_violations(
         _parsed_input,
-        await _entitlement_statement(_parsed_input, gov_ctx, state),
+        _entitlement_statement(_parsed_input, gov_ctx, state),
         gov_ctx,
     )
     if _outside:
@@ -6410,7 +6410,7 @@ async def _govern_compiled(
 
     _outside = entitlement_violations(
         _compiled_tree,
-        await _entitlement_statement(_compiled_tree, gov_ctx, state),
+        _entitlement_statement(_compiled_tree, gov_ctx, state),
         gov_ctx,
     )
     if _outside:

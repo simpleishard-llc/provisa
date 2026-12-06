@@ -124,18 +124,17 @@ def test_the_entitlement_statement_is_a_tree_beside_the_one_given():  # REQ-2219
     assert statement_as_read(plain, _VIEWS, _STATE, gov) is plain
 
 
-@pytest.mark.asyncio
-async def test_the_pipeline_hands_the_entitlement_stage_its_tree(monkeypatch):  # REQ-2219
+def test_the_pipeline_hands_the_entitlement_stage_its_tree():  # REQ-2219
     from provisa.pgwire import _pipeline
 
     tree = _tree("SELECT * FROM views.v1")
     state = SimpleNamespace(view_sql_map=_VIEWS, mv_registry=_STATE.mv_registry)
     gov = GovernanceContext(table_map={})
     gov.entitlement_mask = frozenset()
-    expanded = await _pipeline._entitlement_statement(tree, gov, state)
+    expanded = _pipeline._entitlement_statement(tree, gov, state)
     assert "vault" in expanded.sql(dialect="postgres")
     gov.entitlement_mask = None
-    assert await _pipeline._entitlement_statement(tree, gov, state) is tree
+    assert _pipeline._entitlement_statement(tree, gov, state) is tree
 
 
 # -- end to end: the client's statement is parsed once --------------------------------------------
