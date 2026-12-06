@@ -80,9 +80,11 @@ def _table(nm: NodeMapping, alias: str) -> exp.Expression:  # pyright: ignore[re
 
 def _json(**pairs: exp.Expression) -> exp.JSONObject:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     return exp.JSONObject(
+        return_type=False,
+        encoding=False,
         expressions=[
             exp.JSONKeyValue(this=exp.Literal.string(k), expression=v) for k, v in pairs.items()
-        ]
+        ],
     )
 
 

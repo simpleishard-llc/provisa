@@ -109,7 +109,9 @@ def node_key_text(alias: str | None, nm: NodeMapping) -> exp.Expression:  # pyri
     text = parts[0]
     for part in parts[1:]:
         text = exp.DPipe(
-            this=exp.DPipe(this=text, expression=exp.Literal.string("|")), expression=part
+            safe=True,
+            this=exp.DPipe(safe=True, this=text, expression=exp.Literal.string("|")),
+            expression=part,
         )
     return text
 
@@ -120,7 +122,10 @@ def node_identity(alias: str | None, nm: NodeMapping) -> exp.Expression:  # pyri
     if is_session_node(nm):
         return _key_column(alias, IDENTITY_COLUMN)
     return exp.DPipe(
-        this=exp.DPipe(this=exp.Literal.string(nm.label), expression=exp.Literal.string("|")),
+        safe=True,
+        this=exp.DPipe(
+            safe=True, this=exp.Literal.string(nm.label), expression=exp.Literal.string("|")
+        ),
         expression=node_key_text(alias, nm),
     )
 
@@ -197,9 +202,13 @@ def path_edge_json(
     src_id_cast = node_key_text(src_alias, src_nm)
     tgt_id_cast = node_key_text(tgt_alias, tgt_nm)
     identity = exp.DPipe(
+        safe=True,
         this=exp.DPipe(
+            safe=True,
             this=exp.DPipe(
+                safe=True,
                 this=exp.DPipe(
+                    safe=True,
                     this=_type_value(rel_type),
                     expression=exp.Literal.string(":"),
                 ),
@@ -317,9 +326,13 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
         identity_first = tgt_key if is_reversed else src_key
         identity_second = src_key if is_reversed else tgt_key
         identity = exp.DPipe(
+            safe=True,
             this=exp.DPipe(
+                safe=True,
                 this=exp.DPipe(
+                    safe=True,
                     this=exp.DPipe(
+                        safe=True,
                         this=_type_value(rel_type),
                         expression=exp.Literal.string(":"),
                     ),
