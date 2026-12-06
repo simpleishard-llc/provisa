@@ -39,6 +39,7 @@ under ``named_demos_dir()`` -- a source checkout's, for development, and the bun
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import contextvars
 import re
 import threading
@@ -53,7 +54,7 @@ import yaml
 
 from provisa.api.errors import ApiError
 from provisa.api.sandbox_tier import TEMPLATE_PREFIX, is_template_org, template_org_id
-from provisa.core.connection_loop import CrossLoopLock
+from provisa.core.connection_loop import CrossLoopLock, run_on_own_thread
 
 # reference-convention: REQ-1858 -- a demo config's path to its own directory, not a secret
 _DEMO_DIR_REF = "${env:PROVISA_NAMED_DEMO_DIR}"
@@ -1364,7 +1365,14 @@ class TemplateBuilds:
             await self.run(at_once, prepare)
 
     async def run(self, at_once: int, prepare: Callable[[Any, bool], Awaitable[bool]]) -> None:
-        """Build every waiting template, ``at_once`` at a time."""
+        """Build every waiting template, ``at_once`` at a time.
+
+        Each worker runs on a thread and connection loop of its own (REQ-1882, run_on_own_thread),
+        never as a sibling task on this one: a connection loop runs ``asyncio.to_thread`` inline
+        and its control-plane and source calls block its thread, so workers sharing a loop held
+        each other's I/O. In the demo image build (Docker Image run 47685858884) the streaming
+        template's Kafka ListOffsets, answered at once by the broker, went unread for 40 s while
+        two templates built beside it, and its preparation failed (KafkaTimeoutError)."""
         import logging
 
         log = logging.getLogger(__name__)
@@ -1373,10 +1381,41 @@ class TemplateBuilds:
             self._starting = False
             self._workers += workers
 
-        tasks: set[asyncio.Task] = set()
+        loop = asyncio.get_running_loop()
+        tasks: set[asyncio.Future] = set()
+        # Each running worker's loop and task, so a cancellation of this run reaches it; once
+        # stopping, a worker that has not started yet does not.
+        running: set[tuple[asyncio.AbstractEventLoop, asyncio.Task]] = set()
+        guard = threading.Lock()
+        stopping = False
+
+        async def _worker() -> None:
+            task = asyncio.current_task()
+            assert task is not None  # run_on_own_thread runs it as its loop's task
+            me = (asyncio.get_running_loop(), task)
+            with guard:
+                if stopping:
+                    return
+                running.add(me)
+            try:
+                await _work()
+            finally:
+                with guard:
+                    running.discard(me)
+
+        def _launch(started: concurrent.futures.Future[None]) -> None:
+            tasks.add(asyncio.wrap_future(started, loop=loop))
 
         def _start_worker() -> None:
-            tasks.add(asyncio.ensure_future(_work()))
+            started = run_on_own_thread(_worker, name="demo-template-worker")
+            if threading.get_ident() == loop_thread:
+                _launch(started)
+            else:
+                # From a worker stepping aside: queued on this loop before that worker's own
+                # end is, so the wait below never finds the set empty in between.
+                loop.call_soon_threadsafe(_launch, started)
+
+        loop_thread = threading.get_ident()
 
         async def _work() -> None:
             while (waiting := self._next()) is not None:
@@ -1411,11 +1450,21 @@ class TemplateBuilds:
 
         for _ in range(workers):
             _start_worker()
-        while tasks:
-            done, _pending = await asyncio.wait(set(tasks))
-            tasks.difference_update(done)
-            for task in done:
-                task.result()
+        try:
+            while tasks:
+                done, _pending = await asyncio.wait(set(tasks))
+                tasks.difference_update(done)
+                for task in done:
+                    task.result()
+        except asyncio.CancelledError:
+            # This run is stopped (shutdown_background): so is each worker, at its next await,
+            # as a sibling task on this loop was.
+            with guard:
+                stopping = True
+                stopped = list(running)
+            for worker_loop, worker in stopped:
+                worker_loop.call_soon_threadsafe(worker.cancel)
+            raise
 
 
 #: The place in the build queue of the template its worker is preparing (TemplateBuilds.run):
