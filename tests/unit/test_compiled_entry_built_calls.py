@@ -26,7 +26,7 @@ from __future__ import annotations
 import duckdb
 import sqlglot.expressions as exp
 
-from provisa.compiler.params import with_params
+from provisa.compiler.params import bound_statement
 from provisa.compiler.sql_validator import calls_as_read
 from provisa.cypher.parser import parse_cypher
 from provisa.gql.label_map import CypherLabelMap
@@ -39,7 +39,7 @@ _EMPTY = CypherLabelMap(nodes={}, relationships={})
 
 def _translated(query: str) -> exp.Expr:
     sql_ast, _, _ = cypher_to_sql(parse_cypher(query), _EMPTY, {})
-    return with_params(sql_ast, [])
+    return sql_ast
 
 
 def test_a_built_call_is_the_node_a_parse_reads():
@@ -76,7 +76,9 @@ async def test_a_nested_map_member_the_translator_built_runs_on_duckdb(monkeypat
     monkeypatch.setattr(app_mod, "state", state, raising=False)
     statement = _translated("WITH {name: {name2: 'baz'}} AS m RETURN m.name.name2 AS v")
     assert "JSON_EXTRACT_SCALAR" in {a.name.upper() for a in statement.find_all(exp.Anonymous)}
-    governed = await _pipeline._govern_compiled(statement, "analyst", state, {}, sdl_joins=False)
+    governed = await _pipeline._govern_compiled(
+        bound_statement(statement, []), "analyst", state, {}, sdl_joins=False
+    )
     lowered = duckdb_lowered(governed.governed_tree.copy(), generated=True)
     assert duckdb.sql(lowered.sql(dialect="duckdb")).fetchall() == [("baz",)]
 
@@ -94,7 +96,9 @@ async def test_a_built_scalar_subquery_keeps_its_result_column_name(monkeypatch)
     monkeypatch.setattr(app_mod, "state", state, raising=False)
     statement = _translated("RETURN duration({days: 14, hours: 16}) AS _n0_dur, 1 AS _n1_x")
     assert isinstance(statement.selects[0], exp.Subquery)  # the built shape, not a parse's
-    governed = await _pipeline._govern_compiled(statement, "analyst", state, {}, sdl_joins=False)
+    governed = await _pipeline._govern_compiled(
+        bound_statement(statement, []), "analyst", state, {}, sdl_joins=False
+    )
     tree = governed.governed_tree.copy()
     name_as_postgres(tree)
     assert tree.named_selects == ["_n0_dur", "_n1_x"]
@@ -110,6 +114,8 @@ async def test_a_list_comprehension_the_translator_built_runs_on_duckdb(monkeypa
     monkeypatch.setattr(app_mod, "state", state, raising=False)
     statement = _translated("RETURN [x IN [1, 2] | x + 1] AS r")
     assert statement.find(exp.Anonymous) is not None  # the built shape, not a parse's
-    governed = await _pipeline._govern_compiled(statement, "analyst", state, {}, sdl_joins=False)
+    governed = await _pipeline._govern_compiled(
+        bound_statement(statement, []), "analyst", state, {}, sdl_joins=False
+    )
     lowered = duckdb_lowered(governed.governed_tree.copy(), generated=True)
     assert duckdb.sql(lowered.sql(dialect="duckdb")).fetchall() == [([2, 3],)]

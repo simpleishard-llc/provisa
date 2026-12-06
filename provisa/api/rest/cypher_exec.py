@@ -95,7 +95,7 @@ async def _execute_call_body(
     from provisa.compiler.sql_rewrite import make_semantic_sql
     from provisa.compiler.directives import NO_CACHE_HINT
     from provisa.pgwire._pipeline import _govern_and_route_compiled
-    from provisa.compiler.params import with_params
+    from provisa.compiler.params import bound_statement
     from provisa.cypher.params import bind_params
 
     sql_ast, ordered_params, graph_vars = cypher_to_sql(call_body, label_map, params)
@@ -105,7 +105,7 @@ async def _execute_call_body(
 
     plan = await _govern_and_route_compiled(
         # REQ-913: the semantic statement as the translator built it, with its values.
-        with_params(make_semantic_sql(sql_ast, ctx), resolved_params),
+        bound_statement(make_semantic_sql(sql_ast, ctx), resolved_params),
         role_id,
         # A CALL body is one fragment of a composed result, never a cache entry of its own.
         cache_hint=NO_CACHE_HINT,

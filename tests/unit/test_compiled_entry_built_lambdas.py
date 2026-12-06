@@ -26,7 +26,7 @@ import pytest
 import sqlglot
 import sqlglot.expressions as exp
 
-from provisa.compiler.params import with_params
+from provisa.compiler.params import bound_statement
 from provisa.compiler.sql_validator import READ, lambdas_as_read
 from provisa.cypher.parser import parse_cypher
 from provisa.gql.label_map import CypherLabelMap
@@ -39,7 +39,7 @@ _EMPTY = CypherLabelMap(nodes={}, relationships={})
 
 def _translated(query: str) -> exp.Expr:
     sql_ast, _, _ = cypher_to_sql(parse_cypher(query), _EMPTY, {})
-    return with_params(sql_ast, [])
+    return sql_ast
 
 
 def test_a_member_of_a_lambda_s_variable_is_read_as_a_parse_reads_it():
@@ -84,7 +84,9 @@ async def test_a_lambda_over_maps_the_translator_built_is_governed_and_runs(
     state = _fake_pipeline_state(tables=[_ORDERS_TABLE_DICT])
     monkeypatch.setattr(app_mod, "state", state, raising=False)
     statement = _translated(query)
-    governed = await _pipeline._govern_compiled(statement, "analyst", state, {}, sdl_joins=False)
+    governed = await _pipeline._govern_compiled(
+        bound_statement(statement, []), "analyst", state, {}, sdl_joins=False
+    )
     lowered = duckdb_lowered(governed.governed_tree.copy(), generated=True)
     assert duckdb.sql(lowered.sql(dialect="duckdb")).fetchall() == expected
 
