@@ -1,3 +1,13 @@
+# Copyright (c) 2026 SimpleIsHard LLC
+# Canary: 93141b1d-07df-4ef2-8186-aa0f3dc191f5
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
 """REQ-2281 rule 3 (amended 2026-12-06, A HIERARCHY WITHIN ONE TERM): a PART_OF term edge may run
 from a term to itself, stating a hierarchy among its own members (a customer CHILD_OF its parent
 customer). It is the only term edge allowed from a term to itself; every other self-edge is
