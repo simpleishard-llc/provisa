@@ -155,10 +155,16 @@ def org_path(*parts: str, org_id: str | None = None) -> Path:
     return path
 
 
+#: The org folder's directory of node subtrees, ``nodes/<node id>``: what one process on one node
+#: keeps (a connector server's run directory linked to this machine's bundle cache, spools,
+#: temporary files). Never part of a template export (provisa.core.template_export).
+NODES = "nodes"
+
+
 def node_path(*parts: str, org_id: str | None = None) -> Path:
     """A directory under this node's own subtree of the org's folder, made if it is not there:
     what one process keeps, never written by another node sharing the mount."""
-    return org_path("nodes", node_id(), *parts, org_id=org_id)
+    return org_path(NODES, node_id(), *parts, org_id=org_id)
 
 
 def org_tmp(org_id: str | None = None) -> Path:

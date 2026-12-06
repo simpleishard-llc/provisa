@@ -30,7 +30,10 @@ An export is one directory:
 ``admin/<table>.copy``
     the org's rows of each platform-registry table that names it.
 ``folder.tar``
-    the org's folder (its DuckDB store, code, model repository and files).
+    the org's folder (its DuckDB store, code, model repository and files), less its node subtrees
+    (``nodes/<node id>``, provisa.core.org_files.NODES): what one process on one node keeps, such
+    as a connector server's run directory linked into that machine's bundle cache. The importing
+    node makes its own when its runtime starts.
 
 What an export does not carry: the org's vault and encryption key (:data:`NOT_CARRIED`), which are
 sealed under the deployment's own key; the importer seeds the demo's declared secrets again
@@ -48,6 +51,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from provisa.core.db import _validate_org_id
+from provisa.core.org_files import NODES
 
 if TYPE_CHECKING:
     from provisa.core.database import Database
@@ -348,8 +352,7 @@ async def export_template(
             else:
                 path.unlink()
 
-    with tarfile.open(out / FOLDER, "w") as tar:
-        tar.add(folder, arcname=".")
+    pack_folder(folder, out / FOLDER)
     export = TemplateExport(org_id, version, schemas, tables, admin, sequences)
     export.write(out)
     return export
@@ -430,14 +433,45 @@ async def import_template(
         for env in await list_envs(platform, org_id):
             await create_org_role(conn, org_id, env=env["name"])
 
+    unpack_folder(src / FOLDER, folder, org_id=org_id)
+    return export
+
+
+def _node_local(name: str) -> bool:
+    """Whether tar member ``name`` (``./``-relative) is a node subtree or under one."""
+    parts = Path(name).parts
+    if parts and parts[0] == ".":
+        parts = parts[1:]
+    return bool(parts) and parts[0] == NODES
+
+
+def pack_folder(folder: Path, archive: Path) -> None:
+    """Write org folder ``folder`` to tar ``archive``, less its node subtrees (:data:`NODES`):
+    each is one node's process state, linked into that machine's bundle cache by absolute path."""
+
+    def _carried(member: tarfile.TarInfo) -> tarfile.TarInfo | None:
+        # None leaves the member, and so a directory's whole subtree, out of the archive.
+        return None if _node_local(member.name) else member
+
+    with tarfile.open(archive, "w") as tar:
+        tar.add(folder, arcname=".", filter=_carried)
+
+
+def unpack_folder(archive: Path, folder: Path, *, org_id: str) -> None:
+    """Unpack tar ``archive`` into new org folder ``folder``. Refused by name when it holds
+    anything but files, directories and links, or a node subtree (:data:`NODES`)."""
     folder.mkdir(mode=0o700, parents=True)
-    with tarfile.open(src / FOLDER) as tar:
+    with tarfile.open(archive) as tar:
         members = tar.getmembers()
         for member in members:
             if not (member.isfile() or member.isdir() or member.issym()):
                 raise TemplateExportError(
-                    f"template {org_id}'s folder in {src} holds {member.name!r}, not a file"
+                    f"template {org_id}'s folder in {archive} holds {member.name!r}, not a file"
+                )
+            if _node_local(member.name):
+                raise TemplateExportError(
+                    f"template {org_id}'s folder in {archive} holds {member.name!r}, one node's "
+                    "own state, which an export never carries"
                 )
         # The data filter refuses a member, or a link, that leaves the folder.
         tar.extractall(folder, members=members, filter="data")
-    return export
