@@ -12,7 +12,7 @@ Rules on this page: 411, of which 269 are only the name of a rewrite function. A
 
 The rows below are made on the Conformance (functions) legs of Oracle: `oracle` on gvenzl/oracle-free@sha256:48a3d9db7fa7c2a2fdbdf5fff7502c93e807349a2d625718fe61668cc3daa844. They were last verified by run 46338523532 at 315dabb20f, on oracle. Each row prints this provenance, read from scripts/conformance/function_legs.yaml and scripts/conformance/expected/functions.json, never written by hand.
 
-288 of the grid's 650 features are native on Oracle and left out.
+290 of the grid's 652 features are native on Oracle and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: oracle. Verified on: oracle, last by run 46338523532 at 315dabb20f.</em></td><td><pre><code>array_ndims($a::anyarray)

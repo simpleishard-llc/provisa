@@ -29,7 +29,7 @@ pytestmark = pytest.mark.unit
 
 def _lifted(sql: str) -> str | None:
     """The time a statement's one argument-bearing reference says (provisa.mv.time_travel)."""
-    from provisa.mv.time_travel import lift
+    from tests.sql_text import lift
 
     _, travel = lift(sql, lambda _table: "bitemporal")
     return travel.at("p")

@@ -164,7 +164,7 @@ def test_every_reader_is_served_from_its_regions_copy_never_its_inputs(
     """The copy holds what an administrator in its region may see; a reader here reads it with
     the view's own rules on it — not the view's SQL over inputs read here."""
     from provisa.compiler.stage2 import GovernanceContext
-    from tests.helpers import semantic_statement_sql as semantic_statement
+    from provisa.mv.view_read import semantic_statement
     from tests.sql_text import unnarrowed_view_bodies
 
     state = _state(eu_state_db, _Backend(), monkeypatch)
@@ -189,7 +189,7 @@ def test_a_readers_rules_are_not_held_to_the_inputs_of_another_regions_view(
     but not its inputs -- an insider reviewer reading EU mail scored in the EU -- was refused the
     view's own join and every input column it reads."""
     from provisa.compiler.stage2 import GovernanceContext
-    from tests.helpers import semantic_statement_sql as semantic_statement
+    from provisa.mv.view_read import semantic_statement
 
     state = _state(eu_state_db, _Backend(), monkeypatch)
     view_sql_map = {

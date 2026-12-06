@@ -34,6 +34,7 @@ import hmac
 import os
 import time
 import urllib.parse
+from typing import Any
 from unittest.mock import MagicMock
 
 import httpx
@@ -1296,14 +1297,16 @@ def rest_same_governance_as_graphql(shared_data):
         federation_engine=None,
     )
 
-    def _governed(sql: str, role_id: str) -> str:
+    def _governed(compiled: Any, role_id: str) -> str:
         return asyncio.run(
-            _pipeline._govern_compiled(sql, role_id, state, {}, sdl_joins=True)
+            _pipeline._govern_compiled(
+                compiled.bound_statement([]), role_id, state, {}, sdl_joins=True
+            )
         ).governed_sql
 
     for name, compiled in (("REST", rest_compiled), ("GraphQL", direct_compiled)):
-        filtered = _governed(compiled.sql, "filtered")
-        unfiltered = _governed(compiled.sql, "unfiltered")
+        filtered = _governed(compiled, "filtered")
+        unfiltered = _governed(compiled, "unfiltered")
         assert "amount" in filtered and "> 100" in filtered, (
             f"{name}: the role's row filter must be in the governed statement, got {filtered}"
         )

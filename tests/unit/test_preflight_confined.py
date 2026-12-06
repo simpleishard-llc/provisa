@@ -180,17 +180,14 @@ def _ctx(**fields) -> NodeContext:
 
 
 class _Engine(RendersTrees):
-    """An engine that streams ``batches`` for every input; each input's read is written as its
-    tree in the engine's dialect (REQ-913)."""
+    """An engine that streams ``batches`` for every input; its physical tree and rendering are
+    :class:`RendersTrees` (REQ-913)."""
 
     name = "test-engine"
     dialect = "duckdb"
 
     def __init__(self, batches):
         self._batches = batches
-
-    def address_replicas(self, sql):
-        return sql
 
     def require(self, cap) -> None:
         assert cap is EngineCapability.ARROW_STREAM

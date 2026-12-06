@@ -231,6 +231,20 @@ def test_no_ttl_at_either_level_is_live(source_type):
 # -- the schema build names each built-in source to the attach -------------------------------------
 
 
+@pytest.fixture()
+def saved(tmp_path, monkeypatch):
+    """The org's folder ready on this node, as every build of its runtime makes it before the
+    schema build (REQ-1992: app._load_and_build, the org runtime build, the sandbox open), with
+    the code ``api-src``'s save wrote in it (builtin.write): ``_BUILTIN_MAPPING`` records it."""
+    from provisa.codesource import builtin
+    from provisa.core import org_files
+
+    monkeypatch.setattr(org_files, "data_dir", lambda: tmp_path / "data")
+    org_files.folder("acme").mkdir(parents=True)
+    (builtin.code_directory("acme", "api-src") / "source.py").write_text("# as its save wrote\n")
+
+
+@pytest.mark.usefixtures("saved")
 @pytest.mark.parametrize("source_type", BUILTINS)
 async def test_the_schema_build_names_a_builtin_source_with_its_code(source_type, monkeypatch):
     asked: list = []
@@ -253,6 +267,29 @@ async def test_the_schema_build_names_a_builtin_source_with_its_code(source_type
     await attach.prepare(_state(source_type, connector))
     assert asked == [("api-src", source_type, "ctx")]
     assert connector.dev_source("api-src").schemas == source_type
+
+
+@pytest.mark.parametrize("source_type", BUILTINS)
+async def test_a_schema_build_before_the_org_folder_is_ready_is_refused_by_name(
+    source_type, tmp_path, monkeypatch
+):
+    """A built-in's code is read from its org's folder, which the runtime's build makes ready
+    before its schema build: a schema build without it is refused by name, nothing written
+    elsewhere and nothing prepared."""
+    from provisa.core import org_files
+
+    async def _context_for(_state):
+        return "ctx"
+
+    async def _prepare(*_a):
+        raise AssertionError("nothing is prepared without the org's folder")
+
+    monkeypatch.setattr(org_files, "data_dir", lambda: tmp_path / "data")
+    monkeypatch.setattr("provisa.codesource.source.context_for", _context_for)
+    monkeypatch.setattr("provisa.codesource.source.prepare", _prepare)
+    with pytest.raises(org_files.OrgFolderUnavailable):
+        await attach.prepare(_state(source_type, DuckDBCodeHostConnector(source_type)))
+    assert not org_files.folder("acme").exists()
 
 
 # -- the API cache of an attached built-in -------------------------------------------------------

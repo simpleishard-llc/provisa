@@ -125,6 +125,10 @@ class GovernanceContext:  # REQ-263, REQ-264, REQ-265
     # column (by physical name) -> that JSON column and the keys into it (sql_types.stored_path).
     # The governed relation reads such a table as its source stores it (_read_stored).
     stored_paths: dict[int, dict[str, tuple[str, list[str]]]] = field(default_factory=dict)
+    # REQ-2378: per table, its computed columns in their order, each with its expression over the
+    # table's physical columns (compiler.computed_expand.expanded). The governed relation projects
+    # each one the role is served every input of, computed from the inputs as the role reads them.
+    computed_columns: dict[int, list[tuple[str, exp.Expr]]] = field(default_factory=dict)  # pyright: ignore[reportPrivateImportUsage]
     # REQ-039, REQ-1942: the write the statement last governed with this context, admitted (its
     # grant's rows and the role's U or D rule in its WHERE) as the role wrote it, before what it
     # reads was moved over the governed relation; None for a read. A Reversible environment keeps
@@ -495,6 +499,17 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
             and extracts_paths(_source_type_by_tid[table_id], tbl.get("table_name", str(table_id)))
         ):
             gov.stored_paths[table_id] = {n: stored_path(n, p) for n, p in paths.items()}
+        # REQ-2378: a table dict built with no computed columns (Table.computed_columns defaults
+        # to none; fetch_tables always reads them) has none.
+        computed = tbl.get("computed_columns")
+        if computed:
+            from provisa.compiler.computed_expand import expanded
+
+            gov.computed_columns[table_id] = expanded(
+                tbl.get("table_name", str(table_id)),
+                computed,
+                [c["column_name"] for c in cols if not c.get("native_filter_type")],
+            )
         embeddings = {
             c["column_name"]: c["embedding_model"]
             for c in cols
@@ -1156,6 +1171,9 @@ def _governed_relation(
     projections: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
     columns: list[tuple[str, str]] = []
     hidden: set[str] = set()
+    # REQ-2378: each projected column's value as the role reads it, by physical name: what a
+    # computed column of the table is computed from.
+    read_as: dict[str, exp.Expr] = {}  # pyright: ignore[reportPrivateImportUsage]
     names = iter(renamed)
     for physical, dtype in gov_ctx.all_columns.get(tid, []):
         served = _served(gov_ctx, tid, physical)
@@ -1178,8 +1196,27 @@ def _governed_relation(
             value = mask_expression(rule, value, mask_type)
         projections.append(exp.alias_(value, out, quoted=True))
         columns.append((out, physical))
+        read_as[physical] = value
         if not served:
             hidden.add(physical)
+    for name, expression in _computed_named(tbl, alias, tid, gov_ctx):
+        computed = _computed_value(expression, read_as, hidden, tid, name, view_body)
+        if computed is None:
+            continue
+        value, unserved = computed
+        as_named = next(names, None)
+        out = (
+            name
+            if as_named is None
+            else as_named.name
+            if as_named.quoted
+            else as_named.name.lower()
+        )
+        projections.append(exp.alias_(value, out, quoted=True))
+        columns.append((out, name))
+        read_as[name] = value
+        if unserved:
+            hidden.add(name)
     extra = list(names)
     if extra:
         raise ValueError(
@@ -1224,6 +1261,53 @@ def _governed_relation(
         _read_stored(relation.this, tbl, tid, gov_ctx)
     tbl.replace(relation)
     return relation
+
+
+def _computed_named(
+    tbl: exp.Table, alias: str, tid: int, gov_ctx: GovernanceContext
+) -> list[tuple[str, exp.Expr]]:  # pyright: ignore[reportPrivateImportUsage]  # REQ-2378
+    """The computed columns of table ``tid`` the statement holding ``tbl`` reads: each it names,
+    under ``alias`` or unqualified, or every one where it reads a star (``*``, ``alias.*``). One it
+    does not read is not projected, so it is neither computed nor judged where it is computed
+    (transpiler.computed_pushdown)."""
+    computed = gov_ctx.computed_columns.get(tid)
+    if not computed:
+        return []
+    root = tbl.root()
+    if any(not isinstance(star.parent, exp.Count) for star in root.find_all(exp.Star)):
+        return computed
+    alias_folded = alias.lower()
+    named = {
+        c.name.lower()
+        for c in root.find_all(exp.Column)
+        if not c.table or c.table.lower() == alias_folded
+    }
+    return [(name, tree) for name, tree in computed if name.lower() in named]
+
+
+def _computed_value(
+    expression: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    read_as: dict[str, exp.Expr],  # pyright: ignore[reportPrivateImportUsage]
+    hidden: set[str],
+    tid: int,
+    name: str,
+    view_body: bool,
+) -> tuple[exp.Expr, bool] | None:  # pyright: ignore[reportPrivateImportUsage]  # REQ-2378
+    """Computed column ``name`` of table ``tid`` as its governed relation projects it: its
+    ``expression`` over each input's value as the role reads it (``read_as``, masked where the
+    input is), marked (transpiler.computed_pushdown) for the router and EXPLAIN, and whether the
+    reader is not served it (an input is hidden, read only inside a view body). None where an
+    input is not in the relation: the role is not served it, outside a view body."""
+    from provisa.compiler.computed_expand import projected
+    from provisa.transpiler.computed_pushdown import mark
+
+    value = projected(expression, read_as.get)
+    if value is None:
+        return None
+    unserved = any(c.name in hidden for c in expression.find_all(exp.Column))
+    if unserved and not view_body:
+        return None
+    return mark(value, tid, name), unserved
 
 
 def _read_stored(body: exp.Expr, tbl: exp.Table, tid: int, gov_ctx: GovernanceContext) -> None:  # pyright: ignore[reportPrivateImportUsage]  # REQ-151, REQ-152
@@ -1824,13 +1908,21 @@ def _judge_view_selects(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # 
                     col.replace(null)
 
 
-def unmark_views(
-    tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
-) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]  # REQ-039, REQ-913
-    """The statement ``tree`` -- whose views were expanded marked
-    (``view_read.semantic_statement``), left as it is -- without the marks, as a tree of its own:
-    the statement every use other than governance reads, so the mark is never logged, audited or
-    keyed on."""
+def unmark_views(sql: str | exp.Expr) -> str:  # pyright: ignore[reportPrivateImportUsage]  # REQ-039, REQ-913
+    """``sql`` -- a statement whose views were expanded marked (``view_read.semantic_statement``)
+    -- without the marks: the text every use other than governance reads, so the mark is never
+    logged, audited or keyed on. A tree (``view_read.semantic_trees``) is read, never changed:
+    its copy is unmarked; text is read once."""
+    from provisa.compiler.view_expand import statement_tree
+
+    if isinstance(sql, exp.Expr):
+        return unmarked_tree(sql).sql(dialect="postgres")
+    return _unmark_views(statement_tree(sql)).sql(dialect="postgres")
+
+
+def unmarked_tree(tree: exp.Expr) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]  # REQ-039, REQ-913
+    """:func:`unmark_views` of a statement tree (``view_read.semantic_trees``), as a tree: a new
+    statement without the marks; ``tree`` is read, never changed."""
     return _unmark_views(tree.copy())
 
 
@@ -2941,16 +3033,31 @@ def apply_governance(
     """
     from provisa.observability.stage_trace import trace_stage
 
-    trace_stage("govern.in", sql)
-    # REQ-913: the statement as its caller wrote it, read once here; the pipeline governs its own
-    # tree (:func:`govern`) and never comes through this text form.
-    from provisa.compiler.view_expand import marks_withheld, parse_marked
-
-    with marks_withheld():  # REQ-039: an error governing a marked statement names no mark
-        tree = govern(parse_marked(sql), gov_ctx, session_vars, params)
-    governed = tree.sql(dialect="postgres")
+    governed = governed_tree(sql, gov_ctx, session_vars, params).sql(dialect="postgres")
     trace_stage("govern.out", governed)
     return governed
+
+
+def governed_tree(
+    sql: str | exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    gov_ctx: GovernanceContext,
+    session_vars: dict[str, str] | None = None,
+    params: list | None = None,
+) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]  # REQ-039, REQ-913
+    """:func:`apply_governance` of a statement -- one whose views may be expanded in it, marked
+    (REQ-039) -- as a tree: the governed statement the pipeline carries on. A tree
+    (``view_read.semantic_trees``) is governed in place, its ``govern.in`` traced by its caller
+    as :func:`govern`'s callers trace theirs; text is traced and read once."""
+    from provisa.compiler.view_expand import marks_withheld, statement_tree
+
+    if isinstance(sql, str):
+        from provisa.observability.stage_trace import trace_stage
+
+        trace_stage("govern.in", sql)
+    with marks_withheld():  # REQ-039: an error governing a marked statement names no mark
+        # REQ-913: the statement as the client (or a compiler stage) wrote it, read once here
+        # when it is handed over as text.
+        return govern(statement_tree(sql), gov_ctx, session_vars, params)
 
 
 def govern(

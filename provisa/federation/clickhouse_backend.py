@@ -32,6 +32,13 @@ class ClickHouseBackend(NativeEngineBackend):
 
     bind_style = TYPED_PARAMETERS
 
+    @property
+    def engine_kind(self) -> str:
+        """The ClickHouse product this engine was selected as (REQ-2236, amended 2026-12-05):
+        ``clickhouse`` (chDB) or ``clickhouse-server``. Both are built by one builder with one
+        native store, so the store cannot tell them apart; the selection key can."""
+        return self.engine.selected_key
+
     def _driver_errors(
         self,
     ) -> tuple[tuple[type[BaseException], ...], tuple[type[BaseException], ...]]:
@@ -91,14 +98,13 @@ class ClickHouseBackend(NativeEngineBackend):
         config = redirect.RedirectConfig.from_env()
         redirect.ensure_results_bucket_sync(config)
         target = result_sink.new_target(config)
-        select = self.bound_physical(physical, values)
+        insert = self.bound_physical(physical, values, wrap=result_sink.clickhouse_insert)
         clickhouse = self._runtime_for(state).connection
-        insert_sql, store = result_sink.clickhouse_insert(select.text, target, config)
         # A statement written with no values names no parameter of its own.
-        named = select.parameters if select.values else {}
+        named = insert.parameters if insert.values else {}
         if not isinstance(named, dict):
             raise TypeError(f"a ClickHouse statement's values are by name, not {type(named)}")
-        clickhouse.command(insert_sql, {**named, **store})
+        clickhouse.command(insert.text, {**named, **result_sink.clickhouse_store(target, config)})
         counted, _names = clickhouse.query(*result_sink.clickhouse_count(target, config))
         return {"s3_prefix": target.s3_prefix, "row_count": int(counted[0][0])}
 

@@ -23,8 +23,8 @@ import pytest
 from psycopg import pq
 
 from provisa.federation import duckdb_pg_scalars as scalars
-from provisa.pgwire.catalog_pg17 import TYPES
-from provisa.pgwire.catalog_pg17_overloads import FUNCTION_OVERLOADS
+from provisa.pgcatalog_core.pg17 import TYPES
+from provisa.pgcatalog_core.pg17_overloads import FUNCTION_OVERLOADS
 from tests.unit.pgwire.pg17_answers import RECORDED
 from tests.unit.pgwire.pg17_signatures import SIGNATURES
 from tests.unit.pgwire.test_type_conversions import conn, pgwire  # noqa: F401

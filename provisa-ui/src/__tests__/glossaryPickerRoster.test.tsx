@@ -31,6 +31,7 @@ vi.mock("../api/glossary", async (importOriginal) => ({
   fetchGlossaryTerm: vi.fn(),
   fetchGlossaryFindings: vi.fn(async () => []),
   listTermTables: vi.fn(async () => []),
+  listClassTables: vi.fn(async () => []),
   fetchAppliedHistory: vi.fn(async () => ({
     retired_in: null,
     as_of: null,

@@ -66,12 +66,27 @@ def _col(name: str, table: str | None = None) -> exp.Column:
     )
 
 
-def _bar(expr: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+def concat(*parts: exp.Expr) -> exp.Expr:  # REQ-913
+    """``parts`` joined by ``||`` as a parse of their text reads the join: left to right, a part
+    that is itself a join spliced in (``a || (b || c)`` is written ``a || b || c``, which a parse
+    reads as ``(a || b) || c``), each ``||`` safe as PostgreSQL's reader takes it. Every engine
+    then writes the built join as it writes the parse (Trino's nested CONCAT)."""
+    operands = [operand for part in parts for operand in _joined(part)]
+    out = operands[0]
+    for operand in operands[1:]:
+        out = exp.DPipe(safe=True, this=out, expression=operand)
+    return out
+
+
+def _joined(expr: exp.Expr) -> list[exp.Expr]:
+    if isinstance(expr, exp.DPipe):
+        return [*_joined(expr.this), *_joined(expr.expression)]
+    return [expr]
+
+
+def _bar(expr: exp.Expr) -> exp.Expr:
     """``|expr|``: one relationship of a trail, delimited so one id never matches inside another."""
-    return exp.DPipe(
-        this=exp.DPipe(this=exp.Literal.string("|"), expression=expr),
-        expression=exp.Literal.string("|"),
-    )
+    return concat(exp.Literal.string("|"), expr, exp.Literal.string("|"))
 
 
 def _hops(
@@ -102,7 +117,7 @@ def _hops(
             _col("rel_id", "_r"),
             exp.alias_(_col(start, "_r"), "a", quoted=True),
             exp.alias_(_col(end, "_r"), "b", quoted=True),
-        ).from_(exp.alias_(relation.copy(), "_r"))
+        ).from_(exp.alias_(relation.copy(), "_r", table=True))
         if objects is not None:
             step = _with_objects(step, objects, forward=start == "from_id")
         if types is not None:
@@ -227,19 +242,25 @@ def _labels_of(nm: NodeMapping) -> exp.Expression:  # pyright: ignore[reportPriv
     if held is not None:
         return held
     return exp.Cast(
-        this=exp.Array(expressions=[exp.Literal.string(nm.label)]), to=_TEXT_LIST.copy()
+        this=exp.Array(value_constructor=False, expressions=[exp.Literal.string(nm.label)]),
+        to=_TEXT_LIST.copy(),
     )
 
 
 def _json_list(items: list[exp.Expression]) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     """A list of JSON values, typed even when it is empty (a recursive CTE's seed)."""
     return exp.Cast(
-        this=exp.Array(expressions=items), to=exp.DataType.build("JSON[]", dialect="postgres")
+        this=exp.Array(value_constructor=False, expressions=items),
+        to=exp.DataType.build("JSON[]", dialect="postgres"),
     )
 
 
 def _appended(trail: exp.Expression, item: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-    return exp.ArrayConcat(this=trail, expressions=[exp.Array(expressions=[item])])
+    return exp.ArrayConcat(
+        null_propagation=False,
+        this=trail,
+        expressions=[exp.Array(value_constructor=False, expressions=[item])],
+    )
 
 
 def _expressions(value: object) -> Iterator[CypherExpr]:
@@ -436,7 +457,7 @@ class SessionWalkMixin:  # REQ-348
                     exp.alias_(graph_identity(walk, nm, None), GRAPH_ID),
                     exp.alias_(_node_object(walk, nm), _NODE_OBJECT),
                     exp.alias_(_labels_of(nm), LABELS_COLUMN),
-                ).from_(exp.alias_(table, f"_{nm.type_name.lower()}"))
+                ).from_(exp.alias_(table, f"_{nm.type_name.lower()}", table=True))
             )
         if not arms:
             text = exp.DataType.build("VARCHAR")
@@ -481,7 +502,7 @@ class SessionWalkMixin:  # REQ-348
             held[via.table_name] = exp.select(
                 exp.alias_(_col(via.identity_column, "_v"), "rel_id", quoted=True),
                 exp.alias_(exp.Anonymous(this="JSON_OBJECT", expressions=props), _PROPS),
-            ).from_(exp.alias_(relation, "_v"))
+            ).from_(exp.alias_(relation, "_v", table=True))
         arms = list(held.values())
         if not arms:
             arms.append(
@@ -526,7 +547,7 @@ class SessionWalkMixin:  # REQ-348
             )
             arms[via.table_name] = (
                 exp.select(_col(via.identity_column, "_v"))
-                .from_(exp.alias_(relation, "_v"))
+                .from_(exp.alias_(relation, "_v", table=True))
                 .where(
                     exp.and_(
                         *(
@@ -569,7 +590,9 @@ class SessionWalkMixin:  # REQ-348
                 )
             return exp.ArrayContainsAll(
                 this=_col(LABELS_COLUMN, alias),
-                expression=exp.Array(expressions=[exp.Literal.string(x) for x in labels]),
+                expression=exp.Array(
+                    value_constructor=False, expressions=[exp.Literal.string(x) for x in labels]
+                ),
             )
         if domain:
             named = sorted({self._lm.nodes[t].label for t in self._session_hop_ends(None, domain)})
@@ -617,7 +640,7 @@ class SessionWalkMixin:  # REQ-348
                 exp.alias_(_col(near, "_r"), "__near", quoted=True),
                 exp.alias_(_col(far, "_r"), "__far", quoted=True),
                 exp.alias_(exp.true() if forward else exp.false(), "__fwd", quoted=True),
-            ).from_(exp.alias_(relation.copy(), "_r"))
+            ).from_(exp.alias_(relation.copy(), "_r", table=True))
             if types is not None:
                 # Types are case-sensitive (openCypher): T2 and t2 are two types.
                 wanted = sorted(set(types))
@@ -685,7 +708,7 @@ class SessionWalkMixin:  # REQ-348
                 exp.alias_(tgt_json.copy(), tgt_col),
                 exp.alias_(_col(_PROPS, p), edge_properties_column(rel_col)),
             )
-            .from_(exp.alias_(exp.Subquery(this=steps), h))
+            .from_(exp.alias_(exp.Subquery(this=steps), h, table=True))
             .join(
                 exp.alias_(self._node_objects(walk, set()), ns),
                 on=exp.EQ(this=_col(GRAPH_ID, ns), expression=_col("__near", h)),
@@ -866,8 +889,12 @@ class SessionWalkMixin:  # REQ-348
                         exp.Anonymous(this="cardinality", expressions=[hop_nodes.copy()]),
                     ],
                 )
-                path_nodes = exp.ArrayConcat(this=path_nodes, expressions=[rest])
-                path_rels = exp.ArrayConcat(this=path_rels, expressions=[hop_rels.copy()])
+                path_nodes = exp.ArrayConcat(
+                    null_propagation=False, this=path_nodes, expressions=[rest]
+                )
+                path_rels = exp.ArrayConcat(
+                    null_propagation=False, this=path_rels, expressions=[hop_rels.copy()]
+                )
             self._walk_trails[clause.variable] = (path_nodes, path_rels)
             self._path_vars[clause.variable] = (
                 nodes[0].variable or "",
@@ -888,7 +915,7 @@ class SessionWalkMixin:  # REQ-348
             and rel.variable in sources
         )
 
-    def _carried_trail(self, variable: str) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    def _carried_trail(self, variable: str) -> exp.Expr:
         """The trail (``|id|id|``) of the carried list of relationships ``variable``: the walk
         that takes exactly those relationships, in that order, has it."""
         each = exp.Anonymous(
@@ -1009,7 +1036,7 @@ class SessionWalkMixin:  # REQ-348
                 exp.alias_(_col("b", h), "cur_id"),
                 exp.alias_(exp.Literal.number(1), "hops"),
                 exp.alias_(_bar(_col("rel_id", h)), "trail"),
-            ).from_(exp.alias_(exp.Subquery(this=hops.copy()), h))
+            ).from_(exp.alias_(exp.Subquery(this=hops.copy()), h, table=True))
             if nodes is not None:
                 seed = seed.select(
                     exp.alias_(
@@ -1023,16 +1050,13 @@ class SessionWalkMixin:  # REQ-348
                 exp.alias_(_col("b", h), "cur_id"),
                 exp.alias_(exp.Add(this=_col("hops", t), expression=exp.Literal.number(1)), "hops"),
                 exp.alias_(
-                    exp.DPipe(
-                        this=exp.DPipe(this=_col("trail", t), expression=_col("rel_id", h)),
-                        expression=exp.Literal.string("|"),
-                    ),
+                    concat(_col("trail", t), _col("rel_id", h), exp.Literal.string("|")),
                     "trail",
                 ),
             )
-            .from_(exp.alias_(exp.Table(this=exp.Identifier(this=cte_name)), t))
+            .from_(exp.alias_(exp.Table(this=exp.Identifier(this=cte_name)), t, table=True))
             .join(
-                exp.alias_(exp.Subquery(this=hops), h),
+                exp.alias_(exp.Subquery(this=hops), h, table=True),
                 on=exp.EQ(this=_col("a", h), expression=_col("cur_id", t)),
                 join_type="INNER",
             )
@@ -1064,7 +1088,7 @@ class SessionWalkMixin:  # REQ-348
             )
             walked = exp.Subquery(
                 this=exp.select(exp.Star())
-                .from_(exp.alias_(exp.Subquery(this=ranked), "_w"))
+                .from_(exp.alias_(exp.Subquery(this=ranked), "_w", table=True))
                 .where(exp.EQ(this=_col("hops"), expression=_col("__fewest")))
             )
 

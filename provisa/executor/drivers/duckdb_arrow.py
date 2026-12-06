@@ -76,7 +76,10 @@ def answered_batches(reader: Any) -> Iterator[pa.RecordBatch]:  # noqa: ANN401 â
             return
         except OSError as error:
             answered = from_engine(error)
-            raise (engine_error(error) if answered is None else answered) from error
+            raised = engine_error(error) if answered is None else answered
+            if raised is error:
+                raise  # DuckDB has no exception for it: raised as it is, never as its own cause
+            raise raised from error
         yield batch
 
 

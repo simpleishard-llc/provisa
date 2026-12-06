@@ -22,7 +22,7 @@ import pytest
 from provisa.compiler.sql_gen import CompilationContext, JoinMeta, TableMeta
 from provisa.compiler.sql_validator import validate_sql
 from provisa.compiler.stage2 import GovernanceContext
-from tests.helpers import semantic_statement_sql as semantic_statement
+from provisa.mv.view_read import semantic_statement
 
 _ROLE = {
     "id": "reviewer_ben",

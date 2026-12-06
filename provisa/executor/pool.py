@@ -135,10 +135,15 @@ class SourcePool:  # REQ-052, REQ-053
     def lowered(self, source_id: str, pg_sql: str | exp.Expr) -> Lowered:  # REQ-913
         """A statement authored in PostgreSQL SQL (its values ``$1`` ... ``$N``; a tree is this
         call's) lowered once for the source's dialect, to be written for its driver with each
-        set of values (:meth:`Lowered.bound`)."""
+        set of values (:meth:`Lowered.bound`), written for the product a statement sent straight
+        to the source reaches (REQ-2236: a ClickHouse source is a server)."""
+        from provisa.federation.typed_transpile import direct_engine_kind
         from provisa.transpiler.transpile import lowered_statement
 
-        return lowered_statement(pg_sql, self._dialects[source_id], generated=False)
+        dialect = self._dialects[source_id]
+        return lowered_statement(
+            pg_sql, dialect, generated=False, engine_kind=direct_engine_kind(dialect)
+        )
 
     def bound(
         self,

@@ -122,7 +122,7 @@ def served(monkeypatch, bundle):
     async def template(_demo):
         return None
 
-    monkeypatch.setattr(demo_sandbox, "follow_latest", follow)
+    monkeypatch.setattr(demo_sandbox, "serve_ready", follow)
     monkeypatch.setattr(demo_sandbox, "published_demo", lambda _name: demo)
     monkeypatch.setattr(demo_sandbox, "_template_ready", template)
     return demo

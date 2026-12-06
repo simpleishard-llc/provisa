@@ -107,19 +107,121 @@ def as_postgres(tree: Any) -> Any:  # REQ-913
     parsed once, as written, and both readings are of that one parse. The statement returned is
     ``tree``, or the call built where the statement is one."""
     renamed = _EXPLODE_NAMES | _STRING_TO_ARRAY_NAMES
-    for node in list(tree.find_all(exp.Anonymous)):
-        name = node.name.upper()
-        if name in renamed:
-            build = Postgres.Parser.FUNCTIONS[name]
-            args = [a.copy() for a in node.expressions]
-            # As sqlglot's parser calls a builder: one that takes the dialect is called with it.
-            try:
-                built = build(args)
-            except TypeError:
-                built = build(args, dialect="postgres")
-            if node is tree:
-                return built
-            node.replace(built)
+    functions = {name: Postgres.Parser.FUNCTIONS[name] for name in renamed}
+    return _calls_built(tree, functions, Postgres)
+
+
+def calls_as_read(tree: Any) -> Any:  # REQ-913
+    """``tree`` with each call it holds as an :class:`exp.Anonymous` built as :data:`READ`'s
+    parser builds that call, in place: a built tree (the Cypher translator's) may name a call
+    SQLGlot types -- ``transform``, ``json_extract_scalar``, ``trunc`` -- by its name alone, which
+    writes the same text but which a parse of that text reads as the typed node (a Transform), the
+    node each engine renders by its own name. The statement returned is ``tree``, or the call built
+    where the statement is one."""
+    return _calls_built(tree, {**READ.Parser.FUNCTIONS, **_PARSED_CALLS}, READ)
+
+
+def lambdas_as_read(tree: exp.Expr) -> None:  # REQ-913
+    """Each lambda's reads of its own variables in ``tree`` held as a parse holds them, in place:
+    a built lambda (the Cypher translator's ``x -> x."a"``) may read a member of its variable as a
+    column of a relation named ``x``, which writes the same text but which a parse of that text
+    reads as a Dot over the variable (sqlglot's parser, _replace_lambda), so no scope check takes
+    the variable for a relation. An inner lambda is read before the lambda holding it, as the
+    parser reads it."""
+    parser = READ.Parser()
+    for node in reversed(list(tree.find_all(exp.Lambda, bfs=False))):
+        node.set("this", parser._replace_lambda(node.this, node.expressions))
+
+
+def _keyword_alias(ident: exp.Identifier) -> bool:  # REQ-913
+    """Whether ``ident`` is a result column's name (``expr AS name``) that :data:`READ`'s parser
+    reads as quoted: a keyword it takes only after AS (``AS on``, ``AS from``), which PostgreSQL
+    writes bare and every other engine must quote."""
+    parent = ident.parent
+    if not isinstance(parent, exp.Alias) or ident.arg_key != "alias":
+        return False
+    keyword = Postgres.Tokenizer.KEYWORDS.get(ident.name.upper())
+    return keyword is not None and keyword not in READ.Parser.ALIAS_TOKENS
+
+
+def names_as_read(tree: exp.Expr) -> None:  # REQ-913
+    """Each name in ``tree`` held as a parse of its PostgreSQL text holds it, in place. Its text
+    decides what a builder cannot know: an identifier is quoted where PostgreSQL's writer quotes
+    it (a reserved word, ``AS "on"``) and not quoted elsewhere (False, never unset), and an
+    unqualified call of no typed node (an Anonymous) is named as that writer names it (upper
+    case). Every engine then writes the built tree as it writes the parse: ``[on]`` on SQL
+    Server, the call's name as the parse spells it on BigQuery."""
+    generator = Postgres().generator()
+    for ident in tree.find_all(exp.Identifier):
+        written_quoted = generator.identifier_sql(ident).startswith(Postgres.IDENTIFIER_START)
+        ident.set("quoted", written_quoted or _keyword_alias(ident))
+    for call in tree.find_all(exp.Anonymous):
+        parent = call.parent
+        qualified = isinstance(parent, exp.Dot) and call is parent.expression
+        if isinstance(call.this, str) and not qualified:
+            call.set("this", generator.normalize_func(call.this))
+
+
+def built_as_read(tree: Any) -> Any:  # REQ-913
+    """A built tree (a surface's own, never parsed from text) held as a parse of its text holds
+    it, in place: its relation aliases (:func:`relation_aliases_as_read`), its calls
+    (:func:`calls_as_read`), its lambdas (:func:`lambdas_as_read`) and its names
+    (:func:`names_as_read`). Every check of a built tree -- the entry's access check
+    (:func:`validate_sql`) and the pipeline's governance -- reads it through this one reading.
+    The statement returned is ``tree``, or the call built where the statement is one."""
+    relation_aliases_as_read(tree)
+    tree = calls_as_read(tree)
+    lambdas_as_read(tree)
+    names_as_read(tree)
+    return tree
+
+
+def _json_object_as_read(args: list[exp.Expr]) -> exp.Expr:  # REQ-913
+    """A built ``JSON_OBJECT(k1, v1, k2, v2, ...)`` as :data:`READ`'s parser reads its text
+    (pg_syntax._pg_json_object): of an array (``'{...}'``, ``ARRAY[...]``, or a cast to an array
+    type such as ``CAST(NULL AS TEXT[])``) PostgreSQL's plain call; any other SQL's object of
+    key/value pairs, a JSONObject. Its pairs are refused as the parse refuses them: a key with no
+    value."""
+    first: exp.Expr | None = args[0] if args else None
+    while isinstance(first, exp.Binary):  # the call's first token, as of_array reads it
+        first = first.this
+    if (
+        isinstance(first, exp.Array)
+        or (isinstance(first, exp.Literal) and first.is_string and first.this.startswith("{"))
+        or (isinstance(first, exp.Cast) and first.to.is_type(exp.DataType.Type.ARRAY))
+    ):
+        return exp.Anonymous(this="json_object", expressions=args)
+    if len(args) % 2:
+        raise ValueError(f"JSON_OBJECT: the key {args[-1].sql()} has no value")
+    pairs = [
+        exp.JSONKeyValue(this=key, expression=value)
+        for key, value in zip(args[::2], args[1::2], strict=True)
+    ]
+    return exp.JSONObject(expressions=pairs, return_type=False, encoding=False)
+
+
+# The calls READ reads with a function parser of its own (FUNCTION_PARSERS), which a built tree
+# names as an Anonymous: each built as that parser builds the call's text (calls_as_read).
+_PARSED_CALLS: Mapping[str, Any] = {"JSON_OBJECT": _json_object_as_read}
+
+
+def _calls_built(tree: Any, functions: Mapping[str, Any], dialect: type[Postgres]) -> Any:
+    """``tree`` with each Anonymous call ``functions`` names (by its upper-cased name) built by
+    that builder, as sqlglot's parser builds a call it reads, in place. An inner call is built
+    before the call holding it, so the outer one takes the inner one's built node."""
+    for node in reversed(list(tree.find_all(exp.Anonymous, bfs=False))):
+        build = functions.get(node.name.upper())
+        if build is None:
+            continue
+        args = list(node.expressions)
+        # As sqlglot's parser calls a builder: one that takes the dialect is called with it.
+        try:
+            built = build(args)
+        except TypeError:
+            built = build(args, dialect=dialect())
+        if node is tree:
+            return built
+        node.replace(built)
     return tree
 
 
@@ -207,13 +309,13 @@ def _validate_sql(
     from provisa.compiler.view_expand import parse_marked  # noqa: PLC0415
 
     if isinstance(sql, exp.Expr):
-        written = sql.copy()  # REQ-913: the pipeline's tree, read as written; the copy is judged
-        _relation_aliases_as_read(written)
+        # REQ-913: the pipeline's tree, read as a parse of its text reads it; the copy is judged.
+        written = built_as_read(sql.copy())
     else:
         try:
-            # REQ-913: a caller outside the pipeline that still hands its statement as text (a
-            # graph surface's translated statement, the dev endpoint's lowered one, a view's
-            # definition), read once here. The pipeline's own statements come as trees above.
+            # REQ-913: the one read of a statement handed over as text -- a client's statement
+            # judged where it is received (the Cypher router, the MCP check, the dev endpoint),
+            # whose parse error is itself the verdict (V000); a pipeline stage hands its tree.
             # REQ-039: an error is reported against the statement without its view marks.
             written = parse_marked(sql, read=READ)
         except Exception as exc:
@@ -248,11 +350,28 @@ def _validate_sql(
 _ALIASED_RELATIONS = (exp.Table, exp.Subquery, exp.Unnest, exp.Lateral, exp.Values, exp.CTE)
 
 
-def _relation_aliases_as_read(tree: exp.Expr) -> None:  # REQ-913
+def relation_aliases_as_read(tree: exp.Expr) -> None:  # REQ-913
     """Each relation's alias in ``tree`` held as a parse holds it: a built tree may carry it as a
     bare identifier (SQLGlot's ``alias_`` on a table, as the Cypher translator builds its FROM
     items), which writes the same text but which a parse of that text reads as a TableAlias, the
-    node the scope checks name a relation by."""
+    node the scope checks name a relation by.
+
+    A scalar subquery a select list names is no relation: SQLGlot's ``alias_`` (``.as_``) holds
+    its name on the subquery itself, where a parse of ``(SELECT ...) AS x`` holds an Alias over the
+    subquery, the node every stage reads a result column's name from (name_as_postgres renamed
+    the built one ``?column?``)."""
+    # Innermost first: an outer projection is rebuilt over its inner ones already read.
+    for node in reversed(list(tree.find_all(exp.Subquery, bfs=False))):
+        alias = node.args.get("alias")
+        if (
+            alias is None
+            or node.arg_key != "expressions"
+            or not isinstance(node.parent, exp.Select)
+        ):
+            continue
+        name = alias.this if isinstance(alias, exp.TableAlias) else alias
+        node.set("alias", None)
+        node.replace(exp.Alias(this=node.copy(), alias=name))
     for node in tree.find_all(*_ALIASED_RELATIONS):
         alias = node.args.get("alias")
         if isinstance(alias, exp.Identifier):

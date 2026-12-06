@@ -1294,6 +1294,17 @@ push_sandbox_route_env() {
   set_node_env PROVISA_SANDBOX_SUPERVISOR_URL "https://$(sandbox_vm_ip):8000"
 }
 
+# The sandbox VM's images no container runs and its whole build cache, after the deploy's
+# restart: each dependency layer build (push_deps) retags the image and leaves the one it replaced
+# dangling, and its cache stays. Neither was ever removed: 16 GB of dangling images and 12 GB of
+# cache, part of the disk that filled to 92% on 2026-12-05 and jammed Elasticsearch. After the
+# restart, so the image the recreated tier left behind is no container's and goes too.
+prune_sandbox_images() {
+  echo "== sandbox VM: removing dangling images and the build cache"
+  ssh_node "sudo docker image prune --force"
+  ssh_node "sudo docker builder prune --all --force"
+}
+
 deploy_sandbox_vm() {
   if ! sandbox_on_own_vm; then
     echo "== sandbox VM: none ($SANDBOX_NODE); the tier runs on $NODE"
@@ -1359,6 +1370,7 @@ deploy_sandbox_vm() {
   else
     restart
   fi
+  prune_sandbox_images
   verify_sandbox_demos
 }
 

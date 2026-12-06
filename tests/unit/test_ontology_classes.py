@@ -584,7 +584,7 @@ def test_the_class_is_read_where_the_ontology_schema_is_named() -> None:
 
 
 def test_views_read_finds_a_class_only_where_the_ontology_schema_is_named() -> None:
-    from tests.helpers import views_read_sql as views_read
+    from provisa.mv.view_read import views_read
 
     assert views_read("SELECT id FROM sales.four", _CLASS_FOUR) == {}
     assert set(views_read('SELECT * FROM "ontology"."four"', _CLASS_FOUR)) == {"ontology.four"}

@@ -650,39 +650,3 @@ def addressed_sql(pg_sql: str, routes) -> str:
         return pg_sql
     tree = sqlglot.parse_one(pg_sql, read="postgres")
     return tree.sql(dialect="postgres") if addressed_replicas(tree, routes) else pg_sql
-
-
-def semantic_statement_sql(sql: str, view_sql_map, state, gov) -> tuple[str, str]:
-    """``view_read.semantic_statement`` of a test's statement written by hand as a client would:
-    read once as the pipeline reads the client's statement (``sql_validator.READ``), its
-    ``(governed, validated)`` trees written as text (REQ-913)."""
-    import sqlglot
-
-    from provisa.compiler.sql_validator import READ
-    from provisa.mv.view_read import semantic_statement
-
-    governed, validated = semantic_statement(
-        sqlglot.parse_one(sql, read=READ), view_sql_map, state, gov
-    )
-    return governed.sql(dialect="postgres"), validated.sql(dialect="postgres")
-
-
-def statement_as_read_sql(sql: str, view_sql_map, state, gov) -> str:
-    """``view_read.statement_as_read`` of a test's statement written by hand, as text."""
-    import sqlglot
-
-    from provisa.compiler.sql_validator import READ
-    from provisa.mv.view_read import statement_as_read
-
-    tree = statement_as_read(sqlglot.parse_one(sql, read=READ), view_sql_map, state, gov)
-    return tree.sql(dialect="postgres")
-
-
-def views_read_sql(sql: str, view_sql_map, names=None) -> dict[str, str]:
-    """``view_read.views_read`` of a test's statement written by hand."""
-    import sqlglot
-
-    from provisa.compiler.sql_validator import READ
-    from provisa.mv.view_read import views_read
-
-    return views_read(sqlglot.parse_one(sql, read=READ), view_sql_map, names)

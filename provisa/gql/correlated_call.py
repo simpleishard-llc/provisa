@@ -151,6 +151,6 @@ class CorrelatedCallMixin:  # REQ-573
                 self._param_seen.add(p)
 
         return exp.alias_(  # type: ignore[return-value]
-            exp.Lateral(this=exp.Subquery(this=inner_select)),
+            exp.Lateral(outer=False, view=False, this=exp.Subquery(this=inner_select)),
             alias=alias,
         )

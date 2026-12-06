@@ -874,6 +874,75 @@ def test_a_role_is_suggested_from_the_column():
         "key_space": "revenue",
         "survivorship": "most_complete",
     }
+    # REQ-2281 (amended 2026-12-05): a varchar column whose name reads as a value kind
+    # (date, time, _at, _on, amount, count, etc.) is suggested attribute, never name.
+    for name in (
+        "start_date",
+        "end_date",
+        "birth_date",
+        "created_at",
+        "updated_at",
+        "created_on",
+        "start_time",
+        "end_time",
+        "total_amount",
+        "row_count",
+        "unit_price",
+        "order_total",
+    ):
+        result = groundings.suggest({**row, "column_name": name, "data_type": "varchar"}, None)
+        assert result is not None and result["role"] == "attribute", (
+            f"expected attribute for varchar {name!r}, got {result!r}"
+        )
+    # A proper name column still suggests name.
+    for name in ("legal_name", "display_name", "full_name", "label", "title"):
+        result = groundings.suggest({**row, "column_name": name, "data_type": "varchar"}, None)
+        assert result is not None and result["role"] == "name", (
+            f"expected name for varchar {name!r}, got {result!r}"
+        )
+    # A DATE-typed column is suggested attribute, not name.
+    assert groundings.suggest({**row, "column_name": "start_date", "data_type": "date"}, None) == {
+        "role": "attribute",
+        "key_space": "start_date",
+        "survivorship": "most_complete",
+    }
+    # A NUMERIC-typed column whose name has no special pattern is suggested attribute.
+    assert groundings.suggest({**row, "column_name": "score", "data_type": "numeric"}, None) == {
+        "role": "attribute",
+        "key_space": "score",
+        "survivorship": "most_complete",
+    }
+
+
+def test_value_kind_column_is_flagged_in_with_suggestions():
+    """REQ-2281 (amended 2026-12-05): value_kind is True for a column typed or named as a
+    value kind (date, time, timestamp, numeric, etc.); Name and Alias are not offered for it."""
+    from provisa.entities.groundings import _value_kind_column
+
+    # Typed value kinds.
+    assert _value_kind_column("start_date", "date") is True
+    assert _value_kind_column("score", "numeric") is True
+    assert _value_kind_column("price", "decimal") is True
+    assert _value_kind_column("ts", "timestamp") is True
+    assert _value_kind_column("col", "timestamptz") is True
+    assert _value_kind_column("col", "interval") is True
+    assert _value_kind_column("col", "money") is True
+    # Named value kinds (varchar).
+    assert _value_kind_column("start_date", "varchar") is True
+    assert _value_kind_column("end_date", "varchar") is True
+    assert _value_kind_column("created_at", "varchar") is True
+    assert _value_kind_column("updated_on", "varchar") is True
+    assert _value_kind_column("start_time", "varchar") is True
+    assert _value_kind_column("total_amount", "varchar") is True
+    assert _value_kind_column("row_count", "varchar") is True
+    assert _value_kind_column("unit_price", "varchar") is True
+    assert _value_kind_column("order_total", "varchar") is True
+    # A proper name column is NOT a value kind.
+    assert _value_kind_column("legal_name", "varchar") is False
+    assert _value_kind_column("display_name", "varchar") is False
+    assert _value_kind_column("email", "varchar") is False
+    # An integer column is not a value_kind (handled separately by the integer path).
+    assert _value_kind_column("score", "integer") is False
 
 
 @pytest.mark.asyncio

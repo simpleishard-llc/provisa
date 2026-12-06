@@ -11,7 +11,7 @@ tokenization, abbreviation expansion, and trailing-proxy stripping must all land
 key/id/camel spellings of one concept on the SAME phrase, or the glossary fragments.
 """
 
-# Requirements: REQ-1387, REQ-1582
+# Requirements: REQ-1387, REQ-1582, REQ-2141
 
 from __future__ import annotations
 
@@ -171,3 +171,20 @@ def test_a_columns_name_suggests_its_grounding_role():
     # REQ-1387 amended 2026-12-02, "description-like columns fold onto the class term as
     # attributes".
     assert name_role("description") == "attribute"
+
+
+def test_star_schema_prefix_is_stripped_from_table_concept():
+    # REQ-2141: a dimension or fact table derives the same Class term as the table it
+    # models, so dim_pet shares the "pet" Class instead of getting its own "dim pet" term.
+    assert table_concept("dim_pet") == "pet"
+    assert table_concept("fact_pet_inquiries") == "pet inquiry"
+    assert table_concept("dimension_customer") == "customer"
+    assert table_concept("fct_sales") == "sale"
+    # A bare prefix with nothing after it must NOT be emptied.
+    assert table_concept("dim") == "dim"
+    assert table_concept("fact") == "fact"
+    # Non-star-schema prefixes are kept.
+    assert table_concept("mv_dim_pet") == "mv dim pet"
+    # normalize_term with a star-schema-prefixed table_context resolves to the concept.
+    assert normalize_term("id", table_context="dim_pet") == "pet"
+    assert normalize_term("name", table_context="fact_pet_inquiries") == "pet inquiry"

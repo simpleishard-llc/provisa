@@ -490,6 +490,7 @@ async def explained_plan(plan: Any, state: Any, *, analyze: bool) -> dict[str, A
         result.rows, list(result.column_names), syntax_for(dialect).format_for(analyze=analyze)
     )
     route_name = "ENGINE" if is_engine else "DIRECT"
+    computed = computed_placements(plan, state)  # REQ-2378
     return {
         "route": route_name,
         "route_reason": plan.route_reason,
@@ -504,11 +505,66 @@ async def explained_plan(plan: Any, state: Any, *, analyze: bool) -> dict[str, A
         "semantic_sql": plan.semantic_sql,
         # REQ-2222: the statement as each stage left it; `native` has no EXPLAIN around it.
         "stages": asdict(plan.stages),
+        # REQ-2378: per computed column the statement reads, whether its source computed it.
+        "computed_columns": computed,
         "plan": [n.to_dict() for n in nodes],
         "mermaid": build_explain_mermaid(
             nodes,
             route=route_name,
             route_reason=plan.route_reason,
-            optimizations=plan.optimizations,
+            optimizations=(*plan.optimizations, *(c["label"] for c in computed)),
         ),
     }
+
+
+def computed_placements(plan: Any, state: Any) -> list[dict[str, str]]:  # REQ-2378
+    """Each computed column the plan's statement reads, and where it is computed: ``pushed`` to
+    its source, on a statement read on the source directly (a code source's DuckDB step among
+    them), or by the ``engine`` from the input columns it reads, with why: the source has no exact
+    form of its expression (transpiler.computed_pushdown.inexact) or the statement runs on the
+    engine for another reason (the route's). Read from the marks governance put on the governed
+    statement (DIRECT) or the engine's physical statement built from it (ENGINE)."""
+    from provisa.compiler.computed_expand import expanded
+    from provisa.transpiler.computed_pushdown import computed_reads, inexact
+    from provisa.transpiler.router import Route
+
+    is_engine = plan.route == Route.ENGINE
+    if is_engine:
+        reads = computed_reads(plan.physical_sql, plan.physical_tree)
+    else:
+        reads = computed_reads(plan.sql, plan.governed_tree)
+    tables = {t["id"]: t for t in state.tables}
+    placements: list[dict[str, str]] = []
+    seen: set[tuple[int, str]] = set()
+    for read in reads:
+        if (read.table_id, read.name) in seen:
+            continue
+        seen.add((read.table_id, read.name))
+        table = tables[read.table_id]
+        column = f"{table['schema_name']}.{table['table_name']}.{read.name}"
+        if not is_engine:
+            placement = {
+                "column": column,
+                "computed": "pushed",
+                "by": plan.source_id,
+                "reason": f"read on source {plan.source_id!r} directly, in {plan.dialect}",
+            }
+        else:
+            columns = [c["column_name"] for c in table["columns"] if not c["native_filter_type"]]
+            expansion = dict(expanded(table["table_name"], table["computed_columns"], columns))
+            # As the router reads it: a source with no dialect (an API source) runs no SQL.
+            dialect = state.source_dialects.get(table["source_id"]) or ""
+            why = inexact(expansion[read.name], dialect) if dialect else None
+            placement = {
+                "column": column,
+                "computed": "engine",
+                "by": state.federation_engine.dialect,
+                "reason": (
+                    f"source {table['source_id']!r} has no exact form: {why}"
+                    if why is not None
+                    else f"the statement runs on the engine: {plan.route_reason}"
+                ),
+            }
+        placement["label"] = f"computed column {column}: {placement['computed']}"
+        placements.append(placement)
+    return placements

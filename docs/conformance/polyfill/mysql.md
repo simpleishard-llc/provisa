@@ -12,7 +12,7 @@ Rules on this page: 411, of which 257 are only the name of a rewrite function. A
 
 The rows below are made on the Conformance (functions) legs of MySQL: `mysql` on mysql@sha256:8c233bad33d520a7aae1c1e619c3a9775f4a1ba2d463d692fada04ec7f40be00; `mariadb` on mariadb@sha256:e1d5495f445654134f226f55a41ce0da227116f6f27f283101f405c794d841fc; `tidb` on pingcap/tidb@sha256:49159e21bdb8671cca48394ab4b6dc4e92527a775d24daf5a4b4c8d6f175a9fe. They were last verified by run 46338523532 at 315dabb20f, on mysql, mariadb, tidb. Each row prints this provenance, read from scripts/conformance/function_legs.yaml and scripts/conformance/expected/functions.json, never written by hand.
 
-288 of the grid's 650 features are native on MySQL and left out.
+290 of the grid's 652 features are native on MySQL and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: mysql, mariadb, tidb. Verified on: mysql, mariadb, tidb, last by run 46338523532 at 315dabb20f.</em></td><td><pre><code>array_ndims($a::anyarray)

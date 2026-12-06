@@ -28,7 +28,7 @@ import pytest
 import sqlglot
 
 from provisa.compiler.sql_gen import CompilationContext
-from provisa.compiler.view_expand import views_expanded
+from provisa.compiler.view_expand import expand_view_refs
 from provisa.executor.result import QueryResult
 from provisa.mongodb.pipeline_table import PipelineRead
 from provisa.mv.registry import MVRegistry
@@ -164,11 +164,8 @@ def test_each_view_expanded_is_read_nested_ones_too():
             'JOIN "postrade"."trade_match" AS m ON m.trade_ref = l.trade_ref'
         ),
     }
-    marked = views_expanded(
-        sqlglot.parse_one('SELECT trade_ref FROM "postrade"."view_trade_status"'),
-        views,
-        mark=True,
-        views=views,
+    marked = expand_view_refs(
+        'SELECT trade_ref FROM "postrade"."view_trade_status"', views, mark=True, views=views
     )
     table_map = {
         "postrade.view_trade_legs": 21,
@@ -180,8 +177,7 @@ def test_each_view_expanded_is_read_nested_ones_too():
 
 
 def test_a_statement_that_expands_no_view_reads_none_through_one():
-    statement = sqlglot.parse_one('SELECT trade_ref FROM "postrade"."allocations"')
-    assert expanded_views(statement, {}) == ()
+    assert expanded_views('SELECT trade_ref FROM "postrade"."allocations"', {}) == ()
 
 
 async def test_a_governed_read_of_a_stale_view_carries_the_view_it_expanded(monkeypatch):

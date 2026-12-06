@@ -469,7 +469,13 @@ async def test_a_money_column_registers_as_money_and_is_never_sampled_as_an_unsi
         def has(self, _source_id):
             return True
 
-        async def execute(self, _source_id, sql, _params=None):
+        def authored(self, _source_id, pieces, values):
+            from provisa.transpiler.bind_style import BoundStatement, PYFORMAT
+
+            return BoundStatement.authored(pieces, values, PYFORMAT)
+
+        async def execute(self, _source_id, statement, _params=None):
+            sql = statement.text
             self.statements.append(sql)
             if "scale(" in sql:
                 assert '"price"' in sql, sql  # only the unsized numeric is sampled

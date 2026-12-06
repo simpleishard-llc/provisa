@@ -12,8 +12,8 @@
 
 A column the statement reads from a pg_catalog or information_schema relation, as it is or
 through an alias, a subquery or a CTE, has the type PostgreSQL 17 declares for it
-(catalog_pg17.RELATIONS); a column that is a call of a pg_catalog function has the type PostgreSQL
-17 says the function returns (catalog_pg17.FUNCTION_RETURNS); any other column has the type its
+(pg17.RELATIONS); a column that is a call of a pg_catalog function has the type PostgreSQL
+17 says the function returns (pg17.FUNCTION_RETURNS); any other column has the type its
 expression gives."""
 
 from __future__ import annotations
@@ -28,8 +28,8 @@ from sqlglot.optimizer.annotate_types import annotate_types
 from sqlglot.optimizer.qualify import qualify
 from sqlglot.schema import MappingSchema
 
-from provisa.pgwire.catalog_pg17 import DOMAIN_TYPMODS, FUNCTION_RETURNS, RELATIONS, TYPES
-from provisa.pgwire.catalog_pg17_procs import PROCS
+from provisa.pgcatalog_core.pg17 import DOMAIN_TYPMODS, FUNCTION_RETURNS, RELATIONS, TYPES
+from provisa.pgcatalog_core.pg17_procs import PROCS
 from provisa.pgwire.function_types import call_result_type
 
 # The types whose text and binary forms are those of the wire type a catalog column is served

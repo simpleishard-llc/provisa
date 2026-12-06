@@ -35,8 +35,7 @@ from provisa.api.errors import ApiError
 from provisa.compiler.stage2 import GovernanceContext
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.core.schema_org import domains, registered_tables, sources
-from tests.helpers import semantic_statement_sql as semantic_statement
-from tests.helpers import statement_as_read_sql as statement_as_read
+from provisa.mv.view_read import semantic_statement, statement_as_read
 from provisa.reference_library import domain_tables, library
 
 SCHEMA = "org_default"

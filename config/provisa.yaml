@@ -1141,6 +1141,10 @@ tables:
   - description: Identifier of the assignment
     name: id
     data_type: integer
+    # REQ-2141: the assignment record id is the table's key; nothing else declares it (no
+    # relationship targets it, and a GraphQL source declares no key), so without it the table has
+    # no Class.
+    is_primary_key: true
     visible_to:
     - pet_analyst
     - data_steward
@@ -1191,6 +1195,10 @@ tables:
   - description: Identifier of the assignment
     name: id
     data_type: integer
+    # REQ-2141: the assignment record id is the table's key; nothing else declares it (no
+    # relationship targets it, and a GraphQL source declares no key), so without it the table has
+    # no Class.
+    is_primary_key: true
     visible_to:
     - pet_analyst
     - data_steward
@@ -1242,6 +1250,10 @@ tables:
   - description: Identifier of the assignment
     name: id
     data_type: integer
+    # REQ-2141: the assignment record id is the table's key; nothing else declares it (no
+    # relationship targets it, and a GraphQL source declares no key), so without it the table has
+    # no Class.
+    is_primary_key: true
     visible_to:
     - pet_analyst
     - data_steward

@@ -21,6 +21,7 @@ import asyncio
 import pytest
 import sqlglot
 
+from tests.sql_text import entry_parts
 from provisa.cypher import counters
 from provisa.cypher.counters import Counters, counting, counting_apart
 from tests.unit.test_cypher_governed_merge import _rows, _run, _session
@@ -267,7 +268,8 @@ def test_the_http_answer_to_a_governed_write_carries_its_counters(monkeypatch):
     from provisa.pgwire import _pipeline
     from tests.unit.test_cypher_write_return_and_junction import _map
 
-    async def govern(sql, role_id, **_kwargs):
+    async def govern(statement, role_id, **_kwargs):
+        sql, _ = entry_parts(statement)
         assert sql.startswith("DELETE") and role_id == "analyst"
         return object()
 

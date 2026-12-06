@@ -148,11 +148,11 @@ class DuckDBBackend(NativeEngineBackend):
         config = redirect.RedirectConfig.from_env()
         redirect.ensure_results_bucket_sync(config)
         target = result_sink.new_target(config)
-        physical_sql, params = runtime_args(self.bound_physical(physical, values))
+        copy_sql, params = runtime_args(
+            self.bound_physical(physical, values, wrap=lambda t: result_sink.duckdb_copy(t, target))
+        )
         rows = self._runtime_for(state).write_result(
-            result_sink.duckdb_copy(physical_sql, target),
-            params,
-            secret_sql=result_sink.duckdb_secret(config),
+            copy_sql, params, secret_sql=result_sink.duckdb_secret(config)
         )
         return {"s3_prefix": target.s3_prefix, "row_count": rows}
 
@@ -167,12 +167,11 @@ class DuckDBBackend(NativeEngineBackend):
         from provisa.federation import result_sink
 
         result_sink.require_format(self.engine.name, output_format, self.local_result_formats)
-        physical_sql, params = runtime_args(statement)
-        return self._runtime_for(state).write_result(
-            result_sink.duckdb_copy_file(physical_sql, path, output_format.lower()),
-            params,
-            secret_sql=None,
+        fmt = output_format.lower()
+        copy_sql, params = runtime_args(
+            statement.wrapped(lambda t: result_sink.duckdb_copy_file(t, path, fmt))
         )
+        return self._runtime_for(state).write_result(copy_sql, params, secret_sql=None)
 
     def statement(self, pg_sql: str) -> exp.Expr:
         """``pg_sql`` as DuckDB's lowering reads it (``transpile.DuckDBInput``)."""

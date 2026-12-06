@@ -608,6 +608,16 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         """A runtime against embedded chdb — in-process, no server. ``path`` persists the store."""
         return cls(_EmbeddedBackend(path=path))
 
+    @property
+    def engine_kind(self) -> str:
+        """The ClickHouse product this runtime runs on (REQ-2236): chDB when its backend is the
+        embedded engine, a ClickHouse server otherwise (HTTP or native TCP)."""
+        from provisa.transpiler import clickhouse_case_fold
+
+        if isinstance(self._backend, _EmbeddedBackend):
+            return clickhouse_case_fold.EMBEDDED
+        return clickhouse_case_fold.SERVER
+
     # -- source exposure -------------------------------------------------------
 
     def attach_source(self, source: Any, columns: list[tuple[str, str]] | None = None) -> None:
@@ -671,10 +681,12 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         else:  # file engine — ClickHouse infers the columns
             # REQ-913: writer, the connector's table ENGINE clause (bind_table) is written as given.
             self._backend.command(f"CREATE TABLE IF NOT EXISTS {staged} ENGINE = {clause}")
-        # naming-ok: the staged engine table named above, recorded for its source
-        self._made_for(source.id, ("table", (self._staging, f"{schema}__{source.table_name}")))
-        # naming-ok: the staged engine table named above, as a table node
-        staged_node = table_node(self._staging, f"{schema}__{source.table_name}")
+        from provisa.compiler.naming import store_scoped_table
+
+        self._made_for(
+            source.id, ("table", (self._staging, store_scoped_table(schema, source.table_name)))
+        )
+        staged_node = table_node(self._staging, store_scoped_table(schema, source.table_name))
         self._backend.command(_create_view(schema, source.table_name, staged_node))
         self._made_for(source.id, ("view", (schema, source.table_name)))
 
@@ -821,7 +833,12 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
     async def execute(self, physical_or_governed_sql: str, *, generated: bool) -> QueryResult:
         """Execute physical SQL (post-governance) on the engine (transpiled to ClickHouse)."""
         return await self.run(
-            transpile(physical_or_governed_sql, "clickhouse", generated=generated)
+            transpile(
+                physical_or_governed_sql,
+                "clickhouse",
+                generated=generated,
+                engine_kind=self.engine_kind,
+            )
         )
 
     # -- NativeEngineBackend runtime protocol ----------------------------------

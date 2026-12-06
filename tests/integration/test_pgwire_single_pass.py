@@ -29,21 +29,24 @@ asyncpg = pytest.importorskip("asyncpg")
 
 @contextmanager
 def _count_governance():
-    """Count the governance transforms the pipeline applies (one per governed statement)."""
+    """Count the governance transforms the pipeline applies (one per governed statement). The
+    pipeline governs the statement's tree (``stage2.govern``, REQ-913) -- directly, or through
+    ``governed_tree`` for a statement whose views were expanded in its text -- so the count is
+    taken there."""
     import provisa.compiler.stage2 as stage2
 
     calls: list[str] = []
-    real = stage2.apply_governance
+    real = stage2.govern
 
-    def _spy(sql, gov_ctx, *a, **kw):
-        calls.append(sql)
-        return real(sql, gov_ctx, *a, **kw)
+    def _spy(tree, gov_ctx, *a, **kw):
+        calls.append(tree.sql(dialect="postgres"))
+        return real(tree, gov_ctx, *a, **kw)
 
-    stage2.apply_governance = _spy
+    stage2.govern = _spy
     try:
         yield calls
     finally:
-        stage2.apply_governance = real
+        stage2.govern = real
 
 
 @contextmanager

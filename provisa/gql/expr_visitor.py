@@ -506,7 +506,7 @@ def _nan_guarded(op: str, left: exp.Expression, right: exp.Expression) -> exp.Ex
     operation each engine renders; a null side leaves the comparison null."""
 
     def nan(side: exp.Expression) -> exp.Expression:
-        return _anon("is_nan", exp.Cast(this=side.copy(), to=exp.DataType.build("DOUBLE")))
+        return exp.IsNan(this=exp.Cast(this=side.copy(), to=exp.DataType.build("DOUBLE")))
 
     either_null = exp.Or(
         this=exp.Is(this=left.copy(), expression=exp.Null()),
@@ -582,7 +582,7 @@ def _deep_written(
     parts = [exp.Literal.string(p) if isinstance(p, str) else p for p in pieces]
     joined = parts[0]
     for part in parts[1:]:
-        joined = exp.DPipe(this=joined, expression=part)
+        joined = exp.DPipe(safe=True, this=joined, expression=part)
     return exp.Cast(this=exp.Paren(this=joined), to=exp.DataType.build("JSON"))
 
 
@@ -1220,7 +1220,7 @@ class ExprLowering:
             if op == "+" and (self._ctx.is_text(node.left) or self._ctx.is_text(node.right)):
                 if not (self._ctx.is_list(node.left) or self._ctx.is_list(node.right)):
                     # A string + a value is the two as one string (SQL's + adds numbers alone).
-                    return exp.DPipe(this=_as_text(left), expression=_as_text(right))
+                    return exp.DPipe(safe=True, this=_as_text(left), expression=_as_text(right))
             if op == "+" and self._ctx.is_list(node.left) != self._ctx.is_list(node.right):
                 # A list + an element appends it, an element + a list prepends it (SQL's + of a
                 # list and a value is no operator).
@@ -1443,7 +1443,7 @@ class ExprLowering:
 
     def _lower_call(self, node: FunctionCall) -> exp.Expression:
         if node.star:
-            return exp.Count(this=exp.Star())
+            return exp.Count(big_int=True, this=exp.Star())
         if (
             node.name.lower() in ("nodes", "relationships")
             and len(node.args) == 1
@@ -1517,7 +1517,10 @@ class ExprLowering:
         if node.name.lower() == "keys" and len(node.args) == 1:
             given = node.args[0]
             if isinstance(given, MapLiteral):
-                return exp.Array(expressions=[exp.Literal.string(k) for k, _ in given.entries])
+                return exp.Array(
+                    value_constructor=False,
+                    expressions=[exp.Literal.string(k) for k, _ in given.entries],
+                )
             if self._given_type(given) is dict:
                 # The map the client gives: its keys, read from it by the engine -- never written
                 # into the SQL, which is kept for every request giving a map (cypher_plan).
@@ -1634,18 +1637,24 @@ class ExprLowering:
         if all(e is None for e in elements) and (all(graph) or not any(graph)):
             if _mixed_literal_kinds(node.items):
                 # [1, 'a', true]: one engine type only as each value's JSON (GraphVarKind.JSON_LIST).
-                return exp.Array(expressions=[_anon("to_json", self.lower(i)) for i in node.items])
-            return exp.Array(expressions=[self.lower(i) for i in node.items])
+                return exp.Array(
+                    value_constructor=False,
+                    expressions=[_anon("to_json", self.lower(i)) for i in node.items],
+                )
+            return exp.Array(
+                value_constructor=False, expressions=[self.lower(i) for i in node.items]
+            )
         # A list of nodes and relationships ([r, m]) holds each as its JSON object, and anything
         # beside them as JSON too: one list of one type. So does a list of a value beside a node,
         # a relationship or a path the read holds as its JSON already ([1, n]).
         return exp.Array(
+            value_constructor=False,
             expressions=[
                 _anon("to_json", self.lower(i) if e is None else e)
                 if e is None or not _is_json_object(e)
                 else e
                 for i, e in zip(node.items, elements, strict=True)
-            ]
+            ],
         )
 
     def _lower_MapLiteral(self, node: MapLiteral) -> exp.Expression:
@@ -1666,7 +1675,11 @@ class ExprLowering:
             e if e is not None else _anon("to_json", self.lower(v))
             for (_, v), e in zip(node.entries, elements, strict=True)
         ]
-        return _anon("MAP", exp.Array(expressions=keys), exp.Array(expressions=values))
+        return _anon(
+            "MAP",
+            exp.Array(value_constructor=False, expressions=keys),
+            exp.Array(value_constructor=False, expressions=values),
+        )
 
     def _lower_Index(self, node: Index) -> exp.Expression:
         if self._ctx.is_null(node.obj) or self._ctx.is_null(node.index):
@@ -1685,7 +1698,10 @@ class ExprLowering:
             # A map the client gives read by a key the client gives: read by the engine from the
             # map's JSON (the answer decodes it), the key a value, never written into the SQL.
             path = exp.DPipe(
-                this=exp.DPipe(this=exp.Literal.string('$."'), expression=self.lower(key)),
+                safe=True,
+                this=exp.DPipe(
+                    safe=True, this=exp.Literal.string('$."'), expression=self.lower(key)
+                ),
                 expression=exp.Literal.string('"'),
             )
             read = _anon("JSON_EXTRACT", _anon("TO_JSON", self.lower(node.obj)), path)
@@ -1699,7 +1715,10 @@ class ExprLowering:
             # n[key] of a node or a relationship: its property of that name, read by the engine
             # from its properties' JSON (the answer decodes it), the key a value.
             path = exp.DPipe(
-                this=exp.DPipe(this=exp.Literal.string('$."'), expression=self.lower(key)),
+                safe=True,
+                this=exp.DPipe(
+                    safe=True, this=exp.Literal.string('$."'), expression=self.lower(key)
+                ),
                 expression=exp.Literal.string('"'),
             )
             return exp.Paren(this=_anon("JSON_EXTRACT", held, path))

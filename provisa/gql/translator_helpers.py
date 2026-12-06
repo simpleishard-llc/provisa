@@ -224,9 +224,9 @@ def _node_table_expr(nm: "NodeMapping", alias: str) -> "exp.Expression":  # pyri
         if (phys := nm.physical_properties.get(cql)) and phys != sql_al
     ]
     if not alias_exprs:
-        return exp.alias_(phys_table, alias=alias)  # pyright: ignore[reportReturnType]
+        return exp.alias_(phys_table, alias=alias, table=True)  # pyright: ignore[reportReturnType]
     subq = exp.Select(expressions=[exp.Star(), *alias_exprs]).from_(phys_table)
-    return exp.alias_(exp.Subquery(this=subq), alias=alias)  # pyright: ignore[reportReturnType]
+    return exp.alias_(exp.Subquery(this=subq), alias=alias, table=True)  # pyright: ignore[reportReturnType]
 
 
 def _tgt_col_expr_for_rm(rm: "RelationshipMapping", alias: str) -> exp.Expr:
@@ -914,7 +914,9 @@ def _rewrite_cypher_fn_node(node: exp.Expression) -> exp.Expression:  # pyright:
                     this=exp.Not(this=exp.Is(this=value.copy(), expression=exp.Null()))
                 ),
             )
-            return exp.Coalesce(this=kept, expressions=[exp.Array(expressions=[])])
+            return exp.Coalesce(
+                this=kept, expressions=[exp.Array(value_constructor=False, expressions=[])]
+            )
         return renamed
 
     if name in _SPARQL_SCALARS or name in _CYPHER_CAST_FNS:
@@ -925,16 +927,19 @@ def _rewrite_cypher_fn_node(node: exp.Expression) -> exp.Expression:  # pyright:
     if name in ("TOINTEGER", "TOINTEGERORNULL") and args:
         # Toward zero, as Cypher truncates (an engine's cast to an integer rounds): read as a
         # decimal (a number, or a string of one), cut, then the integer.
-        number = exp.TryCast(this=args[0], to=exp.DataType.build("DECIMAL(38, 10)"))
+        number = exp.TryCast(safe=True, this=args[0], to=exp.DataType.build("DECIMAL(38, 10)"))
         return exp.TryCast(
+            safe=True,
             this=exp.Anonymous(this="TRUNC", expressions=[number]),
             to=exp.DataType.build("BIGINT"),
         )
 
     if name in _CYPHER_CAST_FNS and args:
         sql_type, use_try = _CYPHER_CAST_FNS[name]
-        cls = exp.TryCast if use_try else exp.Cast
-        return cls(this=args[0], to=exp.DataType.build(sql_type))
+        to = exp.DataType.build(sql_type)
+        if use_try:
+            return exp.TryCast(safe=True, this=args[0], to=to)
+        return exp.Cast(this=args[0], to=to)
 
     if name in _CYPHER_TEMPORAL_FNS and len(args) <= 1:
         sql_type, current = _CYPHER_TEMPORAL_FNS[name]
@@ -954,7 +959,7 @@ def _rewrite_cypher_fn_node(node: exp.Expression) -> exp.Expression:  # pyright:
         # SPARQL's CONCAT: unbound where any part is, as || is (an engine's concat() skips nulls).
         out = args[0]
         for arg in args[1:]:
-            out = exp.DPipe(this=out, expression=arg)
+            out = exp.DPipe(safe=True, this=out, expression=arg)
         return out
 
     if name in ("STRBEFORE", "STRAFTER") and len(args) == 2:

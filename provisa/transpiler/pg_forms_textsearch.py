@@ -211,7 +211,8 @@ CLICKHOUSE = Engine(
     code="toInt64(ascii({}))",
     prefix="substringUTF8({}, 1, {})",
     since="substringUTF8({}, {})",
-    lower="lowerUTF8({})",
+    # REQ-2236: lower(), written per ClickHouse product by transpile (clickhouse_case_fold)
+    lower="lower({})",
     array="[{}]",
     no_texts="CAST([] AS Array(String))",
     head="arraySlice({}, 1, {})",

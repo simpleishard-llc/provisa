@@ -69,7 +69,14 @@
       "country_code": "Country code (ISO 3166)",
       "currency_code": "Currency code (ISO 4217)",
       "language_code": "Language code (ISO 639)",
-      "city": "World city"
+      "city": "World city",
+      "guid": "GUID / UUID",
+      "street_name": "Street name",
+      "street_address": "Street address",
+      "postal_address": "Postal address",
+      "first_name": "First name",
+      "last_name": "Last name",
+      "full_name": "Full name"
     },
     "test": {
       "us_ssn": "Nine digits, written 123-45-6789 or plain: the area is never 000, 666 or 900 to 999, the group never 00, the serial never 0000.",
@@ -100,7 +107,14 @@
       "country_code": "A two- or three-letter ISO 3166 country code.",
       "currency_code": "A three-letter ISO 4217 currency code.",
       "language_code": "A two- or three-letter ISO 639 language code.",
-      "city": "The name of a city of 15,000 people or more, from the shipped list."
+      "city": "The name of a city of 15,000 people or more, from the shipped list.",
+      "guid": "32 hex digits in 8-4-4-4-12 groups joined by hyphens, either case, braces around the whole allowed.",
+      "street_name": "Words naming a street with no house number: a street type from the shipped list (USPS suffixes and the common European forms) last, a street word such as Rue or Calle first, or a compound such as Hauptstraße.",
+      "street_address": "A house number before or after a street name of the shipped street-type list (12 Rue de Rivoli, Hauptstraße 5), an apartment, suite or unit allowed after it.",
+      "postal_address": "A complete address in one value: a street address, then after a comma or line break a postal code (US ZIP, UK, Canadian, Dutch and the 4- to 6-digit forms) or a city from the shipped list.",
+      "first_name": "A given name from the shipped list, drawn from Wikidata in every language it records.",
+      "last_name": "A family name from the shipped list, drawn from Wikidata in every language it records and the US Census 2010 surnames.",
+      "full_name": "Two to four words of letters, a known given name first and a known family name last (or the family name first, then a comma); a company word such as Inc, Ltd or Bank, or a value that also names a street, does not pass."
     },
     "noun": {
       "us_ssn": "a US social security number",
@@ -131,7 +145,14 @@
       "country_code": "an ISO 3166 country code",
       "currency_code": "an ISO 4217 currency code",
       "language_code": "an ISO 639 language code",
-      "city": "a world city"
+      "city": "a world city",
+      "guid": "a GUID",
+      "street_name": "a street name",
+      "street_address": "a street address",
+      "postal_address": "a postal address",
+      "first_name": "a first name",
+      "last_name": "a last name",
+      "full_name": "a person's full name"
     }
   }
 }

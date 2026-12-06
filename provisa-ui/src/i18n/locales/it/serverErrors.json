@@ -112,7 +112,6 @@
       "missing_role_id": "role_id mancante",
       "missing_x_provisa_role_header": "Intestazione X-Provisa-Role mancante",
       "missing_x_role_header": "Intestazione X-Role mancante",
-      "mixed_action_and_table_queries": "Impossibile combinare campi azione con query su tabelle",
       "mixed_action_table_mutation": "Impossibile combinare campi azione con mutation su tabelle",
       "no_accessible_schema_for_role": "Nessuno schema accessibile per il ruolo",
       "no_api_endpoint_for_table": "Nessun endpoint API registrato per la tabella '{{table}}'",
@@ -137,7 +136,7 @@
       "schema_cache_not_ready": "Cache di generazione dello schema non pronta",
       "sql_generation_failed": "Impossibile generare SQL valido dopo 3 tentativi: {{error}}",
       "table_not_found": "Tabella '{{table}}' non trovata",
-      "unknown_action_field": "Campo azione sconosciuto: '{{field}}'",
+      "unknown_command_field": "Campo comando sconosciuto: '{{field}}'",
       "unknown_command": "Comando '{{name}}' sconosciuto",
       "write_not_admitted": "Il ruolo '{{role}}' non può eseguire questa scrittura: una scrittura richiede il diritto di scrittura, l'accesso in scrittura a ogni colonna scritta e righe ammesse dal filtro di riga del ruolo.",
       "write_not_supported": "'{{table}}' non accetta {{operation}}: la sua origine non può eseguirlo",
@@ -824,7 +823,7 @@
       "not_found": "Nessun ruolo derivato da {{name}}"
     },
     "glossary": {
-      "term_is_property": "Il termine '{{term}}' ha riferimenti di colonna ({{columns}}), quindi è una Proprietà e non può ancorare una tabella. Un termine è una Classe, ancorata a tabelle, oppure una Proprietà, con riferimenti di colonna, mai entrambe.",
+      "term_is_property": "Il termine '{{term}}' contiene colonne che non sono la chiave della tabella né un riferimento a essa ({{columns}}), quindi non può ancorare la tabella: quelle colonne lo rendono una Proprietà.",
       "term_is_class": "Il termine '{{term}}' ancora tabelle ({{tables}}), quindi è una Classe e non può avere un riferimento di colonna. Un termine è una Classe, ancorata a tabelle, oppure una Proprietà, con riferimenti di colonna, mai entrambe.",
       "abstract_is_derived": "«Astratto» non si può impostare: deriva dall'ancoraggio. Un termine senza riferimenti di colonna né tabelle ancorate è un Concetto.",
       "key_column_derived": "Questa colonna è una chiave; segue la classe della sua tabella. {{table}}.{{column}} resta su '{{class}}' e non si sposta a mano.",

@@ -11,7 +11,7 @@
 """Every PostgreSQL 17 built-in type is a Provisa type or subtype (REQ-2171, THE TYPES ARE A
 SUPERSET OF POSTGRESQL'S), each read of one as PostgreSQL's canonical text.
 
-``catalog_pg17.TYPES`` is generated from a PostgreSQL 17 server, so a built-in type this file does
+``pg17.TYPES`` is generated from a PostgreSQL 17 server, so a built-in type this file does
 not place fails it."""
 
 # Requirements: REQ-2171
@@ -59,7 +59,7 @@ from provisa.federation.replica_address import ReplicaRoute, ReplicaRoutes
 from tests.helpers import addressed_sql as address_replicas
 from provisa.federation.residency import resolve_landing_args
 from provisa.pgwire.catalog_data import _PG_OID_ATTR_META, pg_type_rows
-from provisa.pgwire.catalog_pg17 import TYPES
+from provisa.pgcatalog_core.pg17 import TYPES
 from provisa.pgwire.catalog_populate import _physical_to_pg_name, _physical_to_pg_oid
 from provisa.pgwire.server import _sql_type_to_bvtype
 from provisa.transpiler.native_json import source_projection

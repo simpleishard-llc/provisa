@@ -642,8 +642,11 @@ class TestFederationHints:
             "orders": (loc_orders, "r_orders_hash"),
             "customers": (loc_customers, "r_cust_hash"),
         }
-        result = rewrite_all_from_cache(sql, rewrites)
-        assert "r_orders_hash" in result or "r_cust_hash" in result
+        # The statement's tree is rewritten in place (REQ-913); both references move to the cache.
+        tree = sqlglot.parse_one(sql, read="postgres")
+        assert rewrite_all_from_cache(tree, rewrites) is tree
+        result = tree.sql(dialect="postgres")
+        assert "r_orders_hash" in result and "r_cust_hash" in result
 
     async def test_parse_accept_header(self):
         # REQ-279: _parse_accept returns format name from MIME type

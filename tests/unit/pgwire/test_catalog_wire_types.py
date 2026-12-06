@@ -155,7 +155,7 @@ _STORED_AS_POSTGRESQL_DOES = frozenset(
 
 def test_every_served_catalog_column_of_a_stored_type_is_postgresqls():
     from provisa.pgwire.catalog_data import _TABLE_MAP
-    from provisa.pgwire.catalog_pg17 import RELATIONS
+    from provisa.pgcatalog_core.pg17 import RELATIONS
 
     differing = []
     for schema, relation in sorted(_TABLE_MAP):
@@ -240,7 +240,7 @@ def test_acl_char_array_inet_and_lsn_are_written_and_sent_as_postgresql_does():
 
 
 def test_every_client_relation_has_postgresqls_columns_and_types():
-    from provisa.pgwire.catalog_pg17 import RELATIONS
+    from provisa.pgcatalog_core.pg17 import RELATIONS
     from provisa.pgwire.catalog_pg17_tables import CLIENT_RELATIONS
 
     for schema, relation in CLIENT_RELATIONS:
@@ -302,7 +302,7 @@ def test_dbeavers_sequence_query_runs():
 
 def test_every_statistics_relation_has_postgresqls_columns_and_no_rows():
     # Provisa keeps no statistics: each relation is served, empty, never a made-up figure.
-    from provisa.pgwire.catalog_pg17 import RELATIONS
+    from provisa.pgcatalog_core.pg17 import RELATIONS
     from provisa.pgwire.catalog_pg17_tables import STATISTICS_RELATIONS
 
     for schema, relation in STATISTICS_RELATIONS:
@@ -336,7 +336,7 @@ def test_pgadmins_statistics_queries_run():
 
 
 def test_every_object_type_relation_has_postgresqls_columns():
-    from provisa.pgwire.catalog_pg17 import RELATIONS
+    from provisa.pgcatalog_core.pg17 import RELATIONS
     from provisa.pgwire.catalog_pg17_tables import OBJECT_TYPE_RELATIONS
 
     for schema, relation in OBJECT_TYPE_RELATIONS:
@@ -398,7 +398,7 @@ def test_the_available_extensions_are_the_installed_ones(monkeypatch):
 
 def test_every_postgresql_17_relation_is_served_with_its_columns():
     from provisa.pgwire.catalog_data import _TABLE_MAP, UNQUERIED_RELATIONS
-    from provisa.pgwire.catalog_pg17 import RELATIONS
+    from provisa.pgcatalog_core.pg17 import RELATIONS
 
     assert set(RELATIONS) <= set(_TABLE_MAP)
     for schema, relation in UNQUERIED_RELATIONS:
@@ -416,7 +416,7 @@ def test_pg_shadow_never_gives_a_password():
 
 
 def test_the_sql_conformance_tables_hold_postgresqls_rows():
-    from provisa.pgwire.catalog_pg17 import STATIC_ROWS
+    from provisa.pgcatalog_core.pg17 import STATIC_ROWS
 
     for table, rows in STATIC_ROWS.items():
         served = answer(f"SELECT count(*) FROM information_schema.{table}", "testrole", _state())

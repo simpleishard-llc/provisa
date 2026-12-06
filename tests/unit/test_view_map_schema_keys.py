@@ -23,9 +23,7 @@ import pytest
 
 from provisa.compiler.view_expand import VIEW_MARK, expand_view_refs, unqualified_keys
 from provisa.compiler.stage2 import GovernanceContext
-from provisa.mv.view_read import view_names
-from tests.helpers import statement_as_read_sql as statement_as_read
-from tests.helpers import views_read_sql as views_read
+from provisa.mv.view_read import statement_as_read, view_names, views_read
 
 pytestmark = pytest.mark.unit
 
