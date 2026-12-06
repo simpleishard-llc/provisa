@@ -2968,9 +2968,18 @@ async def class_tables(conn: "Connection", term_id: int) -> list[dict]:
         base[table_id] = await _class_targets(conn, table_id, assume=recorder)
         asked[table_id] = recorder.asked
     held = _not_targeting(refs, base, term_id)
+    # table_key, the declared primary keys read once: a table declaring none has its inferred key.
+    declared = {
+        r.table_id
+        for r in (
+            await conn.execute_core(
+                select(table_columns.c.table_id).where(table_columns.c.is_primary_key).distinct()
+            )
+        ).fetchall()
+    }
     out = []
     for r in tables:
-        keyed = bool(await table_key(conn, r.id))
+        keyed = r.id in declared or await inferred_key(conn, r.id) is not None
         blocking = []
         if keyed and held:
             targets = dict(base)

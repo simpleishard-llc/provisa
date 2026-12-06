@@ -200,10 +200,12 @@ describe("Grounded in tables (REQ-2141)", () => {
       keyed(12, [{ table_id: 12, column_name: "note" }]),
     ];
     renderForm(term([ref(12, "alerts", "note")]));
-    await waitFor(() => expect(screen.getByTestId(SELECT)).toBeDisabled());
-    expect(hintOf(SELECT)).toHaveTextContent(
-      t("glossaryTab.groundBlocked", { columns: "sales.alerts.note" }),
+    await waitFor(() =>
+      expect(hintOf(SELECT)).toHaveTextContent(
+        t("glossaryTab.groundBlocked", { columns: "sales.alerts.note" }),
+      ),
     );
+    expect(screen.getByTestId(SELECT)).toBeDisabled();
   });
 
   it("names a claimed column as what stops a concept being a table's Class", async () => {
@@ -212,17 +214,21 @@ describe("Grounded in tables (REQ-2141)", () => {
     await waitFor(() => expect(screen.getByTestId(SELECT)).toBeEnabled());
     const listbox = await openSelect("glossary-claim-columns");
     fireEvent.click(within(listbox).getByText("sales.events.churn_flag"));
-    await waitFor(() => expect(screen.getByTestId(SELECT)).toBeDisabled());
-    expect(hintOf(SELECT)).toHaveTextContent(
-      t("glossaryTab.groundBlocked", { columns: "sales.events.churn_flag" }),
+    await waitFor(() =>
+      expect(hintOf(SELECT)).toHaveTextContent(
+        t("glossaryTab.groundBlocked", { columns: "sales.events.churn_flag" }),
+      ),
     );
+    expect(screen.getByTestId(SELECT)).toBeDisabled();
   });
 
   it("says columns outside the caller's grants block it, naming none", async () => {
     api.classTables = [{ table_id: 11, keyed: true, groundable: false, blocking: [], unread: 2 }];
     renderForm(term([]));
-    await waitFor(() => expect(screen.getByTestId(SELECT)).toBeDisabled());
-    expect(hintOf(SELECT)).toHaveTextContent(t("glossaryTab.groundBlockedUnread"));
+    await waitFor(() =>
+      expect(hintOf(SELECT)).toHaveTextContent(t("glossaryTab.groundBlockedUnread")),
+    );
+    expect(screen.getByTestId(SELECT)).toBeDisabled();
   });
 
   it("says no table can be the Class when none has a key", async () => {
@@ -231,7 +237,9 @@ describe("Grounded in tables (REQ-2141)", () => {
       { table_id: 12, keyed: false, groundable: false, blocking: [], unread: 0 },
     ];
     renderForm(term([]));
-    await waitFor(() => expect(screen.getByTestId(SELECT)).toBeDisabled());
-    expect(hintOf(SELECT)).toHaveTextContent(t("glossaryTab.groundNoKeyedTable"));
+    await waitFor(() =>
+      expect(hintOf(SELECT)).toHaveTextContent(t("glossaryTab.groundNoKeyedTable")),
+    );
+    expect(screen.getByTestId(SELECT)).toBeDisabled();
   });
 });

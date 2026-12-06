@@ -225,7 +225,7 @@ export function TermEditForm({
     [tables],
   );
 
-  if (draft === null || read === null || classTables === null)
+  if (draft === null || read === null)
     return (
       <Text size="sm" c="dimmed">
         {t("common.loading")}
@@ -269,7 +269,7 @@ export function TermEditForm({
     }),
   ];
   const groundOf = (tableId: number) => {
-    const found = classTables.get(tableId);
+    const found = classTables?.get(tableId);
     if (found === undefined) return null; // a table the server answers nothing of is not offered
     const blocking = [
       ...found.blocking
@@ -293,6 +293,7 @@ export function TermEditForm({
         ? t("glossaryTab.groundBlocked", { columns: g.blocking.join(", ") })
         : t("glossaryTab.groundBlockedUnread");
   const grounds = new Map(tableOptions.map((o) => [o.value, groundOf(Number(o.value))]));
+  // Until the answer is read, no table is offered: the field waits, saying so.
   const groundBlocked =
     draft.tables.length === 0 && ![...grounds.values()].some((g) => g !== null && g.offered);
   // Blocked everywhere: say what blocks the table nearest to being its Class.
@@ -301,9 +302,11 @@ export function TermEditForm({
     .sort((a, b) => a.blocking.length + a.unread - (b.blocking.length + b.unread))[0];
   const groundHint = !groundBlocked
     ? undefined
-    : nearest === undefined
-      ? t("glossaryTab.groundNoKeyedTable")
-      : whyNot(nearest);
+    : classTables === null
+      ? t("common.loading")
+      : nearest === undefined
+        ? t("glossaryTab.groundNoKeyedTable")
+        : whyNot(nearest);
   const said = (field: Change["field"]) =>
     refused?.field === field ? (
       <Alert color="red" data-testid={`glossary-edit-refused-${field}`}>
