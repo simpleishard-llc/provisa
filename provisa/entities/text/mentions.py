@@ -38,7 +38,20 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 
+from sqlglot import exp
+
 from provisa.entities.build import LINK_COLUMNS, link_table_statements
+from provisa.entities.sql_tree import (
+    and_all,
+    cast,
+    col,
+    delete,
+    eq,
+    insert_values,
+    like,
+    lit,
+    null_of,
+)
 from provisa.entities.text.matcher import Mention
 from provisa.entities.text.patterns import COLUMN, ENTITY, TABLE, TERM, PatternKey, phrase_of
 from provisa.entities.text.scope import ScanTarget
@@ -106,39 +119,40 @@ def link_rows(
     return [seen[k] for k in sorted(seen)]
 
 
-def _lit(value: str) -> str:
-    return "'" + value.replace("'", "''") + "'"
-
-
-def _value(v: str | float | None) -> str:
+def _value(v: str | float | None) -> exp.Expr:
     if v is None:
-        return "CAST(NULL AS TEXT)"
+        return null_of("TEXT")
     if isinstance(v, float):
-        return f"CAST({v!r} AS DOUBLE PRECISION)"
+        return cast(exp.Literal.number(repr(v)), "DOUBLE PRECISION")
     assert isinstance(v, str)
-    return _lit(v)
+    return lit(v)
 
 
-def store_statements(link_ref: str, target: ScanTarget, rows: list[tuple]) -> list[str]:
-    """Replace ``target``'s mentions in link table ``link_ref`` with ``rows`` (PostgreSQL form,
-    lowered to the store's dialect where it runs). The table is created when it does not stand."""
-    cols = ", ".join(name for name, _ in LINK_COLUMNS)
-    out = [
-        *link_table_statements(link_ref),
-        f"DELETE FROM {link_ref} WHERE source_ref = {_lit(target.source_ref)} "
-        f"AND entity LIKE {_lit(TEXT_PREFIX + '%')}",
+def store_statements(
+    link_table: exp.Table, target: ScanTarget, rows: list[tuple]
+) -> list[exp.Expr]:
+    """Replace ``target``'s mentions in link table ``link_table`` with ``rows``, as PostgreSQL
+    trees lowered to the store's dialect where they run (REQ-913). The table is created when it
+    does not stand, and a standing one gains the columns it lacks (``link_table_statements``)."""
+    out: list[exp.Expr] = [
+        *link_table_statements(link_table),
+        delete(
+            link_table.copy(),
+            and_all(
+                [
+                    eq(col("source_ref"), lit(target.source_ref)),
+                    like(col("entity"), TEXT_PREFIX + "%"),
+                ]
+            ),
+        ),
     ]
+    last = len(LINK_COLUMNS) - 1
     for i in range(0, len(rows), _INSERT_BATCH):
-        values = ", ".join(
-            "("
-            + ", ".join(
-                f"CAST({_lit(v)} AS TIMESTAMP)" if j == len(LINK_COLUMNS) - 1 else _value(v)
-                for j, v in enumerate(r)
-            )
-            + ")"
+        values = [
+            [cast(lit(v), "TIMESTAMP") if j == last else _value(v) for j, v in enumerate(r)]
             for r in rows[i : i + _INSERT_BATCH]
-        )
-        out.append(f"INSERT INTO {link_ref} ({cols}) VALUES {values}")
+        ]
+        out.append(insert_values(link_table.copy(), LINK_COLUMNS, values))
     return out
 
 

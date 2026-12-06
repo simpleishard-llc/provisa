@@ -67,6 +67,7 @@ from typing import TYPE_CHECKING, Any
 
 import pyarrow as pa
 import pyarrow.flight as flight
+import sqlglot.expressions as exp
 
 from provisa.api.flight.compression import generator_stream
 from provisa.api.airport import pushdown, wire
@@ -468,16 +469,16 @@ class ProvisaAirportServer(
         table: str,
         *,
         columns: list[str] | None = None,
-        where: str | None = None,
+        filters: str | None = None,
     ) -> bytes:
         # airport TicketData (JSON). Provisa owns both ends of this ticket, so it carries the
-        # ALREADY-TRANSLATED pushdown (projected column names + a semantic WHERE body) rather
-        # than DuckDB's raw json_filters — do_get folds them straight into the governed SQL.
+        # pushdown as resolved projected column names and DuckDB's own json_filters; do_get
+        # translates the filter into the scan statement's tree, its constants bound (REQ-913).
         td: dict[str, Any] = {"schema": schema, "table": table}
         if columns:
             td["columns"] = columns
-        if where:
-            td["where"] = where
+        if filters:
+            td["filters"] = filters
         return json.dumps(td).encode("utf-8")
 
     # ------------------------------------------------------------- DoAction
@@ -596,11 +597,9 @@ class ProvisaAirportServer(
         req = wire.decode_action_request(body)
         schema, table = self._descriptor_path(req)
         # PUSHDOWN (REQ-1120): the airport extension delivers projection (column_ids) + predicate
-        # (json_filters) in the endpoints "parameters" map. Resolve them against the table's full
-        # advertised schema, translate to a semantic projection + WHERE, and fold into the ticket.
+        # (json_filters) in the endpoints "parameters" map. The projection is resolved against the
+        # table's full advertised schema; both are folded into the ticket.
         params = req.get("parameters") or {}
-        columns: list[str] | None = None
-        where: str | None = None
         full_cols = list(
             self._base_schema_cached(
                 role_id, schema, table, self._lookup(role_id, schema, table)
@@ -611,18 +610,17 @@ class ProvisaAirportServer(
         json_filters = params.get("json_filters")
         if isinstance(json_filters, bytes):
             json_filters = json_filters.decode("utf-8")
-        where = pushdown.translate_filters(json_filters, columns or full_cols)
-        if where or columns:
+        if json_filters or columns:
             log.info(
-                "airport pushdown scan role=%s %s.%s columns=%s where=%s",
+                "airport pushdown scan role=%s %s.%s columns=%s filters=%s",
                 role_id,
                 schema,
                 table,
                 columns,
-                where,
+                json_filters,
             )
         ticket = flight.Ticket(  # pyright: ignore[reportPrivateImportUsage]
-            self._ticket_json(schema, table, columns=columns, where=where)
+            self._ticket_json(schema, table, columns=columns, filters=json_filters)
         )
         endpoint = flight.FlightEndpoint(  # pyright: ignore[reportPrivateImportUsage]
             ticket,
@@ -689,18 +687,18 @@ class ProvisaAirportServer(
         if not schema or not table:
             raise _err("airport: ticket must carry schema and table")
         columns = td.get("columns")
-        where = td.get("where")
+        filters = td.get("filters")
         sql_ref = self._lookup(role_id, schema, table)
         base = self._base_schema_cached(role_id, schema, table, sql_ref)  # full advertised base
         pk = self._pk_for(role_id, schema, table)
         advertised = self._advertised_schema(base, pk)
 
-        if not columns and not where:
+        if not columns and not filters:
             # No pushdown — full-table governed scan, STREAMED (never materialized here; Defect 5).
             scan = governed_table_scan_stream(self._state, sql_ref, role_id)
         else:
-            # Pushdown: build the semantic SELECT with source-side projection + WHERE. Injecting the
-            # predicate as a semantic WHERE means it flows through the IDENTICAL governance a user's
+            # Pushdown: build the semantic SELECT with source-side projection + WHERE, its constants
+            # bound as parameters (REQ-913). Injecting the predicate as a semantic WHERE means it flows through the IDENTICAL governance a user's
             # /data/sql WHERE would (RLS AND-ed, masking, visibility) — the SOURCE filters and reads
             # only the projected columns, not just the DuckDB client.
             scan_cols = columns
@@ -708,12 +706,11 @@ class ProvisaAirportServer(
                 # The rowid is derived from the PK, so the PK columns must be scanned even when the
                 # client projected them out — otherwise the row identity could not be formed.
                 scan_cols = list(dict.fromkeys(scan_cols + [c for c in pk if c not in scan_cols]))
-            col_sql = ", ".join(f'"{c}"' for c in scan_cols) if scan_cols else "*"
-            sql = f'SELECT {col_sql} FROM "{schema}"."{table}"'
-            if where:
-                sql += f" WHERE {where}"
-            _trace_pushdown(sql)
-            scan = governed_table_scan_stream(self._state, sql, role_id)
+            sql, values = pushdown.scan_statement(
+                schema, table, scan_cols, filters, columns or list(base.names)
+            )
+            _trace_pushdown(sql, values)
+            scan = governed_table_scan_stream(self._state, sql, role_id, values)
 
         # Stream each governed batch reshaped to the FULL advertised schema (the airport contract:
         # DuckDB planned against the flight_info schema and projects client-side; a narrowed stream
@@ -888,41 +885,41 @@ class ProvisaAirportServer(
             return 0  # nothing to change beyond the identity itself
         total = 0
         for row, pk_vals in zip(rows, pk_tuples):
-            assignments = ", ".join(f'"{c}" = {_literal(row[c])}' for c in set_cols)
-            where = " AND ".join(f'"{col}" = {_literal(val)}' for col, val in zip(pk, pk_vals))
-            sql = (
-                f'UPDATE "{schema}"."{table}" SET {assignments} WHERE {where} '
-                f"RETURNING {', '.join(chr(34) + c + chr(34) for c in pk)}"
+            update = exp.Update(
+                this=_target(schema, table),
+                expressions=[exp.EQ(this=_name(c), expression=_literal(row[c])) for c in set_cols],
+                where=exp.Where(this=_key_match(pk, pk_vals)),
+                returning=_returning(pk),
             )
-            total += governed_mutation(self._state, sql, role_id)
+            total += governed_mutation(self._state, _statement(update), role_id)
         return total
 
     @staticmethod
     def _build_delete_sql(
         schema: str, table: str, pk: list[str], pk_tuples: list[list[Any]]
     ) -> str:
-        pk_ret = ", ".join(f'"{c}"' for c in pk)
         if len(pk) == 1:
-            values = ", ".join(_literal(t[0]) for t in pk_tuples)
-            where = f'"{pk[0]}" IN ({values})'
+            where: exp.Expr = exp.In(
+                this=_name(pk[0]), expressions=[_literal(t[0]) for t in pk_tuples]
+            )
         else:
             # Composite PK — OR of per-row equality tuples.
-            clauses = [
-                "(" + " AND ".join(f'"{c}" = {_literal(v)}' for c, v in zip(pk, t)) + ")"
-                for t in pk_tuples
-            ]
-            where = " OR ".join(clauses)
-        return f'DELETE FROM "{schema}"."{table}" WHERE {where} RETURNING {pk_ret}'
+            where = exp.or_(*(exp.paren(_key_match(pk, t)) for t in pk_tuples))
+        delete = exp.Delete(
+            this=_target(schema, table), where=exp.Where(this=where), returning=_returning(pk)
+        )
+        return _statement(delete)
 
     @staticmethod
     def _build_insert_sql(schema: str, table: str, data: pa.Table) -> str:
         cols = list(data.schema.names)
-        col_sql = ", ".join(f'"{c}"' for c in cols)
-        rows = data.to_pylist()
-        values = []
-        for row in rows:
-            values.append("(" + ", ".join(_literal(row[c]) for c in cols) + ")")
-        return f'INSERT INTO "{schema}"."{table}" ({col_sql}) VALUES ' + ", ".join(values)
+        rows = [exp.Tuple(expressions=[_literal(row[c]) for c in cols]) for row in data.to_pylist()]
+        insert = exp.insert(
+            exp.Values(expressions=rows),
+            _target(schema, table),
+            columns=[exp.to_identifier(c, quoted=True) for c in cols],
+        )
+        return _statement(insert)
 
 
 def _as_str(value: Any) -> str:
@@ -994,8 +991,9 @@ def _pad_batch_to_schema(batch: pa.RecordBatch, full_schema: pa.Schema) -> pa.Re
     return pa.RecordBatch.from_arrays(arrays, schema=full_schema)
 
 
-def _trace_pushdown(sql: str) -> None:
-    """Record the source-side pushdown SQL when PROVISA_AIRPORT_PUSHDOWN_LOG is set.
+def _trace_pushdown(sql: str, values: list) -> None:
+    """Record the source-side pushdown SQL and its bound values when PROVISA_AIRPORT_PUSHDOWN_LOG
+    is set.
 
     Test-only instrumentation (the e2e asserts the SOURCE received the WHERE/projection, which is
     otherwise indistinguishable from DuckDB re-applying the predicate client-side). Gated on the
@@ -1005,12 +1003,36 @@ def _trace_pushdown(sql: str) -> None:
     if not path:
         return
     with open(path, "a", encoding="utf-8") as fh:
-        fh.write(sql + "\n")
+        fh.write(sql + "\t" + json.dumps(values) + "\n")
 
 
-def _literal(value: Any) -> str:
-    """A value from an Arrow row as a literal of the governed statement, which is PostgreSQL SQL
-    re-parsed and re-governed by _compile_govern_execute: the dialect's one literal rule."""
-    from provisa.compiler.sql_literals import sql_literal
+def _literal(value: Any) -> exp.Expr:
+    """A value from an Arrow row as a literal node of the governed statement (PostgreSQL), by
+    the dialect's one literal rule (``sql_literals.literal_expr``)."""
+    from provisa.compiler.sql_literals import literal_expr
 
-    return sql_literal(value, "postgres")
+    return literal_expr(value)
+
+
+def _name(column: str) -> exp.Column:
+    return exp.column(column, quoted=True)
+
+
+def _target(schema: str, table: str) -> exp.Table:
+    return exp.table_(table, db=schema, quoted=True)
+
+
+def _key_match(pk: list[str], values: list[Any]) -> exp.Expr:
+    """``"pk1" = v1 AND "pk2" = v2 ...`` for one row's key."""
+    return exp.and_(*(exp.EQ(this=_name(c), expression=_literal(v)) for c, v in zip(pk, values)))
+
+
+def _returning(pk: list[str]) -> exp.Returning:
+    return exp.Returning(expressions=[_name(c) for c in pk])
+
+
+def _statement(tree: exp.Expr) -> str:
+    """REQ-913: a mutation built as a tree, written once as the client statement the governed
+    pipeline reads (PostgreSQL): its values are literal nodes of the statement airport authors,
+    as a client's own literals are."""
+    return tree.sql(dialect="postgres")

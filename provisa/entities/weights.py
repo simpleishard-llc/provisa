@@ -37,6 +37,10 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+from sqlglot import exp
+
+from provisa.entities.sql_tree import case, cast, col, div, func, gte, num, paren
+
 #: REQ-2372: the m probability of an exact name agreement the entity is given before (and, with no
 #: confirmed pairs, instead of) its own estimate.
 DECLARED_M = 0.9
@@ -53,51 +57,55 @@ NEAR_BANDS: tuple[tuple[str, float, float], ...] = (
 EXACT_BAND = "exact"
 
 
-def m_sql(agree: str, pairs: str) -> str:
-    """The m estimate as SQL from the confirmed pairs' count of agreeing names and their count."""
-    return (
-        f"(CAST({agree} AS DOUBLE PRECISION) + {DECLARED_M * PRIOR_PAIRS!r}) "
-        f"/ (CAST({pairs} AS DOUBLE PRECISION) + {float(PRIOR_PAIRS)!r})"
+def m_expr(agree: exp.Expr, pairs: exp.Expr) -> exp.Expr:
+    """The m estimate from the confirmed pairs' count of agreeing names and their count."""
+    return div(
+        paren(
+            exp.Add(this=cast(agree, "DOUBLE PRECISION"), expression=num(DECLARED_M * PRIOR_PAIRS))
+        ),
+        paren(exp.Add(this=cast(pairs, "DOUBLE PRECISION"), expression=num(float(PRIOR_PAIRS)))),
     )
 
 
-def weight_sql(m: str, u: str) -> str:
-    """A band's match weight in bits, ``log2(m / u)``, as SQL."""
-    return f"(LN(({m}) / ({u})) / LN(2.0))"
+def weight_expr(m: exp.Expr, u: exp.Expr) -> exp.Expr:
+    """A band's match weight in bits, ``log2(m / u)``. The divisor is the logarithm of a double:
+    PostgreSQL's ln(numeric) has no ClickHouse form."""
+    ratio = func("ln", div(paren(m.copy()), paren(u.copy())))
+    return paren(div(ratio, func("ln", cast(num(2.0), "DOUBLE PRECISION"))))
 
 
-def score_sql(m: str, u: str) -> str:
-    """A pair's score, ``m / (m + u)``, as SQL."""
-    return f"(({m}) / (({m}) + ({u})))"
+def score_expr(m: exp.Expr, u: exp.Expr) -> exp.Expr:
+    """A pair's score, ``m / (m + u)``."""
+    total = exp.Add(this=paren(m.copy()), expression=paren(u.copy()))
+    return paren(div(paren(m.copy()), paren(total)))
 
 
-def similarity_sql(a: str, b: str) -> str:
-    """The Levenshtein similarity of two names, as SQL."""
-    return (
-        f"(1.0 - CAST(levenshtein({a}, {b}) AS DOUBLE PRECISION) "
-        f"/ GREATEST(length({a}), length({b})))"
-    )
+def similarity_expr(a: exp.Expr, b: exp.Expr) -> exp.Expr:
+    """The Levenshtein similarity of two names."""
+    distance = cast(func("levenshtein", a.copy(), b.copy()), "DOUBLE PRECISION")
+    longer = func("greatest", func("length", a.copy()), func("length", b.copy()))
+    return paren(exp.Sub(this=num(1.0), expression=div(distance, longer)))
 
 
-def near_share_sql(similarity: str) -> str:
-    """The share of m the near band of ``similarity`` takes, as SQL."""
-    whens = " ".join(
-        f"WHEN {similarity} >= {low!r} THEN {share!r}" for _band, low, share in NEAR_BANDS[:-1]
-    )
-    return f"CASE {whens} ELSE {NEAR_BANDS[-1][2]!r} END"
+def near_share_expr(similarity: exp.Expr) -> exp.Expr:
+    """The share of m the near band of ``similarity`` takes."""
+    whens = [
+        (gte(similarity.copy(), num(low)), num(share)) for _band, low, share in NEAR_BANDS[:-1]
+    ]
+    return case(whens, num(NEAR_BANDS[-1][2]))
 
 
-def near_score_sql(similarity: str, m: str, u: str) -> str:
+def near_score_expr(similarity: exp.Expr, m: exp.Expr, u: exp.Expr) -> exp.Expr:
     """A near pair's score: its band's share of m against the candidate name's frequency."""
-    banded = f"({m}) * ({near_share_sql(similarity)})"
-    return score_sql(banded, u)
+    banded = exp.Mul(this=paren(m.copy()), expression=paren(near_share_expr(similarity)))
+    return score_expr(banded, u)
 
 
-def pair_score_sql(similarity: str, held: str) -> str:
-    """A pair's score as SQL, where ``held`` aliases the weights row of the candidate's name:
-    its exact band's score where the names are equal, else its near band's."""
-    near = near_score_sql(similarity, f"{held}.m", f"{held}.frequency")
-    return f"CASE WHEN {similarity} >= 1 THEN {held}.score ELSE {near} END"
+def pair_score_expr(similarity: exp.Expr, held: str) -> exp.Expr:
+    """A pair's score, where ``held`` aliases the weights row of the candidate's name: its exact
+    band's score where the names are equal, else its near band's."""
+    near = near_score_expr(similarity, col("m", held), col("frequency", held))
+    return case([(gte(similarity.copy(), num(1)), col("score", held))], near)
 
 
 @dataclass(frozen=True)

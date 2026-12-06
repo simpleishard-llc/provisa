@@ -1,6 +1,6 @@
 # Client Python (`provisa-client`) {: #python-client-provisa-client }
 
-Client Python per Provisa. Fornisce quattro interfacce:
+Il client Python per Provisa fornisce quattro interfacce:
 
 | Interfaccia | Caso d'uso |
 | ----------- | ---------- |
@@ -34,7 +34,7 @@ client = ProvisaClient(
 )
 ```
 
-`ProvisaClient` riceve una credenziale. Non ha un proprio passo di login, quindi non chiede mai nome utente e password. Quando uno script deve girare senza supervisione, usate un token di accesso personale: lo emettete dal vostro profilo, ha una scadenza e potete revocarlo senza toccare l'account. Un token bearer del provider funziona allo stesso modo. L'uno o l'altro va in `token`, e il client lo presenta sia sul percorso HTTP sia su quello Arrow Flight.
+`ProvisaClient` riceve una credenziale. Non ha un proprio passo di login, quindi non chiede mai nome utente e password. Quando uno script deve girare senza supervisione, usate un token di accesso personale. Lo emettete dal vostro profilo, ha una scadenza e potete revocarlo senza toccare l'account. Un token bearer del provider funziona allo stesso modo. L'uno o l'altro va in `token`, e il client lo presenta sia sul percorso HTTP sia su quello Arrow Flight.
 
 Per scambiare una password con un token, fai POST su `/auth/login` e leggi `access_token`:
 
@@ -100,7 +100,7 @@ tables_df = client.list_tables()
 | Parametro | Default | Descrizione |
 | ----------- | --------- | ------------- |
 | `url` | `http://localhost:8001` | URL base del server Provisa |
-| `token` | `None` | Credenziale bearer — un token del provider o un token di accesso personale; ometterlo per l'autenticazione con password |
+| `token` | `None` | Credenziale bearer, cioè un token del provider o un token di accesso personale; ometterlo per l'autenticazione con password |
 | `role` | `None` | Ruolo con cui agire, inviato come `X-Provisa-Role` e rispettato solo se assegnato all'utente; se omesso, la richiesta viene eseguita con il ruolo proprio dell'identità |
 | `flight_port` | `8815` | Porta gRPC di Arrow Flight |
 
@@ -123,7 +123,7 @@ Installate nel kernel in esecuzione prima di importare. L'extra `pandas` copre l
 
 I notebook salvano l'output delle celle nel file `.ipynb`. Un token digitato in una cella viene salvato su disco insieme al vostro codice. Non fatelo.
 
-`ProvisaClient` non legge l'ambiente: passategli le credenziali esplicitamente, da variabili d'ambiente. (`provisa_client.query()`, più sotto, le legge per voi.)
+`ProvisaClient` non legge l'ambiente, quindi passategli le credenziali esplicitamente, da variabili d'ambiente. (`provisa_client.query()`, più sotto, le legge per voi.)
 
 ```python
 import os
@@ -141,7 +141,7 @@ Impostate queste variabili nella shell prima di avviare Jupyter, oppure caricate
 
 ### Una sola chiamata: `query()` {: #one-call-query }
 
-`provisa_client.query()` accetta un'istruzione SQL, GraphQL o Cypher e restituisce un DataFrame pandas. Il server riconosce di quale linguaggio si tratta. Non si costruisce nulla prima: la connessione viene dall'ambiente o da un file di profilo.
+`provisa_client.query()` accetta un'istruzione SQL, GraphQL o Cypher e restituisce un DataFrame pandas. Il server riconosce di quale linguaggio si tratta. Non si costruisce nulla prima, perché la connessione viene dall'ambiente o da un file di profilo.
 
 ```python
 import provisa_client
@@ -256,7 +256,7 @@ Il dialetto invia nome utente e password a `/auth/login` una volta e tiene il to
 
 ## DB-API 2.0
 
-Interfaccia standard [PEP 249](https://peps.python.org/pep-0249/). Funziona con qualsiasi strumento che accetta una connessione DB-API.
+È un'interfaccia standard [PEP 249](https://peps.python.org/pep-0249/), quindi funziona con qualsiasi strumento che accetta una connessione DB-API.
 
 ```python
 from provisa_client import connect
@@ -359,7 +359,7 @@ engine = create_engine(
 
 ### Introspezione dello schema {: #schema-introspection }
 
-Il dialetto riflette il catalogo servito al vostro ruolo, letto da `GET /data/catalog` come utente, ruolo e organizzazione della connessione. Ogni dominio è uno schema, e ogni tabella vive in uno: `get_schema_names()` elenca i domini, `get_table_names(schema="shop")` elenca le tabelle di quel dominio con i loro nomi SQL, e `get_columns("orders", schema="shop")` dà tipo, nullabilità e descrizione di ogni colonna. Senza schema, `get_table_names()` non ne elenca nessuna. Una tabella sconosciuta solleva `NoSuchTableError`; un catalogo che il server rifiuta solleva un errore.
+Il dialetto riflette il catalogo servito al vostro ruolo, letto da `GET /data/catalog` come utente, ruolo e organizzazione della connessione. Ogni dominio è uno schema, e ogni tabella vive in uno. `get_schema_names()` elenca i domini, `get_table_names(schema="shop")` elenca le tabelle di quel dominio con i loro nomi SQL, e `get_columns("orders", schema="shop")` dà tipo, nullabilità e descrizione di ogni colonna. Senza schema, `get_table_names()` non ne elenca nessuna. Una tabella sconosciuta solleva `NoSuchTableError`; un catalogo che il server rifiuta solleva un errore.
 
 ---
 

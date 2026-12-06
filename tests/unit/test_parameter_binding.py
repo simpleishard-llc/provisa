@@ -98,7 +98,7 @@ def _answer(sql: str, params: list | None = None, **how):
     )
     binding = bind_parameters(sql, params or [], _TYPES, **how)
     keys = {
-        join: [row[0] for row in con.execute(_duck(join.query)).fetchall()]
+        join: [row[0] for row in con.execute(_duck(join.query.sql(dialect="postgres"))).fetchall()]
         for join in binding.joins
     }
     bound = binding.bound(keys)
@@ -293,7 +293,9 @@ _KEYS = (
 )
 def test_a_join_on_the_parameter_is_one_call_per_distinct_key(join):
     sql = f"SELECT o.order_id, p.id FROM {join}"
-    assert [j.query for j in bind_parameters(sql, [], _TYPES).joins] == [_KEYS]
+    assert [j.query.sql(dialect="postgres") for j in bind_parameters(sql, [], _TYPES).joins] == [
+        _KEYS
+    ]
     rows, source = _answer(sql)  # orders.pet holds 5 twice and a NULL
     assert sorted(c["petId"] for c in source.calls) == [5, 6, 7]  # no duplicate, none for NULL
     assert rows == [(1, 105), (2, 106), (3, 105), (5, 107)]
@@ -336,7 +338,9 @@ def test_a_joins_keys_are_read_from_the_other_table_as_the_statement_reads_it(sq
     """The calls are those of the rows the statement keeps of the other table, not one for
     every row the table holds."""
     params = ["shut"] if "$1" in sql else []
-    assert [j.query for j in bind_parameters(sql, params, _TYPES).joins] == [_KEYS + narrowed]
+    assert [
+        j.query.sql(dialect="postgres") for j in bind_parameters(sql, params, _TYPES).joins
+    ] == [_KEYS + narrowed]
     _rows, source = _answer(sql, params)
     assert sorted(c["petId"] for c in source.calls) == calls
 
@@ -358,7 +362,7 @@ def test_a_correlated_join_on_the_parameter_binds_from_the_table_around_it():
         f'(SELECT p.id FROM {_PET} WHERE p."_nf_petId" = o.pet) AS d ON TRUE '
         f"WHERE o.status = 'shut'"
     )
-    assert [j.query for j in bind_parameters(sql, [], _TYPES).joins] == [
+    assert [j.query.sql(dialect="postgres") for j in bind_parameters(sql, [], _TYPES).joins] == [
         _KEYS + " WHERE o.status = 'shut'"
     ]
     rows, source = _answer(sql)
@@ -378,7 +382,7 @@ def test_a_relationship_fields_grouped_read_binds_from_the_table_it_joins_by_key
         'WHERE "_row" = 1) AS "t1_read" ON "t1_read"."_key0" = o.pet '
         "WHERE o.status = 'shut'"
     )
-    assert [j.query for j in bind_parameters(sql, [], _TYPES).joins] == [
+    assert [j.query.sql(dialect="postgres") for j in bind_parameters(sql, [], _TYPES).joins] == [
         _KEYS + " WHERE o.status = 'shut'"
     ]
     rows, source = _answer(sql)

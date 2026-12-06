@@ -66,6 +66,7 @@
       "grpc": "קריאת {{name}} ב-gRPC",
       "jsonapi": "קריאת {{name}} ב-JSON:API",
       "odata": "קריאת {{name}} ב-OData",
+      "mcp": "קריאת {{name}} ב-MCP",
       "surfaces": {
         "cypher": "Cypher",
         "sql": "SQL",
@@ -84,7 +85,8 @@
         "graphql": "ספירת {{name}} ב-GraphQL",
         "rest": "ספירת {{name}} ב-REST",
         "grpc": "ספירת {{name}} ב-gRPC",
-        "jsonapi": "ספירת {{name}} ב-JSON:API"
+        "jsonapi": "ספירת {{name}} ב-JSON:API",
+        "mcp": "ספירת {{name}} ב-MCP"
       }
     }
   }

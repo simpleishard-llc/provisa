@@ -423,7 +423,10 @@ def _fetch_table(conn, exec_sql: str, context: TrinoContext | None) -> pa.Table:
             cursor.execute(exec_sql)
             return cursor.fetch_arrow_table()
     except Exception as exc:
-        raise engine_error(exc) from exc
+        converted = engine_error(exc)
+        if converted is exc:
+            raise  # no engine error stands for it: raised as it is, never as its own cause
+        raise converted from exc
     finally:
         cursor.close()
 
@@ -543,7 +546,10 @@ def _open_reader(conn, exec_sql: str, context: TrinoContext | None):
             reader = cursor.fetch_record_batch()
     except Exception as exc:
         cursor.close()
-        raise engine_error(exc) from exc
+        converted = engine_error(exc)
+        if converted is exc:
+            raise  # no engine error stands for it: raised as it is, never as its own cause
+        raise converted from exc
     return cursor, reader
 
 
@@ -556,7 +562,10 @@ def _batches(reader) -> Iterator[pa.RecordBatch]:
                 return
             yield batch
     except Exception as exc:
-        raise engine_error(exc) from exc
+        converted = engine_error(exc)
+        if converted is exc:
+            raise  # no engine error stands for it: raised as it is, never as its own cause
+        raise converted from exc
 
 
 def execute_trino_flight_arrow(  # REQ-051, REQ-143, REQ-144

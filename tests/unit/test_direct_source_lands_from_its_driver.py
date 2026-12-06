@@ -25,6 +25,7 @@ import pytest
 
 from provisa.events.source_loader import make_floored_direct_loader
 from provisa.federation.engine import build_engine
+from tests.bound_statements import Binds
 
 
 class _Engine:
@@ -35,7 +36,12 @@ class _Engine:
         self.dialect = self.engine.dialect  # the runtime speaks its engine's dialect
         self.reads: list[str] = []
 
-    async def execute_engine(self, sql, authorization=None):
+    def bound(self, physical, values, wrap=None):
+        from tests.bound_statements import physical_bound
+
+        return physical_bound(physical, values, self.dialect)
+
+    async def execute_engine(self, statement, authorization=None):
         self.reads.append("engine")
         return SimpleNamespace(column_names=["n"], rows=[(1,)])
 
@@ -45,7 +51,8 @@ class _Engine:
 
 
 def _state() -> SimpleNamespace:
-    return SimpleNamespace(source_dialects={"src": "trino"}, source_pools=object())
+    # A Trino source's pool: the read written in Trino for the Trino client (qmark).
+    return SimpleNamespace(source_dialects={"src": "trino"}, source_pools=Binds("trino"))
 
 
 def _source(stype: str, **settings) -> SimpleNamespace:

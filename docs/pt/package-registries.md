@@ -1,8 +1,8 @@
 # Registros de pacotes
 
-As fontes Node e Python instalam o próprio código e as próprias dependências. **Admin → Registros de pacotes** define de onde elas instalam: os registros npm, os índices PyPI e os hosts Git da organização. Um administrador da organização os informa uma vez, e toda instalação Node e Python da organização os usa. O registro npm público e o PyPI público não precisam de entrada.
+As fontes de código instalam o próprio código e as próprias dependências. **Admin → Registros de pacotes** define de onde elas instalam: os registros npm, os índices PyPI, os proxies de módulos Go e os hosts Git da organização. Um administrador da organização os informa uma vez, e toda instalação Node, Python e Go da organização os usa. O registro npm público, o PyPI público e o proxy de módulos Go público não precisam de entrada.
 
-Cada campo guarda o que foi digitado: um valor, ou uma referência como `${secret:npm_token}` ou `${env:NPM_TOKEN}`, resolvida no cofre da própria organização a cada instalação. Uma referência que não resolve para nada interrompe a instalação e informa o registro e o campo. O Provisa nunca escreve no cofre nem inventa o nome de um segredo. Veja [Segredos](secrets.md).
+Cada campo guarda o que foi digitado, seja um valor, seja uma referência como `${secret:npm_token}` ou `${env:NPM_TOKEN}`, resolvida no cofre da própria organização a cada instalação. Uma referência que não resolve para nada interrompe a instalação e informa o registro e o campo. O Provisa nunca escreve no cofre nem inventa o nome de um segredo. Veja [Segredos](secrets.md).
 
 ---
 
@@ -29,6 +29,17 @@ Um token é escrito no `.npmrc` da instalação como `_authToken` e enviado como
 
 Os índices e suas credenciais chegam ao uv no ambiente da própria instalação, nunca em um arquivo.
 
+## Proxies de módulos Go {: #go-module-proxies }
+
+| Campo | Guarda |
+|---|---|
+| URL do proxy | O endereço GOPROXY do proxy, como `https://artifactory.example.com/artifactory/api/go/go` |
+| usuário:senha | O usuário e a senha com que o comando go faz login. Um valor sem usuário é recusado |
+| Proxy padrão de toda instalação | Todo módulo Go é buscado por este proxy em vez do público, `proxy.golang.org`. Um por organização |
+| Autoridade certificadora (PEM) | Veja [Uma autoridade certificadora própria](#a-private-certificate-authority) |
+
+Todo módulo é conferido com o `go.sum` do código, e um que ele não cobre é recusado; nenhum banco de checksums é consultado. O login chega ao comando go em um `.netrc` no diretório temporário da própria instalação, nunca na instalação.
+
 ## Hosts Git {: #git-hosts }
 
 Uma entrada de host Git cobre os repositórios de onde vêm o código de uma fonte ou suas dependências Git.
@@ -45,7 +56,7 @@ Um token sozinho é enviado com o usuário `x-access-token`. Outros provedores e
 
 | Provedor | Usuário |
 |---|---|
-| GitHub | `x-access-token`, o padrão: informe só o token |
+| GitHub | `x-access-token`, o padrão; informe só o token |
 | GitLab | Qualquer nome de usuário não vazio |
 | Bitbucket Cloud | `x-token-auth` para um token de acesso de repositório ou de workspace; seu nome de usuário ou e-mail para um token de API |
 | Bitbucket Data Center | Seu nome de usuário; `x-token-auth` para um token de projeto ou de repositório |

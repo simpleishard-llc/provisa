@@ -43,6 +43,9 @@ import {
   toDimension,
 } from "./relationshipQueryFixtures";
 
+/** The MCP chat's request, as commandQuery.mcpAsk words it in English. */
+const ASK = (tool: string, args: string) => `Call the ${tool} tool with these arguments: ${args}`;
+
 /** The role's schema with a second relationship from orders to customers (a billing client). */
 function twoToClients(): RoleSchema {
   return schemaWith((fields) => [
@@ -294,7 +297,11 @@ describe("SPARQL", () => {
     expect(relationshipSparql(rel, graph, vocabulary)).toContain(
       "?s a ps:inquiries . ?s rel:SUBMITTED_BY ?o . ?o a ps:users .",
     );
-    const links = relationshipQueryLinks(rel, { reader: null, graph, vocabulary, odata: null });
+    const links = relationshipQueryLinks(
+      rel,
+      { reader: null, graph, vocabulary, odata: null },
+      ASK,
+    );
     expect(links.map((l) => l.surface)).toEqual(["cypher", "sparql"]);
   });
 });
@@ -435,7 +442,7 @@ describe("relationshipQueryLinks", () => {
   const all = { reader: reader(), graph: GRAPH, vocabulary: VOCABULARY, odata: ODATA };
 
   it("links every surface that serves it, in order, each run at once", () => {
-    const links = relationshipQueryLinks(ref(), all);
+    const links = relationshipQueryLinks(ref(), all, ASK);
     expect(links.map((l) => l.surface)).toEqual([
       "cypher",
       "sql",
@@ -445,6 +452,7 @@ describe("relationshipQueryLinks", () => {
       "grpc",
       "jsonapi",
       "odata",
+      "mcp",
     ]);
     expect(links.map((l) => l.link.to)).toEqual([
       "/graph",
@@ -455,11 +463,14 @@ describe("relationshipQueryLinks", () => {
       "/grpc",
       "/jsonapi",
       "/odata",
+      "/explore",
     ]);
-    // The Graph page (Cypher, SPARQL) runs every query it is handed; the others are asked to.
+    // The Graph page (Cypher, SPARQL) runs every query it is handed; the others are asked to, and
+    // the MCP chat sends the question it is handed.
     const graph = (to: string) => to === "/graph" || to === "/sparql";
-    expect(links.every((l) => !graph(l.link.to) || !("autoRun" in l.link.state))).toBe(true);
-    expect(links.every((l) => graph(l.link.to) || l.link.state.autoRun === true)).toBe(true);
+    const explorers = links.filter((l) => l.surface !== "mcp");
+    expect(explorers.every((l) => !graph(l.link.to) || !("autoRun" in l.link.state))).toBe(true);
+    expect(explorers.every((l) => graph(l.link.to) || l.link.state.autoRun === true)).toBe(true);
     expect(links[1].link.state.sql).toContain("join");
     expect(links[4].link.state.openApiUrl).toContain("fields=id,customerId,client");
     expect(links[5].link.state).toEqual({
@@ -472,10 +483,14 @@ describe("relationshipQueryLinks", () => {
       odataUrl: "/data/odata/sales__orders?$expand=client&$top=25",
       autoRun: true,
     });
+    // REQ-1319 (amended 2026-12-05): MCP asks the chat to run the SQL link's own query.
+    expect(links[8].link.state).toEqual({
+      mcpQuestion: ASK("run_sql", JSON.stringify({ sql: links[1].link.state.sql })),
+    });
   });
 
   it("links a shared dimension on every surface, Cypher and SPARQL included", () => {
-    const links = relationshipQueryLinks(ref(toDimension()), all);
+    const links = relationshipQueryLinks(ref(toDimension()), all, ASK);
     expect(links.map((l) => l.surface)).toEqual([
       "cypher",
       "sql",
@@ -484,11 +499,12 @@ describe("relationshipQueryLinks", () => {
       "rest",
       "grpc",
       "jsonapi",
+      "mcp",
     ]);
   });
 
   it("leaves out Cypher and SPARQL for a relationship excluded from Cypher", () => {
-    const links = relationshipQueryLinks(ref(placedBy({ disableCypher: true })), all);
+    const links = relationshipQueryLinks(ref(placedBy({ disableCypher: true })), all, ASK);
     expect(links.map((l) => l.surface)).toEqual([
       "sql",
       "graphql",
@@ -496,11 +512,12 @@ describe("relationshipQueryLinks", () => {
       "grpc",
       "jsonapi",
       "odata",
+      "mcp",
     ]);
   });
 
   it("links a junction-backed edge in every surface that serves it, GraphQL included", () => {
-    const links = relationshipQueryLinks(ref(tagged()), all);
+    const links = relationshipQueryLinks(ref(tagged()), all, ASK);
     expect(links.map((l) => l.surface)).toEqual([
       "cypher",
       "sql",
@@ -508,21 +525,27 @@ describe("relationshipQueryLinks", () => {
       "graphql",
       "rest",
       "grpc",
+      "mcp",
     ]);
   });
 
-  it("leaves out SQL when the role reads neither table", () => {
+  it("leaves out SQL and MCP when the role reads neither table", () => {
     const r = reader();
-    const links = relationshipQueryLinks(ref(), {
-      ...all,
-      reader: { ...r, roots: new Map() },
-    });
+    const links = relationshipQueryLinks(
+      ref(),
+      { ...all, reader: { ...r, roots: new Map() } },
+      ASK,
+    );
     expect(links.map((l) => l.surface)).toEqual(["cypher", "sparql"]);
   });
 
   it("links nothing while nothing is read", () => {
     expect(
-      relationshipQueryLinks(ref(), { reader: null, graph: null, vocabulary: null, odata: null }),
+      relationshipQueryLinks(
+        ref(),
+        { reader: null, graph: null, vocabulary: null, odata: null },
+        ASK,
+      ),
     ).toEqual([]);
   });
 });

@@ -49,6 +49,8 @@ GET /auth/provider-type
 
 בקשה רצה בתפקיד הפועל שלה: התפקיד של המשתמש המאומת, או, במצב פיתוח (ללא אימות), הכותרת `X-Provisa-Role`, ובהיעדרה `org_admin`. השדה `role` בגוף אינו בוחר תפקיד. כשהוא קיים, הוא חייב להתאים לתפקיד הפועל; ערך אחר מחזיר `400` עם הקוד `data.role_mismatch`, שנוקב בשני התפקידים. אותו כלל חל על `POST /data/sql`, `POST /data/query` ו-`POST /query/nl`.
 
+**מסננים.** `where` של שדה מקבל תנאי אחד לכל עמודה, כל אחד עם האופרטורים שלו: `eq`, `neq`, `in`, `is_null`, ובטיפוסים סדורים `gt`, `gte`, `lt`, `lte`, ובטקסט `like` ו-`ilike` (`like` בלי רגישות לאותיות). תנאים באובייקט אחד חייבים להתקיים כולם. `_and` ו-`_or` מקבלים רשימה של אובייקטי where, שכולם או אחד מהם חייב להתקיים; `_not` מקבל אובייקט where אחד, ושומר את השורות שהוא אינו מתקיים עבורן. `_not` הוא NOT של SQL: השוואה עם ערך null אינה אמת ואינה שקר, ולכן `{_not: {name: {eq: "x"}}}` אינו שומר שורה שה-`name` שלה הוא null. שם של קשר מקבל אובייקט where עבור השורות הקשורות. עמודה ממוסכת אינה ניתנת לסינון, בתוך `_not` כמו בכל מקום אחר.
+
 **GraphQL על גבי HTTP.** נקודת הקצה פועלת לפי מפרט GraphQL-over-HTTP. היא עונה גם על `GET /data/graphql`, עם `query`, `operationName`, `variables` ו-`extensions` מקודדים ב-URL (`variables` ו-`extensions` כמחרוזות JSON); מוטציה שנשלחת ב-`GET` מחזירה `405`. בקשה שה-`Accept` שלה מציין את `application/graphql-response+json` לפני `application/json` נענית בסוג המדיה הזה; כל בקשה אחרת נענית ב-`application/json`. בקשה שאינה בקשת GraphQL מחזירה `400`: אין גוף, הגוף אינו אובייקט JSON, או פרמטר מסוג JSON שגוי (`query` ו-`operationName` הם מחרוזות, `variables` ו-`extensions` הם אובייקטים). מסמך שלא ניתן לנתח או לאמת, או שהמשתנים שלו לא ניתנים להמרה, נענה עם ה-`errors` שלו וללא `data`: סטטוס `200` תחת `application/json`, ו-`400` תחת `application/graphql-response+json` או כאשר `Accept` מבקש פורמט קובץ כמו CSV.
 
 השדה `extensions` תומך בפרוטוקול Automatic Persisted Query (APQ):
@@ -68,7 +70,7 @@ GET /auth/provider-type
 - `X-Provisa-Redirect-Threshold` — מספר שורות שמעליו מופעלת הפניה
 - `X-Provisa-Redirect` — `true` לכפיית הפניה ללא תנאי
 
-**מטמון תגובות:** הצטרפות לפי בקשה באמצעות הנחיית הפעולה `@cached` (`query @cached(ttl: 60) { ... }`, `ttl` אופציונלי); אותה הנחיה חלה על GraphQL הנשלח דרך Arrow Flight. Cypher מצטרף בשורה `// @provisa cache=true` או `// @provisa cache_ttl=N`, ו-gRPC במטא-נתוני הקריאה `x-provisa-cache: true` או `x-provisa-cache-ttl: N`. בלעדיה הבקשה אינה קוראת ממטמון התגובות ואינה כותבת אליו. כותרת התגובה `X-Provisa-Cache` מדווחת `HIT` או `MISS`. ראו [מטמון](configuration.md#per-request-opt-in).
+**מטמון תגובות:** הצטרפות לפי בקשה באמצעות הנחיית הפעולה `@cached` (`query @cached(ttl: 60) { ... }`, `ttl` אופציונלי); אותה הנחיה חלה על GraphQL הנשלח דרך Arrow Flight. Cypher מצטרף בשורה `// @provisa cache=true` או `// @provisa cache_ttl=N`, SPARQL (`/data/sparql`) בשורה `# @provisa cache=true` או `# @provisa cache_ttl=N`, ו-gRPC במטא-נתוני הקריאה `x-provisa-cache: true` או `x-provisa-cache-ttl: N`. בלעדיה הבקשה אינה קוראת ממטמון התגובות ואינה כותבת אליו. כותרת התגובה `X-Provisa-Cache` מדווחת `HIT` או `MISS`. ראו [מטמון](configuration.md#per-request-opt-in).
 
 #### כותרות בקשה למטמון התגובות {: #response-cache-request-headers }
 
@@ -340,7 +342,27 @@ X-Provisa-Redirect-Threshold: 1000
 
 - `include` — שמות קשרים מופרדים בפסיקים, באיות הפיזי, למשל `?include=order_items,shipment`: כל משאב קשור מוחזר פעם אחת ב-`included`, וכל משאב ראשי מקשר את מה שהוא כולל תחת `relationships.<name>.data` (רשימת מזהי משאבים לקשר אחד-לרבים, מזהה אחד או `null` לקשר אחד-לאחד).
 
-התשובות הן אובייקטי משאב עם `type`/`id`/`attributes`. ה-`id` של משאב הוא המפתח הראשי של הטבלה שלו: הערך של עמודת המפתח או, במפתח מורכב, ערכי העמודות שלו בסדר המפתח מחוברים ב-`:` (שורה 2 של הזמנה 7 בטבלה עם המפתח `(order_id, line)` היא `7:2`). `:` או `\` בתוך ערך מוברחים עם `\`. טבלה בלי מפתח ראשי מוצהר משתמשת בעמודת `id` שלה; טבלה בלי אף אחד מהם מחזירה `400`, וכך גם `include` שמגיע לטבלה כזו. השגיאות עוקבות אחר מבנה אובייקט השגיאה של JSON:API.
+התשובות הן אובייקטי משאב עם `type`/`id`/`attributes`. אף טבלה אינה נדחית בגלל שאינה מצהירה על מפתח ראשי. ה-`id` של משאב נבחר בסדר הזה:
+
+1. המפתח הראשי המוצהר שלו. במפתח מורכב, הערכים מחוברים ב-`:` בסדר המפתח (`7:2` עבור שורה 2 של הזמנה 7). `:` או `\` בתוך ערך מוברחים עם `\`.
+2. העמודה שקשר מאושר מצביע עליה.
+3. עמודה בשם `id`.
+4. מיקום המשאב בתגובה.
+
+חיפוש משאב יחיד (`GET /{type}/{id}`) מוצע רק כשה-id הוא מזהה אמיתי, אחד משלושת הראשונים, ולא כשהוא מיקום. טבלה שמזוהה רק לפי מיקום עונה לבקשות רשימה ול-include אך לא לחיפושי משאב יחיד.
+
+עבור `include`, משאב שמגיעים אליו דרך קשר many-to-one מזוהה בעמודה שהקשר מצביע עליה. משאב שמגיעים אליו דרך קשר one-to-many מזוהה במפתח הראשי שלו כשהוא מוצהר, ואחרת במיקום שלו בין המשאבים הכלולים של ההורה שלו. כל שורת בן נשארת משאב בפני עצמו.
+
+השגיאות עוקבות אחר מבנה אובייקט השגיאה של JSON:API.
+
+#### פקודות JSON:API {: #jsonapi-commands }
+
+פקודות שהוקצו לתפקיד מוגשות ב-`/data/jsonapi/<domain>/commands/<name>`.
+
+- פקודה מסוג query: `GET /data/jsonapi/<domain>/commands/<name>` עם אותם `filter`, `sort`, `page[number]`, `page[size]` ופרמטרי הארגומנטים המוצהרים שקריאות טבלה מקבלות. השורות מוחזרות תחת `meta.rows`; שורת פקודה אינה משאב, ולכן אין מעטפת `data`.
+- פקודה מסוג mutation: `POST /data/jsonapi/<domain>/commands/<name>`. הגוף הוא אובייקט JSON ששדה `meta` שלו מחזיק את הארגומנטים של הפקודה. התשובה נושאת את ערך ההחזרה תחת `meta`.
+
+השם `commands` שמור: טבלה בשם `commands` נדחית ברישום, כך שנתיב הפקודה לעולם אינו מסתיר טבלה.
 
 **מטמון תגובות:** הצטרפות באמצעות כותרת בקשה, `Cache-Control: max-age=N` או `x-provisa-cache: true` (ראו [כותרות בקשה למטמון התגובות](#response-cache-request-headers)). כל תגובה נושאת `X-Provisa-Cache: HIT|MISS`, ובפגיעה גם `X-Provisa-Cache-Age`. שתי צורות סותרות מחזירות `400` כאובייקט שגיאה של JSON:API.
 
@@ -639,16 +661,23 @@ X-Provisa-Redirect-Threshold: 1000
 ```json
 {
   "ai_models": {
-    "nl": "claude-3-5-sonnet-20241022",
-    "embedding": "text-embedding-3-small"
+    "relationship_inference": {"vendor": "anthropic", "model": "claude-sonnet-4-5"},
+    "sql_generation": "...",
+    "...": "..."
   },
+  "model_limits": {"anthropic": {"claude-sonnet-4-5": {...}}},
   "vector_models": [...],
+  "ai_endpoints": [...],
   "nl": {"rate_limit": 20},
-  "api_keys_set": {"anthropic": true, "openai": false}
+  "api_keys_set": {"anthropic": true, "openai": false, "jev": false},
+  "deployment_keys": true,
+  "restart_required_note": "AI model settings apply to this org and take effect on the next query."
 }
 ```
 
-מפתחות API לעולם לא נשלחים בחזרה: `api_keys_set` רק אומר אם לכל ספק מוגדר מפתח. שינויים חלים מהבקשה הבאה, בלי הפעלה מחדש.
+ל-`ai_models` יש רשומה אחת לכל תפקיד: `table_description`, `column_description`, `relationship_inference`, `sql_generation`, `table_selection`, `mcp_chat` ו-`glossary_term_finding`. כל רשומה היא שם מודל, או אובייקט עם `vendor`, `model` ו-`fallback` אופציונלי. מזהה המודל בדוגמה הוא להמחשה.
+
+מפתחות API לעולם לא נשלחים בחזרה. `api_keys_set` רק אומר אם הארגון שמר מפתח לכל ספק ול-Jev. מפתח שסביבת הפריסה מספקת אינו נספר. `deployment_keys` הוא `true` בהתקנה של ארגון אחד, שבה ספק בלי מפתח שמור חוזר למשתנה הסביבה של הפריסה. בשרת של ארגונים רבים הוא `false`. ראו [מאיפה מגיע מפתח AI](secrets.md#where-an-ai-key-comes-from). שינויים חלים מהבקשה הבאה, בלי הפעלה מחדש.
 
 #### `PUT /admin/ai-models`
 
@@ -658,9 +687,18 @@ X-Provisa-Redirect-Threshold: 1000
 
 מחזיר את שמות המודלים שספק מציע כרגע, עבור בורר המודלים.
 
-הרשימה נקראת בזמן אמת מ-API רשימת המודלים של הספק עצמו, עם המפתח שהוגדר לארגון, או עם פרטי ההתחברות של הפריסה כשלארגון אין מפתח. מודל ששוחרר אחרי הבנייה הזו ניתן לבחירה באותו יום שהספק מתחיל להגיש אותו.
+הרשימה נקראת בזמן אמת מ-API רשימת המודלים של הספק עצמו, עם אותו מפתח שהקריאות של הארגון לאותו ספק משתמשות בו ([מאיפה מגיע מפתח AI](secrets.md#where-an-ai-key-comes-from)). מודל ששוחרר אחרי הבנייה הזו ניתן לבחירה באותו יום שהספק מתחיל להגיש אותו.
 
-מחזיר `400` כאשר לספק אין API רשימת-מודלים (הזינו את שם המודל ישירות במקרה זה) או כאשר אין מפתח זמין.
+`{vendor}` יכול להיות גם המזהה של אחת מנקודות הקצה המופעלות של ה-AI שלכם. המודלים שלה נקראים אז מהכתובת של נקודת הקצה עצמה, עם המפתח של נקודת הקצה.
+
+| סטטוס | קוד | מתי |
+|---|---|---|
+| `400` | `ai_models.vendor_has_no_model_api` | הספק אינו מפרסם API רשימת-מודלים ואין נקודת קצה מופעלת עם המזהה הזה. הזינו את שם המודל ישירות |
+| `409` | `ai.key_required` | אין מפתח לשימוש עבור הספק |
+| `409` | `ai.endpoint_key_unset` | המפתח של נקודת הקצה נפתר לכלום |
+| `409` | `ai.endpoint_key_from_server`, `ai.endpoint_address_from_server` | בשרת של ארגונים רבים, המפתח או הכתובת של נקודת הקצה מגיעים מסביבת השרת |
+| `502` | `ai_models.vendor_list_failed` | הספק דחה את הרשימה עם שגיאת HTTP |
+| `502` | `ai_models.vendor_unreachable` | לא ניתן היה להגיע לספק |
 
 ---
 
@@ -755,20 +793,38 @@ X-Provisa-Redirect-Threshold: 1000
 
 #### `POST /admin/discover/relationships`
 
-הפעלת גילוי קשרים. תמיד מריץ Introspection של FK ממנוע הפדרציה. מריץ הסקת LLM אם `ANTHROPIC_API_KEY` מוגדר.
+הרצת גילוי קשרים בזמן שאתם ממתינים. הריצה נשמרת כמו אחת שהתחילה מדיאלוג הגילוי, וההצעות שלה נשמרות כמועמדים.
 
 **גוף הבקשה:**
 
 ```json
 {
   "scope": "domain",
-  "domain_id": "sales"
+  "domain_id": "sales",
+  "kinds": ["foreign_keys", "semantics"]
 }
 ```
 
-`scope` חייב להיות אחד מ-`"table"`, `"domain"`, `"cross-domain"`. עבור Scope מסוג `"table"`, `table_id` (מספר שלם) נדרש. עבור Scope מסוג `"domain"`, `domain_id` נדרש.
+`scope` הוא אחד מ-`"table"`, `"domain"` או `"cross-domain"`. Scope מסוג `"table"` משווה את הטבלאות של הדומיין של אותה טבלה ודורש `table_id` (מספר שלם). Scope מסוג `"domain"` דורש `domain_id`. Scope מסוג `"cross-domain"` משווה את הטבלאות של כל דומיין. כדי להשוות דומיינים או טבלאות נבחרים, התחילו ריצה עם `POST /admin/discover/runs`.
 
-**תגובה:** `{"candidates_found": 12, "stored_ids": [1, 2, 3, ...]}`
+הקורא צריך את היכולת `create_relationship`.
+
+| סטטוס | קוד | מתי |
+|---|---|---|
+| `400` | `discovery.table_id_required` | `scope` הוא `"table"` ו-`table_id` חסר |
+| `400` | `discovery.domain_id_required` | `scope` הוא `"domain"` ו-`domain_id` חסר |
+| `404` | `discovery.table_not_found` | `table_id` אינו נוקב באף טבלה רשומה |
+| `422` | — | בגוף יש שדה שלא נקוב כאן, או ש-`kinds` ריק |
+
+`kinds` נוקב לפחות באחד מ-`"foreign_keys"` ו-`"semantics"`. הסוג `semantics` שואל את המודל שהארגון שלכם הקצה להסקת קשרים. כשלספק של המודל אין מפתח לשימוש, הבקשה נדחית עם `409` והקוד `discovery.semantics_unavailable`.
+
+**תגובה.** הריצה, מספר המועמדים שנמצאו, המזהים שלהם, ודוח לכל סוג שרץ:
+
+```json
+{"run": {...}, "candidates_found": 12, "stored_ids": [1, 2, 3], "foreign_keys": {...}, "semantics": {...}}
+```
+
+ריצה שנכשלת עונה `502` עם הקוד `discovery.run_failed`.
 
 #### `GET /admin/discover/candidates`
 
@@ -836,9 +892,13 @@ X-Provisa-Redirect-Threshold: 1000
 
 כאשר לארגון רשום DSN משלו, ה-Materializations שלו הולכים לשם ואינם נספרים עוד כנגד המכסה. ה-DSN עצמו לעולם אינו מוחזר.
 
-#### `PUT /admin/org-storage`
+#### `GET /admin/platform/orgs/{org_id}/storage`
 
-רישום (או ניקוי) אחסון Materialization משלו של הארגון.
+אותו דוח עבור ארגון בשם. דורש מנהל פלטפורמה.
+
+#### `PUT /admin/platform/orgs/{org_id}/storage`
+
+רישום (או ניקוי) אחסון Materialization משלו של ארגון בשם. דורש מנהל פלטפורמה; ארגון שאינו קיים הוא 404.
 
 **גוף הבקשה:**
 
@@ -1375,7 +1435,7 @@ Subscriptions מסוג SSE זמינים בכתובת `GET /data/subscribe/{table
 | שיטה | נתיב | תיאור |
 | --- | --- | --- |
 | `GET` | `/admin/glossary/terms` | רשימת מונחים, כל אחד עם ה-`status` שלו ומספר ה-`findings`. פרמטרי שאילתה: `q` (חיפוש שם/הגדרה), `include_deprecated` (ברירת מחדל `true`) |
-| `GET` | `/admin/glossary/terms/{term_id}` | קבלת פרטי מונח: הגדרה, סטטוס, Refs פיזיים, קשתות מוקלדות, מומחים, תגים |
+| `GET` | `/admin/glossary/terms/{term_id}` | קבלת פרטי מונח: הגדרה, סטטוס, עיגון, Refs פיזיים, קשתות מוקלדות, מומחים, תגים, ועבור מונח `grounded_pending` הטיוטות שאישורן מעגן אותו (`pending_on`) |
 | `POST` | `/admin/glossary/terms` | יצירת מושג, מונח ללא עמודות או טבלאות |
 | `PATCH` | `/admin/glossary/terms/{term_id}` | שינוי שם, קביעת ההגדרה, קביעת הדומיינים של מושג, או החלפת החרגת ייצוא |
 | `DELETE` | `/admin/glossary/terms/{term_id}` | מחיקת מונח שאינו מחזיק עמודות |
@@ -1383,7 +1443,12 @@ Subscriptions מסוג SSE זמינים בכתובת `GET /data/subscribe/{table
 | `GET` | `/admin/glossary/terms/{term_id}/tables` | רשימת הטבלאות שבהן מעוגנת מחלקה |
 | `POST` | `/admin/glossary/terms/{term_id}/tables` | עיגון טבלה במונח, כך שהוא הופך למחלקה של הטבלה |
 | `DELETE` | `/admin/glossary/terms/{term_id}/tables/{table_id}` | ביטול עיגון של טבלה; המפתחות שלה חוזרים למחלקה המוצעת שלה |
-| `POST` | `/admin/glossary/terms/{term_id}/deprecate` | סימון מונח פעיל כמיושן |
+| `POST` | `/admin/glossary/terms/{term_id}/approve` | אישור מונח טיוטה; הוא דורש הגדרה |
+| `GET` | `/admin/glossary/approvable` | הטיוטות המוגדרות והמעוגנות שאתם רשאים לאשר יחד |
+| `POST` | `/admin/glossary/approve` | אישור כמה טיוטות כאלה יחד: `{"term_ids": [...]}`. אחת שאינה טיוטה כזו דוחה את האצווה |
+| `GET` | `/admin/glossary/terms/{term_id}/impact` | מה `action` (`approve`, `retire` עם `successor`, או `bind` עם `table_id` ו-`column_name` אופציונלי) ישנה, בלי לשנות דבר |
+| `GET` | `/admin/glossary/stewardship` | המונחים שסוכנים יכולים לראות, מונחי `grounded_pending` שכל אחד ממתין לאישור אחד, והמונחים המאושרים שאינם מגיעים לנתונים |
+| `POST` | `/admin/glossary/terms/{term_id}/deprecate` | סימון מונח מאושר כמיושן |
 | `POST` | `/admin/glossary/terms/{term_id}/retire` | הוצאת מונח משימוש, תוך העברת העמודות או הטבלאות שלו למחליף |
 | `POST` | `/admin/glossary/terms/{term_id}/restore` | ביטול הוצאה משימוש או סימון כמיושן שעשה אוצר |
 | `GET` | `/admin/glossary/terms/{term_id}/applied-history` | העמודות והטבלאות של מונח שהוצא משימוש, כפי שהיו ב-commit שלפני הוצאתו משימוש |
@@ -1392,8 +1457,9 @@ Subscriptions מסוג SSE זמינים בכתובת `GET /data/subscribe/{table
 | `DELETE` | `/admin/glossary/terms/{term_id}/edges` | הסרת קשת (פרמטרי שאילתה: `to_term_id`, `rel_type`) |
 | `POST` | `/admin/glossary/terms/{term_id}/experts` | תיוג משתמש כמומחה או מחבר עבור מונח |
 | `DELETE` | `/admin/glossary/terms/{term_id}/experts/{user_id}` | הסרת ייעוד מומחה/מחבר של משתמש |
-| `POST` | `/admin/glossary/terms/{term_id}/definition/generate` | ניסוח הגדרה עבור מונח אחד באמצעות מודל ה-AI של הארגון — מחזיר טקסט בלבד, דבר אינו נשמר עד לשמירה |
-| `POST` | `/admin/glossary/definitions/generate` | יצירה ושמירה של הגדרות עבור כל מונח ללא הגדרה — לעולם אינו דורס טקסט שנכתב על-ידי אדם |
+| `GET` | `/admin/glossary/people` | חברי הארגון שמונח יכול לנקוב בהם כמומחה או כמחבר: `user_id`, `email`, `display_name`. דורש `glossary_rw`, לא `user_management` |
+| `POST` | `/admin/glossary/terms/{term_id}/definition/generate` | ניסוח הגדרה עבור מונח אחד באמצעות מודל ה-AI של הארגון; מחזיר טקסט בלבד, ודבר אינו נשמר עד לשמירה |
+| `POST` | `/admin/glossary/definitions/generate` | יצירה ושמירה של הגדרות עבור כל מונח ללא הגדרה; לעולם אינו דורס טקסט שנכתב על-ידי אדם |
 | `POST` | `/admin/glossary/relationships/generate` | הצעה ושמירה של קשתות מוקלדות על-פני כל המילון באמצעות מודל ה-AI של הארגון |
 
 התפקיד של מונח נגזר ממה שהוא מעגן, ולעולם אינו נקבע. `PATCH` או יצירה שקובעים `is_abstract` נדחים (`glossary.abstract_is_derived`).
@@ -1446,7 +1512,7 @@ Subscriptions מסוג SSE זמינים בכתובת `GET /data/subscribe/{table
 {"reason": "Superseded by net revenue", "retire_on": "2026-12-31"}
 ```
 
-`reason` חובה. `retire_on` אופציונלי ואינו יכול להיות בעבר; בתאריך הזה המתזמן של הארגון מוציא את המונח משימוש. רק מונח פעיל אפשר לסמן כמיושן.
+`reason` חובה. `retire_on` אופציונלי ואינו יכול להיות בעבר; בתאריך הזה המתזמן של הארגון מוציא את המונח משימוש. רק מונח מאושר אפשר לסמן כמיושן.
 
 **גוף `POST /admin/glossary/terms/{term_id}/retire`:**
 
@@ -1519,7 +1585,7 @@ Subscriptions מסוג SSE זמינים בכתובת `GET /data/subscribe/{table
 search_terms(query, role=None, limit=25)
 ```
 
-מחפש שמות ודיוגי מונחים עם התאמת תת-מחרוזת לא-תלוית-רישיות, עד `limit` תוצאות. כל תוצאה היא פרט המונח המלא: `name`, `definition`, `is_abstract`, `deprecated`, Refs פיזיים (עם `source_id`, `schema_name`, `table_name`, `column_name`), קשתות מוקלדות, ושיוכי מומחה.
+מחפש שמות והגדרות של מונחים עם התאמת תת-מחרוזת לא-תלוית-רישיות, עד `limit` תוצאות, בין המונחים שסוכן רשאי לראות: מונחים מאושרים על נתיב לנתונים, וטיוטות מוגדרות על נתיב שמחזיק מונח מאושר. לכל תוצאה יש `name`, `definition`, `status` (`approved` או `draft`), `grounding` (`grounded` או `grounded_pending`), Refs פיזיים (עם `source_id`, `schema_name`, `table_name`, `column_name`), `bindings`, `experts`, `domains` ו-`paths`. כל נתיב רץ מהמונח למטה עד המונח הראשון שמחזיק קישור. צעד הוא מונח בעל שם, `{term_id, name, status}`, או מונח לא מוגדר כ-`{hop}` אנונימי, שונה לכל מונח; קצה הנתונים מפרט גם את ה-`bindings` שלו.
 
 השתמשו ב-`search_terms` לפני כתיבת SQL כדי למצוא כל שדה פיזי המייצג מושג לפי שם. לדוגמה, חיפוש `"order date"` מחזיר את המונח וכל עמודות `order_dt`, `orderDate`, `ORDER_DATE` על-פני כל טבלה רשומה.
 
@@ -1553,11 +1619,11 @@ forecast(sql, time, value, horizon, seasonal_periods=None, role=None)
 
 הייצוא מיישם את אותם מסננים כמו שאר תמונת המצב:
 
-- רק מונחים פעילים מתפרסמים: בשימוש, מוגדרים, ומחוברים למונח שהעמודה או הטבלה שלו מתפרסמת.
-- עמודה מתפרסמת כשהיא עוברת גם את מסנן **Data Product** (דגל `data_product` של הטבלה חייב להיות `true`) וגם את מסנן העמודה **הטכנית** (עמודות המתויגות `technical` נשמרות בחוץ). מונח שכל ההפניות שלו נשמרות בחוץ כך אינו מעוגן לצורך הייצוא.
-- מושג מתפרסם כשהוא מגיע למונח שמתפרסם דרך גרף הקשרים.
+- רק מונחים מאושרים מתפרסמים, כל אחד עם העיגון שלו (`grounded`, `grounded_pending` או `not_grounded`), שנשפט על העמודות והטבלאות שמתפרסמות.
+- עמודה מתפרסמת כשהיא עוברת גם את מסנן **Data Product** (דגל `data_product` של הטבלה חייב להיות `true`) וגם את מסנן העמודה **הטכנית** (עמודות המתויגות `technical` נשמרות בחוץ). מונח שכל ההפניות שלו נשמרות בחוץ כך נשמר בחוץ איתן.
+- מושג מאושר מתפרסם עם העיגון שלו, `not_grounded` כשהוא אינו מגיע לאף מונח שמתפרסם.
 - מונח המסומן `export_excluded` נשמר בחוץ לחלוטין.
-- מונח מיושן מתפרסם עם ה-`status`, ה-`status_reason` וה-`retire_on` שלו, כדי שכל קטלוג ימפה אותו לסימון ההתיישנות שלו.
+- מונח מאושר שאוצר סימן כמיושן מאז מתפרסם עם ה-`status`, ה-`status_reason` וה-`retire_on` שלו, כדי שכל קטלוג ימפה אותו לסימון ההתיישנות שלו.
 - קשת בין שני מונחים מתפרסמת רק כאשר שני מונחי הקצה מתפרסמים.
 
 כל מתאם ספק מפרסם את גרף המונחים באופן מקורי, למכל מילון ש-Provisa הוא הבעלים שלו ויוצר אותו באופן אידמפוטנטי, ולעולם לא למילון קטלוג קיים:
@@ -1662,7 +1728,7 @@ mutation {
 | `usage` | `String` | לא | כיצד לצרוך מוצר זה |
 | `version` | `String` | לא | למשל `1.2.0` |
 | `status` | `String` | לא | למשל `proposed`, `active`, `deprecated`, `retired` |
-| `sla` | `String` | לא | התחייבויות רמת שירות; פרוזה — מוצר משתרע על פני מספר טבלאות וניתן SLA מובנה לא יכול לנקוב באופן חד-משמעי איזה חבר הוא מתאר |
+| `sla` | `String` | לא | התחייבויות רמת שירות כפרוזה, כי מוצר משתרע על פני מספר טבלאות ו-SLA מובנה לא יכול לנקוב באופן חד-משמעי איזה חבר הוא מתאר |
 | `support` | `String` | לא | הנחיית תמיכה בטקסט חופשי |
 | `custom_properties` | `JSON` | לא | מטא-דאטה במפתח-ערך שרירותי שאינו מכוסה על-ידי השדות הסטנדרטיים |
 

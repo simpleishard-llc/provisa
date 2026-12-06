@@ -16,7 +16,7 @@ Provisa נותן לכם שני רכיבי יסוד הצהרתיים, `entity` ו
 
 **fact** הוא join למפתחות של ישויות, מצומצם לגרעין מוצהר, עם מדדים מצטברים. Provisa כותב שאילתת MV מצטברת (`GROUP BY` גרעין + עמודות FK) ורושם קשר לכל קישור ממד מוצהר. fact בלי מדדים הוא קבוצת מפתחות טהורה, תבנית ה-link של Data Vault.
 
-שני המבנים הם IR. ההגדרות שנוצרות עוברות בין מנועים בלי מידול מחדש: ממומשות ב-Oracle או ב-Databricks, או נשארות וירטואליות מעל מנוע MPP.
+שני המבנים הם IR. ההגדרות שנוצרות עוברות בין מנועים בלי מידול מחדש: בין אם הן ממומשות ב-Oracle או ב-Databricks ובין אם הן נשארות וירטואליות מעל מנוע MPP.
 
 ## מצבי היסטוריה {: #history-modes }
 
@@ -44,8 +44,8 @@ Provisa נותן לכם שני רכיבי יסוד הצהרתיים, `entity` ו
 
 ### טבלאות המקור {: #the-source-tables }
 
-- `raw.customers` — id, name, region, tier, effective_date, updated_at
-- `raw.orders` — order_id, customer_id, amount, quantity
+- `raw.customers`: id, name, region, tier, effective_date, updated_at
+- `raw.orders`: order_id, customer_id, amount, quantity
 
 ### רישום ה-entity לקוח {: #register-the-customer-entity }
 
@@ -145,9 +145,18 @@ GROUP BY "order_id", "customer_id"
 ## טופס ה-Model (Admin UI) {: #the-model-form-admin-ui }
 
 הכפתור **+ Model** מופיע בעמוד **Tables** (tooltip: "Model an entity or fact (star
-schema / Data Vault)").
+schema / Data Vault)"). לחצו עליו כדי לפתוח את טופס entity/fact. החץ לצדו פותח תפריט
+עם שלוש בחירות:
 
-בקרה מקוטעת (segmented control) בראש המודל עוברת בין **Entity (dimension)** ו-**Fact**.
+| פריט בתפריט | מה הוא פותח |
+| --- | --- |
+| **Entity/Fact** | את טופס entity/fact, כמו לחיצה על **+ Model** |
+| **Star Schema** | את [אשף ה-star schema](#the-modeling-wizards) |
+| **Data Vault** | את [אשף ה-Data Vault](#the-modeling-wizards) |
+
+כל אחד נפתח בחלונית הפרטים לצד רשימת הטבלאות.
+
+בקרה מקוטעת (segmented control) בראש טופס entity/fact עוברת בין **Entity (dimension)** ו-**Fact**.
 
 ### שדות Entity {: #entity-fields }
 
@@ -174,6 +183,77 @@ schema / Data Vault)").
 | Dimensions | לא | זוגות `Entity:fk_column` מופרדים-פסיק, למשל `Customer:customer_id` |
 
 כאשר `agg` מושמט במדד (`amount` במקום `amount:sum`), ברירת המחדל היא `sum`.
+
+## אשפי המידול {: #the-modeling-wizards }
+
+אם אתם חושבים במונחי star schema או Data Vault, אין צורך לתרגם את התכנון שלכם ל-entities
+ול-facts בעצמכם. הפריטים **Star Schema** ו-**Data Vault** בתפריט **+ Model** פותחים כל אחד
+אשף ששואל את שאלותיו במילותיה של אותה שיטה. לאחר מכן הוא יוצר את ה-entities, ה-facts
+והקשרים שהתשובות דורשות. האשפים יוצרים טבלאות דרך אותה הורדה (lowering) של `registerEntity`
+ו-`registerFact` כמו הטופס, ולכן מה שהם יוצרים הוא entities ו-facts רגילים.
+
+שלב שאינו שלם אומר מה עוד חסר בו. בחרו את הדומיין בשלב הראשון.
+כל טבלה שהאשף יוצר נרשמת בו.
+
+### אשף Star schema {: #star-schema-wizard }
+
+| שלב | מה הוא שואל |
+| --- | --- |
+| Business process | התהליך שה-fact מתעד (הוא נותן שם לטבלת ה-fact), הטבלה הרשומה שבה האירועים שלו נרשמים, וסוג ה-fact: transaction, periodic snapshot או accumulating snapshot |
+| Grain | מה שורה אחת של ה-fact מייצגת, במילים וכעמודות שמזהות אותה |
+| Dimensions | לכל ממד: שמו, עמודת ה-fact שמצביעה עליו, ואחד משני אלה: ממד קיים לשיתוף (ממד מותאם, conformed) או טבלה, מפתח ותכונות משלו. איך הוא מטפל בשינוי: type 1 (דריסה), type 2 (שמירת כל גרסה) או snapshot. type 2 ו-snapshot דורשים עמודת זמן תוקף ועמודת זמן רישום |
+| Measures | העמודות המספריות, כל אחת עם האגרגציה שלה והאם היא additive, semi-additive או non-additive |
+
+כל ממד חדש הופך ל-entity שמפתחו הוא המפתח העסקי שלו, עם היסטוריית `scd2` או `snapshot`
+ל-type 2 או ל-snapshot. ה-fact הופך ל-fact ב-grain שהוצהר, עם קישור ממד
+לכל ממד.
+
+### אשף Data Vault {: #data-vault-wizard }
+
+| שלב | מה הוא שואל |
+| --- | --- |
+| Hubs and business keys | לכל מושג עסקי מרכזי: שמו, מקור הרשומה שממנו הוא נטען, המפתח העסקי שלו, וטבלת same-as אופציונלית שמצמידה מפתח ראשי לכפילות |
+| Links | לכל יחידת עבודה: טבלת ה-link, שני ה-hubs או יותר שהיא מקשרת עם עמודת המפתח של כל hub, והאם הקשר יכול להסתיים |
+| Satellites | לכל satellite: ה-hub או ה-link שהוא מתאר, הטבלה שלו, העמודות שמחזיקות את המפתח של אותו hub או link, התכונות שלו, למה הן מקובצות (מקור, קצב שינוי או רגישות), ומפתח multi-active אופציונלי. עומק ההיסטוריה (כל גרסה, או ערכים נוכחיים בלבד) חל על כל ה-satellites |
+| Business vault | כללים אופציונליים שגוזרים ערכים מה-raw vault, כמו `lifetime value = sum of order totals` |
+
+למה כל תשובה הופכת:
+
+| רכיב Data Vault | נוצר כ |
+| --- | --- |
+| Hub | entity שמפתחו הוא המפתח העסקי, בלי היסטוריה |
+| Same-as link | fact בלי measures, שמקשר את ה-hub לעצמו |
+| Link | fact בלי measures שה-grain שלו הוא המפתחות המשתתפים, מקושר לכל hub |
+| Effectivity satellite (link שיכול להסתיים) | entity שמפתחו הוא מפתחות ה-link, עם זמן תוקף וזמן רישום, מקושר ל-link שלו |
+| Satellite | entity שמפתחו הוא המפתח העסקי של ה-hub שלו (בתוספת מפתח ה-multi-active שלו, אם יש), מקושר ל-hub שלו |
+| Link satellite | entity שמפתחו הוא מפתחות ה-link, מקושר ל-link שלו |
+| Business vault rule | לא נוצר. הוא נכתב בתיאור הטבלה שממנה הוא נגזר, כדי שתבנו אותו כ-view |
+
+כל satellite ו-effectivity satellite מקושר ל-hub או ל-link שלו כ-many-to-one, כך ששאילתה יכולה
+לעבור מ-hub אל ההיסטוריה התיאורית שלו. כשבוחרים **Every version**, ה-satellites שומרים
+היסטוריית `scd2` ודורשים עמודות זמן תוקף וזמן רישום.
+
+### סקירה ויצירה {: #review-and-create }
+
+לפני שמשהו נוצר, השלב האחרון מראה למה כל תשובה הופכת ב-Provisa. כל טבלה
+מופיעה כ-entity או כ-fact עם המפתח או ה-grain שלה, ההיסטוריה, ה-measures, הקשרים ותיאור
+טיוטה. שמה ממולא מראש לפי המוסכמה של השיטה, ואפשר לערוך אותו שם.
+
+| שיטה | קידומות |
+| --- | --- |
+| Star schema | `dim_`, `fact_` |
+| Data Vault | `hub_`, `lnk_`, `sat_` |
+
+לדוגמה, hub למושג "Customer" מוצע כ-`hub_customer`, ו-effectivity
+satellite של link "places order" מוצע כ-`sat_places_order_effectivity`. נקו את הקידומת אם
+מי ששואל את הטבלאות לא אמור לראות אותה.
+
+**Create** רושם קודם את ה-entities, אחר כך את ה-facts, ואז את הקשרים. הסירוב הראשון
+עוצר אותו. טבלאות שכבר נוצרו נשארות, והתוצאה מפרטת כל טבלה כנוצרה, כמסורבת
+(עם הסיבה) או כלא נוצרה.
+
+האשף רק יוצר. הוא לעולם אינו עורך או מייצר מחדש את מה שיצר. שנו את הטבלאות האלה ב-
+**Registered Tables** או בטופס entity/fact, ושם תקנו את תיאורי הטיוטה שלהן.
 
 ## ה-GraphQL API {: #the-graphql-api }
 
@@ -242,10 +322,12 @@ mutation RegisterFact($input: FactInput!) {
 
 ### Star schema של Kimball {: #kimball-star-schema }
 
+[אשפי המידול](#the-modeling-wizards) בונים כל אחד משני המבנים משאלות שנשאלות במונחי השיטה עצמה. ההליכות המודרכות להלן מראות את הפרימיטיבים שמתחת, כתובים ביד.
+
 הליכה מודרכת זו בונה star בעל שלושה ממדים. שתי טבלאות מקור חדשות:
 
-- `raw.products` — `product_id`, `name`, `category`, `list_price`
-- `raw.date_spine` — `date_key`, `year`, `quarter`, `month`
+- `raw.products`: `product_id`, `name`, `category`, `list_price`
+- `raw.date_spine`: `date_key`, `year`, `quarter`, `month`
 
 `raw.orders` מקבלת גם עמודות `product_id` ו-`order_date` כאן.
 
@@ -266,7 +348,7 @@ mutation RegisterFact($input: FactInput!) {
 
 #### רישום הממדים {: #register-the-dimensions }
 
-**Customer** (SCD Type 2 — שינויי tier חייבים להישמר):
+**Customer** (SCD Type 2, כי שינויי tier חייבים להישמר):
 
 ```graphql
 mutation {
@@ -290,7 +372,7 @@ SELECT "id", "name", "region", "tier", "effective_date", "updated_at" FROM "raw"
 -- bitemporal MV: business_key ["id"], valid_time effective_date, recorded_time updated_at
 ```
 
-**Product** (SCD Type 1 — קטלוג נוכחי, אין צורך בהיסטוריית גרסאות):
+**Product** (SCD Type 1, כי נדרש רק הקטלוג הנוכחי):
 
 ```graphql
 mutation {
@@ -311,7 +393,7 @@ mutation {
 SELECT "product_id", "name", "category", "list_price" FROM "raw"."products"
 ```
 
-**DateDim** (ללא היסטוריה — תאריך הוא בלתי-משתנה):
+**DateDim** (ללא היסטוריה, כי תאריך הוא בלתי-משתנה):
 
 ```graphql
 mutation {
@@ -334,7 +416,7 @@ SELECT "date_key", "year", "quarter", "month" FROM "raw"."date_spine"
 
 #### רישום ה-fact מכירות על פני שלושה ממדים {: #register-the-sales-fact-across-three-dimensions }
 
-גרעין: `order_id`. שלוש הפניות לממדים, עם עמודת FK אחת לכל אחת. שני המדדים הם סכומים חיבוריים.
+הגרעין הוא `order_id`, עם שלוש הפניות לממדים של עמודת FK אחת לכל אחת. שני המדדים הם סכומים חיבוריים.
 
 ```graphql
 mutation {
@@ -357,8 +439,7 @@ mutation {
 ```
 
 Provisa מחשבת `group_cols = dedup([grain] + [dim FKs])`
-= `["order_id", "customer_id", "product_id", "order_date"]` ויוצרת
-:
+= `["order_id", "customer_id", "product_id", "order_date"]` ויוצרת:
 
 ```sql
 SELECT "order_id", "customer_id", "product_id", "order_date",
@@ -399,8 +480,7 @@ mutation {
 ```
 
 הן `Sales` והן `Returns` מפנים לאותם entities `Customer` ו-`Product`. נתיבי ה-join של Provisa
-אוכפים ששאילתות דרך כל אחד מה-facts יחצו את אותה הגדרת ממד
-.
+אוכפים ששאילתות דרך כל אחד מה-facts יחצו את אותה הגדרת ממד.
 
 ---
 
@@ -410,8 +490,8 @@ mutation {
 
 | Artifact‏ DV | פרימיטיב | היסטוריה |
 | --- | --- | --- |
-| Hub | `entity` | `none` — מפתחות entity בלבד |
-| Satellite | `entity` | `scd2` או `snapshot` — היסטוריית תכונה לצד מפתח ה-hub |
+| Hub | `entity` | `none` (מפתחות entity בלבד) |
+| Satellite | `entity` | `scd2` או `snapshot` (היסטוריית תכונה לצד מפתח ה-hub) |
 | Link | `fact` ללא מדדים | — |
 | Bridge / aggregate link | `fact` עם מדדים | — |
 
@@ -517,8 +597,7 @@ SELECT "order_id", "customer_id" FROM "raw"."orders"
 ```
 
 שני קשרים נרשמים: `OrderCustomerLink.customer_id → CustomerHub` ו-
-`OrderCustomerLink.order_id → OrderHub`, שניהם many-to-one
-.
+`OrderCustomerLink.order_id → OrderHub`, שניהם many-to-one.
 
 #### Bridge / link מצטבר {: #bridge-aggregate-link }
 
@@ -542,8 +621,7 @@ mutation {
 ```
 
 `group_cols = dedup(["order_id"] + ["customer_id", "order_id"])` = `["order_id", "customer_id"]`
-(ה-`order_id` הכפול מרשימת הממדים מושמט על ידי `_dedup`). יוצר
-:
+(ה-`order_id` הכפול מרשימת הממדים מושמט על ידי `_dedup`). יוצר:
 
 ```sql
 SELECT "order_id", "customer_id", SUM("amount") AS "amount"
@@ -556,7 +634,7 @@ hub/satellite נשארים החלטות המעצב. Provisa מבצעת אותן.
 
 ## מטריקות (Metrics) {: #metrics }
 
-**מדד** הוא הגדרת צבירה בעלת שם ומנוהלת, בלי גרעין משלה. את הגרעין, כלומר את הממדים שלפיהם הצבירה מפורקת, הקורא קובע בזמן השאילתה ולא בזמן ההגדרה. זה מה שמבדיל מדד מתצוגה: תצוגה קובעת את הגרעין כשהיא נוצרת, ומדד נשאר פתוח עד ששואלים עליו.
+**מדד** הוא הגדרת צבירה בעלת שם ומנוהלת, בלי גרעין משלה. את הגרעין, כלומר את הממדים שלפיהם הצבירה מפורקת, הקורא קובע בזמן השאילתה ולא בזמן ההגדרה. זה מה שמבדיל מדד מתצוגה. תצוגה קובעת את הגרעין כשהיא נוצרת, ומדד נשאר פתוח עד ששואלים עליו.
 
 ### אובייקט ה-Metric {: #the-metric-object }
 
@@ -566,7 +644,7 @@ hub/satellite נשארים החלטות המעצב. Provisa מבצעת אותן.
 | `expression` | כן | SQL‏ ANSI מצטבר; חייב לכלול לפחות פונקציית אגרגציה אחת |
 | `datatype` | לא | רמז טיפוס תוצאה, למשל `number`, `integer` |
 | `description` | לא | הגדרה עסקית קריאה-לאדם |
-| `ai_context` | לא | טקסט עבור צרכני AI — מוקרן ל-כלי MCP, pg_description, תיעוד GraphQL, וייצוא Ossie |
+| `ai_context` | לא | טקסט עבור צרכני AI; מוקרן ל-כלי MCP, pg_description, תיעוד GraphQL, וייצוא Ossie |
 | `visible_to` | לא | רשימת תפקידים; ברירת מחדל `["*"]` (כל התפקידים) |
 | `from_fact` | — | מוגדר אוטומטית כאשר ה-metric נוצר ממדד fact |
 
@@ -668,6 +746,6 @@ fact המקור (מסוננת ל-`modelingRole=fact`), עמודת מדד, ופו
 `COUNT → bigint`, `AVG → numeric`, `SUM/MIN/MAX → the measure column's type`.
 תיבת הטקסט של הביטוי נשארת פתח-המילוט (escape hatch) עבור ביטויים שרירותיים.
 
-## התועלת של ה-IR {: #the-ir-payoff }
+## מעבר בין מנועים {: #moving-between-engines }
 
 כל קריאת רישום עוברת באותו נתיב כמו MV שנכתב ביד. מפרט ה-entity וה-fact הוא ייצוג ביניים; הוא לא תבנית ולא מאקרו. המחסן שהוא מכוון אליו הוא מאפיין של הפריסה, והמודל לא מציין אותו. החליפו את מנוע היעד, ואותן הצהרות `entity` / `fact` מתממשות שם, כי ה-SQL שנוצר וההיסטוריה הדו-זמנית ניטרליים למנוע מעצם התכנון.

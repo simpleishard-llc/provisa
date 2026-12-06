@@ -20,8 +20,9 @@ from __future__ import annotations
 
 import duckdb
 import pytest
+from sqlglot import exp
 
-from provisa.entities.blocking import effective_keys, parse_key, phonetic_sql, validate_keys
+from provisa.entities.blocking import effective_keys, parse_key, phonetic_expr, validate_keys
 from provisa.entities.build import (
     FOUND_SOURCE,
     MAX_ROUNDS,
@@ -29,27 +30,28 @@ from provisa.entities.build import (
     Exclusion,
     Grounding,
     Resolution,
-    _lit,
     broader_statements,
-    hub_key_sql,
+    hub_key_expr,
+    node_expr,
     observation_select,
     observation_store_statements,
     transpiled,
     vocabulary_aliases,
 )
 from provisa.entities.model import Entity, EntityRefused
+from provisa.entities.sql_tree import lit, query
 from provisa.entities.weights import DECLARED_M, NameWeight, explain
 
 TARGETS = BuildTargets(
-    hub_ref=lambda entity: f'"hub_{entity}"',
-    link_ref=lambda domain: f'"links_{domain}"',
-    stage_ref=lambda name: f'"stage_{name}"',
-    obs_ref=lambda domain: f'"obs_{domain}"',
-    values_ref=lambda entity: f'"values_{entity}"',
-    veto_ref=lambda domain: f'"vetoes_{domain}"',
-    weights_ref=lambda domain: f'"weights_{domain}"',
-    blocks_ref=lambda domain: f'"blocks_{domain}"',
-    aliases_ref=lambda domain: f'"aliases_{domain}"',
+    obs_ref=lambda domain: exp.table_(f"obs_{domain}", quoted=True),
+    veto_ref=lambda domain: exp.table_(f"vetoes_{domain}", quoted=True),
+    aliases_ref=lambda domain: exp.table_(f"aliases_{domain}", quoted=True),
+    hub_table=lambda entity: exp.table_(f"hub_{entity}", quoted=True),
+    link_table=lambda domain: exp.table_(f"links_{domain}", quoted=True),
+    stage_table=lambda name: exp.table_(f"stage_{name}", quoted=True),
+    values_table=lambda entity: exp.table_(f"values_{entity}", quoted=True),
+    weights_table=lambda domain: exp.table_(f"weights_{domain}", quoted=True),
+    blocks_table=lambda domain: exp.table_(f"blocks_{domain}", quoted=True),
 )
 PARTY = Entity(name="party")
 
@@ -86,7 +88,7 @@ def _g(domain, table, column, role, key_space=None, **kw) -> Grounding:
     return Grounding(
         domain_id=domain,
         table_name=table,
-        table_ref=f'"{table}"',
+        table_ref=exp.table_(table, quoted=True),
         column_name=column,
         role=role,
         key_space=key_space,
@@ -133,7 +135,7 @@ def _refresh(
         _run(
             con,
             observation_store_statements(
-                entity, TARGETS.obs_ref(d), observation_select(entity, listed, d)
+                entity, exp.table_(f"obs_{d}", quoted=True), observation_select(entity, listed, d)
             ),
         )
     resolution = Resolution(entity, listed, list(exclusions), TARGETS, feeding, now=at, found=found)
@@ -142,7 +144,7 @@ def _refresh(
         _run(con, statements)
         for _ in range(MAX_ROUNDS):
             _run(con, resolution.step())
-            [(moved,)] = con.execute(transpiled([resolution.changed_sql()], "duckdb")[0]).fetchall()
+            [(moved,)] = con.execute(transpiled([resolution.changed()], "duckdb")[0]).fetchall()
             _run(con, resolution.advance())
             if moved == 0:
                 break
@@ -210,8 +212,9 @@ def test_the_key_is_the_same_on_every_engine_and_every_refresh(con):
     _refresh(con, at="2026-11-30 11:00:00")
     assert _hub(con)[0][0] == first
     # The key is the entity and the component's least node hashed, nothing the engine minted.
-    node = "'i|email_address|bob@x.com'"
-    expected = con.execute(f"SELECT {hub_key_sql('party', node, dialect='duckdb')}").fetchone()
+    node = node_expr("identifier", "email_address", lit("bob@x.com"))
+    [sql] = transpiled([query([hub_key_expr("party", node)])], "duckdb")
+    expected = con.execute(sql).fetchone()
     assert expected is not None and expected[0] == first
 
 
@@ -779,7 +782,9 @@ def test_every_statement_reaches_trino_through_provisas_transpiler():
     names = [_g("crm", "customers", "name", "name")]
     select = observation_select(PARTY, names, "crm")
     assert select is not None
-    sql = transpiled(observation_store_statements(PARTY, '"obs_crm"', select), "trino")
+    sql = transpiled(
+        observation_store_statements(PARTY, exp.table_("obs_crm", quoted=True), select), "trino"
+    )
     assert all("'g'" not in s for s in sql)
     assert any("REGEXP_REPLACE" in s.upper() for s in sql)
 
@@ -1392,9 +1397,7 @@ def test_turning_fuzzy_matching_off_clears_the_reported_blocks(con, blocked):
     ],
 )
 def test_the_phonetic_key_codes_a_name_by_sound(con, name, key):
-    [(got,)] = con.execute(
-        transpiled([f"SELECT {phonetic_sql(_lit(name))}"], "duckdb")[0]
-    ).fetchall()
+    [(got,)] = con.execute(transpiled([query([phonetic_expr(lit(name))])], "duckdb")[0]).fetchall()
     assert got == key
 
 

@@ -131,7 +131,7 @@ workload:
 
 Il formato del contratto è definito da `setup_contract.py` e `contract_parse.py`; un contratto non valido viene rifiutato con un messaggio che nomina il campo. I pesi di `workload` devono sommare a 1 e ogni trasporto che nominano deve essere uno di quelli che il contratto esegue.
 
-Descrivi le richieste come sono davvero. La guida dimensiona esattamente le richieste che questo contratto genera: il dimensionamento le estrae dallo stesso generatore con seme che usa un'esecuzione.
+Descrivi le richieste come sono davvero. La guida dimensiona esattamente le richieste che questo contratto genera, perché il dimensionamento le estrae dallo stesso generatore con seme che usa un'esecuzione.
 
 ## Eseguirlo {: #run-it }
 
@@ -148,7 +148,7 @@ Esegui una volta il contratto baseline. L'esecuzione chiede alla distribuzione c
 
 ### Misurare la CPU del server da un altro host {: #measuring-the-servers-cpu-from-another-host }
 
-Quando puoi, esegui il generatore di carico su una macchina separata: così non sottrae core al server. Per misurare da lì la CPU del server, avvia `server_cpu_agent.py` sull'host del server e passa all'esecuzione il suo URL al posto di `--server-pid`:
+Quando puoi, esegui il generatore di carico su una macchina separata, così che non sottragga core al server. Per misurare da lì la CPU del server, avvia `server_cpu_agent.py` sull'host del server e passa all'esecuzione il suo URL al posto di `--server-pid`:
 
 ```bash
 # on the server's host, from demo/named/perf/bench
@@ -161,7 +161,7 @@ Quando puoi, esegui il generatore di carico su una macchina separata: così non 
 
 L'agente risponde con una sola cifra, la stessa che legge `--server-pid`: `GET /` restituisce `{"pid": ..., "cpu_seconds": ...}`, i secondi di CPU cumulativi del processo server e dei suoi worker. Ogni altro percorso risponde 404 e ogni altro metodo viene rifiutato. Passa a un'esecuzione uno solo tra `--server-pid` e `--server-cpu-url`, mai entrambi.
 
-`--listen` è obbligatorio: l'agente non ha un indirizzo predefinito. Associalo a un indirizzo privato raggiungibile solo dal generatore di carico, mai a un'interfaccia pubblica, e fermalo (Ctrl+C) quando le esecuzioni sono finite.
+`--listen` è obbligatorio, perché l'agente non ha un indirizzo predefinito. Associalo a un indirizzo privato raggiungibile solo dal generatore di carico, mai a un'interfaccia pubblica, e fermalo (Ctrl+C) quando le esecuzioni sono finite.
 
 ### 2. Pianificare le esecuzioni {: #2-plan-the-runs }
 
@@ -196,11 +196,11 @@ Ogni voce del manifest indica il proprio file di contratto. Esegui ciascuno in `
   --server-pid "$PROVISA_PID" --output-dir results/sizing/results/graphql.sales-pg.filters.1
 ```
 
-Da un altro host, usa `--server-cpu-url` al posto di `--server-pid`. Un'esecuzione dei worker riavvia il server, quindi il suo id di processo cambia: riavvia anche l'agente con il nuovo `--pid`.
+Da un altro host, usa `--server-cpu-url` al posto di `--server-pid`. Un'esecuzione dei worker riavvia il server, quindi il suo id di processo cambia. Riavvia anche l'agente con il nuovo `--pid`.
 
 Aggiungi `--apply-replication` a ogni esecuzione la cui voce del manifest ha `"apply_replication": true` (le esecuzioni di replicazione e quelle di join tra origini). Imposta la replicazione dichiarata dal contratto dell'esecuzione e la ripristina al termine.
 
-Ogni esecuzione porta un `server_env` nel manifest: il server deve girare con esso. Quello di un'esecuzione per parametro è il suo motore, `{"PROVISA_ENGINE": "duckdb"}`; esegui tutte le esecuzioni di un motore, poi riavvia il server con il successivo. Quello di un'esecuzione dei worker aggiunge i suoi worker e il limite di richieste in volo, per esempio `{"PROVISA_WORKERS": "16", "PROVISA_REQUEST_THREADS": "2", "PROVISA_ENGINE": "pg"}`: `PROVISA_WORKERS` è il numero di processi worker e `PROVISA_REQUEST_THREADS` imposta `concurrency.request_threads`, le richieste in volo che ogni worker esegue contemporaneamente. Attendi che ogni worker sia in servizio (`/health` riporta `workers.ready` su `workers.expected`) prima di avviare l'esecuzione.
+Ogni esecuzione porta un `server_env` nel manifest, e il server deve girare con esso. Quello di un'esecuzione per parametro è il suo motore, `{"PROVISA_ENGINE": "duckdb"}`; esegui tutte le esecuzioni di un motore, poi riavvia il server con il successivo. Quello di un'esecuzione dei worker aggiunge i suoi worker e il limite di richieste in volo, per esempio `{"PROVISA_WORKERS": "16", "PROVISA_REQUEST_THREADS": "2", "PROVISA_ENGINE": "pg"}`. `PROVISA_WORKERS` è il numero di processi worker e `PROVISA_REQUEST_THREADS` imposta `concurrency.request_threads`, le richieste in volo che ogni worker esegue contemporaneamente. Attendi che ogni worker sia in servizio (`/health` riporta `workers.ready` su `workers.expected`) prima di avviare l'esecuzione.
 
 ### 4. Costruire il report {: #4-build-the-report }
 
@@ -245,7 +245,74 @@ Il fattore di capacità è il numero di richieste al secondo che un core fisico 
 
 ### Quanto costa una richiesta {: #what-a-request-costs }
 
-Per ogni motore, trasporto e origine, affiancati: il costo di base di una richiesta senza cache, il costo che ogni campo, filtro, riga e join aggiunge e quanto bene il modello si adatta alle misurazioni (R², dove 1 è un adattamento perfetto). Un join tra origini ha tre costi, in base a come sono letti i suoi due lati: entrambi live, entrambi da repliche o uno per tipo. Un trattino significa che le esecuzioni non hanno variato quel parametro. Dove il motore gira come server a sé, una seconda tabella riporta allo stesso modo la CPU del motore: una richiesta servita dal motore, come un join tra origini, vi mostra il proprio tempo motore. Usa queste cifre per vedere quanto costerebbe una modifica delle tue richieste prima di farla: due campi in più per ogni richiesta aggiungono il doppio del costo per campo.
+Per ogni motore, trasporto e origine, affiancati: il costo di base di una richiesta senza cache, il costo che ogni campo, filtro, riga e join aggiunge e quanto bene il modello si adatta alle misurazioni (R², dove 1 è un adattamento perfetto). Un join tra origini ha tre costi, in base a come sono letti i suoi due lati: entrambi live, entrambi da repliche o uno per tipo. Un trattino significa che le esecuzioni non hanno variato quel parametro. Dove il motore gira come server a sé, una seconda tabella riporta allo stesso modo la CPU del motore, quindi una richiesta servita dal motore, come un join tra origini, vi mostra il proprio tempo motore. Usa queste cifre per vedere quanto costerebbe una modifica delle tue richieste prima di farla. Due campi in più per ogni richiesta, per esempio, aggiungono il doppio del costo per campo.
+
+### Che cosa aggiungono a una query le funzionalità di Provisa {: #what-provisas-features-add-to-a-query }
+
+#### Pagato una volta per forma di query {: #paid-once-per-query-shape }
+
+Provisa controlla e riscrive un'istruzione prima che qualsiasi origine la veda. Controlla le tabelle e le colonne che il ruolo può leggere (portata di dominio, ambito, `visible_to`), inserisce nell'istruzione le regole di riga e le maschere del ruolo, ed espande viste e metriche. Quei risultati vengono conservati. Una ripetizione della stessa forma salta il lavoro.
+
+La forma è l'istruzione con ogni letterale svuotato, quindi due istruzioni che differiscono solo per un valore condividono una voce. Un'istruzione preparata mantiene i suoi segnaposto `$1` e lega i valori più tardi, quindi ogni sua esecuzione riusa la voce. Lo stesso vale per la paginazione con un nuovo valore di offset. La chiave porta anche il ruolo, la versione dello schema e la generazione di avvio del server e, per il risultato della validazione, la persona. Il piano governato che una ripetizione riusa è invece indicizzato dal testo dell'istruzione e dalle variabili di sessione, quindi lega i valori tramite segnaposto.
+
+Una modifica a schema, regola di riga, maschera o ruolo scarta le voci. Ognuna incrementa la versione dello schema. Un piano conservato scade anche quando viene sostituito un qualsiasi oggetto di governance da cui è stato costruito, e quando cambiano il limite di righe predefinito o la modalità di sicurezza.
+
+Anche la route che Provisa sceglie (direttamente la tua origine, o il motore di federazione) viene messa in cache, per forma, ruolo, versione dello schema, generazione di avvio e stato delle repliche, per 60 secondi per impostazione predefinita. Quattro casi saltano quella cache e decidono di nuovo a ogni chiamata:
+
+- la richiesta porta un suggerimento di route;
+- l'istruzione nomina una tabella basata su API, perché la cache e lo stato di hot table di quella tabella cambiano tra una chiamata e l'altra;
+- una vista materializzata risponde all'istruzione;
+- l'istruzione legge il catalogo.
+
+La corrispondenza con le viste materializzate non rientra nel lavoro una tantum per forma. Gira a ogni chiamata, perché dipende dal fatto che la vista sia aggiornata in quel momento.
+
+#### Pagato a ogni esecuzione, dal database {: #paid-on-every-execution-by-the-database }
+
+Le regole di riga e le maschere che Provisa inserisce sono normale SQL che la tua origine o il motore esegue a ogni esecuzione. Il loro costo dipende da come la regola è scritta, cosa che Provisa non può sapere.
+
+#### Viste {: #views }
+
+Una vista viene espansa in linea durante il lavoro una tantum per forma. Costa circa quanto costa lo stesso SQL scritto a mano. Alcuni database precalcolano una vista; in Provisa quella è una vista materializzata, trattata più sotto. Le viste sicure in alcuni warehouse bloccano le ottimizzazioni sull'SQL sottostante. La forma espansa no.
+
+#### Se la query resta ottimizzabile {: #whether-the-query-stays-optimizable }
+
+Provisa inserisce la regola di riga del ruolo nel `WHERE` di ogni `SELECT` che legge la tabella, aggiunta alle condizioni proprie della query. Entrambe raggiungono l'origine come predicati semplici, quindi i filtri vengono spinti in basso quanto il loro testo lo permette. Una maschera è diversa. Provisa sostituisce la colonna mascherata con l'espressione della maschera ovunque l'istruzione la menzioni, compresi `WHERE`, `JOIN ON` e `GROUP BY`. Un filtro o un join su una colonna mascherata confronta quindi l'espressione, e un indice sulla colonna non può servirlo.
+
+Provisa esegue un'istruzione direttamente sulla sua origine solo quando supera ognuno di questi controlli, in ordine. Il primo controllo fallito manda l'istruzione al motore di federazione, e il motivo della route lo nomina:
+
+| Controllo | Fallisce quando |
+|-------|------------|
+| one source | l'istruzione legge più di un'origine, a meno che condividano un database e un login |
+| dialect | il dialetto dell'origine non può scrivere un costrutto dell'istruzione, compreso l'accesso a percorsi JSON e una funzione di espressione SQL che non può scrivere |
+| access path | il tipo di origine non ha un driver diretto (MongoDB, Cassandra, Redis, Neo4j, SQLite, JDBC, lakehouse, Kafka e pochi altri) |
+| not forced | un floor dell'operatore mette una tabella su una replica, l'istruzione legge colonne fittizie, o vale uno dei motivi qui sotto |
+| complete dataset | l'origine ha un proxy e questo non può pianificare la lettura come dataset completo della tabella |
+
+"Not forced" fallisce anche quando una vista materializzata risponde all'istruzione, quando l'istruzione legge righe caricate, e quando un'origine non ha una connessione diretta sul nodo che serve la richiesta. Un suggerimento `route=engine` la manda al motore senza i controlli. Un suggerimento `route=direct` li prova e viene ignorato, con il motivo, quando uno fallisce.
+
+Sulla route del motore, il motore esegue l'istruzione sulle righe che ha caricato o legge tramite un connettore. Le tabelle misurate sopra danno un prezzo a un join tra origini fatto così.
+
+Un caso rifiuta invece di leggere un'origine per intero. Un'origine solo live (oggi, Qdrant) non ha replica. Quando il motore risponde a un'istruzione su una di esse, legge dal vivo la parte di quella tabella e consegna le righe. La parte sono le colonne della tabella, le condizioni che toccano solo quella tabella (comprese le sue regole di riga), e un ordinamento per similarità con il suo `LIMIT` quando la tabella è letta da sola nel suo `SELECT`. Una parte senza condizione e senza top-k leggerebbe l'intera tabella, una replica con un altro nome. Provisa la rifiuta e nomina la tabella. Aggiungi una condizione sulla tabella, oppure un `LIMIT` con un ordinamento per similarità.
+
+#### Viste materializzate {: #materialized-views }
+
+Provisa associa una vista dopo la governance, sull'istruzione che porta già le regole di riga e le maschere del ruolo. Le concessioni proprie della vista non vengono consultate. Una vista dà velocità senza cambiare ciò che un ruolo vede.
+
+Per una vista di join, una regola di riga o una maschera su una colonna che la vista mantiene viene portata sulla colonna della vista. Una su una colonna che la vista non mantiene lascia l'istruzione sulle tabelle di base, così quel ruolo paga il prezzo pieno mentre un altro ruolo legge la vista. Progetta una vista in modo che mantenga ogni colonna a cui le tue regole di riga fanno riferimento. Anche una risposta da una vista prende la route del motore, perché la vista è memorizzata dove il motore la legge.
+
+Una vista di aggregazione risponde solo a una riaggregazione esatta. La query legge una tabella. Raggruppa per un sottoinsieme delle colonne di raggruppamento della vista, e fuori dai suoi aggregati legge solo quelle colonne. Chiede solo aggregati che le misure memorizzate della vista riaggregano: `SUM`, `COUNT`, `MIN`, `MAX`, e `AVG` quando la vista memorizza sia la somma sia il conteggio. Una query che usa `AVG` su una vista senza somma e conteggio memorizzati, `COUNT(DISTINCT ...)` o un aggregato di un aggregato viene risposta dalle tabelle di base.
+
+#### Altre funzionalità {: #other-features }
+
+| Funzionalità | Che cosa aggiunge | Dove gira | Effetto sulla route |
+|---------|--------------|---------------|-------------------|
+| Fakes | un valore calcolato al posto della colonna | il motore che serve | forza la route del motore |
+| Funzioni di espressione SQL | il template della funzione, inserito nell'istruzione prima della governance | ovunque giri l'istruzione, così viene spinta in basso con essa | route del motore solo quando il dialetto dell'origine non può scriverla |
+| Colonne con percorso JSON | un'estrazione di percorso | ovunque giri l'istruzione | route del motore quando il dialetto dell'origine non può eseguire l'accesso a percorsi |
+| Join tra origini | un join di due origini | il motore | route del motore; vedi le tabelle misurate dei join sopra |
+| Ricerca per similarità su un'origine solo live | un ordinamento per `cosine_similarity` con un `LIMIT` | l'origine, per quell'istruzione | necessario per evitare il rifiuto sull'intera tabella quando non si applica alcuna condizione |
+| Cache delle risposte | una risposta conservata da una richiesta precedente che ha aderito | Provisa | risposta prima che venga scelta una route |
+| Limite di righe | un `LIMIT` al limite di righe del ruolo, e un tetto su ogni elenco annidato | l'origine o il motore, con il resto dell'istruzione | nessuno |
 
 ### L'adesione alla cache delle risposte {: #the-response-cache-opt-in }
 

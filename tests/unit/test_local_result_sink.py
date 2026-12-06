@@ -189,11 +189,25 @@ def test_duckdb_writes_each_file_format_itself(tmp_path):
     """REQ-1195: DuckDB's own COPY ... TO writes the file, with the statement's bound values."""
     import duckdb
 
+    import sqlglot
+
+    from provisa.transpiler.bind_style import DIALECT
+    from provisa.transpiler.transpile import Lowered
+
     con = duckdb.connect()
-    select = "SELECT * FROM (VALUES (1, 'a'), (2, 'b'), (3, 'c')) t(id, name) WHERE id >= ?"
+    select = Lowered(
+        sqlglot.parse_one(
+            "SELECT * FROM (VALUES (1, 'a'), (2, 'b'), (3, 'c')) t(id, name) WHERE id >= $1",
+            read="duckdb",
+        ),
+        "duckdb",
+    )
     for fmt in sorted(result_sink.DUCKDB_FILE_FORMATS):
         path = tmp_path / f"r.{fmt}"
-        written = con.execute(result_sink.duckdb_copy_file(select, str(path), fmt), [2]).fetchone()
+        copy = select.bound(
+            DIALECT, [2], wrap=lambda t: result_sink.duckdb_copy_file(t, str(path), fmt)
+        )
+        written = con.execute(copy.text, list(copy.values)).fetchone()
         assert written == (2,), fmt
         assert path.stat().st_size > 0
     assert (tmp_path / "r.csv").read_text().splitlines() == ["id,name", "2,b", "3,c"]

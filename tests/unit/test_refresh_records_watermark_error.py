@@ -48,11 +48,8 @@ class _Engine(RendersTrees):
     def __init__(self) -> None:
         self.sqls: list[str] = []
 
-    def engine_physical(self, sql):
-        return sql
-
-    def address_replicas(self, sql):
-        return sql
+    def engine_physical(self, tree) -> str:
+        return tree.sql(dialect="postgres")
 
     async def execute_engine(self, sql, *a, **k):
         self.sqls.append(sql)

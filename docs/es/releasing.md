@@ -1,6 +1,6 @@
 # Publicación de versiones {: #releasing }
 
-Las versiones se activan al enviar (push) una etiqueta de git. El nombre de la etiqueta determina el canal.
+Las versiones se activan al enviar (push) una etiqueta de git. El nombre de la etiqueta determina el canal. Para saber cómo llega un cambio a una versión y qué etapas se usan hoy, consulte [Proceso de versiones](release-process.md).
 
 ## Convenciones de etiquetas {: #tag-conventions }
 
@@ -29,16 +29,26 @@ git tag v1.2.3 && git push origin v1.2.3
 
 El flujo de trabajo de CI (`build-dmg.yml`, llamado "Build Provisa Packages") se activa con cualquier etiqueta `v*` y ejecuta estos jobs, la mayoría en paralelo:
 
-1. **Resolve release metadata** — detecta el canal a partir del sufijo de la etiqueta, deriva la versión PEP 440 y los nombres de los assets
-2. **Download / package Trino plugins** — descarga los conectores Calcite Trino y empaqueta un tarball
-3. **Pull core / obs / demo Docker images** — guarda los tarballs de las imágenes de servicio (arm64, más amd64 core para el nivel de contenedor de Windows)
-4. **Build macOS Core / Obs / Demo DMGs** — se ejecuta en `macos-15` (Apple Silicon), sin conexión (airgapped)
-5. **Build Linux AppImage** — core, sin conexión (airgapped)
-6. **Build Windows Core installer** — nativo, Python embebido, sin Docker
-7. **Build Windows Container-tier installer** — WSL2 + Trino, obtiene las imágenes bajo demanda (sin VirtualBox/OVA)
-8. **Build JDBC driver** — JAR shaded de Maven
+1. **Resolve release metadata.** Detecta el canal a partir del sufijo de la etiqueta, deriva la versión PEP 440 y los nombres de los assets.
+2. **Download / package Trino plugins.** Descarga los conectores Calcite Trino y empaqueta un tarball.
+3. **Pull core / obs / demo Docker images.** Guarda los tarballs de las imágenes de servicio (arm64, más amd64 core para el nivel de contenedor de Windows)
+4. **Build macOS Core / Obs / Demo DMGs.** Se ejecuta en `macos-15` (Apple Silicon), sin conexión (airgapped).
+5. **Build Linux AppImage.** Core, sin conexión (airgapped).
+6. **Build Windows Core installer.** Nativo, Python embebido, sin Docker.
+7. **Build Windows Container-tier installer.** WSL2 + Trino, obtiene las imágenes bajo demanda (sin VirtualBox/OVA)
+8. **Build JDBC driver.** JAR shaded de Maven.
 9. **Build and test Python client**, y luego **Publish to PyPI**
-10. **Publish GitHub Release** — sube todos los assets, activa la marca de pre-release para alpha/beta/rc
+10. **Publish GitHub Release.** Comprueba que el release en borrador lleve todos los assets, luego deja de ser borrador y activa la marca de pre-release para beta/rc.
+
+## Cómo llegan los assets a la versión {: #how-assets-reach-the-release }
+
+Cada job que compila un asset de la versión lo adjunta él mismo al release en borrador, justo después de compilarlo, con la acción `attach-release-assets` (`.github/actions/attach-release-assets`). La acción crea el borrador de la etiqueta cuando aún no existe (mediante `ensure-release`, que nunca deja de ser borrador) y ejecuta `gh release upload <tag> <files> --clobber`. Cada archivo se sube una sola vez. GitHub no tiene copia del lado del servidor de un artefacto de workflow a un asset de release, y el diseño anterior, que descargaba cada artefacto en el job de publicación y lo volvía a subir, tardó más de 30 minutos en v0.1.0-alpha.510.
+
+El paso de adjuntar se ejecuta solo en una versión real: su `if: inputs.publish` es verdadero solo cuando la ejecución se inició en la etiqueta que nombra con `publish` marcado. Una ejecución de prueba no adjunta nada. En su lugar sube cada asset a la ejecución como artefacto de workflow, y esa subida falla cuando falta el archivo, así que una ejecución de prueba en verde demuestra que se compiló cada asset. En una versión, un job conserva un artefacto de workflow solo cuando otro job de la misma ejecución lo lee: los jobs de PyPI leen los wheels del cliente y del notebook, y los instaladores leen la compilación de la UI, los tarballs de imágenes y los plugins de Trino.
+
+El job de publicación ("Release: attach and publish", `release-publish.yml`) no descarga ni adjunta nada. Lee la lista de assets del borrador y se niega a dejar de ser borrador si falta algún instalador, tarball de imagen, JAR o wheel esperado (un wheel de `provisa` por plataforma, el cliente y el notebook). Después el release deja de ser borrador. La atestación Sigstore del JAR de JDBC se hace en el job que compila el JAR.
+
+Para publicar una versión cuyo job de publicación no se ejecutó, lance a mano "Release: attach and publish" con la `version` de la versión y `publish` marcado. Los assets ya están en el borrador, así que el lanzamiento los verifica, deja de ser borrador el release y sube las imágenes del motor y del proxy Flight.
 
 ## Recursos de la versión {: #release-assets }
 
@@ -53,7 +63,7 @@ Cada versión publica los siguientes assets, todos adjuntos al GitHub Release (e
 | `Provisa-<tag>-linux-x86_64.AppImage` | Core para Linux x86_64 (sin conexión) |
 | `Provisa-<tag>-windows-x64.exe` | Instalador nativo para Windows x64 (Python embebido, sin Docker) |
 | `Provisa-Container-<tag>-windows-x64.exe` | Actualización al nivel de contenedor para Windows x64 (WSL2 + Trino) |
-| `provisa-jdbc-<tag>.jar` | Driver JDBC — Tableau, PowerBI, DBeaver |
+| `provisa-jdbc-<tag>.jar` | Driver JDBC para Tableau, PowerBI y DBeaver |
 | `provisa_client-<pep440>-py3-none-any.whl` | Cliente de Python (también en PyPI) |
 | `provisa-core-images-<arch>-<tag>.sha256` | Manifiesto de imágenes de Core Services (arm64, amd64): cada asset de imagen con su sha256 |
 | `provisa-core-image-<name>-<arch>-<tag>.tar.gz` | Una imagen de Core Services (arm64, amd64; sin conexión); una imagen de 1 GiB o más se publica como `.part1`, `.part2`, ... |
@@ -72,10 +82,12 @@ Todos los paquetes de Python de una versión van a PyPI con la publicación de c
 | ------- | -------- | --- | ----------- |
 | `provisa-client`, `provisa-notebook`, `provisa-sdk`, `provisa-duckdb-ext` | `build-dmg.yml` | `publish-pypi` | cualquiera |
 | `provisa-pyspark` | `build-dmg.yml` | `publish-pypi` | `pypi` |
+| `provisa-python-runtime` | `build-dmg.yml` | `publish-python-runtime-pypi` | `pypi-python-runtime` |
+| `provisa-spacy-en-core-web-sm` | `build-dmg.yml` | `publish-spacy-model-pypi` | `pypi-spacy-model` |
 | `provisa` | `build-dmg.yml` | `publish-provisa-pypi`, después de `publish-pypi` (fija `provisa-notebook`) | cualquiera |
 | `provisa-pg-ext` | `build-pg-extensions.yml` | `publish-pypi` | cualquiera |
 
-Los dos jobs de `build-dmg.yml` se ejecutan en el entorno de GitHub `pypi`: PyPI permite un publicador pendiente por repositorio, workflow y entorno, y un token de ese entorno satisface los publicadores pendientes registrados con el entorno `pypi` o con cualquier entorno. Un proyecto que aún no está en PyPI recibe un publicador pendiente con el mismo workflow. Las subidas se ejecutan solo en una versión (una ejecución iniciada en su etiqueta con `publish` marcado), después de que cada tramo haya compilado, y la versión deja de ser borrador solo cuando tienen éxito. PyPI rechaza un token de publicador de confianza emitido a un workflow reutilizable, así que cada subida es un job del workflow de nivel superior, nunca de un tramo `release-*.yml`.
+Los jobs `publish-pypi` y `publish-provisa-pypi` se ejecutan en el entorno de GitHub `pypi`, `publish-python-runtime-pypi` en `pypi-python-runtime` y `publish-spacy-model-pypi` en `pypi-spacy-model`: PyPI permite un publicador pendiente por repositorio, workflow y entorno, y un token de ese entorno satisface los publicadores pendientes registrados con el entorno `pypi` o con cualquier entorno. Un proyecto que aún no está en PyPI recibe un publicador pendiente con el mismo workflow. Las subidas se ejecutan solo en una versión (una ejecución iniciada en su etiqueta con `publish` marcado), después de que cada tramo haya compilado, y la versión deja de ser borrador solo cuando tienen éxito. PyPI rechaza un token de publicador de confianza emitido a un workflow reutilizable, así que cada subida es un job del workflow de nivel superior, nunca de un tramo `release-*.yml`.
 
 ## Firma y cadena de suministro {: #signing-and-supply-chain }
 
@@ -96,7 +108,7 @@ Dependencias y puertas de CVE:
 
 - Las dependencias de Python están bloqueadas con hashes en `uv.lock`; CI las instala con `uv sync --frozen`.
 - El workflow `CVE Audit` (`.github/workflows/cve-audit.yml`) ejecuta `pip-audit` sobre el conjunto bloqueado en cada push a `main`, en cada pull request y semanalmente.
-- En el release, las compilaciones de `provisa` y `provisa-client` producen cada una un SBOM CycloneDX y ejecutan `pip-audit` sobre lo que se distribuye. El controlador JDBC se analiza con `grype --fail-on medium`. Un hallazgo hace fallar el job y el release no publica nada: las subidas a PyPI y el release de GitHub esperan ambos a estos jobs. Los SBOM y los informes de CVE se adjuntan a cada release.
+- En el release, las compilaciones de `provisa` y `provisa-client` producen cada una un SBOM CycloneDX y ejecutan `pip-audit` sobre lo que se distribuye. El controlador JDBC se analiza con `grype --fail-on medium`. Un hallazgo hace fallar el job y el release no publica nada, porque las subidas a PyPI y el release de GitHub esperan ambos a estos jobs. Los SBOM y los informes de CVE se adjuntan a cada release.
 - Los instaladores de escritorio compilan el wheel de `provisa` desde el código fuente en el runner del release y resuelven sus dependencias con `pip` en tiempo de compilación, no desde `uv.lock`; la puerta de CVE del release analiza el conjunto bloqueado, no las dependencias incluidas en los instaladores.
 - `packaging/pypi/requirements-embedded.lock` es una resolución de `provisa[embedded]` fijada por hash para réplicas air-gapped (véase `packaging/pypi/MIRROR-CHECKLIST.md`). Se regenera a mano, no en cada release.
 

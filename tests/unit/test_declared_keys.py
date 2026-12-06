@@ -36,6 +36,7 @@ from provisa.core.repositories import table as table_repo
 from provisa.core.schema_org import domains, registered_tables, sources, table_columns
 from provisa.discovery.declared_keys import DeclaredKeys, ForeignKey, UniqueKey, declared_keys
 from provisa.executor.pool import SourcePool
+from provisa.transpiler import bind_style
 
 pytestmark = pytest.mark.asyncio
 
@@ -287,19 +288,38 @@ async def test_postgresql_declares_its_keys_in_its_catalog(control_plane):
         await pool.close_all()
 
 
-class _Catalog:
-    """A pooled driver answering each catalog statement with the rows given for it."""
+#: The bind style and dialect of each kind's driver (its class's ``bind_style``; REQ-913).
+_DRIVERS = {
+    "postgresql": (bind_style.PYFORMAT, "postgres"),
+    "cockroachdb": (bind_style.PYFORMAT, "postgres"),
+    "mysql": (bind_style.FORMAT, "mysql"),
+    "mariadb": (bind_style.FORMAT, "mysql"),
+    "sqlserver": (bind_style.QMARK, "tsql"),
+}
 
-    def __init__(self, answers: dict[str, list]) -> None:
+
+class _Catalog:
+    """A pooled driver of ``kind`` answering each catalog statement with the rows given for it."""
+
+    def __init__(self, answers: dict[str, list], kind: str) -> None:
         self.answers = answers
+        self.style, self.dialect = _DRIVERS[kind]
         self.statements: list[str] = []
 
     def has(self, _source_id):
         return True
 
+    def bind_style(self, _source_id):
+        return self.style
+
+    def dialect_for(self, _source_id):
+        return self.dialect
+
     async def execute(self, _source_id, statement):
-        sql = statement.text  # a catalog statement with its names written in: nothing bound
-        assert statement.values == ()
+        sql = statement.text
+        # REQ-913: the schema and the table are bound, never written into the statement.
+        assert statement.values == ("zoo", "pets")
+        assert "'zoo'" not in sql and "'pets'" not in sql
         self.statements.append(sql)
         found = [rows for marker, rows in self.answers.items() if marker in sql]
         assert len(found) == 1, sql
@@ -321,7 +341,8 @@ async def test_mysql_sql_server_and_cockroachdb_declare_their_keys_in_informatio
             ],
             foreign_marker: [("owner_id", "owners", "id")],
             "is_nullable = 'NO'": [("id",), ("tag",)],
-        }
+        },
+        kind,
     )
     keys = await declared_keys(catalog, kind, "src", "zoo", "pets")
     assert keys == DeclaredKeys(
@@ -332,7 +353,7 @@ async def test_mysql_sql_server_and_cockroachdb_declare_their_keys_in_informatio
     )
     # Only a one-column unique key is an alternate key of its own.
     assert keys is not None and keys.alternate_columns == frozenset({"tag"})
-    assert all("'zoo'" in s and "'pets'" in s for s in catalog.statements)
+    assert catalog.statements
 
 
 async def test_a_composite_primary_key_is_read_in_key_order_and_a_unique_index_is_not_a_key(
@@ -400,7 +421,8 @@ async def test_postgresql_keys_are_read_from_pg_catalog_by_the_tables_name():
             "c.contype IN": [("PRIMARY KEY", "pets_pkey", "id")],
             "c.contype = 'f'": [("owner_id", "owners", "id")],
             "a.attnotnull": [("id",)],
-        }
+        },
+        "postgresql",
     )
     keys = await declared_keys(catalog, "postgresql", "src", "zoo", "pets")
     assert keys == DeclaredKeys(
@@ -411,7 +433,7 @@ async def test_postgresql_keys_are_read_from_pg_catalog_by_the_tables_name():
     assert len(catalog.statements) == 3
     for sql in catalog.statements:
         assert "information_schema" not in sql
-        assert "n.nspname = 'zoo'" in sql and "t.relname = 'pets'" in sql
+        assert "n.nspname = %(p1)s" in sql and "t.relname = %(p2)s" in sql
 
 
 async def test_the_admin_save_reads_the_keys_its_source_declares(monkeypatch, sqlite_pool):

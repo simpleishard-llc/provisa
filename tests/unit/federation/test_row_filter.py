@@ -24,6 +24,7 @@ import sqlglot
 from provisa.api.errors import RowLevelFilterNotPushable
 from provisa.compiler.pk_bounds import FilterBound
 from provisa.federation import row_filter
+from tests.bound_statements import Binds
 from provisa.federation.store_connection import (
     filter_fetched_at_duckdb_native,
     filter_record_table,
@@ -55,10 +56,12 @@ _TABLE = SimpleNamespace(table_name="orders", schema_name="sales", source_id="pg
     ],
 )
 def test_the_filter_is_pushed_as_the_source_s_own_where(dialect, expected):
-    sql = row_filter.source_sql(
-        _TABLE, ["id", "status"], '"amount" > 100 AND "status" IN (\'a\')', dialect
-    )
-    assert sql == expected
+    from provisa.transpiler.bind_style import QMARK
+
+    where = sqlglot.parse_one('"amount" > 100 AND "status" IN (\'a\')', read="postgres")
+    tree = row_filter.source_select(_TABLE, ["id", "status"], where)
+    statement = Binds(style=QMARK, dialect=dialect).bound("pg", tree, [])
+    assert statement.text == expected and statement.values == ()
 
 
 # -- the replace, on a DuckDB store ---------------------------------------------------------------
@@ -170,8 +173,11 @@ def test_a_failed_replace_leaves_the_replica_and_the_record_as_they_were(tmp_pat
 # -- the spool: bounded batches, region admission, refusals by name -------------------------------
 
 
-class _Pools:
+class _Pools(Binds):
+    """A PostgreSQL source's pool: the statement lowered for it and written for psycopg."""
+
     def __init__(self, *, stream: bool = True) -> None:
+        super().__init__("postgresql")
         self._stream = stream
 
     def has(self, source_id: str) -> bool:
@@ -208,7 +214,7 @@ def _fake_stream(monkeypatch, batches: list[list[dict]], seen_sql: list[str]):
     monkeypatch.setattr("provisa.federation.replica_source.DirectTableSource", _direct)
     monkeypatch.setattr(
         "provisa.executor.direct.open_direct_stream",
-        lambda pools, source_id, sql, params: seen_sql.append(sql),
+        lambda pools, source_id, statement: seen_sql.append(statement.text),
     )
 
 
@@ -250,23 +256,40 @@ def test_the_spool_holds_the_admitted_rows_stamped(monkeypatch):
 def test_the_regions_row_rule_is_pushed_with_the_filter(monkeypatch):
     """REQ-1922: a rule on the table's own columns travels in the source's WHERE, so a row this
     region may not keep never leaves the source; the fetched rows are still judged."""
-    _fake_stream(monkeypatch, [], [])
     monkeypatch.setattr("provisa.federation.region_rows.admit_rows", lambda s, t, d: d)
     monkeypatch.setattr(
-        "provisa.federation.region_rows.fetch_predicate", lambda state, table: "\"status\" = 'eu'"
+        "provisa.federation.region_rows.fetch_rule",
+        lambda state, table: sqlglot.parse_one("\"status\" = 'eu'", read="postgres"),
     )
     pushed: list[str] = []
-    source_sql = row_filter.source_sql
+    seen: list = []
     monkeypatch.setattr(
-        row_filter,
-        "source_sql",
-        lambda table, names, predicate, dialect: (
-            pushed.append(predicate) or source_sql(table, names, predicate, dialect)
-        ),
+        "provisa.executor.direct.open_direct_stream",
+        lambda pools, source_id, statement: seen.append(statement),
     )
+
+    class _Reader:
+        def __init__(self, open_stream, columns):
+            self._open = open_stream
+
+        async def batches(self, batch_rows):
+            await asyncio.sleep(0)
+            self._open()
+            pushed.append(seen[-1])
+            return
+            yield  # an async generator
+
+    monkeypatch.setattr("provisa.federation.replica_source.DirectTableSource", _Reader)
     path, _rows = _spool_rows(_state())
     os.unlink(path)
-    assert pushed == ['("amount" > 100) AND ("status" = \'eu\')']
+    # REQ-913: one tree, lowered for the source and written for its driver; the filter and the
+    # region's rule are AND-ed as nodes, never as text.
+    (statement,) = pushed
+    assert statement.text == (
+        'SELECT "id", "status", "amount" FROM "sales"."orders" '
+        'WHERE "amount" > 100 AND "status" = \'eu\''
+    )
+    assert statement.values == ()
 
 
 @pytest.mark.parametrize(

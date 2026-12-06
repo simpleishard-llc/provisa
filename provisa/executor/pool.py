@@ -135,10 +135,15 @@ class SourcePool:  # REQ-052, REQ-053
     def lowered(self, source_id: str, pg_sql: str | exp.Expr) -> Lowered:  # REQ-913
         """A statement authored in PostgreSQL SQL (its values ``$1`` ... ``$N``; a tree is this
         call's) lowered once for the source's dialect, to be written for its driver with each
-        set of values (:meth:`Lowered.bound`)."""
+        set of values (:meth:`Lowered.bound`), written for the product a statement sent straight
+        to the source reaches (REQ-2236: a ClickHouse source is a server)."""
+        from provisa.federation.typed_transpile import direct_engine_kind
         from provisa.transpiler.transpile import lowered_statement
 
-        return lowered_statement(pg_sql, self._dialects[source_id], generated=False)
+        dialect = self._dialects[source_id]
+        return lowered_statement(
+            pg_sql, dialect, generated=False, engine_kind=direct_engine_kind(dialect)
+        )
 
     def bound(
         self,
@@ -149,16 +154,6 @@ class SourcePool:  # REQ-052, REQ-053
         """A statement authored in PostgreSQL SQL lowered to the source's dialect and written for
         its driver with ``values``."""
         return self.lowered(source_id, pg_sql).bound(self.bind_style(source_id), values)
-
-    def authored(
-        self,
-        source_id: str,
-        pieces: Sequence[str],
-        values: Sequence[object],  # object-ok: the statement's bound values
-    ) -> BoundStatement:  # REQ-913
-        """A statement written by its author in the source's own SQL around its values, each
-        value's placeholder in the driver's bind style (``BoundStatement.authored``)."""
-        return BoundStatement.authored(pieces, values, self.bind_style(source_id))
 
     def get(self, source_id: str) -> DirectDriver:  # REQ-550
         """Get driver for a source. Raises KeyError if not registered."""
@@ -193,9 +188,9 @@ class SourcePool:  # REQ-052, REQ-053
         """Open a lazily-drained DIRECT read on a source's driver (a :class:`DirectResultStream`)."""
         return await self._drivers[source_id].open_stream(statement)
 
-    async def execute_ddl(self, source_id: str, sql: str) -> None:  # REQ-031
-        driver = self._drivers[source_id]
-        await driver.execute_ddl(sql)
+    async def execute_ddl(self, source_id: str, statement: BoundStatement) -> None:  # REQ-031
+        """Run ``statement``, a DDL statement written for the source's driver (:meth:`bound`)."""
+        await self._drivers[source_id].execute_ddl(statement)
 
     async def remove(self, source_id: str) -> None:  # REQ-550
         """Close and remove a driver for a source."""

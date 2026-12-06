@@ -118,7 +118,8 @@ async def test_a_term_named_as_a_built_in_text_entity_cannot_be_made_an_entity(c
 def test_the_hub_holds_the_approved_found_values_never_a_negative_alias():
     # Each approved found value is a name observation the hub resolves (build.found_observations).
     entity = Entity("organization", negative_aliases=frozenset({"initech"}))
-    [observed] = found_observations(entity, [("globex", "Globex"), ("initech", "Initech")])
+    [tree] = found_observations(entity, [("globex", "Globex"), ("initech", "Initech")])
+    observed = tree.sql(dialect="postgres")
     assert "'globex' AS norm_value" in observed and "'Globex' AS raw_value" in observed
     assert "'name' AS role" in observed and f"'{FOUND_SOURCE}' AS source_ref" in observed
     assert "initech" not in observed

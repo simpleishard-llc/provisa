@@ -19,6 +19,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 
 import pytest
+from sqlglot import exp
 from sqlalchemy import select
 
 from provisa.core import domain_policy
@@ -403,8 +404,8 @@ async def test_a_build_reads_each_entity_with_its_groundings_rules_and_active_ex
         await store.reverse_exclusion(conn, gone, reason="right after all", by="s")
         assert kept != gone
 
-        async def _ref(c: dict) -> str:
-            return f"pg.{c['schema_name']}.{c['table_name']}"
+        async def _ref(c: dict) -> exp.Table:
+            return exp.table_(c["table_name"], db=c["schema_name"], catalog="pg")
 
         [plan] = await load_plans(conn, _ref)
     assert plan.entity.name == "party"
@@ -412,7 +413,7 @@ async def test_a_build_reads_each_entity_with_its_groundings_rules_and_active_ex
         Grounding(
             "crm",
             "party_customers",
-            "pg.public.party_customers",
+            exp.table_("party_customers", db="public", catalog="pg"),
             "email",
             "identifier",
             "email_address",
@@ -968,8 +969,8 @@ async def test_a_narrower_terms_groundings_are_sources_of_the_broader_entity(con
             fed[s["entity"]].add((s["table_name"], s["term_id"]))
         assert await groundings.entities_fed_by_term(conn, customer) == ["customer", "party"]
 
-        async def _ref(c: dict) -> str:
-            return c["table_name"]
+        async def _ref(c: dict) -> exp.Table:
+            return exp.table_(c["table_name"])
 
         plans = {p.entity.name: p for p in await load_plans(conn, _ref)}
     # Each grounding keeps its role and names the term it grounds.

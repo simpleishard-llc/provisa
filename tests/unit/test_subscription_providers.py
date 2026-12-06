@@ -251,9 +251,12 @@ class FakeSourcePool(Binds):
         super().__init__("postgresql")
         self._batches = batches
         self._call_count = 0
+        self.statements = []
 
     async def execute(self, source_id, statement):
         from provisa.executor.result import QueryResult
+
+        self.statements.append(statement)
 
         if self._call_count < len(self._batches):
             rows, column_names = self._batches[self._call_count]
@@ -291,6 +294,56 @@ class TestPollingProvider:
         assert len(events) == 1
         assert events[0].operation == "update"
         assert events[0].row["name"] == "a"
+        # REQ-913: built as a tree, written for psycopg with the watermark as its value.
+        statement = pool.statements[0]
+        assert statement.text == (
+            "SELECT * FROM orders WHERE updated_at > %(p1)s ORDER BY updated_at LIMIT 100"
+        )
+        assert len(statement.values) == 1 and isinstance(statement.values[0], datetime)
+
+    @pytest.mark.asyncio
+    async def test_the_control_plane_poll_is_written_for_asyncpg(self):
+        from provisa.subscriptions.polling_provider import (
+            DatabaseRowSource,
+            PollingNotificationProvider,
+        )
+
+        seen = []
+
+        class _Conn:
+            async def fetch(self, sql, *params):
+                seen.append((sql, params))
+                return []
+
+        class _Acquire:
+            async def __aenter__(self):
+                return _Conn()
+
+            async def __aexit__(self, *_exc):
+                return False
+
+        class _Database:
+            def acquire(self):
+                return _Acquire()
+
+        provider = PollingNotificationProvider(
+            row_source=DatabaseRowSource(_Database()),  # type: ignore[arg-type]
+            poll_interval=0.01,
+            watermark_column="modified",
+        )
+        gen = provider.watch("Order Lines")
+        task = asyncio.ensure_future(gen.__anext__())
+        while not seen:
+            await asyncio.sleep(0.005)
+        await provider.close()
+        task.cancel()
+        with pytest.raises((asyncio.CancelledError, StopAsyncIteration)):
+            await task
+        sql, params = seen[0]
+        assert sql == (
+            'SELECT * FROM "Order Lines" WHERE modified > $1 ORDER BY modified LIMIT 100'
+        )
+        assert len(params) == 1
 
 
 # ---------------------------------------------------------------------------

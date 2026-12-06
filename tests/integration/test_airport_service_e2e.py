@@ -341,6 +341,8 @@ def test_predicate_pushdown_filters_at_source(airport_server_port):
     trace = _read_pushdown_trace()
     assert '"region" = ' in trace and "us-east" in trace, trace
     assert "WHERE" in trace, trace
+    # REQ-913: the constant is bound beside the statement, never written into its text.
+    assert "'us-east'" not in trace, trace
 
 
 def test_projection_pushdown_selects_only_requested_columns(airport_server_port):

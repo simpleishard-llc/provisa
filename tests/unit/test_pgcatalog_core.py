@@ -86,7 +86,9 @@ def catalog():
 
 
 def _answer(db, sql: str) -> list[tuple]:
-    return db.execute(pgcatalog.rewrite(pgcatalog.parse(sql), ("public",)).sql("duckdb")).fetchall()
+    return db.execute(
+        pgcatalog.rewrite(statements.parse(sql), ("public",)).sql("duckdb")
+    ).fetchall()
 
 
 def test_the_code_hosts_types_are_the_cores(catalog):

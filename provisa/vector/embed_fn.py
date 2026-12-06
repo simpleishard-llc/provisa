@@ -55,13 +55,18 @@ class RowEmbed:
 
 @dataclass(frozen=True)
 class Folded:
-    """A governed statement with its ``embed()`` calls resolved."""
+    """A governed statement with its ``embed()`` calls resolved: ``tree``, the statement (REQ-913)."""
 
-    sql: str
+    tree: exp.Expr  # pyright: ignore[reportPrivateImportUsage]
     rows: tuple[RowEmbed, ...] = ()
     # Each model the statement embeds with, in first use order, as its audit record names it:
     # id, provider, dimensions and version (providers.model_version). None: no embed() call.
     audit: tuple[dict[str, Any], ...] | None = None
+
+    @property
+    def sql(self) -> str:
+        """The statement as text, for a caller still handed text (:func:`fold`)."""
+        return self.tree.sql(dialect="postgres")
 
 
 def mentions(sql: str) -> bool:
@@ -113,16 +118,21 @@ def _vector_value(vector: Sequence[float]) -> exp.Expr:  # pyright: ignore[repor
 
 
 async def fold(governed_sql: str, registry: Any, provider_for: Any) -> Folded:  # REQ-2002
-    """``governed_sql`` with each ``embed()`` call resolved (see the module docstring).
-    ``provider_for(model)`` is the embedding provider of a registered model."""
+    """:func:`fold_tree` of the statement ``governed_sql``, for the staged reads that are still
+    handed text (``_pipeline._run_staged``; REQ-913: ast913-pipeline-codesource-trees hands them
+    trees and removes this)."""
+    return await fold_tree(sqlglot.parse_one(governed_sql, read="postgres"), registry, provider_for)
+
+
+async def fold_tree(tree: exp.Expr, registry: Any, provider_for: Any) -> Folded:  # pyright: ignore[reportPrivateImportUsage]  # REQ-2002, REQ-913
+    """The governed statement ``tree`` with each ``embed()`` call resolved (see the module
+    docstring), in place: the ``Folded`` holds ``tree`` itself. ``provider_for(model)`` is the
+    embedding provider of a registered model."""
     from provisa.vector.providers import model_version
 
-    if not mentions(governed_sql):
-        return Folded(governed_sql)
-    tree = sqlglot.parse_one(governed_sql, read="postgres")
     calls = _calls(tree)
     if not calls:
-        return Folded(governed_sql)
+        return Folded(tree)
     output = _output_select(tree)
     rows: list[RowEmbed] = []
     models: list[str] = []
@@ -161,7 +171,7 @@ async def fold(governed_sql: str, registry: Any, provider_for: Any) -> Folded:  
                 "version": await model_version(model, provider_for(model)),
             }
         )
-    return Folded(tree.sql(dialect="postgres"), tuple(rows), tuple(audit))
+    return Folded(tree, tuple(rows), tuple(audit))
 
 
 def _check_dimensions(vector: Sequence[float], model: Any) -> None:

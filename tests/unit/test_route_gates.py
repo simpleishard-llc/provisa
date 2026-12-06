@@ -146,23 +146,66 @@ async def test_qdrant_plans_a_complete_dataset_for_what_its_api_states_exactly(m
         def __init__(self, why):
             self.why = why
 
-        async def reason(self, _sql, _table):
+        async def reason(self, _tree, _table):
             return self.why
 
     def _state(why):
         return SimpleNamespace(source_pools=SimpleNamespace(get=lambda _sid: _Driver(why)))
 
-    read = Read(table={"table_name": "docs"}, name="docs", statement="SELECT 1", source_id="vec")
+    read = Read(
+        table={"table_name": "docs"},
+        name="docs",
+        statement=sqlglot.parse_one("SELECT 1", read="postgres"),
+        source_id="vec",
+    )
     exact = await contract_for("qdrant").plan(_state(None), read)
     assert exact.complete_dataset
     joined = await contract_for("qdrant").plan(_state("it joins another table"), read)
     assert (joined.complete_dataset, joined.incomplete_because) == (False, "it joins another table")
 
 
+async def test_qdrant_plans_from_a_copy_of_the_callers_tree(monkeypatch):
+    """REQ-913: a Qdrant read is planned from the statement's tree (connector_contract.Read),
+    lowered as a copy; the caller's tree is unchanged after the plan and nothing is parsed."""
+    from types import SimpleNamespace
+
+    import sqlglot.parser
+    from sqlglot import exp
+
+    from provisa.federation.connector_contract import Read, contract_for
+
+    def lowered(tree, _ctx):  # lowers in place, as lowered_to_physical does
+        tree.find(exp.Table).set("this", exp.to_identifier("physical_docs"))
+        return tree
+
+    monkeypatch.setattr("provisa.compiler.sql_rewrite.lowered_to_physical", lowered)
+    seen: list = []
+
+    class _Driver:
+        async def reason(self, tree, _table):
+            seen.append(tree)
+            return None
+
+    state = SimpleNamespace(source_pools=SimpleNamespace(get=lambda _sid: _Driver()))
+    tree = sqlglot.parse_one('SELECT "id" FROM "docs" LIMIT 2', read="postgres")
+    kept = tree.copy()
+
+    def refused(*_args, **_kwargs):
+        raise AssertionError("the Qdrant plan parsed its statement")
+
+    monkeypatch.setattr(sqlglot, "parse_one", refused)
+    monkeypatch.setattr(sqlglot.parser.Parser, "parse", refused)
+    read = Read(table={"table_name": "docs"}, name="docs", statement=tree, source_id="vec")
+    plan = await contract_for("qdrant").plan(state, read)
+    assert plan.complete_dataset
+    assert tree == kept
+    assert seen[0].find(exp.Table).name == "physical_docs"
+
+
 async def test_v1_every_other_connector_declares_no_capability():
     from provisa.federation.connector_contract import Read, contract_for
 
-    read = Read(table={"table_name": "t", "source_id": "s"}, name="t", statement="SELECT 1")
+    read = Read(table={"table_name": "t", "source_id": "s"}, name="t", statement=None)
     for source_type in ("openapi", "graphql_api", "grpc_api", "grpc_remote", "sparql"):
         plan = await contract_for(source_type).plan(None, read)
         assert plan.complete_dataset is False

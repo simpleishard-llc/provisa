@@ -9,14 +9,14 @@
 1. **Ogni risorsa deve essere di proprietà di un dominio.** Tabelle, viste e relazioni sono tutti asset di dominio. Non esistono risorse fluttuanti non governate. Il dominio è l'unità di responsabilità.
 2. **Ogni dominio deve avere uno steward.** Un dominio può esistere in uno stato in sospeso finché non viene assegnato uno steward, ma non può servire dati governati senza uno.
 3. **L'admin possiede le origini dati.** Le origini dati sono infrastruttura, non risorse di dominio. L'admin registra e gestisce le connessioni ai sistemi dati esterni.
-4. **Gli steward possono rivendicare tabelle per un dominio.** Una rivendicazione è esclusiva: una tabella appartiene a esattamente un dominio. Rivendicare è l'atto governato che collega l'infrastruttura al modello.
+4. **Gli steward possono rivendicare tabelle per un dominio.** Una rivendicazione è esclusiva, quindi una tabella appartiene a esattamente un dominio. Rivendicare è l'atto governato che collega l'infrastruttura al modello.
 5. **Gli steward possono creare viste intra-dominio dagli asset del dominio.** Le viste esprimono logica di business, come join, aggregazioni e metriche derivate, su asset che lo steward possiede nello stesso dominio. Una vista crea un significato semantico nuovo e richiede l'approvazione dello steward.
-6. **Gli analisti possono creare query tra domini a partire da relazioni approvate.** Le query sono viste interdominio scritte in qualsiasi linguaggio di query supportato. Non creano semantica nuova; percorrono cammini di relazione approvati. Non serve un'ulteriore approvazione, perché la governance agisce prima, ai livelli di relazione e di visibilità delle colonne. È il catalogo a imporre: il compilatore rifiuta qualsiasi attraversamento che non sia nel catalogo delle relazioni approvate.
+6. **Gli analisti possono creare query tra domini a partire da relazioni approvate.** Le query sono viste interdominio scritte in qualsiasi linguaggio di query supportato. Non creano semantica nuova; percorrono cammini di relazione approvati. Non serve un'ulteriore approvazione, perché la governance agisce prima, ai livelli di relazione e di visibilità delle colonne. Il compilatore rifiuta qualsiasi attraversamento che non sia nel catalogo delle relazioni approvate, quindi è il catalogo a imporre.
 7. **Chiunque può richiedere l'accesso a una risorsa di dominio.** L'accesso si concede per risorsa, mai per query: se avete accesso a una risorsa, potete interrogarla. La governance viene applicata al momento dell'esecuzione, nella pipeline.
 
 ### Risorse: tabelle e viste come pari {: #resources-tables-and-views-as-peers }
 
-Una tabella e una vista differiscono solo per l'origine: una tabella viene rivendicata da un'origine, una vista viene definita da uno steward. Appena una delle due è un asset di dominio, il modello di governance le tratta allo stesso modo:
+Una tabella e una vista differiscono solo per l'origine. Una tabella viene rivendicata da un'origine, e una vista viene definita da uno steward. Appena una delle due è un asset di dominio, il modello di governance le tratta allo stesso modo:
 
 - Entrambe sono asset di dominio a pieno titolo, visibili nel catalogo
 - Entrambe possono essere il target di una relazione
@@ -29,8 +29,8 @@ Uno steward può rivendicare tabelle privatamente ed esporre solo viste curate c
 
 Una vista appartiene sempre a un solo dominio. Esiste un solo tipo di vista, sempre intra-dominio. Una vista esiste per uno di due scopi:
 
-- **Importazione cross-dominio** — l'origine è esterna al dominio. I dati cross-dominio possono entrare in un dominio solo tramite una vista, che funge da adattatore in sola lettura che denomina i dati esterni come un concetto di business del dominio.
-- **Derivazione locale** — l'origine è nello stesso dominio. La vista deriva dati nuovi o calcolati da asset di dominio esistenti. I dati nuovi o derivati possono esistere solo come vista.
+- **Importazione cross-dominio.** L'origine è esterna al dominio. I dati cross-dominio possono entrare in un dominio solo tramite una vista, che funge da adattatore in sola lettura che denomina i dati esterni come un concetto di business del dominio.
+- **Derivazione locale.** L'origine è nello stesso dominio. La vista deriva dati nuovi o calcolati da asset di dominio esistenti. I dati nuovi o derivati possono esistere solo come vista.
 
 Una vista può fare riferimento a:
 
@@ -50,9 +50,9 @@ Ogni vista porta uno scopo di business dichiarato, indicato al momento della cre
 
 Una query percorre cammini di relazione approvati sugli asset di dominio. A differenza di una vista, non crea nuovo significato semantico; segue la struttura approvata del modello. Una query si può scrivere in qualsiasi linguaggio di query supportato (SQL, GraphQL, Cypher).
 
-**Imposizione strutturale:** È il catalogo delle relazioni a imporre. Il compilatore verifica ogni attraversamento rispetto alle voci approvate del catalogo e rifiuta una query che nomina un cammino non approvato. La governance è nella struttura, quindi non c'è un controllo separato a runtime.
+**Imposizione strutturale.** È il catalogo delle relazioni a imporre. Il compilatore verifica ogni attraversamento rispetto alle voci approvate del catalogo e rifiuta una query che nomina un cammino non approvato. La governance è nella struttura, quindi non c'è un controllo separato a runtime.
 
-**Nessuna approvazione:** La governance agisce prima, ai livelli di relazione e di visibilità delle colonne. Se un utente può vedere le colonne e il cammino è approvato, la query è un uso valido, senza altri cancelli.
+**Nessuna approvazione.** La governance agisce prima, ai livelli di relazione e di visibilità delle colonne. Se un utente può vedere le colonne e il cammino è approvato, la query è un uso valido, senza altri cancelli.
 
 **Distinzione dalle Viste:**
 
@@ -79,16 +79,16 @@ Una relazione è un cammino di attraversamento approvato tra due asset. I confin
 
 - Una richiesta di relazione la decidono i domini che tocca: il dominio della sua tabella di origine e il dominio della sua tabella di destinazione
 - Un'approvazione conta solo se viene da un utente il cui diritto di creare relazioni raggiunge uno di quei domini; qualsiasi utente di questo tipo può rifiutarla
-- La richiesta viene eseguita quando due utenti diversi, nessuno dei quali il richiedente, l'hanno approvata e ogni dominio coinvolto ha un approvatore: una relazione tra due domini ha bisogno di un sì da ciascun lato, e una relazione all'interno di un dominio ha bisogno di due approvatori di quel dominio
+- La richiesta viene eseguita quando due utenti diversi, nessuno dei quali il richiedente, l'hanno approvata e ogni dominio coinvolto ha un approvatore. Una relazione tra due domini ha bisogno di un sì da ciascun lato, e una relazione all'interno di un dominio ha bisogno di due approvatori di quel dominio.
 - Approvare una relazione costruisce il grafo delle dipendenze di ciascuno steward, così gli steward vengono a sapere delle modifiche allo schema prima che entrino in vigore
 
 Le relazioni si creano quando qualcuno ne ha bisogno, mai per ipotesi. Il primo team con l'esigenza di business fa il lavoro, e i team successivi lo ereditano.
 
-**Conseguenza per l'ottimizzazione:** Una dichiarazione di relazione è un artefatto di governance e anche una descrizione strutturale della forma di un join. Le due tabelle, le due colonne e il tipo di join che definiscono una relazione sono esattamente ciò che serve all'ottimizzatore per prematerializzare quel join. Le relazioni tra origini diverse ottengono automaticamente tabelle di join prematerializzate, e quelle nella stessa origine possono attivarle con `materialize: true`. Gli steward che ragionano su relazioni valide e le approvano ottengono query più veloci come conseguenza diretta: il lavoro di governance e quello di ottimizzazione sono lo stesso atto.
+**Conseguenza per l'ottimizzazione.** Una dichiarazione di relazione è un artefatto di governance e anche una descrizione strutturale della forma di un join. Le due tabelle, le due colonne e il tipo di join che definiscono una relazione sono esattamente ciò che serve all'ottimizzatore per prematerializzare quel join. Le relazioni tra origini diverse ottengono automaticamente tabelle di join prematerializzate, e quelle nella stessa origine possono attivarle con `materialize: true`. Gli steward che ragionano su relazioni valide e le approvano ottengono query più veloci come conseguenza diretta, perché il lavoro di governance e quello di ottimizzazione sono lo stesso atto.
 
 ### Concessioni di accesso al campo {: #field-access-grants }
 
-Una concessione di accesso ai campi è un permesso da un dominio a un altro: il dominio A può usare campi specifici del dominio B nelle sue viste.
+Una concessione di accesso ai campi è un permesso da un dominio a un altro. Il dominio A può usare campi specifici del dominio B nelle sue viste.
 
 **Ciclo di vita della concessione:**
 
@@ -98,19 +98,19 @@ Una concessione di accesso ai campi è un permesso da un dominio a un altro: il 
 - Qualsiasi vista successiva nel dominio richiedente può usare i campi concessi senza ulteriore coinvolgimento cross-dominio
 - Campi aggiuntivi non concessi richiedono una nuova richiesta
 
-**Notifica dopo l'uso:** Quando si crea una vista con campi concessi, lo steward di origine viene informato, senza che gli si chieda di approvare. La notifica indica il nome della vista, lo scopo di business dichiarato, i campi usati e lo steward che l'ha approvata. Questo dà allo steward di origine:
+**Notifica dopo l'uso.** Quando si crea una vista con campi concessi, lo steward di origine viene informato, senza che gli si chieda di approvare. La notifica indica il nome della vista, lo scopo di business dichiarato, i campi usati e lo steward che l'ha approvata. Questo dà allo steward di origine:
 
-- **Visibilità** — consapevolezza di come vengono usati i propri dati
-- **Supervisione** — motivi per sollevare una preoccupazione se l'uso appare inappropriato
-- **Rimedio** — capacità di revocare la concessione, invalidando le viste dipendenti
+- **Visibilità.** Può vedere come vengono usati i propri dati.
+- **Supervisione.** Ha motivi per sollevare una preoccupazione se l'uso appare inappropriato.
+- **Rimedio.** Può revocare la concessione, il che invalida le viste dipendenti.
 
-Il compromesso: il dominio di origine approva l'accesso al campo senza conoscere ogni uso futuro. L'approvazione per singola vista è corretta in teoria e impraticabile nella realtà.
+Il compromesso è che il dominio di origine approva l'accesso al campo senza conoscere ogni uso futuro. L'approvazione per singola vista è corretta in teoria e impraticabile nella realtà.
 
 ### Flusso di creazione delle query {: #query-creation-workflow }
 
 Tre fasi, in ordine.
 
-**Fase 1 — Shaping (esplorazione SQL, dalla pagina Relationships):**
+**Fase 1: Shaping** (esplorazione SQL, dalla pagina Relationships)
 
 - L'analista apre lo strumento di Shaping dalla pagina Relationships per provare percorsi di join in SQL grezzo
 - L'SQL viene eseguito sui dati accessibili, soggetto a RLS e mascheramento delle colonne esistenti
@@ -118,13 +118,13 @@ Tre fasi, in ordine.
 - I candidati suggeriti dalla macchina (inferenza FK, inferenza semantica) sono mostrati insieme all'SQL dell'analista nella stessa vista
 - L'analista seleziona i candidati da promuovere a una richiesta formale di Relationship
 
-**Fase 2 — Approvazione della relazione** (conseguente — strutturale e permanente):
+**Fase 2: Approvazione della relazione** (conseguente, perché strutturale e permanente)
 
 - Decisa dai domini che la relazione tocca, come descritto in [Relazioni](#relationships)
-- È un cammino di attraversamento legittimo? Il join è semanticamente valido?
+- Chi esamina giudica se si tratta di un cammino di attraversamento legittimo e se il join è semanticamente valido
 - Devono approvare due utenti diversi, nessuno dei quali sia il richiedente, e ogni dominio coinvolto deve avere un approvatore; dopo, la relazione diventa una voce permanente del catalogo
 
-**Fase 3 — Creazione della query:**
+**Fase 3: Creazione della query**
 
 - L'analista costruisce la Query in qualsiasi linguaggio supportato (SQL, GraphQL, Cypher), attraversando percorsi di relazione approvati
 - Solo le relazioni approvate nel catalogo sono attraversabili, e il compilatore lo applica strutturalmente
@@ -134,7 +134,7 @@ Tre fasi, in ordine.
 
 Le regole tecniche si occupano di ciò che è oggettivo: il tracciamento della provenienza dei campi, l'imposizione dei confini di dominio e la validazione del compilatore. Il giudizio che dipende dal contesto resta allo steward. Limiti come la profondità di composizione delle viste, uno scopo dichiarato per ogni query e le decisioni di approvazione delle relazioni sono questioni HITL, che il compilatore non impone.
 
-**Neutralità del dominio di origine:** lo steward del dominio di origine approva la relazione una volta e la concessione del campo una volta. Dopodiché, i domini a valle operano entro quei confini concessi:
+**Neutralità del dominio di origine.** Lo steward del dominio di origine approva la relazione una volta e la concessione del campo una volta. Dopodiché, i domini a valle operano entro quei confini concessi:
 
 - **Alta attenzione** al momento della decisione di attraversamento del confine
 - **Consapevolezza leggera** in seguito, tramite notifiche e cronologia delle query
@@ -149,11 +149,11 @@ La scoperta è strutturata su cinque livelli di governance crescente. Ogni livel
 
 | Livello | Descrizione | Stato di governance |
 | --- | --- | --- |
-| 1 — Schema dell'origine registrata | Ogni tabella, colonna e tipo di un'origine dati registrata. Visibilità a livello di admin. | Nessuno — inventario grezzo |
-| 2 — Tabelle non rivendicate | Tabelle introspezionate da origini dati registrate senza un proprietario di dominio. Visibili agli steward con accesso all'origine. | Disponibili ma non governate |
-| 3 — Asset di dominio | Tabelle rivendicate e viste definite dallo steward. Pienamente governate, di proprietà, visibili nel catalogo. | Pienamente governate |
-| 4 — Relazioni | Percorsi di attraversamento approvati tra asset di Livello 3. Prerequisito per la creazione di viste cross-dominio. | Approvate da entrambi gli steward |
-| 5 — Concessioni di campo | Permessi di accesso ai campi da dominio a dominio. L'accesso governato più specifico e deliberato. | Approvate dallo steward di origine |
+| 1: Schema dell'origine registrata | Ogni tabella, colonna e tipo di un'origine dati registrata. Visibilità a livello di admin. | Nessuno; inventario grezzo |
+| 2: Tabelle non rivendicate | Tabelle introspezionate da origini dati registrate senza un proprietario di dominio. Visibili agli steward con accesso all'origine. | Disponibili ma non governate |
+| 3: Asset di dominio | Tabelle rivendicate e viste definite dallo steward. Pienamente governate, di proprietà, visibili nel catalogo. | Pienamente governate |
+| 4: Relazioni | Percorsi di attraversamento approvati tra asset di Livello 3. Prerequisito per la creazione di viste cross-dominio. | Approvate da entrambi gli steward |
+| 5: Concessioni di campo | Permessi di accesso ai campi da dominio a dominio. L'accesso governato più specifico e deliberato. | Approvate dallo steward di origine |
 
 Una tabella non rivendicata segnala una lacuna. Se i dati che vi servono esistono solo al livello 2, uno steward deve rivendicarli prima che la governance possa procedere. Quando nessun livello ha candidati, rivolgetevi a un amministratore.
 
@@ -164,17 +164,17 @@ I vincoli FK appartengono a una sola origine, quindi non possono attraversare pi
 All'interno di un'origine:
 
 - I vincoli FK vengono presentati automaticamente come relazioni candidate alla registrazione dell'origine
-- Rappresentano un intento di modellazione esplicito: non applicato nella maggior parte dei sistemi SQL analitici, ma dichiarato con intenzione
+- Rappresentano un intento di modellazione esplicito, non applicato nella maggior parte dei sistemi SQL analitici ma dichiarato con intenzione
 - La validazione dello steward è comunque richiesta prima che un candidato diventi una relazione approvata
 
 ### Gerarchia di confidenza delle relazioni {: #relationship-confidence-hierarchy }
 
 | Evidenza | Confidenza |
 | --- | --- |
-| Relazione approvata nel catalogo — cross-source, validata da entrambi gli steward | Massima |
-| Vincolo FK intra-source — intento di modellazione esplicito, non applicato ma intenzionale | Alta |
-| Inferenza semantica intra-source — somiglianza di nome/tipo di colonna all'interno di uno schema coerente | Media |
-| Inferenza semantica cross-source — le convenzioni di denominazione divergono tra i sistemi; alto rischio di falsi positivi | Bassa |
+| Relazione approvata nel catalogo (cross-source, validata da entrambi gli steward) | Massima |
+| Vincolo FK intra-source (intento di modellazione esplicito, non applicato ma intenzionale) | Alta |
+| Inferenza semantica intra-source (somiglianza di nome/tipo di colonna all'interno di uno schema coerente) | Media |
+| Inferenza semantica cross-source (le convenzioni di denominazione divergono tra i sistemi; alto rischio di falsi positivi) | Bassa |
 
 I suggerimenti corroborati da più tipi di evidenza accumulano confidenza.
 
@@ -182,9 +182,9 @@ I suggerimenti corroborati da più tipi di evidenza accumulano confidenza.
 
 Per i candidati inferiti semanticamente, il probing dei dati fornisce un passaggio di validazione:
 
-- **Sovrapposizione dei valori** — proporzione dei valori della colonna di origine che compaiono nella colonna target
-- **Cardinalità** — se la distribuzione corrisponde al tipo di relazione atteso
-- **Tasso di null** — proporzione della colonna di origine che è null, indicando opzionalità
+- **Sovrapposizione dei valori.** Proporzione dei valori della colonna di origine che compaiono nella colonna target.
+- **Cardinalità.** Se la distribuzione corrisponde al tipo di relazione atteso.
+- **Tasso di null.** Proporzione della colonna di origine che è null, indicando opzionalità.
 
 Una correlazione alta aumenta la fiducia, una bassa sopprime o declassa il candidato. Il sondaggio corrobora, non dimostra. Gli intervalli di interi possono sovrapporsi per caso e l'integrità referenziale parziale è comune nei sistemi analitici, quindi il margine d'errore resta ampio. Il giudizio semantico dello steward è l'unico controllo finale affidabile.
 
@@ -212,12 +212,12 @@ L'analista fornisce una descrizione in linguaggio naturale e vincoli opzionali. 
 
 *Processo dell'LLM:*
 
-1. Analisi — identifica entità, metriche, dimensioni, filtri, esclusioni
-2. Ricerca — tutti i livelli del catalogo per asset corrispondenti
-3. Suggerimento — asset di dominio, relazioni, campi, struttura di aggregazione
-4. Punteggio — confidenza per componente basata sull'evidenza del livello
-5. Prerequisiti — elenco ordinato di rivendicazioni, relazioni e concessioni di campo richieste
-6. Lacune — entità o campi senza candidato in alcun livello, segnalati per escalation all'admin
+1. Analizza la descrizione per identificare entità, metriche, dimensioni, filtri ed esclusioni.
+2. Cerca in tutti i livelli del catalogo gli asset corrispondenti.
+3. Suggerisce asset di dominio, relazioni, campi e una struttura di aggregazione.
+4. Valuta la confidenza per componente, in base all'evidenza del livello.
+5. Elenca in ordine le rivendicazioni, le relazioni e le concessioni di campo richieste.
+6. Segnala le lacune, cioè le entità o i campi senza candidato in alcun livello, per l'escalation all'admin.
 
 *Output:*
 
@@ -230,7 +230,7 @@ La descrizione di business diventa lo scopo di business dichiarato della vista u
 
 **Scoperta di relazioni SQL-first (strumento Modeling):**
 
-Si apre come finestra modale dalla pagina Relazioni. Serve a costruire il modello semantico: trovare cammini di join strutturali prima di formalizzarli come relazioni governate.
+Si apre come finestra modale dalla pagina Relazioni. Serve a costruire il modello semantico, trovando cammini di join strutturali prima di formalizzarli come relazioni governate.
 
 1. L'analista scrive SQL libero sulle tabelle accessibili (RLS e mascheramento restano applicati)
 2. L'AST SQL viene analizzato, e ogni condizione JOIN diventa una proposta candidata di Relationship
@@ -248,17 +248,17 @@ Mentre definite la struttura, lo strumento di modellazione può mostrare ogni ta
 
 Ogni query che tocca un asset di dominio viene registrata in un `query_audit_log` di sola aggiunta. Ogni voce cattura:
 
-- `tenant_id`, `user_id`, `role_id` — il contesto di identità
+- `tenant_id`, `user_id` e `role_id`: il contesto di identità
 - Un hash SHA-256 della query; il testo letterale della query non viene mai memorizzato
-- `table_ids` — gli asset di dominio toccati dalla query
+- `table_ids`: gli asset di dominio toccati dalla query
 - `source`, `status_code`, `duration_ms`
-- `logged_at` — il timestamp
+- `logged_at`: il timestamp
 
 Il log è di sola aggiunta (DELETE e UPDATE bloccati a livello di database) e indicizzato per `(tenant_id, logged_at)` e `(user_id, logged_at)`.
 
-Il report della cronologia delle query dello steward è una vista aggregata su questo log, filtrabile per asset, ruolo e finestra temporale. Così il catalogo diventa uno strumento di governance vivo: gli steward vedono come vengono usati i loro asset mentre accade, invece di scoprirlo dopo.
+Il report della cronologia delle query dello steward è una vista aggregata su questo log, filtrabile per asset, ruolo e finestra temporale. Così il catalogo diventa uno strumento di governance vivo. Gli steward vedono come vengono usati i loro asset mentre accade, invece di scoprirlo dopo.
 
 **Due meccanismi di visibilità:**
 
-- **Push** — notifiche post-uso per atti strutturali (è stata creata una nuova vista usando i tuoi campi)
-- **Pull** — cronologia delle query per i pattern di utilizzo a runtime
+- **Push.** Notifiche post-uso per atti strutturali (è stata creata una nuova vista usando i tuoi campi)
+- **Pull.** Cronologia delle query per i pattern di utilizzo a runtime

@@ -16,7 +16,7 @@ Elle déclare alors la clé de l'entity comme `business_key` avec les colonnes d
 
 Un **fait** est une jointure vers des clés d'entité, réduite à un grain déclaré, avec des mesures agrégées. Provisa écrit une requête de MV d'agrégat (`GROUP BY` grain + colonnes FK) et enregistre une relation pour chaque lien de dimension déclaré. Un fait sans mesure est un pur ensemble de clés, le motif link de Data Vault.
 
-Les deux constructions sont de l'IR. Les définitions générées passent d'un moteur à l'autre sans remodélisation : matérialisées dans Oracle ou Databricks, ou laissées virtuelles sur un moteur MPP.
+Les deux constructions sont de l'IR. Les définitions générées passent d'un moteur à l'autre sans remodélisation, qu'elles soient matérialisées dans Oracle ou Databricks ou laissées virtuelles sur un moteur MPP.
 
 ## Modes d'historique {: #history-modes }
 
@@ -45,8 +45,8 @@ L'agrégation par défaut est `sum`.
 
 ### Les tables source {: #the-source-tables }
 
-- `raw.customers` — id, name, region, tier, effective_date, updated_at
-- `raw.orders` — order_id, customer_id, amount, quantity
+- `raw.customers` : id, name, region, tier, effective_date, updated_at
+- `raw.orders` : order_id, customer_id, amount, quantity
 
 ### Enregistrer l'entity Customer {: #register-the-customer-entity }
 
@@ -146,9 +146,18 @@ Plus une relation enregistrée : `Sales.customer_id → Customer` (cardinalité 
 ## Le formulaire Model (interface d'administration) {: #the-model-form-admin-ui }
 
 Le bouton **+ Model** apparaît sur la page **Tables** (infobulle : "Model an entity or fact
-(star schema / Data Vault)").
+(star schema / Data Vault)"). Cliquez dessus pour ouvrir le formulaire entity/fact. La flèche à côté
+ouvre un menu de trois choix :
 
-Un contrôle segmenté en haut de la fenêtre modale bascule entre **Entity (dimension)** et
+| Élément de menu | Ouvre |
+| --- | --- |
+| **Entity/Fact** | Le formulaire entity/fact, comme un clic sur **+ Model** |
+| **Star Schema** | L'[assistant Star Schema](#the-modeling-wizards) |
+| **Data Vault** | L'[assistant Data Vault](#the-modeling-wizards) |
+
+Chacun s'ouvre dans le panneau de détail à côté de la liste des tables.
+
+Un contrôle segmenté en haut du formulaire entity/fact bascule entre **Entity (dimension)** et
 **Fact**.
 
 ### Champs Entity {: #entity-fields }
@@ -177,6 +186,78 @@ Un contrôle segmenté en haut de la fenêtre modale bascule entre **Entity (dim
 
 Lorsque `agg` est omis dans une mesure (`amount` au lieu de `amount:sum`), la valeur par défaut
 est `sum`.
+
+## Les assistants de modélisation {: #the-modeling-wizards }
+
+Si vous pensez en star schemas ou en Data Vault, vous n'avez pas à traduire vous-même votre
+conception en entities et en facts. Les éléments **Star Schema** et **Data Vault** du menu **+ Model**
+ouvrent chacun un assistant qui pose ses questions dans les termes de la méthode. Il crée ensuite les
+entities, les facts et les relationships que les réponses appellent. Les assistants créent les tables par
+le même abaissement `registerEntity` et `registerFact` que le formulaire : ce qu'ils produisent
+est donc constitué d'entities et de facts ordinaires.
+
+Une étape incomplète indique ce qu'il lui manque. Choisissez le domaine à la première étape.
+Chaque table que l'assistant crée y est enregistrée.
+
+### Assistant Star Schema {: #star-schema-wizard }
+
+| Étape | Ce qu'elle demande |
+| --- | --- |
+| Processus métier | Le processus que le fait enregistre (il nomme la table de faits), la table enregistrée où ses événements sont consignés, et le type de fait : transaction, instantané périodique ou instantané cumulatif |
+| Grain | Ce que représente une ligne du fait, en mots et sous la forme de la ou des colonnes qui l'identifient |
+| Dimensions | Pour chaque dimension : son nom, la colonne du fait qui la désigne, et soit une dimension existante à partager (une dimension conforme), soit sa propre table, sa clé et ses attributs. Comment elle gère le changement : type 1 (écrasement), type 2 (conserver chaque version) ou instantané. Le type 2 et l'instantané demandent une colonne de temps de validité et une colonne de temps d'enregistrement |
+| Mesures | Les colonnes numériques, chacune avec son agrégation et son caractère additif, semi-additif ou non additif |
+
+Chaque nouvelle dimension devient une entity clé sur sa clé métier, avec un historique `scd2` ou
+`snapshot` pour le type 2 ou l'instantané. Le fait devient un fact au grain déclaré, avec un lien
+de dimension vers chaque dimension.
+
+### Assistant Data Vault {: #data-vault-wizard }
+
+| Étape | Ce qu'elle demande |
+| --- | --- |
+| Hubs et clés métier | Pour chaque concept métier central : son nom, la source d'enregistrement d'où il est chargé, sa clé métier, et une table same-as facultative appariant une clé maître à un doublon |
+| Links | Pour chaque unité de travail : la table link, les deux hubs ou plus qu'elle relie avec la colonne clé de chaque hub, et si la relation peut prendre fin |
+| Satellites | Pour chaque satellite : le hub ou le link qu'il décrit, sa table, la ou les colonnes portant la clé de ce hub ou de ce link, ses attributs, pourquoi ils sont groupés (source, rythme de changement ou sensibilité), et une clé multi-active facultative. La profondeur d'historique (chaque version, ou valeurs courantes seulement) s'applique à tous les satellites |
+| Business vault | Règles facultatives qui dérivent des valeurs du raw vault, comme `lifetime value = sum of order totals` |
+
+Ce que devient chaque réponse :
+
+| Artefact Data Vault | Créé comme |
+| --- | --- |
+| Hub | Une entity clé sur la clé métier, sans historique |
+| Link same-as | Un fact sans mesure, qui relie le hub à lui-même |
+| Link | Un fact sans mesure dont le grain est constitué des clés participantes, relié à chaque hub |
+| Satellite d'effectivité (un link qui peut prendre fin) | Une entity clé sur les clés du link, avec temps de validité et d'enregistrement, reliée à son link |
+| Satellite | Une entity clé sur la clé métier de son hub (plus sa clé multi-active, le cas échéant), reliée à son hub |
+| Satellite de link | Une entity clé sur les clés du link, reliée à son link |
+| Règle du business vault | Non créée. Elle est écrite dans la description de la table dont elle dérive, pour que vous la construisiez comme une vue |
+
+Chaque satellite et chaque satellite d'effectivité est relié à son hub ou à son link en plusieurs-à-un, de sorte
+qu'une requête peut passer d'un hub à son historique descriptif. Avec **Every version** choisi, les satellites conservent
+un historique `scd2` et demandent des colonnes de temps de validité et de temps d'enregistrement.
+
+### Vérifier et créer {: #review-and-create }
+
+Avant toute création, la dernière étape montre ce que devient chaque réponse dans Provisa. Chaque table est
+listée comme une entity ou un fact avec sa clé ou son grain, son historique, ses mesures, ses relationships et une
+description provisoire. Son nom est prérempli selon la convention de la méthode, et vous pouvez le modifier à cet endroit.
+
+| Méthode | Préfixes |
+| --- | --- |
+| Star schema | `dim_`, `fact_` |
+| Data Vault | `hub_`, `lnk_`, `sat_` |
+
+Par exemple, un hub pour le concept « Customer » est proposé sous le nom `hub_customer`, et un satellite
+d'effectivité d'un link « places order » sous le nom `sat_places_order_effectivity`. Effacez le préfixe si
+les personnes qui interrogent les tables ne doivent pas le voir.
+
+**Create** enregistre d'abord les entities, puis les facts, puis les relationships. Le premier refus
+l'arrête. Les tables déjà créées le restent, et le résultat liste chaque table comme créée, refusée
+(avec la raison) ou non créée.
+
+L'assistant ne fait que créer. Il ne modifie ni ne régénère jamais ce qu'il a produit. Modifiez ces tables dans
+**Registered Tables** ou dans le formulaire entity/fact, et révisez-y leurs descriptions provisoires.
 
 ## L'API GraphQL {: #the-graphql-api }
 
@@ -244,12 +325,14 @@ En cas de succès, `registerFact` renvoie un message de la forme :
 Aucun des deux modèles ne nécessite d'outillage distinct. Les deux mêmes primitives se
 composent pour former l'un comme l'autre.
 
+Les [assistants de modélisation](#the-modeling-wizards) construisent l'un ou l'autre à partir de questions posées dans les termes de la méthode. Les parcours ci-dessous montrent les primitives sous-jacentes, écrites à la main.
+
 ### Star schema de Kimball {: #kimball-star-schema }
 
 Ce parcours construit une étoile à trois dimensions. Deux tables source sont nouvelles :
 
-- `raw.products` — `product_id`, `name`, `category`, `list_price`
-- `raw.date_spine` — `date_key`, `year`, `quarter`, `month`
+- `raw.products` : `product_id`, `name`, `category`, `list_price`
+- `raw.date_spine` : `date_key`, `year`, `quarter`, `month`
 
 `raw.orders` gagne ici aussi les colonnes `product_id` et `order_date`.
 
@@ -685,6 +768,6 @@ métriques issues de facts : choisissez la table de fact source (filtrée sur
 `AVG → numeric`, `SUM/MIN/MAX → the measure column's type` (le type de la colonne de mesure). La zone de texte
 d'expression reste l'échappatoire pour les expressions arbitraires.
 
-## L'apport de l'IR {: #the-ir-payoff }
+## Passer d'un moteur à l'autre {: #moving-between-engines }
 
 Chaque appel d'enregistrement suit le même chemin qu'une MV écrite à la main. La spécification entity/fact est une représentation intermédiaire ; ce n'est ni un modèle ni une macro. L'entrepôt cible est une propriété du déploiement, et le modèle ne le nomme pas. Changez le moteur cible, et les mêmes déclarations `entity` / `fact` se matérialisent là-bas, car le SQL généré et l'historique bitemporel est neutre vis-à-vis du moteur par conception.

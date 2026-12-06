@@ -127,11 +127,16 @@ async def test_import_typing_types_a_postgres_array_or_composite_column(catalog_
     or a composite ``USER-DEFINED``; pg_catalog states the rest."""
     from provisa.api.admin.import_typing import _discover
 
-    class _Pool:
+    from tests.bound_statements import Binds
+
+    class _Pool(Binds):
+        def __init__(self):
+            super().__init__("postgresql")
+
         def has(self, _source_id):
             return True
 
-        async def execute(self, _source_id, _sql, _params=None):
+        async def execute(self, _source_id, _statement):
             return QueryResult(
                 rows=[("id", "integer", "int4", "integer", "b"), ("tags", *catalog_row)],
                 column_names=[],

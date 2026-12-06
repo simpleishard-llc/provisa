@@ -18,8 +18,9 @@ org-wide. Its value sources are its term's groundings (:mod:`provisa.entities.gr
 term becomes an entity only once it has a name or identifier grounding (amended 2026-12-01).
 
 Aliases are stored normalized by the entity's name rules. The rules are one PostgreSQL expression
-(:func:`provisa.entities.normalize.normalize_sql`); the control plane is PostgreSQL (REQ-2014),
-so an alias is normalized by the same expression its values meet on the engine.
+built as a tree (:func:`provisa.entities.normalize.normalized_select`); the control plane is
+PostgreSQL (REQ-2014), so an alias is normalized by the same expression its values meet on the
+engine.
 """
 
 # Requirements: REQ-2281, REQ-2374
@@ -30,6 +31,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import delete, literal_column, select, update
+from sqlglot import exp
 
 from provisa.core.schema_org import (
     entities,
@@ -52,11 +54,14 @@ from provisa.entities.model import (
 from provisa.entities.normalize import (
     NAME_RULES,
     effective_rules,
-    normalize_sql,
+    normalize_expr,
+    normalized_select,
     validate_rules,
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from provisa.core.database import Connection
 
 
@@ -387,8 +392,14 @@ async def _check_canonical(conn: "Connection", name: str, listed: list[dict]) ->
     return out
 
 
+async def normalize_value(conn: "Connection", rules: "Iterable[str]", value: str) -> str | None:
+    """``value`` normalized by ``rules`` on the control plane; None when it normalizes to
+    nothing. The statement is built as a tree and rendered once in PostgreSQL (REQ-913)."""
+    return await conn.fetchval(normalized_select(rules).sql(dialect="postgres"), value)
+
+
 async def _normalized(conn: "Connection", rules: list[str], value: str) -> str:
-    out = await conn.fetchval(f"SELECT {normalize_sql('CAST($1 AS TEXT)', rules)}", value)
+    out = await normalize_value(conn, rules, value)
     if out is None:
         raise EntityRefused(
             f"{value!r} normalizes to nothing under the entity's rules", "entity.empty_value"
@@ -436,8 +447,10 @@ async def _write_alias(
 
 
 def _fold(column: str, rules: list[str] | tuple[str, ...]) -> Any:
-    """``column`` of entity_aliases folded by ``rules``, as a SQL expression."""
-    return literal_column(normalize_sql(column, rules))
+    """``column`` of entity_aliases folded by ``rules``, as a SQL expression: the rules' tree
+    rendered once in PostgreSQL, the control plane's dialect (REQ-2014, REQ-913)."""
+    folded = normalize_expr(exp.column(column), rules)
+    return literal_column(folded.sql(dialect="postgres"))
 
 
 async def add_alias(

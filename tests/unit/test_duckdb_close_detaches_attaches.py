@@ -22,6 +22,7 @@ from __future__ import annotations
 from typing import Any
 
 import duckdb
+import sqlglot
 
 from provisa.events import source_loader
 from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
@@ -68,6 +69,11 @@ def test_the_runtime_close_detaches_every_raw_attach_before_closing(monkeypatch)
     assert runtime._raw_attached == set()
 
 
+def _read(sql: str) -> Any:  # noqa: ANN401 -- a BoundStatement
+    """``sql`` as the scratch connection's statement, written from its tree (REQ-913)."""
+    return source_loader._scratch_statement(sqlglot.parse_one(sql, read="duckdb"))
+
+
 def _scratch_details() -> dict:
     return {"attach": "ATTACH ':memory:' AS \"_src_scratch\"", "raw_alias": "_src_scratch"}
 
@@ -82,7 +88,9 @@ def test_a_scratch_read_detaches_its_attach_before_closing(monkeypatch):
     log: list[str] = []
     _recording_connect(monkeypatch, log)
 
-    rows = source_loader._duckdb_extension_scratch_read(_scratch_details(), "SELECT 1 AS one")
+    rows = source_loader._duckdb_extension_scratch_read(
+        _scratch_details(), _read("SELECT 1 AS one")
+    )
 
     assert rows == [{"one": 1}]
     assert log[-2:] == ['DETACH "_src_scratch"', "close"]
@@ -94,7 +102,7 @@ def test_a_scratch_batch_read_detaches_its_attach_before_closing(monkeypatch):
 
     batches = list(
         source_loader._duckdb_extension_scratch_batches(
-            _scratch_details(), "SELECT * FROM range(3) t(n)", 2
+            _scratch_details(), _read("SELECT * FROM range(3) t(n)"), 2
         )
     )
 
@@ -107,7 +115,7 @@ def test_an_abandoned_scratch_batch_read_detaches_its_attach_before_closing(monk
     _recording_connect(monkeypatch, log)
 
     batches = source_loader._duckdb_extension_scratch_batches(
-        _scratch_details(), "SELECT * FROM range(3) t(n)", 1
+        _scratch_details(), _read("SELECT * FROM range(3) t(n)"), 1
     )
     assert next(batches) == [{"n": 0}]
     batches.close()
@@ -119,7 +127,7 @@ def test_a_scratch_read_of_a_file_names_no_attach_and_detaches_nothing(monkeypat
     log: list[str] = []
     _recording_connect(monkeypatch, log)
 
-    rows = source_loader._duckdb_extension_scratch_read({}, "SELECT 2 AS two")
+    rows = source_loader._duckdb_extension_scratch_read({}, _read("SELECT 2 AS two"))
 
     assert rows == [{"two": 2}]
     assert not any(sql.startswith("DETACH") for sql in log)

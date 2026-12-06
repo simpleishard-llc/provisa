@@ -182,13 +182,14 @@ sys.path.insert(0, sys.argv[1])
 sys.path.insert(1, os.environ["PROVISA_FRONT_LIB"])  # the image's own DuckDB, sqlglot and Arrow
 import pyarrow as pa
 import residual
+import sqlglot
 residual.configure(memory_mb=128, threads=1, spill_cap_mb=10240, spill_dir="/var/lib/provisa-spill")
 schema = pa.schema([("s", pa.utf8())])
 def batches():
     for _ in range(400):
         yield pa.RecordBatch.from_arrays([pa.array([os.urandom(48).hex() for _ in range(10000)])], schema=schema)
 try:
-    for _ in residual.answer("SELECT s FROM t ORDER BY s DESC", "duckdb", "t", pa.RecordBatchReader.from_batches(schema, batches())):
+    for _ in residual.answer(sqlglot.parse_one("SELECT s FROM t ORDER BY s DESC", read="duckdb"), "t", pa.RecordBatchReader.from_batches(schema, batches())):
         pass
 except residual.SpillCapped as refused:
     print("REFUSED", refused)

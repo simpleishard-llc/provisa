@@ -19,6 +19,7 @@ Trino-specific path.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from contextvars import ContextVar
 
 from decimal import Decimal
@@ -61,6 +62,7 @@ def _plan_for_scan(
     state: AppState,
     sql: str,
     role_id: str,
+    values: Sequence[object] = (),  # object-ok: the scan's bound values
 ):
     """Govern + route a scan SQL and return the stamped final-statement plan.
 
@@ -69,18 +71,25 @@ def _plan_for_scan(
     (REQ-1120). govern_batch_final_plan runs any leading statements of a multi-statement batch
     (governed) and returns the final statement's plan. Runs on the airport RPC's handler thread, on
     its own connection loop (REQ-1882, provisa.core.rpc_loop).
+
+    ``values``: the bound values of a pushed-down scan's ``$N`` parameters (REQ-913,
+    ``pushdown.scan_statement``). That scan is one statement Provisa wrote, so it is governed as
+    one statement with its values bound (pgwire's extended protocol), never spliced into its text.
     """
     from provisa.audit.context import with_audit_identity
-    from provisa.pgwire._pipeline import govern_batch_final_plan, require_governed_plan
-
-    # REQ-074/REQ-1386: the audit row names the call's principal, bound inside the coroutine.
-    plan = run_on_connection_loop(
-        with_audit_identity(
-            _principal(),
-            "airport",
-            govern_batch_final_plan(sql, role_id, state, session_vars={}, deliver=None),
-        )
+    from provisa.pgwire._pipeline import (
+        _govern_and_route,
+        govern_batch_final_plan,
+        require_governed_plan,
     )
+
+    governed = (
+        _govern_and_route(sql, role_id, session_vars={}, params=list(values))
+        if values
+        else govern_batch_final_plan(sql, role_id, state, session_vars={}, deliver=None)
+    )
+    # REQ-074/REQ-1386: the audit row names the call's principal, bound inside the coroutine.
+    plan = run_on_connection_loop(with_audit_identity(_principal(), "airport", governed))
     require_governed_plan(plan)  # REQ-1176: this Arrow terminal must verify the stamp too
     return plan
 
@@ -98,6 +107,7 @@ def governed_table_scan_stream(
     state: AppState,
     sql: str,
     role_id: str,
+    values: Sequence[object] = (),  # object-ok: the scan's bound values
 ) -> ScanStream:
     """Stream ``sql`` for ``role_id`` through the ONE governed pipeline (:class:`ScanStream`).
 
@@ -115,7 +125,7 @@ def governed_table_scan_stream(
 
     from provisa.federation.live_concurrency import acquire_plan_permits
 
-    plan = _plan_for_scan(state, sql, role_id)
+    plan = _plan_for_scan(state, sql, role_id, values)
     permits = None
     try:
         if plan.route == Route.ENGINE:
@@ -333,8 +343,11 @@ def _declared_engine_stream(state: AppState, plan) -> tuple[pa.Schema, Iterator[
     it (REQ-1961, ``runtime_support.declared_arrow_stream``) — the one both the scan and its
     schema-only probe open, so what is advertised is what is streamed."""
     from provisa.federation.runtime_support import declared_arrow_stream
+    from provisa.pgwire._pipeline import engine_statement
 
-    schema, batch_gen = state.federation_engine.execute_engine_stream(plan.physical_sql)
+    # REQ-913: the plan's statement written for the engine's driver with the plan's values.
+    engine = state.federation_engine
+    schema, batch_gen = engine.execute_engine_stream(engine_statement(plan, engine))
     kept = plan.result_shape
     return declared_arrow_stream(schema, batch_gen, None if kept is None else kept.now())
 

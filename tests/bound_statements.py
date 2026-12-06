@@ -87,7 +87,7 @@ def dialect_of(source_type: str) -> str:
 
 class Binds:
     """What a stand-in ``SourcePool`` answers of how its source's driver takes a statement
-    (``SourcePool.bind_style``, ``lowered``, ``bound``, ``authored``): the driver of
+    (``SourcePool.bind_style``, ``lowered``, ``bound``): the driver of
     ``source_type``, or ``style`` in ``dialect`` when given."""
 
     def __init__(
@@ -111,13 +111,11 @@ class Binds:
     def bind_style(self, _source_id: str) -> BindStyle:
         return self._binds_style
 
+    def dialect_for(self, _source_id: str) -> str:
+        return self._binds_dialect
+
     def lowered(self, _source_id: str, pg_sql: Any) -> Any:  # noqa: ANN401 -- a Lowered
         return lowered_statement(pg_sql, self._binds_dialect, generated=False)
 
     def bound(self, source_id: str, pg_sql: Any, values: Sequence[Any]) -> BoundStatement:  # noqa: ANN401
         return self.lowered(source_id, pg_sql).bound(self._binds_style, values)
-
-    def authored(
-        self, _source_id: str, pieces: Sequence[str], values: Sequence[Any]
-    ) -> BoundStatement:
-        return BoundStatement.authored(pieces, values, self._binds_style)

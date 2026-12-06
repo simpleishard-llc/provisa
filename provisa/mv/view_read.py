@@ -288,10 +288,17 @@ def lands_stored_read(
     runs when it is built, never when it is read, and it is secured as the table it is; the
     V-rules judge its definition for each reader, the command's table arguments as its inputs
     (``sql_validator.view_command``)."""
-    from provisa.codesource.columns_fold import called  # noqa: PLC0415
+    import sqlglot  # noqa: PLC0415
+
+    from provisa.codesource.columns_fold import called, mentions  # noqa: PLC0415
     from provisa.mv.view_inputs import calls_command  # noqa: PLC0415
 
-    return bool(called(semantic_sql, transforms)) or calls_command(semantic_sql, code_commands)
+    if mentions(semantic_sql, transforms):
+        # REQ-913: admin-rule -- the view's definition as its administrator wrote it, read once.
+        tree = sqlglot.parse_one(semantic_sql, read="postgres")
+        if called(tree, transforms):
+            return True
+    return calls_command(semantic_sql, code_commands)
 
 
 def _answered_after_governance(
@@ -468,19 +475,19 @@ def expanded_views(marked_sql: "str | exp.Expr", table_map: Mapping[str, int]) -
 
 
 def statement_as_read(
-    sql: str, view_sql_map: dict[str, str], state: Any, gov: "GovernanceContext"
-) -> str:
-    """``sql`` with every view it reads replaced by its definition, whoever reads it: all a
-    statement touches, read before anything judges a view for its reader (REQ-2219). A view
-    another region keeps stays: its inputs are not read here. ``gov``: the reader's context, whose
-    names for each view are read as the view (:func:`view_names`)."""
-    from provisa.compiler.view_expand import expanded_statement, statement_tree  # noqa: PLC0415
+    tree: "exp.Expr", view_sql_map: dict[str, str], state: Any, gov: "GovernanceContext"
+) -> "exp.Expr":  # REQ-913
+    """The statement ``tree`` with every view it reads replaced by its definition, whoever reads
+    it: all a statement touches, read before anything judges a view for its reader (REQ-2219). A
+    new tree; ``tree`` itself, read and never changed, when it reads no view. A view another region
+    keeps stays: its inputs are not read here. ``gov``: the reader's context, whose names for each
+    view are read as the view (:func:`view_names`)."""
+    from provisa.compiler.view_expand import expanded_statement  # noqa: PLC0415
 
     names = view_names(view_sql_map, gov.table_map)
     definitions = _definitions(view_sql_map, state)
     # REQ-2282: an owned view's rows are its stored table's; it touches no system table for a reader.
     owned = _owned_reads(state)
-    tree = statement_tree(sql)  # REQ-913: read once; the expansion is given a copy
     home_copies = {
         view
         for view in views_read(tree, definitions, names)
@@ -493,7 +500,7 @@ def statement_as_read(
         names=names,
     )
     # A statement that reads no view is handed back as it came.
-    return sql if expanded is None else expanded.sql(dialect="postgres")
+    return tree if expanded is None else expanded
 
 
 def _class_bodies(

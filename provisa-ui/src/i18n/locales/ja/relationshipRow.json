@@ -66,6 +66,7 @@
       "grpc": "{{name}} を gRPC で読む",
       "jsonapi": "{{name}} を JSON:API で読む",
       "odata": "{{name}} を OData で読む",
+      "mcp": "{{name}} を MCP で読む",
       "surfaces": {
         "cypher": "Cypher",
         "sql": "SQL",
@@ -84,7 +85,8 @@
         "graphql": "{{name}} を GraphQL で数える",
         "rest": "{{name}} を REST で数える",
         "grpc": "{{name}} を gRPC で数える",
-        "jsonapi": "{{name}} を JSON:API で数える"
+        "jsonapi": "{{name}} を JSON:API で数える",
+        "mcp": "{{name}} を MCP で数える"
       }
     }
   }

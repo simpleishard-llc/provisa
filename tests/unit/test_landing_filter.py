@@ -87,7 +87,12 @@ def test_a_column_named_as_a_keyword_is_quoted():
 
 
 async def test_the_engine_reads_only_the_rows_that_pass_it():
+    import sqlglot.expressions as exp
+
+    from provisa.core.landing_filter import predicate
+    from provisa.events.source_loader import _quoted
     from provisa.federation.replica_source import EngineTableSource
+    from tests.bound_statements import physical_bound
 
     asked: list[str] = []
 
@@ -95,16 +100,22 @@ async def test_the_engine_reads_only_the_rows_that_pass_it():
         def close(self) -> None:
             pass
 
-    def execute_engine_stream(sql, authorization):
-        asked.append(sql)
-        assert authorization.expected_sql == sql
+    def execute_engine_stream(statement, authorization):
+        asked.append(statement.text)
+        assert authorization.expected_sql == statement.text
         return None, _Stream([pa.RecordBatch.from_pydict({"cve_id": ["CVE-2021-44228"]})])
 
-    engine = SimpleNamespace(execute_engine_stream=execute_engine_stream)
+    engine = SimpleNamespace(
+        execute_engine_stream=execute_engine_stream,
+        bound=lambda tree, values: physical_bound(tree, values, "duckdb"),
+    )
     source = EngineTableSource(
-        engine, '"govdata"."cyber_vuln"."vulnerabilities"', in_place=True,
-        where=where(_table("cve_id = 'CVE-2021-44228'"), lambda: "duckdb"),
-    )  # fmt: skip
+        engine,
+        exp.table_("vulnerabilities", db="cyber_vuln", catalog="govdata", quoted=True),
+        in_place=True,
+        projection=[exp.Star()],
+        where=_quoted(predicate(_table("cve_id = 'CVE-2021-44228'"))),
+    )
     batches = [b async for b in source.batches(100)]
     assert asked == [
         'SELECT * FROM "govdata"."cyber_vuln"."vulnerabilities" WHERE "cve_id" = \'CVE-2021-44228\''

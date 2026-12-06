@@ -393,10 +393,10 @@ def test_a_keyed_fetch_and_a_replica_stream_convert_as_execute_does():
     hold the same table execute does: one conversion for every read path (REQ-2194)."""
     whole = _execute(_TEMPORALS).table
 
-    fetched = asyncio.run(_driver(_ChdbClient()).execute_arrow(_TEMPORALS))
+    fetched = asyncio.run(_driver(_ChdbClient()).execute_arrow(native(_TEMPORALS)))
     assert fetched.equals(whole)
 
     stream_client = _ChdbStreamClient({"max_block_size": "2"})
-    batches = list(_driver(stream_client).iter_arrow_batches(_TEMPORALS))
+    batches = list(_driver(stream_client).iter_arrow_batches(native(_TEMPORALS)))
     assert len(batches) == 3
     assert pa.Table.from_batches(batches).equals(whole)

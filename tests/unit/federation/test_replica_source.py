@@ -11,6 +11,7 @@ import asyncio
 from types import SimpleNamespace
 
 import pyarrow as pa
+import sqlglot.expressions as exp
 import pytest
 
 import provisa.api.app  # noqa: F401 -- the API layer says whether the deployment holds many orgs, which reading a source's secrets asks
@@ -32,6 +33,7 @@ from provisa.federation.replica_source import (
 )
 from provisa.federation.replica_target import PostgresStoreTarget, build_table_name
 from provisa.transpiler.bind_style import DOLLAR
+from tests.bound_statements import physical_bound
 
 COLUMNS = [("id", "bigint"), ("name", "text")]
 
@@ -49,13 +51,16 @@ class _Engine:
         self.sql: list[str] = []
         self.closed = False
 
-    def execute_engine_stream(self, sql, *, authorization):
+    def bound(self, tree, values):
+        return physical_bound(tree, values, self.dialect)
+
+    def execute_engine_stream(self, statement, *, authorization):
         from provisa.federation.execution_auth import verify_execution_authorization
 
         # as the engine terminal: the system's read is verified, pinned to its one statement
-        verify_execution_authorization(authorization, sql)
+        verify_execution_authorization(authorization, statement.text)
         self.authorized = (authorization.reason, authorization.expected_sql)
-        self.sql.append(sql)
+        self.sql.append(statement.text)
         schema = pa.schema([("id", pa.int64())])
         outer = self
 
@@ -72,13 +77,18 @@ class _Engine:
 
 async def test_the_engine_stream_is_cut_to_the_batch_bound_and_closed():
     engine = _Engine()
-    source = EngineTableSource(engine, '"cat"."s"."t"', in_place=True)
+    relation = exp.table_("t", db="s", catalog="cat", quoted=True)
+    source = EngineTableSource(engine, relation, in_place=True, projection=[exp.Star()], where=None)
     batches = await _drain(source, 2)
     assert [b.num_rows for b in batches] == [2, 2, 1, 2]
     assert [v for b in batches for v in b.column(0).to_pylist()] == list(range(7))
     assert engine.sql == ['SELECT * FROM "cat"."s"."t"'] and engine.closed
+    assert engine.authorized == ("replica_build:cat.s.t", 'SELECT * FROM "cat"."s"."t"')
     assert source.caps.reads == {SourceRead.ARROW_STREAM, SourceRead.ENGINE_REACHABLE}
-    assert EngineTableSource(engine, "x", in_place=False).caps.reads == {SourceRead.ARROW_STREAM}
+    unattached = EngineTableSource(
+        engine, exp.table_("x"), in_place=False, projection=[exp.Star()], where=None
+    )
+    assert unattached.caps.reads == {SourceRead.ARROW_STREAM}
 
 
 async def test_a_driver_cursor_is_fetched_a_bounded_batch_at_a_time_and_closed():
@@ -127,6 +137,7 @@ def _state(*, streams=False):
     return SimpleNamespace(
         source_pools=SimpleNamespace(
             bind_style=lambda _sid: DOLLAR,
+            dialect_for=lambda _sid: "postgres",
             has=lambda _id: True,
             supports_stream=lambda _id: streams,
         ),
@@ -156,7 +167,7 @@ def test_each_source_type_is_given_its_own_kind_of_read(monkeypatch):
     attached = loader.replica_source(_state(), _source("postgresql"), TABLE, COLUMNS)
     assert isinstance(attached, EngineTableSource)
     assert SourceRead.ENGINE_REACHABLE in attached.caps.reads
-    assert attached._ref == '"src"."public"."orders"'
+    assert attached.statement().sql(dialect="duckdb") == 'SELECT * FROM "src"."public"."orders"'
 
     unattached = loader.replica_source(_state(), _source("mysql"), TABLE, COLUMNS)
     assert unattached.caps.reads == {SourceRead.ARROW_STREAM}

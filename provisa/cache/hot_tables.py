@@ -21,6 +21,8 @@ from decimal import Decimal
 from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING
 
+from sqlglot import exp
+
 from provisa.federation.execution_auth import system_auth
 
 from provisa.compiler.naming import source_to_catalog
@@ -246,11 +248,12 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
         column_types: Mapping[str, str],
     ) -> int:
         """Load an engine-backed table into Redis through the engine terminal. Returns row count."""
-        fqn = f'"{catalog}"."{schema}"."{table_name}"'
         # The registered catalog.schema.table name, in the bound engine's own table addressing
         # and dialect (REQ-1730: an engine with no catalog level folds it into the schema).
         res = await engine.execute_engine(
-            engine.engine_physical(f"SELECT * FROM {fqn}"),
+            engine.engine_physical(
+                exp.select(exp.Star()).from_(_registered(catalog, schema, table_name))
+            ),
             authorization=system_auth("hot-table load"),
         )
         rows_raw = res.rows
@@ -543,12 +546,19 @@ def detect_hot_tables(  # REQ-236, REQ-237
     return result
 
 
+def _registered(catalog: str, schema: str, table_name: str) -> exp.Table:
+    """The registered ``catalog.schema.table`` as a quoted table node (REQ-913: a tree for
+    ``EngineRuntime.engine_physical``)."""
+    return exp.table_(table_name, db=schema, catalog=catalog, quoted=True)
+
+
 async def count_table_rows(engine, table_name: str, schema: str, catalog: str) -> int:  # REQ-544
     """SELECT COUNT(*) for auto-detection sizing, through the engine terminal."""
-    fqn = f'"{catalog}"."{schema}"."{table_name}"'
     # In the bound engine's own table addressing and dialect — see HotTableManager.load_table.
     res = await engine.execute_engine(
-        engine.engine_physical(f"SELECT COUNT(*) FROM {fqn}"),
+        engine.engine_physical(
+            exp.select(exp.Count(this=exp.Star())).from_(_registered(catalog, schema, table_name))
+        ),
         authorization=system_auth("hot-table load"),
     )
     return res.rows[0][0] if res.rows else 0

@@ -2153,6 +2153,62 @@
       "realcustomersLeiAnswer": {
         "title": "LEI か名前で結びつく",
         "description": "各 CRM レコードと、それが解決された顧客です。HSBC Bank USA, N.A. と Nike は LEI を持つので、HSBC の名前が違っても、それぞれ GLEIF レコードと完全一致(スコア 1)で結びつきます。State Street Corporation は LEI を持たず、名前で GLEIF レコードと結びつきます。Tailspin Toys はどの GLEIF 抜粋にもなく、CRM だけのレコードのままです。"
+      },
+      "gleifScenario": {
+        "title": "誰が誰を所有しているか",
+        "description": "GLEIF(グローバルな取引主体識別子の仕組み)は、すべての法人に LEI を付与し、どの法人がどの法人を連結しているかを記録します。このデモは AskAmerica の政府データからすべてをライブで読み取ります。Provisa には何もコピーしません。"
+      },
+      "gleifEntities": {
+        "title": "LEI ごとに 1 ノード",
+        "description": "GLEIF に登録された約 350 万の法人が、ここでは 1 行に、グラフでは 1 ノードになります。"
+      },
+      "gleifParents": {
+        "title": "所有関係のエッジ",
+        "description": "各行は子会社とその親会社です。直接の親会社か、グループの頂点にある最終親会社です。"
+      },
+      "gleifParentOf": {
+        "title": "所有関係をたどる",
+        "description": "この関係は直接の親会社のエッジを親から子へたどるので、Cypher は持株会社の連鎖を任意の深さまで追えます。"
+      },
+      "gleifPollyCount": {
+        "title": "GLEIF の規模は?",
+        "description": "Polly が法人の数と企業グループ(配下に法人を持つ最終親会社)の数を数え、実行した SQL を示します。回答はデモのビルド時に生成され、デモと一緒に保存されています。"
+      },
+      "gleifPollyLargest": {
+        "title": "最大のグループ",
+        "description": "次に、子会社が最も多い最終親会社はどこか。大手銀行が上位を占めます。"
+      },
+      "gleifPollyTree": {
+        "title": "1 つのグループの系統図",
+        "description": "Polly が HSBC Holdings plc の所有系統図を描きます。持株会社から各中間持株会社を経て子会社まで。"
+      },
+      "gleifPollyShared": {
+        "title": "同じ親を持つ兄弟会社",
+        "description": "HSBC Bank USA と最終親会社を共有する法人。連鎖のどれほど下にあっても、HSBC グループのすべての法人です。"
+      },
+      "gleifFamilyGraph": {
+        "title": "グラフで見るグループ",
+        "description": "グラフ全体は描けないため、この Cypher クエリは HSBC Holdings plc から PARENT_OF をたどります。数百の法人、最大 7 段階を、ライブで読み取ります。"
+      },
+      "gleifFamiliesSql": {
+        "title": "SQL で見る全グループ",
+        "description": "同じグループを SQL で。各最終親会社と、それをグループの頂点として報告する法人の数です。"
+      },
+      "gleifAliases": {
+        "title": "ソースごとの表記",
+        "description": "各行は、SEC、FEC、特許、保健、環境、エネルギー、運輸、財政の各データが表記する組織名の一つで、一致する GLEIF の LEI とスコアを伴います。GLEIF が正規のソースで、これらの表記はその別名です。スコアが 0.85 未満なら確かな一致はありません。"
+      },
+      "gleifRollup": {
+        "title": "政府データ全体での一つの親会社",
+        "description": "SEC、特許、FEC の記録が名指しする Alphabet Inc. のファミリー。各別名をその LEI に結び付け、最終親会社まで集約するので、Google LLC と Verily は Alphabet の下に数えられます。ライブで読み取ります。"
+      },
+      "gleifExample": {
+        "title": "GraphQL での回答",
+        "description": "最大のグループをもう一度、グループのビューに対する GraphQL クエリで。"
+      },
+      "gleifRecap": {
+        "title": "ご覧いただいた内容",
+        "description": "数百万の法人を持つ公的な登録簿を、コピーせずにグラフとして提供しました。ライブで読む 1 つのソース、所有関係をたどる 1 つの関係、そして Polly、Cypher、SQL、GraphQL での回答です。"
       }
     },
     "status": {
@@ -2298,6 +2354,10 @@
       "realcustomers": {
         "title": "本当の顧客",
         "summary": "CRM、請求、サポートはそれぞれ顧客の記録を別々に持っています。リレーションシップ、用語、エンティティでそれらを実際の顧客に解決します。"
+      },
+      "gleif": {
+        "title": "GLEIF で見る所有関係",
+        "summary": "世界の法人の間で、誰が誰を所有しているのか。GLEIF 全体を政府データからライブで読み取り、Cypher グラフとして表示します。最大の企業グループと 1 つのグループの所有系統図を Polly に尋ねます。"
       }
     }
   }

@@ -661,13 +661,14 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
         return stream
 
     # Async only for the DirectDriver awaitable contract; executes synchronously in-thread.
-    async def execute_ddl(self, sql: str) -> None:
+    async def execute_ddl(self, statement: BoundStatement) -> None:
         # Connections are autocommit, so DDL that cannot run in a transaction (CREATE INDEX
         # CONCURRENTLY, ...) runs as-is.
+        exec_sql, args = _exec_args(statement)
         with self._borrow() as conn:
             with conn.cursor() as cur:
                 with request_deadline.cancel_on_deadline(conn.cancel):
-                    cur.execute(_q(sql))
+                    cur.execute(_q(exec_sql), args)
 
     # Async only for fetch_enum_registry's awaitable contract; queries synchronously in-thread.
     async def fetch_enums(self) -> dict[str, list[str]]:  # REQ-636

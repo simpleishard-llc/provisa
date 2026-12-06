@@ -26,6 +26,7 @@ from types import SimpleNamespace
 
 import pyarrow as pa
 import pytest
+import sqlglot
 
 from provisa.audit.pipeline import PendingAudit
 from provisa.cache.raw_sql import (
@@ -703,7 +704,9 @@ def test_a_column_transform_plan_streams_its_rows_transformed_and_keeps_them(bou
     call = ColumnsCall(
         command="label", inputs=("__provisa_columns_0_0",), outputs=(("label", "text"),)
     )
-    plan = _plan(columns=Folded("SELECT id, v AS __provisa_columns_0_0 FROM t", (call,)))
+    plan = _plan(
+        columns=Folded(sqlglot.parse_one("SELECT id, v AS __provisa_columns_0_0 FROM t"), (call,))
+    )
     bound(20000)  # the whole answer is kept
     store, run = FakeCacheStore(), _Runner()
     state = _state(store)

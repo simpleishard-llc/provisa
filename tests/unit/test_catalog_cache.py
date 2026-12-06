@@ -1108,8 +1108,10 @@ class _DriverPool(Binds):
 _BOUND_KINDS = [
     "trino", "postgresql", "cockroachdb", "yugabytedb", "greenplum", "redshift", "sqlserver",
     "fabric", "synapse", "oracle", "saphana", "duckdb", "mysql", "mariadb", "tidb", "singlestore",
+    "clickhouse", "snowflake",
 ]  # fmt: skip
-_WRITTEN_IN_KINDS = ["clickhouse", "snowflake", "exasol"]
+# pyexasol sends no values beside a statement: the render writes the schema in (REQ-913: INLINE).
+_WRITTEN_IN_KINDS = ["exasol"]
 
 
 @pytest.mark.asyncio
@@ -1125,7 +1127,8 @@ async def test_a_schemas_columns_are_one_statement_through_the_drivers_catalog(k
     assert statement.values == ("sales",)  # the schema is bound, never a table
     assert statement.style == pool.bind_style("src")
     text = statement.text.lower()
-    assert "table_name" in text and "order by" in text
+    # ClickHouse's system.columns names the table "table".
+    assert ("table_name" in text or '"table"' in text) and "order by" in text
 
 
 @pytest.mark.asyncio
@@ -1269,8 +1272,8 @@ async def test_a_driver_with_no_schema_wide_view_is_filled_a_table_at_a_time_off
     columns = await cc.fetch_schema_columns("hs", "hiveserver2", "default", state)
     assert columns == {"logs": ["id", "name"], "users": ["id", "name"]}
     assert sorted(statement.text for statement in pool.asked) == [
-        "DESCRIBE default.logs",
-        "DESCRIBE default.users",
+        "DESCRIBE `default`.`logs`",
+        "DESCRIBE `default`.`users`",
     ]
 
 

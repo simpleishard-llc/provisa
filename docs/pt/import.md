@@ -5,7 +5,7 @@ O Provisa consegue converter metadados existentes do Hasura em um `config.yaml` 
 ## Importação interativa (Admin → Import Hasura Config) {: #interactive-import-admin-import-hasura-config }
 
 A superfície de admin roda os mesmos conversores, então uma importação não exige acesso a shell nem
-ida e volta de arquivo de config. Exige a capacidade `org_settings`; a importação é aplicada na
+ida e volta de arquivo de config. Ela exige a capacidade `org_settings`, e a importação é aplicada na
 organização em que a sessão está atuando.
 
 1. **Upload.** Escolha um diretório de metadados do Hasura v2 zipado, um projeto DDN zipado, uma
@@ -99,11 +99,11 @@ A pré-visualização retorna as três partes como listas. O conversor de linha 
 | Nomes de coluna personalizados (`column_config`, ou o antigo `custom_column_names`) | levado | `alias` da coluna. |
 | Nomes de campo raiz além de `select` (`select_by_pk`, `select_aggregate`, `insert`, ...) | mapeado | Informados pelo nome. O Provisa serve uma tabela como um único campo: uma leitura por chave é um filtro sobre ele, um agregado o seu campo `_aggregate`, uma escrita a sua mutação. Verifique se as consultas do app têm essa forma. |
 | Relationship de objeto e de array | levado | Um relacionamento aprovado (`many-to-one` para objeto, `one-to-many` para array) cujo campo GraphQL é o nome da relationship do Hasura. Os casos que diferem estão abaixo. |
-| Permissão de select | levado | Permissões de coluna (`visible_to`) e uma regra de linhas. Um termo com variável de sessão (`X-Hasura-User-Id`) vira `current_setting('provisa.hasura_user_id')`, que a requisição vincula em tempo de consulta aos claims da identidade ou aos atributos do membro. Uma variável de sessão do Hasura mantém o próprio nome; `provisa.user_id` continua sendo a identidade autenticada. |
+| Permissão de select | levado | Restrições de coluna (`visible_to`) e uma regra de linhas. Um termo com variável de sessão (`X-Hasura-User-Id`) vira `current_setting('provisa.hasura_user_id')`, que a requisição vincula em tempo de consulta aos claims da identidade ou aos atributos do membro. Uma variável de sessão do Hasura mantém o próprio nome; `provisa.user_id` continua sendo a identidade autenticada. |
 | Regra de linhas através de uma relationship | levado | Uma subconsulta `EXISTS` sobre a tabela relacionada. |
-| Permissão de insert, update e delete | levado | Permissões de escrita sobre a tabela: uma por função e operação. `columns` viram as colunas da permissão, `filter` o seu `rows`, `check` o seu `check` e `set` os seus presets. |
-| Função herdada de uma função | levado | Essa função como `parent_role_id`. |
-| Função herdada de várias funções | mapeado | Uma função que mantém a união de suas permissões, escrita por extenso: uma função do Provisa tem um único pai. |
+| Permissão de insert, update e delete | levado | Restrições de escrita sobre a tabela, uma por função e operação. `columns` viram as colunas da permissão, `filter` o seu `rows`, `check` o seu `check` e `set` os seus presets. |
+| Função herdada de uma função | levado | Essa função em `parents`. |
+| Função herdada de várias funções | mapeado | Uma função que mantém a união de suas permissões, escrita por extenso, porque uma função do Provisa tem um único pai. |
 | Computed field | refazer | Uma coluna de uma view sobre a tabela. |
 | Função rastreada | levado | Um comando; veja abaixo. Caso contrário, refazer. |
 | Action | mapeado | Um comando que chama o handler da action. |
@@ -118,7 +118,7 @@ Casos de relationships:
 - **Vários pares de colunas.** Um relacionamento do Provisa une por um par de colunas. Uma relationship que une por vários é avisada e não é criada, mas as regras de linhas através dela são levadas.
 - **Apenas coluna de chave estrangeira.** Uma relationship de objeto declarada por `foreign_key_constraint_on: artist_id` não nomeia destino na exportação. O conversor a resolve pela relationship de array inversa e avisa quando não há nenhuma.
 
-Detalhes das permissões de escrita:
+Detalhes das restrições de escrita:
 
 - Um `filter` ou `check` vazio significa todas as linhas, escrito `TRUE`.
 - Um valor de `set` que é uma variável de sessão (`X-Hasura-User-Id`) vira um preset `session` da variável de sessão correspondente (`X-Hasura-User-Id` vira `hasura_user_id`). Qualquer outro valor vira um preset `literal`. Uma coluna com preset não está também nas colunas da permissão.
@@ -128,15 +128,15 @@ Detalhes das permissões de escrita:
 Detalhes dos comandos:
 
 - **Função rastreada.** A exportação nomeia a função e as funções que a chamam, não seus argumentos nem o que ela retorna. A pré-visualização lê ambos do catálogo do banco de dados e registra um comando com a assinatura encontrada. Quando a fonte não é alcançada, não é PostgreSQL, ou a função não existe, está sobrecarregada ou retorna linhas de uma tabela que a importação não registra, a função vai para refazer. O conversor de linha de comando nunca alcança um banco de dados, então toda função rastreada que ele encontra vai para refazer.
-- **Action.** O comando chama o handler da action com um `POST`. Um `{{VAR}}` na URL do handler é escrito `${env:VAR}` e resolvido quando o comando é chamado. O comando é visível às funções que as permissões da action nomeiam, ou apenas a `org_admin` quando elas não nomeiam nenhuma. Uma action assíncrona é avisada: seu comando espera a resposta do handler. Um tipo de retorno cujos campos a exportação não traz é avisado.
-- **Event trigger.** O trigger dispara a cada alteração da tabela, uma vez por lote de alterações, e envia a tabela e as linhas alteradas. Ele não dispara por linha com valores antigos e novos. Um trigger do Hasura sobre menos que as três operações é avisado, pois o trigger do Provisa dispara em todas. As novas tentativas não são levadas: um trigger do Hasura com `num_retries` é avisado, porque um trigger do Provisa chama uma vez. Tente novamente no handler se uma chamada perdida importar.
+- **Action.** O comando chama o handler da action com um `POST`. Um `{{VAR}}` na URL do handler é escrito `${env:VAR}` e resolvido quando o comando é chamado. O comando é visível às funções que as permissões da action nomeiam, ou apenas a `org_admin` quando elas não nomeiam nenhuma. Uma action assíncrona é avisada, porque seu comando espera a resposta do handler. Um tipo de retorno cujos campos a exportação não traz é avisado.
+- **Event trigger.** O trigger dispara a cada alteração da tabela, uma vez por lote de alterações, e envia a tabela e as linhas alteradas. Ele não dispara por linha com valores antigos e novos. Um trigger do Hasura sobre menos que as três operações é avisado, pois o trigger do Provisa dispara em todas. As novas tentativas não são levadas. Um trigger do Hasura com `num_retries` é avisado, porque um trigger do Provisa chama uma vez. Tente novamente no handler se uma chamada perdida importar.
 - **Cron trigger.** A expressão cron, a URL, o payload e o flag enabled são levados. As novas tentativas não são levadas e são avisadas da mesma forma.
 
 Um documento consolidado também contém seções para as quais o conversor não tem destino: `query_collections`, `allowlist`, `rest_endpoints`, `network` e `opentelemetry`. Quando uma está presente, o relatório a lista entre os itens a refazer. O leitor de diretório nunca abre seus arquivos.
 
 ### Conexões e domínios na aba de importação {: #connections-and-domains-on-the-import-tab }
 
-Uma conexão que a exportação escreve por extenso é convertida como está. Quando a exportação lê uma URL de banco de dados de uma variável de ambiente (`database_url: {from_env: HASURA_GRAPHQL_DATABASE_URL}`), o valor da variável não está na exportação, então a conversão não adivinha nenhum. A fonte é registrada com os campos de conexão vazios, e o relatório manda refazê-la: informe host, porta, banco de dados, usuário e senha da fonte nas configurações de fontes da importação e converta novamente. Apenas os campos que você alterar viajam, como sobreposições de fonte. As linhas de domínio cobrem cada esquema, subgrafo e remote schema que o upload traz; cada uma é um seletor sobre os domínios existentes da organização que também aceita um nome digitado, marcado como "novo domínio" quando não corresponde a nenhum. Aplicar mescla com o que a organização já tem.
+Uma conexão que a exportação escreve por extenso é convertida como está. Quando a exportação lê uma URL de banco de dados de uma variável de ambiente (`database_url: {from_env: HASURA_GRAPHQL_DATABASE_URL}`), o valor da variável não está na exportação, então a conversão não adivinha nenhum. A fonte é registrada com os campos de conexão vazios, e o relatório manda refazê-la. Informe host, porta, banco de dados, usuário e senha da fonte nas configurações de fontes da importação e converta novamente. Apenas os campos que você alterar viajam, como sobreposições de fonte. As linhas de domínio cobrem cada esquema, subgrafo e remote schema que o upload traz; cada uma é um seletor sobre os domínios existentes da organização que também aceita um nome digitado, marcado como "novo domínio" quando não corresponde a nenhum. Aplicar mescla com o que a organização já tem.
 
 ### Os tipos vêm da fonte na pré-visualização {: #types-come-from-the-source-at-preview }
 
@@ -144,7 +144,7 @@ Uma exportação do Hasura nomeia colunas sem tipos, e uma tabela rastreada sem 
 
 ### Limitações {: #limitations }
 
-- **Computed fields** são refeitos à mão: a exportação nomeia a função do banco de dados, mas não a define. Adicione-a como coluna de uma view sobre a tabela, ou calcule-a no app.
+- **Computed fields** são refeitos à mão, porque a exportação nomeia a função do banco de dados, mas não a define. Adicione-a como coluna de uma view sobre a tabela, ou calcule-a no app.
 - **Remote schemas** aterrissam como tabelas a partir dos SDLs de permissão das funções. Um remote schema sem permissões não aterrissa nada, pois a exportação não traz outra declaração de sua forma.
 - **Funções rastreadas** precisam do banco de dados na pré-visualização para ler sua assinatura; offline, são refeitas na página Commands.
 - **As novas tentativas de event e cron triggers** não são levadas.
