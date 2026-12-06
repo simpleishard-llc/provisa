@@ -1,11 +1,11 @@
 # Copyright (c) 2026 Kenneth Stott
-# Canary: c0bae738-796d-4115-8a5f-b64d14dda2bd
+# Canary: 3f9a2e14-6b87-4c51-d02f-8e5c1b7a9d43
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
 #
 # NOTICE: Use of this software for training artificial intelligence or
-# machine learning models is strictly prohibited without artificial written
+# machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
 """ssh_node and scp_node carry SSH timeout options; hold_awake starts before the ssh wait in wake_vm.
