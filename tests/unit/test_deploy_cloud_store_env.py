@@ -128,12 +128,15 @@ def _list(name: str) -> str:
     return (_LISTS / name).read_text().strip()
 
 
-def test_the_patch_overlay_and_the_sandbox_vm_read_the_lists():
+def test_the_patch_overlay_and_the_demo_image_read_the_lists():
+    """The patch overlay names the sandbox tier's list; the demo image stages both lists'
+    published demos (scripts/demo_image.py), and the sandbox VM's stores start from the image's
+    record of them, so terraform reads neither (REQ-2006, amended 2026-12-05)."""
     assert "packaging/linux/demo-stores/sandbox-tier-bundles" in _source()
+    staging = (_REPO / "scripts" / "demo_image.py").read_text()
+    assert '"sandbox-tier-bundles"' in staging and '"regions-tier-bundles"' in staging
     tf = (_REPO / "terraform" / "gcp-saas" / "sandbox.tf").read_text()
-    assert "demo-stores/sandbox-tier-bundles" in tf and "demo-stores/regions-tier-bundles" in tf
-    # The VM's sync takes both lists, those demos with a bundle (test_sandbox_vm_terraform.py).
-    assert 'split(",", "${local.sandbox_tier_bundles},${local.regions_tier_bundles}")' in tf
+    assert "tier-bundles" not in tf
 
 
 def test_first_launch_offers_what_the_lists_say():

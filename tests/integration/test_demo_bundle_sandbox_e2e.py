@@ -8,16 +8,15 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""E2E: the sandbox tier serves each demo's published bundle, a newer one with no redeploy
-(REQ-2049).
+"""E2E: the sandbox tier serves the demo bundle its demo image holds (REQ-2049, REQ-2006).
 
-The ``test`` instance: a registry of this test's own (tests/integration/demo_registry.py), the
-node's sync (scripts/demo_stores_sync.sh) run here as the node runs it, and a sandbox tier serving
-the demo ``alpha`` (PROVISA_DEMO_BUNDLES). The sync pulls a published version and marks it ready;
-a visitor's sandbox reads the demo's own source live, from that version's bundle. A version
-published while the tier runs is asked for when the next sandbox is opened -- which is served the
-ready version meanwhile -- and served from the first sandbox opened after the sync has it ready,
-while a sandbox opened before keeps reading its own version."""
+The ``test`` instance: a registry of this test's own (tests/integration/demo_registry.py), a demo
+image's bundles staged from it, the node's start (scripts/demo_stores.py place and up-all) run
+here as the node's demo stores unit runs it, and a sandbox tier serving the demo ``alpha``
+(PROVISA_DEMO_BUNDLES). A visitor's sandbox reads the demo's own source live, from the version the
+image's record names. A newer image (a deploy) is served from the first sandbox opened after the
+node has started its stores, with the template rebuilt from it; the version it no longer holds is
+deleted. The tier asks the node for nothing (REQ-2006, amended 2026-12-05)."""
 
 # Requirements: REQ-2049, REQ-2006
 
@@ -61,15 +60,15 @@ def _publish(registry, named, out, commit: str, rows: list[str]) -> str:
     return bundle.name.removeprefix("alpha-").removesuffix(".tar.gz")
 
 
-def _sync(work, registry) -> subprocess.CompletedProcess:
-    """The node's sync, for the demo alpha, into the tier's data directory."""
-    return registry.sync("alpha", work / "data" / "demo-bundles")
+def _start(work, registry) -> subprocess.CompletedProcess:
+    """The node's start, for the demo alpha, into the tier's data directory."""
+    return registry.start_stores("alpha", work / "data" / "demo-bundles")
 
 
-def _synced(work, registry) -> str:
-    done = _sync(work, registry)
+def _started(work, registry) -> str:
+    done = _start(work, registry)
     assert done.returncode == 0, (done.stdout, done.stderr)
-    return (work / "data" / "demo-bundles" / "alpha" / "ready").read_text().strip()
+    return registry.served(work / "data" / "demo-bundles", "alpha")
 
 
 def _with_a_source_of_its_own(config, work) -> None:
@@ -135,7 +134,6 @@ def _tier(work, registry):
         env={
             "PROVISA_SANDBOX_TIER": "true",
             "PROVISA_DEMO_BUNDLES": "alpha",
-            "PROVISA_DEMO_REGISTRY": registry.url,
             "PROVISA_DATA_DIR": str(work / "data"),
         },
     )
@@ -166,14 +164,12 @@ def _names(tier, sandbox: dict) -> list[str]:
     return sorted(r["name"] for r in rows.json()["data"]["sql"])
 
 
-def test_a_newer_version_is_asked_for_served_once_ready_and_an_open_sandbox_keeps_its_own(
-    tmp_path_factory, registry
-):
+def test_a_newer_images_version_is_served_once_the_node_has_started_it(tmp_path_factory, registry):
     work = tmp_path_factory.mktemp("bundle_tier")
     named = work / "named"
     published_demo(named, "alpha")
     first = _publish(registry, named, work / "out1", "a" * 40, ["ant", "ape"])
-    assert _synced(work, registry) == first
+    assert _started(work, registry) == first
 
     tier = _tier(work, registry)
     tier.start(timeout=240)
@@ -185,20 +181,18 @@ def test_a_newer_version_is_asked_for_served_once_ready_and_an_open_sandbox_keep
         second = _publish(registry, work / "named2", work / "out2", "b" * 40, ["asp", "auk", "ant"])
         assert second != first
 
-        meanwhile = _open(tier)  # asks for the demo, and is served the ready version
+        meanwhile = _open(tier)  # published, not in the image the node runs: not served
         assert _names(tier, meanwhile) == ["ant", "ape"]
         bundles = work / "data" / "demo-bundles"
-        # The tier asks only; the node's sync pulls the latest published (f87058c07).
-        assert (bundles / "alpha" / "requested").read_text().strip() == "requested"
-        assert not (bundles / "alpha" / "wanted").exists()
-        assert (bundles / ".wanted").exists()  # what the node's path unit watches
+        # The tier asks the node for nothing and writes nothing beside the bundles.
+        assert sorted(p.name for p in bundles.iterdir()) == ["alpha", "demo-image.json"]
+        assert sorted(p.name for p in (bundles / "alpha").iterdir()) == [first]
 
-        assert _synced(work, registry) == second
+        assert _started(work, registry) == second  # a deploy of a newer image
         after = _open(tier)
         assert _names(tier, after) == ["ant", "asp", "auk"]
-        assert _names(tier, before) == ["ant", "ape"]  # opened before: its own version, live
-        in_use = set((bundles / "alpha" / "in-use").read_text().split())
-        assert in_use == {first, second}
+        # The version the image no longer holds is deleted.
+        assert sorted(p.name for p in (bundles / "alpha").iterdir()) == [second]
     finally:
         tier.stop_process()
 
@@ -214,10 +208,10 @@ def test_a_bundle_that_needs_a_newer_provisa_is_refused_by_name(tmp_path_factory
     assert pulled.returncode == 2
     assert "needs Provisa 99.0.0 or newer; this is Provisa" in pulled.stderr
     assert not (work / "demos" / "alpha").exists() or not any((work / "demos" / "alpha").iterdir())
-    synced = _sync(work, registry)  # the node refuses it too, and marks nothing ready
-    assert synced.returncode != 0
-    assert "needs Provisa 99.0.0 or newer" in synced.stderr
-    assert not (work / "data" / "demo-bundles" / "alpha" / "ready").exists()
+    staged = _start(work, registry)  # the demo image cannot be staged with it either
+    assert staged.returncode != 0
+    assert "needs Provisa 99.0.0 or newer" in staged.stderr
+    assert not (work / "data" / "demo-bundles" / "demo-image.json").exists()
 
 
 def test_a_sandbox_is_shown_the_example_queries_of_the_bundle_it_was_opened_from(
@@ -233,7 +227,7 @@ def test_a_sandbox_is_shown_the_example_queries_of_the_bundle_it_was_opened_from
         "# Every animal\nquery { animals { name } }\n"
     )
     _publish(registry, named, work / "out", "d" * 40, ["ant", "ape"])
-    _synced(work, registry)
+    _started(work, registry)
     tier = _tier(work, registry)
     tier.start(timeout=240)
     try:
@@ -283,7 +277,7 @@ def test_a_visitor_reads_what_the_demo_shows_its_admin_and_runs_as_its_own_roles
         )
     (demo / "config.yaml").write_text(yaml.safe_dump(config))
     _publish(registry, named, work / "out", "e" * 40, ["ant", "ape"])
-    _synced(work, registry)
+    _started(work, registry)
     tier = _tier(work, registry)
     tier.start(timeout=240)
     try:

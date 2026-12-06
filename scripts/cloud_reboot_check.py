@@ -38,6 +38,7 @@ import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import cast
 
 REPO = Path(__file__).resolve().parents[1]
 BUNDLE_LISTS = ("sandbox-tier-bundles", "regions-tier-bundles")
@@ -342,7 +343,8 @@ def check(
 
 
 def main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    # The module's docstring, above: present wherever this script runs.
+    parser = argparse.ArgumentParser(description=cast(str, __doc__).split("\n\n")[0])
     parser.add_argument("--site", default="https://cloud.provisa.dev")
     parser.add_argument("--timeout", type=float, default=1800.0)
     parser.add_argument("--coordinator", default="provisa-saas-coordinator")

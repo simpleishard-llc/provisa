@@ -68,7 +68,7 @@ from provisa.core.demo_config_check import check_config  # noqa: E402
 NAMED = ROOT / "demo" / "named"
 LOCALES = ROOT / "provisa-ui" / "src" / "i18n" / "locales"
 _TESTS = ("tests/unit/test_named_demo_tour.py", "tests/unit/test_named_demo_columns.py")
-#: The store roles the sandbox tier's node finds by label (scripts/demo_stores_sync.sh).
+#: The store roles the sandbox tier's node finds by label (scripts/demo_stores.py).
 STORE_ROLES = ("rdb", "vector", "document", "search", "graph")
 _STORE_LABELS = ("com.provisa.demo.host_env", "com.provisa.demo.port_env", "com.provisa.demo.port")
 #: The shared store types whose data the node loads with the demo's roles and grants: their access

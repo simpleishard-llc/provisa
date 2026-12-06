@@ -685,450 +685,186 @@ def test_every_store_loaded_at_its_first_start_is_healthy_only_once_loaded():
 _VERSION = "202610160000-abc1234"
 
 
-def _sync(
-    tmp_path,
-    *args: str,
-    requested: bool = False,
-    in_use: str | None = None,
-    ask_on_pull=False,
-    wanted: str | None = None,
-    lingering_until: int | None = None,
-    stores_fail: str | None = None,
-    check_fail: str | None = None,
-    failed_before: str | None = None,
-    prune_engines: bool = False,
-    up_and_another_waiting: bool = False,
-    asked_while_up: bool = False,
-):
-    """scripts/demo_stores_sync.sh for the weblogs demo, its pull and scripts/demo_stores.py fakes
-    that record what they were asked."""
-    import os
-    import subprocess
+# --- the node starts every demo's stores once, from the demo image (REQ-2006, 2026-12-05) ---------
 
-    bundles = tmp_path / "bundles"
-    (bundles / "weblogs" / _VERSION).mkdir(parents=True)
-    (bundles / "weblogs" / _VERSION / "docker-compose.run.yml").write_text("services: {}\n")
-    if requested:
-        (bundles / "weblogs" / "requested").write_text("requested\n")
-    if lingering_until is not None:
-        # Its last sandbox closed (provisa.core.demo_bundles.linger) with its stores up.
-        (bundles / "weblogs" / "requested").write_text(f"until {lingering_until}\n")
-        (bundles / "weblogs" / "ready").write_text(_VERSION + "\n")
-        (bundles / "weblogs" / _VERSION / "stores.env").write_text("WEBLOGS_PG_NS=_weblogs_x\n")
-    if up_and_another_waiting:
-        # weblogs up and in use; a visitor waits on "later", asked for and not up.
-        (bundles / "weblogs" / "requested").write_text("requested\n")
-        (bundles / "weblogs" / "ready").write_text(_VERSION + "\n")
-        (bundles / "weblogs" / _VERSION / "stores.env").write_text("WEBLOGS_PG_NS=_weblogs_x\n")
-        (bundles / "later" / _VERSION).mkdir(parents=True)
-        (bundles / "later" / _VERSION / "docker-compose.run.yml").write_text("services: {}\n")
-        (bundles / "later" / "requested").write_text("requested\n")
-    if asked_while_up:
-        # weblogs and later up and in use; "third" not asked for, until a visitor opens it while
-        # the run pulls weblogs.
-        for up in ("weblogs", "later"):
-            (bundles / up / _VERSION).mkdir(parents=True, exist_ok=True)
-            (bundles / up / _VERSION / "docker-compose.run.yml").write_text("services: {}\n")
-            (bundles / up / "requested").write_text("requested\n")
-            (bundles / up / "ready").write_text(_VERSION + "\n")
-            (bundles / up / _VERSION / "stores.env").write_text("NS=_x\n")
-        (bundles / "third" / _VERSION).mkdir(parents=True)
-        (bundles / "third" / _VERSION / "docker-compose.run.yml").write_text("services: {}\n")
-    if in_use is not None:
-        (bundles / "weblogs" / "in-use").write_text(in_use + "\n")
-    if wanted is not None:
-        (bundles / "weblogs" / "wanted").write_text(wanted + "\n")
-    calls = tmp_path / "calls"
-    fake = tmp_path / "bin"
-    fake.mkdir()
-    # ask_on_pull: a visitor opens weblogs while the run pulls a second demo, after weblogs was
-    # synced, as the tier asks (provisa.core.demo_bundles.request): its requested file, then
-    # the signal.
-    if ask_on_pull:
-        (bundles / "later" / _VERSION).mkdir(parents=True)
-    ask = (
-        f'[ "${{2%%@*}}" = weblogs ] && [ ! -e {tmp_path}/asked ] && {{ touch {tmp_path}/asked; '
-        f"echo requested > {bundles}/third/requested; touch {bundles}/.wanted; }}\n"
-        if asked_while_up
-        else f'[ "${{2%%@*}}" = later ] && [ ! -e {tmp_path}/asked ] && {{ touch {tmp_path}/asked; '
-        f"echo requested > {bundles}/weblogs/requested; touch {bundles}/.wanted; }}\n"
-        if ask_on_pull
-        else ""
+
+def _stores_tool():
+    spec = importlib.util.spec_from_file_location(
+        "demo_stores_node", _REPO / "scripts" / "demo_stores.py"
     )
-    # The pull records what it was asked for (tmp_path/pulls), one line per pull.
-    (fake / "pull").write_text(
-        f'#!/usr/bin/env bash\n[ "$1" = pull ] || {{ echo "$1" >> {tmp_path}/other; exit 0; }}\n'
-        f'echo "$2" >> {tmp_path}/pulls\n{ask}echo {bundles}/"${{2%%@*}}"/{_VERSION}\n'
-    )
-    (fake / "pull").chmod(0o755)
-    # stores_fail: the stores cannot be brought up, and demo_stores.py says why on stderr.
-    failing = f"sys.stderr.write({stores_fail!r} + '\\n')\nsys.exit(1)\n" if stores_fail else ""
-    # check_fail: the stores came up, and the check finds data missing from them.
-    if check_fail:
-        failing = (
-            f"if sys.argv[1] == 'check':\n    sys.stderr.write({check_fail!r} + '\\n')\n"
-            "    sys.exit(1)\n"
-        )
-    (fake / "demo_stores.py").write_text(
-        f"import sys\nopen({str(calls)!r}, 'a').write(' '.join(sys.argv[1:]) + '\\n')\n{failing}"
-    )
-    if failed_before is not None:
-        (bundles / "weblogs" / "failed").write_text(failed_before + "\n")
-    env = {
-        **os.environ,
-        "PROVISA_DEMO_BUNDLES": "weblogs,later,third"
-        if asked_while_up
-        else "weblogs,later"
-        if ask_on_pull or up_and_another_waiting
-        else "weblogs",
-        "DEMO_BUNDLES_DIR": str(bundles),
-        "DEMO_PULL": str(fake / "pull"),
-        "DEMO_PULL_INTO": str(bundles),
-        "DEMO_STORES": str(fake / "demo_stores.py"),
-        "DEMO_STORES_SHARED": "/shared.yml",
-        "DEMO_STORES_PROJECT": "provisa-demo-stores",
-        "DEMO_STORES_KAFKA_PORT": "29092",
-        **({"DEMO_PRUNE_ENGINES": "true"} if prune_engines else {}),
-    }
-    run = subprocess.run(
-        ["bash", str(_REPO / "scripts" / "demo_stores_sync.sh"), *args],
-        env=env,
-        capture_output=True,
-        text=True,
-    )
-    asked = calls.read_text().splitlines() if calls.exists() else []
-    return run, bundles / "weblogs", asked
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    import sys
+
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
 
 
-def test_a_demo_not_asked_for_is_pulled_and_offered_and_none_of_its_stores_started(tmp_path):
-    """scripts/demo_stores_sync.sh: a demo is offered once pulled; its stores are started only once
-    the tier asks for it (REQ-2049)."""
-    run, demo, asked = _sync(tmp_path)
-    assert run.returncode == 0, run.stderr
-    assert (demo / "pulled").read_text().strip() == _VERSION
-    assert not (demo / "ready").exists()
-    assert asked == []
+ds = _stores_tool()
 
 
-def test_a_demo_asked_for_has_its_stores_brought_up_and_its_version_marked_ready(tmp_path):
-    run, demo, asked = _sync(tmp_path, requested=True)
-    assert run.returncode == 0, run.stderr
-    assert asked == [
-        f"up weblogs {_VERSION} {demo / _VERSION}",
-        f"check weblogs {_VERSION} {demo / _VERSION}",
-    ]
-    assert (demo / "ready").read_text().strip() == _VERSION
+class _NodeDemo:
+    """A demo version's stores on the node: ``up`` and ``check`` recorded, a name in ``fails``
+    failing its start and one in ``misses`` failing its check (its data not all loaded)."""
+
+    done: list[tuple[str, str, str]] = []
+    fails: set[str] = set()
+    misses: set[str] = set()
+
+    def __init__(self, runner, name, version, bundle) -> None:
+        self.name, self.version, self.bundle = name, version, bundle
+
+    def up(self) -> dict[str, str]:
+        _NodeDemo.done.append(("up", self.name, self.version))
+        if self.name in _NodeDemo.fails:
+            raise ds.StoreError(f"Error response from daemon: {self.name} network not found")
+        return {f"{self.name.upper()}_PG_HOST": "provisa-demo-stores-postgres-1"}
+
+    def check(self) -> None:
+        _NodeDemo.done.append(("check", self.name, self.version))
+        if self.name in _NodeDemo.misses:
+            raise ds.StoreError(f"demo {self.name} {self.version}: Elasticsearch holds no reviews")
+
+    def drop(self, running) -> None:
+        _NodeDemo.done.append(("drop", self.name, self.version))
+
+    def discard(self) -> None:
+        _NodeDemo.done.append(("discard", self.name, self.version))
+
+    def stop(self) -> None:  # the retired linger's: never called
+        _NodeDemo.done.append(("stop", self.name, self.version))
 
 
-def test_a_demo_whose_stores_cannot_come_up_says_why_for_the_waiting_visitor(tmp_path):
-    """Its stores not brought up (a shared store that would not start), the version is not marked
-    ready and <name>/failed says why, which the tier answers the visitor waiting on it with --
-    never a demo left starting with nothing said (cloud-dev, 2026-10-22)."""
-    said = "Error response from daemon: failed to set up container networking"
-    run, demo, asked = _sync(tmp_path, requested=True, stores_fail=said)
-    assert run.returncode != 0
-    assert asked == [f"up weblogs {_VERSION} {demo / _VERSION}"]
-    assert not (demo / "ready").exists()
-    assert said in (demo / "failed").read_text()
-    assert said in run.stderr  # the run's own log says it too
-    assert not (demo / ".up-errors").exists()
-
-
-def test_a_demo_whose_stores_come_up_again_is_ready_and_no_longer_failed(tmp_path):
-    run, demo, _ = _sync(tmp_path, requested=True, failed_before="it did not start")
-    assert run.returncode == 0, run.stderr
-    assert (demo / "ready").read_text().strip() == _VERSION
-    assert not (demo / "failed").exists()
-
-
-def test_the_nodes_start_clears_a_failure_its_last_run_left(tmp_path):
-    run, demo, _ = _sync(tmp_path, "--boot", failed_before="it did not start")
-    assert run.returncode == 0, run.stderr
-    assert not (demo / "failed").exists()
-
-
-def test_a_demo_whose_stores_miss_its_data_is_not_marked_ready(tmp_path):
-    """Its stores up but missing data its version reads (an index dropped since its mark was
-    written), the version is not marked ready and <name>/failed says what is missing."""
-    said = "demo weblogs v: Elasticsearch holds no reviews_weblogs_1a2b3c4d"
-    run, demo, asked = _sync(tmp_path, requested=True, check_fail=said)
-    assert run.returncode != 0
-    assert asked == [
-        f"up weblogs {_VERSION} {demo / _VERSION}",
-        f"check weblogs {_VERSION} {demo / _VERSION}",
-    ]
-    assert not (demo / "ready").exists()
-    assert said in (demo / "failed").read_text()
-
-
-def test_a_demo_asked_for_during_a_run_has_its_stores_brought_up_by_that_run(tmp_path):
-    """An open during a sync touches <bundles>/.wanted while the service runs, which systemd's
-    path unit drops: the run goes again, so the stores come up now rather than at the timer's
-    next tick (a first open on the sandbox tier waited up to 15 minutes)."""
-    run, demo, asked = _sync(tmp_path, ask_on_pull=True)
-    assert run.returncode == 0, run.stderr
-    assert asked == [
-        f"up weblogs {_VERSION} {demo / _VERSION}",
-        f"check weblogs {_VERSION} {demo / _VERSION}",
-    ]
-    assert (demo / "ready").read_text().strip() == _VERSION
-    assert not (demo.parent / ".wanted").exists()
-
-
-def test_a_demo_a_visitor_waits_on_is_brought_up_before_the_ones_already_up(tmp_path):
-    """A run brings up first each demo asked for and not up -- the one a visitor's open waits on
-    -- and only then goes over the demos already up. On the sandbox tier a run went over every demo
-    in the order the node lists them, each one up brought up again, so an open of a demo late in
-    the list waited behind every demo opened before it."""
-    run, demo, asked = _sync(tmp_path, up_and_another_waiting=True)
-    assert run.returncode == 0, run.stderr
-    later = demo.parent / "later"
-    assert asked[:2] == [
-        f"up later {_VERSION} {later / _VERSION}",
-        f"check later {_VERSION} {later / _VERSION}",
-    ]
-    assert (later / "ready").read_text().strip() == _VERSION
-    assert (tmp_path / "pulls").read_text().split() == ["later", "weblogs"]
-
-
-def test_a_demo_asked_for_while_the_run_goes_over_those_up_is_brought_up_next(tmp_path):
-    """A visitor's open while a run goes over the demos already up breaks that run off: the demo
-    now waited on is brought up next, and the ones up after it. Run to its end first, the open
-    waited behind every demo up, each pulled and brought up again (REQ-2049)."""
-    run, demo, asked = _sync(tmp_path, asked_while_up=True)
-    assert run.returncode == 0, run.stderr
-    third = demo.parent / "third"
-    later = demo.parent / "later"
-    assert asked[:4] == [
-        f"up weblogs {_VERSION} {demo / _VERSION}",
-        f"check weblogs {_VERSION} {demo / _VERSION}",
-        f"up third {_VERSION} {third / _VERSION}",
-        f"check third {_VERSION} {third / _VERSION}",
-    ], asked
-    assert (third / "ready").read_text().strip() == _VERSION
-    # The demos up are still gone over, after it.
-    assert f"up later {_VERSION} {later / _VERSION}" in asked[4:]
-    assert "asked for during the run" in run.stdout
-
-
-def test_each_demo_s_sync_is_timed_in_the_node_s_log(tmp_path):
-    """The node's log says how long each demo's pull and stores took, so a slow open is named by
-    the step it waited on."""
-    run, _demo, _asked = _sync(tmp_path, requested=True)
-    assert run.returncode == 0, run.stderr
-    assert re.search(r"demo weblogs: pulled in \d+s", run.stdout), run.stdout
-    assert re.search(r"demo weblogs: stores up and checked in \d+s", run.stdout), run.stdout
-
-
-def test_an_older_version_nothing_reads_is_taken_down_and_one_read_is_kept(tmp_path):
-    bundles = tmp_path / "bundles" / "weblogs"
-    for old in ("202601010000-old0001", "202601020000-old0002"):
-        (bundles / old).mkdir(parents=True)
-        (bundles / old / "stores.env").write_text("WEBLOGS_PG_NS=_weblogs_x\n")
-    run, demo, asked = _sync(tmp_path, requested=True, in_use="202601020000-old0002")
-    assert run.returncode == 0, run.stderr
-    assert asked == [
-        f"up weblogs {_VERSION} {demo / _VERSION}",
-        f"check weblogs {_VERSION} {demo / _VERSION}",
-        "drop weblogs 202601010000-old0001",
-    ]
-    assert not (demo / "202601010000-old0001").exists()
-    assert (demo / "202601020000-old0002" / "stores.env").exists()
-
-
-def test_an_older_version_never_brought_up_has_its_bundle_deleted_and_the_served_ones_are_kept(
-    tmp_path,
-):
-    """A bundle directory is deleted with its version, whether or not its stores were ever up:
-    reviews held six versions on cloud-dev's sandbox VM. The pulled, ready and in-use ones stay.
-    One never up is discarded first: any container its failed run left goes with it (REQ-2006)."""
-    bundles = tmp_path / "bundles" / "weblogs"
-    for old in ("202601010000-never01", "202601020000-inuse02"):
-        (bundles / old).mkdir(parents=True)
-    run, demo, asked = _sync(tmp_path, requested=True, in_use="202601020000-inuse02")
-    assert run.returncode == 0, run.stderr
-    assert asked == [
-        f"up weblogs {_VERSION} {demo / _VERSION}",
-        f"check weblogs {_VERSION} {demo / _VERSION}",
-        "discard weblogs 202601010000-never01",
-    ]
-    assert not (demo / "202601010000-never01").exists()
-    assert (demo / "202601020000-inuse02").is_dir()
-    assert (demo / _VERSION / "docker-compose.run.yml").is_file()
-    assert {p.name for p in demo.iterdir() if p.is_file()} >= {"pulled", "ready", "in-use"}
-
-
-def test_a_demo_not_asked_for_keeps_only_the_versions_read(tmp_path):
-    """Its older versions went only when it was asked for: on cloud-dev's sandbox VM, 2026-10-31,
-    19 of its 28 demos held versions beside the one offered, one holding 4. Nothing is started for it."""
-    bundles = tmp_path / "bundles" / "weblogs"
-    for old in ("202601010000-never01", "202601020000-inuse02"):
-        (bundles / old).mkdir(parents=True)
-    run, demo, asked = _sync(tmp_path, in_use="202601020000-inuse02")
-    assert run.returncode == 0, run.stderr
-    # Nothing started: the version never up is only discarded, with whatever its run left.
-    assert asked == ["discard weblogs 202601010000-never01"]
-    assert not (demo / "202601010000-never01").exists()
-    assert (demo / "202601020000-inuse02").is_dir()
-    assert (demo / _VERSION).is_dir()
-
-
-def test_a_demo_not_asked_for_keeps_a_version_with_data_in_the_shared_stores(tmp_path):
-    """The shared stores may be down, so its data could not be dropped from them: it is dropped
-    at the next run that has them up, the demo's next open."""
-    bundles = tmp_path / "bundles" / "weblogs"
-    old = "202601010000-wasup01"
-    (bundles / old).mkdir(parents=True)
-    (bundles / old / "stores.env").write_text("WEBLOGS_PG_NS=_weblogs_x\n")
-    run, demo, asked = _sync(tmp_path)
-    assert run.returncode == 0, run.stderr
-    assert asked == []
-    assert (demo / old / "stores.env").exists()
-
-
-def test_a_lingered_out_demo_keeps_only_the_versions_read(tmp_path):
-    bundles = tmp_path / "bundles" / "weblogs"
-    (bundles / "202601010000-never01").mkdir(parents=True)
-    run, demo, _ = _sync(tmp_path, lingering_until=1)
-    assert run.returncode == 0, run.stderr
-    assert not (demo / "202601010000-never01").exists()
-    assert (demo / _VERSION).is_dir()
-
-
-def test_the_run_prunes_the_engine_releases_where_the_node_says_to(tmp_path):
-    run, _, _ = _sync(tmp_path, prune_engines=True)
-    assert run.returncode == 0, run.stderr
-    assert (tmp_path / "other").read_text().split() == ["prune-engines"]
-
-
-def test_a_run_elsewhere_prunes_no_engine_release(tmp_path):
-    """A developer's cache is shared by every worktree, each at a release of its own."""
-    run, _, _ = _sync(tmp_path)
-    assert run.returncode == 0, run.stderr
-    assert not (tmp_path / "other").exists()
-
-
-def test_the_sandbox_vm_prunes_its_engine_releases():
-    settings = (_REPO / "packaging/linux/demo-stores/sandbox-vm.env.tpl").read_text()
-    assert "DEMO_PRUNE_ENGINES=true" in settings.splitlines()
-
-
-def test_a_demo_lingered_out_has_its_own_services_taken_down_and_its_data_kept(tmp_path):
-    """sandbox.demo_stores_linger after its last sandbox closed, with none opened since, the
-    demo's own services are taken down; its data stays loaded (REQ-2049, amended 2026-11-02), and
-    its stores.env stays to say so, so a newer version's run drops it once it is superseded. Its
-    next open asks for it again."""
-    import time
-
-    run, demo, asked = _sync(tmp_path, lingering_until=int(time.time()) - 1)
-    assert run.returncode == 0, run.stderr
-    assert asked == [f"stop weblogs {_VERSION}"]
-    assert not (demo / "requested").exists()
-    assert not (demo / "ready").exists()
-    assert (demo / _VERSION / "stores.env").is_file()
-    assert (demo / _VERSION / "docker-compose.run.yml").is_file()
-    assert (demo / "pulled").read_text().strip() == _VERSION
-
-
-def test_a_demo_still_lingering_keeps_its_stores_up(tmp_path):
-    import time
-
-    until = int(time.time()) + 1800
-    run, demo, asked = _sync(tmp_path, lingering_until=until)
-    assert run.returncode == 0, run.stderr
-    assert not [call for call in asked if call.startswith(("drop", "stop"))]
-    assert (demo / "requested").read_text().strip() == f"until {until}"
-    assert (demo / "ready").read_text().strip() == _VERSION
-    assert (demo / _VERSION / "stores.env").exists()
-
-
-def test_a_demo_asked_for_again_inside_its_linger_is_kept(tmp_path, monkeypatch):
-    """An open before the time marks it requested again (provisa.core.demo_bundles.hold), so the
-    next run keeps its stores up, even once the time has passed."""
-    import time
-
+@pytest.fixture
+def node(tmp_path, monkeypatch):
+    """The node's bundles directory as the tier sees it, and its stores tool run against it."""
     from provisa.core import demo_bundles
 
-    root = tmp_path / "bundles"
-    monkeypatch.setattr(demo_bundles, "bundles_root", lambda: root)
-    (root / "weblogs").mkdir(parents=True)
-    (root / "weblogs" / "requested").write_text("requested\n")
-    demo_bundles.linger("weblogs", time.time() - 1)
-    assert (root / "weblogs" / "requested").read_text().startswith("until ")
-    demo_bundles.hold("weblogs")
-    assert (root / "weblogs" / "requested").read_text().strip() == "requested"
+    _NodeDemo.done, _NodeDemo.fails, _NodeDemo.misses = [], set(), set()
+    monkeypatch.setattr(ds, "Demo", _NodeDemo)
+    monkeypatch.setattr(ds, "running_shared", lambda runner: {"postgres", "elasticsearch"})
+    bundles = tmp_path / "demo-bundles"
+    bundles.mkdir()
+    monkeypatch.setattr(demo_bundles, "bundles_root", lambda: bundles)
+    monkeypatch.setenv("PROVISA_DEMO_BUNDLES", "weblogs,reviews,files")
+    return bundles
 
 
-def test_a_demo_never_asked_for_is_not_marked_to_linger(tmp_path, monkeypatch):
-    """A demo whose stores were never up has nothing to take down: its last sandbox closing leaves
-    it unasked."""
+def _image(tmp_path: Path, demos: dict[str, str], name: str = "image") -> Path:
+    """A demo image's bundles: each demo with a run file but files, and the record."""
+    root = tmp_path / name
+    for demo, version in demos.items():
+        home = root / demo / version
+        home.mkdir(parents=True)
+        if demo != "files":
+            (home / "docker-compose.run.yml").write_text("services: {}\n")
+    (root / "demo-image.json").write_text(json.dumps({"commit": "e" * 40, "demos": demos}))
+    return root
+
+
+def _start(tmp_path: Path, bundles: Path, demos: dict[str, str], name: str = "image") -> list:
+    """The node's start: the image's bundles copied in, then up-all."""
+    ds.place(_image(tmp_path, demos, name), bundles)
+    return ds.up_all(object(), bundles)
+
+
+def test_every_demo_the_image_names_has_its_stores_started_at_the_nodes_start(tmp_path, node):
+    """No demo waits to be asked for: the node starts every demo's stores once, and the tier sees
+    each one up."""
     from provisa.core import demo_bundles
 
-    root = tmp_path / "bundles"
-    monkeypatch.setattr(demo_bundles, "bundles_root", lambda: root)
-    demo_bundles.linger("weblogs", 0)
-    demo_bundles.hold("weblogs")
-    assert not (root / "weblogs" / "requested").exists()
+    assert _start(tmp_path, node, {"weblogs": "w2", "reviews": "r1", "files": "f1"}) == []
+    assert [(step, name) for step, name, _ in _NodeDemo.done] == [
+        ("up", "weblogs"),
+        ("check", "weblogs"),
+        ("up", "reviews"),
+        ("check", "reviews"),
+    ]
+    for name in ("weblogs", "reviews", "files"):
+        assert demo_bundles.stores_up(name), name
+    assert demo_bundles.image_version("weblogs") == "w2"
 
 
-def test_the_nodes_start_leaves_no_demo_asked_for_or_ready(tmp_path):
-    """Run before docker at the node's start (provisa-demo-stores-boot.service): none of the
-    demos' stores is running, so none is ready or asked for, and none is started at boot."""
-    run, demo, asked = _sync(tmp_path, requested=True)
-    assert (demo / "ready").exists()
-    import os
-    import subprocess
+def test_a_demo_whose_stores_cannot_start_says_why_for_the_waiting_visitor(tmp_path, node):
+    from provisa.core import demo_bundles
 
-    boot = subprocess.run(
-        ["bash", str(_REPO / "scripts" / "demo_stores_sync.sh"), "--boot"],
-        env={
-            **os.environ,
-            "PROVISA_DEMO_BUNDLES": "weblogs",
-            "DEMO_BUNDLES_DIR": str(demo.parent),
-            "DEMO_PULL": "unused",
-            "DEMO_PULL_INTO": str(demo.parent),
-            "DEMO_STORES": "unused",
-            "DEMO_STORES_SHARED": "unused",
-            "DEMO_STORES_PROJECT": "unused",
-            "DEMO_STORES_KAFKA_PORT": "unused",
-        },
-        capture_output=True,
-        text=True,
-    )
-    assert boot.returncode == 0, boot.stderr
-    assert not (demo / "ready").exists() and not (demo / "requested").exists()
-    assert (demo / "pulled").read_text().strip() == _VERSION
+    _NodeDemo.fails = {"weblogs"}
+    assert _start(tmp_path, node, {"weblogs": "w2", "reviews": "r1"}) == ["weblogs"]
+    assert "network not found" in (demo_bundles.stores_failed("weblogs") or "")
+    assert not demo_bundles.stores_up("weblogs")
+    assert demo_bundles.stores_up("reviews")  # one failing keeps no other from starting
 
 
-def test_a_version_an_earlier_release_pinned_is_not_pulled_and_the_start_clears_it(tmp_path):
-    """<name>/wanted pinned a demo to the version written there, ahead of the latest published;
-    stale ones from an earlier release kept datavault, profiling and vulnerabilities on broken
-    bundles. The sync pulls the latest published alone, and the node's start removes the file."""
-    import os
-    import subprocess
+def test_a_demo_whose_stores_miss_its_data_is_not_seen_up(tmp_path, node):
+    """Checked before its stores.env is written: a version is never seen up over data its shared
+    stores do not hold."""
+    from provisa.core import demo_bundles
 
-    run, demo, _asked = _sync(tmp_path, requested=True, wanted="202601010000-old0001")
-    assert run.returncode == 0, run.stderr
-    assert (tmp_path / "pulls").read_text().split() == ["weblogs"]
-    assert (demo / "ready").read_text().strip() == _VERSION
-    boot = subprocess.run(
-        ["bash", str(_REPO / "scripts" / "demo_stores_sync.sh"), "--boot"],
-        env={
-            **os.environ,
-            "PROVISA_DEMO_BUNDLES": "weblogs",
-            "DEMO_BUNDLES_DIR": str(demo.parent),
-            "DEMO_PULL": "unused",
-            "DEMO_PULL_INTO": str(demo.parent),
-            "DEMO_STORES": "unused",
-            "DEMO_STORES_SHARED": "unused",
-            "DEMO_STORES_PROJECT": "unused",
-            "DEMO_STORES_KAFKA_PORT": "unused",
-        },
-        capture_output=True,
-        text=True,
-    )
-    assert boot.returncode == 0, boot.stderr
-    assert not (demo / "wanted").exists()
+    _NodeDemo.misses = {"reviews"}
+    assert _start(tmp_path, node, {"reviews": "r1"}) == ["reviews"]
+    assert "Elasticsearch holds no reviews" in (demo_bundles.stores_failed("reviews") or "")
+    assert not (node / "reviews" / "r1" / "stores.env").exists()
+
+
+def test_the_nodes_next_start_clears_a_failure_its_last_start_left(tmp_path, node):
+    from provisa.core import demo_bundles
+
+    _NodeDemo.fails = {"weblogs"}
+    _start(tmp_path, node, {"weblogs": "w2"})
+    assert demo_bundles.stores_failed("weblogs") is not None
+    _NodeDemo.fails = set()
+    assert _start(tmp_path, node, {"weblogs": "w2"}, name="again") == []
+    assert demo_bundles.stores_failed("weblogs") is None
+    assert demo_bundles.stores_up("weblogs")
+
+
+def test_each_demos_start_is_timed_in_the_nodes_log(tmp_path, node, capsys):
+    _start(tmp_path, node, {"weblogs": "w2"})
+    assert re.search(r"demo weblogs: w2 up in \d+s", capsys.readouterr().out)
+
+
+def test_a_deploy_of_a_newer_image_drops_the_versions_it_no_longer_holds(tmp_path, node):
+    """Where an older version's data was loaded it is dropped from the shared stores; one never up
+    has its own services discarded; both directories go. The version served is never taken down."""
+    from provisa.core import demo_bundles
+
+    _start(tmp_path, node, {"weblogs": "w1", "reviews": "r1"})
+    _NodeDemo.fails = {"reviews"}
+    _start(tmp_path, node, {"weblogs": "w2", "reviews": "r2"}, name="newer")
+    assert ("drop", "weblogs", "w1") in _NodeDemo.done
+    assert ("drop", "reviews", "r1") in _NodeDemo.done
+    assert sorted(p.name for p in (node / "weblogs").iterdir()) == ["w2"]
+    assert demo_bundles.image_version("weblogs") == "w2"
+    _NodeDemo.fails = set()
+    _start(tmp_path, node, {"weblogs": "w2", "reviews": "r3"}, name="newest")
+    assert ("discard", "reviews", "r2") in _NodeDemo.done  # never up: no data to drop
+    assert not any(step == "stop" for step, _, _ in _NodeDemo.done)
+    assert not any(step in ("drop", "discard") and v == "w2" for step, _, v in _NodeDemo.done)
+
+
+def test_the_nodes_start_leaves_none_of_the_retired_syncs_markers(tmp_path, node):
+    """A node set up before the demo image held the sync's markers beside each demo (requested,
+    ready, pulled, in-use, wanted) and the tier's signals (.wanted, .resumed): the first copy of
+    the image's bundles removes them all."""
+    for marker in ("requested", "ready", "pulled", "in-use", "wanted"):
+        (node / "weblogs").mkdir(exist_ok=True)
+        (node / "weblogs" / marker).write_text("w1\n")
+    (node / ".wanted").touch()
+    (node / ".resumed").touch()
+    _start(tmp_path, node, {"weblogs": "w2"})
+    assert sorted(p.name for p in node.iterdir()) == ["demo-image.json", "weblogs"]
+    assert sorted(p.name for p in (node / "weblogs").iterdir()) == ["w2"]
+
+
+def test_the_unit_prunes_the_engine_releases_in_the_tiers_container():
+    """The node's runtime-deps cache is the tier's (a developer's is shared by every worktree, so
+    only the node's unit prunes it)."""
+    unit = (_REPO / "packaging/linux/demo-stores/provisa-demo-stores.service").read_text()
+    assert (
+        "ExecStartPost=/usr/bin/docker exec ${DEMO_TIER_CONTAINER} "
+        "python -m provisa.core.demo_bundles prune-engines"
+    ) in unit
 
 
 def test_a_demo_in_regions_refuses_an_empty_replica_of_any_region(tmp_path):

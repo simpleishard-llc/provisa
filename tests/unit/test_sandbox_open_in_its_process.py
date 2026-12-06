@@ -213,9 +213,6 @@ def tier(monkeypatch, tmp_path):
     async def _reap(org_id):
         events.append(("reaped", org_id))
 
-    async def _nothing(*args, **kwargs):
-        return None
-
     def _warm_tour(app, org_id, demo_name, headers):
         events.append(("tour warming", own_org()))
         seen["warm"] = (org_id, demo_name, headers)
@@ -225,7 +222,6 @@ def tier(monkeypatch, tmp_path):
     monkeypatch.setattr(demo_sandbox, "_prepare", _prepare)
     monkeypatch.setattr(demo_sandbox, "_finish", _finish)
     monkeypatch.setattr(demo_sandbox, "reap", _reap)
-    monkeypatch.setattr(demo_sandbox, "note_in_use", _nothing)
     value = demo_sandbox.settings_registry.value
     monkeypatch.setattr(
         demo_sandbox.settings_registry,

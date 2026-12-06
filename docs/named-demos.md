@@ -441,7 +441,7 @@ Five things to get right:
 - **`${VAR-default}` syntax.** The single dash (`-`, not `:-`) means "use the default when unset
   or empty". The node sets the variable empty to let Docker pick a port; the default applies for
   a developer's local start.
-- **The three `host_env`/`port_env`/`port` labels.** The node's `scripts/demo_stores_sync.sh`
+- **The three `host_env`/`port_env`/`port` labels.** The node's `scripts/demo_stores.py`
   reads them to build `stores.env`, the file that tells the tier where each store is. Without
   them, the node cannot connect the running store to the config's env-var references.
 - **The `ns_env` label, and the names it suffixes.** Every name `config.yaml` gives a store's data
@@ -479,13 +479,23 @@ start:
       - ./dump/qdrant:/snapshots:ro
 ```
 
-### On the sandbox tier's node: shared stores, started on demand
+### On the sandbox tier's node: shared stores, started once from the demo image
 
-The node runs no demo's stores at boot. `scripts/demo_stores_sync.sh` pulls each bundle and marks
-it offered (`<bundles>/<name>/pulled`); the tier asks for a demo at its first open
-(`<bundles>/<name>/requested`), and only then does the sync bring its stores up and mark the
-version ready. At the node's start, `provisa-demo-stores-boot.service` clears every request and
-ready mark before docker starts, and no store container restarts with docker.
+The sandbox and regions tiers run a demo image: the release's app image with its demo bundles
+baked in at `/opt/provisa/demo-image`, beside `demo-image.json`, the record of each demo's version.
+The node pulls no bundle. One oneshot unit, `provisa-demo-stores.service`, runs at the node's start
+(after the tier's containers) and at each deploy:
+
+1. `scripts/demo_stores.py from-image` copies the bundles and the record out of the image the
+   tier's container runs into the tiers' bundles directory. A version already there is kept in
+   place; the `stores.env` and `failed` files the last start wrote are removed.
+2. `scripts/demo_stores.py up-all` starts every demo's stores from its bundle and checks them.
+   A demo's `stores.env` is written only once its check passes; one whose stores cannot start
+   gets `<bundles>/<name>/failed` instead, which the tier answers its waiting visitor with.
+
+There is no sync, timer, path unit, on-demand start or pull. The tier serves the version the
+record names once its `stores.env` is there, and asks the node for nothing. No store container
+restarts with docker: the unit starts them.
 
 A demo's Postgres, MongoDB, Elasticsearch and Qdrant data, and its Kafka topics, live in the
 node's one instance of each type (`packaging/linux/demo-stores/docker-compose.shared.yml`),
@@ -501,8 +511,9 @@ data has names of its own, the version's suffix `_<demo>_<8 hex of its version>`
 | Kafka | no data of the bundle's: its producers write `<topic><suffix>` (their `TOPIC_SUFFIX`), joined to the shared stores' network, where the broker is `kafka` |
 
 A Neo4j store, and a demo's producers and APIs, still run as the version's own compose project.
-A version no longer read (`<bundles>/<name>/in-use`) has its data dropped by its suffix and its
-own services taken down; another demo's data, or another version's, is untouched.
+A version the image no longer holds is taken down by `up-all` after it starts the current ones:
+its data dropped by its suffix, its own services removed, its directory deleted. Another demo's
+data, or another version's, is untouched.
 
 ## Data rule: what the bundle serves live vs. from the dump
 

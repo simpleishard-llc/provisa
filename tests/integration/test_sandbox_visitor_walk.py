@@ -139,7 +139,7 @@ def _plain_tier(
     try:
         print(registry.push(bundle))
         bundles = work / "data" / "demo-bundles"
-        synced = registry.sync(demo, bundles)
+        synced = registry.start_stores(demo, bundles)
         print(synced.stdout, synced.stderr)
         assert synced.returncode == 0, (demo, synced.stdout, synced.stderr)
         config = work / "config.yaml"
@@ -159,7 +159,6 @@ def _plain_tier(
             env={
                 "PROVISA_SANDBOX_TIER": "true",
                 "PROVISA_DEMO_BUNDLES": demo,
-                "PROVISA_DEMO_REGISTRY": registry.url,
                 "PROVISA_DATA_DIR": str(work / "data"),
                 "PROVISA_LOGS_ALLOWED_ROOTS": str(bundles),
             },

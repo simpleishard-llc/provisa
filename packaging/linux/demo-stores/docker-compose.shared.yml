@@ -9,9 +9,9 @@
 #
 # The sandbox tier node's shared demo stores (REQ-2049, scripts/demo_stores.py): one instance of
 # each store type every demo bundle's stores load into, each demo version's data under names of
-# its own. A service is started the first time a demo version that needs it is wanted, and left
-# running until the node stops: none restarts when docker does, so the node's next start starts
-# none (scripts/demo_stores_sync.sh starts what the tier asks for). Ports are published on the
+# its own. A service is started by the first demo version that needs it, and left running until
+# the node stops: none restarts when docker does; the node's demo stores unit starts them again at
+# its next start (provisa-demo-stores.service, demo_stores.py up-all). Ports are published on the
 # loopback only, at ports docker picks: a tier on another network reaches them by container name
 # (DEMO_STORES_NETWORK).
 #
