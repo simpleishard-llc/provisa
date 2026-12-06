@@ -58,6 +58,14 @@ _ACTION_SCALAR_MAP: dict[str, GraphQLScalarType] = {
     "Date": GraphQLString,
     "BigInt": GraphQLString,
     "JSON": GraphQLString,
+    # A command's arguments are stored with IR type names (core.models.FunctionArgument): each
+    # one GraphQL has a scalar for is that scalar, so a default is a value of its declared type.
+    "text": GraphQLString,
+    "smallint": GraphQLInt,
+    "integer": GraphQLInt,
+    "float": GraphQLFloat,
+    "double": GraphQLFloat,
+    "boolean": GraphQLBoolean,
 }
 # REQ-1924: an argument typed with the IR type ``json`` takes any JSON value -- an object, a
 # list, a scalar -- as the caller wrote it; a source operation's arguments are all of this type.
