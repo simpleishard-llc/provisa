@@ -1266,6 +1266,14 @@ async def test_a_term_whose_columns_all_refer_to_a_tables_rows_is_grounded_in_it
         listed = {
             t["table_id"]: t for t in await glossary_router.list_class_tables(_request(), pet)
         }
+        # each answer is the grounding's own rule for that table, the runs it reuses included
+        async with db.acquire() as conn:
+            for table_id, row in listed.items():
+                columns = await glossary_repo._non_key_columns(
+                    conn, pet, also_grounding=(table_id,)
+                )
+                expected = [{"table_id": t, "column_name": c} for t, c, _ in columns]
+                assert row["blocking"] == (expected if row["keyed"] else []), table_id
         assert listed[pets] == {
             "table_id": pets,
             "keyed": True,

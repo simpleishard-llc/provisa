@@ -549,10 +549,13 @@ async def _undeclared_references(
         )
     ).fetchall()
     by_concept: dict[str, list[tuple[str, int]]] = {}
+    concepts = set(wanted.values())
     for t in tables:
+        concept = table_concept(t.alias or t.table_name)
+        if concept not in concepts:
+            continue  # asks ``assume`` only of the tables it reads (class_tables relies on it)
         class_id = assume[t.id] if t.id in assume else t.class_term_id
         if class_id is not None:
-            concept = table_concept(t.alias or t.table_name)
             by_concept.setdefault(concept, []).append((t.domain_id, class_id))
     for col, concept in wanted.items():
         if col in out:
@@ -2871,26 +2874,58 @@ async def _non_key_columns(
     about to ground) and the foreign keys referring to them. Each as its table id, its column and
     its source.schema.table.column address."""
     assume = dict.fromkeys(also_grounding, term_id)
-    rows = (
-        await conn.execute_core(
-            select(
-                glossary_term_refs.c.table_id,
-                glossary_term_refs.c.column_name,
-                *_TABLE_ADDRESS[:3],
+    rows = await _held_refs(conn, term_id)
+    targets = {
+        t: await _class_targets(conn, t, assume=assume)
+        for t in dict.fromkeys(r.table_id for r in rows)
+    }
+    return _not_targeting(rows, targets, term_id)
+
+
+async def _held_refs(conn: "Connection", term_id: int) -> list[Any]:
+    """The column refs ``term_id`` holds, with their tables' addresses, in address order."""
+    return list(
+        (
+            await conn.execute_core(
+                select(
+                    glossary_term_refs.c.table_id,
+                    glossary_term_refs.c.column_name,
+                    *_TABLE_ADDRESS[:3],
+                )
+                .join(registered_tables, glossary_term_refs.c.table_id == registered_tables.c.id)
+                .where(glossary_term_refs.c.term_id == term_id)
+                .order_by(*_TABLE_ADDRESS[:3], glossary_term_refs.c.column_name)
             )
-            .join(registered_tables, glossary_term_refs.c.table_id == registered_tables.c.id)
-            .where(glossary_term_refs.c.term_id == term_id)
-            .order_by(*_TABLE_ADDRESS[:3], glossary_term_refs.c.column_name)
-        )
-    ).fetchall()
-    targets: dict[int, dict[str, int]] = {}
-    out = []
-    for r in rows:
-        if r.table_id not in targets:
-            targets[r.table_id] = await _class_targets(conn, r.table_id, assume=assume)
-        if targets[r.table_id].get(r.column_name) != term_id:
-            out.append((r.table_id, r.column_name, f"{_address(r)}.{r.column_name}"))
-    return out
+        ).fetchall()
+    )
+
+
+def _not_targeting(
+    rows: "list[Any]", targets: "Mapping[int, Mapping[str, int]]", term_id: int
+) -> list[tuple[int, str, str]]:
+    """Each of ``rows`` (held refs) whose column ``targets`` places on a term other than
+    ``term_id``, as its table id, its column and its address."""
+    return [
+        (r.table_id, r.column_name, f"{_address(r)}.{r.column_name}")
+        for r in rows
+        if targets[r.table_id].get(r.column_name) != term_id
+    ]
+
+
+class _Asked(dict[int, int]):
+    """An empty ``assume`` that records which tables :func:`_class_targets` asks it of: a run that
+    never asked of a table is the same run with that table assumed (class_tables)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.asked: set[object] = set()
+
+    def __bool__(self) -> bool:  # kept, not replaced by ``assume or {}``
+        return True
+
+    def __contains__(self, key: object) -> bool:
+        self.asked.add(key)
+        return False
 
 
 async def _term_table_addresses(conn: "Connection", term_id: int) -> list[str]:
@@ -2920,18 +2955,28 @@ async def class_tables(conn: "Connection", term_id: int) -> list[dict]:
     ``column_name``. The term can be the table's Class when it is keyed and nothing blocks."""
     if not await term_exists(conn, term_id):
         raise TermNotFound(f"term {term_id} not found")
-    rows = (
+    tables = (
         await conn.execute_core(select(registered_tables.c.id).order_by(*_TABLE_ADDRESS[:3]))
     ).fetchall()
-    # Grounding a table only ever turns a ref's target into the term, so a term holding nothing a
-    # Class may not, with no table assumed, is blocked by no table.
-    held = await _non_key_columns(conn, term_id)
+    refs = await _held_refs(conn, term_id)
+    # Each ref table's targets with no table assumed, and the tables that run asked of: assuming a
+    # table it never asked of changes nothing, so only the runs that asked are made again.
+    base: dict[int, dict[str, int]] = {}
+    asked: dict[int, set[object]] = {}
+    for table_id in dict.fromkeys(r.table_id for r in refs):
+        recorder = _Asked()
+        base[table_id] = await _class_targets(conn, table_id, assume=recorder)
+        asked[table_id] = recorder.asked
+    held = _not_targeting(refs, base, term_id)
     out = []
-    for r in rows:
+    for r in tables:
         keyed = bool(await table_key(conn, r.id))
-        blocking = (
-            await _non_key_columns(conn, term_id, also_grounding=(r.id,)) if keyed and held else []
-        )
+        blocking = []
+        if keyed and held:
+            targets = dict(base)
+            for table_id in (t for t in base if r.id in asked[t]):
+                targets[table_id] = await _class_targets(conn, table_id, assume={r.id: term_id})
+            blocking = _not_targeting(refs, targets, term_id)
         out.append(
             {
                 "table_id": r.id,
