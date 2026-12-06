@@ -542,7 +542,8 @@ def _generator_class(base: type[Generator], percent: bool, colons: bool) -> type
         },
     }
     if percent:
-        attributes["MOD_OPERATOR"] = base.MOD_OPERATOR.replace("%", "%%")
+        # MOD_OPERATOR is escaped on each generator (_generator), not here: sqlglot's compiled
+        # build holds it per instance, and a class attribute of a subclass does not reach it.
 
         def maybe_comment(
             self: Any,  # noqa: ANN401
@@ -577,6 +578,11 @@ def _generator(binding: _Binding, identify: Any, tree: exp.Expr) -> Generator:  
     cls = _generator_class(base, binding.percent, binding.colons)
     generator = cls(dialect=dialect, identify=identify)
     generator.binding = binding  # type: ignore[attr-defined]
+    if binding.percent:
+        # A pyformat driver reads % as its marker: the modulo operator is written %%. Set on the
+        # generator, as sqlglot's compiled build holds MOD_OPERATOR per instance (REQ-2242).
+        escaped = generator.MOD_OPERATOR.replace("%", "%%")
+        generator.MOD_OPERATOR = escaped  # pyright: ignore[reportAttributeAccessIssue] -- sqlglot types it as its literal default
     return generator
 
 

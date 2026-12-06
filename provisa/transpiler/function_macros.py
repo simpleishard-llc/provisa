@@ -44,6 +44,7 @@ from dataclasses import replace
 
 import sqlglot
 import sqlglot.expressions as exp
+from sqlglot.dialects.dialect import Dialect
 from provisa.transpiler.node_names import pg_type_name
 
 from provisa.core.pg_error import MARK, PostgresError
@@ -1408,6 +1409,19 @@ def refuse_named(tree: exp.Expr, dialect: str) -> None:
             raise FunctionRefused(name, dialect)
 
 
+def _postgres_call(name: str, args: list[exp.Expr]) -> exp.Expr:
+    """The call of ``name`` on ``args`` as PostgreSQL's parser builds it (``exp.func``'s reading,
+    which sqlglot's compiled build refuses when the builder gives no Func: mod is a Binary), or
+    the anonymous call of a name it has no builder of."""
+    build = Dialect.get_or_raise("postgres").parser_class.FUNCTIONS.get(name.upper())
+    if build is None:
+        return exp.Anonymous(this=name, expressions=args)
+    try:
+        return build(args)
+    except TypeError:
+        return build(args, dialect=Dialect.get_or_raise("postgres"))
+
+
 def _unqualified(tree: exp.Expr) -> exp.Expr:
     """``tree`` with each pg_catalog.f(...) the call of f, as sqlglot reads it: no engine but
     PostgreSQL and DuckDB has that schema, and sqlglot writes a qualified call as it stands."""
@@ -1419,7 +1433,7 @@ def _unqualified(tree: exp.Expr) -> exp.Expr:
             call = exp.Anonymous(this=call.name.lower(), expressions=call.expressions)
         elif isinstance(call, exp.Anonymous):
             args = [said_text(a) for a in call.expressions]
-            call = exp.func(call.name, *args, dialect="postgres")
+            call = _postgres_call(call.name, args)
         if isinstance(call, (exp.Func, exp.Binary)):  # mod is a binary as sqlglot reads it
             replaced = dot.replace(call)
             tree = replaced if dot is tree else tree
