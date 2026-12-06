@@ -417,3 +417,81 @@ def test_trino_routines_go_inside_the_ctas() -> None:
     )
     uses = ctas.count("@1")
     assert (bound.text, bound.values) == (ctas.replace("@1", "?"), (5,) * uses)
+
+
+# -- TREE: a driver that reads the statement as a tree (connector-read-tree, option 1) ----------
+
+
+def _tree_lowered(sql: str):
+    from provisa.transpiler.transpile import lowered_statement
+
+    return lowered_statement(sql, "postgres", generated=False)
+
+
+def test_a_tree_statement_carries_its_tree_with_dollar_parameters_and_the_values_a_list():
+    statement = _tree_lowered(STATEMENT).bound(bind_style.TREE, VALUES)
+    assert statement.style is bind_style.TREE
+    assert statement.values == tuple(VALUES)
+    tree, params = statement.read_tree(bind_style.TREE)
+    assert params == VALUES
+    numbers = sorted(int(p.this.this) for p in tree.find_all(exp.Parameter))
+    assert numbers == [1, 2, 2, 3]
+    assert not list(tree.find_all(exp.Placeholder))
+    # the text is the $N render, written once for the trace and the span
+    assert statement.text == tree.sql(dialect="postgres")
+    assert "$2" in statement.text and "$1" in statement.text
+
+
+def test_a_tree_statements_tree_is_its_own_copy_independent_of_the_kept_tree():
+    lowered = _tree_lowered(STATEMENT)
+    kept = lowered.tree.copy()
+    first = lowered.bound(bind_style.TREE, VALUES)
+    second = lowered.bound(bind_style.TREE, VALUES)
+    assert first.tree is not None and second.tree is not None
+    assert first.tree is not lowered.tree and first.tree is not second.tree
+    first.tree.find(exp.Limit).set("expression", exp.Literal.number(99))  # type: ignore[union-attr]
+    assert lowered.tree == kept
+    assert second.tree == kept
+    assert "LIMIT 5" in second.text
+
+
+def test_a_tree_statement_written_again_inside_a_wrapper_carries_the_wrapped_tree():
+    statement = _tree_lowered("SELECT a FROM t WHERE a = $1").bound(bind_style.TREE, [1])
+    wrapped = statement.wrapped(lambda tree: bind_style.zoned_select(tree, [True]))
+    assert wrapped.tree is not None
+    assert wrapped.tree.find(bind_style.FactoredAlias) is not None
+    assert wrapped.values == (1,)
+
+
+def test_a_numbered_placeholder_is_a_dollar_parameter_in_the_tree():
+    from provisa.transpiler.transpile import Lowered
+
+    tree = sqlglot.parse_one("SELECT a FROM t WHERE a = $1", read="postgres")
+    tree.find(exp.Parameter).replace(exp.Placeholder(this="1"))  # type: ignore[union-attr]
+    statement = Lowered(tree, "postgres").bound(bind_style.TREE, ["x"])
+    assert statement.tree is not None
+    assert [p.sql(dialect="postgres") for p in statement.tree.find_all(exp.Parameter)] == ["$1"]
+    assert not list(statement.tree.find_all(exp.Placeholder))
+
+
+def test_a_bare_placeholder_is_refused_for_a_tree_driver():
+    from provisa.transpiler.transpile import Lowered
+
+    tree = sqlglot.parse_one("SELECT a FROM t WHERE a = ?", read="trino")
+    with pytest.raises(ParametersDoNotFit, match="bare"):
+        Lowered(tree, "postgres").bound(bind_style.TREE, ["x"])
+
+
+def test_a_tree_statement_with_a_parameter_with_no_value_is_refused():
+    with pytest.raises(ParametersDoNotFit, match=r"\$3 has no value"):
+        _tree_lowered("SELECT a FROM t WHERE a = $3").bound(bind_style.TREE, [1])
+
+
+def test_only_a_tree_style_statement_has_a_tree():
+    assert _tree_lowered(STATEMENT).bound(bind_style.DOLLAR, VALUES).tree is None
+    with pytest.raises(TypeError, match="no binding was sent to a tree driver"):
+        BoundStatement.native("SELECT 1").read_tree(bind_style.TREE)
+    with pytest.raises(TypeError, match="dollar binding was sent to a tree driver"):
+        _tree_lowered(STATEMENT).bound(bind_style.DOLLAR, VALUES).read_tree(bind_style.TREE)
+    with pytest.raises(TypeError, match="from a statement's tree"):
+        BoundStatement.authored(["SELECT ", ""], [1], bind_style.TREE)
