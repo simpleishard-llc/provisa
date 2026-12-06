@@ -30,7 +30,7 @@ provisa/codesource/names.py) from the names file baked into the image.
 
 RESIDUAL. A ``call`` that carries a ``residual`` -- a read of one table, DIRECT from Provisa --
 is answered with the statement applied to the function's rows (provisa/codehost/residual.py): its
-``sql`` in its ``dialect`` over the rows as its ``table``, each parameter's ``_nf_`` column holding
+``sql`` in its ``dialect``, parsed once as it enters, over the rows as its ``table``, each parameter's ``_nf_`` column holding
 the value of the one-row Arrow table ``arguments``. The rows stream into DuckDB as the worker
 sends them, and the answer streams out a batch at a time.
 
@@ -559,6 +559,7 @@ class Worker:
         import importlib
 
         import pyarrow as pa
+        import sqlglot
 
         statement = importlib.import_module("residual")  # beside this program, in the image
         ended: list[dict] = []
@@ -574,9 +575,11 @@ class Worker:
         arguments = _table(base64.b64decode(residual["arguments"]))
         rows = pa.RecordBatchReader.from_batches(schema, statement.batches(ipcs()))
         try:
+            # REQ-913: client-statement -- the statement enters the image as text in its dialect
+            # (the frame's protocol); parsed once here, and residual reads the tree.
+            tree = sqlglot.parse_one(residual["sql"], read=residual["dialect"])
             answered = statement.answer(
-                residual["sql"],
-                residual["dialect"],
+                tree,
                 residual["table"],
                 statement.with_arguments(rows, arguments),
             )

@@ -1,16 +1,18 @@
 # Creare una vista bitemporale {: #create-a-bitemporal-view }
 
-Una vista bitemporale conserva entrambe le cose: quando qualcosa è accaduto e quando è stato registrato. Puoi quindi leggerla a una data, o come era registrata a una data, e una correzione successiva non nasconde mai ciò che si sapeva prima.
+Una vista bitemporale conserva entrambe le cose: quando qualcosa è accaduto e quando è stato registrato. Puoi leggerla a una data, o come era registrata a una data. Una correzione successiva non nasconde mai ciò che si sapeva prima.
 
-Una vista diventa bitemporale associando tre delle sue colonne:
+Una vista diventa bitemporale associando tre delle sue colonne.
 
-- **Chiave di business**: la colonna, o le colonne, che identificano lo stesso record tra le versioni, come `transaction_id`. Un pagamento corretto resta lo stesso pagamento, quindi entrambe le versioni hanno la stessa chiave.
-- **Tempo di validità**: la colonna con la data che la tua attività dà al record, ad esempio quando è stato concordato, registrato in contabilità o è entrato in vigore.
-- **Tempo di registrazione**: la colonna con il momento in cui questa versione è stata inserita o modificata, come `updated_at`.
+| Colonna | Che cosa contiene |
+| ------- | ----------------- |
+| **Chiave di business** | La colonna, o le colonne, che identificano lo stesso record tra le versioni, come `transaction_id`. Un pagamento corretto resta lo stesso pagamento, quindi entrambe le versioni hanno la stessa chiave. |
+| **Tempo di validità** | La data che la tua attività dà al record, ad esempio quando è stato concordato, registrato in contabilità o è entrato in vigore. |
+| **Tempo di registrazione** | Il momento in cui questa versione è stata inserita o modificata, come `updated_at`. |
 
-Il tempo di registrazione si chiama tempo di transazione nella letteratura sui database temporali e tempo di sistema in SQL:2011; il tempo di validità si chiama tempo applicativo in SQL:2011, o data di efficacia.
+La letteratura sui database temporali chiama il tempo di registrazione tempo di transazione, e SQL:2011 lo chiama tempo di sistema. Il tempo di validità è il tempo applicativo in SQL:2011, o data di efficacia.
 
-I tre valori associano colonne che la tua sorgente ha già. Provisa decide come conservare le versioni; non c'è una modalità di archiviazione da scegliere.
+Tutti e tre associano colonne che la tua sorgente ha già. Provisa decide come conservare le versioni, quindi non hai una modalità di archiviazione da scegliere.
 
 ## Tre esempi {: #three-examples }
 
@@ -28,8 +30,8 @@ Una vista che conserva la cronologia è materializzata, così le sue versioni ve
 
 1. Apri **Views** e fai clic su **+ View**.
 2. Definisci la vista in una delle due schede:
-    - **Metrics**: dai un nome alla vista, scegli dominio, metriche e dimensioni, poi fai clic su **Continue**.
-    - **SQL**: apri l'editor SQL, scrivi ed esegui la `SELECT`, fai clic su **+ View** nell'editor, dai un nome alla vista e fai clic su **Continue**.
+    - **Metrics**: dai un nome alla vista e scegli dominio, metriche e dimensioni. Poi fai clic su **Continue**.
+    - **SQL**: scrivi ed esegui la `SELECT` nell'editor SQL. Fai clic su **+ View** nell'editor. Dai un nome alla vista, poi fai clic su **Continue**.
 3. Le impostazioni della vista si aprono nelle stesse sezioni del suo editor. In **Load and timeliness**, spunta **Materialized View**. Compare la sezione **Time Travel**.
 4. Imposta **Keep history** su **Bitemporal**.
 5. Scegli le colonne **Business key**, **Valid time** e **Recorded time**.
@@ -37,18 +39,19 @@ Una vista che conserva la cronologia è materializzata, così le sue versioni ve
 
 Le tre si dichiarano insieme o per niente. Provisa rifiuta una vista che ne nomina solo alcune e indica quali mancano.
 
-Una tabella riceve le stesse sezioni quando la registri: sceglila in **+ Table**, fai clic su **Continue**, e la sua sezione Time Travel è in **Load and timeliness**. Un modello riceve la sezione quando lo crei (**+ Model**). Per un modello, la sua chiave è la chiave di business, quindi la sezione chiede solo i due tempi.
+Le tabelle ricevono le stesse sezioni quando le registri. Sceglile in **+ Table** e fai clic su **Continue**; la sua sezione Time Travel è in **Load and timeliness**. Un modello riceve la sezione quando lo crei (**+ Model**). La sua chiave è la chiave di business, quindi per un modello la sezione chiede solo i due tempi.
 
 ## Una tabella aggiornata sul posto {: #a-table-updated-in-place }
 
-Alcune tabelle tengono ogni versione come riga a sé, quindi una correzione aggiunge una riga con la stessa chiave di business. Altre tengono una riga per chiave e la sovrascrivono, quindi la loro chiave di business è la loro chiave primaria. Per una tabella del secondo tipo, Provisa tiene le versioni da sé in un registro delle versioni:
+Alcune tabelle tengono ogni versione come riga a sé, quindi una correzione aggiunge una riga con la stessa chiave di business. Altre tengono una riga per chiave e la sovrascrivono. La loro chiave di business è la loro chiave primaria. Per una tabella del secondo tipo, Provisa tiene le versioni da sé, in un registro delle versioni.
 
-- Ogni acquisizione legge le righe registrate dopo l'ultima ora di registrazione presente nel registro, e aggiunge quelle cambiate.
-- Il ritardo ammesso del registro allarga questa finestra, così una riga confermata in ritardo con un'ora di registrazione precedente viene comunque letta.
-- Un'acquisizione non vede una riga che la sorgente ha eliminato. **Full capture** rilegge l'intera tabella e registra ogni riga eliminata come scomparsa.
-- Il registro inizia dalla sua prima acquisizione: prima di essa, ogni riga ha solo la versione che aveva allora.
+Ogni acquisizione legge le righe registrate dopo l'ultima ora di registrazione presente nel registro, e aggiunge quelle cambiate. Una riga può essere confermata in ritardo con un'ora di registrazione precedente. Il ritardo ammesso del registro allarga la finestra, così quella riga viene comunque letta.
 
-Il registro compare in **Cache**, nella scheda **Materialized Store**, come **Version log of** la tabella. Le sue **Settings** stabiliscono ogni quanto viene acquisito e il ritardo ammesso; **Full capture** è accanto. Una lettura semplice della tabella legge la tabella; una lettura a una data, o come registrata a una data, legge il suo registro.
+Le righe eliminate richiedono di più. Un'acquisizione non vede una riga che la sorgente ha eliminato, quindi **Full capture** rilegge l'intera tabella e registra ogni riga eliminata come scomparsa.
+
+La cronologia inizia dalla prima acquisizione. Prima di essa, ogni riga ha solo la versione che aveva allora.
+
+Trovi il registro in **Cache**, nella scheda **Materialized Store**, elencato come **Version log of** la tabella. Le sue **Settings** stabiliscono ogni quanto viene acquisito e il ritardo ammesso, e **Full capture** è accanto. Una lettura semplice della tabella legge la tabella. Leggere a una data, o come registrato a una data, legge il suo registro.
 
 ## Leggerla {: #read-it }
 
@@ -65,4 +68,4 @@ Le intestazioni HTTP, gli argomenti di `resolve` e i parametri REST sono elencat
 
 ## Modificarla in seguito {: #change-it-later }
 
-L'editor mostra la sezione Time Travel nella scheda **Load and timeliness** della vista. Una volta costruita la vista, le sue versioni sono registrate sotto la sua chiave di business e il suo tempo di validità, quindi l'editor non offre più questi due, né l'interruttore che disattiva Time Travel. Il tempo di registrazione può ancora cambiare. Per organizzare la cronologia con un'altra chiave, crea una nuova vista.
+L'editor mostra la sezione Time Travel nella scheda **Load and timeliness** della vista. Una volta costruita la vista, le sue versioni sono registrate sotto la sua chiave di business e il suo tempo di validità, L'editor non offre quindi più questi due, né l'interruttore che disattiva Time Travel. Puoi ancora cambiare il tempo di registrazione. Per organizzare la cronologia con un'altra chiave, crea una nuova vista.

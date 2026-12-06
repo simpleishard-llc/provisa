@@ -73,10 +73,11 @@ def test_values_with_no_placeholder_to_bind_them_are_refused():
 
 async def test_sql_server_listings_bind_their_schema():
     """Every SQL Server listing statement is written for SQLServerDriver's ``?`` binding
-    (REQ-913: ``SourcePool.authored``), one value per placeholder."""
+    (REQ-913: ``catalog_read``), one value per placeholder."""
     from types import SimpleNamespace
 
     from provisa.api.admin import introspect
+    from provisa.transpiler.catalog_read import catalog_read
     from tests.bound_statements import Binds
 
     sent: list = []
@@ -96,7 +97,7 @@ async def test_sql_server_listings_bind_their_schema():
     await introspect._native_tables_rdbms("ss", "sqlserver", "dbo", pool)
     await introspect.native_columns("ss", "sqlserver", "dbo", "widgets", pool)
     pieces = introspect._SCHEMA_COLUMNS_SQL["sqlserver"]
-    await pool.execute("ss", pool.authored("ss", pieces, ["dbo"]))
+    await pool.execute("ss", catalog_read(pool, "ss", pieces, ["dbo"]))
 
     assert [statement.values for statement in sent] == [("dbo",), ("dbo", "widgets"), ("dbo",)]
     assert [statement.text.count("?") for statement in sent] == [1, 2, 1]

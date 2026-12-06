@@ -90,8 +90,8 @@ class _Counted:
     def __init__(self, count: int, rows: list[tuple], columns: list[str]) -> None:
         self.count, self.rows, self.columns, self.sent = count, rows, columns, []
 
-    def engine_physical(self, sql: str) -> str:
-        return sql
+    def engine_physical(self, tree) -> str:
+        return tree.sql(dialect="postgres")
 
     async def execute_engine(self, sql: str, *args, **kwargs):
         from provisa.executor.result import QueryResult
@@ -278,8 +278,8 @@ class _Engine:
     def __init__(self, rows: list[tuple], columns: list[str]) -> None:
         self.rows, self.columns, self.sent = rows, columns, []
 
-    def engine_physical(self, sql: str) -> str:
-        return sql
+    def engine_physical(self, tree) -> str:
+        return tree.sql(dialect="postgres")
 
     async def execute_engine(self, sql: str, *args, **kwargs):
         from provisa.executor.result import QueryResult

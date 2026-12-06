@@ -85,7 +85,8 @@ def build(db: Any, names: dict, schemas: tuple[str, ...]) -> dict[str, list[int]
         **{schema: _FIRST_SCHEMA_OID + i for i, schema in enumerate(schemas)},
     }
     for kept in _KEPT.values():
-        db.execute(f"CREATE SCHEMA IF NOT EXISTS {kept}")
+        made = exp.Create(this=exp.Table(db=exp.to_identifier(kept)), kind="SCHEMA", exists=True)
+        db.execute(made.sql("duckdb"))
     for schema, name in RELATIONS:
         create_relation(db, schema, name, _kept(schema, name))
     for name, rows in STATIC_ROWS.items():
@@ -248,6 +249,31 @@ def _place(relation: tuple[str, str], alias: exp.TableAlias) -> exp.Expr:
     return kept
 
 
+#: The types SQLGlot knows that the cast rewrite reads, by PostgreSQL's name for each.
+_KNOWN_TYPES = {exp.DataType.Type.NAME: "name", exp.DataType.Type.BPCHAR: "bpchar"}
+
+
+def _type_name(target: exp.Expr) -> tuple[str, ...] | None:
+    """A cast's target type as PostgreSQL names it, lower-cased: ``(name,)``, or ``(schema,
+    name)`` written qualified; None for a type with modifiers or one named by neither form.
+    SQLGlot reads PostgreSQL's object-identifier types (regclass, oid, ...) as an
+    ObjectIdentifier, the types it knows as their DataType, and the rest as a user-defined
+    DataType of the name written."""
+    if isinstance(target, exp.ObjectIdentifier):
+        return (target.name.lower(),)
+    if not isinstance(target, exp.DataType) or target.expressions:
+        return None
+    if target.this == exp.DataType.Type.USERDEFINED:
+        kind = target.args.get("kind")
+        if isinstance(kind, exp.Dot):
+            return (kind.this.name.lower(), kind.expression.name.lower())
+        if isinstance(kind, exp.Identifier):
+            return (kind.name.lower(),)
+        return None
+    named = _KNOWN_TYPES.get(target.this)
+    return None if named is None else (named,)
+
+
 def rewrite(tree: exp.Expr, schemas: tuple[str, ...]) -> exp.Expr:
     """A client's catalog statement, reading the catalog's own tables and functions;
     ``current_schema()`` the first of the session's ``schemas``."""
@@ -261,17 +287,17 @@ def rewrite(tree: exp.Expr, schemas: tuple[str, ...]) -> exp.Expr:
             node.set("table", None)
             return node
         if isinstance(node, exp.Cast):
-            target = node.to.sql(dialect="postgres").lower()
-            if target in ("regclass", "pg_catalog.regclass"):
+            target = _type_name(node.to)
+            if target in (("regclass",), (statements.PG_CATALOG, "regclass")):
                 inner = node.this
                 if isinstance(inner, exp.Literal) and inner.is_string:
                     return exp.Anonymous(this="pgc_regclass", expressions=[inner])
                 return exp.Anonymous(this="pgc_relname", expressions=[inner])
-            if target in ("regtype", "pg_catalog.regtype"):
+            if target in (("regtype",), (statements.PG_CATALOG, "regtype")):
                 return exp.Anonymous(this="pgc_typname", expressions=[node.this])
-            if target in ("oid", "regproc", "regnamespace", "xid", "tid"):
+            if target in (("oid",), ("regproc",), ("regnamespace",), ("xid",), ("tid",)):
                 return exp.cast(node.this, "BIGINT")
-            if target in ("name", "bpchar", "pg_catalog.name"):
+            if target in (("name",), ("bpchar",), (statements.PG_CATALOG, "name")):
                 return exp.cast(node.this, "VARCHAR")
             return node
         if isinstance(node, exp.Func):
@@ -289,7 +315,3 @@ def rewrite(tree: exp.Expr, schemas: tuple[str, ...]) -> exp.Expr:
         return node
 
     return statements.address(tree, _place).transform(_catalog)
-
-
-def parse(sql: str) -> exp.Expr:
-    return statements.parse(sql)

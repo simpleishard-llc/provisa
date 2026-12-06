@@ -22,6 +22,8 @@ relationship states are built on the serving engine (DuckDB here) as any other."
 
 from __future__ import annotations
 
+from sqlglot import exp
+
 from provisa.entities.edge_derivation import (
     CONFIRMED,
     UNCONFIRMED,
@@ -34,6 +36,7 @@ from provisa.entities.edge_derivation import (
 )
 from provisa.entities.graph import KEY_END, EdgeEnd, EdgeSource, EdgeType, Typing
 from provisa.entities.runner import ScanBook
+from tests.helpers import store_ref
 
 from tests.unit.test_entities_graph import (  # noqa: F401 -- the DuckDB fixtures
     _key,
@@ -282,7 +285,7 @@ def _source(row: dict) -> EdgeSource:
         id=row["id"],
         domain_id=row["domain_id"],
         table_name="level2",
-        table_ref='"src"."level2"',
+        table_ref=exp.table_("level2", db="src", quoted=True),
         fk_column=row["source_column"],
         end=EdgeEnd("level1", "lei", "identifier", "lei"),
         row_columns=("child",),
@@ -307,7 +310,7 @@ def test_a_confirmed_term_edge_builds_its_edges_and_without_it_the_refresh_remov
         (k["A1"], "CHILD_OF", k["Z9"]),
     }
     edges = con.execute(
-        f"SELECT DISTINCT source_ref, origin FROM {built.ref(_edge_table())}"
+        f"SELECT DISTINCT source_ref, origin FROM {store_ref(built, _edge_table())}"
     ).fetchall()
     assert edges == [("level2#level2_parent:CHILD_OF:lei:lei", "declared")]
     # The term edge no longer confirmed: the relationship states nothing, and the refresh

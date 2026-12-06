@@ -39,8 +39,8 @@ class _Engine(RendersTrees):
     def __init__(self, rt: DuckDBFederationRuntime) -> None:
         self.rt = rt
 
-    def engine_physical(self, sql):
-        return sql
+    def engine_physical(self, tree) -> str:
+        return tree.sql(dialect="postgres")
 
     def address_replicas(self, sql):
         return sql  # this stand-in's tables are all read where the statement names them

@@ -35,6 +35,8 @@ from typing import TYPE_CHECKING, Any
 from provisa.entities.runner import BrokerStore, EngineStore, EntityStore, ScanBook, ScanStatus
 
 if TYPE_CHECKING:
+    from sqlglot import exp
+
     from provisa.core.database import Connection
     from provisa.entities.plans import DeclaredEdges, GroundedColumn
     from provisa.entities.served import ServedTable
@@ -269,15 +271,17 @@ async def refresh_entities(names: "set[str] | None" = None, *, edges: bool | Non
 
     runtime = state.federation_engine
 
-    async def table_ref(column: dict) -> str:
-        return await runtime.read_ref(
+    async def table_node(column: dict) -> "exp.Table":
+        # REQ-913: the observation and edge statements are built as trees, naming their source
+        # table as a node.
+        return await runtime.read_table(
             TableIdentity(column["source_id"], column["schema_name"], column["table_name"])
         )
 
     assert state.model_db is not None, "an org's entities are its model"
     with_edges = names is None if edges is None else edges
     async with state.model_db.acquire() as conn:
-        plans = await load_plans(conn, table_ref)
+        plans = await load_plans(conn, table_node)
     book = scan_book()
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
     for plan in plans:
@@ -301,7 +305,7 @@ async def refresh_entities(names: "set[str] | None" = None, *, edges: bool | Non
             await map_broader(plans, entity_store(state, "broader entities"))
     if with_edges:
         async with state.model_db.acquire() as conn:
-            edge_plan = await load_edge_plan(conn, table_ref)
+            edge_plan = await load_edge_plan(conn, table_node)
         # REQ-2281 (amended 2026-11-30): an edge's ends are hub rows the links resolve, so the
         # edges are refreshed after the hubs, from their own declarations.
         async with held(_LOCKS, (*_bound(), "")):

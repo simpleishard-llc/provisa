@@ -32,10 +32,10 @@ Declare a chave com `is_primary_key: true` na coluna. Uma réplica sem chave dec
 
 Um pouso nunca espera pelos índices. A réplica é lida desde o momento em que é trocada; o executor de réplicas (replica runner) constrói então os índices dela, um de cada vez, em uma passagem separada, sob um bloqueio de índice por réplica. Espere que as primeiras consultas após um pouso rodem sem eles.
 
-Cada pouso registra os índices que pediu, os construídos e os que falharam, pelo nome, no registro da réplica no plano de controle (`replica_state.index_state`).
+Cada pouso registra os índices que pediu, os construídos e os que falharam, pelo nome, no registro da réplica no model store (`replica_state.index_state`).
 
 - **Um índice que falha nunca faz o pouso falhar.** Ele é registrado no log com a causa e pedido de novo pelo pouso seguinte. A linha de log é `replica of <source>.<schema>.<table>: index <name> on (<columns>) failed: <cause>`.
-- **Linhas que repetem uma chave declarada são uma falha à parte**, com o código `replica.index_duplicate_key`, nomeando as colunas da chave. A fonte contém duplicatas de um conjunto de colunas que o modelo declara único. Tentar de novo não resolve: corrija os dados na fonte ou corrija a chave declarada.
+- **Linhas que repetem uma chave declarada são uma falha à parte**, com o código `replica.index_duplicate_key`, nomeando as colunas da chave. A fonte contém duplicatas de um conjunto de colunas que o modelo declara único. Tentar de novo não resolve. Corrija os dados na fonte ou corrija a chave declarada.
 - **Um pouso que substitui a tabela no meio de uma construção** deixa para trás as construções anteriores; elas param e não registram nada, e a nova tabela recebe as suas. Em um armazenamento PostgreSQL, a troca cancela uma construção ainda em andamento na tabela que ela substitui.
 - **O plano acompanha o modelo a cada pouso.** Um relacionamento adicionado depois recebe o seu índice no pouso seguinte da réplica.
 
@@ -54,7 +54,7 @@ A interface de administração não mostra o registro de índices. Leia o log do
 Um índice só ajuda uma junção que roda onde o índice está. Dois motores leem o seu armazenamento sem usar os índices dele para junções:
 
 - **DuckDB com o arquivo embutido.** O motor nunca anexa o arquivo. Cada instrução lê a sua própria cópia local de toda tabela do armazenamento que cita, refeita sempre que o armazenamento mudou. As junções rodam como hash joins sobre essa cópia, então os índices de junção não as aceleram; os índices do arquivo impõem a chave e atendem o que lê o arquivo no local.
-- **DuckDB com um armazenamento PostgreSQL.** O DuckDB lê o armazenamento por meio da extensão `postgres` com o filter pushdown desligado (bug upstream duckdb/duckdb-postgres#564), de modo que varre a réplica e filtra e faz junções no DuckDB. Os índices do armazenamento são construídos, mas essas leituras não os usam.
+- **DuckDB com um armazenamento PostgreSQL.** O DuckDB lê o armazenamento por meio da extensão `postgres`, que empurra os filtros da leitura para o PostgreSQL, de modo que os índices do armazenamento os atendem; as junções rodam no DuckDB.
 
 Um armazenamento MotherDuck é anexado e lido no local.
 
@@ -66,7 +66,7 @@ Quando o motor executa as suas junções dentro de um banco relacional, mantenha
 - **Um motor relacional** (`mysql`, `oracle`, `mssql`, o genérico `sqlalchemy` e os demais). Toda fonte pousa nesse banco e é consultada ali.
 - **Trino com o seu armazenamento PostgreSQL.** PostgreSQL é o único armazenamento que o Trino suporta; o Trino lê as réplicas pelo conector PostgreSQL. Um filtro ou junção que o Trino empurra para o PostgreSQL usa os índices; o trabalho que o próprio Trino faz não usa.
 
-Aponte um motor para um armazenamento com `PROVISA_MATERIALIZE_URL` ou `materialize_store_url`; o armazenamento registrado por uma organização tem precedência sobre ambos.
+Aponte um motor para um armazenamento com `PROVISA_MATERIALIZE_URL` ou `materialize_store_url`; o armazenamento registrado por uma organização tem precedência sobre ambos. O motor `pg` é a exceção: seu armazenamento é o seu próprio banco de dados, e qualquer outro é recusado.
 
 ```bash
 PROVISA_MATERIALIZE_URL="postgresql://provisa:secret@replicas.internal:5432/replicas"
@@ -85,14 +85,14 @@ O armazenamento é uma alavanca entre várias, e elas se sobrepõem. Resolva pri
 
 | Alavanca | O que faz | Onde ajuda |
 | --- | --- | --- |
-| Tabelas hot | Uma tabela pequena de consulta é mantida no Redis e colocada em cada consulta que a lê como uma CTE (common table expression) `VALUES` embutida. | Junções com pequenas tabelas de consulta, em qualquer armazenamento: as linhas viajam dentro da consulta. O destino de um relacionamento muitos-para-um, ou uma tabela com no máximo `hot_tables.auto_threshold` linhas (1.000 por padrão), torna-se hot na primeira leitura. `hot: true` força a entrada de uma tabela e `hot: false` a mantém fora. |
-| Exibições materializadas que você define | Uma exibição com `materialize: true` é armazenada e atualizada. Uma consulta que lê a exibição é atendida pelas linhas armazenadas quando ela está atual e quem lê a vê inteira: nenhuma entrada carrega uma regra de linha mais estreita que tudo. | Agregações sobre tabelas grandes. Você decide quais existem; nenhuma é criada para você. Veja [Views](configuration.md#views-governed-computed-datasets). |
+| Tabelas hot | Uma tabela pequena de consulta é mantida no Redis e colocada em cada consulta que a lê como uma CTE (common table expression) `VALUES` embutida. | Junções com pequenas tabelas de consulta, em qualquer armazenamento, porque as linhas viajam dentro da consulta. O destino de um relacionamento muitos-para-um, ou uma tabela com no máximo `hot_tables.auto_threshold` linhas (1.000 por padrão), torna-se hot na primeira leitura. `hot: true` força a entrada de uma tabela e `hot: false` a mantém fora. |
+| Exibições materializadas que você define | Uma exibição com `materialize: true` é armazenada e atualizada. Uma consulta que lê a exibição é atendida pelas linhas armazenadas quando ela está atual e quem lê a vê inteira, ou seja, nenhuma entrada carrega uma regra de linha mais estreita que tudo. | Agregações sobre tabelas grandes. Você decide quais existem; nenhuma é criada para você. Veja [Views](configuration.md#views-governed-computed-datasets). |
 | Relacionamento com `materialize: true` | Um relacionamento entre fontes ganha uma exibição pai-filho armazenada e pré-unida. Uma requisição cuja junção corresponde ao padrão, total ou parcialmente, é reescrita para lê-la, quer chegue como SQL, quer seja construída pelo compilador. | Junções em um armazenamento que não constrói índices de junção. Veja [Auto-Materialization](configuration.md#auto-materialization). |
 | Posicionamento (Placement) | Fontes que o motor consegue ler ao vivo são lidas ao vivo; as demais são replicadas. O que acaba no armazenamento decorre do motor escolhido. | A escolha do motor decide a maior parte do que o armazenamento precisa guardar. |
 
 A materialização de relacionamentos e as junções indexadas respondem à mesma necessidade de duas maneiras. Em um armazenamento colunar ou de data warehouse (o arquivo DuckDB, ClickHouse, Snowflake, BigQuery, Databricks, Fabric, Synapse) nenhum índice de junção é construído, então uma exibição pré-unida é o modo de baratear uma junção frequente. Em um armazenamento relacional, as colunas de junção já estão indexadas, e as mesmas junções podem rodar rápido sem materializá-las.
 
-O que ainda depende do armazenamento: varreduras e junções ad hoc sobre tabelas grandes que nenhuma exibição materializada cobre e nenhuma tabela hot atende. Elas rodam sobre os índices do armazenamento em um banco relacional, ou sobre a velocidade de varredura dele em um colunar.
+Varreduras e junções ad hoc sobre tabelas grandes que nenhuma exibição materializada cobre e nenhuma tabela hot atende ainda dependem do armazenamento. Elas rodam sobre os índices do armazenamento em um banco relacional, ou sobre a velocidade de varredura dele em um colunar.
 
 Os resultados variam conforme a carga de trabalho. Meça antes e depois de uma mudança com a [ferramenta de dimensionamento](sizing.md); as [execuções ao vivo-ou-réplica](sizing.md#live-or-replica-reads-and-the-ttl) dela dão o custo de uma leitura de réplica frente ao de uma leitura ao vivo na sua implantação.
 
@@ -107,12 +107,12 @@ Fontes corporativas raramente suportam tempo real. Os dados chegam por carga em 
 | Leitura ao vivo | `replicate: -1` | Atual no momento da consulta | Toda consulta lê a fonte |
 | TTL | `change_signal: ttl`, `cache_ttl` | Uma réplica não mais antiga que `cache_ttl` | Uma reconstrução por `cache_ttl`; com um `watermark_column`, apenas as linhas além do watermark |
 | Sonda de mudança | `change_signal: probe` ou `ttl_probe`, `cache_ttl` | Reconstruída só depois que a sonda informa uma mudança; a sonda roda a cada `cache_ttl` | Uma sonda por intervalo e uma reconstrução só quando há mudança |
-| Feed de mudanças por push | Uma fonte Kafka ou WebSocket; `change_signal: debezium` numa fonte com bloco `cdc`; `change_signal: native` no PostgreSQL, MongoDB ou Cosmos DB | Atual dentro do atraso do feed e do debounce | Kafka, WebSocket e Debezium: nada após a primeira construção, o feed carrega as linhas. PostgreSQL, MongoDB e Cosmos DB: uma reconstrução por rajada de mudanças |
+| Feed de mudanças por push | Uma fonte Kafka ou WebSocket; `change_signal: debezium` numa fonte com bloco `cdc`; `change_signal: native` no PostgreSQL, MongoDB ou Cosmos DB | Atual dentro do atraso do feed e do debounce | Kafka, WebSocket e Debezium: nada após a primeira construção, porque o feed carrega as linhas. PostgreSQL, MongoDB e Cosmos DB: uma reconstrução por rajada de mudanças |
 | Sinal externo | `change_signal: signal` | Reconstruída sempre que `POST /data/sources/{source_id}/signal` informa que a fonte mudou; nunca por relógio | Uma reconstrução por sinal |
-| TTL por papel | `role_ttl` em uma tabela | Um papel listado aceita uma réplica até o seu próprio TTL; o `cache_ttl` da tabela continua sendo o piso | Menos reconstruções: a leitura de um papel tolerante não pede nenhuma |
+| TTL por papel | `role_ttl` em uma tabela | Um papel listado aceita uma réplica até o seu próprio TTL; o `cache_ttl` da tabela continua sendo o piso | Menos reconstruções, porque a leitura de um papel tolerante não pede nenhuma |
 | Proteção de carga | `load_protected: true`, com `cache_ttl`, uma sonda ou uma `off_peak_window` | As consultas nunca leem a fonte; só o executor atualiza a réplica, e com uma janela fora de pico só enquanto ela está aberta | Apenas as atualizações agendadas |
 | Freshness gate | `freshness_gate: true` em uma fonte | Cada leitura é antes conferida com o `change_signal` e o `cache_ttl` da fonte; um veredito de desatualizada atualiza antes da leitura | Uma atualização no caminho de leitura quando desatualizada |
-| Nunca expira | `cache_ttl: -1` em uma fonte ou tabela | Carregada uma vez; toda leitura é respondida pela réplica, e a leitura de uma tabela ainda não carregada é recusada pelo nome | Apenas essa carga: uma fonte cujas tabelas foram todas carregadas nunca mais é anexada, sondada ou lida, e não precisa de credencial |
+| Nunca expira | `cache_ttl: -1` em uma fonte ou tabela | Carregada uma vez; toda leitura é respondida pela réplica, e a leitura de uma tabela ainda não carregada é recusada pelo nome | Apenas essa carga. Uma fonte cujas tabelas foram todas carregadas nunca mais é anexada, sondada ou lida, e não precisa de credencial |
 
 Uma sonda que não tem com o que comparar (sem watermark, sentinel ou consulta de sonda) degrada para o TTL.
 

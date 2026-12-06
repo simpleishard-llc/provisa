@@ -66,6 +66,7 @@
       "grpc": "{{name}} lezen in gRPC",
       "jsonapi": "{{name}} lezen in JSON:API",
       "odata": "{{name}} lezen in OData",
+      "mcp": "{{name}} lezen in MCP",
       "surfaces": {
         "cypher": "Cypher",
         "sql": "SQL",
@@ -84,7 +85,8 @@
         "graphql": "{{name}} tellen in GraphQL",
         "rest": "{{name}} tellen in REST",
         "grpc": "{{name}} tellen in gRPC",
-        "jsonapi": "{{name}} tellen in JSON:API"
+        "jsonapi": "{{name}} tellen in JSON:API",
+        "mcp": "{{name}} tellen in MCP"
       }
     }
   }

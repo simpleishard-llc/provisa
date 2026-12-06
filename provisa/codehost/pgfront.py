@@ -233,10 +233,10 @@ class Catalog:
                     "UPDATE pgc.pg_class SET reltuples = ? WHERE oid = ?", [float(rows), oid]
                 )
 
-    def query(self, sql: str, params: list | None) -> pa.Table:
-        """A statement that reads no function, in PostgreSQL's dialect, answered from the
-        catalog."""
-        tree = pgcatalog.rewrite(pgcatalog.parse(sql), self.schemas)
+    def query(self, statement: exp.Expr, params: list | None) -> pa.Table:
+        """A statement that reads no function -- the client's, as the session parsed it from its
+        PostgreSQL text -- answered from the catalog."""
+        tree = pgcatalog.rewrite(statement, self.schemas)
         with self._lock:
             cursor = self.db.cursor()
         try:
@@ -308,6 +308,8 @@ class FrontHandler(bv.BuenaVistaHandler):
             self.send_ready_for_query(ctx)
             return
         for sql in statements:
+            # REQ-913: client-utility -- a COPY ... TO STDOUT the client sends across the process
+            # boundary, read as text once; its inner statement goes on to execute_sql.
             copy = _COPY_OUT.match(sql)
             try:
                 result = ctx.execute_sql(copy.group("sql") if copy else sql)
@@ -388,6 +390,8 @@ def _copy_format(options: str | None) -> int | None:
     given = (options or "").strip()
     if not given:
         return 0
+    # REQ-913: client-utility -- the options of the client's COPY, which SQLGlot reads only as
+    # a command, read as text once.
     named = re.fullmatch(r"(?:FORMAT\s+)?([\"']?)(\w+)\1", given, re.IGNORECASE)
     if named is None:
         return None
@@ -422,15 +426,15 @@ def _text_line(body: bytes) -> bytes:
 # -- a read of a function -------------------------------------------------------------------------
 
 
-def _bound(sql: str, params: list | None) -> str:
-    """``sql`` with its positional parameters as the literals they are bound to."""
+def _bound(tree: exp.Expr, params: list | None) -> exp.Expr:
+    """The statement ``tree`` (this session's own, parsed from the engine's text) with its
+    positional parameters as the literal nodes of the values they are bound to, in place."""
     if not params:
-        return sql
-    tree = sqlglot.parse_one(sql, read="postgres")
+        return tree
     for node in list(tree.find_all(exp.Parameter, exp.Placeholder)):
         index = int(str(node.this.this if isinstance(node.this, exp.Expr) else node.this))
         node.replace(exp.convert(params[index - 1]))
-    return tree.sql(dialect="postgres")
+    return tree
 
 
 def _wire(value: Any, kind: str) -> Any:
@@ -513,6 +517,8 @@ class FrontSession(Session):
         cursor = self._cursor_statement(sql, params)
         if cursor is not None:
             return cursor
+        # REQ-913: client-utility -- a session setting or transaction statement the client sends
+        # across the process boundary, answered here from its text without a read.
         statement = _SESSION_STATEMENT.match(sql)
         if statement is not None:
             word = statement.group(1).upper()
@@ -523,9 +529,13 @@ class FrontSession(Session):
                 self._transaction = False
                 return StatusResult("ROLLBACK" if word == "ROLLBACK" else "COMMIT")
             return StatusResult(word)
+        # REQ-913: client-utility -- the client's SHOW, which SQLGlot reads only as a command,
+        # read as text once.
         if re.match(r"^\s*SHOW\s+", sql, re.IGNORECASE):
             name = sql.strip().rstrip(";").split()[-1]
             return SimpleQueryResult(name, _SHOWN.get(name.lower(), ""), BVType.TEXT)
+        # REQ-913: client-statement -- the engine's statement enters the sidecar as PostgreSQL
+        # text; parsed once here, and its read of a function hands residual the tree.
         tree = sqlglot.parse_one(sql, read="postgres")
         functions = [
             t.name
@@ -533,22 +543,26 @@ class FrontSession(Session):
             if t.name in self.catalog.names and t.db in ("", *self.catalog.schemas)
         ]
         if not functions:
-            return ArrowResult(self.catalog.query(sql, params))
+            return ArrowResult(self.catalog.query(tree, params))
         if len(set(functions)) != 1:
             raise ValueError(
                 f"a statement reads one function's table at a time; this one reads {sorted(set(functions))}"
             )
-        return self._read(functions[0], _bound(sql, params))
+        return self._read(functions[0], _bound(tree, params))
 
     def _cursor_statement(self, sql: str, params: list | None) -> QueryResult | None:
         """DECLARE, FETCH and CLOSE of a cursor (postgres_fdw reads a foreign table through
         one): its statement answered once, its rows handed out as they are fetched."""
+        # REQ-913: client-utility -- postgres_fdw's DECLARE, read as text once; its inner
+        # statement goes on to execute_sql.
         declared = _DECLARE.match(sql)
         if declared is not None:
             result = self.execute_sql(declared.group("sql"), params)
             rows = result.data() if isinstance(result, ArrowResult) else ResultData(iter(()))
             self._cursors[declared.group("name").lower()] = (result, rows)
             return StatusResult("DECLARE CURSOR")
+        # REQ-913: client-utility -- postgres_fdw's FETCH, which SQLGlot reads only as a command,
+        # read as text once.
         fetched = _FETCH.match(sql)
         if fetched is not None:
             held = self._cursors.get(fetched.group("name").lower())
@@ -562,6 +576,7 @@ class FrontSession(Session):
             if taken == 0 and count is not None and count.upper() != "ALL":
                 return RowsResult(schema, [])  # FETCH 0: no row
             return RowsResult(schema, list(rows.take(taken)))
+        # REQ-913: client-utility -- postgres_fdw's CLOSE of a cursor, read as text once.
         closed = _CLOSE.match(sql)
         if closed is not None:
             name = closed.group("name").lower()
@@ -573,17 +588,15 @@ class FrontSession(Session):
             return StatusResult("CLOSE CURSOR")
         return None
 
-    def _read(self, function: str, sql: str) -> "ArrowResult":
+    def _read(self, function: str, tree: exp.Expr) -> "ArrowResult":
         table = self.catalog.names[function]
         # Its inputs are the statement's own conditions on its parameters' columns; what it asks
         # of the rows is the function's read context (REQ-2100).
-        given = residual.nf_given(sql, "postgres", function)
+        given = residual.nf_given(tree, function)
         parameters = table["parameters"]
         names = [p["parameter"] for p in parameters]
         args = [_wire(given.get(p["parameter"]), p["type"]) for p in parameters]
-        context = residual.read_context(
-            sql, "postgres", function, [c["name"] for c in table["columns"]]
-        )
+        context = residual.read_context(tree, function, [c["name"] for c in table["columns"]])
         schema = pa.ipc.open_stream(pa.py_buffer(base64.b64decode(table["schema"]))).schema
         catalog = self.catalog
 
@@ -618,9 +631,7 @@ class FrontSession(Session):
             ),
         )
         self.worker.settle_bounds()  # REQ-2267: a sidecar's DuckDB under the bounds as they are now
-        reader = residual.answer(
-            sql, "postgres", function, residual.with_arguments(rows, arguments)
-        )
+        reader = residual.answer(tree, function, residual.with_arguments(rows, arguments))
         return ArrowResult(reader, _cancel=counted_gen.close)
 
 

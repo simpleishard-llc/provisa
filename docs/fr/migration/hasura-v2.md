@@ -100,7 +100,7 @@ Le convertisseur en ligne de commande affiche le rapport sur stderr sous les tit
 | **Rôle admin** | repris | `org_admin` | Détient toutes les autorisations sur toutes les colonnes et lignes, et est nommé sur chaque colonne importée. |
 | **Relationships objet** | repris | `relationships[]` avec `cardinality: many-to-one` | Approuvées. Le champ GraphQL est le nom de la relationship Hasura. |
 | **Relationships tableau** | repris | `relationships[]` avec `cardinality: one-to-many` | Approuvées. Le champ GraphQL est le nom de la relationship Hasura. |
-| **Rôles hérités** (un rôle) | repris | `roles[].parent_role_id` | Le rôle devient le parent. |
+| **Rôles hérités** (un rôle) | repris | `roles[].parents` | Le rôle devient le parent et détient ce que l'enfant a reçu. Tout autre rôle importé n'a aucun parent et détient ce qu'il a reçu : il lit ce que Hasura lui a donné, et aucune autorisation d'un rôle standard. |
 | **Rôles hérités** (plusieurs rôles) | transposé | Un rôle détenant l'union de leurs autorisations | Les rôles Provisa ont un seul parent, donc l'union est écrite explicitement sur le rôle. |
 | **Computed fields** | à refaire | Une colonne de vue | L'export nomme la fonction, pas son corps. Le rapport donne le `SELECT` à ajouter. |
 | **Fonctions suivies** | repris, sinon à refaire | Commandes `functions[]` | L'aperçu lit la signature dans la base de données. Sans elle, ajoutez la fonction dans la page Commands. |
@@ -118,13 +118,13 @@ Le convertisseur en ligne de commande affiche le rapport sur stderr sous les tit
 - Une relationship qui joint sur plusieurs paires de colonnes est signalée par un avertissement et n'est pas créée, car une relation Provisa joint sur une seule paire. Les règles de lignes qui la traversent sont tout de même converties.
 - Une relationship objet déclarée par la seule colonne de clé étrangère est résolue par la relationship tableau inverse ; sans elle, un avertissement est émis.
 
-### Autorisations d'écriture {: #write-grants }
+### Restrictions d'écriture {: #write-grants }
 
 Une autorisation indique ce qu'un rôle peut écrire dans une table par une opération. Un `filter` ou `check` vide signifie toutes les lignes (`TRUE`). Une valeur de `set` `X-Hasura-User-Id` devient un preset `session` de `hasura_user_id` ; toute autre valeur devient un preset `literal`. Une colonne à preset ne figure pas aussi dans les colonnes de l'autorisation.
 
 ### Actions, fonctions suivies et triggers {: #actions-tracked-functions-and-triggers }
 
-- Une **action** devient une commande qui appelle son handler, visible pour les rôles que nomment ses autorisations (pour `org_admin` seul lorsqu'elles n'en nomment aucun). Une action asynchrone est signalée par un avertissement : la commande attend la réponse du handler.
+- Une **action** devient une commande qui appelle son handler, visible pour les rôles que nomment ses autorisations (pour `org_admin` seul lorsqu'elles n'en nomment aucun). Une action asynchrone est signalée par un avertissement, car la commande attend la réponse du handler.
 - Une **fonction suivie** devient une commande lorsque l'aperçu peut lire ses arguments et sa table de retour depuis une source PostgreSQL. Hors ligne, et pour toute fonction absente, surchargée ou qui renvoie une table que l'import n'enregistre pas, elle passe à refaire.
 - Un **event trigger** se déclenche à chaque modification de sa table, une fois par lot, et envoie la table et les lignes modifiées plutôt qu'un événement par ligne avec anciennes et nouvelles valeurs. Un trigger qui n'écoutait pas les trois opérations est signalé par un avertissement.
 
@@ -175,7 +175,7 @@ mais n'apparaît dans aucun d'eux, il n'apparaîtra pas dans la sortie.
 ### Champs racines personnalisés {: #custom-root-fields }
 
 Les noms de champs racines `select` et `select_by_pk` donnent l'alias de la table. Les autres champs racines personnalisés
-(`select_aggregate`, `insert`, `update`, `delete`) sont signalés par leur nom : Provisa sert
+(`select_aggregate`, `insert`, `update`, `delete`) sont signalés par leur nom, car Provisa sert
 une table comme un seul champ, avec les agrégats et les écritures comme son champ `_aggregate` et ses mutations.
 
 ## Exemple {: #example }

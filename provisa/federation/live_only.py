@@ -55,11 +55,10 @@ class LiveReadRefused(ValueError):
 
 @dataclass(frozen=True)
 class Part:
-    """The statement's read of one live-only table: a single-table SELECT, its tree and its
-    PostgreSQL text."""
+    """The statement's read of one live-only table: a single-table SELECT, as its tree (REQ-913),
+    which the source's driver reads and never changes."""
 
     table: dict
-    sql: str
     tree: exp.Expr
 
 
@@ -228,7 +227,7 @@ def cut(tree: exp.Expr, table: dict) -> Part:
     if top is not None:
         ordered, limit = top
         part = part.order_by(ordered).limit(limit)
-    return Part(table, part.sql(dialect="postgres"), part)
+    return Part(table, part)
 
 
 async def read(state: Any, part: Part) -> Any:
@@ -239,7 +238,7 @@ async def read(state: Any, part: Part) -> Any:
 
     table = part.table
     driver = state.source_pools.get(table["source_id"])
-    reason = await driver.reason(part.sql, table)
+    reason = await driver.reason(part.tree, table)
     if reason is not None:
         raise LiveReadRefused(table["table_name"], reason)
     from provisa.transpiler.transpile import Lowered

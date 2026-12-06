@@ -13,7 +13,7 @@
 Governance bounds a read at the role's row limit, or at a table's where that is the smaller
 (``stage2``). When that limit -- not the statement's own LIMIT -- is what bounds the read, the
 governed statement carries it (:class:`RowLimit`); an answer that fills it exactly is asked once
-more for the one row after it (:func:`next_row_sql`), and when that row exists the answer carries
+more for the one row after it (:func:`next_row_tree`), and when that row exists the answer carries
 :func:`cut_warning`. The statement itself is never changed: no terminal can return more than the
 limit, and an answer within it is read once, as before.
 """
@@ -24,7 +24,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.core.statement_warnings import ServerWarning
@@ -59,17 +58,11 @@ def binds_tree(tree: exp.Expr, limit: int) -> bool:  # pyright: ignore[reportPri
     return True
 
 
-def next_row_sql(sql: str, limit: int, dialect: str) -> str | None:
-    """``sql`` -- a statement bounded at ``limit`` rows, in ``dialect`` -- asking instead for the
-    one row after those. None when its outermost LIMIT is not that bound: the statement was not
-    left as governance bounded it, and nothing is known of the rows after."""
-    tree = next_row_tree(sqlglot.parse_one(sql, read=dialect), limit)
-    return None if tree is None else tree.sql(dialect=dialect)
-
-
 def next_row_tree(tree: exp.Expr, limit: int) -> exp.Expr | None:
-    """:func:`next_row_sql` on the statement's tree, changed in place and answered; None (the
-    tree unchanged) when its outermost LIMIT is not that bound."""
+    """The statement ``tree`` -- bounded at ``limit`` rows -- asking instead for the one row after
+    those, changed in place and answered. None (the tree unchanged) when its outermost LIMIT is
+    not that bound: the statement was not left as governance bounded it, and nothing is known of
+    the rows after."""
     if not isinstance(tree, (exp.Select, exp.SetOperation)):
         return None
     own = tree.args.get("limit")

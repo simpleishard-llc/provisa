@@ -31,7 +31,7 @@ from tests.bound_statements import Binds
 
 def _pool(rows: list[tuple], kind: str | None = None) -> MagicMock:
     """Mock SourcePool that returns given rows for execute(); given ``kind``, it writes each
-    statement for that source type's driver (REQ-913: ``SourcePool.authored``/``bound``)."""
+    statement for that source type's driver (REQ-913: ``SourcePool.bound``)."""
     pool = MagicMock()
     pool.has.return_value = True
     pool.execute = AsyncMock(return_value=QueryResult(rows=rows, column_names=[]))
@@ -41,7 +41,6 @@ def _pool(rows: list[tuple], kind: str | None = None) -> MagicMock:
         pool.dialect_for = binds.dialect_for
         pool.lowered = binds.lowered
         pool.bound = binds.bound
-        pool.authored = binds.authored
     return pool
 
 

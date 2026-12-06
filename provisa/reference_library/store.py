@@ -33,6 +33,8 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import delete, func, insert, or_, select, text, update
+from sqlalchemy.sql.elements import TextClause
+from sqlglot import exp
 
 from provisa.core import pgvector
 
@@ -495,13 +497,24 @@ def _half(dimensions: int) -> bool:
     return dimensions > pgvector.MAX_INDEXED_DIMENSIONS
 
 
-def vector_type(dimensions: int) -> str:
+def _in_pgvector(name: str) -> exp.Dot:
+    """``name`` in pgvector's schema."""
+    return exp.Dot(this=exp.to_identifier(_V), expression=exp.to_identifier(name))
+
+
+def vector_type(dimensions: int) -> exp.DataType:
     """The type the index of ``dimensions`` is over, and a search casts to."""
-    return f"{_V}.{'halfvec' if _half(dimensions) else 'vector'}({int(dimensions)})"
+    return exp.DataType(
+        this=exp.DType.USERDEFINED,
+        kind=_in_pgvector("halfvec" if _half(dimensions) else "vector"),
+        expressions=[exp.DataTypeParam(this=exp.Literal.number(int(dimensions)))],
+    )
 
 
-def _ops(dimensions: int) -> str:
-    return f"{_V}.{'halfvec' if _half(dimensions) else 'vector'}_cosine_ops"
+def _ops(dimensions: int) -> exp.Table:
+    """The cosine operator class of the index of ``dimensions``."""
+    name = "halfvec_cosine_ops" if _half(dimensions) else "vector_cosine_ops"
+    return exp.Table(this=exp.to_identifier(name), db=exp.to_identifier(_V))
 
 
 def _indexable(dimensions: int) -> None:
@@ -512,30 +525,96 @@ def _indexable(dimensions: int) -> None:
         )
 
 
-def _table(schema: str | None, table: str) -> str:
-    return f'"{schema}".{table}' if schema else table
+def control_plane_statement(tree: exp.Expr) -> TextClause:
+    """``tree`` rendered once in PostgreSQL, the control plane's dialect (REQ-2014), to run on a
+    control-plane connection. The statement is built as a tree (REQ-913): its values are literal
+    nodes, so the rendered text holds no bind parameter."""
+    return text(tree.sql(dialect="postgres"))
 
 
-def _in_schema(schema: str | None) -> str:
-    return "schemaname = :schema" if schema else "schemaname = current_schema()"
+def _in(schema: str | None, name: str) -> exp.Table:
+    """``name`` in ``schema`` (None: the connection's), the schema's name quoted."""
+    return exp.Table(
+        this=exp.to_identifier(name),
+        db=None if schema is None else exp.to_identifier(schema, quoted=True),
+    )
+
+
+def vector_dims(column: exp.Expr) -> exp.Dot:
+    """pgvector's ``vector_dims(column)``."""
+    return exp.Dot(
+        this=exp.to_identifier(_V),
+        expression=exp.Anonymous(this="vector_dims", expressions=[column]),
+    )
+
+
+def indexed_tree(schema: str | None, table: str) -> exp.Select:
+    """The read of the names of ``table``'s vector indexes in ``schema`` (None: the
+    connection's)."""
+    where_schema = exp.CurrentSchema() if schema is None else exp.Literal.string(schema)
+    conditions = exp.and_(
+        exp.EQ(this=exp.column("schemaname"), expression=where_schema),
+        exp.EQ(this=exp.column("tablename"), expression=exp.Literal.string(table)),
+        exp.Like(this=exp.column("indexname"), expression=exp.Literal.string(_prefix(table) + "%")),
+    )
+    return exp.Select(
+        expressions=[exp.column("indexname")],
+        from_=exp.From(this=exp.table_("pg_indexes")),
+        where=exp.Where(this=conditions),
+    )
 
 
 async def _indexed(conn: Connection, schema: str | None, table: str) -> set[int]:
     """The dimensions ``schema`` (None: the connection's) has a vector index of ``table`` for."""
-    rows = await conn.execute_core(
-        text(
-            f"SELECT indexname FROM pg_indexes WHERE {_in_schema(schema)} "
-            f"AND tablename = '{table}' AND indexname LIKE '{_prefix(table)}%'"
-        ).bindparams(**({"schema": schema} if schema else {}))
-    )
+    rows = await conn.execute_core(control_plane_statement(indexed_tree(schema, table)))
     return {int(r[0].removeprefix(_prefix(table))) for r in rows.fetchall()}
 
 
-async def _held_dimensions(conn: Connection, schema: str | None, table: str) -> set[int]:
-    rows = await conn.execute_core(
-        text(f"SELECT DISTINCT {_V}.vector_dims(vector) FROM {_table(schema, table)}")
+def held_dimensions_tree(schema: str | None, table: str) -> exp.Select:
+    """The read of the distinct dimensions of ``table``'s vectors."""
+    return exp.Select(
+        expressions=[vector_dims(exp.column("vector"))],
+        from_=exp.From(this=_in(schema, table)),
+        distinct=exp.Distinct(),
     )
+
+
+async def _held_dimensions(conn: Connection, schema: str | None, table: str) -> set[int]:
+    rows = await conn.execute_core(control_plane_statement(held_dimensions_tree(schema, table)))
     return {int(r[0]) for r in rows.fetchall()}
+
+
+def _index_name(table: str, dimensions: int) -> str:
+    return _prefix(table) + str(int(dimensions))
+
+
+def index_tree(dimensions: int, schema: str | None, table: str) -> exp.Create:
+    """``table``'s partial HNSW index of ``dimensions``: over each vector of that dimension, cast
+    to :func:`vector_type`, by its cosine operator class; created if it is not there."""
+    vector = exp.column("vector")
+    over = exp.Opclass(
+        this=exp.Paren(this=exp.Cast(this=vector, to=vector_type(dimensions))),
+        expression=_ops(dimensions),
+    )
+    params = exp.IndexParameters(
+        using=exp.Var(this="hnsw"),
+        columns=[exp.Ordered(this=over, nulls_first=False)],
+        where=exp.Where(
+            this=exp.EQ(
+                this=vector_dims(vector.copy()),
+                expression=exp.Literal.number(int(dimensions)),
+            )
+        ),
+    )
+    return exp.Create(
+        this=exp.Index(
+            this=exp.to_identifier(_index_name(table, dimensions)),
+            table=_in(schema, table),
+            params=params,
+        ),
+        kind="INDEX",
+        exists=True,
+    )
 
 
 async def index(conn: Connection, dimensions: int, schema: str | None, table: str) -> None:
@@ -549,14 +628,12 @@ async def index(conn: Connection, dimensions: int, schema: str | None, table: st
                 key=await _lock_key(conn, schema, table)
             )
         )
-        await conn.execute_core(
-            text(
-                f"CREATE INDEX IF NOT EXISTS {_prefix(table)}{int(dimensions)} "
-                f"ON {_table(schema, table)} "
-                f"USING hnsw ((vector::{vector_type(dimensions)}) {_ops(dimensions)}) "
-                f"WHERE {_V}.vector_dims(vector) = {int(dimensions)}"
-            )
-        )
+        await conn.execute_core(control_plane_statement(index_tree(dimensions, schema, table)))
+
+
+def drop_index_tree(dimensions: int, schema: str | None, table: str) -> exp.Drop:
+    """The drop of ``table``'s index of ``dimensions``, if it is there."""
+    return exp.Drop(tables=[_in(schema, _index_name(table, dimensions))], kind="INDEX", exists=True)
 
 
 async def drop_unused_indexes(conn: Connection, schema: str | None, table: str) -> None:
@@ -565,9 +642,8 @@ async def drop_unused_indexes(conn: Connection, schema: str | None, table: str) 
     if not indexed:
         return
     unused = indexed - await _held_dimensions(conn, schema, table)
-    prefix = f'"{schema}".' if schema else ""
     for dimensions in sorted(unused):
-        await conn.execute_core(text(f"DROP INDEX IF EXISTS {prefix}{_prefix(table)}{dimensions}"))
+        await conn.execute_core(control_plane_statement(drop_index_tree(dimensions, schema, table)))
 
 
 async def _lock_key(conn: Connection, schema: str | None, table: str) -> int:

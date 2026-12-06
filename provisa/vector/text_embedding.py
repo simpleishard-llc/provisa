@@ -26,7 +26,8 @@ Every companion stands in the store's manifest (``embeddings.companions``), so o
 the model by any route -- the tag removed, the table deleted -- is dropped by the next
 reconciliation, as removing the tag drops it at once.
 
-Statements are written in PostgreSQL form; the :class:`Store` lowers them to its own dialect.
+Statements are built as PostgreSQL-dialect SQLGlot trees (REQ-913); the :class:`Store` lowers
+each tree to its own dialect with no text read.
 """
 
 # Requirements: REQ-427, REQ-428, REQ-2282
@@ -38,24 +39,31 @@ from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Protocol
 
+from sqlglot import exp
+
 from provisa.vector.scheduled_refresh import RefreshMode, plan_refresh
 
 #: The companion table's columns, in order.
-COMPANION_COLUMNS: tuple[tuple[str, str], ...] = (
-    ("row_key", "TEXT"),
-    ("vector", "REAL[]"),
-    ("text_hash", "TEXT"),
-    ("model", "TEXT"),
-    ("embedded_at", "TIMESTAMP"),
+COMPANION_COLUMNS: tuple[tuple[str, exp.DataType], ...] = (
+    ("row_key", exp.DataType(this=exp.DType.TEXT)),
+    (
+        "vector",
+        exp.DataType(
+            this=exp.DType.ARRAY, expressions=[exp.DataType(this=exp.DType.FLOAT)], nested=True
+        ),
+    ),
+    ("text_hash", exp.DataType(this=exp.DType.TEXT)),
+    ("model", exp.DataType(this=exp.DType.TEXT)),
+    ("embedded_at", exp.DataType(this=exp.DType.TIMESTAMP)),
 )
 #: Where the manifest of every companion table stands in the store.
 MANIFEST_SCHEMA = "embeddings"
 MANIFEST_TABLE = "companions"
-MANIFEST_COLUMNS: tuple[tuple[str, str], ...] = (
-    ("domain_id", "TEXT"),
-    ("table_id", "BIGINT"),
-    ("table_name", "TEXT"),
-    ("column_name", "TEXT"),
+MANIFEST_COLUMNS: tuple[tuple[str, exp.DataType], ...] = (
+    ("domain_id", exp.DataType(this=exp.DType.TEXT)),
+    ("table_id", exp.DataType(this=exp.DType.BIGINT)),
+    ("table_name", exp.DataType(this=exp.DType.TEXT)),
+    ("column_name", exp.DataType(this=exp.DType.TEXT)),
 )
 #: Rows per INSERT statement.
 _INSERT_BATCH = 200
@@ -64,12 +72,13 @@ Embed = Callable[[list[str]], Awaitable[list[list[float]]]]
 
 
 class Store(Protocol):
-    """The materialization store the companions are written to."""
+    """The materialization store the companions are written to: each table and schema as the
+    store names it, as a node; each statement a PostgreSQL-dialect tree it lowers (REQ-913)."""
 
-    def ref(self, schema_name: str, table_name: str) -> str: ...
-    def schema_ref(self, schema_name: str) -> str: ...
-    async def run(self, pg_sql: str) -> None: ...
-    async def read(self, pg_sql: str) -> list[tuple]: ...
+    def table(self, schema_name: str, table_name: str) -> exp.Table: ...
+    def schema(self, schema_name: str) -> exp.Table: ...
+    async def run(self, statement: exp.Expr) -> None: ...
+    async def read(self, statement: exp.Expr) -> list[tuple]: ...
 
 
 def companion_name(table_name: str, column_name: str) -> str:
@@ -147,54 +156,104 @@ def lit(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
-def _vector_sql(vector: Sequence[float]) -> str:
-    return "CAST(ARRAY[" + ", ".join(repr(float(v)) for v in vector) + "] AS REAL[])"
+def _text(value: str) -> exp.Literal:
+    return exp.Literal.string(value)
 
 
-def _create(ref: str, columns: Iterable[tuple[str, str]]) -> str:
-    return f"CREATE TABLE IF NOT EXISTS {ref} ({', '.join(f'{n} {t}' for n, t in columns)})"
+def _vector(vector: Sequence[float]) -> exp.Cast:
+    """``CAST(ARRAY[...] AS REAL[])``."""
+    return exp.Cast(
+        this=exp.Array(expressions=[exp.Literal.number(repr(float(v))) for v in vector]),
+        to=COMPANION_COLUMNS[1][1].copy(),
+    )
 
 
-async def _prepare_manifest(store: Store) -> str:
-    await store.run(f"CREATE SCHEMA IF NOT EXISTS {store.schema_ref(MANIFEST_SCHEMA)}")
-    ref = store.ref(MANIFEST_SCHEMA, MANIFEST_TABLE)
-    await store.run(_create(ref, MANIFEST_COLUMNS))
-    return ref
+def _names(columns: Iterable[tuple[str, exp.DataType]]) -> list[exp.Identifier]:
+    return [exp.to_identifier(n) for n, _ in columns]
+
+
+def _create(table: exp.Table, columns: Iterable[tuple[str, exp.DataType]]) -> exp.Create:
+    defs = [exp.ColumnDef(this=exp.to_identifier(n), kind=t.copy()) for n, t in columns]
+    return exp.Create(this=exp.Schema(this=table, expressions=defs), kind="TABLE", exists=True)
+
+
+def _create_schema(schema: exp.Table) -> exp.Create:
+    return exp.Create(this=schema, kind="SCHEMA", exists=True)
+
+
+def _insert(
+    table: exp.Table, columns: Iterable[tuple[str, exp.DataType]], rows: Iterable[list[exp.Expr]]
+) -> exp.Insert:
+    return exp.Insert(
+        this=exp.Schema(this=table, expressions=_names(columns)),
+        expression=exp.Values(expressions=[exp.Tuple(expressions=r) for r in rows]),
+    )
+
+
+def _delete(table: exp.Table, where: exp.Expr | None = None) -> exp.Delete:
+    statement = exp.Delete(this=table)
+    return statement if where is None else statement.where(where)
+
+
+def _equal(column: str, value: str) -> exp.EQ:
+    return exp.EQ(this=exp.column(column), expression=_text(value))
+
+
+async def _prepare_manifest(store: Store) -> exp.Table:
+    await store.run(_create_schema(store.schema(MANIFEST_SCHEMA)))
+    table = store.table(MANIFEST_SCHEMA, MANIFEST_TABLE)
+    await store.run(_create(table.copy(), MANIFEST_COLUMNS))
+    return table
 
 
 async def declare(store: Store, companion: Companion) -> None:  # REQ-2282
     """Create ``companion``'s table and record it in the manifest (a declared one is kept)."""
     manifest = await _prepare_manifest(store)
-    await store.run(f"CREATE SCHEMA IF NOT EXISTS {store.schema_ref(companion.schema_name)}")
-    await store.run(_create(store.ref(companion.schema_name, companion.name), COMPANION_COLUMNS))
-    await store.run(f"DELETE FROM {manifest} WHERE {_manifest_match(companion)}")
+    await store.run(_create_schema(store.schema(companion.schema_name)))
+    await store.run(_create(store.table(companion.schema_name, companion.name), COMPANION_COLUMNS))
+    await store.run(_delete(manifest.copy(), _manifest_match(companion)))
     await store.run(
-        f"INSERT INTO {manifest} ({', '.join(n for n, _ in MANIFEST_COLUMNS)}) VALUES "
-        f"({lit(companion.domain_id)}, {int(companion.table_id)}, "
-        f"{lit(companion.table_name)}, {lit(companion.column_name)})"
+        _insert(
+            manifest,
+            MANIFEST_COLUMNS,
+            [
+                [
+                    _text(companion.domain_id),
+                    exp.Literal.number(int(companion.table_id)),
+                    _text(companion.table_name),
+                    _text(companion.column_name),
+                ]
+            ],
+        )
     )
 
 
-def _manifest_match(companion: Companion) -> str:
-    return (
-        f"domain_id = {lit(companion.domain_id)} AND table_name = {lit(companion.table_name)} "
-        f"AND column_name = {lit(companion.column_name)}"
+def _manifest_match(companion: Companion) -> exp.Expr:
+    return exp.and_(
+        _equal("domain_id", companion.domain_id),
+        _equal("table_name", companion.table_name),
+        _equal("column_name", companion.column_name),
     )
 
 
 async def drop(store: Store, companion: Companion) -> None:  # REQ-2282
     """Drop ``companion``'s table and its manifest entry."""
     manifest = await _prepare_manifest(store)
-    await store.run(f"DROP TABLE IF EXISTS {store.ref(companion.schema_name, companion.name)}")
-    await store.run(f"DELETE FROM {manifest} WHERE {_manifest_match(companion)}")
+    await store.run(
+        exp.Drop(
+            tables=[store.table(companion.schema_name, companion.name)], kind="TABLE", exists=True
+        )
+    )
+    await store.run(_delete(manifest, _manifest_match(companion)))
 
 
 async def declared(store: Store) -> list[Companion]:
     """Every companion the manifest records."""
     manifest = await _prepare_manifest(store)
     rows = await store.read(
-        f"SELECT {', '.join(n for n, _ in MANIFEST_COLUMNS)} FROM {manifest} "
-        "ORDER BY domain_id, table_name, column_name"
+        exp.select(*(exp.column(n) for n, _ in MANIFEST_COLUMNS))
+        .from_(manifest)
+        .order_by(exp.column("domain_id"), exp.column("table_name"), exp.column("column_name"))
     )
     return [Companion(int(r[1]), str(r[0]), str(r[2]), str(r[3])) for r in rows]
 
@@ -216,7 +275,9 @@ async def reconcile(store: Store, wanted: Iterable[Companion]) -> list[Companion
 async def stored(store: Store, companion: Companion) -> dict[str, tuple[str, str]]:
     """``companion``'s rows: (text hash, model) by row key."""
     rows = await store.read(
-        f"SELECT row_key, text_hash, model FROM {store.ref(companion.schema_name, companion.name)}"
+        exp.select(exp.column("row_key"), exp.column("text_hash"), exp.column("model")).from_(
+            store.table(companion.schema_name, companion.name)
+        )
     )
     return {str(r[0]): (str(r[1]), str(r[2])) for r in rows}
 
@@ -225,8 +286,9 @@ async def vectors(store: Store, companion: Companion, model_id: str) -> dict[str
     """``companion``'s vectors made by ``model_id``, by row key. A row another model made is not
     comparable with this model's question vector and is left out until the rebuild replaces it."""
     rows = await store.read(
-        f"SELECT row_key, vector FROM {store.ref(companion.schema_name, companion.name)} "
-        f"WHERE model = {lit(model_id)}"
+        exp.select(exp.column("row_key"), exp.column("vector"))
+        .from_(store.table(companion.schema_name, companion.name))
+        .where(_equal("model", model_id))
     )
     return {str(r[0]): [float(v) for v in r[1]] for r in rows}
 
@@ -246,14 +308,14 @@ async def refresh(  # REQ-427, REQ-428, REQ-2282
     changed or that are new, remove the rows gone, and rebuild every row when the model changed.
     ``embed`` embeds texts with model ``model_id`` of ``dimensions``; ``now`` is the
     ``embedded_at`` of what is written."""
-    ref = store.ref(companion.schema_name, companion.name)
+    table = store.table(companion.schema_name, companion.name)
     held = await stored(store, companion)
     old_model = _held_model({m for _, m in held.values()})
     current = {t.row_key: t for t in texts}
     changed = [k for k, t in current.items() if held.get(k, (None, None))[0] != t.text_hash]
     plan = plan_refresh(changed, model_id, dimensions, old_model_id=old_model, old_dimensions=None)
     if plan.mode == RefreshMode.FULL:
-        await store.run(f"DELETE FROM {ref}")
+        await store.run(_delete(table.copy()))
         todo = sorted(current)
         gone: list[str] = []
         stale: list[str] = []
@@ -262,20 +324,23 @@ async def refresh(  # REQ-427, REQ-428, REQ-2282
         gone = sorted(k for k in held if k not in current)
         stale = sorted(set(gone) | {k for k in todo if k in held})
     for i in range(0, len(stale), _INSERT_BATCH):
-        keys = ", ".join(lit(k) for k in stale[i : i + _INSERT_BATCH])
-        await store.run(f"DELETE FROM {ref} WHERE row_key IN ({keys})")
+        keys = [_text(k) for k in stale[i : i + _INSERT_BATCH]]
+        await store.run(_delete(table.copy(), exp.In(this=exp.column("row_key"), expressions=keys)))
     by_hash = await _vectors_for(
         [current[k] for k in todo], model_id, dimensions, embed, cache or EmbedCache()
     )
     for i in range(0, len(todo), _INSERT_BATCH):
-        values = ", ".join(
-            f"({lit(k)}, {_vector_sql(by_hash[current[k].text_hash])}, "
-            f"{lit(current[k].text_hash)}, {lit(model_id)}, CAST({lit(now)} AS TIMESTAMP))"
+        rows = [
+            [
+                _text(k),
+                _vector(by_hash[current[k].text_hash]),
+                _text(current[k].text_hash),
+                _text(model_id),
+                exp.Cast(this=_text(now), to=COMPANION_COLUMNS[4][1].copy()),
+            ]
             for k in todo[i : i + _INSERT_BATCH]
-        )
-        await store.run(
-            f"INSERT INTO {ref} ({', '.join(n for n, _ in COMPANION_COLUMNS)}) VALUES {values}"
-        )
+        ]
+        await store.run(_insert(table.copy(), COMPANION_COLUMNS, rows))
     return RefreshOutcome(
         mode=plan.mode,
         embedded=len(todo),

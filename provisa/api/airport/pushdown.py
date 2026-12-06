@@ -21,46 +21,64 @@ The DuckDB airport extension delivers pushdown through the ``endpoints`` DoActio
     The top-level ``filters`` are implicitly AND-ed. Expression shapes mirror
     airport-go filter/parse.go + filter/duckdb.go.
 
-Both are translated here into a projected column list and a semantic WHERE clause,
-which the server folds into the DoGet ticket. The governed pipeline then applies
-them at the SOURCE (they become part of the semantic SQL that ``_govern_and_route``
-compiles), with RLS/masking layered on top — so the source filters, not just the
-DuckDB client.
+The server carries both, as DuckDB sent them, in the DoGet ticket (Provisa owns both ends).
+DoGet translates them here into the scan statement: a tree whose projection is the requested
+columns and whose WHERE is the filter, each DuckDB constant a ``$N`` parameter with its value
+bound beside it (REQ-913: no value is written into the statement's text). The governed pipeline
+then applies them at the SOURCE (they become part of the semantic statement that
+``_govern_and_route`` compiles, its values bound), with RLS/masking layered on top — so the
+source filters, not just the DuckDB client.
 
-Translation is deliberately conservative: any expression this module cannot render
+Translation is deliberately conservative: any expression this module cannot translate
 is dropped from the pushed-down predicate (returns ``None`` for that branch). That
 is safe because the airport protocol treats pushdown as a hint and DuckDB re-applies
 the full predicate client-side; a dropped branch only forgoes an optimization, it
-never changes results. An unrenderable branch is NEVER emitted as a partial/incorrect
-SQL fragment.
+never changes results. An untranslatable branch is NEVER emitted as a partial/incorrect
+predicate.
 """
 
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from typing import Any
+
+import sqlglot.expressions as exp
 
 # airport-go: column_ids uses all-bits-set uint64 for the rowid pseudo-column.
 _ROWID_SENTINEL = 2**64 - 1
 
-_COMPARE_OPS = {
-    "COMPARE_EQUAL": "=",
-    "COMPARE_NOTEQUAL": "<>",
-    "COMPARE_LESSTHAN": "<",
-    "COMPARE_GREATERTHAN": ">",
-    "COMPARE_LESSTHANOREQUALTO": "<=",
-    "COMPARE_GREATERTHANOREQUALTO": ">=",
-    "COMPARE_DISTINCT_FROM": "IS DISTINCT FROM",
-    "COMPARE_NOT_DISTINCT_FROM": "IS NOT DISTINCT FROM",
+_Build = Callable[[exp.Expr, exp.Expr], exp.Expr]
+
+_COMPARE_OPS: dict[str, _Build] = {
+    "COMPARE_EQUAL": lambda a, b: exp.EQ(this=a, expression=b),
+    "COMPARE_NOTEQUAL": lambda a, b: exp.NEQ(this=a, expression=b),
+    "COMPARE_LESSTHAN": lambda a, b: exp.LT(this=a, expression=b),
+    "COMPARE_GREATERTHAN": lambda a, b: exp.GT(this=a, expression=b),
+    "COMPARE_LESSTHANOREQUALTO": lambda a, b: exp.LTE(this=a, expression=b),
+    "COMPARE_GREATERTHANOREQUALTO": lambda a, b: exp.GTE(this=a, expression=b),
+    "COMPARE_DISTINCT_FROM": lambda a, b: exp.NullSafeNEQ(this=a, expression=b),
+    "COMPARE_NOT_DISTINCT_FROM": lambda a, b: exp.NullSafeEQ(this=a, expression=b),
 }
 
-# DuckDB operator-function names → SQL operator (filter/duckdb.go encodeOperatorFunction).
-_OP_FUNCS = {
-    "~~": "LIKE",
-    "!~~": "NOT LIKE",
-    "~~*": "ILIKE",
-    "!~~*": "NOT ILIKE",
+# DuckDB operator-function names → predicate (filter/duckdb.go encodeOperatorFunction).
+_OP_FUNCS: dict[str, _Build] = {
+    "~~": lambda a, b: exp.Like(this=a, expression=b),
+    "!~~": lambda a, b: exp.Not(this=exp.Like(this=a, expression=b)),
+    "~~*": lambda a, b: exp.ILike(this=a, expression=b),
+    "!~~*": lambda a, b: exp.Not(this=exp.ILike(this=a, expression=b)),
 }
+
+
+class _Values:
+    """The values of a scan statement's ``$N`` parameters, ``$1`` first."""
+
+    def __init__(self) -> None:
+        self.values: list[object] = []  # object-ok: a DuckDB constant's value
+
+    def parameter(self, value: object) -> exp.Expr:  # object-ok: a DuckDB constant's value
+        self.values.append(value)
+        return exp.Parameter(this=exp.Literal.number(len(self.values)))
 
 
 def resolve_projection(column_ids: list[Any] | None, full_columns: list[str]) -> list[str] | None:
@@ -80,15 +98,40 @@ def resolve_projection(column_ids: list[Any] | None, full_columns: list[str]) ->
         if 0 <= idx < len(full_columns):
             out.append(full_columns[idx])
     # An empty projection (e.g. COUNT(*) selecting only rowid) still needs one column
-    # for a valid SELECT; fall back to all columns rather than emit ``SELECT  FROM``.
+    # for a valid SELECT; all columns are read rather than none.
     return out or None
 
 
-def translate_filters(json_filters: str | bytes | None, columns: list[str]) -> str | None:
-    """Translate DuckDB ``json_filters`` into a semantic SQL WHERE body (no ``WHERE``).
+def scan_statement(
+    schema: str,
+    table: str,
+    columns: list[str] | None,
+    json_filters: str | None,
+    bindings: list[str],
+) -> tuple[str, list[object]]:  # object-ok: the statement's bound values
+    """The governed scan of ``schema.table`` with the pushed-down projection and filter
+    (REQ-1120): its PostgreSQL text, written once from its tree, and the values of its ``$N``
+    parameters (REQ-913). ``columns`` None reads every column; ``bindings`` resolves the filter's
+    column references when DuckDB's payload omits ``column_binding_names_by_index``."""
+    values = _Values()
+    projection: list[exp.Expr] = (
+        [exp.column(c, quoted=True) for c in columns] if columns else [exp.Star()]
+    )
+    tree = exp.select(*projection).from_(exp.table_(table, db=schema, quoted=True))
+    predicate = translate_filters(json_filters, bindings, values)
+    if predicate is not None:
+        tree = tree.where(predicate)
+    return tree.sql(dialect="postgres"), values.values
+
+
+def translate_filters(
+    json_filters: str | bytes | None, columns: list[str], values: _Values
+) -> exp.Expr | None:
+    """Translate DuckDB ``json_filters`` into a predicate tree, each constant a parameter whose
+    value is put in ``values``.
 
     ``columns`` resolves column-ref binding indices when the payload omits
-    ``column_binding_names_by_index``. Returns ``None`` when nothing renderable.
+    ``column_binding_names_by_index``. Returns ``None`` when nothing translates.
     """
     if not json_filters:
         return None
@@ -104,140 +147,146 @@ def translate_filters(json_filters: str | bytes | None, columns: list[str]) -> s
     filters = payload.get("filters")
     if not isinstance(filters, list):
         return None
-    parts: list[str] = []
-    for expr in filters:
-        rendered = _encode(expr, bindings)
-        if rendered:
-            parts.append(rendered)
+    parts = [p for p in (_encode(expr, bindings, values) for expr in filters) if p is not None]
     if not parts:
         return None
-    if len(parts) == 1:
-        return parts[0]
-    return "(" + ") AND (".join(parts) + ")"
+    return exp.and_(*parts, wrap=True) if len(parts) > 1 else parts[0]
 
 
-def _encode(expr: Any, bindings: list[str]) -> str | None:
+def _encode(expr: Any, bindings: list[str], values: _Values) -> exp.Expr | None:
     if not isinstance(expr, dict):
         return None
     cls = expr.get("expression_class")
     if cls == "BOUND_COMPARISON":
-        return _encode_comparison(expr, bindings)
+        return _encode_comparison(expr, bindings, values)
     if cls == "BOUND_CONJUNCTION":
-        return _encode_conjunction(expr, bindings)
+        return _encode_conjunction(expr, bindings, values)
     if cls == "BOUND_CONSTANT":
-        return _encode_constant(expr)
+        return _encode_constant(expr, values)
     if cls == "BOUND_COLUMN_REF":
         return _encode_column_ref(expr, bindings)
     if cls == "BOUND_OPERATOR":
-        return _encode_operator(expr, bindings)
+        return _encode_operator(expr, bindings, values)
     if cls == "BOUND_BETWEEN":
-        return _encode_between(expr, bindings)
+        return _encode_between(expr, bindings, values)
     if cls == "BOUND_FUNCTION":
-        return _encode_function(expr, bindings)
+        return _encode_function(expr, bindings, values)
     return None  # unsupported → drop (DuckDB re-applies client-side)
 
 
-def _encode_comparison(expr: dict, bindings: list[str]) -> str | None:
-    left = _encode(expr.get("left"), bindings)
-    right = _encode(expr.get("right"), bindings)
-    if left is None or right is None:
-        return None
-    op = _COMPARE_OPS.get(expr.get("type", ""))
-    if op is None:
-        return None
-    return f"{left} {op} {right}"
+def _encode_all(children: list[Any], bindings: list[str], values: _Values) -> list[exp.Expr] | None:
+    """Every child translated, or None when any is not (its values are then left unused, which
+    the statement never reads: a dropped branch's parameters are dropped with it)."""
+    trial = _Values()
+    trial.values = list(values.values)
+    out: list[exp.Expr] = []
+    for child in children:
+        encoded = _encode(child, bindings, trial)
+        if encoded is None:
+            return None
+        out.append(encoded)
+    values.values[:] = trial.values
+    return out
 
 
-def _encode_conjunction(expr: dict, bindings: list[str]) -> str | None:
+def _encode_comparison(expr: dict, bindings: list[str], values: _Values) -> exp.Expr | None:
+    build = _COMPARE_OPS.get(expr.get("type", ""))
+    if build is None:
+        return None
+    sides = _encode_all([expr.get("left"), expr.get("right")], bindings, values)
+    if sides is None:
+        return None
+    return build(sides[0], sides[1])
+
+
+def _encode_conjunction(expr: dict, bindings: list[str], values: _Values) -> exp.Expr | None:
     children = expr.get("children")
     if not isinstance(children, list):
         return None
-    rendered = [c for c in (_encode(ch, bindings) for ch in children) if c]
     is_or = expr.get("type") == "CONJUNCTION_OR"
-    # For OR, a dropped child would broaden the predicate incorrectly — bail entirely.
-    if is_or and len(rendered) != len(children):
-        return None
-    if not rendered:
-        return None
-    if len(rendered) == 1:
-        return rendered[0]
-    joiner = " OR " if is_or else " AND "
-    return "(" + joiner.join(rendered) + ")"
+    if is_or:
+        # For OR, a dropped child would broaden the predicate incorrectly — bail entirely.
+        encoded = _encode_all(children, bindings, values)
+        if not encoded:
+            return None
+    else:
+        # For AND, a dropped child only narrows less: the rest are pushed.
+        encoded = []
+        for child in children:
+            one = _encode_all([child], bindings, values)
+            if one is not None:
+                encoded.append(one[0])
+        if not encoded:
+            return None
+    if len(encoded) == 1:
+        return encoded[0]
+    if is_or:
+        return exp.Paren(this=exp.or_(*encoded, wrap=True))
+    return exp.Paren(this=exp.and_(*encoded, wrap=True))
 
 
-def _encode_operator(expr: dict, bindings: list[str]) -> str | None:
+def _encode_operator(expr: dict, bindings: list[str], values: _Values) -> exp.Expr | None:
     children = expr.get("children")
     if not isinstance(children, list) or not children:
         return None
     otype = expr.get("type")
-    first = _encode(children[0], bindings)
-    if first is None:
-        return None
-    if otype == "OPERATOR_IS_NULL":
-        return f"{first} IS NULL"
-    if otype == "OPERATOR_IS_NOT_NULL":
-        return f"{first} IS NOT NULL"
-    if otype == "OPERATOR_NOT":
-        return f"NOT ({first})"
-    if otype in ("COMPARE_IN", "COMPARE_NOT_IN"):
-        values = [_encode(c, bindings) for c in children[1:]]
-        if not values or any(v is None for v in values):
+    if otype in ("OPERATOR_IS_NULL", "OPERATOR_IS_NOT_NULL", "OPERATOR_NOT"):
+        encoded = _encode_all(children[:1], bindings, values)
+        if encoded is None:
             return None
-        op = "NOT IN" if otype == "COMPARE_NOT_IN" else "IN"
-        return f"{first} {op} ({', '.join(v for v in values if v)})"
+        first = encoded[0]
+        if otype == "OPERATOR_IS_NULL":
+            return exp.Is(this=first, expression=exp.Null())
+        if otype == "OPERATOR_IS_NOT_NULL":
+            return exp.Not(this=exp.Is(this=first, expression=exp.Null()))
+        return exp.Not(this=exp.Paren(this=first))
+    if otype in ("COMPARE_IN", "COMPARE_NOT_IN"):
+        if len(children) < 2:
+            return None
+        encoded = _encode_all(children, bindings, values)
+        if encoded is None:
+            return None
+        found = exp.In(this=encoded[0], expressions=encoded[1:])
+        return exp.Not(this=found) if otype == "COMPARE_NOT_IN" else found
     return None
 
 
-def _encode_between(expr: dict, bindings: list[str]) -> str | None:
-    inp = _encode(expr.get("input"), bindings)
-    lower = _encode(expr.get("lower"), bindings)
-    upper = _encode(expr.get("upper"), bindings)
-    if inp is None or lower is None or upper is None:
+def _encode_between(expr: dict, bindings: list[str], values: _Values) -> exp.Expr | None:
+    parts = _encode_all([expr.get("input"), expr.get("lower"), expr.get("upper")], bindings, values)
+    if parts is None:
         return None
-    return f"{inp} BETWEEN {lower} AND {upper}"
+    return exp.Between(this=parts[0], low=parts[1], high=parts[2])
 
 
-def _encode_function(expr: dict, bindings: list[str]) -> str | None:
-    name = expr.get("name")
+def _encode_function(expr: dict, bindings: list[str], values: _Values) -> exp.Expr | None:
+    build = _OP_FUNCS.get(expr.get("name", ""))
     children = expr.get("children")
-    if not isinstance(children, list):
+    if build is None or not isinstance(children, list) or len(children) != 2:
+        return None  # arbitrary functions are not safely pushable to a semantic layer
+    args = _encode_all(children, bindings, values)
+    if args is None:
         return None
-    args = [_encode(c, bindings) for c in children]
-    if any(a is None for a in args):
-        return None
-    if name in _OP_FUNCS and len(args) == 2:
-        return f"{args[0]} {_OP_FUNCS[name]} {args[1]}"
-    return None  # arbitrary functions are not safely pushable to a semantic layer
+    return build(args[0], args[1])
 
 
-def _encode_column_ref(expr: dict, bindings: list[str]) -> str | None:
+def _encode_column_ref(expr: dict, bindings: list[str]) -> exp.Expr | None:
     binding = expr.get("binding") or {}
     idx = binding.get("column_index")
     if not isinstance(idx, int) or idx < 0 or idx >= len(bindings):
         return None
-    return _quote_ident(bindings[idx])
+    return exp.column(bindings[idx], quoted=True)
 
 
-def _encode_constant(expr: dict) -> str | None:
+def _encode_constant(expr: dict, values: _Values) -> exp.Expr | None:
     value = expr.get("value")
     # DuckDB constants: {"is_null": bool, "value": <scalar>, "type": {...}}.
     if isinstance(value, dict):
         if value.get("is_null"):
-            return "NULL"
+            return exp.Null()
         value = value.get("value")
-    return _constant_literal(value)
-
-
-def _constant_literal(value: Any) -> str | None:
-    """A DuckDB constant as a literal of the pushed-down DuckDB statement (the dialect's one
-    literal rule); None for a constant kind this pushdown does not carry, which keeps the
-    predicate in DuckDB instead."""
-    from provisa.compiler.sql_literals import sql_literal
-
-    if value is None or isinstance(value, (bool, int, float, str)):
-        return sql_literal(value, "duckdb")
+    if value is None:
+        return exp.Null()
+    if isinstance(value, (bool, int, float, str)):
+        return values.parameter(value)
+    # A constant kind this pushdown does not carry keeps the predicate in DuckDB.
     return None
-
-
-def _quote_ident(name: str) -> str:
-    return '"' + name.replace('"', '""') + '"'

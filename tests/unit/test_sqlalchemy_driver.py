@@ -67,7 +67,7 @@ async def test_write_then_read_roundtrip(tmp_path):
     drv = SQLAlchemyDriver("sqlite")
     await drv.connect("", 0, str(tmp_path / "db.sqlite"), "", "")
     try:
-        await drv.execute_ddl("CREATE TABLE person (id INTEGER, name TEXT)")
+        await drv.execute_ddl(native("CREATE TABLE person (id INTEGER, name TEXT)"))
         # WRITE — the whole point: a mutation reaches the store and commits.
         await drv.execute(_sqlite("INSERT INTO person (id, name) VALUES ($1, $2)", [1, "ada"]))
         await drv.execute(_sqlite("INSERT INTO person (id, name) VALUES ($1, $2)", [2, "grace"]))
@@ -85,7 +85,7 @@ async def test_write_commits_across_connections(tmp_path):
     db = str(tmp_path / "db.sqlite")
     w = SQLAlchemyDriver("sqlite")
     await w.connect("", 0, db, "", "")
-    await w.execute_ddl("CREATE TABLE t (n INTEGER)")
+    await w.execute_ddl(native("CREATE TABLE t (n INTEGER)"))
     await w.execute(_sqlite("INSERT INTO t (n) VALUES ($1)", [42]))
     await w.close()
 

@@ -62,7 +62,7 @@ my_pg_connector:
 | --- | --- | --- |
 | **DataConnectorLink** | `sources[]` | El tipo de origen se infiere de la URL del conector (postgres, mysql, mssql, mongo, clickhouse, snowflake, bigquery). Los detalles de conexión usan marcadores de posición por defecto; use `--source-overrides` para establecer los valores reales. |
 | **ObjectType** | Definiciones de columnas en `tables[]` | Los campos se convierten en columnas. `dataConnectorTypeMapping.fieldMapping` resuelve los nombres de campo de GraphQL a nombres de columna físicos. |
-| **Model** | `tables[]` | Cada Model produce una tabla. `source_id` proviene del conector, `table_name` de la colección. `graphql_type_name` se convierte en `alias`. El subgraph (y por tanto `domain_id`) se deriva del directorio del archivo: el primer componente de directorio bajo la raíz del proyecto. |
+| **Model** | `tables[]` | Cada Model produce una tabla. `source_id` proviene del conector, `table_name` de la colección. `graphql_type_name` se convierte en `alias`. El subgraph (y por tanto `domain_id`) se deriva del directorio del archivo, el primer componente de directorio bajo la raíz del proyecto. |
 | **Relationship** | `relationships[]` | Tipo Object -> `many-to-one`, tipo Array -> `one-to-many`. El mapeo de campos se resuelve mediante la búsqueda de la columna física. |
 | **TypePermissions** | `columns[].visible_to[]` | `allowedFields` determina qué roles pueden ver cada columna. |
 | **ModelPermissions** | `rls_rules[]` | Los predicados de filtro se convierten en cláusulas SQL WHERE. Admite `_eq`, `_neq`, `_gt`, `_lt`, `_gte`, `_lte`, `_in`, `_nin`, `_like`, `_is_null`, `_and`, `_or`, `_not`. Las referencias a variables de sesión se conservan como `${x-hasura-...}`. |
@@ -122,7 +122,7 @@ en el directorio explorado.
 
 ### Descubrimiento de subgraphs {: #subgraph-discovery }
 
-Los subgraphs se derivan de la estructura de directorios: el primer componente de directorio bajo la
+Los subgraphs se derivan de la estructura de directorios. El primer componente de directorio bajo la
 raíz del proyecto se toma como el nombre del subgraph. El campo `subgraph` dentro de los documentos
 HML no se utiliza. Los archivos bajo un directorio `globals/` se asignan al subgraph `globals` y se
 excluyen del descubrimiento de dominios.
@@ -135,7 +135,7 @@ de Model). Si ningún Model usa el ObjectType indicado, la relación se omite en
 ### Alias de columna por todas partes {: #column-aliases-everywhere }
 
 Si su proyecto DDN usa `fieldMapping` de forma extensiva, espere que la mayoría de las columnas tengan
-un `alias` en la salida. Es lo esperado: `name` es la columna física,
+un `alias` en la salida. Es lo esperado. `name` es la columna física,
 `alias` es el nombre GraphQL que usaba su aplicación.
 
 ### Expresiones de agregación {: #aggregate-expressions }

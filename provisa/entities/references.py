@@ -34,7 +34,19 @@ from sqlglot import exp
 #: (never an attribute, which is carried, nor an unmatched row: REQ-2281, amended 2026-12-01; a
 #: candidate too common to merge, REQ-2372). A row locator is never written to a link table
 #: (``build.LOCATOR``, amended 2026-12-02).
-REFERENCE_LINKS = "role <> 'attribute' AND match IN ('exact', 'name', 'candidate', 'fuzzy')"
+#: Built as the tree ``role <> 'attribute' AND match IN (...)`` reads as (REQ-913).
+_REFERENCE_MATCHES = ("exact", "name", "candidate", "fuzzy")
+
+
+def reference_links() -> exp.Expr:
+    """The condition a link table row is one of an entity's references by (see above)."""
+    return exp.And(
+        this=exp.NEQ(this=exp.column("role"), expression=exp.Literal.string("attribute")),
+        expression=exp.In(
+            this=exp.column("match"),
+            expressions=[exp.Literal.string(m) for m in _REFERENCE_MATCHES],
+        ),
+    )
 
 
 @dataclass(frozen=True)
@@ -100,8 +112,6 @@ _READ = (
 def link_read_sql(entity_name: str, domain_id: str) -> str:
     """The governed statement reading entity ``entity_name``'s links in ``domain_id``'s link
     table, one :data:`_READ` row per link, as a reader's query names that table."""
-    import sqlglot
-
     from provisa.compiler.naming import domain_to_sql_name
     from provisa.entities.served import link_table
 
@@ -109,7 +119,7 @@ def link_read_sql(entity_name: str, domain_id: str) -> str:
         exp.select(*(exp.column(c) for c in _READ))
         .from_(exp.table_(link_table(domain_id).alias, db=domain_to_sql_name(domain_id)))
         .where(exp.EQ(this=exp.column("entity"), expression=exp.Literal.string(entity_name)))
-        .where(sqlglot.parse_one(REFERENCE_LINKS, read="postgres"))
+        .where(reference_links())
         .order_by(exp.column("source_table"), exp.column("raw_value"))
         .sql(dialect="postgres")
     )

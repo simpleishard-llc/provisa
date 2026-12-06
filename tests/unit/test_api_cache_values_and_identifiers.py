@@ -149,10 +149,25 @@ async def test_promotion_target_is_a_quoted_schema_qualified_name(monkeypatch):
     assert targets == ['org_a_api_cache."r_0123"', '"s""; x"."t""; y"']
 
 
+def _no_parse(monkeypatch):
+    """Any SQLGlot parse from here on fails the test (REQ-913: the read is built as a tree)."""
+    import sqlglot.parser
+
+    def _refused(*_args, **_kwargs):
+        raise AssertionError("SQL text was parsed")
+
+    monkeypatch.setattr(sqlglot.parser.Parser, "parse", _refused)
+    monkeypatch.setattr(sqlglot.parser.Parser, "parse_into", _refused)
+
+
 async def test_a_joins_key_read_goes_through_the_pipeline_with_its_names_quoted(monkeypatch):
     """REQ-1986: the keys a join gives a parameter are read through the one pipeline as the role
     (the parent lookup hydration made on the tenant plane is gone): the binder's read, each
-    governed relation in it named again as its registered table, every name an identifier."""
+    governed relation in it named again as its registered table, every name an identifier.
+    REQ-913: the binder's read is a tree and the registered table is built as one; nothing is
+    parsed, and the binder's own tree is left as it was."""
+    import sqlglot
+
     from provisa.api.data import materialization
     from provisa.compiler.nf_extractor import JoinKey
     from provisa.pgwire import _pipeline
@@ -168,25 +183,46 @@ async def test_a_joins_key_read_goes_through_the_pipeline_with_its_names_quoted(
 
     monkeypatch.setattr(_pipeline, "_govern_and_route", _govern)
     monkeypatch.setattr(_pipeline, "_execute_plan", _execute)
-    monkeypatch.setattr(
-        "provisa.compiler.sql_rewrite.semantic_ref", lambda meta: '"s;x"."pa""rent"'
+    parent = SimpleNamespace(
+        table_name='pa"rent', schema_name="s;x", display_name='pa"rent', domain_id="s;x"
     )
-    parent = SimpleNamespace(table_name='pa"rent', schema_name="s;x")
     ctx = SimpleNamespace(tables={"parent": parent})
-    query = (
+    query = sqlglot.parse_one(
         'SELECT DISTINCT "p"."jo""in" AS "key" FROM (SELECT "p"."jo""in" AS "jo""in" '
-        'FROM "pg"."s;x"."pa""rent" AS "p") AS p WHERE p."jo""in" > 3'
+        'FROM "pg"."s;x"."pa""rent" AS "p") AS p WHERE p."jo""in" > 3',
+        dialect="postgres",
     )
+    written = query.sql(dialect="postgres")
+    join = JoinKey(query, "parent.join")
+    _no_parse(monkeypatch)
 
-    keys = await materialization._join_keys(JoinKey(query, "parent.join"), ctx, "analyst")
+    keys = await materialization._join_keys(join, ctx, "analyst")
 
     assert keys == [1, 2]
     assert governed == [
         (
-            'SELECT DISTINCT "p"."jo""in" AS "key" FROM "s;x"."pa""rent" AS "p" WHERE p."jo""in" > 3',
+            'SELECT DISTINCT "p"."jo""in" AS "key" FROM "s_x"."pa""rent" AS "p" WHERE p."jo""in" > 3',
             "analyst",
         )
     ]
+    assert join.query.sql(dialect="postgres") == written
+
+
+def test_a_feeds_argument_read_is_built_as_a_tree(monkeypatch):
+    """REQ-2099, REQ-913: the distinct argument sets a relationship feeds are read by a SELECT
+    DISTINCT built as a tree, each source column under its parameter's name, every name an
+    identifier; nothing is parsed."""
+    from provisa.api.data import materialization
+
+    source = SimpleNamespace(display_name='cu"st', domain_id="sales-eu")
+    feed = materialization._Feed("rel", {"customer_id": "id", 'pl"an': "plan"}, source)
+    _no_parse(monkeypatch)
+
+    read = materialization._fed_argument_read(feed)
+
+    assert read.sql(dialect="postgres") == (
+        'SELECT DISTINCT "id" AS "customer_id", "plan" AS "pl""an" FROM "sales_eu"."cu""st"'
+    )
 
 
 @pytest.mark.parametrize("make_session", [_duckdb_engine_session, _duckdb_broker_session])

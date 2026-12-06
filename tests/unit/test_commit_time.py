@@ -141,8 +141,8 @@ def _reads(monkeypatch, table, *, keeps: bool) -> str:
     state = SimpleNamespace(source_pools=_Pools(), source_dialects={"pg": "postgres"})
     engine = SimpleNamespace(dialect="duckdb")
     source = SourceRowLoader(engine).replica_source(state, _pg(), table, [])
-    if hasattr(source, "_projection"):  # read through the engine
-        return f"SELECT {source._projection} FROM {source._ref}"
+    if hasattr(source, "statement"):  # read through the engine
+        return source.statement().sql(dialect="duckdb")
     source._open()
     return seen[0]
 

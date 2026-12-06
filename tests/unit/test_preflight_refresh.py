@@ -61,11 +61,8 @@ class _Engine(RendersTrees):
     # The engine seam names its SQL dialect; refresh resolves a view's settings in it.
     dialect = "duckdb"
 
-    def engine_physical(self, sql):
-        return sql
-
-    def address_replicas(self, sql):
-        return sql  # this stand-in's tables are all read where the statement names them
+    def engine_physical(self, tree) -> str:
+        return tree.sql(dialect="postgres")
 
     async def execute_engine(self, sql, *a, **k):
         self.sqls.append(sql)

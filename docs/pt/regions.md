@@ -1,16 +1,14 @@
 # Regiões {: #regions }
 
-O Provisa oferece duas primitivas para posicionar dados: uma **região** e a **atribuição de região**, ou seja, criar uma região e atribuir uma tabela a ela. Nenhuma das duas é, por si só, uma política. O uso que você faz delas se divide em três grupos:
+Uma região é uma definição lógica e um cluster vinculado a ela. O cluster tem seu próprio motor e seus próprios armazenamentos; a definição diz para que serve a região.
 
-- **Desempenho.** A latência até quem lê, quão recente é a cópia, e a adequação do motor: onde fica o seu data center, que tipo de armazenamento ele lê, quanta CPU e memória ele tem.
-- **Custo.** Onde o trabalho roda e sobre o quê: hardware próprio ou nuvem, um motor grande ou um pequeno, e o que custa mover dados entre lugares (egress).
-- **Soberania.** Quem controla os dados e para onde eles podem ir: as regras de residência da lei (onde dados pessoais podem ser processados e onde podem ser armazenados) e as linhas de controle próprias de uma organização, como uma unidade de negócio ou uma subsidiária que mantém seus dados e sua infraestrutura sob o próprio controle.
+Fontes, tabelas, relacionamentos, funções, regras de linha e de coluna, visões e configurações de frescor são declaradas uma vez e são as mesmas em todas as regiões. Motor e armazenamentos são por região.
 
-A mecânica é a mesma para os três. Só mudam as regras que você escreve por cima.
+A atribuição de região vincula uma tabela a um cluster específico. A réplica dela é construída e atualizada ali, e as leituras de outras regiões passam por essa réplica. As regras de linha e de coluna que você escreve decidem o que quem lê em outras regiões pode ver.
 
 ## Uma região é um motor com seus armazenamentos em um lugar {: #a-region-is-an-engine-and-its-stores-in-a-place }
 
-Uma região é um lugar onde o Provisa trabalha e guarda o que o trabalho deixa. Cada região tem seu próprio motor e seus próprios armazenamentos.
+Cada região guarda seus dados em seis papéis de armazenamento.
 
 | Armazenamento | O que guarda |
 | --- | --- |
@@ -21,15 +19,39 @@ Uma região é um lugar onde o Provisa trabalha e guarda o que o trabalho deixa.
 | `state` | Estado de construção e de atualização |
 | `record` | O registro de cada requisição atendida aqui |
 
-Um único modelo governa todas as regiões. Fontes, tabelas, relacionamentos, funções, regras de linha e de coluna, visões e configurações de frescor são declaradas uma vez, em um armazenamento de modelo, e todas as regiões servem esse mesmo modelo, de modo que as definições não podem divergir entre regiões. Uma mudança chega a cada região pelo mesmo carimbo, e cada região então converge para ela.
+Uma mudança no modelo chega a cada região pelo mesmo carimbo. Cada região então converge para ela no seu próprio ritmo.
 
-A plataforma declara as regiões físicas em que seus nós rodam, com o endereço em que cada região responde. O modelo de cada organização escolhe quais dessas regiões usa e nomeia seu próprio armazenamento para cada papel em cada região. Um nó inicia em uma região com `provisa run --region <id>` e atende essa região para cada organização que a escolhe. Com regiões declaradas, um nó iniciado sem `--region` se recusa a iniciar e lista as regiões que poderia atender.
+## Declarando e atribuindo regiões {: #declaring-and-assigning-regions }
+
+As **regiões da plataforma** são declaradas na página Platform pelo admin da plataforma. Cada região tem um `id`, uma `description`, um ou mais `purposes` e uma lista opcional de `data_addresses` para o seletor de nó de dados da UI (tratado abaixo). O id é em minúsculas e tem até 40 caracteres. A descrição e as finalidades aparecem onde quer que a região seja listada, na UI e nas mensagens de erro.
+
+Cinco finalidades descrevem por que uma região existe:
+
+| Finalidade | Significado |
+| --- | --- |
+| `residency` | Os dados devem ficar em uma jurisdição específica |
+| `workload` | Separa uma categoria de carga de trabalho das demais |
+| `latency` | Colocada perto de usuários ou fontes para um tempo de resposta menor |
+| `resilience` | Um local de failover ou de recuperação |
+| `dedicated` | Infraestrutura reservada para uma organização, para a sua própria soberania |
+
+Use esses valores para descrever para que serve cada região. As regras de linha e de coluna que você escreve são onde a distinção vive; as regiões `residency` e `workload` roteiam e armazenam de forma idêntica.
+
+As **regiões da organização** são concedidas pelo admin da plataforma, também na página Platform. O admin da plataforma concede uma ou mais regiões da plataforma a uma organização e define o armazenamento de cada papel em cada região concedida. Toda organização nova recebe uma concessão padrão, então uma organização de autoatendimento começa com uma região funcional sem nenhuma configuração manual.
+
+O admin da organização vê suas regiões e seus armazenamentos somente para leitura em **Admin > Regions**. Dentro dessas regiões concedidas, o admin da organização pode definir onde tabelas e fontes são atribuídas, e pode configurar concessões `data_residency` em funções e a região padrão para objetos recém-registrados.
+
+Um nó inicia em uma região com `provisa run --region <id>` e atende essa região para cada organização que a usa. Com regiões declaradas, um nó iniciado sem `--region` se recusa a iniciar e imprime os ids de região disponíveis.
 
 ```yaml
 platform:
   regions:
-    - { id: eu, address: "https://eu.provisa.example" }
-    - { id: us, address: "https://us.provisa.example" }
+    - id: eu
+      description: "EU data residency cluster, Frankfurt"
+      purposes: [residency, latency]
+    - id: us
+      description: "US operations cluster, Virginia"
+      purposes: [workload, latency]
 
 stores:
   - { id: eu_engine, url: "${secret:eu-trino-url}", kind: trino }
@@ -44,15 +66,42 @@ regions:
   - { id: us, engine: us_engine, replicas: us_data, views: us_data, cache: us_cache, state: us_data, record: us_data }
 ```
 
-Ao ser carregada, a configuração é recusada, com o motivo nomeado, se as regiões não se encaixam. Uma região precisa nomear um armazenamento declarado para cada papel. Seus `replicas` e `views` precisam ser o mesmo armazenamento, e seu armazenamento de motor precisa nomear um `kind` de motor. Com mais de uma região de plataforma, um arquivo de motor embutido é recusado, porque as outras regiões não conseguem alcançá-lo.
+Ao ser carregada, a configuração é recusada, nomeando o problema, se as regiões não se encaixam. Uma região precisa nomear um armazenamento declarado para cada papel. Seus `replicas` e `views` precisam ser o mesmo armazenamento, e seu armazenamento de motor precisa nomear um `kind` de motor. Com mais de uma região de plataforma, um arquivo de motor embutido é recusado porque as outras regiões não conseguem alcançá-lo.
 
-Várias regiões podem compartilhar uma instância de banco de dados, um Redis ou um bucket de armazenamento de objetos. Tudo o que uma região guarda leva a região no nome, então seus armazenamentos não colidem.
+Várias regiões podem compartilhar o mesmo banco de dados ou armazenamento de objetos. Todo esquema e toda chave que uma região guarda leva a região, então os armazenamentos não colidem.
 
-Uma implantação que não declara regiões tem uma região implícita e não mostra região em lugar nenhum. Não há campo de região nem opção `--region`, e uma configuração que nomeia uma região é recusada.
+Uma implantação que não declara regiões tem uma região implícita e não mostra regiões em lugar nenhum. Nenhum campo de região aparece na UI e nenhuma opção `--region` é necessária. Uma configuração que nomeia uma região é recusada.
+
+**Em um sandbox de demonstração** a página Platform fica visível e somente para leitura, com uma nota explicando que as regiões não podem ser alteradas ali. Abra-a para ver como as regiões são definidas antes das consultas de residência.
+
+## Admin > Federation {: #admin-federation }
+
+Quando uma organização usa regiões, **Admin > Federation** mostra uma aba por região. Cada aba é o formulário de configuração do motor do armazenamento de motor dessa região. Sem regiões, a página não tem abas e edita o único motor como antes.
+
+## Para onde a UI de administração de um coordenador envia as requisições de dados {: #where-a-coordinators-admin-ui-sends-data-requests }
+
+Um nó iniciado com `provisa run --mode coordinator` atende a UI de administração, mas nenhuma requisição de dados. Uma UI que ele atende envia, portanto, toda requisição de dados (tudo sob `/data`) a um nó de dados que você escolhe, levando junto o seu login. Escolha-o em **Data node** na barra de navegação. O menu lista os endereços que o coordenador oferece para a região da organização, e você pode digitar outro endereço `http` ou `https` no lugar. A sua escolha é mantida neste navegador para a organização. Uma UI atendida por um nó `every`, o modo padrão, envia as requisições de dados ao seu próprio endereço e não mostra o menu **Data node**.
+
+Liste os endereços a oferecer em cada região da plataforma como `data_addresses`. Cada um é uma URL `http` ou `https` absoluta, sem query string, como um balanceador de carga ou o endereço de um único nó.
+
+```yaml
+platform:
+  regions:
+    - id: eu
+      description: "EU data residency cluster, Frankfurt"
+      purposes: [residency, latency]
+      data_addresses:
+        - "https://data.eu.provisa.example"
+        - "https://eu-node-2.provisa.example:8001"
+```
+
+Uma região sem endereços declarados oferece em seu lugar os seus nós `query` e `every` ao vivo registrados. Cada nó é listado em seu `PROVISA_NODE_URL`; nós sem um não são oferecidos. Em uma implantação sem regiões declaradas, o coordenador oferece os próprios nós da mesma forma.
+
+As requisições de dados então passam de um endereço para outro. Um nó de dados responde ao preflight de origem cruzada do navegador antes de verificar o login, e as suas recusas continuam legíveis entre origens.
 
 ## Atribuição de região: uma tabela nomeia sua região de origem {: #region-homing-a-table-names-its-home }
 
-Uma tabela pode nomear uma das regiões da sua organização como região de origem. Essa é a única região que constrói e atualiza sua réplica, e a única que pode mantê-la quente. Todas as outras regiões leem a tabela a partir da réplica da região de origem, no local, no endereço que o modelo dá. As regras de linha e de coluna de quem lê entram nessa instrução, então a filtragem acontece na região de origem e só atravessa o que quem lê pode ver.
+Uma tabela pode nomear uma das regiões da sua organização como região de origem. Só a região de origem constrói e atualiza a réplica da tabela, e só ela pode mantê-la quente. A partir de todas as outras regiões, as leituras vão para a réplica da região de origem, no endereço de armazenamento que o modelo nomeia. As regras de linha e de coluna de quem lê entram nessa instrução; a filtragem acontece na região de origem, e só atravessa o que quem lê pode ver.
 
 ```yaml
 tables:
@@ -62,59 +111,57 @@ tables:
     region: eu
 ```
 
-Algumas consequências:
+Algumas consequências decorrem disso:
 
-- Nenhuma outra região lê a fonte da tabela; elas leem só a réplica da região de origem. Uma fonte que você replica para protegê-la de carga continua protegida.
-- Se a réplica não foi construída ou a região de origem não está acessível, a requisição é recusada, nomeando a região de origem. A fonte não é lida ao vivo em seu lugar.
-- Uma tabela atribuída que não é replicada, com `replicate` Never ou uma configuração que ainda não pediu uma cópia, é lida ao vivo da sua fonte por todas as regiões, como qualquer tabela não replicada.
+- Nenhuma outra região lê a fonte da tabela; elas leem só a réplica da região de origem. As fontes replicadas para protegê-las de carga continuam protegidas.
+- Quando a réplica não foi construída ou a região de origem não está acessível, a requisição é recusada, nomeando a região de origem. Só a réplica da região de origem pode responder à leitura.
+- Uma tabela atribuída com `replicate` Never é lida ao vivo da sua fonte por todas as regiões, como qualquer tabela não replicada.
 - A contagem quente de uma tabela é só o tráfego da sua região de origem.
-- Uma visão materializada também pode nomear uma região. Ela é então construída só ali, e todas as outras regiões leem essa cópia, exatamente como para uma tabela atribuída.
+- Uma visão materializada também pode nomear uma região. Ela é então construída só ali, e todas as outras regiões leem essa cópia da mesma forma.
 
-Uma região que lê a réplica de outra precisa de um motor capaz de lê-la: `duckdb`, `motherduck`, `pg`, `trino` ou `trino-byo`. O armazenamento `replicas` da região de origem precisa ser um servidor PostgreSQL. A configuração nomeia ambos quando não se encaixam.
+Para ler a réplica de outra região, o motor da região deve ser `duckdb`, `motherduck`, `pg`, `trino` ou `trino-byo`. O armazenamento `replicas` da região de origem precisa ser um servidor PostgreSQL. A configuração nomeia ambos quando não se encaixam.
 
-Uma fonte também pode nomear uma região, mas essa região só preenche o formulário quando você registra uma nova tabela da fonte. Ela não decide nada sobre onde os dados ficam, e mudá-la depois não move nenhuma tabela.
+Uma fonte pode ter um nome de região. Essa região pré-preenche o formulário quando você registra uma nova tabela, e é só isso que ela faz. Mudá-la depois não move nenhuma tabela existente.
 
 ## Tabelas sem região são copiadas onde são lidas {: #unhomed-tables-are-copied-where-they-are-read }
 
-Uma tabela que não nomeia região pode ser copiada em todas as regiões. Quando sua configuração `replicate` pede uma cópia, a região a que quem lê se conectou constrói uma no próprio armazenamento. Uma visão materializada que não nomeia região é construída em todas as regiões, cada cópia no armazenamento de visões daquela região.
+Uma tabela que não nomeia região pode ser copiada em todas as regiões. Quando sua configuração `replicate` pede uma cópia, a região a que quem lê se conectou constrói uma no próprio armazenamento. Nas visões materializadas que não nomeiam região, cada região constrói a própria cópia no seu armazenamento de visões.
 
-Acrescentar uma região significa, portanto, mais cópias e mais trabalho de atualização. Nunca significa mais governança. Um modelo governa todas as cópias, e as mesmas regras de linha e de coluna valem em todas as regiões. A construção de uma visão em uma região é governada como o administrador da organização agindo naquela região, então a cópia de cada região contém o que pode ser guardado ali.
+Cada região constrói as visões materializadas como o administrador da organização agindo naquela região. Assim, a cópia de cada região contém só o que um administrador ali pode ver.
 
-## Três motivos para usar regiões {: #three-reasons-to-use-regions }
+## Por que usar regiões {: #why-use-regions }
 
 ### Desempenho {: #performance }
 
-Regiões usadas só por desempenho não declaram regras entre regiões. As tabelas, as funções e as regras são as que você escreveria para uma única região, e a atribuição de região decide onde o trabalho acontece:
+Para desempenho, não declare regras entre regiões. O modelo é o mesmo de uma única região; a atribuição de região decide onde o trabalho acontece.
 
-- **Latência.** Quem lê se conecta à região próxima, cujo motor, cache e cópias são locais para essa pessoa.
+- **Latência.** Quem lê se conecta à região próxima; o motor dela e as cópias locais respondem rápido.
 - **Frescor.** Uma tabela atribuída onde ela muda é atualizada ali, perto da sua fonte.
-- **Adequação do motor.** Cada região roda seu próprio motor, então você pode ajustar um motor a um lugar: o data center em que ele fica, o armazenamento que ele lê, e a CPU e a memória que ele tem.
+- **Adequação do motor.** Cada região roda seu próprio motor. Ajuste-o ao seu data center e ao seu perfil de hardware.
+- **Escala.** Duas regiões idênticas em data centers diferentes, sem atribuir tabelas, atendem cada uma os usuários mais próximos e dividem a carga.
 
-**Exemplo: duas regiões idênticas.** Declare `east` e `west` em dois data centers, cada uma com o mesmo tipo de motor e os mesmos tipos de armazenamento, e não atribua nenhuma tabela. Cada região atende quem lê mais perto dela: constrói as próprias cópias do que leem e guarda as respostas em cache. As duas podem ficar atrás de um balanceador de carga e dividir a carga. Há um único cronograma de atualização, o do modelo, e as duas regiões começam a atualizar suas cópias por ele, mas seus motores podem não terminar no mesmo tempo. Em um dado momento, então, não há garantia de que as duas estejam no mesmo estado, e quem lê e passa de uma região para a outra pode ver dados de frescor diferente. O Provisa não move um cliente para a outra região quando uma para; para onde um cliente vai é decisão do balanceador de carga.
+**Exemplo: duas regiões idênticas.** Declare `east` em US-East-1 e `west` em US-West-2, ambas rodando Trino sobre armazenamento de objetos. Cada região atende quem lê mais perto dela. Ela constrói as próprias cópias e guarda as respostas em cache. Há um único cronograma de atualização; as duas regiões começam a atualizar por ele, mas seus motores podem não terminar ao mesmo tempo. Em um dado momento não há garantia de que as duas estejam no mesmo estado; quem lê e passa de uma região para a outra pode ver dados de frescor diferente. O failover entre regiões é trabalho do balanceador de carga.
 
 ### Custo {: #cost }
 
-Regiões de custo também não declaram regras entre regiões. Elas levam o trabalho para onde é mais barato rodá-lo:
-
-- **Hardware próprio e nuvem.** Mantenha uma região no local, em hardware que você já tem, para as tabelas e os leitores que estão ali, e rode outra região na nuvem para o resto.
-- **Tamanho do motor.** Rode um motor grande em uma região para trabalho pesado ocasional e um pequeno em outra para as leituras do dia a dia. Quem lê escolhe a região pelo endereço.
-- **Egress.** Quem lê em outras regiões recebe só as linhas filtradas da réplica de uma tabela atribuída, e uma tabela grande atribuída a uma região não é copiada em todas as regiões.
+Regiões de custo também não carregam regras entre regiões. Mantenha uma região no local para as tabelas e os leitores que estão ali e rode outra na nuvem para o resto. Ou rode um motor grande em uma região para trabalho pesado ocasional e um pequeno em outra para as leituras do dia a dia; quem lê escolhe pelo endereço de dados a que se conecta. Atribuir uma tabela grande a uma região evita copiá-la em todo lugar. Quem lê em outras regiões recebe só as suas linhas filtradas da réplica de origem.
 
 ### Soberania {: #sovereignty }
 
-Regiões usadas por soberania declaram, sim, regras entre regiões, seja o motivo a lei ou a organização: uma subsidiária que atribui suas tabelas à própria região as faz processar e armazenar na própria infraestrutura, e decide por meio dessas regras o que o resto do grupo lê. São regras comuns de linha e de coluna, escritas sobre atributos que dizem onde está quem lê, ou o nó que faz o trabalho:
+As regiões de soberania carregam, sim, regras entre regiões. Uma subsidiária atribui suas tabelas à própria região, mantendo-as processadas e armazenadas na própria infraestrutura. O que o resto do grupo lê é controlado por regras comuns de linha e de coluna, escritas sobre atributos que dizem onde está quem lê, ou o nó que faz o trabalho.
 
-- `current_setting('provisa.region')` é a região do nó que responde à requisição, quando a plataforma declara regiões. Um filtro de linha escrito sobre ele mantém as linhas de uma região naquela região.
-- O atributo `region` de um membro faz com que ele detenha as funções derivadas `region` e `region__<value>`, então uma entrada de máscara ou de concessão pode nomear `analyst+region__eu`. O trabalho em segundo plano do próprio nó carrega sua região da mesma forma. Veja [Funções: concedidas, derivadas e meta](security.md#roles-granted-derived-and-meta).
+`current_setting('provisa.region')` é a região do nó que responde à requisição, quando a plataforma declara regiões. Um filtro de linha escrito sobre ele mantém as linhas de uma região naquela região.
 
-Junto com a atribuição, essas regras decidem o que atravessa uma fronteira. Os dados pessoais de uma tabela atribuída são armazenados e processados na sua região de origem, e quem lê em outro lugar recebe só o que suas regras permitem, filtrado na origem. Uma visão sem região construída em cada região contém o que um administrador daquela região pode ver, então a cópia de uma região pode incluir linhas que a cópia de outra região deixa de fora.
+O atributo `region` de um membro faz com que ele detenha as funções derivadas `region` e `region__<value>`. Uma entrada de máscara ou de concessão pode exigir `analyst+region__eu`. O trabalho em segundo plano do próprio nó carrega sua região da mesma forma. Veja [Funções: concedidas, derivadas e meta](security.md#roles-granted-derived-and-meta).
+
+Para uma tabela atribuída, os dados pessoais são armazenados e processados na região de origem, e quem lê em outro lugar recebe só o que suas regras permitem, filtrado na origem. Para uma visão sem região, a cópia de cada região contém o que um administrador daquela região pode ver. As cópias podem diferir. Dados permitidos em uma jurisdição podem não poder ser mantidos em outra; a cópia da região da UE de uma visão agregada pode legitimamente devolver números diferentes dos da região dos EUA.
 
 ## Quem pode atribuir uma tabela {: #who-may-home-a-table }
 
-Definir, mudar ou remover a região de uma tabela, de uma fonte ou de uma visão materializada move dados através de uma fronteira. Exige o direito `data_residency` além de ser dono do objeto pelo seu domínio. A concessão nomeia os valores que cobre: as regiões da organização e "sem região". Mover um objeto entre duas regiões exige uma concessão que cubra as duas. Um salvamento fora da concessão é recusado, nomeando o valor não coberto.
+Mudar a região de origem de qualquer objeto registrado exige o direito `data_residency` além de ser dono do objeto pelo seu domínio. A concessão lista as regiões da organização a que se aplica, e se cobre também "sem região". Uma mudança entre duas regiões específicas exige uma concessão que cubra as duas, e um salvamento fora da concessão é recusado, nomeando o valor não coberto.
 
 O direito existe só quando a plataforma declara regiões. A propriedade do domínio continua decidindo quem pode editar todo o resto do objeto. Uma região não confere direito próprio; uma organização que quer que as tabelas de uma região sejam administradas pelas pessoas daquela região dá a elas domínios próprios.
 
-Você também pode pôr uma tabela ou visão em **rascunho**. Um rascunho fica fora de serviço e não é oferecido a nenhum leitor. Uma tabela registrada pela administração começa como rascunho. O responsável só pode pré-visualizá-la nos nós da região que ela nomeia ou, se ela não nomeia nenhuma, onde ele estiver. A cópia que essa pré-visualização grava fica nessa região, pronta para a liberação da tabela. Qualquer cópia que outra região tenha de antes de a região da tabela ser definida ou mudada é retirada e removida, como numa tabela publicada. O rascunho também dá a uma mudança entre regiões um intervalo limpo, sem a tabela ser servida em lugar nenhum: o lado da primeira região a põe em rascunho, e o titular da segunda região a assume definindo a sua região.
+Você também pode pôr uma tabela ou visão em **rascunho**. Um rascunho fica fora de serviço e nenhum leitor o recebe. Uma tabela registrada pela administração começa como rascunho. A pré-visualização roda na região de origem da tabela. As tabelas sem região são pré-visualizadas onde o responsável estiver. A cópia que essa pré-visualização grava fica nessa região, pronta para a liberação da tabela. Quando a região de uma tabela muda, toda cópia que outra região construiu antes da mudança é retirada e removida. O rascunho dá a uma mudança entre regiões um intervalo limpo. O lado da primeira região a põe em rascunho. O titular da segunda região a assume definindo a sua região, e a tabela não é servida em lugar nenhum entre os dois momentos.
 
 Veja também a [demo de duas regiões](regions-demo.md).

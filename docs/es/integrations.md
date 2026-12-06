@@ -14,11 +14,11 @@
 
 ---
 
-## pgwire — Driver nativo de PostgreSQL {: #pgwire-native-postgresql-driver }
+## pgwire: driver nativo de PostgreSQL {: #pgwire-native-postgresql-driver }
 
 Provisa implementa el protocolo de cable de PostgreSQL (versión de protocolo 3.0). Cualquier cliente que hable PostgreSQL se conecta sin un driver personalizado.
 
-Actívelo estableciendo `PROVISA_PGWIRE_PORT` (por ejemplo, `5433`) antes de iniciar Provisa. Está deshabilitado cuando no se establece o es `0`.
+Actívelo estableciendo `PROVISA_PGWIRE_PORT` (por ejemplo, `5433`) antes de iniciar Provisa. Queda deshabilitado cuando no se establece o es `0`.
 
 ### ¿Por qué pgwire en lugar de JDBC? {: #why-pgwire-instead-of-jdbc }
 
@@ -63,7 +63,7 @@ La tabla completa de interfaz × método está en el [Modelo de seguridad](secur
 ### Limitaciones {: #limitations }
 
 - Solo SQL. GraphQL y Cypher no se aceptan sobre pgwire.
-- No es de solo lectura. Las filas de las tablas registradas se escriben con `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `TRUNCATE` y `COPY ... FROM STDIN`, cada una admitida por el derecho `write` del rol, sus concesiones de columnas y su filtro de filas; consulte [Escrituras de datos](pgwire.md#data-writes-insert-update-delete-merge-copy-from-stdin).
+- No es de solo lectura. Las filas de las tablas registradas se escriben con `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `TRUNCATE` y `COPY ... FROM STDIN`, cada una admitida por el derecho `write` del rol, sus restricciones de escritura y su filtro de filas; consulte [Escrituras de datos](pgwire.md#data-writes-insert-update-delete-merge-copy-from-stdin).
 - Sin definiciones: `CREATE`, `ALTER` y `DROP` se rechazan con SQLSTATE 0A000, salvo la tabla temporal propia de una sesión; consulte [Definiciones](pgwire.md#definitions-create-alter-drop). `COPY ... TO STDOUT` exporta en `text`, `csv` y `binary`; `COPY ... FROM STDIN` lee `text` y `csv`.
 - Las consultas a `information_schema` y `pg_catalog` se interceptan y se responden desde un shim de catálogo DuckDB, así que las herramientas de descubrimiento de esquemas funcionan correctamente.
 
@@ -73,9 +73,9 @@ La tabla completa de interfaz × método está en el [Modelo de seguridad](secur
 
 El driver JDBC de Provisa usa Arrow Flight como transporte subyacente. Es la vía recomendada para herramientas de BI con un asistente de conexión JDBC.
 
-Las consultas se ejecutan sobre Arrow Flight siempre que el puerto Flight responda al abrir la conexión, y los resultados llegan por lotes con sus tipos de columna. Se toma como puerto Flight el que está junto al puerto HTTP (8815 junto a 8001); defina la propiedad `flight_port` cuando no sea así. Si el puerto Flight no es accesible al conectar, la conexión usa la API HTTP para sus consultas y lo registra en INFO. Una vez que una conexión está en Flight, un error del servidor (una credencial rechazada, un rol que el usuario no tiene, una sentencia fallida) se lanza a quien llama con el mensaje del servidor; no se reintenta por HTTP.
+Las consultas se ejecutan sobre Arrow Flight siempre que el puerto Flight responda al abrir la conexión, y los resultados llegan por lotes con sus tipos de columna. Se toma como puerto Flight el que está junto al puerto HTTP (8815 junto a 8001); defina la propiedad `flight_port` cuando no sea así. Si el puerto Flight no es accesible al conectar, la conexión usa la API HTTP para sus consultas y lo registra en INFO. Una vez que una conexión está en Flight, un error del servidor, como una credencial rechazada, un rol que el usuario no tiene o una sentencia fallida, se lanza a quien llama con el mensaje del servidor; no se reintenta por HTTP.
 
-La exploración del esquema (`getTables`, `getColumns`, claves primarias y foráneas) se lee del mismo puerto Flight, con la credencial con la que se inició sesión: el controlador lista el catálogo del rol con el que actúa, así que no aparece una tabla o columna que no se conceda a ese rol. Tampoco se lista una clave que remite a una tabla o columna no concedida al rol. En una conexión cuyo puerto Flight no era accesible al conectar, el controlador lee el mismo catálogo por HTTP (`GET /data/catalog`): el servidor construye ambos listados con una sola función, así que las tablas, los nombres de columna, los tipos y las claves no dependen de qué puerto respondió.
+La exploración del esquema (`getTables`, `getColumns`, claves primarias y foráneas) se lee del mismo puerto Flight, con la credencial con la que se inició sesión. El controlador lista el catálogo del rol con el que actúa, así que no aparece una tabla o columna que no se conceda a ese rol. Tampoco se lista una clave que remite a una tabla o columna no concedida al rol. En una conexión cuyo puerto Flight no era accesible al conectar, el controlador lee el mismo catálogo por HTTP (`GET /data/catalog`). El servidor construye ambos listados con una sola función, así que las tablas, los nombres de columna, los tipos y las claves no dependen de qué puerto respondió.
 
 ### Conexión {: #connection }
 
@@ -105,7 +105,7 @@ La autenticación usa las propiedades JDBC estándar `user` / `password`. El con
 3. URL: `jdbc:provisa://localhost:8815`
 4. Ingrese su nombre de usuario y contraseña en la pestaña de autenticación
 
-**Power BI** — use la puerta de enlace ODBC con el puente Provisa JDBC-ODBC (incluido en el instalador).
+**Power BI.** Use la puerta de enlace ODBC con el puente Provisa JDBC-ODBC (incluido en el instalador).
 
 ---
 
@@ -208,7 +208,7 @@ spark = SparkSession.builder \
 
 ## Protobuf gRPC (puerto 50051) {: #protobuf-grpc-port-50051 }
 
-Ruta de servicio a servicio. Provisa genera un `.proto` por rol y lo regenera cada vez que cambia el modelo o el rol, y cada rol ve solo las tablas y columnas a las que tiene acceso. El servicio tiene una RPC por cada tabla en la raíz del esquema del rol; las tablas relacionadas se alcanzan a través de sus relaciones, como en GraphQL.
+Esta es la ruta de servicio a servicio. Provisa genera un `.proto` por rol y lo regenera cada vez que cambia el modelo o el rol, y cada rol ve solo las tablas y columnas a las que tiene acceso. El servicio tiene una RPC por cada tabla en la raíz del esquema del rol; las tablas relacionadas se alcanzan a través de sus relaciones, como en GraphQL.
 
 Descargue el proto de su rol:
 
@@ -222,7 +222,7 @@ Use `grpc_server_reflection` para descubrir el esquema de forma programática. L
 grpcurl -plaintext -H 'x-provisa-role: analyst' localhost:50051 list
 ```
 
-Cada RPC debe llevar una credencial en la clave de metadatos `authorization`: un token del proveedor o un token de acceso personal. `x-provisa-role` solicita un rol del conjunto permitido de la identidad; no es una credencial ni lo fue nunca. Se admiten certificados de cliente. Consulte el [Modelo de seguridad](security.md#surfaces-and-credentials).
+Cada RPC debe llevar una credencial en la clave de metadatos `authorization`: un token del proveedor o un token de acceso personal. `x-provisa-role` solicita un rol del conjunto permitido de la identidad; no es una credencial. Se admiten certificados de cliente. Consulte el [Modelo de seguridad](security.md#surfaces-and-credentials).
 
 Las consultas en streaming emiten un mensaje por fila; las mutaciones son unarias.
 
@@ -251,7 +251,7 @@ Cuando un comando declara un `return_schema` (JSON Schema con `type: array, item
 | GraphQL | `kind=query` → campo Query; `kind=mutation` → campo Mutation; con prefijo de dominio cuando `domain_prefix: true` | `{ ps__random_grpc_set { id region amount } }` |
 | pgwire / Arrow Flight / MCP `run_sql` | `SELECT * FROM fn(args)` o `SELECT fn(args)` | `SELECT * FROM random_grpc_set()` |
 | Cypher HTTP (`POST /data/cypher`) | `CALL fn(args) YIELD cols` | `CALL random_grpc_set() YIELD id, region, amount` |
-| Bolt (Neo4j Browser / driver) | `CALL fn(args)` — los argumentos posicionales se asignan a los nombres de argumento declarados | `CALL random_grpc_set()` |
+| Bolt (Neo4j Browser / driver) | `CALL fn(args)`; los argumentos posicionales se asignan a los nombres de argumento declarados | `CALL random_grpc_set()` |
 | Provisa gRPC (puerto 50051) | Unario `CallCommand(CommandRequest{name, args_json})` → `CommandResponse{rows_json}` | `grpcurl -d '{"name":"random_grpc_set","args_json":"{}"}' ... ProvisaService/CallCommand` |
 
 El campo `kind` controla únicamente la ubicación en GraphQL. Las superficies SQL, Cypher, Bolt y gRPC aceptan por igual comandos `query` y `mutation`.
@@ -323,9 +323,9 @@ Consulte [docs/sources.md](sources.md#kafka-sources) para la configuración de t
 
 ## Verificadores de calidad de datos {: #data-quality-checkers }
 
-Soda Core y Great Expectations se conectan a Provisa a través de pgwire, como cualquier otro cliente de postgres. Esa es toda la integración: el verificador mantiene un único driver de postgres y analiza la vista federada, de modo que una tabla de Snowflake, una tabla de Iceberg y una colección de Mongo se verifican con el mismo dialecto de contrato, sin un verificador por sistema.
+Soda Core y Great Expectations se conectan a Provisa a través de pgwire, como cualquier otro cliente de postgres. Esa es toda la integración. El verificador mantiene un único driver de postgres y analiza la vista federada, de modo que una tabla de Snowflake, una tabla de Iceberg y una colección de Mongo se verifican con el mismo dialecto de contrato, sin un verificador por sistema.
 
-El análisis se ejecuta en un intérprete hijo — `python -m provisa.dq.worker` — que es el único lugar donde se importa `soda_core` o `great_expectations`. Nada se enlaza en el proceso del servidor, y un fallo del verificador derriba un subproceso en lugar del bucle de eventos.
+El análisis se ejecuta en un intérprete hijo, `python -m provisa.dq.worker`, que es el único lugar donde se importa `soda_core` o `great_expectations`. Nada se enlaza en el proceso del servidor, y un fallo del verificador derriba un subproceso en lugar del bucle de eventos.
 
 Los resultados del análisis llegan como filas de origen ordinarias, de modo que la cadencia, la actualidad, los eventos, el linaje, el gobierno, la RLS, la cuadrícula y la exportación se aplican todos sin un segundo mecanismo. La redacción de contratos, el sobre de resultados y el registro derivado se cubren en [docs/sources.md](sources.md#data-quality-checkers).
 
@@ -381,7 +381,7 @@ El adaptador asigna los objetos de Provisa a objetos de Ossie así:
 | `modeling_role` / `modeling_history` | `custom_extensions[].vendor_name="provisa"` | Solo para el viaje de ida y vuelta; otras herramientas pueden ignorarlo |
 
 Una relación sobre varias columnas enumera cada columna en `from_columns` y `to_columns`. Un
-modelo sin ninguna tabla se rechaza con `422`: un documento Ossie tiene al menos un dataset.
+modelo sin ninguna tabla se rechaza con `422`, porque un documento Ossie tiene al menos un dataset.
 
 El gobierno, la RLS, el linaje y la semántica de grafos no se exportan. Pueden viajar en la ranura opcional
 `provisa` de custom_extensions para la fidelidad del viaje de ida y vuelta, pero el intercambio nunca depende de que otras
@@ -535,7 +535,7 @@ sus pruebas `relationships`, que anidan sus argumentos bajo `arguments`; no se p
 
 ## Métricas entre protocolos {: #metrics-across-protocols }
 
-La definición de una métrica gobernada — su expresión, descripción y `ai_context` — viaja con el
+La definición de una métrica gobernada, es decir, su expresión, descripción y `ai_context`, viaja con el
 valor a cada superficie de consulta a través de una única expansión del compilador. No hay copias.
 El compilador reserva el esquema `metrics` para el acceso SQL; cada protocolo agrega luego su
 propio canal de metadatos.
@@ -577,9 +577,9 @@ automáticamente.
 
 Dos herramientas exponen métricas a los clientes MCP:
 
-- **`list_metrics`** — devuelve todas las métricas gobernadas visibles para la sesión, con `name`,
+- **`list_metrics`.** Devuelve todas las métricas gobernadas visibles para la sesión, con `name`,
   `description` y `ai_context`.
-- **`query_metric`** — acepta un nombre de métrica más una lista de dimensiones y llama a la vía
+- **`query_metric`.** Acepta un nombre de métrica más una lista de dimensiones y llama a la vía
   SQL semántica del compilador, devolviendo el resultado agregado.
 
 Los agentes que llaman a `list_metrics` antes de construir una consulta seleccionan una métrica

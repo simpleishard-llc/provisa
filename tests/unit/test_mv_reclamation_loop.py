@@ -31,11 +31,8 @@ class _RecordingEngine(RendersTrees):
         self._tables = list(tables)
         self.executed = []
 
-    def engine_physical(self, sql):
-        return sql
-
-    def address_replicas(self, sql):
-        return sql  # this stand-in's tables are all read where the statement names them
+    def engine_physical(self, tree) -> str:
+        return tree.sql(dialect="postgres")
 
     async def execute_engine(self, sql, *, authorization=None):
         del authorization  # REQ-1760: execute_engine's caller-accountability param; this fake

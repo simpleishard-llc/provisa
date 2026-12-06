@@ -18,11 +18,11 @@ Un token di accesso personale è accettato ovunque lo sia un token bearer, quest
 
 | Route | Effetto |
 | ------- | -------- |
-| `POST /auth/tokens` | Conia un token per chi chiama. Corpo: `name`, opzionalmente `role_id`, `scopes`, `expires_in_days` (1–366). La risposta è l'unico punto in cui il segreto compare |
-| `GET /auth/tokens` | I token attivi di chi chiama in questa organizzazione — prefisso visualizzato, nome, marche temporali del ciclo di vita e l'hash che identifica un token per la revoca. Mai una credenziale funzionante |
+| `POST /auth/tokens` | Conia un token per chi chiama. Corpo: `name`, `scopes` (i ruoli con cui il token può agire, almeno uno), opzionalmente `expires_in_days` (1–366). La risposta è l'unico punto in cui il segreto compare |
+| `GET /auth/tokens` | I token attivi di chi chiama in questa organizzazione: prefisso visualizzato, nome, marche temporali del ciclo di vita e l'hash che identifica un token per la revoca. Mai una credenziale funzionante |
 | `DELETE /auth/tokens/{token_hash}` | Revoca uno dei token di chi chiama. 404 quando non è suo oppure è già stato revocato |
 
-Omettere `role_id` lascia che il token si risolva sul ruolo detenuto dal proprietario; nominarne uno restringe il token al di sotto del proprietario. La revoca avviene anche implicitamente: rimuovere l'appartenenza di un utente a un'organizzazione revoca i suoi token per quell'organizzazione. Vedere [Modello di sicurezza](security.md#personal-access-tokens) per la credenziale in sé.
+Gli `scopes` di un token sono nomi di ruolo. Ognuno deve essere un ruolo che detenete quando emettete il token; uno scope che non detenete viene rifiutato e registrato come evento di sicurezza, e un token senza scope non viene emesso. Il token agisce solo come uno scope che detenete ancora, su ogni protocollo: non raggiunge mai un altro dei vostri ruoli, e uno scope il cui ruolo perdete smette di funzionare. La revoca avviene anche implicitamente. Rimuovere l'appartenenza di un utente a un'organizzazione revoca i suoi token per quell'organizzazione. Vedere [Modello di sicurezza](security.md#personal-access-tokens) per la credenziale in sé.
 
 ## Capability {: #capabilities }
 
@@ -68,6 +68,23 @@ Le assegnazioni dei modelli di IA, il registro dei modelli di embedding e vettor
 GET  /admin/ai-models
 PUT  /admin/ai-models
 ```
+
+**Indirizzo dell'hub Hugging Face.** `embedding.hub_endpoint` nomina l'hub Hugging Face da cui viene scaricato un modello di embedding locale. Il suo valore predefinito è `https://huggingface.co`. Dietro un firewall, impostatelo su un mirror all'interno della vostra rete. Si trova nella scheda Network and TLS di Admin → Settings, e potete impostarlo anche con la variabile d'ambiente `HF_ENDPOINT` o sotto `embedding.hub_endpoint` nel file di configurazione:
+
+```yaml
+embedding:
+  hub_endpoint: https://hf-mirror.internal.example.com
+```
+
+Un valore salvato in Admin → Settings prevale su `HF_ENDPOINT`, che prevale sul file di configurazione. L'impostazione viene letta a ogni download di un modello, quindi una modifica si applica al successivo senza riavvio. Un modello già scaricato e caricato non viene scaricato di nuovo mentre il server gira.
+
+**Un modello la cui libreria manca blocca l'avvio.** Ogni installazione porta sentence-transformers, la libreria su cui gira un modello di embedding `huggingface`. Senza di essa, un file di configurazione che registra un modello `huggingface` in `vector_models` blocca l'avvio, e l'errore nomina il modello:
+
+```text
+The embedding model sentence-transformers/all-MiniLM-L6-v2 uses the huggingface provider, which needs the vector extra (module sentence_transformers is not installed): pip install 'provisa[vector]'.
+```
+
+Installate l'extra che nomina, aggiungendo `--extra-index-url https://download.pytorch.org/whl/cpu` su Linux, oppure rimuovete il modello da `vector_models`. Il controllo gira indipendentemente dal fatto che il modello sia abilitato.
 
 La scheda di crittografia della UI Admin deriva il proprio elenco di provider in tempo reale dal registro di crittografia; i provider non disponibili compaiono ma non sono selezionabili.
 
@@ -146,17 +163,51 @@ Una tabella associativa si dichiara come arco; Provisa non ne scopre mai una. `v
 
 `viaLabelSource` indica da dove viene il nome esposto, e Cypher riceve ogni forma in maiuscolo con trattini bassi. `column` usa `viaTypeValue` (`BONDED_PAIR`), `table` usa il nome della tabella ponte (`PET_COMPANIONS`) e `fixed` usa l'`alias` dichiarato. Una tabella ponte dichiarata così è un arco. Provisa la toglie dalle etichette dei nodi, quindi non compare mai come pillola di nodo nella UI del grafo.
 
-### Scoperta delle relazioni con l'AI {: #ai-relationship-discovery }
+Mettete in relazione due tabelle con un code resolver. Una `@query` di codice decide quali righe corrispondono (vedere i [code resolver](code-sources.md#code-resolvers)). Provisa conserva una vista materializzata delle corrispondenze, una relazione di giunzione attraverso di essa (l'arco di Cypher), e due relazioni semplici verso e da essa (i livelli di GraphQL), salvate, modificate e ritirate come una sola:
 
-Chiedere a Claude le FK candidate via REST:
+```graphql
+mutation {
+  createCodeResolver(input: {
+    id: "store_regions"
+    resolver: "stores_in_regions"
+    sourceTable: "stores"
+    sourceColumn: "id"
+    sourceMatch: "store_id"
+    targetTable: "regions"
+    targetColumn: "id"
+    targetMatch: "region_id"
+  }) {
+    success
+    message
+  }
+}
+```
+
+`updateCodeResolver` accetta lo stesso input e modifica l'insieme. `retireCodeResolver(id: "store_regions")` ritira la vista e le sue tre relazioni. `codeResolvers` elenca gli insiemi in servizio. Ogni relazione di un insieme porta il suo id in `codeResolver`, e `updateRelationship`, `deleteRelationship`, `updateTable`, `deleteTable` e `setTableDraft` rifiutano un oggetto di un insieme, nominandolo.
+
+### Scoperta delle relazioni {: #relationship-discovery }
+
+La finestra di scoperta nella pagina Relationships trova candidati di join strutturali dai nomi delle colonne delle vostre tabelle e dalle dichiarazioni di chiave esterna, poi li ordina per forza delle evidenze. Eseguitela su un dominio, su una tabella o sull'intero patrimonio.
+
+Un'esecuzione passa in rassegna ogni coppia di colonne che trova all'interno dei domini selezionati. Ogni coppia riceve una risposta e un punteggio. Le uniche coppie lasciate fuori sono quelle già registrate come relazione e quelle che un'esecuzione precedente ha contrassegnato come da non raccomandare di nuovo. Nessun'altra regola scarta una coppia dai risultati.
+
+Ogni riga mostra quattro numeri. Key match è la sovrapposizione dei valori di chiave: la quota dei valori distinti di una colonna trovata nell'altra. Questa misura gira come una query governata per coppia attraverso la pipeline di accesso di Provisa. Si applicano le regole di riga, le maschere e l'oscuramento del vostro ruolo. Viene rinunciato solo al controllo che un join segua una relazione approvata per queste query candidate, perché la coppia candidata non ha ancora una relazione. Una coppia le cui tabelle il vostro ruolo non può leggere resta senza punteggio e ne dice il motivo; non ferma il resto dell'esecuzione.
+
+Confidence è la valutazione propria del modello, vuota dove il modello non ha nominato la coppia. Jev è il nuovo punteggio di Jev, vuoto dove non è configurata alcuna chiave Jev. Score è la media geometrica dei numeri che una coppia ha, così un no netto del modello o di Jev abbassa un key match forte. Score da solo ordina l'elenco e decide quali righe partono spuntate per l'accettazione. Due tipi di riga non partono mai spuntati: una con punteggio dato dal solo key match, e una probabile coincidenza, dove entrambe le colonne sono gli id interi delle proprie tabelle (`id` o `<table>_id`), ogni valore letto è distinto, e il modello non ha nominato la coppia. Due tabelle i cui id partono entrambi da 1 si sovrappongono così senza che tra loro esista alcuna relazione.
+
+Il risultato è un elenco standard. Per impostazione predefinita mostra le coppie con Score del 10% o superiore, e ogni colonna (punteggio, cardinalità, tabella di origine, tabella di destinazione e nomi delle colonne corrispondenti) ha un proprio filtro. Cambiate la soglia di Score o qualsiasi altro filtro per affinare la vista. Ogni riga mostra ciò che le evidenze hanno trovato; uno steward accetta una candidata per registrarla come relazione, o la rifiuta per tenerla fuori dalle esecuzioni future.
+
+**Ambito.** La scoperta lavora entro i domini attualmente selezionati nel filtro dei domini. Ciò che controlla e ciò che propone sono limitati a quei domini.
+
+**API.** Avviare un'esecuzione:
 
 ```bash
 curl -X POST http://localhost:8001/admin/discover/relationships \
   -H "Content-Type: application/json" \
-  -d '{"scope": "domain", "domain_id": "sales"}'
+  -d '{"scope": "domain", "domain_id": "sales", "kinds": ["foreign_keys", "semantics"]}'
 ```
 
-Restituisce le FK candidate ordinate per confidenza. Accettare una candidata:
+Accettare una candidata:
 
 ```bash
 curl -X POST http://localhost:8001/admin/discover/candidates/{id}/accept \
@@ -312,14 +363,22 @@ POST /admin/ossie/import
 
 ### Object storage
 
-Leggere o configurare lo storage di materializzazione dell'organizzazione:
+Un amministratore dell'organizzazione legge l'impronta di storage dell'organizzazione:
 
 ```http
 GET  /admin/org-storage
-PUT  /admin/org-storage
 ```
 
-`GET` riporta quanta parte della quota di storage di piattaforma l'organizzazione sta usando. `PUT` registra il DSN di storage dell'organizzazione stessa (cifrato a riposo; mai restituito da GET). Una volta impostato, le materializzazioni dell'organizzazione atterrano nel suo bucket e non vengono più conteggiate sulla quota di piattaforma. Inviare `storage_url: null` lo azzera e riporta l'organizzazione sullo store di piattaforma.
+`GET` riporta quanta parte della quota di storage di piattaforma l'organizzazione sta usando.
+
+Un amministratore di piattaforma assegna lo store proprio di un'organizzazione:
+
+```http
+GET  /admin/platform/orgs/{org_id}/storage
+PUT  /admin/platform/orgs/{org_id}/storage
+```
+
+`PUT` registra il DSN di storage dell'organizzazione stessa (cifrato a riposo; mai restituito da GET). Una volta impostato, le materializzazioni dell'organizzazione atterrano nel suo bucket e non vengono più conteggiate sulla quota di piattaforma. Inviare `storage_url: null` lo azzera e riporta l'organizzazione sullo store di piattaforma.
 
 ### Crittografia dell'organizzazione {: #org-encryption }
 
@@ -345,13 +404,13 @@ Ogni installazione crea otto viste SQL nel dominio integrato `ops`. Espongono il
 | Vista | A che cosa risponde |
 | --- | --- |
 | `usage_ranking` | Conteggio delle query e utenti distinti per tabella registrata; le tabelle a zero accessi emergono come candidate alla deprecazione |
-| `deprecated_usage` | Ogni accesso a una tabella o colonna che porta il tag `deprecated` — i consumatori attivi che bloccano una rimozione sicura |
+| `deprecated_usage` | Ogni accesso a una tabella o colonna che porta il tag `deprecated`, il che mostra i consumatori attivi che bloccano una rimozione sicura |
 | `pii_access` | Ogni accesso a una tabella o colonna che porta il tag `pii`: chi l'ha interrogata, sotto quale ruolo, su quale superficie |
 | `policy_denials` | Tutti i tentativi di accesso che la governance ha respinto (HTTP 401/403) |
 | `surface_mix` | Conteggio giornaliero delle query e utenti distinti per superficie di protocollo (SQL, GraphQL, Cypher, gRPC, ecc.) |
 | `query_health` | Conteggio giornaliero degli errori e latenza media/massima per superficie |
 | `stale_metadata` | Tabelle e colonne prive di descrizione; domini privi di steward |
-| `join_hotspots` | Coppie di tabelle interrogate insieme più spesso — candidate alla materializzazione o alla cache |
+| `join_hotspots` | Coppie di tabelle interrogate insieme più spesso, come candidate alla materializzazione o alla cache |
 
 La granularità si ferma alla tabella. Il log di audit registra `table_ids`, non le singole colonne lette da una query. Il testo delle query è cifrato ed escluso da tutte queste viste; solo il percorso autorizzato di decifratura dell'amministrazione può leggerlo.
 
@@ -387,9 +446,98 @@ Il pannello di sinistra elenca ogni tabella registrata nel dominio `ops`, ordina
 
 **Eliminare.** L'icona del cestino compare solo per i report personalizzati. Le viste di gestione seminate non possono essere eliminate da questa interfaccia.
 
+### A che cosa servono i tag {: #what-tags-are-for }
+
+Un tag è un'etichetta con nome che applicate a una tabella, colonna, origine, ruolo, regola di riga o altro oggetto. Registra quale obbligo l'oggetto porta, chi ne è responsabile e in quale stato si trova. Ogni assegnazione può contenere un motivo, una sezione di policy citata, una scadenza e un parametro.
+
+**Flussi di lavoro ad hoc.** Un tag di flusso di lavoro è un insieme ordinato di passi, ciascuno con un assegnatario. Assegnare il tag a un oggetto mette l'oggetto al primo passo. L'assegnatario lo completa e l'oggetto passa al successivo. I passi registrano chi ha agito, quando e una nota, quindi la cronologia è la traccia di audit del flusso di lavoro. Esempio: un flusso di lavoro `pending-steward-review` con due passi, `open` poi `reviewed`. Applicatelo a ogni tabella priva di un proprietario di dominio. Il report dei tag mostra ogni tabella al suo passo attuale e segnala quelle in ritardo.
+
+**Tracciabilità delle policy.** La definizione di un tag può citare la sezione del documento della libreria che giustifica l'esistenza del tag, e ogni assegnazione può citare perché quel tag appartiene a un oggetto particolare. Quando il testo della sezione citata cambia dopo la citazione, la citazione viene segnalata per revisione. Esempio: un tag di governance `customer-data` la cui definizione cita la sezione 2.1 della vostra policy di classificazione dei dati. Assegnatelo a `customers.email`. Quando la sezione 2.1 viene rivista, `meta.tag_citations` contrassegna quella citazione come `drifted`, e `meta.policy_coverage` elenca ogni colonna e tabella che rientra in quella clausola di policy.
+
+**Stato di sviluppo.** I tag sono dati interrogabili. Un tag di ciclo di vita `needs-docs` su una colonna il cui termine di glossario manca compare in `tags_report` accanto a ogni altra assegnazione di tag. Interrogatelo in SQL, chiedetelo a Polly, o raggiungetelo da una tabella nell'explorer Cypher.
+
+### Report dei tag {: #tags-report }
+
+Usate `tags_report` per monitorare l'avanzamento dei flussi di lavoro, seguire lo stato di sviluppo e trovare gli oggetti a cui mancano tag richiesti o le cui citazioni sono andate alla deriva.
+
+`tags_report` ha una riga per ogni tag su ogni oggetto. Ha anche una riga per ogni tag richiesto mancante da un oggetto di un tipo a cui il tag si applica. Polly e i client MCP leggono le stesse righe dalla meta tabella `meta.tag_instances`. Il report copre i tag che qualcuno ha assegnato, i tag che una colonna eredita dal suo termine di glossario, i tag che Provisa ricava dallo stato registrato di un oggetto, e le sezioni della libreria che ciascuno cita. Non mostra ancora attestazioni, gate né le persone dietro ogni tag, e mostra solo lo stato presente.
+
+Ogni riga porta il tipo, l'id, il dominio e il proprietario dell'oggetto. Il suo nome viene dalla tabella dei nomi dell'ultima build del modello, ed è vuoto per i tipi che quella tabella non nomina, come i ruoli. La riga porta anche la definizione del tag, se il tag è richiesto, e se le sue assegnazioni devono citare una sezione della libreria. Una riga assegnata aggiunge il parametro, il motivo, la scadenza, lo scopo, la data di revisione, e chi l'ha assegnato e quando.
+
+La colonna `via` dice come il tag è arrivato sull'oggetto. `assigned` significa che qualcuno lo ha messo lì. `inherited` significa che lo porta il termine di glossario della colonna. `derived` significa che Provisa lo calcola dallo stato registrato dell'oggetto, come fa per `fact`. `missing` contrassegna un tag richiesto che manca all'oggetto.
+
+Provisa calcola le colonne delle citazioni e lo stato a ogni lettura del report e non ne conserva nessuna. `citations_broken` conta le sezioni citate che non esistono più. `citations_drifted` conta le sezioni il cui testo è cambiato dopo che sono state citate. `citation_missing` è vero quando il tag richiede una citazione e l'assegnazione non ne ha. `expired` è vero una volta passata la data di scadenza. Una riga con una qualsiasi di queste, una riga `missing`, o la cui definizione di tag cita una sezione cambiata, ha lo stato `needs attention`, e `status_reason` ne elenca i motivi. Ogni altra riga è `clean`.
+
+Vedete una riga esattamente quando l'amministrazione dei tag vi mostrerebbe quell'assegnazione. Un tag su una tabella, colonna, relazione, comando, data product o regola di riga richiede ogni dominio che l'oggetto tocca. Un tag su un'origine richiede uno dei domini consentiti dell'origine, se ne nomina. Un tag su un termine di glossario o su un documento della libreria viene letto come viene letto il termine o il documento. Un tag su una regola di riga richiede anche il diritto `access_config`. Un tag su un ruolo richiede `user_management`, a meno che il ruolo sia il vostro. Un tag su una metrica richiede che l'elenco dei ruoli della metrica nomini il vostro ruolo.
+
+Raggruppate per `base_tag_id` per vedere la qualità di ogni tag, o per `domain_id` o `object_key` per vedere che cosa richiede attenzione lì.
+
+### Lettori di un documento della libreria {: #readers-of-a-library-document }
+
+I lettori di un documento sono i domini in cui viene letto. I ruoli che leggono uno di quei domini leggono il documento e lo usano. Whole organization sta da sola nell'elenco.
+
+Nella pagina di dettaglio del documento, il selettore Readers offre solo i domini in cui detenete il diritto di registrare tabelle. Cambiate l'insieme lì e salvate, e la modifica si applica subito.
+
+Vi serve un dominio fuori da quell'insieme? Scegliete **Request a change of readers** e indicate l'insieme completo che il documento dovrebbe avere. La richiesta va agli amministratori dell'organizzazione e compare nella pagina Requests. Quando un amministratore la approva, il nuovo insieme si applica allo stesso documento, che conserva il suo id.
+
+### Tag, sezioni della libreria e oggetti {: #tags-library-sections-and-objects }
+
+Interrogate queste quattro viste per tracciare quali sezioni di policy governano quali oggetti, e per trovare quali citazioni richiedono attenzione dopo la revisione di un documento.
+
+Quattro meta tabelle collegano la libreria di riferimento al modello. Le interrogate tramite SQL, GraphQL o Cypher come qualsiasi altra meta tabella, e Polly e i client MCP le leggono allo stesso modo.
+
+`meta.library_documents` ha una riga per ogni documento della libreria: il suo titolo, la sorgente, lo stato e i domini in cui viene letto.
+
+`meta.tag_citations` ha una riga per ogni citazione di un documento o di una sezione della libreria. `citer` è `definition` quando la definizione di un tag cita il punto, e `assignment` quando l'assegnazione del tag a un oggetto lo cita. La riga di un'assegnazione nomina l'oggetto come fa `tag_instances`. `state` è `current`, `drifted` quando il testo della sezione è cambiato dopo che è stata citata, o `broken` quando la sezione o il documento non esistono più. `needs_review` è vero per qualsiasi stato diverso da `current`.
+
+`meta.section_tags` ha una riga per ogni tag su un documento o su una sua sezione. `section_heading` e `section_page` sono vuoti quando il tag è sull'intero documento. La riga porta il motivo, la scadenza, lo scopo e la data di revisione dell'assegnazione.
+
+`meta.policy_coverage` ha una riga per ogni percorso da un documento o una sezione a un oggetto. La colonna `link` dice come corre il percorso:
+
+| `link` | Il percorso |
+|---|---|
+| `shared tag` | La sezione porta un tag che porta anche l'oggetto. |
+| `tag cites it` | La definizione di un tag che l'oggetto porta cita la sezione. |
+| `assignment cites it` | L'assegnazione del tag dell'oggetto cita la sezione. |
+
+Ogni riga di copertura nomina l'oggetto per tipo, chiave, id, nome, dominio e tabella, come fa `tag_instances`, con `via` che dice come il tag è arrivato sull'oggetto. Il percorso di una citazione porta anche lo stato della citazione in `citation_state`.
+
+Vedete un documento, e qualsiasi riga che lo riguardi, solo dove leggete quel documento. Una riga che nomina un oggetto richiede anche che leggiate il tag su quell'oggetto, con la regola che usa il report dei tag. Una citazione della definizione di un tag richiede il solo documento.
+
+Per trovare le colonne rilevanti per il documento 12:
+
+```sql
+SELECT DISTINCT object_name, column_key, link, section_heading
+FROM meta.policy_coverage
+WHERE document_id = 12 AND object_kind = 'column'
+ORDER BY object_name, column_key;
+```
+
+Per trovare i tag la cui definizione cita una sezione cambiata:
+
+```sql
+SELECT tag_id, document_title, section_heading, section_page, state
+FROM meta.tag_citations
+WHERE citer = 'definition' AND state <> 'current';
+```
+
+In GraphQL e Cypher, un documento raggiunge le sue righe di copertura, i tag di sezione e le citazioni, e ognuno di essi raggiunge di nuovo il documento. Una riga di copertura e una citazione raggiungono anche la propria riga `tag_instances`, il proprio tag, e la tabella e la colonna registrate che l'oggetto è o a cui appartiene. Così potete passare da un documento alla sua copertura e poi a ogni colonna. Una sezione con tag raggiunge gli oggetti coperti da essa. Una tabella, una colonna e un'istanza di tag raggiungono i percorsi che le coprono.
+
+Lo stesso percorso in SQL:
+
+```sql
+SELECT DISTINCT c.column_key, p.link
+FROM meta.library_documents d
+JOIN meta.policy_coverage p ON p.document_id = d.id
+JOIN meta.table_columns c ON c.column_key = p.column_key
+WHERE d.title = 'Privacy policy';
+```
+
 ## Anteprima delle tabelle {: #table-preview }
 
-Espandere una riga qualsiasi nella pagina Tables. Il pulsante **Preview** apre una finestra modale larga il 90% con i dati governati in tempo reale della tabella.
+Espandere una riga qualsiasi nella pagina Tables. La sezione **Identity** mostra un link per ogni superficie di query su cui la tabella è esposta, con le stesse icone e lo stesso componente della sezione Access del data product e del pannello di dettaglio della relazione. Ogni link apre l'editor Explore di quella superficie con una query pronta da eseguire sulla tabella, a un limite di righe, usando i nomi che il ruolo vede. Una superficie su cui la tabella non è esposta non mostra alcun link.
+
+Il pulsante **Preview** apre una finestra modale larga il 90% con i dati governati in tempo reale della tabella.
 
 Le tabelle basate su API con parametri di percorso obbligatori bloccano l'anteprima finché quei valori non vengono forniti. Un modulo inline raccoglie ogni parametro obbligatorio prima che parta la prima query; gli eventuali parametri di query facoltativi compaiono nello stesso modulo.
 

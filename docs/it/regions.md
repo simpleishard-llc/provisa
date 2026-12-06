@@ -1,16 +1,14 @@
 # Regioni {: #regions }
 
-Provisa vi offre due primitive per collocare i dati: una **regione** e l'**assegnazione a una regione**, cioè creare una regione e assegnarle una tabella. Nessuna delle due è di per sé una policy. L'uso che ne fate rientra in tre gruppi:
+Una regione è una definizione logica e un cluster ad essa legato. Il cluster ha il proprio motore e i propri store; la definizione dice a che cosa serve la regione.
 
-- **Prestazioni.** La latenza verso chi legge, quanto è recente la sua copia, e l'adeguatezza del motore: dove si trova il suo data center, che tipo di storage legge, quanta CPU e memoria ha.
-- **Costi.** Dove gira il lavoro e su cosa: hardware di proprietà o cloud, un motore grande o uno piccolo, e quanto costa spostare dati tra luoghi (egress).
-- **Sovranità.** Chi controlla i dati e dove possono andare: le regole di residenza della legge (dove i dati personali possono essere elaborati e dove possono essere conservati) e le linee di controllo proprie di un'organizzazione, come una business unit o una controllata che tiene dati e infrastruttura sotto il proprio controllo.
+Sorgenti, tabelle, relazioni, ruoli, regole di riga e di colonna, viste e impostazioni di freschezza si dichiarano una volta e sono uguali in ogni regione. Motore e store sono per regione.
 
-Il meccanismo è lo stesso per tutti e tre. Cambiano solo le regole che scrivete sopra.
+L'assegnazione a una regione lega una tabella a un cluster specifico. La sua replica viene costruita e aggiornata lì, e le letture dalle altre regioni passano da quella replica. Le regole di riga e di colonna che scrivete decidono che cosa possono vedere i lettori delle altre regioni.
 
 ## Una regione è un motore con i suoi store in un luogo {: #a-region-is-an-engine-and-its-stores-in-a-place }
 
-Una regione è un luogo in cui Provisa lavora e conserva ciò che il lavoro lascia. Ogni regione ha il proprio motore e i propri store.
+Ogni regione conserva i suoi dati in sei ruoli di store.
 
 | Store | Cosa contiene |
 | --- | --- |
@@ -21,15 +19,39 @@ Una regione è un luogo in cui Provisa lavora e conserva ciò che il lavoro lasc
 | `state` | Lo stato di build e di aggiornamento |
 | `record` | Il registro di ogni richiesta servita qui |
 
-Un unico modello governa ogni regione. Sorgenti, tabelle, relazioni, ruoli, regole di riga e di colonna, viste e impostazioni di freschezza si dichiarano una volta, in un unico model store, e ogni regione serve lo stesso modello, così le definizioni non possono divergere tra regioni. Una modifica raggiunge ogni regione con lo stesso stamp, e ogni regione poi vi converge.
+Una modifica al modello raggiunge ogni regione con lo stesso stamp. Ogni regione poi vi converge per conto suo, secondo il proprio calendario.
 
-La piattaforma dichiara le regioni fisiche in cui girano i suoi nodi, con l'indirizzo a cui risponde ciascuna. Il modello di ogni organizzazione sceglie quali di queste regioni usa e nomina il proprio store per ogni ruolo in ogni regione. Un nodo parte in una regione con `provisa run --region <id>` e serve quella regione per ogni organizzazione che la sceglie. Con le regioni dichiarate, un nodo avviato senza `--region` rifiuta di partire ed elenca le regioni che potrebbe servire.
+## Dichiarare e assegnare le regioni {: #declaring-and-assigning-regions }
+
+**Le regioni di piattaforma** sono dichiarate nella pagina Platform dall'amministratore di piattaforma. Ogni regione ha un `id`, una `description`, uno o più `purposes` e un elenco facoltativo di `data_addresses` per il selettore dei nodi dati della UI (trattato più sotto). L'id è in minuscolo e lungo al massimo 40 caratteri. La descrizione e gli scopi compaiono ovunque la regione sia elencata, nella UI e nei messaggi di errore.
+
+Cinque scopi descrivono perché esiste una regione:
+
+| Scopo | Significato |
+| --- | --- |
+| `residency` | I dati devono restare in una particolare giurisdizione |
+| `workload` | Separa una categoria di carico di lavoro dalle altre |
+| `latency` | Collocata vicino agli utenti o alle sorgenti per un tempo di risposta più basso |
+| `resilience` | Una sede di failover o di ripristino |
+| `dedicated` | Infrastruttura riservata a una sola organizzazione, per la sua sovranità |
+
+Usate questi valori per descrivere a che cosa serve ogni regione. La distinzione vive nelle regole di riga e di colonna che scrivete; le regioni `residency` e `workload` instradano e conservano in modo identico.
+
+**Le regioni di organizzazione** sono concesse dall'amministratore di piattaforma, sempre nella pagina Platform. L'amministratore di piattaforma concede a un'organizzazione una o più regioni di piattaforma e imposta lo store per ogni ruolo in ogni regione concessa. Ogni nuova organizzazione riceve una concessione predefinita, quindi un'organizzazione self-serve parte con una regione funzionante senza alcuna configurazione manuale.
+
+L'amministratore dell'organizzazione vede le sue regioni e i loro store in sola lettura in **Admin > Regions**. All'interno di quelle regioni concesse può stabilire dove sono assegnate le tabelle e le sorgenti, e può configurare le concessioni `data_residency` sui ruoli e la regione predefinita per gli oggetti appena registrati.
+
+Un nodo si avvia in una regione con `provisa run --region <id>` e serve quella regione per ogni organizzazione che la usa. Con le regioni dichiarate, un nodo avviato senza `--region` si rifiuta di avviarsi e stampa gli id di regione disponibili.
 
 ```yaml
 platform:
   regions:
-    - { id: eu, address: "https://eu.provisa.example" }
-    - { id: us, address: "https://us.provisa.example" }
+    - id: eu
+      description: "EU data residency cluster, Frankfurt"
+      purposes: [residency, latency]
+    - id: us
+      description: "US operations cluster, Virginia"
+      purposes: [workload, latency]
 
 stores:
   - { id: eu_engine, url: "${secret:eu-trino-url}", kind: trino }
@@ -44,15 +66,42 @@ regions:
   - { id: us, engine: us_engine, replicas: us_data, views: us_data, cache: us_cache, state: us_data, record: us_data }
 ```
 
-Al caricamento, la configurazione viene rifiutata, indicandone il motivo, se le regioni non sono coerenti. Una regione deve nominare uno store dichiarato per ogni ruolo. Le sue `replicas` e `views` devono essere lo stesso store, e il suo store del motore deve nominare un `kind` di motore. Con più di una regione di piattaforma, un file di motore incorporato viene rifiutato, perché le altre regioni non possono raggiungerlo.
+Quando la configurazione viene caricata, viene rifiutata, nominando il problema, se le regioni non sono coerenti. Una regione deve nominare uno store dichiarato per ogni ruolo. I suoi `replicas` e `views` devono essere lo stesso store, e il suo store del motore deve nominare un `kind` di motore. Con più di una regione di piattaforma, un file di motore embedded viene rifiutato perché le altre regioni non possono raggiungerlo.
 
-Più regioni possono condividere un'istanza di database, un Redis o un bucket di object storage. Tutto ciò che una regione conserva porta la regione nel nome, così i loro store non entrano in collisione.
+Più regioni possono condividere lo stesso database o object store. Ogni schema e ogni chiave che una regione conserva porta la regione, quindi gli store non collidono.
 
-Un deployment che non dichiara regioni ha una regione implicita e non mostra la regione da nessuna parte. Non c'è il campo regione né l'opzione `--region`, e una configurazione che nomina una regione viene rifiutata.
+Un deployment che non dichiara regioni ha una regione implicita e non mostra le regioni da nessuna parte. Nella UI non compare alcun campo regione e non serve alcun flag `--region`. Una configurazione che nomina una regione viene rifiutata.
+
+**In una sandbox demo** la pagina Platform è visibile e in sola lettura, con una nota che spiega che lì le regioni non possono essere cambiate. Apritela per vedere come sono definite le regioni prima delle query di residenza.
+
+## Admin > Federation {: #admin-federation }
+
+Quando un'organizzazione usa le regioni, **Admin > Federation** mostra una scheda per regione. Ogni scheda è il modulo di configurazione del motore per lo store del motore di quella regione. Senza regioni la pagina non ha schede e modifica l'unico motore come prima.
+
+## Dove l'UI di amministrazione di un coordinator invia le richieste dati {: #where-a-coordinators-admin-ui-sends-data-requests }
+
+Un nodo avviato con `provisa run --mode coordinator` serve l'UI di amministrazione ma non le richieste dati. Una UI che serve invia quindi ogni richiesta dati (tutto ciò che sta sotto `/data`) a un nodo dati che scegliete, con il vostro accesso portato insieme. Sceglietelo sotto **Data node** nella barra di navigazione. Il menu elenca gli indirizzi che il coordinator offre per la regione dell'organizzazione, e potete digitare invece un altro indirizzo `http` o `https`. La vostra scelta viene conservata in questo browser per l'organizzazione. Una UI servita da un nodo `every`, la modalità predefinita, invia le richieste dati al proprio indirizzo e non mostra alcun menu **Data node**.
+
+Elencate gli indirizzi da offrire su ogni regione di piattaforma come `data_addresses`. Ognuno è un URL `http` o `https` assoluto senza query string, come un load balancer o l'indirizzo di un singolo nodo.
+
+```yaml
+platform:
+  regions:
+    - id: eu
+      description: "EU data residency cluster, Frankfurt"
+      purposes: [residency, latency]
+      data_addresses:
+        - "https://data.eu.provisa.example"
+        - "https://eu-node-2.provisa.example:8001"
+```
+
+Una regione senza indirizzi dichiarati offre invece i suoi nodi `query` e `every` live registrati. Ogni nodo è elencato al suo `PROVISA_NODE_URL`; i nodi che non ne hanno uno non vengono offerti. In un deployment senza regioni dichiarate, il coordinator offre allo stesso modo i propri nodi.
+
+Le richieste dati attraversano quindi da un indirizzo a un altro. Un nodo dati risponde al preflight cross-origin del browser prima di controllare l'accesso, e i suoi rifiuti restano leggibili tra origini diverse.
 
 ## Assegnazione a una regione: una tabella nomina la sua regione di casa {: #region-homing-a-table-names-its-home }
 
-Una tabella può nominare una delle regioni della sua organizzazione come regione di casa. È l'unica regione che costruisce e aggiorna la sua replica, e l'unica che può tenerla hot. Ogni altra regione legge la tabella dalla replica della regione di casa, sul posto, all'indirizzo indicato dal modello. Le regole di riga e di colonna di chi legge entrano in quell'istruzione, così il filtraggio avviene nella regione di casa e attraversa il confine solo ciò che chi legge può vedere.
+Una tabella può nominare una delle regioni della sua organizzazione come regione di casa. Solo la regione di casa costruisce e aggiorna la replica della tabella, e solo essa può tenerla hot. Da ogni altra regione, le letture vanno alla replica della regione di casa all'indirizzo dello store che il modello nomina. Le regole di riga e di colonna di chi legge entrano in quell'istruzione; il filtraggio avviene nella regione di casa, e attraversa il confine solo ciò che chi legge può vedere.
 
 ```yaml
 tables:
@@ -62,59 +111,57 @@ tables:
     region: eu
 ```
 
-Alcune conseguenze:
+Ne seguono alcune conseguenze:
 
-- Nessun'altra regione legge la sorgente della tabella; leggono solo la replica della regione di casa. Una sorgente che replicate per proteggerla dal carico resta protetta.
-- Se la replica non è stata costruita o la regione di casa non è raggiungibile, la richiesta viene rifiutata nominando la regione di casa. La sorgente non viene letta live al suo posto.
-- Una tabella assegnata che non viene replicata, con `replicate` Never o con un'impostazione che non ha ancora richiesto una copia, viene letta live dalla sua sorgente da ogni regione, come qualsiasi tabella non replicata.
+- Nessun'altra regione legge la sorgente della tabella; leggono solo la replica della regione di casa. Le sorgenti replicate per proteggerle dal carico restano protette.
+- Quando la replica non è stata costruita o la regione di casa non è raggiungibile, la richiesta viene rifiutata, nominando la regione di casa. Solo la replica della regione di casa può rispondere alla lettura.
+- Una tabella assegnata con `replicate` Never viene letta live dalla sua sorgente da ogni regione, come qualsiasi tabella non replicata.
 - Il conteggio hot di una tabella è solo il traffico della sua regione di casa.
-- Anche una vista materializzata può nominare una regione. Viene allora costruita solo lì, e ogni altra regione legge quella copia, esattamente come per una tabella assegnata.
+- Anche una vista materializzata può nominare una regione. Viene allora costruita solo lì, e ogni altra regione legge quella copia allo stesso modo.
 
-Una regione che legge la replica di un'altra ha bisogno di un motore in grado di leggerla: `duckdb`, `motherduck`, `pg`, `trino` o `trino-byo`. Lo store `replicas` della regione di casa deve essere un server PostgreSQL. La configurazione nomina entrambi quando non sono adatti.
+Per leggere la replica di un'altra regione, il motore della regione deve essere `duckdb`, `motherduck`, `pg`, `trino` o `trino-byo`. Lo store `replicas` della regione di casa deve essere un server PostgreSQL. La configurazione nomina entrambi quando non sono adatti.
 
-Anche una sorgente può nominare una regione, ma quella regione si limita a precompilare il modulo quando registrate una nuova tabella della sorgente. Non decide nulla su dove vivono i dati, e cambiarla in seguito non sposta alcuna tabella.
+Una sorgente può portare il nome di una regione. Quella regione precompila il modulo quando registrate una nuova tabella, e nient'altro. Cambiarla in seguito non sposta alcuna tabella esistente.
 
 ## Le tabelle senza regione vengono copiate dove vengono lette {: #unhomed-tables-are-copied-where-they-are-read }
 
-Una tabella che non nomina una regione può essere copiata in ogni regione. Quando la sua impostazione `replicate` richiede una copia, la regione a cui si è collegato chi legge ne costruisce una nel proprio store. Una vista materializzata che non nomina una regione viene costruita in ogni regione, ogni copia nello storage delle viste di quella regione.
+Una tabella che non nomina alcuna regione può essere copiata in ogni regione. Quando la sua impostazione `replicate` richiede una copia, la regione a cui si è collegato chi legge ne costruisce una nel proprio store. Per le viste materializzate che non nominano alcuna regione, ogni regione costruisce la propria copia nel proprio storage delle viste.
 
-Aggiungere una regione significa quindi più copie e più lavoro di aggiornamento. Mai più governance. Un solo modello governa ogni copia, e in ogni regione valgono le stesse regole di riga e di colonna. La build di una vista in una regione è governata come l'amministratore dell'organizzazione che agisce in quella regione, così la copia di ogni regione contiene ciò che lì può essere conservato.
+Ogni regione costruisce le viste materializzate come l'amministratore dell'organizzazione che agisce in quella regione. Così la copia di ogni regione contiene solo ciò che un amministratore lì può vedere.
 
-## Tre motivi per usare le regioni {: #three-reasons-to-use-regions }
+## Perché usare le regioni {: #why-use-regions }
 
 ### Prestazioni {: #performance }
 
-Le regioni usate solo per le prestazioni non dichiarano regole tra regioni. Tabelle, ruoli e regole sono quelli che scrivereste per una sola regione, e l'assegnazione decide dove avviene il lavoro:
+Per le prestazioni, non dichiarate regole tra regioni. Il modello è lo stesso di una sola regione; l'assegnazione a una regione decide dove avviene il lavoro.
 
-- **Latenza.** Chi legge si collega alla regione vicina, il cui motore, cache e copie sono locali.
+- **Latenza.** Chi legge si collega alla regione vicina; il suo motore e le copie locali rispondono in fretta.
 - **Freschezza.** Una tabella assegnata dove cambia viene aggiornata lì, vicino alla sua sorgente.
-- **Adeguatezza del motore.** Ogni regione esegue il proprio motore, quindi potete adattare un motore a un luogo: il data center in cui si trova, lo storage che legge, la CPU e la memoria che ha.
+- **Adeguatezza del motore.** Ogni regione esegue il proprio motore. Adattatelo al suo data center e al suo profilo hardware.
+- **Scala.** Due regioni identiche in data center diversi, senza tabelle assegnate, servono ciascuna gli utenti più vicini e si dividono il carico.
 
-**Esempio: due regioni identiche.** Dichiarate `east` e `west` in due data center, ciascuna con lo stesso tipo di motore e gli stessi tipi di store, e non assegnate alcuna tabella. Ogni regione serve chi legge più vicino a lei: costruisce le proprie copie di ciò che leggono e mette in cache le loro risposte. Le due possono stare dietro un load balancer e dividersi il carico. C'è un solo calendario di aggiornamento, quello del modello, ed entrambe le regioni iniziano ad aggiornare le proprie copie secondo quello, ma i loro motori potrebbero non finire nello stesso tempo. In un dato momento non è quindi garantito che siano nello stesso stato, e chi legge e passa da una regione all'altra può vedere dati di freschezza diversa. Provisa non sposta un client nell'altra regione quando una si ferma; dove va un client lo decide il load balancer.
+**Esempio: due regioni identiche.** Dichiarate `east` in US-East-1 e `west` in US-West-2, entrambe con Trino su object storage. Ogni regione serve chi legge più vicino a lei. Costruisce le proprie copie e mette in cache le loro risposte. C'è un solo calendario di aggiornamento; entrambe le regioni iniziano ad aggiornare secondo quello, ma i loro motori potrebbero non finire nello stesso momento. In un dato momento non è garantito che le due siano nello stesso stato; chi legge e passa da una regione all'altra può vedere dati di freschezza diversa. Il failover tra regioni spetta al load balancer.
 
 ### Costi {: #cost }
 
-Nemmeno le regioni di costo dichiarano regole tra regioni. Portano il lavoro dove costa meno eseguirlo:
-
-- **Hardware di proprietà e cloud.** Tenete una regione on-premise, su hardware che già possedete, per le tabelle e chi legge lì, ed eseguite un'altra regione nel cloud per il resto.
-- **Dimensione del motore.** Eseguite un motore grande in una regione per il lavoro pesante occasionale e uno piccolo in un'altra per le letture di tutti i giorni. Chi legge sceglie la regione dal suo indirizzo.
-- **Egress.** Chi legge in altre regioni riceve solo le righe filtrate della replica di una tabella assegnata, e una tabella grande assegnata a una regione non viene copiata in ogni regione.
+Anche le regioni di costo non portano regole tra regioni. Tenete una regione on-premise per le tabelle e per chi legge lì ed eseguite un'altra regione nel cloud per il resto. Oppure eseguite un motore grande in una regione per il lavoro pesante occasionale e uno piccolo in un'altra per le letture di tutti i giorni; chi legge sceglie in base all'indirizzo dati a cui si collega. Assegnare una tabella grande a una regione evita di copiarla ovunque. Chi legge nelle altre regioni riceve solo le sue righe filtrate della replica di casa.
 
 ### Sovranità {: #sovereignty }
 
-Le regioni usate per la sovranità dichiarano invece regole tra regioni, che il motivo sia la legge o l'organizzazione: una controllata che assegna le sue tabelle alla propria regione le fa elaborare e conservare sulla propria infrastruttura, e decide con queste regole cosa legge il resto del gruppo. Sono normali regole di riga e di colonna, scritte su attributi che dicono dove si trova chi legge, o il nodo che fa il lavoro:
+Le regioni di sovranità portano invece regole tra regioni. Una controllata assegna le sue tabelle alla propria regione, facendole elaborare e conservare sulla propria infrastruttura. Ciò che il resto del gruppo legge è controllato da normali regole di riga e di colonna scritte su attributi che dicono dove si trova chi legge, o il nodo che fa il lavoro.
 
-- `current_setting('provisa.region')` è la regione del nodo che risponde alla richiesta, quando la piattaforma dichiara regioni. Un filtro di riga scritto su di esso tiene le righe di una regione in quella regione.
-- L'attributo `region` di un membro gli fa detenere i ruoli derivati `region` e `region__<value>`, così una voce di maschera o di concessione può nominare `analyst+region__eu`. Il lavoro in background di un nodo porta la sua regione allo stesso modo. Vedere [Ruoli: concessi, derivati e meta](security.md#roles-granted-derived-and-meta).
+`current_setting('provisa.region')` è la regione del nodo che risponde alla richiesta, quando la piattaforma dichiara regioni. Un filtro di riga scritto su di esso tiene le righe di una regione in quella regione.
 
-Insieme all'assegnazione, queste regole decidono cosa attraversa un confine. I dati personali di una tabella assegnata vengono conservati ed elaborati nella sua regione di casa, e chi legge altrove riceve solo ciò che le sue regole consentono, filtrato a casa. Una vista senza regione costruita in ogni regione contiene ciò che un amministratore di quella regione può vedere, così la copia in una regione può includere righe che la copia in un'altra regione omette.
+L'attributo `region` di un membro gli fa detenere i ruoli derivati `region` e `region__<value>`. Una voce di maschera o di concessione può richiedere `analyst+region__eu`. Il lavoro in background di un nodo porta la sua regione allo stesso modo. Vedere [Ruoli: concessi, derivati e meta](security.md#roles-granted-derived-and-meta).
+
+Per una tabella assegnata, i dati personali vengono conservati ed elaborati nella regione di casa, e chi legge altrove riceve solo ciò che le sue regole consentono, filtrato a casa. Per una vista senza regione, la copia di ogni regione contiene ciò che un amministratore di quella regione può vedere. Le copie possono differire. I dati consentiti in una giurisdizione possono non poter essere tenuti in un'altra; la copia della regione UE di una vista aggregata può legittimamente restituire cifre diverse da quella della regione US.
 
 ## Chi può assegnare una tabella {: #who-may-home-a-table }
 
-Impostare, cambiare o rimuovere la regione di una tabella, di una sorgente o di una vista materializzata sposta dati attraverso un confine. Richiede il diritto `data_residency` oltre alla proprietà dell'oggetto tramite il suo dominio. La concessione nomina i valori che copre: le regioni dell'organizzazione e "nessuna regione". Spostare un oggetto tra due regioni richiede una concessione che le copra entrambe. Un salvataggio fuori dalla concessione viene rifiutato, nominando il valore non coperto.
+Cambiare la regione di casa di qualsiasi oggetto registrato richiede il diritto `data_residency` oltre alla proprietà dell'oggetto tramite il suo dominio. La concessione elenca le regioni dell'organizzazione a cui si applica, e se copre anche "nessuna regione". Uno spostamento tra due regioni specifiche richiede una concessione che le copra entrambe, e un salvataggio fuori dalla concessione viene rifiutato nominando il valore non coperto.
 
 Il diritto esiste solo quando la piattaforma dichiara regioni. La proprietà del dominio continua a decidere chi può modificare tutto il resto dell'oggetto. Una regione non conferisce alcun diritto proprio; un'organizzazione che vuole che le tabelle di una regione siano gestite dalle persone di quella regione dà loro domini propri.
 
-Potete anche mettere una tabella o una vista in **bozza**. Una bozza è fuori servizio e non viene offerta a nessun lettore. Una tabella registrata dall'amministrazione parte come bozza. Il suo responsabile può vederla in anteprima solo sui nodi della regione che nomina o, se non ne nomina alcuna, dove si trova lui. La copia che quell'anteprima deposita resta in quella regione, pronta per il rilascio della tabella. Qualsiasi copia che un'altra regione detiene da prima che la regione della tabella fosse impostata o cambiata viene ritirata ed eliminata, come per una tabella pubblicata. La bozza dà anche a uno spostamento tra regioni uno stacco pulito, in cui la tabella non è servita da nessuna parte: il lato della prima regione la mette in bozza e il titolare della seconda regione la rivendica impostando la propria regione.
+Potete anche mettere una tabella o una vista in **bozza**. Una bozza è fuori servizio e non viene offerta a nessun lettore. Una tabella registrata dall'amministrazione parte come bozza. L'anteprima gira sulla regione di casa della tabella. Le tabelle senza regione vengono viste in anteprima ovunque si trovi il responsabile. La copia che quell'anteprima deposita resta in quella regione, pronta per il rilascio della tabella. Quando la regione di una tabella cambia, ogni copia che un'altra regione aveva costruito prima del cambiamento viene ritirata ed eliminata. La bozza dà a uno spostamento tra regioni uno stacco pulito. Il lato della prima regione la mette in bozza. Il titolare della seconda regione la rivendica impostando la propria regione, e nel frattempo la tabella non è servita da nessuna parte.
 
 Vedere anche la [demo a due regioni](regions-demo.md).

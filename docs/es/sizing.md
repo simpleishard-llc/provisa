@@ -131,7 +131,7 @@ workload:
 
 El formato del contrato se define en `setup_contract.py` y `contract_parse.py`; un contrato no válido se rechaza con un mensaje que nombra el campo. Los pesos de `workload` deben sumar 1, y cada transporte que nombran debe ser uno que el contrato ejecute.
 
-Describa las solicitudes tal como son. La guía dimensiona exactamente las solicitudes que genera este contrato: el dimensionamiento las extrae del mismo generador con semilla que usa una ejecución.
+Describa las solicitudes tal como son. La guía dimensiona exactamente las solicitudes que genera este contrato, porque el dimensionamiento las extrae del mismo generador con semilla que usa una ejecución.
 
 ## Ejecutarlo {: #run-it }
 
@@ -148,7 +148,7 @@ Ejecute una vez el contrato de línea base. La ejecución pregunta al despliegue
 
 ### Medir la CPU del servidor desde otro host {: #measuring-the-servers-cpu-from-another-host }
 
-Ejecute el generador de carga en su propia máquina cuando pueda: así no quita núcleos al servidor. Para medir desde allí la CPU del servidor, inicie `server_cpu_agent.py` en el host del servidor y dé a la ejecución su URL en lugar de `--server-pid`:
+Ejecute el generador de carga en su propia máquina cuando pueda, para que no quite núcleos al servidor. Para medir desde allí la CPU del servidor, inicie `server_cpu_agent.py` en el host del servidor y dé a la ejecución su URL en lugar de `--server-pid`:
 
 ```bash
 # on the server's host, from demo/named/perf/bench
@@ -161,7 +161,7 @@ Ejecute el generador de carga en su propia máquina cuando pueda: así no quita 
 
 El agente responde una sola cifra, la misma que lee `--server-pid`: `GET /` devuelve `{"pid": ..., "cpu_seconds": ...}`, los segundos de CPU acumulados del proceso del servidor y de sus workers. Cualquier otra ruta responde 404, y cualquier otro método se rechaza. Dé a una ejecución `--server-pid` o `--server-cpu-url`, nunca ambos.
 
-`--listen` es obligatorio: el agente no tiene dirección por defecto. Enlácelo a una dirección privada a la que solo pueda llegar el generador de carga, nunca a una interfaz pública, y deténgalo (Ctrl+C) cuando terminen las ejecuciones.
+`--listen` es obligatorio, porque el agente no tiene dirección por defecto. Enlácelo a una dirección privada a la que solo pueda llegar el generador de carga, nunca a una interfaz pública, y deténgalo (Ctrl+C) cuando terminen las ejecuciones.
 
 ### 2. Planificar las ejecuciones {: #2-plan-the-runs }
 
@@ -196,11 +196,11 @@ Cada entrada del manifiesto nombra su archivo de contrato. Ejecute cada uno en `
   --server-pid "$PROVISA_PID" --output-dir results/sizing/results/graphql.sales-pg.filters.1
 ```
 
-Desde otro host, use `--server-cpu-url` en lugar de `--server-pid`. Una ejecución de workers reinicia el servidor, así que su id de proceso cambia: reinicie también el agente con el nuevo `--pid`.
+Desde otro host, use `--server-cpu-url` en lugar de `--server-pid`. Una ejecución de workers reinicia el servidor, así que su id de proceso cambia. Reinicie también el agente con el nuevo `--pid`.
 
 Añada `--apply-replication` a cada ejecución cuya entrada del manifiesto tenga `"apply_replication": true` (las ejecuciones de replicación y las de uniones entre orígenes). Establece la replicación que declara el contrato de la ejecución y la restaura después.
 
-Cada ejecución lleva un `server_env` en el manifiesto: el servidor debe estar ejecutándose con él. El de una ejecución de perillas es su motor, `{"PROVISA_ENGINE": "duckdb"}`; ejecute todas las de un motor y después reinicie el servidor con el siguiente. El de una ejecución de workers añade sus workers y el límite de solicitudes en curso, por ejemplo `{"PROVISA_WORKERS": "16", "PROVISA_REQUEST_THREADS": "2", "PROVISA_ENGINE": "pg"}`: `PROVISA_WORKERS` es el número de procesos worker y `PROVISA_REQUEST_THREADS` fija `concurrency.request_threads`, las solicitudes en curso que ejecuta cada worker a la vez. Espere a que todos los workers estén atendiendo (`/health` informa `workers.ready` de `workers.expected`) antes de iniciar la ejecución.
+Cada ejecución lleva un `server_env` en el manifiesto, y el servidor debe estar ejecutándose con él. El de una ejecución de perillas es su motor, `{"PROVISA_ENGINE": "duckdb"}`; ejecute todas las de un motor y después reinicie el servidor con el siguiente. El de una ejecución de workers añade sus workers y el límite de solicitudes en curso, por ejemplo `{"PROVISA_WORKERS": "16", "PROVISA_REQUEST_THREADS": "2", "PROVISA_ENGINE": "pg"}`. `PROVISA_WORKERS` es el número de procesos worker y `PROVISA_REQUEST_THREADS` fija `concurrency.request_threads`, las solicitudes en curso que ejecuta cada worker a la vez. Espere a que todos los workers estén atendiendo (`/health` informa `workers.ready` de `workers.expected`) antes de iniciar la ejecución.
 
 ### 4. Construir el informe {: #4-build-the-report }
 
@@ -245,7 +245,74 @@ El factor de capacidad es las solicitudes por segundo que entrega un núcleo fí
 
 ### Qué cuesta una solicitud {: #what-a-request-costs }
 
-Para cada motor, transporte y origen, lado a lado: el costo base de una solicitud sin caché, el costo que añade cada campo, filtro, fila y unión, y qué tan bien se ajusta el modelo a las mediciones (R², 1 es un ajuste perfecto). Una unión entre orígenes tiene tres costos, según cómo se lean sus dos extremos: ambos en vivo, ambos desde réplicas, o uno de cada. Un guion significa que las ejecuciones no variaron esa perilla. Cuando el motor se ejecuta como servidor propio, una segunda tabla da la CPU del motor del mismo modo: una solicitud que atiende el motor, como una unión entre orígenes, muestra allí su tiempo de motor. Use estas cifras para ver qué costaría un cambio en sus solicitudes antes de hacerlo: dos campos más en cada solicitud añaden el doble del costo por campo.
+Para cada motor, transporte y origen, lado a lado: el costo base de una solicitud sin caché, el costo que añade cada campo, filtro, fila y unión, y qué tan bien se ajusta el modelo a las mediciones (R², 1 es un ajuste perfecto). Una unión entre orígenes tiene tres costos, según cómo se lean sus dos extremos: ambos en vivo, ambos desde réplicas, o uno de cada. Un guion significa que las ejecuciones no variaron esa perilla. Cuando el motor se ejecuta como servidor propio, una segunda tabla da la CPU del motor del mismo modo, así que una solicitud que atiende el motor, como una unión entre orígenes, muestra allí su tiempo de motor. Use estas cifras para ver qué costaría un cambio en sus solicitudes antes de hacerlo. Dos campos más en cada solicitud, por ejemplo, añaden el doble del costo por campo.
+
+### Qué añaden las funciones de Provisa a una consulta {: #what-provisas-features-add-to-a-query }
+
+#### Se paga una vez por forma de consulta {: #paid-once-per-query-shape }
+
+Provisa comprueba y reescribe una sentencia antes de que cualquier origen la vea. Comprueba las tablas y columnas que el rol puede leer (alcance de dominio, ámbito, `visible_to`), incluye en la sentencia las reglas de filas y las máscaras del rol, y expande las vistas y las métricas. Esos resultados se conservan. Una repetición de la misma forma se salta el trabajo.
+
+La forma es la sentencia con cada literal en blanco, así que dos sentencias que solo difieren en un valor comparten una entrada. Una sentencia preparada conserva sus marcadores `$1` y enlaza los valores después, así que cada ejecución suya reutiliza la entrada. Lo mismo ocurre con paginar con un nuevo valor de offset. La clave lleva además el rol, la versión del esquema y la generación de arranque del servidor y, para el resultado de la validación, la persona. El plan gobernado que reutiliza una repetición se identifica en cambio por el texto de la sentencia y las variables de sesión, así que enlace los valores mediante marcadores.
+
+Un cambio en el esquema, una regla de filas, una máscara o un rol descarta las entradas. Cada uno incrementa la versión del esquema. Un plan conservado también caduca cuando se reemplaza cualquier objeto de gobierno con el que se construyó, y cuando cambia el límite de filas por defecto o el modo de seguridad.
+
+La ruta que elige Provisa (su origen directamente, o el motor de federación) también se guarda en caché, por forma, rol, versión del esquema, generación de arranque y estado de las réplicas, durante 60 segundos por defecto. Cuatro casos se saltan esa caché y deciden de nuevo en cada llamada:
+
+- la solicitud lleva una indicación de ruta;
+- la sentencia nombra una tabla respaldada por una API, porque la caché y el estado de tabla caliente de esa tabla cambian entre llamadas;
+- una vista materializada responde a la sentencia;
+- la sentencia lee el catálogo.
+
+La coincidencia con vistas materializadas no forma parte del trabajo de una vez por forma. Se ejecuta en cada llamada, porque depende de si la vista está fresca en ese momento.
+
+#### Se paga en cada ejecución, a cargo de la base de datos {: #paid-on-every-execution-by-the-database }
+
+Las reglas de filas y las máscaras que Provisa incluye son SQL ordinario que su origen o el motor ejecutan en cada ejecución. Su costo depende de cómo esté escrita la regla, algo que Provisa no puede conocer.
+
+#### Vistas {: #views }
+
+Una vista se expande en línea durante el trabajo de una vez por forma. Cuesta aproximadamente lo mismo que el mismo SQL escrito a mano. Algunas bases de datos precalculan una vista; en Provisa eso es una vista materializada, que se trata abajo. Las vistas seguras de algunos almacenes de datos bloquean optimizaciones del SQL que hay debajo. La forma expandida no lo hace.
+
+#### Si la consulta sigue siendo optimizable {: #whether-the-query-stays-optimizable }
+
+Provisa incluye la regla de filas del rol en el `WHERE` de cada `SELECT` que lee la tabla, añadida a las condiciones propias de la consulta. Ambas llegan al origen como predicados simples, así que los filtros se empujan hacia abajo tanto como lo permita su texto. Una máscara es distinta. Provisa sustituye la columna enmascarada por la expresión de la máscara dondequiera que la sentencia la menciona, incluidos `WHERE`, `JOIN ON` y `GROUP BY`. Un filtro o una unión sobre una columna enmascarada compara por tanto la expresión, y un índice sobre la columna no puede atenderlo.
+
+Provisa ejecuta una sentencia directamente en su origen solo cuando supera todas estas comprobaciones, en orden. La primera comprobación que falla envía la sentencia al motor de federación, y el motivo de la ruta la nombra:
+
+| Comprobación | Falla cuando |
+|--------------|--------------|
+| un solo origen | la sentencia lee más de un origen, salvo que compartan una base de datos y un inicio de sesión |
+| dialecto | el dialecto del origen no puede escribir una construcción de la sentencia, incluidos el acceso por ruta JSON y una función de expresión SQL que no puede escribir |
+| ruta de acceso | el tipo de origen no tiene driver directo (MongoDB, Cassandra, Redis, Neo4j, SQLite, JDBC, lakehouse, Kafka y algunos más) |
+| no forzada | un piso del operador pone una tabla en una réplica, la sentencia lee columnas falsas, o se aplica uno de los motivos de abajo |
+| conjunto de datos completo | el origen tiene un proxy y este no puede planificar la lectura como el conjunto de datos completo de la tabla |
+
+«No forzada» también falla cuando una vista materializada responde a la sentencia, cuando la sentencia lee filas cargadas, y cuando un origen no tiene conexión directa en el nodo que atiende la solicitud. Una indicación `route=engine` la envía al motor sin las comprobaciones. Una indicación `route=direct` las intenta y se ignora, con el motivo, cuando una falla.
+
+En la ruta del motor, este ejecuta la sentencia sobre filas que ha cargado o que lee mediante un conector. Las tablas medidas de arriba dan el precio de una unión entre orígenes de ese modo.
+
+Un caso se rechaza en lugar de leer un origen entero. Un origen solo en vivo (hoy, Qdrant) no tiene réplica. Cuando el motor responde a una sentencia sobre uno, lee en vivo la parte de esa tabla y entrega las filas. La parte son las columnas de la tabla, las condiciones que tocan solo esa tabla (entre ellas sus reglas de filas) y un orden por similitud con su `LIMIT` cuando la tabla se lee sola en su `SELECT`. Una parte sin condición ni top-k leería la tabla entera, una réplica con otro nombre. Provisa la rechaza y nombra la tabla. Añada una condición sobre la tabla, o un `LIMIT` con un orden por similitud.
+
+#### Vistas materializadas {: #materialized-views }
+
+Provisa hace coincidir una vista después del gobierno, sobre la sentencia que ya lleva las reglas de filas y las máscaras del rol. No se consultan los permisos propios de la vista. Una vista da velocidad sin cambiar lo que ve un rol.
+
+Para una vista de unión, una regla de filas o una máscara sobre una columna que la vista conserva se traslada a la columna de la vista. Una sobre una columna que la vista no conserva deja la sentencia sobre las tablas base, así que ese rol paga el precio completo mientras otro rol lee la vista. Diseñe una vista que conserve cada columna a la que se refieren sus reglas de filas. Una respuesta desde una vista también toma la ruta del motor, porque la vista se almacena donde lee el motor.
+
+Una vista de agregación responde solo a una reagregación exacta. La consulta lee una tabla. Agrupa por un subconjunto de las columnas de agrupación de la vista, y fuera de sus agregados lee solo esas columnas. Pide solo agregados que las medidas almacenadas de la vista pueden reagregar: `SUM`, `COUNT`, `MIN`, `MAX` y `AVG` cuando la vista almacena tanto la suma como la cuenta. Una consulta que usa `AVG` sobre una vista sin suma y cuenta almacenadas, `COUNT(DISTINCT ...)` o un agregado de un agregado se responde desde las tablas base.
+
+#### Otras funciones {: #other-features }
+
+| Función | Qué añade | Dónde se ejecuta | Efecto en el enrutamiento |
+|---------|-----------|------------------|---------------------------|
+| Datos falsos | un valor calculado en lugar de la columna | el motor que atiende | fuerza la ruta del motor |
+| Funciones de expresión SQL | la plantilla de la función, incluida en la sentencia antes del gobierno | dondequiera que se ejecute la sentencia, así que se empuja hacia abajo con ella | ruta del motor solo cuando el dialecto del origen no puede escribirla |
+| Columnas de ruta JSON | una extracción por ruta | dondequiera que se ejecute la sentencia | ruta del motor cuando el dialecto del origen no puede ejecutar el acceso por ruta |
+| Uniones entre orígenes | una unión de dos orígenes | el motor | ruta del motor; véanse las tablas de uniones medidas de arriba |
+| Búsqueda por similitud en un origen solo en vivo | un orden por `cosine_similarity` con un `LIMIT` | el origen, para esa sentencia | necesario para evitar el rechazo de tabla entera cuando no se aplica ninguna condición |
+| Caché de respuestas | una respuesta guardada de una solicitud anterior que la activó | Provisa | se responde antes de elegir ninguna ruta |
+| Límite de filas | un `LIMIT` en el límite de filas del rol, y un tope en cada lista anidada | el origen o el motor, con el resto de la sentencia | ninguno |
 
 ### La activación de la caché de respuestas {: #the-response-cache-opt-in }
 

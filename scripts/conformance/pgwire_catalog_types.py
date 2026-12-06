@@ -53,13 +53,16 @@ import sys
 import time
 from collections.abc import Callable, Iterable
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import psycopg
 from psycopg import pq
 
 import by_design
 import pgwire_function_probe as function_probe
+
+if TYPE_CHECKING:
+    from provisa.transpiler.bind_style import BindStyle, BoundStatement
 
 FIXTURE_SCHEMA = "conformance"
 FIXTURE_TABLE = "types_fixture"
@@ -305,28 +308,25 @@ class _SourcePool:
     def __init__(self, dsn: str) -> None:
         self.dsn = dsn
 
-    def dialect_for(self, source_id: str) -> str:  # REQ-913: catalog_read requires this
+    def dialect_for(self, source_id: str) -> str:
+        """The source's dialect, as ``SourcePool.dialect_for`` gives it: PostgreSQL."""
         return "postgres"
 
-    def bind_style(self, source_id: str):  # REQ-913: catalog_read requires this
+    def bind_style(self, source_id: str) -> BindStyle:
+        """psycopg's bind style, as the pooled PostgreSQL driver declares it (REQ-913)."""
         from provisa.transpiler.bind_style import PYFORMAT
 
         return PYFORMAT
 
-    async def execute(
-        self, source_id: str, sql: Any, params: list | None = None
-    ) -> Any:  # REQ-913: sql is BoundStatement
+    async def execute(self, source_id: str, sql: BoundStatement) -> Any:  # REQ-913
         from types import SimpleNamespace
 
-        from provisa.transpiler.bind_style import BoundStatement
-
         with psycopg.connect(self.dsn, autocommit=True) as conn:
-            # REQ-913: pool.execute now takes BoundStatement; extract text and values.
-            text = sql.text if isinstance(sql, BoundStatement) else sql
-            vals = (
-                list(sql.values) if isinstance(sql, BoundStatement) and sql.values else params or []
-            )
-            return SimpleNamespace(rows=conn.execute(text, vals).fetchall())
+            if sql.values:
+                cursor = conn.execute(sql.text, sql.parameters)
+            else:
+                cursor = conn.execute(sql.text)
+            return SimpleNamespace(rows=cursor.fetchall())
 
 
 def _sized_numeric(pg_dsn: str, column: str, table: str = FIXTURE_TABLE) -> dict[str, Any]:

@@ -60,11 +60,10 @@ def _make_trino_conn_mock(rows: list[tuple], columns: list[str]):
     from provisa.executor.result import QueryResult
 
     class _FakeEngine:
-        def engine_physical(self, pg_sql):
-            return pg_sql  # an engine that addresses catalog.schema.table as written
-
-        def address_replicas(self, sql):
-            return sql  # this stand-in's tables are all read where the statement names them
+        def engine_physical(self, tree) -> str:
+            return tree.sql(
+                dialect="postgres"
+            )  # an engine that addresses catalog.schema.table as written
 
         async def execute_engine(self, sql, *a, **k):
             return QueryResult(rows=rows, column_names=columns)

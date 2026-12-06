@@ -357,6 +357,7 @@ def test_the_catalog_answers_current_setting_and_format_type_as_postgresql_does(
     import duckdb
 
     from provisa.codehost import pgcatalog
+    from provisa.pgcatalog_core import statements
 
     db = duckdb.connect()
     names = {
@@ -375,7 +376,7 @@ def test_the_catalog_answers_current_setting_and_format_type_as_postgresql_does(
 
     def answer(sql: str) -> list[tuple]:
         return db.execute(
-            pgcatalog.rewrite(pgcatalog.parse(sql), ("public",)).sql("duckdb")
+            pgcatalog.rewrite(statements.parse(sql), ("public",)).sql("duckdb")
         ).fetchall()
 
     assert answer("SELECT current_setting('server_version_num')::int") == [(160000,)]

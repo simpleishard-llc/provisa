@@ -208,7 +208,7 @@ def test_the_rule_is_first_on_every_governed_path(function):
     assert first_rule < calls.index("validate_sql")
     assert first_rule < calls.index("apply_governance") if "apply_governance" in calls else True
     # Reading a view for this reader refuses a table it cannot reach: the mask speaks first.
-    assert first_rule < calls.index("semantic_statement")
+    assert first_rule < calls.index("semantic_trees")
 
 
 class _NothingInMask:

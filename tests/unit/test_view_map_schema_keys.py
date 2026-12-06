@@ -23,11 +23,19 @@ import pytest
 
 from provisa.compiler.view_expand import VIEW_MARK, expand_view_refs, unqualified_keys
 from provisa.compiler.stage2 import GovernanceContext
+from provisa.compiler.view_expand import statement_tree
 from provisa.mv.view_read import statement_as_read, view_names, views_read
 
 pytestmark = pytest.mark.unit
 
 _BODY = "SELECT secret FROM vault.keys"
+
+
+def _as_read(sql: str, *args) -> str:
+    """statement_as_read of the statement ``sql``, its tree written as text to search (REQ-913)."""
+    return statement_as_read(statement_tree(sql), *args).sql(dialect="postgres")
+
+
 _VIEWS = {"views.v1": _BODY}
 
 
@@ -97,8 +105,8 @@ def test_views_read_and_statement_as_read_take_the_same_key() -> None:
     assert views_read("SELECT * FROM v1", _VIEWS) == _VIEWS
     state = SimpleNamespace(mv_registry=SimpleNamespace(get=lambda _id: None))
     gov = GovernanceContext(table_map={})
-    assert "vault" not in statement_as_read("SELECT * FROM otherschema.v1", _VIEWS, state, gov)
-    assert "vault" in statement_as_read("SELECT * FROM views.v1", _VIEWS, state, gov)
+    assert "vault" not in _as_read("SELECT * FROM otherschema.v1", _VIEWS, state, gov)
+    assert "vault" in _as_read("SELECT * FROM views.v1", _VIEWS, state, gov)
 
 
 #: The reader's governance names the view's registered table by its stored schema and by its
@@ -122,8 +130,8 @@ def test_views_read_takes_the_names_governance_gives_the_view() -> None:
     assert views_read('SELECT * FROM "sales"."v1"', _VIEWS, names) == _VIEWS
     assert views_read("SELECT * FROM otherschema.v1", _VIEWS, names) == {}
     state = SimpleNamespace(mv_registry=SimpleNamespace(get=lambda _id: None))
-    assert "vault" in statement_as_read('SELECT * FROM "sales"."v1"', _VIEWS, state, _GOV)
-    assert "vault" not in statement_as_read("SELECT * FROM otherschema.v1", _VIEWS, state, _GOV)
+    assert "vault" in _as_read('SELECT * FROM "sales"."v1"', _VIEWS, state, _GOV)
+    assert "vault" not in _as_read("SELECT * FROM otherschema.v1", _VIEWS, state, _GOV)
 
 
 def test_a_nested_view_is_read_only_under_its_schema() -> None:
@@ -183,7 +191,7 @@ def test_read_against_the_readers_names_another_catalogs_table_is_that_table(mar
     assert "vault" not in expand_view_refs(_PG_TABLE, _VIEWS, mark=mark, names=names)
     assert views_read(_PG_TABLE, _VIEWS, names) == {}
     state = SimpleNamespace(mv_registry=SimpleNamespace(get=lambda _id: None))
-    assert "vault" not in statement_as_read(_PG_TABLE, _VIEWS, state, _GOV_PG)
+    assert "vault" not in _as_read(_PG_TABLE, _VIEWS, state, _GOV_PG)
     own = 'SELECT * FROM "__derived__"."views"."v1"'
     assert "vault" in expand_view_refs(own, _VIEWS, mark=mark, names=names)
     assert views_read(own, _VIEWS, names) == _VIEWS

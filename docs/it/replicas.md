@@ -32,10 +32,10 @@ Dichiara la chiave con `is_primary_key: true` sulla colonna. Una replica senza c
 
 Un caricamento non attende mai gli indici. La replica è leggibile dal momento in cui viene sostituita; il replica runner costruisce poi i suoi indici uno alla volta, in un passaggio separato, sotto un lock di indici per replica. Aspettati che le prime query dopo un caricamento girino senza di essi.
 
-Ogni caricamento registra gli indici richiesti, quelli costruiti e quelli falliti, per nome, nel record della replica nel piano di controllo (`replica_state.index_state`).
+Ogni caricamento registra gli indici richiesti, quelli costruiti e quelli falliti, per nome, nel record della replica nel model store (`replica_state.index_state`).
 
 - **Un indice fallito non fa mai fallire il caricamento.** Viene registrato nel log con la causa e richiesto di nuovo dal caricamento successivo. La riga di log recita `replica of <source>.<schema>.<table>: index <name> on (<columns>) failed: <cause>`.
-- **Righe che ripetono una chiave dichiarata sono un errore a sé**, con codice `replica.index_duplicate_key`, che nomina le colonne della chiave. L'origine contiene duplicati di un insieme di colonne che il modello dichiara univoco. Un nuovo tentativo non lo risolve: correggi i dati nell'origine, oppure correggi la chiave dichiarata.
+- **Righe che ripetono una chiave dichiarata sono un errore a sé**, con codice `replica.index_duplicate_key`, che nomina le colonne della chiave. L'origine contiene duplicati di un insieme di colonne che il modello dichiara univoco. Un nuovo tentativo non lo risolve. Correggi i dati nell'origine, oppure correggi la chiave dichiarata.
 - **Un caricamento che sostituisce la tabella durante una costruzione** lascia indietro le costruzioni precedenti; si fermano e non registrano nulla, e la nuova tabella ottiene le proprie. Su uno store PostgreSQL la sostituzione annulla una costruzione ancora in corso sulla tabella che sostituisce.
 - **Il piano segue il modello a ogni caricamento.** Una relazione aggiunta in seguito riceve il suo indice al caricamento successivo della replica.
 
@@ -54,7 +54,7 @@ L'interfaccia di amministrazione non mostra il record degli indici. Leggi il log
 Un indice aiuta solo un join che gira dove si trova l'indice. Due motori leggono il proprio store senza usarne gli indici per i join:
 
 - **DuckDB con il suo file embedded.** Il motore non collega mai il file. Ogni istruzione legge la propria copia locale di ogni tabella dello store che nomina, rifatta ogni volta che lo store è cambiato. I join girano come hash join su quella copia, quindi gli indici di join non li accelerano; gli indici del file impongono la chiave e servono ciò che legge il file sul posto.
-- **DuckDB con uno store PostgreSQL.** DuckDB legge lo store tramite la sua estensione `postgres` con il filter pushdown disattivato (bug upstream duckdb/duckdb-postgres#564), quindi scansiona la replica e filtra e unisce in DuckDB. Gli indici dello store sono costruiti ma queste letture non li usano.
+- **DuckDB con uno store PostgreSQL.** DuckDB legge lo store tramite la sua estensione `postgres`, che spinge i filtri della lettura fino a PostgreSQL, quindi gli indici dello store li servono; i join girano in DuckDB.
 
 Uno store MotherDuck è collegato e letto sul posto.
 
@@ -66,7 +66,7 @@ Quando il motore esegue i suoi join dentro un database relazionale, conserva lì
 - **Un motore relazionale** (`mysql`, `oracle`, `mssql`, il generico `sqlalchemy` e il resto). Ogni origine atterra in quel database e vi è interrogata.
 - **Trino con il suo store PostgreSQL.** PostgreSQL è l'unico store che Trino supporta; Trino legge le repliche tramite il suo connettore PostgreSQL. Un filtro o un join che Trino spinge verso PostgreSQL usa gli indici; il lavoro che Trino svolge da sé no.
 
-Punta un motore a uno store con `PROVISA_MATERIALIZE_URL` o `materialize_store_url`; lo store registrato da un'organizzazione ha la precedenza su entrambi.
+Punta un motore a uno store con `PROVISA_MATERIALIZE_URL` o `materialize_store_url`; lo store registrato da un'organizzazione ha la precedenza su entrambi. Il motore `pg` è l'eccezione: il suo store è il proprio database, e ogni altro viene rifiutato.
 
 ```bash
 PROVISA_MATERIALIZE_URL="postgresql://provisa:secret@replicas.internal:5432/replicas"
@@ -85,14 +85,14 @@ Lo store è una leva tra tante, e si sovrappongono. Sistema prima le altre; lo s
 
 | Leva | Che cosa fa | Dove aiuta |
 | --- | --- | --- |
-| Tabelle hot | Una piccola tabella di lookup è tenuta in Redis e inserita in ogni query che la legge come CTE (common table expression) `VALUES` inline. | Join verso piccoli lookup, su qualsiasi store: le righe viaggiano dentro la query. La destinazione di una relazione molti-a-uno, o una tabella con al più `hot_tables.auto_threshold` righe (1.000 per default), diventa hot alla prima lettura. `hot: true` ve la forza e `hot: false` la esclude. |
-| Viste materializzate che definisci | Una vista con `materialize: true` è memorizzata e aggiornata. Una query che legge la vista è servita dalle righe memorizzate quando è aggiornata e chi legge la vede per intero: nessun input porta una regola di riga più stretta di tutto. | Aggregazioni su tabelle grandi. Decidi tu quali esistono; nessuna è creata per te. Vedere [Views](configuration.md#views-governed-computed-datasets). |
+| Tabelle hot | Una piccola tabella di lookup è tenuta in Redis e inserita in ogni query che la legge come CTE (common table expression) `VALUES` inline. | Join verso piccoli lookup, su qualsiasi store, perché le righe viaggiano dentro la query. La destinazione di una relazione molti-a-uno, o una tabella con al più `hot_tables.auto_threshold` righe (1.000 per default), diventa hot alla prima lettura. `hot: true` ve la forza e `hot: false` la esclude. |
+| Viste materializzate che definisci | Una vista con `materialize: true` è memorizzata e aggiornata. Una query che legge la vista è servita dalle righe memorizzate quando è aggiornata e chi legge la vede per intero, cioè nessun input porta una regola di riga più stretta di tutto. | Aggregazioni su tabelle grandi. Decidi tu quali esistono; nessuna è creata per te. Vedere [Views](configuration.md#views-governed-computed-datasets). |
 | Relazione con `materialize: true` | Una relazione tra origini ottiene una vista padre-figlio memorizzata e pre-unita. Una richiesta il cui join corrisponde al pattern, in tutto o in parte, viene riscritta per leggerla, sia che arrivi come SQL sia che la costruisca il compilatore. | Join su uno store che non costruisce indici di join. Vedere [Auto-Materialization](configuration.md#auto-materialization). |
 | Posizionamento (Placement) | Le origini che il motore può leggere dal vivo sono lette dal vivo; le altre sono replicate. Ciò che finisce nello store dipende dal motore scelto. | La scelta del motore decide la maggior parte di ciò che lo store deve contenere. |
 
 La materializzazione delle relazioni e i join indicizzati rispondono allo stesso bisogno in due modi. Su uno store colonnare o warehouse (il file DuckDB, ClickHouse, Snowflake, BigQuery, Databricks, Fabric, Synapse) non viene costruito alcun indice di join, quindi una vista pre-unita è il modo per rendere economico un join frequente. Su uno store relazionale le colonne di join sono già indicizzate, e gli stessi join possono girare veloci senza materializzarli.
 
-Ciò che dipende ancora dallo store: scansioni e join ad hoc su tabelle grandi che nessuna vista materializzata copre e nessuna tabella hot serve. Girano sugli indici dello store in un database relazionale, o sulla sua velocità di scansione in uno colonnare.
+Scansioni e join ad hoc su tabelle grandi che nessuna vista materializzata copre e nessuna tabella hot serve dipendono ancora dallo store. Girano sugli indici dello store in un database relazionale, o sulla sua velocità di scansione in uno colonnare.
 
 I risultati variano con il carico di lavoro. Misura prima e dopo una modifica con lo [strumento di dimensionamento](sizing.md); le sue [esecuzioni live-o-replica](sizing.md#live-or-replica-reads-and-the-ttl) danno il costo di una lettura da replica rispetto a una dal vivo sulla tua distribuzione.
 
@@ -107,12 +107,12 @@ Le origini aziendali raramente supportano il tempo reale. I dati arrivano con ca
 | Lettura live | `replicate: -1` | Aggiornata al momento della query | Ogni query legge l'origine |
 | TTL | `change_signal: ttl`, `cache_ttl` | Una replica non più vecchia di `cache_ttl` | Una ricostruzione per `cache_ttl`; con un `watermark_column`, solo le righe oltre il watermark |
 | Sonda di modifica | `change_signal: probe` o `ttl_probe`, `cache_ttl` | Ricostruita solo dopo che la sonda segnala una modifica; la sonda gira ogni `cache_ttl` | Una sonda per intervallo e una ricostruzione solo in caso di modifica |
-| Feed di modifiche in push | Un'origine Kafka o WebSocket; `change_signal: debezium` su un'origine con blocco `cdc`; `change_signal: native` su PostgreSQL, MongoDB o Cosmos DB | Aggiornata entro il ritardo del feed e il debounce | Kafka, WebSocket e Debezium: nulla dopo la prima costruzione, il feed porta le righe. PostgreSQL, MongoDB e Cosmos DB: una ricostruzione per raffica di modifiche |
+| Feed di modifiche in push | Un'origine Kafka o WebSocket; `change_signal: debezium` su un'origine con blocco `cdc`; `change_signal: native` su PostgreSQL, MongoDB o Cosmos DB | Aggiornata entro il ritardo del feed e il debounce | Kafka, WebSocket e Debezium: nulla dopo la prima costruzione, perché il feed porta le righe. PostgreSQL, MongoDB e Cosmos DB: una ricostruzione per raffica di modifiche |
 | Segnale esterno | `change_signal: signal` | Ricostruita ogni volta che `POST /data/sources/{source_id}/signal` dice che l'origine è cambiata; mai a orario | Una ricostruzione per segnale |
-| TTL per ruolo | `role_ttl` su una tabella | Un ruolo elencato accetta una replica fino al proprio TTL; il `cache_ttl` della tabella resta il minimo | Meno ricostruzioni: la lettura di un ruolo tollerante non ne richiede una |
+| TTL per ruolo | `role_ttl` su una tabella | Un ruolo elencato accetta una replica fino al proprio TTL; il `cache_ttl` della tabella resta il minimo | Meno ricostruzioni, perché la lettura di un ruolo tollerante non ne richiede una |
 | Protezione dal carico | `load_protected: true`, con `cache_ttl`, una sonda o una `off_peak_window` | Le query non leggono mai l'origine; solo il runner aggiorna la replica, e con una finestra fuori picco solo mentre è aperta | Solo gli aggiornamenti pianificati |
 | Freshness gate | `freshness_gate: true` su un'origine | Ogni lettura è prima verificata rispetto a `change_signal` e `cache_ttl` dell'origine; un verdetto di obsolescenza aggiorna prima della lettura | Un aggiornamento nel percorso di lettura quando obsoleta |
-| Non scade mai | `cache_ttl: -1` su un'origine o una tabella | Caricata una volta; ogni lettura è servita dalla replica, e la lettura di una tabella non ancora caricata è rifiutata indicandone il nome | Solo quel caricamento: un'origine le cui tabelle sono tutte caricate non viene più collegata, sondata né letta, e non richiede credenziali |
+| Non scade mai | `cache_ttl: -1` su un'origine o una tabella | Caricata una volta; ogni lettura è servita dalla replica, e la lettura di una tabella non ancora caricata è rifiutata indicandone il nome | Solo quel caricamento. Un'origine le cui tabelle sono tutte caricate non viene più collegata, sondata né letta, e non richiede credenziali |
 
 Una sonda che non ha nulla da confrontare (nessun watermark, sentinel o query di sonda) degrada al TTL.
 
