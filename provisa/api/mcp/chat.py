@@ -1726,7 +1726,7 @@ _SYSTEM = (
     "`(o:Shop:Orders)-[:PLACED_BY]->(c:Shop:Customers)`. Write a pattern as one path, e.g. "
     "`(o:Shop:Orders)<-[:ON_ORDER]-(i:Shop:OrderItems)-[:OF_PRODUCT]->(p:Shop:Products)`, or one "
     "MATCH per path: comma-separated patterns do not parse here, and a join on columns in WHERE "
-    "draws no relationship. Name every reference (REQ-2376): every node its label and every "
+    "draws no relationship. Name every reference: every node its label and every "  # REQ-2376
     "relationship its type, a variable-length path its types and an upper bound, e.g. "
     "`-[:KNOWS*1..3]-` -- never `(n)`, `()`, `--`, `-[r]-` or `-[*]-`, which reach only what the "
     "user's domain filter selects; a node may be written bare only as a variable a labelled node "

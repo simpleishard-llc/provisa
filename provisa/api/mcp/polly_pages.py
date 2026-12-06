@@ -166,7 +166,7 @@ PAGES: dict[str, PollyPage] = {
         "source_registration), with the Sources page's checks; a credential is never given as a "
         "value: their secrets argument is a JSON object giving each secret field of the type as "
         "a secret reference, ${secret:NAME} (an organization secret) or ${env:NAME} "
-        '({"password": "${secret:PG_PASSWORD}"}), and a secret field given in settings is '
+        '({"password": "${secret:NAME}"}), and a secret field given in settings is '
         "refused; "
         "provisa.register_table, provisa.update_table and provisa.remove_table register, change "
         "and remove a table as the caller (who needs table_registration), with the Register "

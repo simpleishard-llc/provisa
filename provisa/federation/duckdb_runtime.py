@@ -946,7 +946,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
             # a synthetic lane bound to its store). It gets an attach of its own, named for the
             # catalog it is read under; an environment inheriting the connection shares the one
             # already attached, the ATTACH being the same.
-            catalog_alias = f"{raw_alias}__{self._catalog_of(source)}"
+            catalog_alias = f"{raw_alias}__{self._catalog_of(source)}"  # naming-ok: internal DuckDB catalog attach alias
             attach = attach.replace(ident(raw_alias), ident(catalog_alias))
             if (
                 catalog_alias in self._raw_attached

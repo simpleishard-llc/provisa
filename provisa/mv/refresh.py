@@ -509,7 +509,9 @@ async def join_pattern_sql(
 
     async def _prefixed(table: str) -> list[exp.Expr]:
         return [
-            exp.alias_(_col(table, c), exp.to_identifier(f"{table}__{c}", quoted=True))
+            exp.alias_(
+                _col(table, c), exp.to_identifier(f"{table}__{c}", quoted=True)
+            )  # naming-ok: internal SQL column disambiguation prefix
             for c in await columns_of(table)
         ]
 

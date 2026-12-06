@@ -498,7 +498,7 @@ class CompiledQuery:
             # REQ-913: every compiled statement carries its tree (sql_gen.compiled_statement); a
             # step that rewrote ``sql`` without its tree is a defect there, never read from text.
             raise RuntimeError(
-                f"compiled statement for {self.root_field!r} carries no tree of its SQL (REQ-913)"
+                f"compiled statement for {self.root_field!r} carries no tree of its SQL"  # REQ-913
             )
         return tree.copy()
 

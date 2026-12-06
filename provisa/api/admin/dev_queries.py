@@ -123,7 +123,7 @@ async def _apply_pipeline_transforms(  # REQ-040, REQ-041, REQ-134, REQ-198, REQ
     statement = compiled.statement_tree
     if statement is None:
         raise RuntimeError(
-            f"compiled statement for {compiled.root_field!r} carries no tree (REQ-913)"
+            f"compiled statement for {compiled.root_field!r} carries no tree"  # REQ-913
         )
     governed = await _govern_compiled(
         statement,
