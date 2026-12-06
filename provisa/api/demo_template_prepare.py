@@ -50,8 +50,9 @@ from provisa.core.demo_image import TEMPLATES_ENV
 
 #: How much of the tier's log a failed run shows.
 _LOG_TAIL = 200
-#: The refusals a demo's status gives that end its preparation: it failed.
-_FAILED = ("sandbox.demo_failed", "sandbox.demo_stores_failed")
+#: The refusals a demo's status gives that end its preparation: it failed. A demo image's tier
+#: that did not import a template refuses it for good (demo_templates.refuse_not_prepared).
+_FAILED = ("sandbox.demo_failed", "sandbox.demo_stores_failed", "sandbox.demo_not_prepared")
 
 
 class PrepareError(Exception):
@@ -273,6 +274,31 @@ def _stop_control_plane(work: Path) -> None:
     )
 
 
+async def record_held(platform, org_id: str, folder: Path) -> dict[str, dict[str, int]]:
+    """Record the rows template ``org_id``'s store in ``folder`` holds now, with its tier stopped,
+    as the rows its readiness record says (demo_templates.record_ready): what the export carries
+    and the importing tier checks its store against (demo_templates.warm_ready). A template's
+    runtime keeps writing its store after it is recorded ready, until its tier stops -- a live
+    topic lands on, a replica the template does not wait for is built -- so the counts recorded
+    at ready are not the store exported. Refused by name for a template never recorded ready.
+    The counts recorded."""
+    from sqlalchemy import update
+
+    from provisa.api.demo_replicas import store_counts_at
+    from provisa.core.schema_admin import demo_template_readiness
+
+    counts = await asyncio.to_thread(store_counts_at, str(folder / "materialize.duckdb"), org_id)
+    async with platform.acquire() as conn:
+        done = await conn.execute_core(
+            update(demo_template_readiness)
+            .where(demo_template_readiness.c.template_org == org_id)
+            .values(replicas=counts["replicas"], views=counts["views"])
+        )
+    if done.rowcount != 1:
+        raise PrepareError(f"template {org_id} was never recorded ready")
+    return counts
+
+
 async def export_all(url: str, demos: list[str], data: Path, out: Path) -> list[str]:
     """Export the template of each of ``demos`` from the control plane at ``url`` and the tier's
     data directory ``data`` into ``out/<demo>``; the demos exported."""
@@ -287,6 +313,7 @@ async def export_all(url: str, demos: list[str], data: Path, out: Path) -> list[
         out.mkdir(parents=True, exist_ok=False)
         for name in demos:
             org_id = f"{TEMPLATE_PREFIX}{name}"
+            await record_held(platform, org_id, data / "orgs" / org_id)
             exported = await export_template(
                 platform, tenant, org_id, data / "orgs" / org_id, out / name
             )
