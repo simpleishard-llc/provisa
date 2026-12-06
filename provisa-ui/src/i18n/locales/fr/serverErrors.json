@@ -823,7 +823,7 @@
       "not_found": "Aucun rôle dérivé de {{name}}"
     },
     "glossary": {
-      "term_is_property": "Le terme « {{term}} » possède des références de colonne ({{columns}}) : c'est une Propriété, il ne peut pas ancrer une table. Un terme est soit une Classe, ancrée dans des tables, soit une Propriété, qui possède des références de colonne, jamais les deux.",
+      "term_is_property": "Le terme « {{term}} » contient des colonnes qui ne sont ni la clé de la table ni une référence à celle-ci ({{columns}}) : il ne peut pas ancrer la table, ces colonnes en font une Propriété.",
       "term_is_class": "Le terme « {{term}} » ancre des tables ({{tables}}) : c'est une Classe, il ne peut pas posséder de référence de colonne. Un terme est soit une Classe, ancrée dans des tables, soit une Propriété, qui possède des références de colonne, jamais les deux.",
       "abstract_is_derived": "« Abstrait » ne peut pas être défini : il découle de l'ancrage. Un terme sans références de colonne ni tables ancrées est un Concept.",
       "key_column_derived": "Cette colonne est une clé ; elle suit la classe de sa table. {{table}}.{{column}} reste sur « {{class}} » et ne se déplace pas à la main.",

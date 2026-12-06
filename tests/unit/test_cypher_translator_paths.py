@@ -382,7 +382,7 @@ def test_unwind_param():
     lm = _make_label_map()
     ast = parse_cypher("UNWIND $list AS x RETURN x")
     sql_ast, params, _ = cypher_to_sql(ast, lm, {"list": [1, 2, 3]})
-    sql = sql_ast.sql(dialect="trino")
+    sql = sql_ast.sql(dialect="postgres")
     assert "UNNEST" in sql.upper()
     assert "$1" in sql
     assert params == ["list"]

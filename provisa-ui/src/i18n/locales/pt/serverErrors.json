@@ -823,7 +823,7 @@
       "not_found": "Nenhuma função derivada de {{name}}"
     },
     "glossary": {
-      "term_is_property": "O termo '{{term}}' tem referências de coluna ({{columns}}), portanto é uma Propriedade e não pode ancorar uma tabela. Um termo é uma Classe, ancorada em tabelas, ou uma Propriedade, com referências de coluna, nunca ambas.",
+      "term_is_property": "O termo '{{term}}' tem colunas que não são a chave da tabela nem uma referência a ela ({{columns}}), portanto não pode ancorar a tabela: essas colunas o tornam uma Propriedade.",
       "term_is_class": "O termo '{{term}}' ancora tabelas ({{tables}}), portanto é uma Classe e não pode ter uma referência de coluna. Um termo é uma Classe, ancorada em tabelas, ou uma Propriedade, com referências de coluna, nunca ambas.",
       "abstract_is_derived": "\"Abstrato\" não pode ser definido: deriva da ancoragem. Um termo sem referências de coluna nem tabelas ancoradas é um Conceito.",
       "key_column_derived": "Esta coluna é uma chave; segue a classe da sua tabela. {{table}}.{{column}} permanece em '{{class}}' e não é movida manualmente.",

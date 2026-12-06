@@ -20,7 +20,7 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "fs";
 import { resolve } from "path";
-import { NAV_BAR, NAV_GROUPS, type NavBarLink } from "../components/navGroups";
+import { NAV_BAR, NAV_GROUPS, type DropdownItem } from "../components/navGroups";
 import {
   IMPORT_RIGHTS,
   IMPORT_SURFACE,
@@ -31,11 +31,11 @@ import { TOUR_STEPS } from "../tour/tourSteps";
 
 const SRC = resolve(__dirname, "..");
 
-/** A top-level link of the bar, from the NAV_BAR list NavBar renders. */
-function barLink(to: string): NavBarLink {
-  const link = NAV_BAR.find((e): e is NavBarLink => e.kind === "link" && e.to === to);
-  expect(link, to).toBeDefined();
-  return link!;
+/** A sub-tab of the Data group, from the NAV_GROUPS list NavBar renders. */
+function dataItem(to: string): DropdownItem {
+  const item = NAV_GROUPS.find((g) => g.id === "data")?.items.find((i) => i.to === to);
+  expect(item, to).toBeDefined();
+  return item!;
 }
 
 function navBarAdminCapabilities(): Record<string, string> {
@@ -304,19 +304,21 @@ describe("admin surface capabilities", () => {
     }
   });
 
-  it("draws the bar in build order: Sources, Tables, Relationships, Derived, Context, Products, Security, Explore", () => {
-    // Maintainer 2026-11-22: raw data is modeled, derived datasets are built, context is attached
-    // to both, and products bundle datasets with their meaning.
+  it("draws the bar as Data, Context, Products, Explore, with Security set apart at the end", () => {
+    // REQ-2259 (amended 2026-12-05, TOP BAR ORDER): the providers' workbenches, Products at the
+    // seam, the consumers' Explore, and Security set apart at the far right.
     expect(NAV_BAR.map((e) => (e.kind === "group" ? e.group.id : e.to))).toEqual([
-      "/sources",
-      "/tables",
-      "/relationships",
-      "model",
+      "data",
       "context",
       "/data-products",
-      "security",
       "explore",
+      "security",
     ]);
+    expect(
+      NAV_BAR.filter((e) => e.kind === "group" && e.apart).map(
+        (e) => e.kind === "group" && e.group.id,
+      ),
+    ).toEqual(["security"]);
   });
 
   it("draws the Context group in place of the Ontology and Library links, in its order", () => {
@@ -382,10 +384,11 @@ describe("admin surface capabilities", () => {
     expect(appSource).not.toContain('path="/library"');
   });
 
-  it("gates every top-level nav link on the right its route requires", () => {
+  it("gates every Data sub-tab on the right its route requires", () => {
     // The Relationships link shipped ungated while /relationships requires create_relationship, so
     // an analyst saw the tab and landed on the permission error. Each of these routes carries its
     // own <Route> rather than a table row, so the gate is read out of App.tsx around the path.
+    // REQ-2259 (amended 2026-12-05): they are sub-tabs of the Data group.
     const appSource = readFileSync(resolve(SRC, "App.tsx"), "utf-8");
     for (const path of ["/sources", "/tables", "/relationships"]) {
       const routeAt = appSource.indexOf(`path="${path}"`);
@@ -393,7 +396,7 @@ describe("admin surface capabilities", () => {
       const capability = /capability="([a-z_]+)"/.exec(
         appSource.slice(routeAt, routeAt + 400),
       )?.[1];
-      expect(barLink(path).capability, path).toBe(capability);
+      expect(dataItem(path).capability, path).toBe(capability);
     }
   });
 

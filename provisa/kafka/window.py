@@ -138,7 +138,7 @@ def inject_kafka_filters(  # REQ-148, REQ-149, REQ-913
         # REQ-913: every compiled statement reaching this stage carries its tree
         # (sql_gen.compiled_statement); one without it is a defect upstream, never read from text.
         raise ValueError(
-            f"compiled statement for {compiled.root_field!r} carries no tree (REQ-913)"
+            f"compiled statement for {compiled.root_field!r} carries no tree"  # REQ-913
         )
     edited = kafka_filtered_tree(tree, root_table.table_name, config)
     if edited is None:

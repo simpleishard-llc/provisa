@@ -62,7 +62,7 @@ from provisa.core.schema_org import (
     table_columns,
     tag_assignments,
 )
-from provisa.compiler.sql_types import is_integer_type
+from provisa.compiler.sql_types import is_integer_type, is_value_kind_type
 from provisa.core.ir_arrays import ARRAY_SUFFIX, column_array_type
 from provisa.core.glossary import key_role, name_role
 from provisa.core.models import EDGE_KINDS, RelationKind
@@ -519,6 +519,19 @@ def _attribute(row: dict) -> dict[str, Any]:
     return {"role": "attribute", "key_space": row["column_name"], "survivorship": "most_complete"}
 
 
+def _value_kind_column(column_name: str, data_type: str | None) -> bool:
+    """REQ-2281 (amended 2026-12-05): whether a column is a value kind -- never a name or alias.
+    True when its data type is a date, time, timestamp, interval, numeric, decimal, float, double,
+    real or money type, or when its name reads as a value-kind suffix (*_at, *_on, *_date,
+    *_time, amount, count, quantity, total, price, timestamp) via :func:`name_role`.  Integer
+    columns are excluded: they are handled by the separate integer path."""
+    if is_integer_type(data_type):
+        return False
+    if is_value_kind_type(data_type):
+        return True
+    return name_role(column_name) == "attribute" and data_type is not None and is_text(data_type)
+
+
 def suggest(
     row: dict,
     kind: str | None,
@@ -539,7 +552,11 @@ def suggest(
     classification, then its name speaks (REQ-2281 amended 2026-12-01): a text code is an
     identifier (its kind left for the steward to name), a name, label or title a name, a nickname
     or a description an attribute, and other text a name -- a unique text name included, since
-    uniqueness makes a column no surrogate (there is none, amended 2026-12-02)."""
+    uniqueness makes a column no surrogate (there is none, amended 2026-12-02).  A value-kind
+    column -- one typed as date, time, timestamp, interval, numeric, decimal, float, double, real
+    or money, or whose name reads as a value-kind suffix (*_at, *_on, *_date, *_time, amount,
+    count, quantity, total, price) -- is an attribute, never a name (REQ-2281 amended
+    2026-12-05)."""
     if prose:
         return _attribute(row)
     data_type = row.get("data_type")
@@ -555,6 +572,9 @@ def suggest(
     if by_name == "identifier" and not integer:
         return {"role": "identifier", "key_space": None}
     if by_name == "attribute":
+        return _attribute(row)
+    # REQ-2281 (amended 2026-12-05): a value-kind data type is an attribute, never a name.
+    if is_value_kind_type(data_type):
         return _attribute(row)
     if is_text(data_type):
         return {"role": "name", "key_space": None}
@@ -602,6 +622,8 @@ async def with_suggestions(conn: "Connection", rows: list[dict]) -> list[dict]:
         {
             **r,
             "key": r["column_name"] in keys[r["table_id"]],
+            # REQ-2281 (amended 2026-12-05): value-kind columns never take name or alias.
+            "value_kind": _value_kind_column(r["column_name"], r.get("data_type")),
             "suggested": suggest(
                 r,
                 kind(r),
@@ -991,40 +1013,50 @@ async def _is_table_key(conn: "Connection", table_id: int, column_name: str) -> 
 async def refuse_by_type(
     conn: "Connection", table_id: int, column_name: str, role: str, kind: str | None
 ) -> None:
-    """Refuse, naming the column, a role an integer column does not take (REQ-2281 amended
-    2026-12-02): an integer key column (its table's declared or inferred key) is a grounding only
-    as an authoritative key (amended 2026-12-03, :func:`refuse_key_role`), since otherwise it only
-    locates its table's rows; any other integer column is an attribute, and an identifier only of
-    a declared numeric code kind (:func:`numeric_kinds`); never a name."""
+    """Refuse, naming the column, a role a column does not take by its type.
+    REQ-2281 (amended 2026-12-02): an integer key column is a grounding only as an authoritative
+    key (:func:`refuse_key_role`); any other integer column is an attribute, and an identifier only
+    of a declared numeric code kind (:func:`numeric_kinds`); never a name.
+    REQ-2281 (amended 2026-12-05): a value-kind column (date, time, timestamp, interval, numeric,
+    decimal, float, double, real, money) is an attribute; name and alias are refused for it."""
     if role == KEY_ROLE:
         await refuse_key_role(conn, table_id, column_name)
         return
     data_type = await _data_type(conn, table_id, column_name)
-    if not is_integer_type(data_type):
+    if is_integer_type(data_type):
+        if await _is_table_key(conn, table_id, column_name):
+            raise EntityRefused(
+                f"Column {column_name!r} is an integer key of its table, so it is a grounding "
+                "only as an authoritative key: otherwise it locates its table's rows",
+                "entity.integer_key",
+                column=column_name,
+            )
+        if role not in MATCHED_ROLES:
+            return
+        if role == "name":
+            raise EntityRefused(
+                f"Column {column_name!r} is an integer column, so it cannot be a name grounding; "
+                "it may be an attribute",
+                "entity.integer_name",
+                column=column_name,
+            )
+        if kind not in await numeric_kinds(conn):
+            raise EntityRefused(
+                f"Column {column_name!r} is an integer column, so it is an identifier only of a "
+                f"declared numeric code kind, and {kind!r} is not one",
+                "entity.integer_identifier_kind",
+                column=column_name,
+                kind=kind,
+            )
         return
-    if await _is_table_key(conn, table_id, column_name):
+    # REQ-2281 (amended 2026-12-05): a value-kind type is an attribute; name and alias refused.
+    if is_value_kind_type(data_type) and role in ("name", "alias"):
         raise EntityRefused(
-            f"Column {column_name!r} is an integer key of its table, so it is a grounding only "
-            "as an authoritative key: otherwise it locates its table's rows",
-            "entity.integer_key",
+            f"Column {column_name!r} holds a value type ({data_type}), so it cannot be a "
+            f"{role} grounding; it may be an attribute",
+            "entity.value_kind_name",
             column=column_name,
-        )
-    if role not in MATCHED_ROLES:
-        return
-    if role == "name":
-        raise EntityRefused(
-            f"Column {column_name!r} is an integer column, so it cannot be a name grounding; it "
-            "may be an attribute",
-            "entity.integer_name",
-            column=column_name,
-        )
-    if kind not in await numeric_kinds(conn):
-        raise EntityRefused(
-            f"Column {column_name!r} is an integer column, so it is an identifier only of a "
-            f"declared numeric code kind, and {kind!r} is not one",
-            "entity.integer_identifier_kind",
-            column=column_name,
-            kind=kind,
+            role=role,
         )
 
 

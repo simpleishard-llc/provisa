@@ -902,8 +902,8 @@ def build_mcp_server(state: Any):
         filters: str | None = None,
         role: str | None = None,
     ) -> list[dict]:
-        """Evaluate a governed metric by name, grouped by the dimensions you choose from its
-        list_metrics dimensions (none: one grand-total row). Use instead of writing the aggregate
+        """Evaluate a governed metric by name, grouped by the dimensions you choose from
+        list_metrics (none: one grand-total row). Use instead of writing the aggregate
         in run_sql. filters: a SQL boolean condition."""
         # REQ-1319: reads the reserved ``metrics`` schema; the governed pipeline validates filters.
         # REQ-1008: the system command provisa.query_metric, called as the caller.
