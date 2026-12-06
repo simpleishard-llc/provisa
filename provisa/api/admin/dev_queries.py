@@ -122,7 +122,7 @@ async def _apply_pipeline_transforms(  # REQ-040, REQ-041, REQ-134, REQ-198, REQ
     # REQ-913: the compiler's own tree, never a parse of its text (sql_gen.compiled_statement).
     # Governed with no bound values: the SQL shown is the statement's, its values beside it.
     governed = await _govern_compiled(
-        compiled.bound_statement([]),
+        compiled.entry_statement([]),
         role_id,
         state,
         current_session_vars.get(),

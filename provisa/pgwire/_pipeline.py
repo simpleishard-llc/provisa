@@ -50,10 +50,10 @@ from provisa.pgwire.catalog_route import current_request as current_catalog_requ
 
 if TYPE_CHECKING:
     from provisa.compiler.directives import CacheHint
-    from provisa.compiler.params import BoundStatement
+    from provisa.compiler.params import EntryStatement
     from provisa.compiler.pk_bounds import FilterBound, PkBound
     from provisa.executor.redirect import Delivery
-    from provisa.transpiler.bind_style import BoundStatement as DriverStatement
+    from provisa.transpiler.bind_style import BoundStatement
     from provisa.transpiler.router import Route
 
 log = logging.getLogger(__name__)
@@ -340,7 +340,7 @@ class _Plan:
 
     def bound_statement(
         self, pools: Any, values: list | None = None
-    ) -> "DriverStatement":  # REQ-913
+    ) -> "BoundStatement":  # REQ-913
         """The DIRECT statement written for its source's driver with the plan's values (or
         ``values``): the one render of :attr:`direct` in the driver's bind style
         (``SourcePool.bind_style``)."""
@@ -370,7 +370,7 @@ class _Plan:
 
 def engine_statement(
     plan: Any, engine: Any, values: list | None = None
-) -> "DriverStatement":  # REQ-913
+) -> "BoundStatement":  # REQ-913
     """``plan``'s ENGINE statement as the bound engine runs it with the plan's values (or
     ``values``, none when neither gives any): written from ``physical_tree`` for the engine's
     driver at execute time (``EngineRuntime.bound``), inside its EXPLAIN when the plan
@@ -5883,7 +5883,7 @@ async def govern_batch_final_plan_with_fn(
 
 
 async def _govern_and_route_compiled(  # REQ-262, REQ-263, REQ-265, REQ-266, REQ-1044, REQ-913
-    statement: BoundStatement,
+    statement: EntryStatement,
     role_id: str,
     *,
     state: Any | None = None,
@@ -5903,7 +5903,7 @@ async def _govern_and_route_compiled(  # REQ-262, REQ-263, REQ-265, REQ-266, REQ
     """Governance + routing for already-physical SQL, with the org's tier ceilings bound.
 
     ``statement`` (REQ-913): the compiled statement as the surface built it
-    (``compiler.params.BoundStatement``): its SQLGlot tree, never text the pipeline parses back;
+    (``compiler.params.EntryStatement``): its SQLGlot tree, never text the pipeline parses back;
     its rendering, written where the tree was built, its key; and the request's bound values. The
     tree is not changed: governance works on its own copy, made only when no governed plan is
     kept for the statement, so a kept-plan hit neither copies nor renders it (REQ-1877).
@@ -5918,7 +5918,7 @@ async def _govern_and_route_compiled(  # REQ-262, REQ-263, REQ-265, REQ-266, REQ
     and Flight) has its joins checked against the approved relationships like a raw statement.
 
     ``compiled``: the compiler's ``CompiledQuery`` the statement came from, when the caller has
-    one (``statement`` is then its ``bound_statement``) — the prepare stage reads it
+    one (``statement`` is then its ``entry_statement``) — the prepare stage reads it
     (materialized-view rewrite, Kafka windows) and the statement is then its prepared tree; its API arguments and graphql_remote extra selections are the API stage's, and
     its API tables are filled before routing. ``extra_selections`` names those selections for a
     statement of the same query given without it (a nodes statement). ``as_of``, ``steward_hint`` and ``session_props``: the request's as-of time
@@ -5979,7 +5979,7 @@ async def _govern_and_route_compiled(  # REQ-262, REQ-263, REQ-265, REQ-266, REQ
             if prepared is not compiled:
                 # The prepare step wrote a new statement (sql_types.CompiledQuery.built): its tree
                 # and rendering, with the request's values.
-                statement = prepared.bound_statement(list(statement.params))
+                statement = prepared.entry_statement(list(statement.params))
                 sql = statement.text
             compiled = prepared
             api_args = prepared.api_args or None
@@ -6039,7 +6039,7 @@ def _compiled_pre_key(
 
 
 async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-266, REQ-913
-    statement: BoundStatement,
+    statement: EntryStatement,
     role_id: str,
     *,
     state: Any | None = None,
@@ -6381,7 +6381,7 @@ class _GovernedCompiled:
 
 
 async def _govern_compiled(
-    statement: BoundStatement,
+    statement: EntryStatement,
     role_id: str,
     state: Any,
     session_vars: dict[str, str],
@@ -6724,10 +6724,10 @@ async def _route_compiled(
         from provisa.compiler.directives import NO_CACHE_HINT
 
         async def _read_compiled(read: Any) -> _Plan:
-            from provisa.compiler.params import bound_statement
+            from provisa.compiler.params import entry_statement
 
             return await _govern_and_route_compiled(
-                bound_statement(read, exec_params),
+                entry_statement(read, exec_params),
                 role_id,
                 state=state,
                 cache_hint=NO_CACHE_HINT,
