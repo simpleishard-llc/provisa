@@ -9,9 +9,10 @@
 # permission from the copyright holder.
 
 """An entity name's fold (REQ-2281, amended 2026-12-01) on Trino, ClickHouse and PostgreSQL: the
-expression normalize_sql writes for ("trim", "fold_name"), as Provisa hands it to the engine, run
-there over the names tests/unit/test_entities_normalize.py folds on DuckDB. PostgreSQL is the
-control plane's engine too: provisa/entities/store.py folds an alias with the same expression.
+tree normalize_expr builds for ("trim", "fold_name") (REQ-913), as Provisa hands it to the engine,
+run there over the names tests/unit/test_entities_normalize.py folds on DuckDB. PostgreSQL is the
+control plane's engine too: provisa/entities/store.py folds an alias with the same tree, written
+with ``.sql(dialect="postgres")``.
 
 A name in another script keeps its letters, so two names that differ only before a shared Latin
 suffix stay different; an accented Latin name compares equal to its plain spelling."""
@@ -25,8 +26,10 @@ from collections.abc import Callable, Iterator
 from typing import Any
 
 import pytest
+from sqlglot import exp
 
-from provisa.entities.normalize import NAME_RULES, normalize_sql
+from provisa.entities.normalize import NAME_RULES, normalize_expr
+from provisa.transpiler.transpile import transpile
 
 pytestmark = [pytest.mark.integration]
 
@@ -64,13 +67,19 @@ _SAME: list[tuple[str, str]] = [
 ]
 
 
-def _literal(value: str) -> str:
-    return "CAST('" + value.replace("'", "''") + "' AS TEXT)"
+def _literal(value: str) -> exp.Expr:
+    return exp.Cast(this=exp.Literal.string(value), to=exp.DataType.build("TEXT"))
 
 
 def _fold_sql(value: str, dialect: str) -> str:
-    """The statement folding ``value`` as a name, written for ``dialect``."""
-    return f"SELECT {normalize_sql(_literal(value), NAME_RULES, dialect=dialect)}"
+    """The statement folding ``value`` as a name, written for ``dialect``: the PostgreSQL tree as
+    the control plane writes it (``.sql(dialect="postgres")``), and for another engine through
+    Provisa's transpiler, as the engine seam lowers every tree (PostgreSQL's regexp_replace flag
+    is no other engine's, so SQLGlot's own writer alone does not run there)."""
+    tree = exp.select(normalize_expr(_literal(value), NAME_RULES))
+    if dialect == "postgres":
+        return tree.sql(dialect="postgres")
+    return transpile(tree, dialect, generated=False)
 
 
 def _check(run: Callable[[str], Any], dialect: str, raw: str, expected: str | None) -> None:
