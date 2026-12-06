@@ -21,7 +21,9 @@ now bind the same ``anonymous`` principal, under their own surface.
 
 from __future__ import annotations
 
+import ast
 import inspect
+import textwrap
 from types import SimpleNamespace
 
 import grpc
@@ -110,8 +112,27 @@ def test_flight_binds_a_principal_for_every_do_get():
     runs = "return self._in_flight_session(request, body)"
     assert source.count(runs) == 1
     assert "body()" not in source.replace(runs, "")
-    before = source[: source.index(runs)]
-    assert before.rstrip().endswith('with audit_identity_scope(user_id, "flight"):')
+    # The return is nested inside the audit scope's block, at any depth (a try inside it binds
+    # the ticket's identity for the body, REQ-2070).
+    tree = ast.parse(textwrap.dedent(source))
+    scopes = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.With)
+        and any(
+            ast.unparse(item.context_expr) == "audit_identity_scope(user_id, 'flight')"
+            for item in node.items
+        )
+    ]
+    assert len(scopes) == 1
+    returns = [
+        node
+        for node in ast.walk(scopes[0])
+        if isinstance(node, ast.Return)
+        and node.value is not None
+        and ast.unparse(node.value) == "self._in_flight_session(request, body)"
+    ]
+    assert len(returns) == 1
 
 
 def test_bolt_binds_the_anonymous_principal_when_the_client_named_none():

@@ -18,11 +18,14 @@ and stopping."""
 
 from __future__ import annotations
 
+import sqlglot
 import sqlite3
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+
+from provisa.transpiler.bind_style import NAMED, QMARK
 
 import provisa.core.settings_catalog  # noqa: F401 -- declares the settings read here
 from provisa.core import org_files, secrets_providers
@@ -63,19 +66,20 @@ def test_column_value_is_a_parameter_kind_and_partition_key_keeps_its_meaning():
 
 def test_the_read_is_a_column_list_with_an_equality_per_parameter_given():
     table = _table(("region", False), ("id", False))
-    assert floor.statement(table, {"region": "east"}, "postgres") == (
-        'SELECT "id", "region" FROM "main"."orders" WHERE "region" = $1',
-        ["east"],
+    named = floor.statement(table, {"region": "east"}, "postgres", NAMED)
+    assert (named.text, named.values) == (
+        'SELECT "id", "region" FROM "main"."orders" WHERE "region" = :p1',
+        ("east",),
     )
-    # Written in the source's SQL dialect, its values bound, never in its text.
-    assert floor.statement(table, {"region": "east", "id": "2"}, "tsql") == (
-        "SELECT [id], [region] FROM [main].[orders] WHERE [region] = $1 AND [id] = $2",
-        ["east", 2],
+    # Written in the source's SQL dialect and the driver's bind style (REQ-913), its values
+    # bound, never in its text.
+    qmark = floor.statement(table, {"region": "east", "id": "2"}, "tsql", QMARK)
+    assert (qmark.text, qmark.values) == (
+        "SELECT [id], [region] FROM [main].[orders] WHERE [region] = ? AND [id] = ?",
+        ("east", 2),
     )
-    assert floor.statement(table, None, "mysql") == (
-        "SELECT `id`, `region` FROM `main`.`orders`",
-        [],
-    )
+    whole = floor.statement(table, None, "mysql", QMARK)
+    assert (whole.text, whole.values) == ("SELECT `id`, `region` FROM `main`.`orders`", ())
 
 
 def test_the_landed_rows_are_kept_under_the_arguments_that_read_them():
@@ -135,7 +139,7 @@ def _state(table: dict, **kw) -> SimpleNamespace:
 
 
 async def test_a_required_column_left_out_is_refused_naming_the_table_and_column():
-    from provisa.api.data.materialization import _materialize_api_to_engine_cache
+    from tests.sql_text import materialize_api_to_engine_cache as _materialize_api_to_engine_cache
 
     state = _state(_table(("region", True)))
     with patch("provisa.jdbc_source.table.read", AsyncMock()) as ran:
@@ -164,7 +168,7 @@ def shop(tmp_path, monkeypatch):
 
 
 async def test_a_supplied_column_reads_one_select_and_its_rows_land_for_the_statement(shop):
-    from provisa.api.data.materialization import _materialize_api_to_engine_cache
+    from tests.sql_text import materialize_api_to_engine_cache as _materialize_api_to_engine_cache
     from provisa.executor.pool import SourcePool
 
     pool = SourcePool()
@@ -174,9 +178,9 @@ async def test_a_supplied_column_reads_one_select_and_its_rows_land_for_the_stat
     driver = pool.get("shop")
     opened = driver.open_stream
 
-    async def recording(sql, params=None):
-        sent.append(sql)
-        return await opened(sql, params)
+    async def recording(statement):
+        sent.append(statement.text)
+        return await opened(statement)
 
     driver.open_stream = recording  # type: ignore[method-assign]
     try:
@@ -188,7 +192,8 @@ async def test_a_supplied_column_reads_one_select_and_its_rows_land_for_the_stat
         )
         assert rewrites == {}
         assert inline["orders"].rows == [{"id": 4, "region": "west"}]
-        assert sent == ['SELECT "id", "region" FROM "main"."orders" WHERE "id" = $1']
+        # REQ-913: written for the SQLAlchemy driver's named binds at the one render.
+        assert sent == ['SELECT "id", "region" FROM "main"."orders" WHERE "id" = :p1']
         engine.land_source_table.assert_not_awaited()  # no TTL of its own: read for the statement
     finally:
         await pool.close_all()
@@ -204,8 +209,8 @@ async def test_a_row_limit_is_met_by_reading_the_cursor_in_batches_and_stopping(
     driver = pool.get("shop")
     opened = driver.open_stream
 
-    async def counting(sql, params=None):
-        stream = await opened(sql, params)
+    async def counting(statement):
+        stream = await opened(statement)
         fetch = stream.fetch
 
         async def each(size):
@@ -235,6 +240,7 @@ def test_a_read_of_a_jdbc_source_is_the_engines_never_sent_whole_to_it():
         {"shop": "sqlite"},
         operator_floor={},
         statement="SELECT 1",
+        tree=sqlglot.parse_one("SELECT 1", read="postgres"),
     )
     assert decision.route is Route.ENGINE
     assert "jdbc" in decision.reason

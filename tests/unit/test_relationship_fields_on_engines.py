@@ -27,7 +27,6 @@ from psycopg import sql as pgsql
 
 from provisa.compiler.sql_rewrite import make_semantic_sql
 from provisa.transpiler.transpile import (
-    rewrite_json_object_to_build_object,
     transpile,
     transpile_to_duckdb,
     transpile_to_trino,
@@ -94,7 +93,7 @@ def _semantic(meta, query: str):  # noqa: F811
     _schema, ctx, _con = meta
     root = _compiled(meta, query)
     assert root.params == []
-    return root, make_semantic_sql(root.sql, ctx)
+    return root, make_semantic_sql(root.statement_tree.copy(), ctx).sql(dialect="postgres")
 
 
 def _answered(root, rows) -> list[dict]:
@@ -108,7 +107,7 @@ def _on_duckdb(meta, query):  # noqa: F811
 
 def _on_postgres(meta, query, con):  # noqa: F811
     root, sql = _semantic(meta, query)
-    written = rewrite_json_object_to_build_object(transpile(sql, "postgres", generated=True))
+    written = transpile(sql, "postgres", generated=True, json_build_object=True)
     return _answered(root, con.execute(written).fetchall())
 
 
@@ -222,7 +221,7 @@ def test_a_roles_list_cap_holds_on_every_engine(meta, pg, clickhouse, query):  #
     capped = _capped(sql, 2)
     duck = meta[2].execute(transpile_to_duckdb(capped, generated=True)).fetchall()
     on_pg = pg.execute(
-        rewrite_json_object_to_build_object(transpile(capped, "postgres", generated=True))
+        transpile(capped, "postgres", generated=True, json_build_object=True)
     ).fetchall()
     on_ch = [
         tuple(r)

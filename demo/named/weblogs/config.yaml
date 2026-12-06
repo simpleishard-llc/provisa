@@ -833,16 +833,16 @@ glossary_terms:
   - to: product
     rel_type: RELATED_TO
 relationships:
-- {id: access-to-customer, relation_kind: association, alias: BY_CUSTOMER, cardinality: many-to-one, source_table_id: access_log, source_column: customer_id, target_table_id: customers, target_column: id}
-- {id: access-to-product, relation_kind: association, alias: VIEWED_PRODUCT, cardinality: many-to-one, source_table_id: access_log, source_column: product_id, target_table_id: products, target_column: id}
-- {id: access-to-order, relation_kind: association, alias: VIEWED_ORDER, cardinality: many-to-one, source_table_id: access_log, source_column: order_id, target_table_id: orders, target_column: id}
-- {id: order-to-customer, relation_kind: association, alias: PLACED_BY, cardinality: many-to-one, source_table_id: orders, source_column: customer_id, target_table_id: customers, target_column: id}
-- {id: item-to-order, relation_kind: association, alias: ON_ORDER, cardinality: many-to-one, source_table_id: order_items, source_column: order_id, target_table_id: orders, target_column: id}
-- {id: item-to-product, relation_kind: association, alias: OF_PRODUCT, cardinality: many-to-one, source_table_id: order_items, source_column: product_id, target_table_id: products, target_column: id}
-- {id: db-log-to-request, relation_kind: association, alias: LOGGED_FOR, cardinality: many-to-one, source_table_id: db_log, source_column: application_name, target_table_id: access_log, target_column: request_id}
-- {id: sql-to-request, relation_kind: association, alias: SERVED, cardinality: many-to-one, source_table_id: view_request_sql, source_column: request_id, target_table_id: access_log, target_column: request_id}
-- {id: page-to-sql, relation_kind: association, alias: RAN, cardinality: one-to-many, source_table_id: view_slowest_pages, source_column: request_id, target_table_id: view_request_sql, target_column: request_id}
-- {id: error-to-request, relation_kind: association, alias: FAILED_IN, cardinality: many-to-one, source_table_id: view_requests_with_db_errors, source_column: request_id, target_table_id: access_log, target_column: request_id}
-- {id: error-to-customer, relation_kind: association, alias: SIGNED_IN_AS, cardinality: many-to-one, source_table_id: view_requests_with_db_errors, source_column: customer_id, target_table_id: customers, target_column: id}
-- {id: erroring-customer, relation_kind: association, alias: IS_CUSTOMER, cardinality: many-to-one, source_table_id: view_customers_with_5xx, source_column: customer_id, target_table_id: customers, target_column: id}
-- {id: unbought-product, relation_kind: association, alias: IS_PRODUCT, cardinality: many-to-one, source_table_id: view_viewed_not_bought, source_column: product_id, target_table_id: products, target_column: id}
+- {id: access-to-customer, relation_kind: related, alias: BY_CUSTOMER, cardinality: many-to-one, source_table_id: access_log, source_column: customer_id, target_table_id: customers, target_column: id}
+- {id: access-to-product, relation_kind: related, alias: VIEWED_PRODUCT, cardinality: many-to-one, source_table_id: access_log, source_column: product_id, target_table_id: products, target_column: id}
+- {id: access-to-order, relation_kind: related, alias: VIEWED_ORDER, cardinality: many-to-one, source_table_id: access_log, source_column: order_id, target_table_id: orders, target_column: id}
+- {id: order-to-customer, relation_kind: related, alias: PLACED_BY, cardinality: many-to-one, source_table_id: orders, source_column: customer_id, target_table_id: customers, target_column: id}
+- {id: item-to-order, relation_kind: related, alias: ON_ORDER, cardinality: many-to-one, source_table_id: order_items, source_column: order_id, target_table_id: orders, target_column: id}
+- {id: item-to-product, relation_kind: related, alias: OF_PRODUCT, cardinality: many-to-one, source_table_id: order_items, source_column: product_id, target_table_id: products, target_column: id}
+- {id: db-log-to-request, relation_kind: related, alias: LOGGED_FOR, cardinality: many-to-one, source_table_id: db_log, source_column: application_name, target_table_id: access_log, target_column: request_id}
+- {id: sql-to-request, relation_kind: related, alias: SERVED, cardinality: many-to-one, source_table_id: view_request_sql, source_column: request_id, target_table_id: access_log, target_column: request_id}
+- {id: page-to-sql, relation_kind: related, alias: RAN, cardinality: one-to-many, source_table_id: view_slowest_pages, source_column: request_id, target_table_id: view_request_sql, target_column: request_id}
+- {id: error-to-request, relation_kind: related, alias: FAILED_IN, cardinality: many-to-one, source_table_id: view_requests_with_db_errors, source_column: request_id, target_table_id: access_log, target_column: request_id}
+- {id: error-to-customer, relation_kind: related, alias: SIGNED_IN_AS, cardinality: many-to-one, source_table_id: view_requests_with_db_errors, source_column: customer_id, target_table_id: customers, target_column: id}
+- {id: erroring-customer, relation_kind: related, alias: IS_CUSTOMER, cardinality: many-to-one, source_table_id: view_customers_with_5xx, source_column: customer_id, target_table_id: customers, target_column: id}
+- {id: unbought-product, relation_kind: related, alias: IS_PRODUCT, cardinality: many-to-one, source_table_id: view_viewed_not_bought, source_column: product_id, target_table_id: products, target_column: id}

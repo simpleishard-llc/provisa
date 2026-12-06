@@ -21,7 +21,9 @@
       "field": {
         "visibleTo": "可見對象",
         "dependentViews": "相依的指標檢視"
-      }
+      },
+      "noDimensions": "無",
+      "noDomains": "無"
     },
     "createTitle": "新增指標",
     "editTitle": "編輯指標",
@@ -49,7 +51,13 @@
     "purposeBody": "指標是量度的業務定義：對一個事實資料表的彙總。在此定義一次，它便會出現在 SQL、GraphQL、探索畫布、以指標建構的檢視以及交換匯出中。",
     "purposeAdd": "定義一次，使用方便不會因各自重寫算式而出現偏差。由指標建立的檢視會在指標變更時重新產生，因此各處的數字始終一致。",
     "purposeAria": "關於指標",
-    "detailPanel": "指標詳情"
+    "detailPanel": "指標詳情",
+    "queryLink": "在 {{surface}} 中查詢 {{name}}",
+    "fieldDimensions": "維度",
+    "queryGrain": "分組依據（可選）",
+    "queryGrainHint": "不選則返回一行總計",
+    "fieldDomains": "網域",
+    "needsEveryDomain": "編輯它需要在其每個網域中都擁有編輯權限；您缺少 {{domains}}"
   },
   "sqlJoinCanvas": {
     "removeMetric": "移除指標 {{metricName}}",

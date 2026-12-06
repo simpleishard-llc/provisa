@@ -5,7 +5,7 @@
 // found in the LICENSE file in the root directory of this source tree.
 
 // REQ-2259: the Context group's Metrics, Tags and Classification pages are read-only views of the
-// components that edit them; editing stays in Derived and Admin. Each is reached from the group's
+// components that edit them; editing stays in Data and Admin. Each is reached from the group's
 // subnav, shows its content, and offers no control that writes.
 
 import { test, expect } from "./coverage";

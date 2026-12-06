@@ -2068,7 +2068,7 @@
       },
       "realcustomersRecap": {
         "title": "What you saw",
-        "description": "Three sources ingested and read live; relationships with their kinds; terms for what the tables mean, with the load timestamps left out. Next, the records resolve into customers: the customer and document entities."
+        "description": "Three sources and GLEIF's reference data ingested and read live; relationships with their kinds; terms for what the tables mean, with the load timestamps left out; the customers resolved by identity first, then by LEI, then by name, a higher-confidence match final, each with its GLEIF parent."
       },
       "realcustomersIngest": {
         "title": "Three sources, read live",
@@ -2116,7 +2116,7 @@
       },
       "realcustomersRecordsAnswer": {
         "title": "The question, asked of the records",
-        "description": "One row per CRM record with its account, unpaid invoices and open tickets. Northwind, Contoso, Adventure Works, Wide World and Fourth Coffee each appear more than once: the records are not yet the customers."
+        "description": "One row per CRM record with its account, unpaid invoices and open tickets. Northwind, Contoso, Adventure Works, Wide World and Fourth Coffee each appear more than once, each record with its own billing account."
       },
       "realcustomersGraphql": {
         "title": "What each account is billed",
@@ -2125,6 +2125,34 @@
       "realcustomersGraph": {
         "title": "Account, record, ticket, document",
         "description": "Each billing account, the CRM record it is, the tickets raised against that record and the documents filed with them, as a graph."
+      },
+      "realcustomersEntity": {
+        "title": "The entity: customer",
+        "description": "<strong>customer</strong> is also an entity: its term's entity settings name the columns that ground it, each with its role. The CRM's customer name is its name; billing's customer_id is an attribute, carried with the record it belongs to."
+      },
+      "realcustomersByEntity": {
+        "title": "The question, asked by entity",
+        "description": "The same question, one row per customer: each CRM record linked to the customer it resolved to. IS_CUSTOMER resolved each record with its own billing account first, and a higher-confidence match is final: Northwind Traders and Northwind Traders Inc. stay two customers, and no name match merges them."
+      },
+      "realcustomersEntityGraph": {
+        "title": "Records to customers",
+        "description": "Each CRM record and the customer it resolves to, as a graph: each record meets its own customer node, the one it shares with its billing account."
+      },
+      "realcustomersReference": {
+        "title": "Reference data: GLEIF",
+        "description": "<strong>gleif</strong> holds reference data from outside the company: a small extract of GLEIF's legal entities and their direct parents, bundled with the demo as files and registered in the <strong>reference</strong> domain. Each entity is keyed by its LEI, the Legal Entity Identifier."
+      },
+      "realcustomersGleifHierarchy": {
+        "title": "GLEIF's parents",
+        "description": "<strong>CONSOLIDATED_BY</strong> joins each GLEIF entity to the entity that directly consolidates it, child LEI to parent LEI. Its kind is hierarchy: HSBC Bank USA rolls up through HSBC USA Inc. and two holding companies to HSBC Holdings plc."
+      },
+      "realcustomersGlobalId": {
+        "title": "The LEI, a global identifier",
+        "description": "The CRM's <strong>lei</strong> and GLEIF's are one identifier: a record carrying an LEI joins GLEIF's record of the company exactly, before any name is compared. GLEIF's legal name is the authoritative name, and GLEIF's parents give the customers a hierarchy, <strong>CHILD_OF</strong>."
+      },
+      "realcustomersLeiAnswer": {
+        "title": "Joined by LEI or by name",
+        "description": "Each CRM record with the customer it resolved to. HSBC Bank USA, N.A. and Nike carry an LEI, so each joins GLEIF's record exactly, score 1, though HSBC's names differ. State Street Corporation carries none: it joins GLEIF's record by its name. Tailspin Toys is in no GLEIF extract and stays the CRM's alone."
       }
     },
     "status": {

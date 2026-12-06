@@ -23,7 +23,7 @@ import sqlglot.expressions as _sge
 
 
 def span_attrs_from_semantic_sql(
-    semantic_sql: str,
+    semantic_sql: str | _sge.Expr,
     role_id: str,
     query_text: str | None = None,
     no_table_label: str = "cypher",
@@ -35,11 +35,18 @@ def span_attrs_from_semantic_sql(
 
     ``no_table_label`` names the surface for a statement with no parsable FROM table, so the
     ops report shows where a table-less query came from instead of an empty cell.
+
+    ``semantic_sql`` is the statement's text, or the pipeline's tree of it (REQ-913), read and
+    never changed.
     """
     tables: set[str] = set()
     domains: set[str] = set()
     try:
-        parsed = sqlglot.parse_one(semantic_sql, dialect="postgres")
+        parsed = (
+            semantic_sql
+            if isinstance(semantic_sql, _sge.Expr)
+            else sqlglot.parse_one(semantic_sql, dialect="postgres")
+        )
         # Walk only the primary FROM clause — LATERAL joins (ops/meta traversal) live in
         # parsed.args["joins"] and must be excluded so provisa.table is a single root
         # table name rather than a comma list that never matches the exact-match join condition.

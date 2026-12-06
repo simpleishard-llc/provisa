@@ -299,7 +299,7 @@ def make_mv_generate(
 
 
 def make_mv_bitemporal_generate(
-    append: Callable[[str | None], Awaitable[Any]],
+    append: Callable[[datetime | None], Awaitable[Any]],
 ) -> Callable[..., Awaitable[tuple[str, dict, str | None] | None]]:
     """Build a bitemporal ``MVTableProcessor.generate`` (REQ-1162/1166/1167). Each fire APPENDS a new
     version to the MV's append log via ``append(system_ts)``. When the fire carries a calendar window
@@ -324,12 +324,10 @@ def make_mv_bitemporal_generate(
             preprocess,
             forced,
         )  # append recomputes to current; trigger is the cue
-        from provisa.mv.bitemporal import system_ts_literal
-
         window = getattr(ctx, "window", None) if ctx is not None else None
         window_id = getattr(ctx, "window_id", None) if ctx is not None else None
         # REQ-1166/1167: a periodic snapshot seals at window.end (deterministic); a live MV → wall-clock.
-        system_ts = system_ts_literal(window[1]) if window is not None else None
+        system_ts = window[1] if window is not None else None
         await append(system_ts)
         return "replace", {"window_id": window_id, "sealed": True}, None
 

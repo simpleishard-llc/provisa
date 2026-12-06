@@ -34,7 +34,8 @@ from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.schema_gen import SchemaInput, generate_schema
-from provisa.compiler.sql_rewrite import lower_to_catalog_physical, make_semantic_sql
+from provisa.compiler.sql_rewrite import make_semantic_sql
+from tests.sql_text import lower_to_catalog_physical
 from provisa.compiler.stage2 import apply_governance, build_governance_context
 from provisa.gql.assembler import assemble_rows, take_cut
 from provisa.gql.graph_rewriter import apply_graph_rewrites
@@ -109,17 +110,26 @@ def _meta(*names: tuple[str, str]) -> list[ColumnMetadata]:
 
 class Model:
     """The analyst's view of customers (email masked) and orders, governed and run on DuckDB as
-    the one pipeline runs a SPARQL statement."""
+    the one pipeline runs a SPARQL statement. ``tables``, ``relationships``, ``column_types`` and
+    ``rows`` (each table's DuckDB DDL and inserts) give another model the same way."""
 
-    def __init__(self) -> None:
-        self.tables = [
+    def __init__(
+        self,
+        tables: list[dict] | None = None,
+        relationships: list[dict] | None = None,
+        column_types: dict | None = None,
+        rows: list[str] | None = None,
+    ) -> None:
+        relationships = RELATIONSHIPS if relationships is None else relationships
+        self.tables = tables or [
             _table(CUSTOMERS, "customers", ["id", "name", "email"]),
             _table(ORDERS, "orders", ["id", "customer_id", "total"]),
         ]
         si = SchemaInput(
             tables=self.tables,
-            relationships=RELATIONSHIPS,
-            column_types={
+            relationships=relationships,
+            column_types=column_types
+            or {
                 CUSTOMERS: _meta(("id", "integer"), ("name", "varchar"), ("email", "varchar")),
                 ORDERS: _meta(("id", "integer"), ("customer_id", "integer"), ("total", "integer")),
             },
@@ -140,7 +150,7 @@ class Model:
             self.ctx,
             self.tables,
             ROLE,
-            RELATIONSHIPS,
+            relationships,
         )
         self.graph = CypherLabelMap.from_schema(
             self.ctx, domain_access=["*"], all_tables=self.tables
@@ -151,6 +161,10 @@ class Model:
         self.con = duckdb.connect()
         self.con.execute("ATTACH ':memory:' AS pg")
         self.con.execute("CREATE SCHEMA pg.public")
+        if rows is not None:
+            for statement in rows:
+                self.con.execute(statement)
+            return
         self.con.execute(
             "CREATE TABLE pg.public.customers (id INTEGER, name VARCHAR, email VARCHAR)"
         )
@@ -168,7 +182,7 @@ class Model:
         assert compiled.ast is not None
         sql, _, graph_vars = cypher_to_sql(compiled.ast, self.graph, {})
         sql = apply_graph_rewrites(sql, graph_vars, self.graph)
-        return make_semantic_sql(sql.sql(dialect="postgres"), self.ctx), graph_vars
+        return make_semantic_sql(sql, self.ctx).sql(dialect="postgres"), graph_vars
 
     def rows_of(self, lowered: tuple[str, dict]) -> list[dict]:
         sql, graph_vars = lowered
@@ -239,6 +253,113 @@ def test_an_edge_out_of_the_class_is_exported_and_declared_an_object_property():
     assert len(edges) == 1
     _, edge, _ = edges[0]
     assert (edge, URIRef(f"{RDFS}range"), URIRef(CUSTOMER)) in g
+
+
+@pytest.mark.parametrize(
+    ("kind", "axioms"),
+    [
+        ("identity", {(f"{RDFS}subPropertyOf", f"{OWL}sameAs")}),
+        ("lookup", {(RDF_TYPE, f"{OWL}FunctionalProperty")}),
+        ("hierarchical", {(RDF_TYPE, f"{OWL}TransitiveProperty")}),
+        ("related", set()),
+        (None, set()),
+    ],
+)
+def test_an_edge_declares_what_its_relationships_kind_lets_a_reasoner_infer(
+    monkeypatch, kind, axioms
+):
+    """REQ-2371 (amended 2026-12-03, four kinds for inference): identity is equivalence, lookup
+    functional, hierarchical transitive; related states nothing beyond the edge."""
+    monkeypatch.setitem(RELATIONSHIPS[0], "relation_kind", kind)
+    plan = plan_export(Model().vocab, {}, "class", ORDER)
+    (edge,) = {s for s, p, o in plan.declarations if o == f"{OWL}ObjectProperty"}
+    inferred = {
+        (p, o)
+        for s, p, o in plan.declarations
+        if s == edge
+        and o not in (f"{OWL}ObjectProperty", CUSTOMER, ORDER)
+        and p not in (f"{RDFS}domain", f"{RDFS}range")
+    }
+    assert inferred == axioms
+
+
+STATUSES = 3
+
+
+def _lookup_model(declared_from_orders: bool = True) -> Model:
+    """Orders whose status code is a lookup onto statuses (its code ``id``, its ``label``),
+    declared from orders (many-to-one) or from statuses (one-to-many)."""
+    rel = (
+        {
+            "id": 2,
+            "source_table_id": ORDERS,
+            "target_table_id": STATUSES,
+            "source_column": "status_code",
+            "target_column": "id",
+            "cardinality": "many-to-one",
+            "alias": "status_of",
+            "relation_kind": "lookup",
+        }
+        if declared_from_orders
+        else {
+            "id": 2,
+            "source_table_id": STATUSES,
+            "target_table_id": ORDERS,
+            "source_column": "id",
+            "target_column": "status_code",
+            "cardinality": "one-to-many",
+            "alias": "orders_in",
+            "relation_kind": "lookup",
+        }
+    )
+    return Model(
+        tables=[
+            _table(ORDERS, "orders", ["id", "status_code", "total"]),
+            _table(STATUSES, "statuses", ["id", "label"]),
+        ],
+        relationships=[rel],
+        column_types={
+            ORDERS: _meta(("id", "integer"), ("status_code", "varchar"), ("total", "integer")),
+            STATUSES: _meta(("id", "varchar"), ("label", "varchar")),
+        },
+        rows=[
+            "CREATE TABLE pg.public.orders (id INTEGER, status_code VARCHAR, total INTEGER)",
+            "CREATE TABLE pg.public.statuses (id VARCHAR, label VARCHAR)",
+            "INSERT INTO pg.public.statuses VALUES ('S', 'Shipped'), ('P', 'Pending')",
+            "INSERT INTO pg.public.orders VALUES (8001, 'S', 90), (8002, 'P', 10), (8003, 'S', 5)",
+        ],
+    )
+
+
+@pytest.mark.parametrize("declared_from_orders", [True, False])
+def test_a_lookups_label_is_exported_as_a_datatype_property_of_the_referencing_class(
+    declared_from_orders,
+):
+    """REQ-2371 (amended 2026-12-03, a third kind, lookup): the ontology and SPARQL serve the
+    referenced label as a datatype property of the referencing class -- each order carries its
+    status's label, under a predicate of orders named by the lookup table and column; the lookup's
+    key is no label."""
+    model = _lookup_model(declared_from_orders)
+    plan = _instance_plan(model, "class", ORDER)
+    g = Graph().parse(
+        data=asyncio.run(turtle(plan, model.run, BASE, model.vocab.prefixes)), format="turtle"
+    )
+    label = URIRef(column_iri(BASE, "shop", "orders", "statuses.label"))
+    assert (label, URIRef(RDF_TYPE), URIRef(f"{OWL}DatatypeProperty")) in g
+    assert (label, URIRef(f"{RDFS}domain"), URIRef(ORDER)) in g
+    assert (label, URIRef(f"{RDFS}range"), URIRef(f"{XSD}string")) in g
+    orders = set(g.subjects(URIRef(RDF_TYPE), URIRef(ORDER)))
+    assert len(orders) == 3
+    by_order = {str(s).rsplit("/", 1)[-1]: str(o) for s, o in g.subject_objects(label)}
+    assert sorted(by_order.values()) == ["Pending", "Shipped", "Shipped"]
+    assert {s for s in g.subjects(label, None)} == orders
+    key = URIRef(column_iri(BASE, "shop", "orders", "statuses.id"))
+    assert not any(True for _ in g.triples((None, key, None)))
+
+
+def test_a_class_with_no_lookup_exports_no_lookup_label():
+    model = Model()
+    assert model.vocab.lookup_labels_of == {}
 
 
 def test_a_scope_the_role_reads_nothing_of_is_refused():
@@ -338,7 +459,7 @@ def routed(monkeypatch):
         assert compiled.ast is not None
         sql, _, graph_vars = cypher_to_sql(compiled.ast, read.graph, {})
         sql = apply_graph_rewrites(sql, graph_vars, read.graph)
-        return make_semantic_sql(sql.sql(dialect="postgres"), model.ctx), graph_vars
+        return make_semantic_sql(sql, model.ctx).sql(dialect="postgres"), graph_vars
 
     async def answer_rows(query, lowered, role_id, state, *, cache_hint, serve_cached, as_of):
         calls.append(as_of)

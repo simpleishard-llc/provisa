@@ -126,5 +126,5 @@ views:
   - {name: revenue, data_type: decimal, description: What they came to in USD, visible_to: [data_steward, shop_analyst]}
   - {name: last_order_at, data_type: timestamp, description: When its latest order was placed (UTC), visible_to: [data_steward, shop_analyst]}
 relationships:
-- {id: order-to-product, relation_kind: association, alias: ORDERED, cardinality: many-to-one, source_table_id: orders, source_column: product_id, target_table_id: products, target_column: product_id}
-- {id: order-to-region, relation_kind: association, alias: PLACED_IN, cardinality: many-to-one, source_table_id: orders, source_column: region_id, target_table_id: regions, target_column: region_id}
+- {id: order-to-product, relation_kind: related, alias: ORDERED, cardinality: many-to-one, source_table_id: orders, source_column: product_id, target_table_id: products, target_column: product_id}
+- {id: order-to-region, relation_kind: lookup, alias: PLACED_IN, cardinality: many-to-one, source_table_id: orders, source_column: region_id, target_table_id: regions, target_column: region_id}

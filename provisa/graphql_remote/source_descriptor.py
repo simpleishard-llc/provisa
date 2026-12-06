@@ -17,7 +17,18 @@ of it lands by the code table rules: floored or replicated, kept for good, or a 
 # Requirements: REQ-2251, REQ-2267
 from __future__ import annotations
 
+from typing import Any
+
 from provisa.core.source_type_descriptor import SourceDescriptor
+
+
+def _serves_as_table(state: Any, source_id: str, table_name: str) -> bool:
+    # REQ-2267 (amended 2026-12-04, A QUERY IS NOT ATTACHED): only its code's table exports are
+    # attached live; a query it generates is read through its endpoint path.
+    from provisa.codesource.attach import builtin_serves_as_table
+
+    return builtin_serves_as_table(state, source_id, table_name)
+
 
 DESCRIPTORS: tuple[SourceDescriptor, ...] = (
     SourceDescriptor(
@@ -35,5 +46,6 @@ DESCRIPTORS: tuple[SourceDescriptor, ...] = (
         row_fetch_by_keys="provisa.events.source_loader:make_graphql_remote_keyed_loader",
         row_fetch_by_keys_per_table=True,
         takes_arguments=True,
+        serves_as_table=_serves_as_table,
     ),
 )

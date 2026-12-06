@@ -97,8 +97,10 @@ _STATE = SimpleNamespace(source_dialects={"shop": "mysql"})
 
 def _governed(sql: str, *, two_steps: bool) -> SimpleNamespace:
     gov = _gov(two_steps=two_steps)
+    governed_semantic = apply_governance(sql, gov)
     return SimpleNamespace(
-        governed_semantic=apply_governance(sql, gov),
+        governed_semantic=governed_semantic,
+        tree=sqlglot.parse_one(governed_semantic, read="postgres"),
         role_id="writer",
         table_ids=(1,),
         gov_ctx=gov,

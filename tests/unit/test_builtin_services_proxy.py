@@ -110,7 +110,7 @@ async def test_a_builtin_sources_stored_secret_is_read_through_the_services_prox
     assert await _save("pets-src", "openapi", mapping, str(spec_file)) is None
     _registered(monkeypatch, "pets-src", "openapi", mapping)
     ready = await code_source.prepare("pets-src", "openapi", mapping, saving.ctx)
-    table = _table(ready.manifest, "listPets")
+    table = _table(ready.manifest, "list_pets")
 
     read = await code_table.read(None, table, {})
     assert read.rows, "the API answers rows"

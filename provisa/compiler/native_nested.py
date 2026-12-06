@@ -19,7 +19,6 @@ statement and kept with it -- never per request (REQ-1877).
 
 from __future__ import annotations
 
-import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.transpiler.native_json import MARKER, NestedColumn, marked_column, native_json_marker
@@ -53,26 +52,20 @@ def _is_write_target(col: exp.Column, scope: exp.Expr) -> bool:
     )
 
 
-def mark_native_nested_reads(sql: str, nested_columns: NestedColumns) -> str:
-    """``sql`` (PostgreSQL dialect, physical table names) with every read of a natively nested
-    column wrapped in the datasource-cast marker, aliased to the column's own name in a select
-    list so the output column keeps its name.
+def mark_native_nested_reads_tree(tree: exp.Expr, nested_columns: NestedColumns) -> bool:  # REQ-913
+    """The statement ``tree`` (PostgreSQL dialect, physical table names), in place, with every
+    read of a natively nested column wrapped in the datasource-cast marker, aliased to the column's
+    own name in a select list so the output column keeps its name.
 
     A null test keeps the bare column: a NULL value is NULL as JSON, and the source's own null
-    test needs no conversion. A column a statement writes is left as written. Idempotent, and a
-    statement that names no affected table is returned as given, unparsed."""
-    if not nested_columns:
-        return sql
-    lowered = sql.lower()
-    if not any(table in lowered for (_schema, table) in nested_columns):
-        return sql
-    from provisa.compiler.sql_rewrite import _scope_tables
-
-    tree = sqlglot.parse_one(sql, read="postgres")
-    if not any(
+    test needs no conversion. A column a statement writes is left as written. Idempotent; whether
+    it changed."""
+    if not nested_columns or not any(
         (t.db.lower(), t.name.lower()) in nested_columns for t in tree.find_all(exp.Table) if t.db
     ):
-        return sql
+        return False
+    from provisa.compiler.sql_rewrite import _scope_tables
+
     scopes: dict[int, dict[str, tuple[str, str]]] = {}
     changed = False
     for col in list(tree.find_all(exp.Column)):
@@ -94,7 +87,12 @@ def mark_native_nested_reads(sql: str, nested_columns: NestedColumns) -> str:
         else:
             col.replace(read)
         changed = True
-    return tree.sql(dialect="postgres") if changed else sql
+    return changed
 
 
-__all__ = ["MARKER", "NestedColumn", "NestedColumns", "mark_native_nested_reads"]
+__all__ = [
+    "MARKER",
+    "NestedColumn",
+    "NestedColumns",
+    "mark_native_nested_reads_tree",
+]

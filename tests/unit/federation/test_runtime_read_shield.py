@@ -159,6 +159,7 @@ async def test_a_sqlalchemy_materialized_read_that_fails_closes_its_cursor():
     conn.dbapi_connection = object()  # type: ignore[attr-defined]
     rt = object.__new__(SqlAlchemyFederationRuntime)
     rt._con = conn
+    rt._con_lock = threading.Lock()  # type: ignore[attr-defined]
     rt._open_side_conn = lambda: None  # type: ignore[method-assign]
     with pytest.raises(DeadlinePassed):
         await rt.run("SELECT 1")

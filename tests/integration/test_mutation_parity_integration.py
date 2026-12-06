@@ -654,7 +654,9 @@ class TestCursorPagination:
         from provisa.compiler.params import ParamCollector
 
         collector = ParamCollector()
-        fragment = cursor_where_clause(["id"], [99], "forward", collector, alias=None)
+        fragment = cursor_where_clause(["id"], [99], "forward", collector, alias=None).sql(
+            dialect="postgres"
+        )
 
         assert ">" in fragment
         assert collector.params == [99]
@@ -665,7 +667,9 @@ class TestCursorPagination:
         from provisa.compiler.params import ParamCollector
 
         collector = ParamCollector()
-        fragment = cursor_where_clause(["id"], [99], "backward", collector, alias=None)
+        fragment = cursor_where_clause(["id"], [99], "backward", collector, alias=None).sql(
+            dialect="postgres"
+        )
 
         assert "<" in fragment
 
@@ -685,7 +689,7 @@ class TestCursorPagination:
 
         assert limit == 11  # 10 + 1 for hasNextPage
         assert where_frag is not None
-        assert ">" in where_frag
+        assert ">" in where_frag.sql(dialect="postgres")
         assert not is_backward
 
     def test_apply_cursor_pagination_last_before(self):

@@ -21,6 +21,7 @@ SAP HANA it has no form, so those edges stopped raising PostgreSQL's error."""
 from __future__ import annotations
 
 import pytest
+import sqlglot
 from sqlglot.dialects.dialect import Dialects
 
 from provisa.core.pg_error import MARK
@@ -49,6 +50,12 @@ _CASTING = ("postgres", "tsql", "db2", "exasol", "saphana", "oracle", "snowflake
 _CASES = [(name, sql) for name, sql in _EDGES.items()]
 
 
+def _readable(sql: str, dialect: str | None = None) -> str:
+    """``sql`` folded by ``readable`` and written as PostgreSQL: ``readable`` takes the statement's
+    text and tree and returns the tree (REQ-913)."""
+    return readable(sql, sqlglot.parse_one(sql, read="postgres"), dialect).sql(dialect="postgres")
+
+
 def _is_cast_refusal(folded: str) -> bool:
     return MARK in folded and "AS INT" in folded.upper() and SERVER_FORM_RAISE not in folded.lower()
 
@@ -57,13 +64,13 @@ class TestFoldedRefusal:
     @pytest.mark.parametrize("dialect", _RAISING)
     @pytest.mark.parametrize(("name", "sql"), _CASES)
     def test_provisa_raise_where_the_engine_has_it(self, dialect: str, name: str, sql: str) -> None:
-        folded = readable(sql, dialect)
+        folded = _readable(sql, dialect)
         assert f"{SERVER_FORM_RAISE}(" in folded.lower(), (name, dialect, folded)
 
     @pytest.mark.parametrize("dialect", _UNCHECKED)
     @pytest.mark.parametrize(("name", "sql"), _CASES)
     def test_provisa_raise_where_a_cast_answers(self, dialect: str, name: str, sql: str) -> None:
-        folded = readable(sql, dialect)
+        folded = _readable(sql, dialect)
         assert f"{SERVER_FORM_RAISE}(" in folded.lower(), (name, dialect, folded)
 
     @pytest.mark.parametrize("dialect", _CASTING)
@@ -71,12 +78,12 @@ class TestFoldedRefusal:
     def test_cast_where_the_engine_has_no_provisa_raise(
         self, dialect: str, name: str, sql: str
     ) -> None:
-        folded = readable(sql, dialect)
+        folded = _readable(sql, dialect)
         assert _is_cast_refusal(folded), (name, dialect, folded)
 
     @pytest.mark.parametrize(("name", "sql"), _CASES)
     def test_cast_where_the_engine_is_not_named(self, name: str, sql: str) -> None:
-        assert _is_cast_refusal(readable(sql)), name
+        assert _is_cast_refusal(_readable(sql)), name
 
 
 class TestTranspiled:

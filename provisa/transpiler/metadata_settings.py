@@ -17,12 +17,9 @@ terminal is refused (:func:`refuse_client_settings`)."""
 
 from __future__ import annotations
 
-import re
 from collections.abc import Iterable, Mapping
 
-import sqlglot
 import sqlglot.expressions as exp
-from sqlglot.errors import SqlglotError
 
 #: Every setting a catalog view reads.
 NAMES = (
@@ -50,7 +47,6 @@ NAMES = (
     "masked",
 )
 _PREFIX = "provisa.catalog"
-_WRITES_SETTINGS = re.compile(r"\bset_config\b", re.IGNORECASE)
 
 
 #: The role every client statement on the control plane runs as: it may read the tables of the
@@ -62,7 +58,9 @@ CLIENT_ROLE = "provisa_catalog_client"
 
 def enter_client_role() -> str:
     """The statement that makes the rest of this transaction's SQL the client role's."""
-    return f"SET LOCAL ROLE {CLIENT_ROLE}"
+    role = exp.to_identifier(CLIENT_ROLE).sql(dialect="postgres")
+    # REQ-913: writer sqlglot has no node for SET LOCAL ROLE; a Command node writes it
+    return exp.Command(this="SET", expression=f"LOCAL ROLE {role}").sql(dialect="postgres")
 
 
 #: A client statement on the control plane is not compiled to machine code. Its plan inlines the
@@ -124,13 +122,24 @@ def set_statement(values: Mapping[str, str]) -> tuple[str, tuple[str, ...]]:
     unknown = set(values) - set(NAMES)
     assert not unknown, unknown
     names = sorted(values)
-    calls = ", ".join(f"SET_CONFIG('{_PREFIX}.{n}', ${i}, TRUE)" for i, n in enumerate(names, 1))
-    return f"SELECT {calls}", tuple(values[n] for n in names)
+    calls = [
+        exp.Anonymous(
+            this="SET_CONFIG",
+            expressions=[
+                exp.Literal.string(f"{_PREFIX}.{n}"),
+                exp.Parameter(this=exp.Literal.number(i)),
+                exp.true(),
+            ],
+        )
+        for i, n in enumerate(names, 1)
+    ]
+    return exp.select(*calls).sql(dialect="postgres"), tuple(values[n] for n in names)
 
 
 def masked_column_key(table_id: str, column: str) -> str:
     """How :func:`masked_columns_literal` names a column, as SQL over a table id and a column name
     (each an SQL expression): what a catalog view compares to the ``masked`` setting."""
+    # REQ-913: template a catalog view's expression authored once from constant column names
     return f"CAST({table_id} AS TEXT) || '.' || {column}"
 
 
@@ -193,15 +202,9 @@ class CatalogViewRefused(ValueError):
         )
 
 
-def refuse_client_settings(sql: str) -> None:
-    """Raise :class:`ClientSettingRefused` for a statement that calls set_config, by any spelling:
-    the settings a view trusts are the terminal's alone. A statement that merely holds the word,
-    in a string or an identifier, is not refused."""
-    if _WRITES_SETTINGS.search(sql) is None:
-        return
-    try:
-        tree = sqlglot.parse_one(sql, read="postgres")
-    except SqlglotError as exc:
-        raise ClientSettingRefused from exc  # unread: it names the function
+def refuse_client_settings(tree: exp.Expr) -> None:
+    """Raise :class:`ClientSettingRefused` for a statement (``tree``) that calls set_config, by
+    any spelling: the settings a view trusts are the terminal's alone. A statement that merely
+    holds the word, in a string or an identifier, is not refused."""
     if any(call.name.lower() == "set_config" for call in tree.find_all(exp.Anonymous)):
         raise ClientSettingRefused

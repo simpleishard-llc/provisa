@@ -26,7 +26,7 @@ A decision takes one side for a row (a kind and an object) or a group (a kind an
 Either way the value taken is recorded as last exchanged, decided by the steward by name.
 """
 
-# Requirements: REQ-2247, REQ-2122
+# Requirements: REQ-2247, REQ-2122, REQ-2259
 
 from __future__ import annotations
 
@@ -153,6 +153,26 @@ def listed(entry: CatalogConnection, diffs: list[Difference]) -> list[Difference
     lists nothing and one off lists only the other direction's."""
     running = {d for d, on in ((EXPORT, entry.exports), (IMPORT, entry.imports)) if on}
     return [d for d in diffs if running.intersection(d.directions)]
+
+
+def in_domains(
+    snapshot: "MetadataSnapshot", diffs: list[Difference], selected: frozenset[str] | None
+) -> list[Difference]:
+    """REQ-2259 (amended 2026-12-04): the differences of the navbar's ``selected`` domains
+    (:mod:`provisa.api.admin.view_domains`; None is no narrowing). A term's difference is of the
+    term's domains, every other kind's of its table's domain."""
+    from provisa.api.admin.view_domains import in_view
+
+    tables = {t.ref.fqn(): () if t.domain_id is None else (t.domain_id,) for t in snapshot.tables}
+    terms = {t.name: t.domains for t in snapshot.glossary_terms}
+
+    def domains_of(diff: Difference) -> tuple[str, ...]:
+        # The group is the term or the table the snapshot published, so it is always held.
+        if diff.ours.kind == sv.TERM_DEFINITION:
+            return terms[diff.ours.group]
+        return tables[diff.ours.group]
+
+    return [d for d in diffs if in_view(selected, domains_of(d))]
 
 
 def chosen(diffs: list[Difference], decisions: list[dict[str, Any]]) -> dict[str, list[Difference]]:

@@ -17,7 +17,8 @@ from __future__ import annotations
 
 import pytest
 
-from provisa.mv.time_travel import Travel, lift
+from provisa.mv.time_travel import Travel
+from tests.sql_text import lift
 
 _KINDS = {
     "view_eod_totals": "bitemporal",

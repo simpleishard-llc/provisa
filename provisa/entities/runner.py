@@ -57,7 +57,7 @@ from provisa.entities.graph import (
     find_cycle,
 )
 from provisa.entities.plans import DeclaredEdges, EdgePlan, EntityPlan, GroundedColumn
-from provisa.entities.references import REFERENCE_LINKS, Link
+from provisa.entities.references import REFERENCE_LINKS, Link, link_of
 from provisa.entities.weights import NameWeight
 from provisa.entities.served import (
     ALIASES_TABLE,
@@ -380,7 +380,7 @@ async def _resolve(resolution: Resolution, store: EntityStore) -> None:
                 break
         else:
             raise resolution.not_converged()
-        statements = resolution.next_pass()
+        statements = resolution.next_stage()
     for sql in resolution.finish():
         await store.run(sql)
 
@@ -592,11 +592,11 @@ async def read_links(store: EntityStore, entity_name: str, domains: list[str]) -
         if not await store.exists(table):
             continue
         rows = await store.read(
-            "SELECT source_table, source_column, raw_value, hub_key, score "
+            "SELECT source_table, source_column, raw_value, hub_key, score, rung, rung_key_space "
             f"FROM {store.ref(table)} WHERE entity = '{name}' AND {REFERENCE_LINKS} "
             "ORDER BY source_table, raw_value"
         )
-        out.extend(Link(domain_id, t, c, raw, key, float(score)) for t, c, raw, key, score in rows)
+        out.extend(link_of(domain_id, row) for row in rows)
     return out
 
 

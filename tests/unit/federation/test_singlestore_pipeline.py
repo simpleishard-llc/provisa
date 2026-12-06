@@ -84,7 +84,7 @@ def test_s3_link_holds_the_credentials_escaped():
     ddl = s3_link_ddl("db", "ln", {**_HINTS, "endpoint": "https://r2.example"})
     assert ddl == (
         "CREATE OR REPLACE LINK `db`.`ln` AS S3 CREDENTIALS "
-        """'{"aws_access_key_id":"AKIA1","aws_secret_access_key":"s\\'cr\\\\\\\\et"}' """
+        """'{"aws_access_key_id":"AKIA1","aws_secret_access_key":"s''cr\\\\\\\\et"}' """
         """CONFIG '{"endpoint_url":"https://r2.example","region":"us-east-1"}'"""
     )
 

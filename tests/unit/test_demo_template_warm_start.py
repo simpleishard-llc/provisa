@@ -271,6 +271,8 @@ def test_the_built_in_views_every_runtime_makes_again_are_not_a_templates_shape(
 _DDL = re.compile(
     rb"CREATE (OR REPLACE )?(TABLE|VIEW|FUNCTION|TRIGGER|INDEX|UNIQUE INDEX|MATERIALIZED VIEW"
     rb"|SEQUENCE|TYPE)|CreateTable\(|CreateIndex\(|\.create_all\(|CreateSchema"
+    # DDL built as a SQLGlot tree (REQ-913): a CREATE node, or the shared builders that make one.
+    rb"|exp\.Create\(|create_view\(|create_schema\("
 )
 _NOT_ORG_SCHEMA_DDL = {
     "core/schema_org.py": "this metadata, compiled by the fingerprint itself",
@@ -323,12 +325,11 @@ _NOT_ORG_SCHEMA_DDL = {
     "mv/refresh.py": "a materialized view's target (data)",
     "mv/bitemporal.py": "a materialized view's target (data)",
     "entities/build.py": "an entity's hub and link tables in the materialization store (data)",
-    "entities/text/mentions.py": "mentions in a domain's link table in the materialization store (data)",
     "pgwire/catalog_constraints.py": "pgwire's in-process catalog",
-    "pgwire/catalog_pg17.py": "pgwire's in-process catalog",
-    "pgwire/catalog_pg17_procs.py": "pgwire's in-process catalog",
-    "pgwire/catalog_pg17_tables.py": "pgwire's in-process catalog",
-    "pgwire/catalog_pg17_viewdefs.py": "pgwire's in-process catalog",
+    "pgcatalog_core/pg17.py": "the PostgreSQL catalog core's in-process catalog",
+    "pgcatalog_core/pg17_procs.py": "the PostgreSQL catalog core's in-process catalog",
+    "pgcatalog_core/pg17_viewdefs.py": "the PostgreSQL catalog core's in-process catalog",
+    "pgcatalog_core/relations.py": "the PostgreSQL catalog core's in-process catalog",
     "pgwire/catalog_populate.py": "pgwire's in-process catalog",
     "pgwire/catalog_privileges.py": "pgwire's in-process catalog",
     "pgwire/catalog_server_answers.py": "pgwire's in-process catalog",
@@ -336,6 +337,9 @@ _NOT_ORG_SCHEMA_DDL = {
     "pgwire/server.py": "command tags",
     "pgwire/system_tables.py": "pgwire's in-process catalog",
     "transpiler/metadata_functions.py": "text a catalog answer returns",
+    "transpiler/transpile.py": "names CREATE TABLE AS in a comment",
+    "transpiler/bind_style.py": "the CTAS a Trino result is redirected to (data)",
+    "mv/store_sql.py": "a materialized view's tables in the materialization store (data)",
     "transpiler/polyfill/ranges.py": "names CREATE TYPE in a docstring",
     "federation/backend.py": "an engine's own schemas",
     "federation/bigquery_store.py": "a BigQuery store",
@@ -359,6 +363,9 @@ _NOT_ORG_SCHEMA_DDL = {
     "federation/sqlalchemy_runtime.py": "an engine's own schemas",
     "federation/store_connection.py": "the materialization store",
     "federation/store_writer.py": "the materialization store",
+    "federation/sql_nodes.py": "the CREATE nodes federation's engine and store modules share",
+    "federation/duckdb_quoting.py": "a DuckDB engine's schemas",
+    "federation/pg_quoting.py": "a pg engine's schemas",
     "reference_library/store.py": "a held passage dimension's vector index (data)",
     "vector/text_embedding.py": "text embedding companion table in the materialization store (data)",
 }

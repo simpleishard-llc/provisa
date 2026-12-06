@@ -19,7 +19,9 @@ redaction apply as they do to run_sql -- and answers one row of results, never t
 What the engine can compute (counts, distinct counts, means, deviations, a group's n, mean and
 variance) is asked of it, over every row the role reads; a model fitted here reads at most
 ``mcp.stats_max_rows`` rows, and the answer says when the result held more. The MCP tools of the
-same names only call these commands (api/mcp/tool_commands.py).
+same names only call these commands (api/mcp/tool_commands.py). A call the caller got wrong (an
+unknown method or kind, a column not in the result or not numeric, too few columns, rows or
+groups) is refused by api/mcp/stats.py as a named 400 ApiError on every surface, never a 500.
 """
 
 # Requirements: REQ-2090, REQ-1008

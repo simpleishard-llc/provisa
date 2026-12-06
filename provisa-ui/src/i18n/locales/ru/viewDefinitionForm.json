@@ -12,7 +12,7 @@
     "fieldMetrics": "Метрики",
     "fieldMetricsPlaceholder": "Выберите одну или несколько зарегистрированных метрик",
     "fieldDimensions": "Измерения",
-    "fieldDimensionsPlaceholder": "Столбцы таблиц метрик (включая один переход по связи)",
+    "fieldDimensionsPlaceholder": "Измерения, по которым можно группировать выбранные метрики",
     "fieldFilters": "Фильтры",
     "fieldFiltersHelp": "Одно условие SQL на строку; условия объединяются через AND.",
     "saveFailed": "Не удалось сохранить"

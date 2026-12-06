@@ -29,7 +29,7 @@ from provisa.api._meta_views import _META_TABLE_VIEWS
 from provisa.api._pg_catalog_views import CATALOG_VIEWS
 from provisa.api.app_loaders import _META_TABLES
 from provisa.pgwire.catalog import classify
-from provisa.pgwire.catalog_pg17 import RELATIONS
+from provisa.pgcatalog_core.pg17 import RELATIONS
 from provisa.pgwire.catalog_populate import _physical_to_pg_name, _physical_to_pg_oid
 from provisa.security.rights import (
     META_CATALOG_ROW_SCOPES,
@@ -778,7 +778,7 @@ def test_no_catalog_view_is_in_the_proto_or_a_cypher_label():
 )
 def test_the_admin_terminal_refuses_a_function_that_reads_the_server(sql):
     with pytest.raises(MetadataFunctionRefused):
-        refuse_server_reads(sql)
+        refuse_server_reads(sqlglot.parse_one(sql, read="postgres"))
 
 
 @pytest.mark.parametrize(
@@ -790,12 +790,12 @@ def test_the_admin_terminal_refuses_a_function_that_reads_the_server(sql):
     ],
 )
 def test_a_statement_that_only_holds_the_word_is_not_refused(sql):
-    refuse_server_reads(sql)
+    refuse_server_reads(sqlglot.parse_one(sql, read="postgres"))
 
 
 def test_no_form_calls_a_function_the_admin_terminal_refuses():
     for form in (*FORMS.values(), *RELATION_FORMS.values()):
-        refuse_server_reads(form.sql)
+        refuse_server_reads(sqlglot.parse_one(form.sql, read="postgres"))
 
 
 def test_every_function_with_a_form_reads_no_server():

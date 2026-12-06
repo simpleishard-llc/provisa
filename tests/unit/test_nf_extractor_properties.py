@@ -31,12 +31,8 @@ import sqlglot
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from provisa.compiler.nf_extractor import (
-    drop_joined_table,
-    drop_union_branches_for_table,
-    find_api_table_names,
-    left_join_table_names,
-)
+from provisa.compiler.nf_extractor import drop_joined_table, left_join_table_names
+from tests.sql_text import drop_union_branches_for_table, find_api_table_names
 
 _BASE = "base"
 _TABLES = ["ta", "tb", "tc", "td"]
@@ -63,7 +59,7 @@ def _proj_count(sql: str) -> int:
 @given(case=_joined_case())
 def test_left_join_names_are_exactly_the_joined_tables(case) -> None:
     sql, joined, _ = case
-    assert left_join_table_names(sql) == joined
+    assert left_join_table_names(sqlglot.parse_one(sql, dialect="postgres")) == joined
     # every joined table is also a FROM/JOIN table, alongside the base.
     api = set(find_api_table_names(sql))
     assert joined <= api and _BASE in api
@@ -73,9 +69,11 @@ def test_left_join_names_are_exactly_the_joined_tables(case) -> None:
 @given(case=_joined_case())
 def test_drop_joined_table_removes_only_its_target(case) -> None:
     sql, joined, target = case
-    out = drop_joined_table(sql, target)
+    out = drop_joined_table(sqlglot.parse_one(sql, dialect="postgres"), target).sql(
+        dialect="postgres"
+    )
     assert sqlglot.parse_one(out, dialect="postgres") is not None
-    remaining = left_join_table_names(out)
+    remaining = left_join_table_names(sqlglot.parse_one(out, dialect="postgres"))
     assert target not in remaining, "target JOIN survived — governance bypass"
     assert (joined - {target}) <= remaining, "an unrelated JOIN was dropped"
 
@@ -84,10 +82,17 @@ def test_drop_joined_table_removes_only_its_target(case) -> None:
 @given(case=_joined_case())
 def test_drop_joined_table_preserves_projection_and_is_idempotent(case) -> None:
     sql, _, target = case
-    out = drop_joined_table(sql, target)
+    out = drop_joined_table(sqlglot.parse_one(sql, dialect="postgres"), target).sql(
+        dialect="postgres"
+    )
     # Dropped columns are NULL-ed, not removed — the caller's result shape is stable.
     assert _proj_count(out) == _proj_count(sql)
-    assert drop_joined_table(out, target) == out
+    assert (
+        drop_joined_table(sqlglot.parse_one(out, dialect="postgres"), target).sql(
+            dialect="postgres"
+        )
+        == out
+    )
 
 
 @st.composite

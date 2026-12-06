@@ -37,6 +37,8 @@ from provisa.core.models import Source, SourceType
 from provisa.executor.result import QueryResult
 from provisa.federation.engine import build_engine
 from provisa.federation.replica_routing import has_live_attach
+from provisa.transpiler.bind_style import BoundStatement
+from tests.bound_statements import Binds
 
 pytestmark = pytest.mark.unit
 
@@ -56,20 +58,22 @@ def _source(
     )
 
 
-class _Pool:
-    """The source's own driver: answers each statement from ``answers`` (first key the SQL
-    contains) and records what it was asked."""
+class _Pool(Binds):
+    """The source's own driver (that of ``kind``): answers each statement from ``answers`` (first
+    key the SQL contains) and records what it was asked."""
 
-    def __init__(self, answers: dict[str, list[tuple]]) -> None:
+    def __init__(self, answers: dict[str, list[tuple]], kind: str = "postgresql") -> None:
+        super().__init__(kind)
         self._answers = answers
-        self.asked: list[tuple[str, str, list | None]] = []
+        self.asked: list[tuple[str, str, BoundStatement]] = []
 
     def has(self, source_id: str) -> bool:
         del source_id
         return True
 
-    async def execute(self, source_id: str, sql: str, params: list | None = None) -> QueryResult:
-        self.asked.append((source_id, sql, params))
+    async def execute(self, source_id: str, statement: BoundStatement) -> QueryResult:
+        sql = statement.text
+        self.asked.append((source_id, sql, statement))
         for marker, rows in self._answers.items():
             if marker in sql:
                 return QueryResult(rows=rows, column_names=[])
@@ -157,8 +161,8 @@ async def test_postgres_columns_come_from_the_driver_in_the_ir_vocabulary():
         ("ship_to", "json"),  # a composite is a struct
         ("stops", "json"),  # an array of structs
     ]
-    ((_sid, _sql, params),) = pool.asked
-    assert params == ["public", "orders"]
+    ((_sid, _sql, statement),) = pool.asked
+    assert statement.values == ("public", "orders")
 
 
 async def test_sqlserver_columns_come_from_the_driver_through_its_ir_overlay():
@@ -170,7 +174,7 @@ async def test_sqlserver_columns_come_from_the_driver_through_its_ir_overlay():
         ("ref", "uniqueidentifier"),
         ("total", "money"),
     ]
-    pool = _Pool({"INFORMATION_SCHEMA.COLUMNS": rows})
+    pool = _Pool({"INFORMATION_SCHEMA.COLUMNS": rows}, "sqlserver")
     columns = await native_columns("erp", "sqlserver", "dbo", "orders", pool)  # type: ignore[arg-type]
     assert columns == [
         ("id", "integer"),
@@ -182,13 +186,13 @@ async def test_sqlserver_columns_come_from_the_driver_through_its_ir_overlay():
     ]
 
 
-@pytest.mark.parametrize(("stype", "placeholders"), [("postgresql", "$1"), ("sqlserver", "?")])
+@pytest.mark.parametrize(("stype", "placeholders"), [("postgresql", "%(p1)s"), ("sqlserver", "?")])
 async def test_primary_keys_come_from_the_driver(stype, placeholders):
-    pool = _Pool({"PRIMARY KEY": [("tenant",), ("id",)]})
+    pool = _Pool({"PRIMARY KEY": [("tenant",), ("id",)]}, stype)
     keys = await native_primary_keys("s", stype, "public", "orders", pool)  # type: ignore[arg-type]
     assert keys == ["tenant", "id"]
-    ((_sid, sql, params),) = pool.asked
-    assert placeholders in sql and params == ["public", "orders"]
+    ((_sid, sql, statement),) = pool.asked
+    assert placeholders in sql and statement.values == ("public", "orders")
 
 
 async def test_a_type_with_no_driver_listing_of_keys_answers_none():
@@ -215,7 +219,7 @@ def test_a_floored_source_has_no_live_attach(settings, attached):
 
 
 def test_a_source_the_engine_only_replicates_has_no_live_attach():
-    api = Source(id="pets", type=SourceType.openapi, path="https://example.test/openapi.json")
+    api = Source(id="pets", type=SourceType.grpc_remote, base_url="grpc://example.test:443")
     assert has_live_attach(api, build_engine("duckdb")) is False
 
 
@@ -314,7 +318,12 @@ async def test_registration_suggests_json_for_a_native_array_struct_or_map(
     # Each driver words its catalog statements its own way; the column listing is the one that
     # is not the primary-key lookup.
     answers = {"PRIMARY": [], "KEY": [], "pk": [], "": [("id", "integer"), ("tags", native)]}
-    _state(monkeypatch, _source(stype=stype, replicate=0, cache_ttl=60), _Pool(answers), _Engine())
+    _state(
+        monkeypatch,
+        _source(stype=stype, replicate=0, cache_ttl=60),
+        _Pool(answers, stype.value),
+        _Engine(),
+    )
 
     columns = await resolve_available_columns_metadata("orders-pg", "public", "orders")
 
@@ -331,7 +340,7 @@ async def test_a_column_that_is_json_at_its_source_carries_no_hidden_attribute(m
     _state(
         monkeypatch,
         _source(stype=SourceType.mysql, replicate=0, cache_ttl=60),
-        _Pool(answers),
+        _Pool(answers, "mysql"),
         _Engine(),
     )
 

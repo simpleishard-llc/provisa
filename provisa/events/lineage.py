@@ -35,12 +35,13 @@ from provisa.core.ir_types import to_ir
 _UNDETERMINED = frozenset({exp.DataType.Type.UNKNOWN, exp.DataType.Type.NULL})
 
 
-def extract_inputs(sql: str, dialect: str = "postgres") -> set[str]:
+def extract_inputs(sql: str | exp.Expr, dialect: str = "postgres") -> set[str]:
     """The qualified relation names an MV's SQL reads, joined ``[catalog.]schema.table`` (whatever
     parts the SQL qualifies). A CTE name defined in the same query is not an input (it is resolved
     locally). Text, as the SQL spells it — the event graph's edges resolve these against the model
-    (``provisa.events.nodes``)."""
-    tree = sqlglot.parse_one(sql, read=dialect)
+    (``provisa.events.nodes``). A statement given as a tree (a build's physical tree) is read as
+    it is (REQ-913)."""
+    tree = sql if isinstance(sql, exp.Expr) else sqlglot.parse_one(sql, read=dialect)
     ctes = {c.alias_or_name for c in tree.find_all(exp.CTE)}
     out: set[str] = set()
     for t in tree.find_all(exp.Table):

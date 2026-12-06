@@ -16,9 +16,7 @@ table function could read the server's files. Only a constant expression is eval
 
 from __future__ import annotations
 
-import sqlglot
 import sqlglot.expressions as exp
-from sqlglot.errors import SqlglotError
 
 _CONSTANT_NODES = (
     exp.Add,
@@ -59,9 +57,9 @@ def is_constant(expression: exp.Expr) -> bool:
     return all(_constant_node(node) for node in expression.walk())
 
 
-def evaluable(sql: str) -> str:
-    """A constant expression (``is_constant_sql``) as the evaluating DuckDB reads it: each name of
-    the time is now(), which DuckDB has, and no pg_catalog qualifier."""
+def evaluable_node(expression: exp.Expr) -> exp.Expr:
+    """A constant expression (``is_constant``) as the evaluating DuckDB reads it, a copy: each name
+    of the time is now(), which DuckDB has, and no pg_catalog qualifier."""
 
     def now(node: exp.Expr) -> exp.Expr:
         if isinstance(node, exp.Dot) and isinstance(node.expression, exp.Anonymous):
@@ -70,17 +68,4 @@ def evaluable(sql: str) -> str:
             return exp.Anonymous(this="now")
         return node
 
-    select = sqlglot.parse_one(f"SELECT {sql}", read="postgres")
-    assert isinstance(select, exp.Select)
-    return select.selects[0].transform(now).sql(dialect="postgres")
-
-
-def is_constant_sql(sql: str) -> bool:
-    """``is_constant`` of an expression in PostgreSQL's dialect; False for what does not parse."""
-    try:
-        select = sqlglot.parse_one(f"SELECT {sql}", read="postgres")
-    except SqlglotError:
-        return False
-    if not isinstance(select, exp.Select) or len(select.selects) != 1:
-        return False
-    return is_constant(select.selects[0])
+    return expression.transform(now)

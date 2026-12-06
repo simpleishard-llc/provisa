@@ -23,7 +23,8 @@ _CALCITE_RESERVED = ("ref", "value", "rank", "row", "type", "year", "month", "da
 
 
 def test_fk_queries_alias_no_calcite_reserved_word() -> None:
-    for sql in (fk_introspect._PG_OUTBOUND, fk_introspect._PG_INBOUND):
+    for pieces in (fk_introspect._PG_OUTBOUND, fk_introspect._PG_INBOUND):
+        sql = "".join(pieces)  # written around its two values (BoundStatement.authored)
         table_aliases = {
             m.lower() for m in re.findall(r"information_schema\.\w+\s+AS\s+(\w+)", sql, re.I)
         }

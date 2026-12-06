@@ -2069,7 +2069,7 @@
       },
       "realcustomersRecap": {
         "title": "O que você viu",
-        "description": "Três fontes ingeridas e lidas ao vivo; relacionamentos com seu tipo; termos para o que as tabelas significam, sem os carimbos de carga. Em seguida, os registros se resolvem em clientes: as entidades customer e document."
+        "description": "Três fontes e os dados de referência da GLEIF ingeridos e lidos ao vivo; relacionamentos com seus tipos; termos para o que as tabelas significam, sem os carimbos de data e hora de carga; os clientes resolvidos primeiro por identidade, depois por LEI e depois por nome, com uma correspondência de confiança maior como definitiva, cada um com sua controladora na GLEIF."
       },
       "realcustomersIngest": {
         "title": "Três fontes, lidas ao vivo",
@@ -2117,7 +2117,7 @@
       },
       "realcustomersRecordsAnswer": {
         "title": "A pergunta, feita aos registros",
-        "description": "Uma linha por registro do CRM com sua conta, faturas em aberto e tickets abertos. Northwind, Contoso, Adventure Works, Wide World e Fourth Coffee aparecem mais de uma vez: os registros ainda não são os clientes."
+        "description": "Uma linha por registro do CRM com sua conta, faturas em aberto e tickets abertos. Northwind, Contoso, Adventure Works, Wide World e Fourth Coffee aparecem mais de uma vez, cada registro com sua própria conta de faturamento."
       },
       "realcustomersGraphql": {
         "title": "O que cada conta é cobrada",
@@ -2126,6 +2126,34 @@
       "realcustomersGraph": {
         "title": "Conta, registro, ticket, documento",
         "description": "Cada conta de faturamento, o registro do CRM que ela é, os tickets abertos contra esse registro e os documentos arquivados com eles, como grafo."
+      },
+      "realcustomersEntity": {
+        "title": "A entidade: customer",
+        "description": "<strong>customer</strong> também é uma entidade: as configurações de entidade do seu termo nomeiam as colunas que a ancoram, cada uma com seu papel. O nome do cliente no CRM é o seu nome; o customer_id do faturamento é um atributo, levado com o registro ao qual pertence."
+      },
+      "realcustomersByEntity": {
+        "title": "A pergunta, feita por entidade",
+        "description": "A mesma pergunta, uma linha por cliente: cada registro do CRM ligado ao cliente ao qual foi resolvido. IS_CUSTOMER resolveu primeiro cada registro com sua própria conta de faturamento, e uma correspondência de confiança maior é definitiva: Northwind Traders e Northwind Traders Inc. continuam sendo dois clientes, e nenhuma correspondência por nome os funde."
+      },
+      "realcustomersEntityGraph": {
+        "title": "De registros a clientes",
+        "description": "Cada registro do CRM e o cliente ao qual ele se resolve, como grafo: cada registro chega ao seu próprio nó de cliente, o que compartilha com sua conta de faturamento."
+      },
+      "realcustomersReference": {
+        "title": "Dados de referência: GLEIF",
+        "description": "<strong>gleif</strong> contém dados de referência externos à empresa: um pequeno extrato das entidades jurídicas da GLEIF e das suas controladoras diretas, incluído na demo como arquivos e registrado no domínio <strong>reference</strong>. Cada entidade é identificada pelo seu LEI, o Legal Entity Identifier."
+      },
+      "realcustomersGleifHierarchy": {
+        "title": "As controladoras segundo a GLEIF",
+        "description": "<strong>CONSOLIDATED_BY</strong> liga cada entidade da GLEIF à entidade que a consolida diretamente, do LEI da filha ao LEI da controladora. Seu tipo é hierarquia: o HSBC Bank USA sobe pelo HSBC USA Inc. e por duas holdings até o HSBC Holdings plc."
+      },
+      "realcustomersGlobalId": {
+        "title": "O LEI, um identificador global",
+        "description": "O <strong>lei</strong> do CRM e o da GLEIF são um só identificador: um registro com LEI se une exatamente ao registro da GLEIF da empresa, antes de comparar qualquer nome. A razão social na GLEIF é o nome de referência, e as controladoras da GLEIF dão aos clientes uma hierarquia, <strong>CHILD_OF</strong>."
+      },
+      "realcustomersLeiAnswer": {
+        "title": "Unidos por LEI ou por nome",
+        "description": "Cada registro do CRM com o cliente ao qual foi resolvido. HSBC Bank USA, N.A. e Nike têm um LEI, então cada um se une exatamente ao registro da GLEIF, pontuação 1, embora os nomes do HSBC sejam diferentes. State Street Corporation não tem: une-se ao registro da GLEIF pelo nome. Tailspin Toys não está em nenhum extrato da GLEIF e continua sendo apenas um registro do CRM."
       }
     },
     "status": {

@@ -157,7 +157,14 @@ async def test_curation_mutations_notify_the_exporter(control_plane, monkeypatch
         assert detail["definition"] == "The buyer."
         assert detail["edges_out"] == [
             # REQ-1591: a related term carries its domains
-            {"term_id": created["id"], "rel_type": "KIND_OF", "name": "party", "domains": ["d"]}
+            {
+                "term_id": created["id"],
+                "rel_type": "KIND_OF",
+                "alias": None,  # REQ-2281 rule 3
+                "status": "confirmed",  # REQ-2281 rule 2: a person stated it
+                "name": "party",
+                "domains": ["d"],
+            }
         ]
         assert detail["experts"] == [{"user_id": "bob", "kind": "author"}]
         assert len(notified) == 4  # every mutation queued a publish
@@ -252,7 +259,14 @@ async def test_edge_type_is_correctable_in_place(control_plane, monkeypatch):
         detail = await glossary_router.get_term(_request(), customer)
         # One edge, same endpoints and direction, corrected type.
         assert detail["edges_out"] == [
-            {"term_id": party, "rel_type": "KIND_OF", "name": "party", "domains": ["d"]}
+            {
+                "term_id": party,
+                "rel_type": "KIND_OF",
+                "alias": None,  # REQ-2281 rule 3
+                "status": "confirmed",  # REQ-2281 rule 2: a person stated it
+                "name": "party",
+                "domains": ["d"],
+            }
         ]
 
         with pytest.raises(ApiError) as unknown:
@@ -394,8 +408,9 @@ async def test_mcp_search_terms_requires_role_and_returns_refs(control_plane, mo
         assert hits[0]["refs"][0]["column_name"] == "cust_id"
         with pytest.raises(PermissionError):
             await search_commands.search_terms(state, "nobody", "customer")
-        with pytest.raises(ValueError):
+        with pytest.raises(ApiError) as exc:
             await search_commands.search_terms(state, "analyst", "   ")
+        assert exc.value.status_code == 400
 
 
 async def test_relationship_assistant_steers_to_grounding_types(control_plane, monkeypatch):

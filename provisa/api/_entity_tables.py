@@ -27,12 +27,12 @@ import concurrent.futures
 import contextlib
 import logging
 import threading
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
-from provisa.entities.runner import BrokerStore, EngineStore, EntityStore, ScanBook
+from provisa.entities.runner import BrokerStore, EngineStore, EntityStore, ScanBook, ScanStatus
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
@@ -113,7 +113,7 @@ async def entity_rows(
     the schema build's step (:func:`register_entity_tables`) and its dry run
     (``apply_dry_run.check_model_build``) read the same rows."""
     from provisa.entities import served, store
-    from provisa.entities.edge_derivation import in_force, stating_relationships
+    from provisa.entities.edge_derivation import stating_relationships
     from provisa.entities.groundings import entity_sources
     from provisa.entities.text.builtin import served_rows
 
@@ -140,7 +140,6 @@ async def entity_rows(
     declarations = await stating_relationships(conn)
     edge_rows, edge_rels = served.edge_build_rows(
         entities,
-        await in_force(conn),
         declarations,
         naming_rules=naming_rules,
         role_ids=role_ids,
@@ -207,7 +206,7 @@ async def _candidates(
 
 
 async def _signal(
-    state: Any, domain_id: str, tagged: "list[GroundedColumn] | list[DeclaredEdges]"
+    state: Any, domain_id: str, tagged: "Sequence[GroundedColumn | DeclaredEdges]"
 ) -> str | None:
     """The domain's change signal: its grounded (or declared) tables' input token
     (``mv.input_signals``), None when one of them offers none."""
@@ -217,6 +216,21 @@ async def _signal(
     del domain_id
     inputs = list({TableIdentity(t.source_id, t.schema_name, t.table_name): None for t in tagged})
     return input_token(await gather_input_signals(state.federation_engine, inputs), inputs)
+
+
+async def _signals_read(
+    state: Any, tagged: "Sequence[GroundedColumn | DeclaredEdges]"
+) -> "Callable[[str, Any], Awaitable[str | None]]":
+    """Every domain's change signal among ``tagged`` (grouped by domain), read before anything is
+    built: a watermark that cannot be read (``WatermarkReadError``) fails the refresh here, with no
+    domain's observations written. The refresh is handed the signals as read."""
+    domains = sorted({t.domain_id for t in tagged})
+    read = {d: await _signal(state, d, [t for t in tagged if t.domain_id == d]) for d in domains}
+
+    async def signal(domain_id: str, _tagged: Any) -> str | None:
+        return read[domain_id]
+
+    return signal
 
 
 async def _built_ids(state: Any, conn: "Connection") -> set[int]:
@@ -250,6 +264,7 @@ async def refresh_entities(names: "set[str] | None" = None, *, edges: bool | Non
     from provisa.api.app import _rebuild_schemas, state
     from provisa.entities.plans import load_edge_plan, load_plans
     from provisa.entities.runner import map_broader, refresh_edges, refresh_plan
+    from provisa.mv.input_signals import WatermarkReadError
     from provisa.mv.models import TableIdentity
 
     runtime = state.federation_engine
@@ -270,46 +285,37 @@ async def refresh_entities(names: "set[str] | None" = None, *, edges: bool | Non
             continue
         writer = entity_store(state, plan.entity.name)
         async with held(_LOCKS, (*_bound(), plan.entity.name)):
-            await refresh_plan(
-                plan,
-                writer,
-                book=book,
-                now=now,
-                signals=lambda d, tagged: _signal(state, d, tagged),
-            )
+            try:
+                signals = await _signals_read(state, plan.grounded)
+            except WatermarkReadError as unread:
+                was = book.status(plan.entity.name)
+                book.statuses[plan.entity.name] = ScanStatus(
+                    "failed", now, (), str(unread), was.built_at
+                )
+                raise
+            await refresh_plan(plan, writer, book=book, now=now, signals=signals)
     # REQ-2281 (amended 2026-12-01): a narrower entity's hub rows mapped to its broader
     # entities', once both are refreshed.
     if any(names is None or p.entity.name in names for p in plans):
         async with held(_LOCKS, (*_bound(), "")):
             await map_broader(plans, entity_store(state, "broader entities"))
     if with_edges:
-        # REQ-2281 (amended 2026-12-01): each association waiting in the entity relationship
-        # review with no guess against its options is guessed and scored, and applied at or
-        # above the org's auto threshold, before the edges are built. Scored after the hubs, so
-        # its resolution and cycle are measured on the link tables this refresh built.
-        from provisa.entities.edge_derivation import (
-            engine_measurer,
-            model_guesser,
-            score_pending,
-        )
-
-        guesser = await model_guesser(state.model_db)
-        async with state.model_db.acquire() as conn:
-            measurer = await engine_measurer(
-                conn, entity_store(state, "entity edge scores"), table_ref
-            )
-            await score_pending(conn, guesser, measure=measurer)
         async with state.model_db.acquire() as conn:
             edge_plan = await load_edge_plan(conn, table_ref)
         # REQ-2281 (amended 2026-11-30): an edge's ends are hub rows the links resolve, so the
         # edges are refreshed after the hubs, from their own declarations.
         async with held(_LOCKS, (*_bound(), "")):
+            try:
+                edge_signals = await _signals_read(state, edge_plan.declared)
+            except WatermarkReadError as unread:
+                book.edges = ScanStatus("failed", now, (), str(unread), book.edges.built_at)
+                raise
             await refresh_edges(
                 edge_plan,
                 entity_store(state, "entity graph"),
                 book=book,
                 now=now,
-                signals=lambda d, declared: _signal(state, d, declared),
+                signals=edge_signals,
             )
     from provisa.entities import served
 

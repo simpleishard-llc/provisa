@@ -34,7 +34,7 @@ from provisa.fakes.duckdb_functions import fake_method
 from provisa.fakes.methods import UNSUPPORTED, method_names
 from provisa.fakes.pg_functions import FUNCTIONS_SQL
 from provisa.security.masking import MaskingRule, MaskType
-from provisa.transpiler.transpile import rewrite_json_object_to_build_object, transpile
+from provisa.transpiler.transpile import transpile
 
 pytestmark = [pytest.mark.integration]
 
@@ -231,9 +231,7 @@ def test_a_governed_faked_read_runs_on_postgres(pg, key, monkeypatch):
     stage2._bind_fakes(gov)
     governed = apply_governance("SELECT id, email, joined, renewed FROM public.people", gov)
     # The pg engine's physical transpile (PgBackend.transpile_physical).
-    cur.execute(
-        rewrite_json_object_to_build_object(transpile(governed, "postgres", generated=False))
-    )
+    cur.execute(transpile(governed, "postgres", generated=False, json_build_object=True))
     rows = cur.fetchall()
     by_id = {r[0]: r[1] for r in rows}
     assert not set(by_id.values()) & {f"p{i}@real.example" for i in range(40)}

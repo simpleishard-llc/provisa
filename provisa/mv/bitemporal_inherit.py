@@ -66,10 +66,6 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
-def _q(ident: str) -> str:
-    return '"' + ident.replace('"', '""') + '"'
-
-
 def _key(parts: tuple[str, ...]) -> str:
     return ".".join(p.lower() for p in parts)
 
@@ -154,7 +150,7 @@ def inherited_spec(view_sql: str, tables: list[dict]) -> BitemporalSpec | None:
         mode=MODE_DELTA,
         valid_column=valid,
         inherited=InheritedInput(
-            ref=".".join(_q(p) for p in refs[0]),
+            ref=tuple(refs[0]),
             valid_time=versioned.valid_time,
             recorded_time=versioned.recorded_time,
         ),
@@ -163,11 +159,11 @@ def inherited_spec(view_sql: str, tables: list[dict]) -> BitemporalSpec | None:
 
 @dataclass(frozen=True)
 class InheritedBuild:
-    """One refresh of an inherited view: the engine SELECT it appends from (None: no input row
-    changed, nothing is appended), the watermark its upserts carry, and the valid dates it rebuilt
-    (None: every date, tombstones unconfined)."""
+    """One refresh of an inherited view: the engine statement it appends from, as its physical
+    tree (``view_build_sql``; None: no input row changed, nothing is appended), the watermark its
+    upserts carry, and the valid dates it rebuilt (None: every date, tombstones unconfined)."""
 
-    select_sql: str | None
+    select: exp.Expr | None
     watermark: Any = None
     dates: tuple[Any, ...] | None = None
     # A table's version log read since its watermark (bitemporal_capture) appends no tombstones:
@@ -178,38 +174,70 @@ class InheritedBuild:
     def scoped(self) -> bool:
         return self.dates is not None or not self.tombstones
 
-    def watermark_sql(self, dialect: str) -> str:
-        from provisa.compiler.sql_literals import sql_literal
+    def watermark_node(self) -> exp.Expr:
+        """The watermark its upserts carry, as a literal node."""
+        from provisa.compiler.sql_literals import literal_expr
 
-        return sql_literal(self.watermark, dialect)
+        return literal_expr(self.watermark)
 
-    def scope_sql(self, spec: BitemporalSpec, dialect: str) -> str | None:
+    def scope(self, spec: BitemporalSpec) -> exp.Expr | None:
         """The condition confining tombstones to the rebuilt dates, on the current state's alias
-        ``c`` (:func:`provisa.mv.bitemporal.append_sql`); None for a full build."""
+        ``c`` (:func:`provisa.mv.bitemporal.append_trees`); None for a full build."""
         if not self.tombstones:
-            return "1 = 0"
+            return exp.EQ(this=exp.Literal.number(1), expression=exp.Literal.number(0))
         if self.dates is None:
             return None
         assert spec.valid_column is not None  # an inherited spec always has one
-        return f'"c".{_q(spec.valid_column)} IN ({_literals(self.dates, dialect)})'
+        return exp.In(this=_column(spec.valid_column, "c"), expressions=_literals(self.dates))
 
 
-def _literals(values: tuple[Any, ...], dialect: str) -> str:
-    from provisa.compiler.sql_literals import sql_literal
-
-    return ", ".join(sql_literal(v, dialect) for v in values)
-
-
-def _governed_copy(mv: "MVDefinition", semantic_sql: str) -> "MVDefinition":
-    """``mv`` with ``semantic_sql`` as its definition: the statement a build governs and routes
-    as ``mv``'s own, as its region's administrator (``governed_build``)."""
-    return dataclasses.replace(mv, sql=semantic_sql, semantic_sql=semantic_sql)
+def _column(name: str, table: str | None = None) -> exp.Column:
+    """A configured column ``name``, quoted, of the alias ``table`` when given."""
+    return exp.Column(
+        this=exp.to_identifier(name, quoted=True),
+        table=exp.to_identifier(table) if table else None,
+    )
 
 
-async def _input_rows(mv: "MVDefinition", engine: Any, sql: str) -> list[dict]:
+def _literals(values: tuple[Any, ...]) -> list[exp.Expr]:
+    from provisa.compiler.sql_literals import literal_expr
+
+    return [literal_expr(v) for v in values]
+
+
+def _input_table(inp: InheritedInput) -> exp.Table:
+    """The versioned input's table node, by the name parts the view's SQL gives it."""
+    *qualifiers, name = inp.ref
+    catalog, db = ([None, None] + qualifiers)[-2:]
+    return exp.table_(name, db=db, catalog=catalog, quoted=True)
+
+
+def scoped_definition(mv: "MVDefinition", condition: exp.Expr) -> exp.Select:
+    """``SELECT * FROM (<mv's definition>) AS _v WHERE condition``: the rows of ``mv``'s
+    definition a scoped build reads."""
+    assert mv.semantic_sql is not None  # a scoped build is built from its definition
+    # REQ-913: admin-rule -- the view's definition as its administrator saved it, read once
+    # here to build the scoped statement over it.
+    definition = sqlglot.parse_one(mv.semantic_sql, read="postgres")
+    return (
+        exp.select(exp.Star())
+        .from_(exp.Subquery(this=definition, alias=exp.TableAlias(this=exp.to_identifier("_v"))))
+        .where(condition)
+    )
+
+
+def governed_copy(mv: "MVDefinition", statement: exp.Expr) -> "MVDefinition":
+    """``mv`` with ``statement`` as its definition: the statement a build governs and routes as
+    ``mv``'s own, as its region's administrator (``governed_build``). It is written once, in
+    PostgreSQL's SQL, where it enters the one pipeline as a definition does."""
+    written = statement.sql(dialect="postgres")
+    return dataclasses.replace(mv, sql=written, semantic_sql=written)
+
+
+async def _input_rows(mv: "MVDefinition", engine: Any, statement: exp.Expr) -> list[dict]:
     from provisa.mv.governed_build import view_build_rows
 
-    return await view_build_rows(_governed_copy(mv, sql), engine)
+    return await view_build_rows(governed_copy(mv, statement), engine)
 
 
 async def inherited_build(
@@ -223,10 +251,10 @@ async def inherited_build(
     """This refresh of the inherited view ``mv`` (module doc). ``existing`` is its log's columns
     (None: not built yet); ``full`` ignores the watermark and rebuilds every date."""
     build = await _build(engine, mv, authorization, existing, full=full)
-    if build.scoped and build.select_sql is not None:
+    if build.scoped and build.select is not None:
         assert existing is not None  # a scoped build reads a log that exists
         shape = await engine.execute_engine(
-            shape_probe(build.select_sql),
+            engine.render(shape_probe(build.select)),
             authorization=authorization,
         )
         managed = {c for c, _ in system_columns_ddl(_spec(mv))}
@@ -252,39 +280,45 @@ async def _build(
     full: bool,
 ) -> InheritedBuild:
     from provisa.mv.governed_build import view_build_sql
-    from provisa.mv.refresh import _store_statement, _target_ref
+    from provisa.mv.refresh import _store_statement
+    from provisa.mv.store_sql import max_of
 
     spec = _spec(mv)
     inp = spec.inherited
     assert inp is not None and spec.valid_column is not None
     if mv.semantic_sql is None:
         raise ValueError(f"MV {mv.id}: an inherited view is built from its definition")
-    valid, recorded = _q(inp.valid_time), _q(inp.recorded_time)
+    valid, recorded = _column(inp.valid_time), _column(inp.recorded_time)
     watermark = None
     if existing is not None and not full:
         rows = await _store_statement(
-            engine, f"SELECT MAX({_q(WATERMARK_COLUMN)}) FROM {_target_ref(mv)}", authorization
+            engine, max_of(mv.stored_table(), WATERMARK_COLUMN), authorization
         )
         watermark = rows[0][0]
     if watermark is None:
         # First build (or full): every date, the watermark the input's latest recorded time.
-        latest = await _input_rows(mv, engine, f"SELECT MAX({recorded}) AS m FROM {inp.ref}")
+        latest_read = exp.select(exp.alias_(exp.Max(this=recorded), "m")).from_(_input_table(inp))
+        latest = await _input_rows(mv, engine, latest_read)
         return InheritedBuild(await view_build_sql(mv, engine), latest[0]["m"], None)
     # mv_allowed_lateness is a declared numeric setting whose default is 0 (REQ-961).
     since = watermark - timedelta(seconds=mv.allowed_lateness)
-    changed = await _input_rows(
-        mv,
-        engine,
-        f"SELECT {valid} AS d, MAX({recorded}) AS m FROM {inp.ref} "
-        f"WHERE {recorded} > {_literals((since,), 'postgres')} AND {valid} IS NOT NULL "
-        f"GROUP BY {valid}",
+    changed_read = (
+        exp.select(exp.alias_(valid.copy(), "d"), exp.alias_(exp.Max(this=recorded.copy()), "m"))
+        .from_(_input_table(inp))
+        .where(
+            exp.and_(
+                exp.GT(this=recorded.copy(), expression=_literals((since,))[0]),
+                exp.not_(exp.Is(this=valid.copy(), expression=exp.Null())),
+            )
+        )
+        .group_by(valid.copy())
     )
+    changed = await _input_rows(mv, engine, changed_read)
     if not changed:
         return InheritedBuild(None)
     dates = tuple(sorted(r["d"] for r in changed))
-    scoped = (
-        f"SELECT * FROM ({mv.semantic_sql}) AS _v "
-        f"WHERE {_q(spec.valid_column)} IN ({_literals(dates, 'postgres')})"
+    scoped = scoped_definition(
+        mv, exp.In(this=_column(spec.valid_column), expressions=_literals(dates))
     )
-    select_sql = await view_build_sql(_governed_copy(mv, scoped), engine)
-    return InheritedBuild(select_sql, max(r["m"] for r in changed), dates)
+    select = await view_build_sql(governed_copy(mv, scoped), engine)
+    return InheritedBuild(select, max(r["m"] for r in changed), dates)

@@ -9,6 +9,7 @@
 // permission from the copyright holder.
 
 import { requestFailed, serverMessage } from "../i18n/serverMessage";
+import { selectedDomainsQuery } from "./selectedDomains";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
 
@@ -427,8 +428,13 @@ export interface EntryStandingChoices {
 const entryUrl = (id: string, tail: string) =>
   `${API_BASE}/admin/syncing/${encodeURIComponent(id)}/${tail}`;
 
-export async function fetchReview(id: string): Promise<EntryReview> {
-  return ok(await fetch(entryUrl(id, "review")), "Review");
+/** The entry's review; REQ-2259 (amended 2026-12-04): ``domains`` is the navbar's narrowing
+ * (useViewDomains; null for none), so only the differences of those domains are counted. */
+export async function fetchReview(
+  id: string,
+  domains: ReadonlySet<string> | null,
+): Promise<EntryReview> {
+  return ok(await fetch(`${entryUrl(id, "review")}${selectedDomainsQuery(domains)}`), "Review");
 }
 
 export async function applyReview(id: string, decisions: DiffDecision[]): Promise<ApplyResult> {

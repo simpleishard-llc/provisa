@@ -21,7 +21,9 @@
       "field": {
         "visibleTo": "Visibile a",
         "dependentViews": "Viste metriche dipendenti"
-      }
+      },
+      "noDimensions": "Nessuna",
+      "noDomains": "Nessuno"
     },
     "createTitle": "Nuova metrica",
     "editTitle": "Modifica metrica",
@@ -49,7 +51,13 @@
     "purposeBody": "Una metrica è la definizione di business di una misura: un aggregato su una tabella dei fatti. La si definisce una volta qui, e compare in SQL, GraphQL, nel canvas di esplorazione, nelle viste costruite da metriche e nell'esportazione di interscambio.",
     "purposeAdd": "Definiscila una volta perché i consumatori non divergano reimplementando il calcolo. Una vista costruita da una metrica si rigenera a ogni modifica della metrica, così il numero resta lo stesso ovunque.",
     "purposeAria": "Informazioni sulle metriche",
-    "detailPanel": "Dettagli della metrica"
+    "detailPanel": "Dettagli della metrica",
+    "queryLink": "Interroga {{name}} in {{surface}}",
+    "fieldDimensions": "Dimensioni",
+    "queryGrain": "Raggruppa per (facoltativo)",
+    "queryGrainHint": "Senza selezione si ottiene una riga di totale",
+    "fieldDomains": "Domini",
+    "needsEveryDomain": "Per modificarla serve il diritto di modifica in ciascuno dei suoi domini; ti manca {{domains}}"
   },
   "sqlJoinCanvas": {
     "removeMetric": "Rimuovi metrica {{metricName}}",

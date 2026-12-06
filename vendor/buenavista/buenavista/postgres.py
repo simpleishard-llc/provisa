@@ -22,8 +22,8 @@ import socketserver
 import struct
 from typing import Any, Dict, List, Optional
 
-from provisa.pgwire.catalog_pg17 import TYPES as PG17_TYPES
-from provisa.transpiler.pg_literals import array_elements
+from provisa.pgcatalog_core.pg17 import TYPES as PG17_TYPES
+from provisa.pgcatalog_core.array_text import array_elements
 
 from .core import BVType, Connection, Extension, Session, QueryResult, wire_type_name
 from .rewrite import Rewriter

@@ -24,6 +24,7 @@ from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
+import sqlglot
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
 
@@ -32,6 +33,7 @@ psycopg2 = pytest.importorskip("psycopg2")
 
 from provisa.federation.duckdb_runtime import DuckDBFederationRuntime  # noqa: E402
 from provisa.federation.exact_numeric import WideTable, exact_numeric_reads  # noqa: E402
+from provisa.transpiler.transpile import written  # noqa: E402
 
 from tests.integration.test_duckdb_postgres_sorted_pages_e2e import _libpq  # noqa: E402
 
@@ -61,7 +63,7 @@ async def test_an_unsized_numeric_reads_back_exactly_on_duckdb(pg, tmp_path):
     class _Pool:
         async def execute(self, source_id, sql, params=None):
             with pg.conn.cursor() as cur:
-                cur.execute(sql)
+                cur.execute(sql.text)
                 return SimpleNamespace(rows=cur.fetchall())
 
     # Registration: the column's scale is read from its values.
@@ -92,7 +94,11 @@ async def test_an_unsized_numeric_reads_back_exactly_on_duckdb(pg, tmp_path):
     assert Decimal(str(scanned[0])) != _VALUE
 
     wide = {(catalog, schema, table): WideTable(("id", "amount"), {"amount": typing.data_type})}
-    (exact,) = (await rt.run(exact_numeric_reads(sql, wide, rt.remote_table))).rows
+    # The read is changed on the statement's DuckDB tree, in place (REQ-913), and written once.
+    exact_sql = written(
+        exact_numeric_reads(sqlglot.parse_one(sql, read="duckdb"), wide, rt.remote_table), "duckdb"
+    )
+    (exact,) = (await rt.run(exact_sql)).rows
     assert exact[0] == _VALUE
-    (exact_sync,) = rt.run_sync(exact_numeric_reads(sql, wide, rt.remote_table)).rows
+    (exact_sync,) = rt.run_sync(exact_sql).rows
     assert exact_sync[0] == _VALUE

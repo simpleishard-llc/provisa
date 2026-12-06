@@ -41,11 +41,17 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from provisa.compiler.sql_literals import sql_literal
+import sqlglot.expressions as exp
+
 from provisa.core.ir_types import to_ir
 from provisa.core.modeling_tags import RESERVED_TERM_TAG
-
 from provisa.federation.landed_keys import KeyTarget, Parts
+from provisa.federation.sql_nodes import column as column_node
+from provisa.federation.sql_nodes import columns as column_nodes
+from provisa.federation.sql_nodes import create_schema, drop_table, pyformat_dialect, select_all
+from provisa.federation.sql_nodes import create_view as create_view_node
+from provisa.federation.sql_nodes import schema as schema_node
+from provisa.federation.sql_nodes import table as table_node
 
 if TYPE_CHECKING:
     from provisa.federation.landed_keys import ForeignKeyEdge
@@ -92,10 +98,30 @@ def identifier(raw: str) -> str:
     return name
 
 
+def _sf(node: exp.Expr) -> str:
+    """``node`` written for Snowflake, where it is executed (REQ-913). A bare placeholder is the
+    connector's pyformat ``%s``."""
+    return node.sql(dialect=pyformat_dialect("snowflake"), normalize_functions=False)
+
+
 def _literal(value: str) -> str:
-    """``value`` as a Snowflake string literal. Snowflake reads a backslash inside a string as an
-    escape, so the dialect's one literal rule (``sql_literal``) escapes it as well as the quote."""
-    return sql_literal(value, "snowflake")
+    """``value`` as a Snowflake string literal node, written: Snowflake reads a backslash inside a
+    string as an escape, and its generator escapes it as well as the quote."""
+    return _sf(exp.Literal.string(value))
+
+
+def _info_schema(database: str, view: str) -> exp.Table:
+    """``database``'s own ``information_schema.view``."""
+    return exp.table_(
+        view, db="information_schema", catalog=exp.to_identifier(database, quoted=True)
+    )
+
+
+def _where(schema: str, table: str) -> exp.Expr:
+    return exp.and_(
+        exp.column("table_schema").eq(exp.Literal.string(schema)),
+        exp.column("table_name").eq(exp.Literal.string(table)),
+    )
 
 
 def ddl_type(ir_type: str) -> str:
@@ -111,31 +137,38 @@ def ddl_type(ir_type: str) -> str:
 
 
 def qualified(parts: Parts) -> str:
-    return ".".join(f'"{part}"' for part in parts)
+    return _sf(table_node(*parts))
 
 
 # -- replica DDL / DML ---------------------------------------------------------------------------
 
 
 def ensure_namespace(cur: Any, database: str, schema: str) -> None:
-    cur.execute(f'CREATE DATABASE IF NOT EXISTS "{database}"')
-    cur.execute(f'CREATE SCHEMA IF NOT EXISTS "{database}"."{schema}"')
+    cur.execute(_sf(exp.Create(this=table_node(database), kind="DATABASE", exists=True)))
+    cur.execute(_sf(create_schema(table_node(database, schema))))
 
 
 def existing_columns(cur: Any, parts: Parts) -> list[str]:
     """The table's current column names in position order, ``[]`` if it does not exist."""
     database, schema, table = parts
-    cur.execute(
-        f'SELECT column_name FROM "{database}".information_schema.columns '
-        f"WHERE table_schema = {_literal(schema)} AND table_name = {_literal(table)} "
-        "ORDER BY ordinal_position"
+    listing = (
+        exp.select("column_name")
+        .from_(_info_schema(database, "columns"))
+        .where(_where(schema, table))
+        .order_by(exp.column("ordinal_position"))
     )
+    cur.execute(_sf(listing))
     return [str(r[0]) for r in cur.fetchall()]
+
+
+def _show_keys(kind: str, parts: Parts) -> exp.Show:
+    """``SHOW <kind> IN TABLE <parts>``: SQLGlot's Snowflake SHOW node."""
+    return exp.Show(this=kind, scope_kind="TABLE", scope=table_node(*parts))
 
 
 def existing_primary_key(cur: Any, parts: Parts) -> tuple[str, ...]:
     """The table's PRIMARY KEY columns in key order, ``()`` when it has none."""
-    cur.execute(f"SHOW PRIMARY KEYS IN TABLE {qualified(parts)}")
+    cur.execute(_sf(_show_keys("PRIMARY KEYS", parts)))
     cols = [d[0] for d in cur.description]
     rows = [dict(zip(cols, r, strict=False)) for r in cur.fetchall()]
     return tuple(str(r["column_name"]) for r in sorted(rows, key=lambda r: int(r["key_sequence"])))
@@ -143,7 +176,7 @@ def existing_primary_key(cur: Any, parts: Parts) -> tuple[str, ...]:
 
 def existing_foreign_keys(cur: Any, parts: Parts) -> frozenset[str]:
     """The names of the table's FOREIGN KEY constraints."""
-    cur.execute(f"SHOW IMPORTED KEYS IN TABLE {qualified(parts)}")
+    cur.execute(_sf(_show_keys("IMPORTED KEYS", parts)))
     cols = [d[0] for d in cur.description]
     return frozenset(str(dict(zip(cols, r, strict=False))["fk_name"]) for r in cur.fetchall())
 
@@ -159,11 +192,29 @@ class ObjectTags:
 
 def existing_tags(cur: Any, tags_database: str, parts: Parts) -> ObjectTags:
     """Every PROVISA_GOVERNANCE tag set on the object and its columns (one read per object)."""
-    cur.execute(
-        f'SELECT level, column_name, tag_name, tag_value FROM TABLE("{tags_database}"'
-        f".information_schema.tag_references_all_columns({_literal(qualified(parts))}, 'table')) "
-        f"WHERE tag_database = {_literal(tags_database)} AND tag_schema = '{TAGS_SCHEMA}'"
+    references = exp.func(
+        "tag_references_all_columns",
+        exp.Literal.string(qualified(parts)),
+        exp.Literal.string("table"),
     )
+    function = exp.Dot(
+        this=exp.Dot(
+            this=exp.to_identifier(tags_database, quoted=True),
+            expression=exp.to_identifier("information_schema"),
+        ),
+        expression=references,
+    )
+    query = (
+        exp.select("level", "column_name", "tag_name", "tag_value")
+        .from_(exp.TableFromRows(this=function))
+        .where(
+            exp.and_(
+                exp.column("tag_database").eq(exp.Literal.string(tags_database)),
+                exp.column("tag_schema").eq(exp.Literal.string(TAGS_SCHEMA)),
+            )
+        )
+    )
+    cur.execute(_sf(query))
     out = ObjectTags(table={}, columns={})
     for level, column, tag, value in cur.fetchall():
         if str(level).upper() == "COLUMN" and column is not None:
@@ -180,14 +231,25 @@ def object_exists(cur: Any, parts: Parts) -> bool:
 def create_ddl(
     parts: Parts, columns: list[tuple[str, str]], pk_columns: tuple[str, ...] = ()
 ) -> str:
-    cols = ", ".join(f'"{name}" {ddl_type(ir_type)}' for name, ir_type in columns)
-    pk = ""
-    if pk_columns:
-        pk = (
-            f', CONSTRAINT "{identifier(OWNED_PK_PREFIX + parts[2])}" PRIMARY KEY '
-            f"({', '.join(f'"{c}"' for c in pk_columns)})"
+    defs: list[exp.Expr] = [
+        exp.ColumnDef(
+            this=exp.to_identifier(name, quoted=True),
+            kind=exp.DataType.build(ddl_type(ir_type), dialect="snowflake"),
         )
-    return f"CREATE TABLE IF NOT EXISTS {qualified(parts)} ({cols}{pk})"
+        for name, ir_type in columns
+    ]
+    if pk_columns:
+        defs.append(_primary_key(parts, pk_columns))
+    target = exp.Schema(this=table_node(*parts), expressions=defs)
+    return _sf(exp.Create(this=target, kind="TABLE", exists=True))
+
+
+def _primary_key(parts: Parts, keys: tuple[str, ...]) -> exp.Constraint:
+    """``CONSTRAINT "provisa_pk_<table>" PRIMARY KEY (keys)``."""
+    return exp.Constraint(
+        this=exp.to_identifier(identifier(OWNED_PK_PREFIX + parts[2]), quoted=True),
+        expressions=[exp.PrimaryKey(expressions=[exp.to_identifier(k, quoted=True) for k in keys])],
+    )
 
 
 def reconcile_snowflake_native(
@@ -211,7 +273,7 @@ def reconcile_snowflake_native(
         return "created"
     if have == want and existing_primary_key(cur, parts) == pk:
         return "kept"
-    cur.execute(f"DROP TABLE IF EXISTS {qualified(parts)}")
+    cur.execute(_sf(drop_table(table_node(*parts))))
     cur.execute(create_ddl(parts, columns, pk))
     return "recreated"
 
@@ -255,7 +317,7 @@ def land_snowflake_native(
         raise ValueError(f"unknown landing shape {shape!r}")
     fq = qualified(parts)
     if shape == "replace" and not rows:
-        cur.execute(f"DELETE FROM {fq}")
+        cur.execute(_sf(exp.Delete(this=table_node(*parts))))
     if rows:
         names = [name for name, _ in columns]
         json_cols = {name for name, ir_type in columns if to_ir(ir_type) == "json"}
@@ -267,22 +329,27 @@ def land_snowflake_native(
         # followed by an INSERT: two writers replacing the same replica at once (the event loop's
         # boot land and a first query's residency land) interleaved DELETE, INSERT, DELETE, INSERT
         # and left every row twice, confirmed live.
-        projection = ", ".join(
-            f"PARSE_JSON(column{i})" if name in json_cols else f"column{i}"
+        projection: list[exp.Expr] = [
+            exp.ParseJSON(this=exp.column(f"column{i}"))
+            if name in json_cols
+            else exp.column(f"column{i}")
             for i, name in enumerate(names, start=1)
-        )
-        collist = ", ".join(f'"{n}"' for n in names)
-        row_ph = "(" + ", ".join("%s" for _ in names) + ")"
+        ]
         per_chunk = max(1, _BIND_CAP // len(names))
         for start in range(0, len(rows), per_chunk):
-            verb = "INSERT OVERWRITE INTO" if shape == "replace" and start == 0 else "INSERT INTO"
             chunk = rows[start : start + per_chunk]
             params = [_bind_value(r.get(n)) for r in chunk for n in names]
-            cur.execute(
-                f"{verb} {fq} ({collist}) SELECT {projection} FROM VALUES "
-                + ", ".join([row_ph] * len(chunk)),
-                params,
+            values = exp.Values(
+                expressions=[
+                    exp.Tuple(expressions=[exp.Placeholder() for _ in names]) for _ in chunk
+                ]
             )
+            insert = exp.Insert(
+                this=schema_node(table_node(*parts), names),
+                expression=exp.select(*(p.copy() for p in projection)).from_(values),
+                overwrite=shape == "replace" and start == 0,
+            )
+            cur.execute(_sf(insert), params)
     del pk_columns  # identity is the reconcile's; a batch land needs none
     return fq
 
@@ -290,10 +357,12 @@ def land_snowflake_native(
 def view_reads(cur: Any, view: Parts, replica: Parts) -> bool | None:
     """Whether the view at ``view`` selects from ``replica`` -- ``None`` when there is no view."""
     database, schema, table = view
-    cur.execute(
-        f'SELECT view_definition FROM "{database}".information_schema.views '
-        f"WHERE table_schema = {_literal(schema)} AND table_name = {_literal(table)}"
+    definition = (
+        exp.select("view_definition")
+        .from_(_info_schema(database, "views"))
+        .where(_where(schema, table))
     )
+    cur.execute(_sf(definition))
     rows = cur.fetchall()
     if not rows:
         return None
@@ -310,9 +379,9 @@ def expose_view(cur: Any, *, view: Parts, replica: Parts, replace: bool) -> None
     ensure_namespace(cur, database, schema)
     reads = view_reads(cur, view, replica)
     if reads is None or replace or not reads:
-        cur.execute(
-            f"CREATE OR REPLACE SECURE VIEW {qualified(view)} AS SELECT * FROM {qualified(replica)}"
-        )
+        secure = create_view_node(table_node(*view), select_all(table_node(*replica)), replace=True)
+        secure.set("properties", exp.Properties(expressions=[exp.SecureProperty()]))
+        cur.execute(_sf(secure))
 
 
 # -- keys (REQ-1652) -----------------------------------------------------------------------------
@@ -326,16 +395,27 @@ def existing_comments(cur: Any, parts: Parts) -> tuple[str, dict[str, str]]:
     a row of ``tables`` too)."""
     database, schema, table = parts
     cur.execute(
-        f'SELECT comment FROM "{database}".information_schema.tables '
-        f"WHERE table_schema = {_literal(schema)} AND table_name = {_literal(table)}"
+        _sf(
+            exp.select("comment")
+            .from_(_info_schema(database, "tables"))
+            .where(_where(schema, table))
+        )
     )
     rows = cur.fetchall()
     table_comment = str(rows[0][0] or "") if rows else ""
     cur.execute(
-        f'SELECT column_name, comment FROM "{database}".information_schema.columns '
-        f"WHERE table_schema = {_literal(schema)} AND table_name = {_literal(table)}"
+        _sf(
+            exp.select("column_name", "comment")
+            .from_(_info_schema(database, "columns"))
+            .where(_where(schema, table))
+        )
     )
     return table_comment, {str(c): str(comment or "") for c, comment in cur.fetchall()}
+
+
+def _alter(kind: str, parts: Parts, *actions: exp.Expr) -> str:
+    """``ALTER <kind> <parts> <actions>``, written for Snowflake."""
+    return _sf(exp.Alter(this=table_node(*parts), kind=kind, actions=list(actions)))
 
 
 def comment_statements(
@@ -357,13 +437,17 @@ def comment_statements(
             if parts is None:
                 continue
             current_table, current_columns = existing.get(parts, ("", {}))
-            fq = f"ALTER {kind} {qualified(parts)}"
             if needs(current_table, target.description):
-                stmts.append(f"{fq} SET COMMENT = {_literal(target.description)}")
-            column_verb = "ALTER COLUMN" if kind == "VIEW" else "MODIFY COLUMN"
+                comment = exp.SchemaCommentProperty(this=exp.Literal.string(target.description))
+                set_comment = exp.AlterSet(expressions=[exp.Properties(expressions=[comment])])
+                stmts.append(_alter(kind, parts, set_comment))
             for column, description in sorted((target.column_descriptions or {}).items()):
                 if needs(current_columns.get(column, ""), description):
-                    stmts.append(f'{fq} {column_verb} "{column}" COMMENT {_literal(description)}')
+                    column_comment = exp.AlterColumn(
+                        this=exp.to_identifier(column, quoted=True),
+                        comment=exp.Literal.string(description),
+                    )
+                    stmts.append(_alter(kind, parts, column_comment))
     return stmts
 
 
@@ -387,14 +471,12 @@ def constraint_statements(
         current = existing_primary_keys.get(target.replica, ())
         if current == target.primary_key:
             continue
-        fq = qualified(target.replica)
         if current:
-            stmts.append(f"ALTER TABLE {fq} DROP PRIMARY KEY")
-        cols = ", ".join(f'"{c}"' for c in target.primary_key)
-        stmts.append(
-            f'ALTER TABLE {fq} ADD CONSTRAINT "{identifier(OWNED_PK_PREFIX + target.replica[2])}" '
-            f"PRIMARY KEY ({cols})"
-        )
+            # SQLGlot holds DROP PRIMARY KEY as a constant action of its ALTER node.
+            drop_key = exp.Command(this="DROP", expression="PRIMARY KEY")
+            stmts.append(_alter("TABLE", target.replica, drop_key))
+        add_key = exp.AddConstraint(expressions=[_primary_key(target.replica, target.primary_key)])
+        stmts.append(_alter("TABLE", target.replica, add_key))
     wanted: dict[Parts, set[str]] = {}
     for edge in edges:
         holder = targets[edge.holder].replica
@@ -402,17 +484,68 @@ def constraint_statements(
         wanted.setdefault(holder, set()).add(edge.name)
         if edge.name in existing_foreign_keys.get(holder, frozenset()):
             continue
-        cols = ", ".join(f'"{c}"' for c in edge.holder_columns)
-        ref_cols = ", ".join(f'"{c}"' for c in edge.referenced_columns)
-        stmts.append(
-            f'ALTER TABLE {qualified(holder)} ADD CONSTRAINT "{edge.name}" FOREIGN KEY ({cols}) '
-            f"REFERENCES {qualified(referenced)} ({ref_cols})"
+        reference = exp.Reference(
+            this=exp.Schema(
+                this=table_node(*referenced),
+                expressions=[exp.to_identifier(c, quoted=True) for c in edge.referenced_columns],
+            )
         )
+        foreign = exp.ForeignKey(
+            expressions=[exp.to_identifier(c, quoted=True) for c in edge.holder_columns],
+            reference=reference,
+        )
+        constraint = exp.Constraint(
+            this=exp.to_identifier(edge.name, quoted=True), expressions=[foreign]
+        )
+        stmts.append(_alter("TABLE", holder, exp.AddConstraint(expressions=[constraint])))
     for holder, names in existing_foreign_keys.items():
         for name in sorted(names):
             if name.startswith(OWNED_FK_PREFIX) and name not in wanted.get(holder, set()):
-                stmts.append(f'ALTER TABLE {qualified(holder)} DROP CONSTRAINT "{name}"')
+                drop = exp.Drop(tables=[table_node(name)], kind="CONSTRAINT")
+                stmts.append(_alter("TABLE", holder, drop))
     return stmts
+
+
+def _tag(tags_database: str, name: str) -> exp.Column:
+    """The tag ``"<tags db>"."PROVISA_GOVERNANCE"."<name>"`` as a qualified name node."""
+    return exp.column(name, table=TAGS_SCHEMA, db=tags_database, quoted=True)
+
+
+def _set_tag_node(tags_database: str, tag: str, value: str) -> exp.AlterSet:
+    """``SET TAG <tag> = 'value'``: SQLGlot's tag assignment of a Snowflake ALTER."""
+    return exp.AlterSet(
+        tag=[exp.EQ(this=_tag(tags_database, tag), expression=exp.Literal.string(value))]
+    )
+
+
+def _set_tag(tags_database: str, tag: str, value: str) -> str:
+    """The ``SET TAG <tag> = 'value'`` clause of a column's tag writer."""
+    pair = exp.EQ(this=_tag(tags_database, tag), expression=exp.Literal.string(value))
+    # REQ-913: writer, the SET TAG clause of a column ALTER, a command to SQLGlot; nodes written.
+    return f"SET TAG {_sf(pair)}"
+
+
+def _unset_tag(tags_database: str, tag: str) -> str:
+    # REQ-913: writer, UNSET TAG is a command to SQLGlot; the tag is a quoted name node.
+    return f"UNSET TAG {_sf(_tag(tags_database, tag))}"
+
+
+def _object_unset_tag(kind: str, parts: Parts, clause: str) -> str:
+    # REQ-913: writer, SQLGlot reads ALTER ... UNSET TAG only as a command; the name is a node.
+    return f"ALTER {kind} {qualified(parts)} {clause}"
+
+
+def _column_tag(kind: str, parts: Parts, verb: str, column: str, clause: str) -> str:
+    """``ALTER <kind> <parts> <verb> COLUMN <column> <clause>``: ``verb`` is MODIFY or ALTER,
+    ``clause`` a SET TAG or UNSET TAG written by :func:`_set_tag` / :func:`_unset_tag`."""
+    # REQ-913: writer, SQLGlot reads a column's SET/UNSET TAG only as a command; names are nodes.
+    return f"ALTER {kind} {qualified(parts)} {verb} COLUMN {_sf(column_node(column))} {clause}"
+
+
+def _create_tag(tags_database: str, tag: str) -> str:
+    """``CREATE TAG IF NOT EXISTS "<tags db>"."PROVISA_GOVERNANCE"."<tag>"``."""
+    target = table_node(tags_database, TAGS_SCHEMA, tag)
+    return _sf(exp.Create(this=target, kind="TAG", exists=True))
 
 
 def key_tag_statements(
@@ -427,14 +560,8 @@ def key_tag_statements(
     this one does not re-set is unset. Nothing is emitted -- not even the tag objects -- when no
     view carries a key."""
 
-    def tag_fq(name: str) -> str:
-        return f'"{tags_database}"."{TAGS_SCHEMA}"."{name}"'
-
     def col_tag(view: Parts, column: str, tag: str, value: str) -> str:
-        return (
-            f'ALTER VIEW {qualified(view)} MODIFY COLUMN "{column}" '
-            f"SET TAG {tag_fq(tag)} = {_literal(value)}"
-        )
+        return _column_tag("VIEW", view, "MODIFY", column, _set_tag(tags_database, tag, value))
 
     stmts: list[str] = []
     kept: set[tuple[Parts, str, str]] = set()
@@ -453,7 +580,15 @@ def key_tag_statements(
         referenced_view = targets[edge.referenced].view or targets[edge.referenced].replica
         for column, ref_column in zip(edge.holder_columns, edge.referenced_columns, strict=True):
             references.setdefault((view, column), []).append(
-                ".".join(f'"{part}"' for part in (*referenced_view, ref_column))
+                _sf(
+                    exp.column(
+                        ref_column,
+                        table=referenced_view[2],
+                        db=referenced_view[1],
+                        catalog=referenced_view[0],
+                        quoted=True,
+                    )
+                )
             )
     for (view, column), refs in references.items():
         stmts.append(col_tag(view, column, FK_TAG, "; ".join(refs)))
@@ -462,15 +597,14 @@ def key_tag_statements(
         for column, tags in sorted(existing[view].columns.items()):
             for tag in sorted(tags):
                 if tag in (PK_TAG, FK_TAG) and (view, column, tag) not in kept:
-                    stmts.append(
-                        f'ALTER VIEW {qualified(view)} MODIFY COLUMN "{column}" UNSET TAG {tag_fq(tag)}'
-                    )
+                    unset = _unset_tag(tags_database, tag)
+                    stmts.append(_column_tag("VIEW", view, "MODIFY", column, unset))
     if not stmts:
         return []
     return [
-        f'CREATE SCHEMA IF NOT EXISTS "{tags_database}"."{TAGS_SCHEMA}"',
-        f"CREATE TAG IF NOT EXISTS {tag_fq(PK_TAG)}",
-        f"CREATE TAG IF NOT EXISTS {tag_fq(FK_TAG)}",
+        _sf(create_schema(table_node(tags_database, TAGS_SCHEMA))),
+        _create_tag(tags_database, PK_TAG),
+        _create_tag(tags_database, FK_TAG),
         *stmts,
     ]
 
@@ -491,9 +625,6 @@ def model_tag_statements(
     unset with the steward tags; ``TERM`` is the reconcile's own tag, so one the column no longer
     carries is unset."""
 
-    def tag_fq(name: str) -> str:
-        return f'"{tags_database}"."{TAGS_SCHEMA}"."{name}"'
-
     known = ({identifier(t.upper()) for t in known_tags} - {PK_TAG, FK_TAG}) | {TERM_TAG}
     stmts: list[str] = []
     used: set[str] = set()
@@ -510,33 +641,37 @@ def model_tag_statements(
             if parts is None:
                 continue
             current = existing.get(parts, ObjectTags(table={}, columns={}))
-            fq = f"ALTER {kind} {qualified(parts)}"
             for tag, value in sorted(wanted_table.items()):
                 used.add(tag)
                 if current.table.get(tag) != value:
-                    stmts.append(f"{fq} SET TAG {tag_fq(tag)} = {_literal(value)}")
+                    stmts.append(_alter(kind, parts, _set_tag_node(tags_database, tag, value)))
             for tag in sorted((set(current.table) & known) - set(wanted_table)):
-                stmts.append(f"{fq} UNSET TAG {tag_fq(tag)}")
-            column_verb = "ALTER COLUMN" if kind == "VIEW" else "MODIFY COLUMN"
+                stmts.append(_object_unset_tag(kind, parts, _unset_tag(tags_database, tag)))
+            verb = "ALTER" if kind == "VIEW" else "MODIFY"
             for column in sorted(set(wanted_columns) | set(current.columns)):
                 wanted = wanted_columns.get(column, {})
                 have = current.columns.get(column, {})
                 for tag, value in sorted(wanted.items()):
                     used.add(tag)
                     if have.get(tag) != value:
-                        stmts.append(
-                            f'{fq} {column_verb} "{column}" SET TAG {tag_fq(tag)} = '
-                            f"{_literal(value)}"
-                        )
+                        set_tag = _set_tag(tags_database, tag, value)
+                        stmts.append(_column_tag(kind, parts, verb, column, set_tag))
                 for tag in sorted((set(have) & known) - set(wanted)):
-                    stmts.append(f'{fq} {column_verb} "{column}" UNSET TAG {tag_fq(tag)}')
+                    unset = _unset_tag(tags_database, tag)
+                    stmts.append(_column_tag(kind, parts, verb, column, unset))
     if not stmts:
         return []
     return [
-        f'CREATE SCHEMA IF NOT EXISTS "{tags_database}"."{TAGS_SCHEMA}"',
-        *(f"CREATE TAG IF NOT EXISTS {tag_fq(tag)}" for tag in sorted(used)),
+        _sf(create_schema(table_node(tags_database, TAGS_SCHEMA))),
+        *(_create_tag(tags_database, tag) for tag in sorted(used)),
         *stmts,
     ]
+
+
+def _aliased(name: str, alias: str) -> exp.Column:
+    """``alias."name"``: the quoted column of an unquoted alias (Snowflake folds an unquoted alias
+    to upper case, so a quoted ``"t"`` would not name the alias ``t``)."""
+    return exp.Column(this=exp.to_identifier(name, quoted=True), table=exp.to_identifier(alias))
 
 
 def merge_snowflake_native(
@@ -555,17 +690,36 @@ def merge_snowflake_native(
         return qualified(parts)
     names = [name for name, _ in columns]
     json_cols = {name for name, ir_type in columns if to_ir(ir_type) == "json"}
-    src_cols = ", ".join(f'"{n}"' for n in names)
-    on = " AND ".join(f't."{k}" = s."{k}"' for k in pk_columns)
-    update = ", ".join(f't."{n}" = s."{n}"' for n in names if n not in pk_columns)
-    insert_vals = ", ".join(f's."{n}"' for n in names)
-    placeholders = ", ".join("PARSE_JSON(%s)" if n in json_cols else "%s" for n in names)
-    sql = (
-        f"MERGE INTO {qualified(parts)} t USING (SELECT {placeholders}) s ({src_cols}) ON {on} "
-        + (f"WHEN MATCHED THEN UPDATE SET {update} " if update else "")
-        + f"WHEN NOT MATCHED THEN INSERT ({src_cols}) VALUES ({insert_vals})"
+    bound = exp.select(
+        *(
+            exp.ParseJSON(this=exp.Placeholder()) if n in json_cols else exp.Placeholder()
+            for n in names
+        )
     )
-    cur.executemany(sql, [[_bind_value(r.get(n)) for n in names] for r in rows])
+    source = exp.Subquery(
+        this=bound,
+        alias=exp.TableAlias(
+            this=exp.to_identifier("s"),
+            columns=[exp.to_identifier(n, quoted=True) for n in names],
+        ),
+    )
+    on = exp.and_(*(_aliased(k, "t").eq(_aliased(k, "s")) for k in pk_columns))
+    whens: list[exp.When] = []
+    update = [_aliased(n, "t").eq(_aliased(n, "s")) for n in names if n not in pk_columns]
+    if update:
+        whens.append(exp.When(matched=True, then=exp.Update(expressions=update)))
+    insert = exp.Insert(
+        this=exp.Tuple(expressions=column_nodes(names)),
+        expression=exp.Tuple(expressions=[_aliased(n, "s") for n in names]),
+    )
+    whens.append(exp.When(matched=False, then=insert))
+    merge = exp.Merge(
+        this=table_node(*parts).as_("t"),
+        using=source,
+        on=on,
+        whens=exp.Whens(expressions=whens),
+    )
+    cur.executemany(_sf(merge), [[_bind_value(r.get(n)) for n in names] for r in rows])
     return qualified(parts)
 
 

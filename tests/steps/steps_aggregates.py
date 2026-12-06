@@ -291,7 +291,7 @@ def _aggregate_query_matching_mv(shared_data):
 @when("the compiler processes the query")
 def _compiler_processes_query(shared_data):
     from provisa.compiler.sql_types import CompilationContext
-    from provisa.mv.view_reinject import reinject
+    from tests.sql_text import reinject
 
     shared_data["routed"] = reinject(
         shared_data["base_sql"], [shared_data["mv"]], CompilationContext()

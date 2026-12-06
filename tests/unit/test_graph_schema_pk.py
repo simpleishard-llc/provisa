@@ -17,6 +17,7 @@ from graphql import GraphQLField, GraphQLObjectType, GraphQLSchema, GraphQLStrin
 
 import provisa.api.app as appmod
 import provisa.api.rest.cypher_router as cr
+from provisa.gql.label_map import CypherLabelMap
 
 pytestmark = [pytest.mark.asyncio(loop_scope="session")]
 
@@ -45,8 +46,17 @@ def _node(label: str, pk_columns: list[str], table_id: int = 0):
     )
 
 
+def _served_role(monkeypatch) -> None:
+    """The role the request resolves to, and the commands registered (none), as this test's own:
+    /data/graph-schema lists the commands the role may use (REQ-1159)."""
+    role = {"id": "admin", "capabilities": ["query_development"], "domain_access": ["*"]}
+    monkeypatch.setattr(appmod.state, "roles", {"admin": role})
+    monkeypatch.setattr(appmod.state, "tracked_functions", {}, raising=False)
+    monkeypatch.setattr(appmod.state, "tracked_webhooks", {}, raising=False)
+
+
 async def test_graph_schema_includes_singular_pk(monkeypatch):
-    label_map = types.SimpleNamespace(
+    label_map = CypherLabelMap(
         nodes={
             "Orders": _node("Orders", ["customer_id"]),
             "Events": _node("Events", []),  # no designated PK → pk is null
@@ -54,6 +64,7 @@ async def test_graph_schema_includes_singular_pk(monkeypatch):
         relationships={},
     )
     monkeypatch.setattr(cr, "_resolve_role_id", lambda *_: "admin")
+    _served_role(monkeypatch)
     monkeypatch.setattr(cr, "_build_label_map", lambda *_: label_map)
     monkeypatch.setattr(appmod.state, "contexts", {"admin": object()})
     monkeypatch.setattr(appmod.state, "schemas", {"admin": _SCHEMA})
@@ -74,10 +85,11 @@ async def test_graph_schema_includes_singular_pk(monkeypatch):
 async def test_graph_schema_names_each_labels_table(monkeypatch):
     """Each node label carries the id of the registered table it reads, so the Cypher canvas
     links a node to that table's page."""
-    label_map = types.SimpleNamespace(
+    label_map = CypherLabelMap(
         nodes={"Orders": _node("Orders", ["customer_id"], table_id=42)}, relationships={}
     )
     monkeypatch.setattr(cr, "_resolve_role_id", lambda *_: "admin")
+    _served_role(monkeypatch)
     monkeypatch.setattr(cr, "_build_label_map", lambda *_: label_map)
     monkeypatch.setattr(appmod.state, "contexts", {"admin": object()})
     monkeypatch.setattr(appmod.state, "schemas", {"admin": _SCHEMA})

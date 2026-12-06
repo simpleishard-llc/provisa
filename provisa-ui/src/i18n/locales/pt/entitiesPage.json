@@ -86,8 +86,7 @@
     "tabs": "Seções da página de entidades",
     "tab": {
       "entities": "Entidades",
-      "types": "Tipos de relacionamento",
-      "review": "Revisão",
+      "map": "Mapa",
       "settings": "Configurações"
     },
     "panelTabs": "Seções da entidade",
@@ -123,6 +122,15 @@
     "linkCount_one": "{{count}} vínculo",
     "linkCount_other": "{{count}} vínculos",
     "hiddenReferences": "Referências em domínios que você não pode ler: {{count}}",
+    "rungCount": "{{rung}}: {{count}}",
+    "rung": {
+      "locator": "Localizador de linha {{space}}",
+      "identifier": "Identificador {{space}}",
+      "key": "Chave autoritativa {{space}}",
+      "name": "Correspondência por nome",
+      "probabilistic": "Correspondência probabilística",
+      "unresolved": "Não resolvido"
+    },
     "edgesTitle": "Arestas",
     "edgesIntro": "Os relacionamentos registrados que declaram as arestas desta entidade. As arestas decorrem dos tipos de relacionamento; altere-as na página Relacionamentos.",
     "noEdges": "Nenhum relacionamento declara uma aresta desta entidade.",

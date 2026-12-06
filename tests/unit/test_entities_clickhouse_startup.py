@@ -57,7 +57,8 @@ def clickhouse(chdb_runtime, no_store, monkeypatch):
     engine = build_clickhouse_engine()
     monkeypatch.setattr(engine.backend, "_runtime_for", lambda state: chdb_runtime)
     monkeypatch.setattr(engine.backend, "_store_runtime", lambda: chdb_runtime)
-    state = SimpleNamespace()
+    # The org serves no view: an engine read answers each view it names first (REQ-135).
+    state = SimpleNamespace(view_sql_map={})
     state.federation_engine = EngineRuntime(engine, state)
     monkeypatch.setattr("provisa.api.app.state", state, raising=False)
     return state
@@ -156,8 +157,15 @@ def test_an_entity_refresh_on_clickhouse_is_refused_by_name(clickhouse, chdb_run
         7,
         "pg",
         "public",
+        # REQ-2281 (amended 2026-12-02): the table's key locates the entity's rows.
         Grounding(
-            "crm", "customers", f'"{db}"."customers"', "email", "identifier", "email_address"
+            "crm",
+            "customers",
+            f'"{db}"."customers"',
+            "email",
+            "identifier",
+            "email_address",
+            key_columns=("id",),
         ),
     )
     plan = EntityPlan(3, Entity(name="party"), [grounded], [])

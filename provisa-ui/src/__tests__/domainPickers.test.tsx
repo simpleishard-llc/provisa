@@ -70,8 +70,6 @@ describe("the pickers of the domain something is put into", () => {
     render(
       <ViewDefinitionForm
         editing={null}
-        tables={[]}
-        relationships={[]}
         domainHints={IDS}
         updateTable={vi.fn()}
         onContinue={vi.fn()}

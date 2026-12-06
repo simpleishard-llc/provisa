@@ -41,6 +41,7 @@ async def _run(
     data_products=None,
     sources=None,
     member_ids=None,
+    glossary_terms=None,
 ):
     from provisa.api.admin import config_export
 
@@ -140,8 +141,13 @@ async def _run(
         stack.enter_context(
             patch("provisa.core.repositories.tag.list_assignments", AsyncMock(return_value=[]))
         )
+        # REQ-2281 (amended 2026-12-03): the terms a configuration declares, each with its entity
+        # block when it is an entity — none, unless a test gives some.
         stack.enter_context(
-            patch("provisa.core.store_config._glossary_terms", AsyncMock(return_value=[]))
+            patch(
+                "provisa.core.store_config._glossary_terms",
+                AsyncMock(return_value=glossary_terms or []),
+            )
         )
         stack.enter_context(
             patch("provisa.core.store_config._naming_rules", AsyncMock(return_value=[]))
@@ -211,6 +217,27 @@ async def test_settings_come_from_the_file_and_sources_from_the_store():
     assert cfg["server"] == {"port": 8000}
 
 
+async def test_a_declared_entity_is_exported():
+    """REQ-2281 (amended 2026-12-03): an entity in service is written as a configuration declares
+    it -- the entity block of its term, in the export's glossary terms. No separate entities
+    section exists."""
+    term = {
+        "name": "party",
+        "domains": ["sales"],
+        "entity": {
+            "groundings": [
+                {"table": "customers", "column": "id", "role": "key"},
+                # REQ-2281 (amended 2026-12-03, column aliases): a delimited alias's separator.
+                {"table": "customers", "column": "nicknames", "role": "alias", "separator": ";"},
+            ],
+            "closed": True,
+        },
+    }
+    cfg = await _run(base={"tables": []}, tables=[], glossary_terms=[term])
+    assert cfg["glossary_terms"] == [term]
+    assert "entities" not in cfg
+
+
 async def test_data_products_projected_from_live_state():  # REQ-1634
     row = {
         "id": "customer_360",
@@ -265,7 +292,7 @@ async def test_relationships_project_to_schema_and_resolve_table_ids():
         {
             "id": "pets-to-orders",
             "cardinality": "one-to-many",
-            "relation_kind": "association",  # REQ-2371
+            "relation_kind": "related",  # REQ-2371
             "relation_kind_confirmed": False,
             "source_table_id": 35,  # int in DB → must resolve to "pets"
             "target_table_id": 37,  # → "orders"
@@ -313,7 +340,7 @@ async def test_table_id_resolves_to_alias_when_set():
             "source_column": "id",
             "target_column": "id",
             "cardinality": "many-to-one",
-            "relation_kind": "association",  # REQ-2371
+            "relation_kind": "related",  # REQ-2371
             "relation_kind_confirmed": False,
         }
     ]
@@ -351,7 +378,7 @@ async def test_seeded_tables_are_not_exported_but_the_relationships_to_them_are(
             "source_column": "id",
             "target_column": "id",
             "cardinality": "many-to-one",
-            "relation_kind": "association",  # REQ-2371
+            "relation_kind": "related",  # REQ-2371
             "relation_kind_confirmed": False,
         },
         {
@@ -361,7 +388,7 @@ async def test_seeded_tables_are_not_exported_but_the_relationships_to_them_are(
             "source_column": "id",
             "target_column": "id",
             "cardinality": "many-to-one",
-            "relation_kind": "association",  # REQ-2371
+            "relation_kind": "related",  # REQ-2371
             "relation_kind_confirmed": False,
         },
     ]
@@ -591,7 +618,7 @@ async def test_junction_relationship_projects_its_via_declaration():  # REQ-1586
         {
             "id": "pets-littermate",
             "cardinality": "one-to-many",
-            "relation_kind": "association",  # REQ-2371
+            "relation_kind": "related",  # REQ-2371
             "relation_kind_confirmed": False,
             "source_table_id": 35,
             "target_table_id": 35,

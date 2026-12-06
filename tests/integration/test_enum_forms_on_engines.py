@@ -17,6 +17,7 @@ the same statements in tests/unit/pgwire/test_pg_enum_forms.py."""
 
 from __future__ import annotations
 
+import sqlglot
 import os
 from collections.abc import Callable
 from typing import Any
@@ -24,10 +25,19 @@ from typing import Any
 import pytest
 
 from provisa.core.pg_enum import array_text
-from provisa.transpiler.pg_forms_enum import with_source_enums
+from provisa.transpiler import pg_forms_enum
 from provisa.transpiler.transpile import transpile
 from tests.unit.pgwire.pg17_everyday_function_answers import RECORDED
 from tests.unit.pgwire.test_pg_enum_forms import ENUM_STATEMENTS, ENUMS
+
+
+def with_source_enums(sql: str, enums, *table_type) -> str:
+    """``sql`` as pg_forms_enum.with_source_enums writes its tree, or as written where it writes
+    nothing."""
+    tree = sqlglot.parse_one(sql, read="postgres")
+    written = pg_forms_enum.with_source_enums(sql, tree, enums, *table_type)
+    return sql if written is tree else written.sql(dialect="postgres")
+
 
 pytestmark = [pytest.mark.integration]
 

@@ -151,6 +151,18 @@ def _views_schema(home: Path, role: dict, *, include_tables: bool = False):
     from provisa.core.db import fold_config_grants
 
     fold_config_grants(tables, raw.get("roles") or [])
+    # REQ-2281: with its tables, each declared entity's hub, values and link tables, once built,
+    # and the relationships its groundings generate, granted to the role as its domain's are.
+    from tests.unit.test_named_demo_tour import entity_domains, entity_schema_rows
+
+    domains = config["domains"]
+    if include_tables:
+        added, added_rels, added_types = entity_schema_rows(
+            raw, tables, column_types, relationships, [role["id"]]
+        )
+        tables, relationships = [*tables, *added], [*relationships, *added_rels]
+        column_types = {**column_types, **added_types}
+        domains = entity_domains(raw)
     naming.configure(gql="apollo_graphql")
     return generate_schema(
         SchemaInput(
@@ -159,7 +171,7 @@ def _views_schema(home: Path, role: dict, *, include_tables: bool = False):
             column_types=column_types,
             naming_rules=[],
             role=role,
-            domains=config["domains"],
+            domains=domains,
             domain_prefix=config["naming"]["domain_prefix"],
         )
     )

@@ -65,6 +65,7 @@ def lsn_number(value: str) -> str:
 def wal_file(value: str) -> str:
     """The name of the WAL file holding a pg_lsn, on timeline 1."""
     segment = f"({lsn_number(value)} // {WAL_SEGMENT})"
+    # REQ-913: template a macro row authored at import from constants, parsed once (cached)
     return (
         f"upper(printf('%08x%08x%08x', 1, {segment} // {_SEGMENTS_PER_ID}, "
         f"{segment} % {_SEGMENTS_PER_ID}))"
@@ -92,6 +93,7 @@ _XMAX = "CAST(split_part(s, ':', 2) AS BIGINT)"
 
 def _snapshot(family: str, visible: str) -> tuple[Macro, ...]:
     """A snapshot's value functions, read from its text form xmin:xmax:xip,..."""
+    # REQ-913: template a macro row authored at import from constants, parsed once (cached)
     return (
         _macro(f"{family}_xmin", "s", strict("s", "BIGINT", _XMIN)),
         _macro(f"{family}_xmax", "s", strict("s", "BIGINT", _XMAX)),
@@ -123,6 +125,7 @@ def _snapshot(family: str, visible: str) -> tuple[Macro, ...]:
 
 #: Functions of their arguments alone that a catalog statement calls, called as a catalog function
 #: where a statement reads no table (provisa.pgwire.catalog_server_answers.ANSWERED).
+# REQ-913: template a macro row authored at import from constants, parsed once (cached)
 VALUE_FUNCTIONS_OF_THE_SERVER = (
     _macro("pg_walfile_name", "lsn", strict("lsn", "VARCHAR", wal_file("lsn"))),
     _macro(
@@ -239,6 +242,7 @@ VALUE_FUNCTIONS_OF_THE_SERVER = (
 
 #: A value of a sequence, which only its database can answer: a NULL is strict's.
 _OPTION = "string_split(_o, '=')"
+# REQ-913: template a macro row authored at import from constants, parsed once (cached)
 _OTHERS: tuple[Macro, ...] = (
     _macro(
         "int8inc_any",

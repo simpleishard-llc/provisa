@@ -32,7 +32,7 @@ import duckdb
 from hypothesis import HealthCheck, assume, given, settings
 from hypothesis import strategies as st
 
-from provisa.compiler.rls import _inject_where, _qualified_predicate, read_rule
+from provisa.compiler.rls import _qualified_predicate, read_rule
 from provisa.transpiler.transpile import transpile
 
 # ── Adversarial schema/data generators ─────────────────────────────────────────
@@ -49,6 +49,18 @@ _INT64_MAX = 2**63 - 1
 # under case-folding because DuckDB folds identifier case (so "a" and "A" would be one column) — the
 # two-engine oracle needs each generated column to be distinguishable in both engines.
 _NAMES = ["a", "b", "_c", "order", "select", "co l", 'q"x', "café", "Δ", "z9"]
+
+
+def _inject_where(sql: str, clause: str) -> str:
+    """The statement with ``clause`` ANDed into its WHERE, as text (REQ-913: the stage itself
+    takes and returns the tree)."""
+    import sqlglot
+
+    from provisa.compiler import rls
+
+    return rls._inject_where(sqlglot.parse_one(sql, read="postgres"), clause).sql(
+        dialect="postgres"
+    )
 
 
 @dataclass(frozen=True)

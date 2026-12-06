@@ -282,8 +282,11 @@ _github_api_curl() {
 
 download_release_asset() {
   # $1 repo (<owner>/<name>), $2 tag, $3 asset name, $4 destination file.
+  # Every request gives up on a connection not made in 30 s or a transfer under 1 KiB/s for 60 s;
+  # curl retries that, a dropped connection and a 5xx, and still fails when they persist.
   local release assets_url listing api_url="" page=1
-  release="$(_github_api_curl -fsSL --retry 3 -H 'Accept: application/vnd.github+json' \
+  release="$(_github_api_curl -fsSL --retry 3 --connect-timeout 30 --speed-limit 1024 --speed-time 60 \
+    -H 'Accept: application/vnd.github+json' \
     "https://api.github.com/repos/$1/releases/tags/$2")" || return 1
   assets_url="$(printf '%s\n' "$release" | tr ',' '\n' |
     sed -n -E 's/^[[:space:]]*"assets_url"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p')"
@@ -292,7 +295,8 @@ download_release_asset() {
     return 1
   fi
   while [ -z "$api_url" ]; do
-    listing="$(_github_api_curl -fsSL --retry 3 -H 'Accept: application/vnd.github+json' \
+    listing="$(_github_api_curl -fsSL --retry 3 --connect-timeout 30 --speed-limit 1024 --speed-time 60 \
+      -H 'Accept: application/vnd.github+json' \
       "${assets_url}?per_page=100&page=${page}")" || return 1
     case "$listing" in
       *'/releases/assets/'*) ;;
@@ -311,7 +315,8 @@ download_release_asset() {
     echo "release $2 of $1 has no asset $3" >&2
     return 1
   fi
-  _github_api_curl -fL --retry 3 --retry-delay 5 -H 'Accept: application/octet-stream' \
+  _github_api_curl -fL --retry 3 --retry-delay 5 --connect-timeout 30 --speed-limit 1024 --speed-time 60 \
+    -H 'Accept: application/octet-stream' \
     -o "$4" "$api_url"
 }
 
@@ -1121,6 +1126,11 @@ services:
       # otherwise, and nothing is stopped.
       PROVISA_SANDBOX_INSTANCE: "\${PROVISA_SANDBOX_INSTANCE:-}"
       PROVISA_SANDBOX_IDLE_STOP_SECONDS: "\${PROVISA_SANDBOX_IDLE_STOP_SECONDS:-}"
+      # REQ-2379: the live govdata demos read AskAmerica at run time with this key, which their
+      # configs reference as \${env:ASKAMERICA_API_KEY} (terraform/gcp-saas: askamerica_api_key,
+      # persisted into provisa.env by write_env_file). Passed through with no value: unset on the
+      # node, it stays unset in the container, and such a demo fails naming the variable.
+      ASKAMERICA_API_KEY:
     # Healthy once the API serves (/live answers only after the app's startup has run). The
     # regions tier's nodes wait on it (service_healthy below), so on a boot this tier, which
     # serves most demos, has the VM to itself instead of sharing it with their startups. The
@@ -1449,6 +1459,7 @@ write_env_file() {
              PROVISA_SANDBOX_REGIONS_API_URL PROVISA_SANDBOX_REGIONS_NODES \
              PROVISA_SANDBOX_REGIONS_PUBLISH PROVISA_SANDBOX_REGIONS_WAREHOUSE_PUBLISH \
              PROVISA_SANDBOX_INSTANCE PROVISA_SANDBOX_IDLE_STOP_SECONDS \
+             ASKAMERICA_API_KEY \
              TRINO_HOST TRINO_PORT \
              PROVISA_ISOLATED_ENGINE_HOST_TEMPLATE PROVISA_ISOLATED_ENGINE_PORT; do
     if [ -n "${!var:-}" ]; then

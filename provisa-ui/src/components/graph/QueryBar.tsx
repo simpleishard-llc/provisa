@@ -76,6 +76,7 @@ export function QueryBar({
   const { t } = useTranslation();
   const cmTheme = useComputedColorScheme("light") === "dark" ? oneDark : undefined;
   const [query, setQuery] = useState(initialQuery ?? DEFAULT_QUERY[language]);
+  const placeholder = t(sparql ? "queryBar.placeholderSparql" : "queryBar.placeholderCypher");
   // REQ-2115: Polly's read_screen reads the query in the bar from here.
   useScreenEditor(sparql ? "/sparql" : "/graph", { language, text: query, tab: null });
   const viewRef = useRef<EditorView | null>(null);
@@ -141,7 +142,13 @@ export function QueryBar({
           {!focused && (
             <Tip text={query}>
               <div className="gf-header-query-collapsed" onClick={handleCollapsedClickWithFormat}>
-                {query.replace(/\s*\n\s*/g, " ") || DEFAULT_QUERY[language]}
+                {query ? (
+                  query.replace(/\s*\n\s*/g, " ")
+                ) : (
+                  <span className="gf-header-query-placeholder" data-testid="graph-query-placeholder">
+                    {placeholder}
+                  </span>
+                )}
               </div>
             </Tip>
           )}
@@ -195,7 +202,7 @@ export function QueryBar({
                 highlightActiveLine: false,
                 completionKeymap: false,
               }}
-              placeholder={DEFAULT_QUERY[language]}
+              placeholder={placeholder}
             />
           )}
           <CopySymbolButton text={query} className="gf-copy-query-btn" title="Copy query" />

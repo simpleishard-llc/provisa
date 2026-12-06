@@ -34,7 +34,7 @@ renumber it. Children -- a table's columns, a term's edges -- are replaced withi
 because the file is the whole statement of what they are.
 """
 
-# Requirements: REQ-1489, REQ-1491, REQ-1496, REQ-1524, REQ-1526, REQ-1539, REQ-1556
+# Requirements: REQ-1489, REQ-1491, REQ-1496, REQ-1524, REQ-1526, REQ-1539, REQ-1556, REQ-2281
 
 from __future__ import annotations
 
@@ -672,6 +672,7 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
                 "row_policies",
                 "write_grants",
                 "glossary",
+                "groundings",
                 "class_term",
                 "meta_links",
                 "tags",
@@ -685,8 +686,19 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
                 )
             named(path, "source", own.get("source_id"), known_sources)
             rows["registered_tables"].append({**own, "id": tid, "domain_id": domain})
+            tname = own.get("table_name", "")
             for column in nested["columns"]:
-                rows["table_columns"].append({**column, "table_id": tid, "domain_id": domain})
+                col = column.copy()
+                entity_rules = col.pop("entity_rules", None)  # REQ-2281: carried column rules
+                rows["table_columns"].append({**col, "table_id": tid, "domain_id": domain})
+                if entity_rules is not None:
+                    rows["entity_column_rules"].append(
+                        {
+                            "table_name": tname,
+                            "column_name": col["column_name"],
+                            "rules": entity_rules,
+                        }
+                    )
             # A relationship tag names its edge the way the projection wrote it: alias, else id.
             rel_ids = {
                 (rel.get("alias") or rel["id"]): rel["id"] for rel in nested["relationships"]
@@ -724,6 +736,11 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
                         "term_id": resolve_term(ref["term"], path),
                     }
                 )
+            for grounding in nested["groundings"]:  # REQ-2281: a column's confirmed role
+                term = grounding.pop("term")
+                rows["entity_groundings"].append(
+                    {**grounding, "table_id": tid, "term_id": resolve_term(term, path)}
+                )
             for ref in nested["class_term"]:  # REQ-2130: the table's own class_term_id
                 rows["registered_tables"][-1].update(
                     class_term_id=resolve_term(ref["term"], path),
@@ -748,15 +765,34 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
             )
 
         elif table == "glossary_terms":
-            own, nested = _split(body, "edges", "experts", "domains", "tags")
+            own, nested = _split(body, "edges", "experts", "domains", "tags", "entity")
             gid = term_id[path]
             rows["glossary_terms"].append({**own, "id": gid})
+            for block in nested["entity"]:  # REQ-2281 (amended 2026-12-03): the term's entity
+                block_own, block_nested = _split(block, "aliases")
+                # The entity's name is its term's, which a rename of the term may not change.
+                name = block_own.pop("name")
+                if name != _name_of(path)[0]:
+                    problems.append(
+                        f"{path!r} holds the entity {name!r}, which is not its term's name"
+                    )
+                block_own["canonical"] = [
+                    {
+                        "table_id": resolve_table(c["table"], path, "canonical source"),
+                        "column_name": c["column_name"],
+                    }
+                    for c in block_own.get("canonical") or []
+                ]
+                rows["entities"].append({**block_own, "name": name, "term_id": gid})
+                for alias in block_nested["aliases"]:
+                    rows["entity_aliases"].append({**alias, "entity": name})
             for edge in nested["edges"]:
                 rows["glossary_term_edges"].append(
                     {
                         "from_term_id": gid,
                         "to_term_id": resolve_term(edge["to"], path),
                         "rel_type": edge["rel_type"],
+                        "alias": edge.get("alias"),  # REQ-2281 rule 3: absent when unset
                     }
                 )
             for expert in nested["experts"]:

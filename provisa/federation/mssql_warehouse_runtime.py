@@ -32,7 +32,12 @@ import os
 import struct
 from typing import Any
 
+import sqlglot.expressions as exp
+
 from provisa.core import request_deadline
+from provisa.federation.sql_nodes import drop_view, placeholders
+from provisa.federation.sql_nodes import schema as schema_node
+from provisa.federation.sql_nodes import table as table_node
 from provisa.federation.land_guard import LandGuard
 from provisa.core.ir_types import to_ir
 from provisa.executor.result import QueryResult, ResultStream
@@ -205,7 +210,10 @@ class MssqlWarehouseRuntime:  # Fabric / Synapse
         return self._database, tsql_physical_schema(source.schema_name), source.table_name
 
     def _ensure_schema(self, cur: Any, schema: str) -> None:
-        cur.execute(f"IF SCHEMA_ID('{schema}') IS NULL EXEC('CREATE SCHEMA [{schema}]')")
+        create = _tsql(exp.Create(this=table_node(schema), kind="SCHEMA"))
+        # REQ-913: writer, T-SQL's IF ... EXEC control flow, which SQLGlot cannot write; the
+        # schema and the statement EXEC runs are literal nodes.
+        cur.execute(f"IF SCHEMA_ID({_tsql_lit(schema)}) IS NULL EXEC({_tsql_lit(create)})")
 
     def _existing_columns(self, cur: Any, schema: str, table: str) -> list[str]:
         cur.execute(
@@ -242,16 +250,19 @@ class MssqlWarehouseRuntime:  # Fabric / Synapse
         from provisa.federation.replica_guard import refuse_live_in_write_surface
 
         refuse_live_in_write_surface(schema, table)  # REQ-1912
-        fq = f"[{schema}].[{table}]"
+        view = table_node(schema, table)
         bulk_path = self._resolve_bulk_path(source, location)
         cur = open_cursor(self._conn)
         try:
             self._ensure_schema(cur, schema)
+            # REQ-913: writer, SQLGlot cannot write OPENROWSET(BULK ...); the view is a quoted
+            # node and the path and format literal nodes.
             cur.execute(
-                f"CREATE OR ALTER VIEW {fq} AS "
-                f"SELECT * FROM OPENROWSET(BULK '{bulk_path}', FORMAT = '{d['format']}') AS r"
+                f"CREATE OR ALTER VIEW {_tsql(view)} AS SELECT * FROM OPENROWSET(BULK "
+                f"{_tsql_lit(bulk_path)}, FORMAT = {_tsql_lit(d['format'])}) AS r"
             )
-            cur.execute(f"SELECT TOP 1 * FROM {fq}")  # validate the external attach
+            # validate the external attach
+            cur.execute(_tsql(exp.select(exp.Star()).from_(view.copy()).limit(1)))
             cur.fetchall()
         finally:
             close_cursor(cur)
@@ -301,7 +312,7 @@ class MssqlWarehouseRuntime:  # Fabric / Synapse
         _database, schema, table = self._phys_parts(source)
         cur = open_cursor(self._conn)
         try:
-            cur.execute(f"DROP VIEW IF EXISTS [{schema}].[{table}]")
+            cur.execute(_tsql(drop_view(table_node(schema, table))))
             self._conn.commit()
         finally:
             close_cursor(cur)
@@ -406,24 +417,35 @@ class MssqlWarehouseRuntime:  # Fabric / Synapse
 
     def _land(self, schema: str, table: str, columns, rows: list[dict], append: bool) -> None:
         schema, table = self._store_parts(schema, table)
-        fq = f"[{schema}].[{table}]"
-        cols_ddl = ", ".join(f"[{n}] {_tsql_type(t)}" for n, t in columns)
+        target = table_node(schema, table)
+        defs = [
+            exp.ColumnDef(
+                this=exp.to_identifier(n, quoted=True),
+                kind=exp.DataType.build(_tsql_type(t), dialect="tsql"),
+            )
+            for n, t in columns
+        ]
+        create = _tsql(
+            exp.Create(this=exp.Schema(this=target.copy(), expressions=defs), kind="TABLE")
+        )
         cur = open_cursor(self._conn)
         try:
             self._ensure_schema(cur, schema)
+            # REQ-913: writer, T-SQL's IF ... EXEC control flow, which SQLGlot cannot write; the
+            # object name and the statement EXEC runs are literal nodes.
             cur.execute(
-                f"IF OBJECT_ID('{schema}.{table}') IS NULL EXEC('CREATE TABLE {fq} ({cols_ddl})')"
+                f"IF OBJECT_ID({_tsql_lit(f'{schema}.{table}')}) IS NULL EXEC({_tsql_lit(create)})"
             )
             if not append:
-                cur.execute(f"TRUNCATE TABLE {fq}")
+                cur.execute(_tsql(exp.TruncateTable(expressions=[target.copy()])))
             if rows:
                 colnames = [n for n, _ in columns]
-                collist = ", ".join(f"[{c}]" for c in colnames)
-                ph = "(" + ", ".join("?" * len(colnames)) + ")"
+                values = exp.Values(expressions=[placeholders(len(colnames))])
+                insert = exp.Insert(this=schema_node(target.copy(), colnames), expression=values)
                 cur.fast_executemany = True
                 col_types = dict(columns)
                 cur.executemany(
-                    f"INSERT INTO {fq} ({collist}) VALUES {ph}",
+                    _tsql(insert),
                     [tuple(_coerce(r.get(c), col_types[c]) for c in colnames) for r in rows],
                 )
             self._conn.commit()
@@ -515,3 +537,13 @@ def driver_errors() -> tuple[tuple[type[BaseException], ...], tuple[type[BaseExc
     from provisa.federation.dbapi_errors import dbapi_errors
 
     return dbapi_errors(pyodbc)
+
+
+def _tsql(node: exp.Expr) -> str:
+    """``node`` written for SQL Server, where the warehouse executes it (REQ-913)."""
+    return node.sql("tsql")
+
+
+def _tsql_lit(value: str) -> str:
+    """``value`` as a T-SQL string literal node, written."""
+    return _tsql(exp.Literal.string(value))

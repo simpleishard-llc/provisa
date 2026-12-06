@@ -26,11 +26,12 @@ an ordinary ``entity_grounding`` request to that domain's stewards.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Annotated, Any, cast
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 
 from provisa.api.admin._guards import require_active_org_id
+from provisa.api.admin.view_domains import in_view, selection
 from provisa.api.admin.capabilities import (
     allowed_domains_request,
     require_domain_request,
@@ -154,6 +155,10 @@ def _threshold(value: Any, kind: str = "fuzzy") -> float | None:
 
 @router.get("")
 async def list_entities(request: Request) -> dict:
+    """Every entity in service, each with its domains -- REQ-2281 (amended 2026-12-04): an entity
+    belongs to the domain of its class term, which the navbar Domains filter narrows by."""
+    from provisa.core.repositories.glossary import term_domains
+
     _require_reader(request)
     allowed = allowed_domains_request(request)
     pool = await _pool()
@@ -161,13 +166,19 @@ async def list_entities(request: Request) -> dict:
         c = cast("Connection", conn)
         entities = await store.list_entities(c)
         columns = await groundings.entity_sources(c)
+        scopes = await term_domains(c)
     by_entity: dict[str, list[dict]] = {}
     for col in columns:
         by_entity.setdefault(col["entity"], []).append(col)
     return {
         "can_create": _is_steward(request),
         "entities": [
-            {**_public(e), **_feeding(by_entity.get(e["name"], []), allowed)} for e in entities
+            {
+                **_public(e),
+                "domains": sorted(scopes.get(e["term_id"], set())),
+                **_feeding(by_entity.get(e["name"], []), allowed),
+            }
+            for e in entities
         ],
     }
 
@@ -217,6 +228,8 @@ def _public(entity: dict) -> dict:
     return {
         "name": entity["name"],
         "term_id": entity["term_id"],
+        # REQ-2281 (amended 2026-12-03): the kind in the term's entity block.
+        "kind": entity["kind"],
         "definition": entity["definition"],
         "normalization": entity["normalization"],
         "canonical": entity["canonical"],
@@ -253,24 +266,39 @@ async def grounded_columns(request: Request) -> dict:
 
 
 @router.get("/unresolvable")
-async def unresolvable_tables(request: Request) -> dict:
+async def unresolvable_tables(
+    request: Request, domains: Annotated[list[str] | None, Query()] = None
+) -> dict:
     """REQ-2281 (amended 2026-12-02, Context Health): each table feeding an entity whose rows
     cannot be located, having no key, declared or inferred, in the domains the caller reaches;
-    the others are counted."""
+    the others are counted. REQ-2259 (amended 2026-12-04): only those of the navbar's selected
+    ``domains``."""
     _require_steward(request)
     allowed = allowed_domains_request(request)
     pool = await _pool()
     async with pool.acquire() as conn:
         rows = await groundings.unresolvable_tables(cast("Connection", conn))
-    shown = [r for r in rows if allowed is None or r["domain_id"] in allowed]
-    return {"tables": shown, "hidden_count": len(rows) - len(shown)}
+    return _reached(rows, allowed, selection(domains), "tables")
+
+
+def _reached(
+    rows: list[dict], allowed: frozenset[str] | None, selected: frozenset[str] | None, key: str
+) -> dict:
+    """Context Health's per-domain rows of the selected domains: those in a domain the caller
+    reaches listed under ``key``, the others counted in ``hidden_count``."""
+    viewed = [r for r in rows if in_view(selected, {r["domain_id"]})]
+    shown = [r for r in viewed if allowed is None or r["domain_id"] in allowed]
+    return {key: shown, "hidden_count": len(viewed) - len(shown)}
 
 
 @router.get("/vetoes")
-async def vetoed_pairs(request: Request) -> dict:
+async def vetoed_pairs(
+    request: Request, domains: Annotated[list[str] | None, Query()] = None
+) -> dict:
     """REQ-2373 (Context Health): every entity's vetoed pairs -- two rows of one domain holding
     different values of one identifier kind, which no refresh merges -- each with both rows and
-    both identifiers, in the domains the caller reaches; the others are counted."""
+    both identifiers, in the domains the caller reaches; the others are counted. REQ-2259 (amended
+    2026-12-04): only those of the navbar's selected ``domains``."""
     from provisa.api import _entity_tables
 
     _require_steward(request)
@@ -278,21 +306,23 @@ async def vetoed_pairs(request: Request) -> dict:
     pool = await _pool()
     async with pool.acquire() as conn:
         sources = await groundings.entity_sources(cast("Connection", conn))
-    domains: dict[str, set[str]] = {}
+    fed_by: dict[str, set[str]] = {}
     for s in sources:
-        domains.setdefault(s["entity"], set()).add(s["domain_id"])
+        fed_by.setdefault(s["entity"], set()).add(s["domain_id"])
     rows: list[dict] = []
-    for name, fed in sorted(domains.items()):
+    for name, fed in sorted(fed_by.items()):
         rows.extend(await _entity_tables.vetoes(name, sorted(fed)))
-    shown = [r for r in rows if allowed is None or r["domain_id"] in allowed]
-    return {"vetoes": shown, "hidden_count": len(rows) - len(shown)}
+    return _reached(rows, allowed, selection(domains), "vetoes")
 
 
 @router.get("/blocks")
-async def oversized_blocks(request: Request) -> dict:
+async def oversized_blocks(
+    request: Request, domains: Annotated[list[str] | None, Query()] = None
+) -> dict:
     """REQ-2374 (Context Health): every entity's blocks past its block size limit -- never
     compared, so no fuzzy candidate comes of them -- each with its key, value and size, in the
-    domains the caller reaches; the others are counted."""
+    domains the caller reaches; the others are counted. REQ-2259 (amended 2026-12-04): only those
+    of the navbar's selected ``domains``."""
     from provisa.api import _entity_tables
 
     _require_steward(request)
@@ -300,14 +330,13 @@ async def oversized_blocks(request: Request) -> dict:
     pool = await _pool()
     async with pool.acquire() as conn:
         sources = await groundings.entity_sources(cast("Connection", conn))
-    domains: dict[str, set[str]] = {}
+    fed_by: dict[str, set[str]] = {}
     for s in sources:
-        domains.setdefault(s["entity"], set()).add(s["domain_id"])
+        fed_by.setdefault(s["entity"], set()).add(s["domain_id"])
     rows: list[dict] = []
-    for name, fed in sorted(domains.items()):
+    for name, fed in sorted(fed_by.items()):
         rows.extend(await _entity_tables.blocks(name, sorted(fed)))
-    shown = [r for r in rows if allowed is None or r["domain_id"] in allowed]
-    return {"blocks": shown, "hidden_count": len(rows) - len(shown)}
+    return _reached(rows, allowed, selection(domains), "blocks")
 
 
 @router.get("/alias-conflicts")
@@ -360,8 +389,12 @@ def _grounding_row(g: dict, entity: str | None, reference: dict | None) -> dict:
         "column_name": g["column_name"],
         "data_type": g["data_type"],
         # REQ-2281 (amended 2026-12-02): an integer column takes no name, and an identifier only
-        # of a declared numeric code kind; an integer key column takes no role at all.
+        # of a declared numeric code kind; an integer key column takes no role but the
+        # authoritative key of a keyed entity (amended 2026-12-03).
         "integer": is_integer_type(g["data_type"]),
+        # REQ-2281 (amended 2026-12-05): a value-kind column (date, time, timestamp, numeric, etc.)
+        # takes no name or alias; Name and Alias are not offered for it in the dialog.
+        "value_kind": g.get("value_kind", False),
         "key": g["key"],
         "role": g["role"],
         "key_space": g["key_space"],
@@ -383,7 +416,7 @@ async def _term_listing(
     entity = await groundings.entity_of_term(conn, term_id)
     rows = await groundings.with_suggestions(
         conn,
-        await groundings.term_groundings(conn, await groundings.kind_of_closure(conn, term_id)),
+        await groundings.entity_groundings_of(conn, term_id),
     )
     fks = await groundings.foreign_keys(conn, rows)
     # The entity a foreign key references: the term's, named after it (store.create_entity).
@@ -559,7 +592,9 @@ async def carry_out_request(info: Any, payload: dict) -> Any:
             async with c.transaction():
                 if payload.get("to_term_id") is not None:
                     fed |= set(
-                        await move_grounding(c, table_id, column_name, int(payload["to_term_id"]))
+                        await groundings.move_grounding(
+                            c, table_id, column_name, int(payload["to_term_id"])
+                        )
                     )
                 if payload.get("role") is not None:
                     fed |= set(await _confirm(c, table_id, column_name, _role_payload(payload), by))
@@ -584,29 +619,6 @@ async def carry_out_request(info: Any, payload: dict) -> Any:
     )
 
 
-async def move_grounding(
-    conn: "Connection", table_id: int, column_name: str, to_term_id: int
-) -> list[str]:
-    """Move the column's grounding to term ``to_term_id``, refusing the last name or identifier
-    grounding of an entity; the entities the move touches."""
-    from provisa.core.repositories import glossary as glossary_repo
-
-    await groundings.refuse_last_grounding(conn, table_id, column_name)
-    before = await groundings._grounded_term(conn, table_id, column_name)
-    moved = await glossary_repo.move_ref(conn, table_id, column_name, to_term_id)
-    if moved is None:
-        raise EntityRefused(
-            f"Column {column_name!r} of table {table_id} is grounded to no term",
-            "entity.not_grounded",
-            tableId=table_id,
-            column=column_name,
-        )
-    touched = set(await groundings.entities_fed_by_term(conn, to_term_id))
-    if before is not None:
-        touched |= set(await groundings.entities_fed_by_term(conn, before))
-    return sorted(touched)
-
-
 @router.get("/{name}")
 async def get_entity(request: Request, name: str) -> dict:
     _require_reader(request)
@@ -617,7 +629,12 @@ async def get_entity(request: Request, name: str) -> dict:
         entity = await store.get_entity(c, name)
         if entity is None:
             raise ApiError(404, "entity.not_found", f"No entity {name!r}", name=name)
-        aliases = await store.aliases(c, name)
+        try:
+            aliases = await store.aliases(c, name)
+        except EntityRefused as exc:
+            # REQ-2281 (amended 2026-12-04): an alias stored before aliases kept their own text
+            # is refused by name, answered with its code and the aliases to remove.
+            raise _refused(exc) from exc
         exclusions = await store.exclusions(c, name)
         columns = await groundings.entity_sources(c, name)
         listing = await _term_listing(c, entity["term_id"], allowed)
@@ -710,7 +727,13 @@ async def entity_references(request: Request, name: str) -> dict:
             domain: {
                 table: {
                     column: [
-                        {"raw_value": link.raw_value, "hub_key": link.hub_key, "score": link.score}
+                        {
+                            "raw_value": link.raw_value,
+                            "hub_key": link.hub_key,
+                            "score": link.score,
+                            "rung": link.rung,
+                            "rung_key_space": link.rung_key_space,
+                        }
                         for link in found
                     ]
                     for column, found in by_column.items()
@@ -728,7 +751,9 @@ async def create_entity(request: Request) -> dict:
     """REQ-2281 (amended 2026-12-01): make the entity of a term, confirming the roles of the
     groundings the body lists (``sources``: table id, column, role, key space, attribute rule) in
     the same step. Confirming a role is the right in each column's domain. Refused by name when
-    the term then has no name or identifier grounding."""
+    the term then has no name or identifier grounding. ``kind`` (amended 2026-12-03) is resolved,
+    the design's default, or keyed: an entity whose one authoritative key grounding is its
+    identity, which needs no name or identifier grounding."""
     from provisa.api import _entity_tables
     from provisa.api.admin.domain_guard import table_domain
 
@@ -775,6 +800,9 @@ async def create_entity(request: Request) -> dict:
                         if body.get("block_size_limit") is None
                         else _block_size_limit(body["block_size_limit"])
                     ),
+                    # REQ-2281 (amended 2026-12-03): a body stating no kind makes the design's
+                    # default kind, resolved (EntityBlockConfig.kind).
+                    kind=str(body.get("kind", "resolved")),
                     by=by,
                 )
                 await _servable(c)
@@ -1015,7 +1043,12 @@ async def refresh_entity(request: Request, name: str) -> dict:
     async with pool.acquire() as conn:
         if await store.get_entity(cast("Connection", conn), name) is None:
             raise ApiError(404, "entity.not_found", f"No entity {name!r}", name=name)
-    rebuilt = await _entity_tables.refresh_entities({name})
+    try:
+        rebuilt = await _entity_tables.refresh_entities({name})
+    except EntityRefused as exc:
+        # The refresh builds each entity from the store, which refuses aliases it cannot fold
+        # (entity.alias_without_text, entity.aliases_fold_together): answered by code and name.
+        raise _refused(exc) from exc
     return {"name": name, "schema_rebuilt": rebuilt, "scan": _scan(name)}
 
 

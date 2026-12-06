@@ -65,9 +65,9 @@ class _Engine:
         self.engine = build_engine("trino")
         self.sent: list[str] = []
 
-    async def read_ref(self, table: Any) -> str:
+    async def read_key(self, table: Any) -> tuple[str, str, str]:
         """The registered table (its identity) at its address on this engine."""
-        return f'"{table.source_id}"."{table.schema_name}"."{table.table_name}"'
+        return (table.source_id, table.schema_name, table.table_name)
 
     async def execute_engine(self, sql: str, *_a: Any, **_k: Any) -> Any:
         self.sent.append(sql)

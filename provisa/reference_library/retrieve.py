@@ -558,7 +558,7 @@ async def search_for_role(state: Any, role: str, question: str, k: int = 5) -> l
     """:func:`retrieve_with_neighbours` for ``role`` in the bound org, as an assistant's tool
     answers: the ``k`` passages nearest the question, and up to as many again of the glossary
     walk's candidates and neighbours."""
-    from provisa.security.selected_domains import narrowed
+    from provisa.security.selected_domains import narrowed, wildcard_narrowed
 
     embedder = await org_embedder(state)
     library = await caller_library(state, role, embedder.model)
@@ -566,8 +566,8 @@ async def search_for_role(state: Any, role: str, question: str, k: int = 5) -> l
     assert pool is not None
     async with pool.acquire() as conn:
         # REQ-2253: an AI-assisted call draws only on the selected domains' sections (searchable
-        # admits only them) and walks only their terms.
-        found = await retrieve_with_neighbours(
-            conn, question, library, narrowed(role_domains(state, role)), embedder, k=k
-        )
+        # admits only them) and walks only their terms. REQ-2376: a search is a wildcard, so the
+        # walk reaches only the domain filter's selection (searchable narrows the sections too).
+        reach = wildcard_narrowed(narrowed(role_domains(state, role)))
+        found = await retrieve_with_neighbours(conn, question, library, reach, embedder, k=k)
     return [c.as_dict() for c in found]

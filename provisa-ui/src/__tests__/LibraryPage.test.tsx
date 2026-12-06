@@ -44,6 +44,12 @@ vi.mock("../hooks/useAdminQueries", () => ({
   }),
 }));
 
+// REQ-2259 (amended 2026-12-04): the navbar Domains filter; unnarrowed unless a case sets it.
+vi.mock("../context/DomainFilterContext", async () => ({
+  useDomainFilter: (await import("../test-utils/navDomains")).useNavDomainFilter,
+}));
+import { navDomains } from "../test-utils/navDomains";
+
 const rights = vi.hoisted(() => ({ canEdit: true }));
 vi.mock("../hooks/useCapability", () => ({ useCapability: () => rights.canEdit }));
 
@@ -84,6 +90,7 @@ const PROPOSED = {
 
 beforeEach(() => {
   Object.values(api).forEach((fn) => fn.mockReset());
+  navDomains.reset();
   rights.canEdit = true;
   api.fetchWritableDomains.mockResolvedValue({ domains: ["sales", "finance"], whole_org: true });
   api.fetchCitedBy.mockResolvedValue({ terms: [], drifted: 0, tags: [], tag_assignments: [] });
@@ -689,5 +696,33 @@ describe("the documents with reviews due, from the URL", () => {
     expect(screen.getByTestId("reflib-row-2")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("reflib-reviews-due-only"));
     expect(await screen.findByTestId("reflib-row-3")).toBeInTheDocument();
+  });
+});
+
+// REQ-2259 (amended 2026-12-04): no domain filter of its own; the navbar Domains filter lists the
+// documents related to a selected domain, a whole-org (*) document under every domain.
+describe("the navbar Domains filter", () => {
+  const FINANCE_DOC = { ...URL_DOC, id: 4, title: "Ledger rules", domains: ["finance"] };
+
+  it("lists the documents of the selected domains and the whole org's, every one once cleared", async () => {
+    api.fetchLibrary.mockResolvedValue([URL_DOC, PROPOSED, FINANCE_DOC]);
+    navDomains.set(["sales", "finance"], ["finance"]);
+    render(<LibraryPage />, { initialEntries: ["/context/documents"] });
+    expect(await screen.findByTestId("reflib-row-4")).toBeInTheDocument();
+    expect(screen.getByTestId("reflib-row-2")).toBeInTheDocument();
+    expect(screen.queryByTestId("reflib-row-3")).not.toBeInTheDocument();
+    act(() => navDomains.set(["sales", "finance"], []));
+    expect(await screen.findByTestId("reflib-row-3")).toBeInTheDocument();
+    expect(screen.getByTestId("reflib-row-4")).toBeInTheDocument();
+  });
+
+  it("brings a linked document of an unselected domain in by adding its domain", async () => {
+    api.fetchLibrary.mockResolvedValue([URL_DOC, PROPOSED, FINANCE_DOC]);
+    navDomains.set(["sales", "finance"], ["finance"]);
+    render(<LibraryPage />, { initialEntries: ["/context/documents?document=3"] });
+    await screen.findByTestId("reflib-row-4");
+    fireEvent.click(await screen.findByRole("button", { name: "Add sales to the view" }));
+    expect(await screen.findByTestId("reflib-row-3")).toBeInTheDocument();
+    expect([...navDomains.checked()].sort()).toEqual(["finance", "sales"]);
   });
 });

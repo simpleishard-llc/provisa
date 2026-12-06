@@ -1,0 +1,8 @@
+{
+  "sqlConvert": {
+    "title": "API に変換",
+    "converting": "ステートメントを変換しています…",
+    "open": "{{surface}} で開く",
+    "noEquivalent": "{{surface}} に相当するものはありません。ステートメントのこの部分には相当するものがありません:"
+  }
+}

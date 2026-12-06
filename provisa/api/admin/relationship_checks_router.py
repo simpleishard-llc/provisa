@@ -1,0 +1,286 @@
+# Copyright (c) 2026 SimpleIsHard LLC
+# Canary: 8b2d7e40-1f63-4c9a-a5e8-62c3f09d1b47
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""REQ-2371 (amended 2026-12-03): the suspicious relationships, for Context Health.
+
+``GET /admin/relationships/suspicious`` lists each Cypher name whose relationships disagree on
+kind, and runs each lookup's and hierarchy's data checks (:mod:`provisa.core.relationship_checks`)
+through the governed pipeline as the caller's role, so a check reads only what the caller reads.
+A check over a table or column the caller does not read is not run, and counted. It also gives the
+latest scheduled run's counts (``provisa.scheduler.relationship_checks``), narrowed by the stored
+relationships of each finding. Gated on
+``table_registration``, the right a relationship's kind is changed with.
+
+``GET /admin/relationships/consistency`` (REQ-2281 rules 7 and 8): the uncovered table
+relationships per pair of terms, at the most specific pair and rolled up to broader concepts; the
+confirmed term edges no table relationship states; the term edges between entities with no entity
+edges; the relationships waiting on term approval and the proposed term edges; and the keyed
+entities, counted as keyed (:mod:`provisa.core.relationship_consistency`). A relationship is
+listed when the caller reads both its tables and counted otherwise. Same right.
+
+REQ-2259 (amended 2026-12-04): both take the navbar's selected ``domains``
+(:mod:`provisa.api.admin.view_domains`) and count only what is in them: a relationship is in a
+domain of its source or its target table, a term edge in a domain of either term, an entity in its
+class term's domains -- a pair spanning two domains counts when either is selected.
+"""
+
+# Requirements: REQ-2371, REQ-2281
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Annotated, Any, cast
+
+from fastapi import APIRouter, Query, Request
+
+from provisa.api.admin._guards import require_active_org_id
+from provisa.api.admin._platform_guard import _require_right
+from provisa.api.admin.view_domains import in_view, selection
+from provisa.security.rights import Capability
+
+if TYPE_CHECKING:
+    from provisa.core.database import Connection
+    from provisa.core.relationship_checks import Check, End, Suspicious
+    from provisa.core.relationship_consistency import Model
+
+router = APIRouter(prefix="/admin/relationships", tags=["admin", "relationships"])
+
+
+def _published(
+    state: Any, role: str, check: "Check"
+) -> tuple[dict[int, str], dict["End", str]] | None:
+    """Each table ``check`` reads by its quoted published name and each end's published column,
+    as ``role`` reads them; None when ``role`` does not read one of them."""
+    from provisa.discovery.gather import _published_as
+
+    relations: dict[int, str] = {}
+    columns: dict[End, str] = {}
+    for end in check.ends:
+        published = _published_as(state, role, end.table_id)
+        if published is None or end.column not in published[1]:
+            return None
+        relations[end.table_id], exposed = published
+        columns[end] = exposed[end.column]
+    return relations, columns
+
+
+async def _rows(sql: str, role: str) -> list[tuple]:
+    from provisa.pgwire._pipeline import _govern_and_route
+    from provisa.profiler import run as profiler
+
+    return (await profiler._execute(await _govern_and_route(sql, role)))[1]
+
+
+async def run_checks(
+    state: Any, role: str, viewed: frozenset[str] | None = None
+) -> tuple[list["Suspicious"], int]:
+    """Every check, as ``role`` reads: the names disagreeing on kind, and what each lookup's and
+    hierarchy's data checks find through the governed pipeline; with the number of data checks not
+    run for want of a read right. Context Health's read and the scheduled run both run this.
+    ``viewed`` (None: every relationship) limits them to the checks of those relationships and the
+    names serving any of them."""
+    from provisa.core import relationship_checks as checks
+
+    assert state.model_db is not None
+    async with state.model_db.acquire() as conn:
+        _conn = cast("Connection", conn)
+        found = checks.name_kind_disagreements(await checks.served_names(_conn))
+        planned = [c for rel in await checks.checked_relationships(_conn) for c in checks.plan(rel)]
+    if viewed is not None:
+        found = [f for f in found if any(r in viewed for r in f.relationships)]
+        planned = [c for c in planned if c.relationship in viewed]
+    unread = 0
+    for check in planned:
+        published = _published(state, role, check)
+        if published is None:
+            unread += 1
+            continue
+        finding = checks.findings(check, await _rows(checks.statement(check, *published), role))
+        if finding is not None:
+            found.append(finding)
+    return found, unread
+
+
+async def table_domains(conn: "Connection") -> dict[int, str]:
+    """Each registered table's domain."""
+    from sqlalchemy import select
+
+    from provisa.core.schema_org import registered_tables
+
+    rows = await conn.execute_core(select(registered_tables.c.id, registered_tables.c.domain_id))
+    return {r.id: r.domain_id for r in rows.fetchall()}
+
+
+def relationship_in_view(
+    selected: frozenset[str] | None, rel: Any, domains: dict[int, str]
+) -> bool:
+    """Whether relationship ``rel`` (``source_table_id``, ``target_table_id``) is in a selected
+    domain: its source table's or its target table's."""
+    ends = {domains[t] for t in (rel["source_table_id"], rel["target_table_id"]) if t in domains}
+    return in_view(selected, ends)
+
+
+async def _viewed_relationships(
+    conn: "Connection", selected: frozenset[str] | None
+) -> frozenset[str] | None:
+    """The ids of the relationships in ``selected`` (None: no narrowing)."""
+    if selected is None:
+        return None
+    from provisa.core import relationship_consistency as rc
+
+    model = await rc.load_model(conn)
+    domains = await table_domains(conn)
+    return frozenset(str(r["id"]) for r in model.rels if relationship_in_view(selected, r, domains))
+
+
+@router.get("/suspicious")
+async def suspicious(
+    request: Request, domains: Annotated[list[str] | None, Query()] = None
+) -> dict:
+    """The suspicious relationships: names disagreeing on kind, and what each lookup's and
+    hierarchy's data checks find, with the number of checks not run for want of a read right; and
+    the latest scheduled run's counts (``scheduled``, None before the first). Only those of the
+    navbar's selected ``domains``: the scheduled counts are of the findings concerning a
+    relationship in them."""
+    from provisa.api.app import state
+    from provisa.core import relationship_checks as checks
+
+    _require_right(request, Capability.TABLE_REGISTRATION.value)
+    require_active_org_id(request)
+    assert state.model_db is not None
+    async with state.model_db.acquire() as conn:
+        viewed = await _viewed_relationships(cast("Connection", conn), selection(domains))
+    found, unread = await run_checks(state, request.state.role, viewed)
+    async with state.model_db.acquire() as conn:
+        latest = await checks.latest_run(cast("Connection", conn))
+    scheduled = None
+    if latest is not None:
+        scheduled = {
+            "ran_at": latest["ran_at"].isoformat(),
+            "counts": (
+                latest["counts"]
+                if viewed is None
+                else checks.narrowed_counts(latest["findings"], viewed)
+            ),
+            "unread": latest["unread"],
+        }
+    return {"suspicious": [f.as_dict() for f in found], "unread": unread, "scheduled": scheduled}
+
+
+def _term_edge(edge: tuple[int, int, str], names: dict[int, str]) -> dict:
+    a, b, rel_type = edge
+    return {
+        "from_term_id": a,
+        "from_name": names.get(a),
+        "to_term_id": b,
+        "to_name": names.get(b),
+        "rel_type": rel_type,
+    }
+
+
+def _readable_ids(request: Request, model: "Model") -> set[str]:
+    """The relationships whose two tables the caller reads."""
+    from provisa.api.admin.read_rights import reader_for_request
+
+    reader = reader_for_request(request)
+    return {
+        str(r["id"])
+        for r in model.rels
+        if reader.column(r["source_table_id"], None) and reader.column(r["target_table_id"], None)
+    }
+
+
+async def _entity_inputs(conn: "Connection") -> tuple[dict[int, str], set[tuple[int, int, str]]]:
+    """Each entity's term and kind, and the term edges a table relationship states entity edges
+    under (:mod:`provisa.entities.edge_derivation`)."""
+    from sqlalchemy import select
+
+    from provisa.core.schema_org import entities
+    from provisa.entities import edge_derivation
+
+    kinds = {
+        r.term_id: r.kind
+        for r in (
+            await conn.execute_core(
+                select(entities.c.term_id, entities.c.kind).where(entities.c.retired.is_(False))
+            )
+        ).fetchall()
+    }
+    stated = {
+        (d.term_edge.from_term_id, d.term_edge.to_term_id, d.term_edge.rel_type)
+        for d in await edge_derivation.derived_relationships(conn)
+    }
+    return kinds, stated
+
+
+@router.get("/consistency")
+async def consistency(
+    request: Request, domains: Annotated[list[str] | None, Query()] = None
+) -> dict:
+    """REQ-2281 rules 7 and 8: the consistency counts (see the module docstring), of the navbar's
+    selected ``domains``."""
+    from provisa.api.app import state
+    from provisa.core import relationship_consistency as rc
+    from provisa.core.repositories.glossary import term_domains
+
+    _require_right(request, Capability.TABLE_REGISTRATION.value)
+    require_active_org_id(request)
+    assert state.model_db is not None
+    async with state.model_db.acquire() as conn:
+        _conn = cast("Connection", conn)
+        model = await rc.load_model(_conn)
+        kinds, stated = await _entity_inputs(_conn)
+        names = await rc.term_names(_conn)
+        tables = await table_domains(_conn)
+        scopes = await term_domains(_conn)
+    selected = selection(domains)
+
+    def term_viewed(term: int) -> bool:
+        return in_view(selected, scopes.get(term, set()))
+
+    def edges_viewed(edges: Any) -> list:
+        return [e for e in edges if term_viewed(e[0]) or term_viewed(e[1])]
+
+    viewed = {str(r["id"]) for r in model.rels if relationship_in_view(selected, r, tables)}
+    readable = _readable_ids(request, model)
+    specific = {
+        p: kept
+        for p, ids in rc.uncovered(model).items()
+        if (kept := [i for i in ids if i in viewed])
+    }
+    rolled = rc.rolled_up(specific, model.closure(up=True))
+    waiting = [i for i in rc.waiting_on_approval(model) if i in viewed]
+    return {
+        "uncovered": {
+            "count": sum(len(ids) for ids in specific.values()),
+            "pairs": [
+                {
+                    "terms": list(p),
+                    "names": [names.get(t) for t in p],
+                    "specific": p in specific,
+                    "count": len(ids),
+                    "relationships": [i for i in ids if i in readable],
+                }
+                for p, ids in rolled.items()
+            ],
+        },
+        "unstated": [_term_edge(e, names) for e in edges_viewed(rc.unstated_edges(model))],
+        "no_entity_edges": [
+            _term_edge(e, names)
+            for e in edges_viewed(rc.edges_without_entity_edges(model.edges, kinds, stated))
+        ],
+        "waiting": {
+            "count": len(waiting),
+            "relationships": [i for i in waiting if i in readable],
+        },
+        "proposed": [_term_edge(e, names) for e in edges_viewed(rc.proposed_edges(model))],
+        "keyed": sorted(
+            names[t] for t, kind in kinds.items() if kind == "keyed" and term_viewed(t)
+        ),
+    }

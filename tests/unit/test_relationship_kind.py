@@ -8,11 +8,13 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""REQ-2371: every registered relationship has a kind, identity or association. The kind is
-suggested from the relationship's cardinality (amended 2026-12-01): a unique referencing column is
-identity; a repeating one, a self-reference and a junction are association. A steward confirms or
-changes it; discovery's relationships are suggested by the same rule from their measured
-cardinality, and a shared dimension's sides are association."""
+"""REQ-2371: every registered relationship has a kind, identity, lookup, hierarchical or related
+(amended 2026-12-03). The kind is suggested from the relationship's cardinality (amended
+2026-12-01): a unique referencing column is identity; a many-to-one onto a small code and label
+table many tables reference is lookup; a repeating one, a self-reference and a junction are related.
+A name already in use gives its kind to a new relationship under it. A steward confirms or changes
+it; discovery's relationships are suggested by the same rule from their measured cardinality, and a
+shared dimension's sides are related. Hierarchical on a one-to-one is refused by name."""
 
 # Requirements: REQ-2371
 
@@ -122,21 +124,27 @@ async def _kind(db: Database, rel_id: str) -> tuple[str, bool]:
 
 
 @pytest.mark.parametrize(
-    ("self_reference", "junction", "cardinality", "unique", "kind"),
+    ("self_reference", "junction", "cardinality", "unique", "lookup", "kind"),
     [
         # The referencing column is unique: the same thing in two places.
-        (False, False, Cardinality.one_to_one, False, RelationKind.identity),
-        (False, False, Cardinality.many_to_one, True, RelationKind.identity),
+        (False, False, Cardinality.one_to_one, False, False, RelationKind.identity),
+        (False, False, Cardinality.many_to_one, True, False, RelationKind.identity),
+        (False, False, Cardinality.many_to_one, True, True, RelationKind.identity),
+        # The referencing column repeats onto a code table's key: a value of the row.
+        (False, False, Cardinality.many_to_one, False, True, RelationKind.lookup),
         # The referencing column repeats: different things related.
-        (False, False, Cardinality.many_to_one, False, RelationKind.association),
-        (False, False, Cardinality.one_to_many, True, RelationKind.association),
-        # A self-reference and a junction are association whatever the cardinality.
-        (True, False, Cardinality.one_to_one, True, RelationKind.association),
-        (False, True, Cardinality.one_to_one, True, RelationKind.association),
+        (False, False, Cardinality.many_to_one, False, False, RelationKind.related),
+        (False, False, Cardinality.one_to_many, True, False, RelationKind.related),
+        (False, False, Cardinality.one_to_many, False, True, RelationKind.related),
+        # A self-reference and a junction are related whatever the cardinality.
+        (True, False, Cardinality.one_to_one, True, False, RelationKind.related),
+        (True, False, Cardinality.many_to_one, False, True, RelationKind.related),
+        (False, True, Cardinality.one_to_one, True, False, RelationKind.related),
+        (False, True, Cardinality.many_to_one, False, True, RelationKind.related),
     ],
 )
 def test_the_kind_is_suggested_from_the_cardinality(
-    self_reference, junction, cardinality, unique, kind
+    self_reference, junction, cardinality, unique, lookup, kind
 ):
     assert (
         kind_of_shape(
@@ -144,6 +152,7 @@ def test_the_kind_is_suggested_from_the_cardinality(
             junction=junction,
             cardinality=cardinality,
             referencing_unique=unique,
+            lookup_target=lookup,
         )
         is kind
     )
@@ -159,13 +168,14 @@ async def test_a_referencing_key_column_is_unique(plane):
                 source_table_id=ids["billing"],
                 source_column=column,
                 target_table_id=target,
+                target_column=None if target is None else "id",
                 cardinality=Cardinality.many_to_one,
                 junction=False,
             )
 
         assert await kind("id", ids["crm_customers"]) is RelationKind.identity
-        assert await kind("customer_id", ids["crm_customers"]) is RelationKind.association
-        assert await kind("customer_id", None) is RelationKind.association
+        assert await kind("customer_id", ids["crm_customers"]) is RelationKind.related
+        assert await kind("customer_id", None) is RelationKind.related
         # A column of a composite key repeats.
         await conn.execute_core(
             update(table_columns)
@@ -175,8 +185,8 @@ async def test_a_referencing_key_column_is_unique(plane):
             )
             .values(is_primary_key=True)
         )
-        assert await kind("id", ids["crm_customers"]) is RelationKind.association
-        assert await kind("customer_id", ids["crm_customers"]) is RelationKind.association
+        assert await kind("id", ids["crm_customers"]) is RelationKind.related
+        assert await kind("customer_id", ids["crm_customers"]) is RelationKind.related
 
 
 async def test_a_new_relationship_stores_the_suggested_kind_unconfirmed(plane):
@@ -187,9 +197,9 @@ async def test_a_new_relationship_stores_the_suggested_kind_unconfirmed(plane):
             conn, _rel("billing-account", "billing", cardinality=Cardinality.one_to_one)
         )
         await rel_repo.upsert(conn, _rel("customer-sub", "customers", "customers"))
-    assert await _kind(db, "billing-customer") == ("association", False)
+    assert await _kind(db, "billing-customer") == ("related", False)
     assert await _kind(db, "billing-account") == ("identity", False)
-    assert await _kind(db, "customer-sub") == ("association", False)
+    assert await _kind(db, "customer-sub") == ("related", False)
 
 
 async def test_a_steward_confirms_or_changes_the_kind_and_a_later_save_keeps_it(plane):
@@ -234,7 +244,7 @@ def _candidate(
 
 async def test_discovery_suggests_the_kind_its_measured_cardinality_gives(plane):
     """Distinct values equal to the row count (one-to-one) is identity; repeating values and a
-    self-reference are association."""
+    self-reference are related."""
     db, ids = plane
     async with db.acquire() as conn:
         stored = await candidates_repo.store_candidates(
@@ -263,10 +273,10 @@ async def test_discovery_suggests_the_kind_its_measured_cardinality_gives(plane)
         )
     assert [await _kind(db, rel_id) for rel_id in accepted] == [
         ("identity", False),
-        ("association", False),
-        ("association", False),
+        ("related", False),
+        ("related", False),
     ]
-    assert await _kind(db, "fk__billing_customer") == ("association", False)
+    assert await _kind(db, "fk__billing_customer") == ("related", False)
 
 
 async def test_the_entity_build_reads_relationships_by_kind(plane):
@@ -277,9 +287,13 @@ async def test_the_entity_build_reads_relationships_by_kind(plane):
         )
         await rel_repo.upsert(conn, _rel("customer-sub", "customers", "customers"))
         identity = await relationships_of_kind(conn, RelationKind.identity)
-        association = await relationships_of_kind(conn, RelationKind.association)
+        related = await relationships_of_kind(conn, RelationKind.related)
+        edges = await relationships_of_kind(conn, RelationKind.hierarchical, RelationKind.related)
+        both = await relationships_of_kind(conn, RelationKind.identity, RelationKind.related)
     assert [r["id"] for r in identity] == ["billing-account"]
-    assert [r["id"] for r in association] == ["customer-sub"]
+    assert [r["id"] for r in related] == ["customer-sub"]
+    assert [r["id"] for r in edges] == ["customer-sub"]
+    assert [r["id"] for r in both] == ["billing-account", "customer-sub"]
 
 
 def _input(**fields: Any) -> RelationshipInput:
@@ -308,7 +322,7 @@ async def test_the_api_saves_a_stated_kind_confirmed_and_none_stated_as_suggeste
     db, _ = plane
     saved = await _save(_input(), creating=True)
     assert saved.success, saved.message
-    assert await _kind(db, "billing-customer") == ("association", False)
+    assert await _kind(db, "billing-customer") == ("related", False)
     saved = await _save(_input(relation_kind="identity"), creating=False)
     assert saved.success, saved.message
     assert await _kind(db, "billing-customer") == ("identity", True)
@@ -340,13 +354,11 @@ async def test_a_changed_kind_or_alias_rederives_the_entity_edges(plane, monkeyp
         return True
 
     monkeypatch.setattr(schema_mutation, "_entities_grounded", grounded)
-    assert (await _save(_input(relation_kind="association"), creating=False)).success
+    assert (await _save(_input(relation_kind="related"), creating=False)).success
     assert rederived == ["edges"]  # its kind changed: its edges follow
-    assert (await _save(_input(relation_kind="association"), creating=False)).success
+    assert (await _save(_input(relation_kind="related"), creating=False)).success
     assert rederived == ["edges"]  # nothing changed
-    assert (
-        await _save(_input(alias="BILLED_TO", relation_kind="association"), creating=False)
-    ).success
+    assert (await _save(_input(alias="BILLED_TO", relation_kind="related"), creating=False)).success
     assert rederived == ["edges", "edges"]  # its own name changed
     assert (
         await _save(_input(alias="BILLED_TO", relation_kind="identity"), creating=False)
@@ -386,7 +398,7 @@ async def test_the_api_reads_the_kind_and_whether_it_is_confirmed(plane):
             "via_table_name": None,
         }
     shown: RelationshipType = _rel_from_row(row, ())
-    assert (shown.relation_kind, shown.relation_kind_confirmed) == ("association", False)
+    assert (shown.relation_kind, shown.relation_kind_confirmed) == ("related", False)
 
 
 async def test_a_sql_modeling_candidate_is_suggested_by_its_cardinality(plane):
@@ -406,7 +418,7 @@ async def test_a_sql_modeling_candidate_is_suggested_by_its_cardinality(plane):
         creating=True,
     )
     assert saved.success, saved.message
-    assert await _kind(db, "customer-sub") == ("association", False)
+    assert await _kind(db, "customer-sub") == ("related", False)
 
 
 _UNSTATED = (
@@ -442,9 +454,9 @@ async def test_a_plane_laid_out_before_the_kind_gives_each_relationship_its_sugg
     laid_out = Database(control_plane.engine(), name="reconcile")
     await init_schema(laid_out, SCHEMA_SQL, org_id="default")
     assert [await _kind(db, rel_id) for rel_id, *_ in _UNSTATED] == [
-        ("association", False),
+        ("related", False),
         ("identity", False),
-        ("association", False),
+        ("related", False),
     ]
     async with db.acquire() as conn:
         nullable = await conn.fetchval(
@@ -467,13 +479,14 @@ async def test_a_plane_laid_out_before_the_kind_gives_each_relationship_its_sugg
                 source_table_id=ids["billing"],
                 source_column="customer_id",
                 target_table_id=ids["crm_customers"],
+                target_column="id",
                 cardinality=Cardinality.many_to_one,
                 junction=False,
             )
             is RelationKind.identity
         )
     await init_schema(laid_out, SCHEMA_SQL, org_id="default")
-    assert await _kind(db, "billing-customer") == ("association", False)
+    assert await _kind(db, "billing-customer") == ("related", False)
 
 
 async def test_the_config_loader_stores_a_stated_kind_confirmed(plane):
@@ -497,4 +510,199 @@ async def test_the_config_loader_stores_a_stated_kind_confirmed(plane):
         for rel in declared:
             assert await upsert_declared_relationship(conn, rel, frozenset()) is None
     assert await _kind(db, "billing-customer") == ("identity", True)
-    assert await _kind(db, "customer-sub") == ("association", False)
+    assert await _kind(db, "customer-sub") == ("related", False)
+
+
+def _code_table(name: str, *extra: str) -> Table:
+    """A code table: its key ``code`` and its ``label``, and ``extra`` integer columns."""
+    return Table(
+        source_id="__derived__",
+        domain_id="sales",
+        schema_name="s",
+        table_name=name,
+        columns=[
+            Column(name="code", data_type="varchar", visible_to=[], is_primary_key=True),
+            Column(name="label", data_type="varchar", visible_to=[]),
+            *(Column(name=c, data_type="integer", visible_to=[]) for c in extra),
+        ],
+        view_sql="SELECT 1",
+    )
+
+
+def _onto_code(rel_id: str, source: str, target: str) -> Relationship:
+    """Under a name of its own: a name in use would give its kind."""
+    return Relationship(
+        id=rel_id,
+        source_table_id=source,
+        target_table_id=target,
+        source_column="sub",
+        target_column="code",
+        cardinality=Cardinality.many_to_one,
+        alias=rel_id.replace("-", "_").upper(),
+    )
+
+
+async def test_a_small_code_table_many_tables_reference_is_suggested_lookup(plane):
+    """REQ-2371 (amended 2026-12-03, a third kind, lookup): suggested for a small referenced
+    table holding a code and a label that many tables reference."""
+    db, _ = plane
+    async with db.acquire() as conn:
+        await table_repo.upsert(conn, _code_table("status"))
+        await table_repo.upsert(conn, _code_table("region", "population", "area"))
+        # One table references status: no code table many tables reference yet.
+        await rel_repo.upsert(conn, _onto_code("billing-status", "billing", "status"))
+        # A second does: the code table's key, a value of the referencing row.
+        await rel_repo.upsert(conn, _onto_code("customer-status", "customers", "status"))
+        # A wide table is no code table, however many reference it.
+        await rel_repo.upsert(conn, _onto_code("billing-region", "billing", "region"))
+        await rel_repo.upsert(conn, _onto_code("customer-region", "customers", "region"))
+    assert await _kind(db, "billing-status") == ("related", False)
+    assert await _kind(db, "customer-status") == ("lookup", False)
+    assert await _kind(db, "customer-region") == ("related", False)
+
+
+async def test_a_new_relationship_under_a_name_in_use_starts_with_that_names_kind(plane):
+    """REQ-2371 (amended 2026-12-03, relationships sharing a name agree on kind): a relationship
+    registered under a Cypher name already in use starts with that name's kind, unconfirmed."""
+    db, _ = plane
+    async with db.acquire() as conn:
+        await rel_repo.upsert(
+            conn,
+            _rel(
+                "billing-payer",
+                "billing",
+                alias="PAYER",
+                relation_kind=RelationKind.hierarchical,
+                relation_kind_confirmed=True,
+            ),
+        )
+        # Suggested related by its shape, it starts hierarchical: PAYER is hierarchical.
+        await rel_repo.upsert(conn, _rel("customer-payer", "customers", alias="PAYER"))
+        # A one-to-one cannot be hierarchical: it takes the suggested kind.
+        await rel_repo.upsert(
+            conn,
+            _rel("crm-payer", "crm_customers", "billing", Cardinality.one_to_one, alias="PAYER"),
+        )
+    assert await _kind(db, "customer-payer") == ("hierarchical", False)
+    assert await _kind(db, "crm-payer") == ("identity", False)
+    async with db.acquire() as conn:
+        await rel_repo.upsert(
+            conn,
+            _rel(
+                "billing-owner",
+                "billing",
+                alias="OWNER",
+                relation_kind=RelationKind.lookup,
+                relation_kind_confirmed=True,
+            ),
+        )
+        await rel_repo.upsert(
+            conn,
+            _rel(
+                "customer-owner",
+                "customers",
+                alias="OWNER",
+                relation_kind=RelationKind.identity,
+                relation_kind_confirmed=True,
+            ),
+        )
+        # OWNER's relationships disagree: no one kind to start with, so the suggested one.
+        await rel_repo.upsert(conn, _rel("crm-owner", "crm_customers", "customers", alias="OWNER"))
+    assert await _kind(db, "crm-owner") == ("related", False)
+
+
+def test_hierarchical_is_refused_by_name_on_a_one_to_one():
+    """REQ-2371 (amended 2026-12-03): a one-to-one has no one side to be the parent."""
+    with pytest.raises(ValueError, match="'r': a one-to-one relationship cannot be hierarchical"):
+        _rel(
+            "r",
+            "billing",
+            cardinality=Cardinality.one_to_one,
+            relation_kind=RelationKind.hierarchical,
+        )
+    for card in (Cardinality.many_to_one, Cardinality.one_to_many):
+        assert _rel("r", "billing", cardinality=card, relation_kind=RelationKind.hierarchical)
+
+
+async def test_the_api_refuses_hierarchical_on_a_one_to_one_by_name(plane):
+    db, _ = plane
+    refused = await _save(
+        _input(cardinality="one-to-one", relation_kind="hierarchical"), creating=True
+    )
+    assert (refused.success, refused.code, refused.params) == (
+        False,
+        "schema.hierarchical_one_to_one",
+        {"relationship": "billing-customer"},
+    )
+    async with db.acquire() as conn:
+        assert await rel_repo.get(conn, "billing-customer") is None
+    saved = await _save(_input(relation_kind="hierarchical"), creating=True)
+    assert saved.success, saved.message
+    assert await _kind(db, "billing-customer") == ("hierarchical", True)
+
+
+def test_the_one_side_is_the_hierarchys_parent():
+    """REQ-2371 (amended 2026-12-03, cardinality gives the hierarchy's direction)."""
+    from provisa.core.models import hierarchy_parent_end
+
+    assert hierarchy_parent_end(Cardinality.many_to_one, junction=False) == "target"
+    assert hierarchy_parent_end(Cardinality.one_to_many, junction=False) == "source"
+    # Junction-backed: the via target column is the parent.
+    assert hierarchy_parent_end(Cardinality.one_to_many, junction=True) == "target"
+    with pytest.raises(ValueError, match="no parent end"):
+        hierarchy_parent_end(Cardinality.one_to_one, junction=False)
+
+
+async def test_a_plane_holding_association_reads_it_in_the_four_kinds(plane, control_plane):
+    """A control plane laid out when the kinds were identity and association: its layout turns a
+    confirmed association into related, a steward having said the rows are different things,
+    and suggests every suggested one again by the four kinds' rule."""
+    db, ids = plane
+    async with db.acquire() as conn:
+        await conn.execute(
+            "ALTER TABLE relationships DROP CONSTRAINT relationships_relation_kind_check"
+        )
+        await conn.execute(
+            "ALTER TABLE relationships ADD CONSTRAINT relationships_relation_kind_check "
+            "CHECK (relation_kind IN ('identity', 'association'))"
+        )
+        await table_repo.upsert(conn, _code_table("status"))
+        status = (
+            await conn.execute_core(
+                select(registered_tables.c.id).where(registered_tables.c.table_name == "status")
+            )
+        ).scalar_one()
+        held = (
+            # A steward's association on a unique column: related, still confirmed.
+            ("billing-account", ids["billing"], ids["crm_customers"], "id", "id", True),
+            # Suggested association: suggested again.
+            ("billing-customer", ids["billing"], ids["crm_customers"], "customer_id", "id", False),
+            ("billing-status", ids["billing"], status, "sub", "code", False),
+            ("customer-status", ids["customers"], status, "sub", "code", False),
+        )
+        for rel_id, source, target, column, key, confirmed in held:
+            await conn.execute(
+                "INSERT INTO relationships (id, source_table_id, target_table_id, source_column, "
+                "target_column, cardinality, relation_kind, relation_kind_confirmed) "
+                "VALUES ($1, $2, $3, $4, $5, 'many-to-one', 'association', $6)",
+                rel_id,
+                source,
+                target,
+                column,
+                key,
+                confirmed,
+            )
+    laid_out = Database(control_plane.engine(), name="reconcile")
+    await init_schema(laid_out, SCHEMA_SQL, org_id="default")
+    assert [await _kind(db, rel_id) for rel_id, *_ in held] == [
+        ("related", True),
+        ("related", False),
+        ("lookup", False),
+        ("lookup", False),
+    ]
+    async with db.acquire() as conn:
+        with pytest.raises(Exception, match="relationships_relation_kind_check"):
+            await conn.execute(
+                "UPDATE relationships SET relation_kind = 'association' "
+                "WHERE id = 'billing-account'"
+            )

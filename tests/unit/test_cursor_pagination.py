@@ -11,6 +11,7 @@
 """Unit tests for cursor pagination — helpers, serialization, SQL compilation (REQ-218)."""
 
 import pytest
+import sqlglot
 from graphql import parse, validate
 
 from provisa.compiler.introspect import ColumnMetadata
@@ -223,7 +224,9 @@ class TestCursorHelpers:
         from provisa.compiler.params import ParamCollector
 
         c = ParamCollector()
-        assert cursor_where_clause(["id"], [42], "forward", c, None) == '"id" > $1'
+        assert cursor_where_clause(["id"], [42], "forward", c, None).sql(dialect="postgres") == (
+            '"id" > $1'
+        )
         assert c.params == [42]
 
     def test_cursor_where_multi_column(self):
@@ -238,21 +241,25 @@ class TestCursorHelpers:
             c,
             None,
         )
-        assert result == '("created_at", "id") > ($1, $2)'
+        assert result.sql(dialect="postgres") == '("created_at", "id") > ($1, $2)'
 
     def test_cursor_where_backward(self):
         from provisa.compiler.cursor import cursor_where_clause
         from provisa.compiler.params import ParamCollector
 
         c = ParamCollector()
-        assert cursor_where_clause(["id"], [100], "backward", c, None) == '"id" < $1'
+        assert cursor_where_clause(["id"], [100], "backward", c, None).sql(dialect="postgres") == (
+            '"id" < $1'
+        )
 
     def test_cursor_where_with_alias(self):
         from provisa.compiler.cursor import cursor_where_clause
         from provisa.compiler.params import ParamCollector
 
         c = ParamCollector()
-        assert cursor_where_clause(["id"], [42], "forward", c, "t0") == '"t0"."id" > $1'
+        assert cursor_where_clause(["id"], [42], "forward", c, "t0").sql(dialect="postgres") == (
+            '"t0"."id" > $1'
+        )
 
     def test_cursor_mismatch_raises(self):
         from provisa.compiler.cursor import cursor_where_clause
@@ -264,10 +271,16 @@ class TestCursorHelpers:
     def test_reverse_order(self):
         from provisa.compiler.cursor import reverse_order
 
-        assert reverse_order('"id" ASC') == '"id" DESC'
-        assert reverse_order('"id" DESC') == '"id" ASC'
-        assert reverse_order('"a" ASC NULLS FIRST') == '"a" DESC NULLS LAST'
-        assert reverse_order('"a" DESC NULLS LAST') == '"a" ASC NULLS FIRST'
+        def order(keys: str) -> sqlglot.exp.Order:
+            return sqlglot.parse_one(f"SELECT 1 ORDER BY {keys}", read="postgres").args["order"]
+
+        def same(a: sqlglot.exp.Order, b: str) -> bool:
+            return a.sql(dialect="postgres") == order(b).sql(dialect="postgres")
+
+        assert same(reverse_order(order('"id" ASC')), '"id" DESC')
+        assert same(reverse_order(order('"id" DESC')), '"id" ASC')
+        assert same(reverse_order(order('"a" ASC NULLS FIRST')), '"a" DESC NULLS LAST')
+        assert same(reverse_order(order('"a" DESC NULLS LAST')), '"a" ASC NULLS FIRST')
 
     def test_first_and_last_raises(self):
         from provisa.compiler.cursor import apply_cursor_pagination

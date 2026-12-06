@@ -32,7 +32,9 @@ and how this module reads it:
   (``timeZone``), so the proxy opens the statement's Trino session in it: what Trino reads of an
   instant is read in the session's zone, and nothing another statement shares keeps it.
 * **Parameters** — bound as the Trino client binds them: ``EXECUTE IMMEDIATE '<sql>' USING
-  <literals>`` (:func:`bound_statement`).
+  <literals>``, written around the statement's tree at execute time
+  (``TrinoBackend.bound_physical``, REQ-913); a statement arrives here with its values in its text
+  (:func:`statement_text`).
 """
 
 # Requirements: REQ-028, REQ-045, REQ-051, REQ-143, REQ-144, REQ-145, REQ-146, REQ-271, REQ-277, REQ-278, REQ-279, REQ-302, REQ-303, REQ-2194
@@ -58,6 +60,7 @@ from provisa.core import request_deadline
 from provisa.core.ir_arrow import column_values
 from provisa.core.pg_error import PostgresError
 from provisa.core.session_time_zone import told_as, trino_spelling
+from provisa.transpiler.bind_style import BoundStatement
 from provisa.executor.result import ArrowResult, ArrowStreamResult
 from provisa.otel_compat import get_tracer as _get_tracer
 from provisa.otel_compat import stage as _stage
@@ -253,24 +256,16 @@ def render_param(param: Any) -> str:
     raise TypeError(f"query parameter of type {type(param).__name__!r} is not supported")
 
 
-def bound_statement(sql: str, params: list | None) -> str:
-    """The statement Trino runs for ``sql`` with ``params`` (or the values its embedded
-    provisa-params comment carries, REQ-603): with values, ``EXECUTE IMMEDIATE`` binding them in
-    placeholder order, exactly as the Trino client binds them; without, ``sql`` itself."""
-    from provisa.compiler.params import bind_positionally, extract_params_comment
-
-    exec_sql, embedded = extract_params_comment(sql)
-    effective = params if params is not None else embedded
-    if not effective:
-        return exec_sql
-    # A repeated or out-of-order $N (a pgwire client's SQL, REQ-589) binds the right value.
-    exec_sql, ordered = bind_positionally(exec_sql, effective, "?")
-    return (
-        "EXECUTE IMMEDIATE '"
-        + exec_sql.replace("'", "''")
-        + "' USING "
-        + ",".join(render_param(p) for p in ordered)
-    )
+def statement_text(statement: BoundStatement) -> str:
+    """The text Trino runs for ``statement``: its values are written into it as literals
+    (``EXECUTE IMMEDIATE ... USING``, :func:`render_param`), so none is sent beside it."""
+    if statement.values:
+        raise TypeError(
+            "a statement for Trino over Flight carries its values in its text (EXECUTE IMMEDIATE, "
+            "TrinoBackend.bound_physical); this one was written for a driver that sends them "
+            f"beside it ({statement.style.name if statement.style else 'no'} binding)"
+        )
+    return statement.text
 
 
 # -- errors -------------------------------------------------------------------------------------
@@ -483,17 +478,16 @@ def _with_retries(run: Callable[[], Any], span: Any) -> Any:
 
 def execute_trino_flight(  # REQ-028, REQ-277, REQ-278, REQ-279, REQ-302, REQ-303, REQ-2194
     conn,
-    sql: str,
-    params: list | None = None,
+    statement: BoundStatement,
     *,
     context: TrinoContext | None = None,
     span_attrs: dict[str, str] | None = None,
     extra_table_attrs: list[dict[str, str]] | None = None,
 ) -> ArrowResult:
-    """Run ``sql`` on Trino through the proxy and return the engine's Arrow table as the result,
+    """Run ``statement`` on Trino through the proxy and return the engine's Arrow table as the result,
     its rows built by :func:`trino_rows`; ``column_types`` are Trino's own type names. Coordinator
     loss is retried inside the retry budget."""
-    exec_sql = bound_statement(sql, params)
+    exec_sql = statement_text(statement)
     span_name = "provisa.query.trino" if span_attrs else "trino.execute"
     with _stage(_tracer, span_name, name="execute") as span:
         span.set_attribute("db.system", "trino")
@@ -515,15 +509,14 @@ def execute_trino_flight(  # REQ-028, REQ-277, REQ-278, REQ-279, REQ-302, REQ-30
 
 def execute_trino_flight_sync(  # REQ-028, REQ-2194
     conn,
-    sql: str,
-    params: list | None = None,
+    statement: BoundStatement,
     *,
     context: TrinoContext | None = None,
 ) -> ArrowStreamResult:
-    """Run ``sql`` on Trino through the proxy and return its batches as they arrive. The statement
+    """Run ``statement`` on Trino through the proxy and return its batches as they arrive. The statement
     is started (and coordinator loss retried) before the stream is returned; a failure while the
     batches are read raises the engine's error."""
-    exec_sql = bound_statement(sql, params)
+    exec_sql = statement_text(statement)
     with _stage(_tracer, "trino.execute", name="execute") as span:
         span.set_attribute("db.system", "trino")
         span.set_attribute("db.statement", exec_sql[:1000])
@@ -568,8 +561,7 @@ def _batches(reader) -> Iterator[pa.RecordBatch]:
 
 def execute_trino_flight_arrow(  # REQ-051, REQ-143, REQ-144
     conn,
-    sql: str,
-    params: list | None = None,
+    statement: BoundStatement,
     *,
     context: TrinoContext | None = None,
 ) -> pa.Table:
@@ -578,7 +570,7 @@ def execute_trino_flight_arrow(  # REQ-051, REQ-143, REQ-144
     Materializes the full result in memory. For unbounded streaming,
     use execute_trino_flight_stream() instead.
     """
-    exec_sql = bound_statement(sql, params)
+    exec_sql = statement_text(statement)
     log.info("[EXEC TRINO FLIGHT] sql=%s", exec_sql[:200])
     table = _fetch_table(conn, exec_sql, context)
     log.info("[EXEC TRINO FLIGHT] rows=%d", table.num_rows)
@@ -587,8 +579,7 @@ def execute_trino_flight_arrow(  # REQ-051, REQ-143, REQ-144
 
 def execute_trino_flight_stream(  # REQ-145, REQ-271
     conn,
-    sql: str,
-    params: list | None = None,
+    statement: BoundStatement,
     *,
     context: TrinoContext | None = None,
 ):
@@ -600,7 +591,7 @@ def execute_trino_flight_stream(  # REQ-145, REQ-271
 
     Returns (schema, generator) where generator yields pa.RecordBatch.
     """
-    exec_sql = bound_statement(sql, params)
+    exec_sql = statement_text(statement)
     log.info("[EXEC TRINO FLIGHT STREAM] sql=%s", exec_sql[:200])
     cursor, reader = _open_reader(conn, exec_sql, context)
 

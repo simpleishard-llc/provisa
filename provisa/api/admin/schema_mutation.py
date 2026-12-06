@@ -76,6 +76,7 @@ from provisa.api.admin.types import (
     ColumnAliasType,
     CompileQueryInput,
     CompileQueryResult,
+    ComputedColumnInput,
     DataProductInput,
     DomainInput,
     DqDryRunCheckType,
@@ -1313,10 +1314,16 @@ async def _save_metric(
                     params={"metric": input.name},
                 )
             require_domains(info, reads | (replaced or set()))
-            if named is None and not creating:
+            if not creating:
                 stored = await metric_repo.get(cast("Connection", conn), input.name)
                 assert stored is not None  # replaced is not None: the metric exists
-                model = model.model_copy(update={"visible_to": list(stored["visible_to"])})
+                # REQ-1320: from_fact is server-owned -- only a fact's registration sets it, and
+                # MetricInput carries no such field -- so an update explicitly keeps the stored
+                # marker; a create is hand-authored, from_fact None.
+                kept: dict = {"from_fact": stored["from_fact"]}
+                if named is None:
+                    kept["visible_to"] = list(stored["visible_to"])
+                model = model.model_copy(update=kept)
             await metric_repo.upsert(cast("Connection", conn), model)
             # REQ-1318: every registered view whose view_metrics spec references this
             # metric regenerates its stored view_sql against the UPDATED definition.
@@ -1371,13 +1378,24 @@ def _relation_kind_problem(input: RelationshipInput) -> "MutationResult | None":
     if input.relation_kind is None:
         return None
     try:
-        RelationKind(input.relation_kind)
+        kind = RelationKind(input.relation_kind)
     except ValueError:
         return MutationResult(
             success=False,
             message=f"Invalid relationship kind: {input.relation_kind!r}",
             code="schema.invalid_relation_kind",
             params={"kind": input.relation_kind},
+        )
+    # REQ-2371 (amended 2026-12-03): a one-to-one has no one side to be the parent. The
+    # cardinality was checked first (_cardinality_problem).
+    from provisa.core.models import HierarchyRefused, hierarchy_refused
+
+    if hierarchy_refused(kind, input.cardinality):
+        return MutationResult(
+            success=False,
+            message=str(HierarchyRefused(input.id)),
+            code="schema.hierarchical_one_to_one",
+            params={"relationship": input.id},
         )
     return None
 
@@ -1619,15 +1637,17 @@ async def save_relationship(
                     ],
                     update_columns=["status", "confidence", "reasoning"],
                 )
-        from provisa.core.models import RelationKind
+        from provisa.core.models import EDGE_KINDS, RelationKind
 
         kind_after = await _relationship_kind(_conn, input.id)
+        # REQ-2371 (amended 2026-12-03): hierarchical and related relationships are entity edges
+        # under their own names, so a changed alias of one re-derives them too.
         rederive = (
             kind_after != kind_before
             or (
                 kind_after is not None
                 and kind_before is not None
-                and kind_after[0] == RelationKind.association.value
+                and RelationKind(kind_after[0]) in EDGE_KINDS
                 and kind_after[1] != kind_before[1]
             )
         ) and await _entities_grounded(_conn)
@@ -5360,6 +5380,13 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         _held = held_by_set(_stored, "table", input.table_name)  # REQ-2249
         if _held is not None:
             return _held
+        if _stored is not None and input.computed_columns is strawberry.UNSET:
+            # REQ-2378: an update that leaves the computed columns out keeps the stored ones,
+            # checked again against the columns it saves.
+            input.computed_columns = [
+                ComputedColumnInput(name=c["name"], expression=c["expression"])
+                for c in _stored["computed_columns"]
+            ]
         # REQ-957/964: reject a non-deterministic / unsafe preprocess hook at registration.
         from provisa.mv.preprocess import validate_preprocess
 
@@ -5379,7 +5406,10 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         window_err = _parsed_off_peak(input.off_peak_window or None, input.off_peak_tz or "UTC")
         if window_err is not None:
             return window_err
-        model = _table_model_from_input(input, columns, input.alias)
+        try:
+            model = _table_model_from_input(input, columns, input.alias)
+        except ValueError as _map_err:  # REQ-1318, REQ-2378: a refused view spec or computed column
+            return MutationResult(success=False, message=str(_map_err))
         try:
             async with pool.acquire() as conn:
                 _conn = cast("Connection", conn)

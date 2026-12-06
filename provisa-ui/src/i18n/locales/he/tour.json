@@ -2069,7 +2069,7 @@
       },
       "realcustomersRecap": {
         "title": "מה ראיתם",
-        "description": "שלושה מקורות נקלטו ונקראים בזמן אמת; קשרים עם הסוג שלהם; מונחים למשמעות הטבלאות, ללא חותמות הטעינה. בהמשך הרשומות נפתרות ללקוחות: הישויות customer ו-document."
+        "description": "שלושה מקורות ונתוני הייחוס של GLEIF נקלטו ונקראים בזמן אמת; קשרים עם סוגיהם; מונחים למשמעות הטבלאות, בלי חותמות הזמן של הטעינה; הלקוחות נפתרו תחילה לפי זהות, אחר כך לפי LEI ואחר כך לפי שם, והתאמה ברמת ודאות גבוהה יותר היא סופית, כל אחד עם חברת האם שלו ב-GLEIF."
       },
       "realcustomersIngest": {
         "title": "שלושה מקורות, נקראים בזמן אמת",
@@ -2117,7 +2117,7 @@
       },
       "realcustomersRecordsAnswer": {
         "title": "השאלה, נשאלת על הרשומות",
-        "description": "שורה לכל רשומת CRM עם החשבון שלה, חשבוניות שלא שולמו וקריאות פתוחות. Northwind, Contoso, Adventure Works, Wide World ו-Fourth Coffee מופיעות כל אחת יותר מפעם אחת: הרשומות עדיין אינן הלקוחות."
+        "description": "שורה לכל רשומת CRM עם החשבון שלה, חשבוניות שלא שולמו וקריאות פתוחות. Northwind, Contoso, Adventure Works, Wide World ו-Fourth Coffee מופיעות כל אחת יותר מפעם אחת, כל רשומה עם חשבון החיוב שלה."
       },
       "realcustomersGraphql": {
         "title": "על מה כל חשבון מחויב",
@@ -2126,6 +2126,34 @@
       "realcustomersGraph": {
         "title": "חשבון, רשומה, קריאה, מסמך",
         "description": "כל חשבון חיוב, רשומת ה-CRM שהוא, הקריאות שנפתחו עבורה והמסמכים שתויקו איתן, כגרף."
+      },
+      "realcustomersEntity": {
+        "title": "הישות: customer",
+        "description": "<strong>customer</strong> הוא גם ישות: הגדרות הישות של המונח שלו מציינות את העמודות שמעגנות אותו, כל אחת עם התפקיד שלה. שם הלקוח ב-CRM הוא השם שלו; customer_id של החיוב הוא תכונה, שנלווית לרשומה שאליה היא שייכת."
+      },
+      "realcustomersByEntity": {
+        "title": "השאלה, לפי ישות",
+        "description": "אותה שאלה, שורה אחת לכל לקוח: כל רשומת CRM מקושרת ללקוח שאליו היא זוהתה. IS_CUSTOMER זיהה קודם כל רשומה עם חשבון החיוב שלה, והתאמה ברמת ודאות גבוהה יותר היא סופית: Northwind Traders ו-Northwind Traders Inc. נשארים שני לקוחות, ושום התאמת שם לא ממזגת אותם."
+      },
+      "realcustomersEntityGraph": {
+        "title": "מרשומות ללקוחות",
+        "description": "כל רשומת CRM והלקוח שאליו היא מזוהה, כגרף: כל רשומה מגיעה לצומת הלקוח שלה, זה שהיא חולקת עם חשבון החיוב שלה."
+      },
+      "realcustomersReference": {
+        "title": "נתוני ייחוס: GLEIF",
+        "description": "<strong>gleif</strong> מכיל נתוני ייחוס מחוץ לחברה: תמצית קטנה של הישויות המשפטיות של GLEIF ושל חברות האם הישירות שלהן, המצורפת להדגמה כקבצים ורשומה בתחום <strong>reference</strong>. כל ישות מזוהה לפי ה-LEI שלה, Legal Entity Identifier."
+      },
+      "realcustomersGleifHierarchy": {
+        "title": "חברות האם לפי GLEIF",
+        "description": "<strong>CONSOLIDATED_BY</strong> מחבר כל ישות של GLEIF לישות שמאחדת אותה ישירות, מה-LEI של הבת ל-LEI של האם. סוגו היררכיה: HSBC Bank USA מתגלגל דרך HSBC USA Inc. ושתי חברות אחזקה עד HSBC Holdings plc."
+      },
+      "realcustomersGlobalId": {
+        "title": "ה-LEI, מזהה גלובלי",
+        "description": "ה-<strong>lei</strong> של ה-CRM וזה של GLEIF הם מזהה אחד: רשומה הנושאת LEI מתחברת במדויק לרשומת GLEIF של החברה, לפני שמשווים שם כלשהו. השם המשפטי ב-GLEIF הוא השם המוסמך, וחברות האם ב-GLEIF נותנות ללקוחות היררכיה, <strong>CHILD_OF</strong>."
+      },
+      "realcustomersLeiAnswer": {
+        "title": "מחוברים לפי LEI או לפי שם",
+        "description": "כל רשומת CRM עם הלקוח שאליו נפתרה. HSBC Bank USA, N.A. ו-Nike נושאות LEI, ולכן כל אחת מתחברת במדויק לרשומת GLEIF, ציון 1, אף שהשמות של HSBC שונים. State Street Corporation אינה נושאת LEI: היא מתחברת לרשומת GLEIF לפי שמה. Tailspin Toys אינה באף תמצית של GLEIF ונשארת רשומה של ה-CRM בלבד."
       }
     },
     "status": {

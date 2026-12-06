@@ -27,6 +27,7 @@ name."""
 
 from __future__ import annotations
 
+import functools
 import re
 from dataclasses import dataclass
 
@@ -95,6 +96,7 @@ def _marked(sqlstate: str, message: str) -> str:
 
 def _raised(engine: _Engine, sqlstate: str, message: str, sql_type: str) -> str:
     """PostgreSQL's error, with its message, as a value of ``sql_type``."""
+    # REQ-913: template a system function's form authored of this module's constants, parsed once by its row
     return f"CAST({engine.fail.format(_marked(sqlstate, message))} AS {sql_type})"
 
 
@@ -103,15 +105,19 @@ def _checked(
 ) -> str:
     """``answer``, or the error of the first of ``checks`` (condition, sqlstate, message) to hold."""
     if engine is _CLICKHOUSE_ENGINE:
+        # REQ-913: template a system function's form authored of this module's constants, parsed once by its row
         thrown = " + ".join(
             f"throwIf(coalesce({condition}, 0), {_marked(sqlstate, message)})"
             for condition, sqlstate, message in checks
         )
+        # REQ-913: template a system function's form authored of this module's constants, parsed once by its row
         return f"if({thrown} = 0, {answer}, NULL)"
+    # REQ-913: template a system function's form authored of this module's constants, parsed once by its row
     arms = " ".join(
         f"WHEN {condition} THEN {_raised(engine, sqlstate, message, sql_type)}"
         for condition, sqlstate, message in checks
     )
+    # REQ-913: template a system function's form authored of this module's constants, parsed once by its row
     return f"CASE {arms} ELSE {answer} END"
 
 
@@ -208,6 +214,7 @@ def _regexp_refused(engine: _Engine, *, empty: bool = True) -> str:
 
     # Trino and ClickHouse: no '^' guard — let the engine return its own error (REQ-2167).
     caret = () if engine in (_TRINO_ENGINE, _CLICKHOUSE_ENGINE) else (has("pattern", "'^'"),)
+    # REQ-913: template a system function's form authored of this module's constants, parsed once by its row
     return " OR ".join(
         (
             *caret,
@@ -220,13 +227,16 @@ def _regexp_refused(engine: _Engine, *, empty: bool = True) -> str:
 
 
 _DUCKDB_TAIL = "substring(value, CAST(start AS BIGINT))"
+# REQ-913: template a system function's form authored of this module's constants, parsed once by its row
 _DUCKDB_FOUND = f"regexp_extract_all({_DUCKDB_TAIL}, pattern)"
+# REQ-913: template a system function's form authored of this module's constants, parsed once by its row
 _DUCKDB_HEAD = (
     f"coalesce(list_sum(list_transform(list_slice(regexp_split_to_array({_DUCKDB_TAIL}, pattern), "
     "1, n), LAMBDA _p : length(_p))), 0) + "
     f"coalesce(list_sum(list_transform(list_slice({_DUCKDB_FOUND}, 1, n - 1), "
     "LAMBDA _m : length(_m))), 0)"
 )
+# REQ-913: template a system function's form authored of this module's constants, parsed once by its row
 _DUCKDB_REPLACED = (
     f"CASE WHEN n = 0 THEN regexp_replace({_DUCKDB_TAIL}, pattern, replacement, 'g') "
     f"WHEN n > len({_DUCKDB_FOUND}) THEN {_DUCKDB_TAIL} ELSE "
@@ -240,8 +250,11 @@ _TRINO_TAIL = "substr(value, start)"
 _TRINO_REPLACEMENT = (
     r"regexp_replace(regexp_replace(replacement, '[$]', '\\$0'), '\\([1-9])', '\$$1')"
 )
+# REQ-913: template a system function's form authored of this module's constants, parsed once by its row
 _TRINO_AT = f"regexp_position({_TRINO_TAIL}, pattern, 1, n)"
+# REQ-913: template a system function's form authored of this module's constants, parsed once by its row
 _TRINO_FOUND = f"element_at(regexp_extract_all({_TRINO_TAIL}, pattern), n)"
+# REQ-913: template a system function's form authored of this module's constants, parsed once by its row
 _TRINO_REPLACED = (
     f"CASE WHEN n = 0 THEN regexp_replace({_TRINO_TAIL}, pattern, {_TRINO_REPLACEMENT}) "
     f"WHEN {_TRINO_AT} < 1 THEN {_TRINO_TAIL} ELSE "
@@ -255,15 +268,20 @@ _CLICKHOUSE_PATTERN = "if(assumeNotNull(pattern) = '', '.', assumeNotNull(patter
 _CLICKHOUSE_RESULT = "assumeNotNull(replacement)"
 _CLICKHOUSE_START = "assumeNotNull(start)"
 _CLICKHOUSE_N = "assumeNotNull(n)"
+# REQ-913: template a system function's form authored of this module's constants, parsed once by its row
 _CLICKHOUSE_TAIL = f"substringUTF8(assumeNotNull(value), {_CLICKHOUSE_START})"
+# REQ-913: template a system function's form authored of this module's constants, parsed once by its row
 _CLICKHOUSE_FOUND = f"extractAll({_CLICKHOUSE_TAIL}, concat('(', {_CLICKHOUSE_PATTERN}, ')'))"
+# REQ-913: template a system function's form authored of this module's constants, parsed once by its row
 _CLICKHOUSE_HEAD = (
     "arraySum(arrayMap(_p -> length(_p), "
     f"arraySlice(splitByRegexp({_CLICKHOUSE_PATTERN}, {_CLICKHOUSE_TAIL}), 1, {_CLICKHOUSE_N}))) + "
     f"arraySum(arrayMap(_m -> length(_m), "
     f"arraySlice({_CLICKHOUSE_FOUND}, 1, {_CLICKHOUSE_N} - 1)))"
 )
+# REQ-913: template a system function's form authored of this module's constants, parsed once by its row
 _CLICKHOUSE_NTH = f"arrayElement({_CLICKHOUSE_FOUND}, {_CLICKHOUSE_N})"
+# REQ-913: template a system function's form authored of this module's constants, parsed once by its row
 _CLICKHOUSE_REPLACED = (
     f"if({_CLICKHOUSE_N} = 0, "
     f"replaceRegexpAll({_CLICKHOUSE_TAIL}, {_CLICKHOUSE_PATTERN}, {_CLICKHOUSE_RESULT}), "
@@ -285,20 +303,24 @@ _CLICKHOUSE_REPLACED = (
 _CH_V = "assumeNotNull(value)"
 _CH_P = "assumeNotNull(pattern)"
 _CH_AT = "substringUTF8(" + _CH_V + ", _i - 1)"
+# REQ-913: template a system function's form authored of this module's constants, parsed once by its row
 _CH_LENGTH = (
     f"if(_i = 1, if(match({_CH_V}, concat('^(?:', {_CH_P}, ')')), "
     f"toInt64(lengthUTF8(extract({_CH_V}, concat('^((?:', {_CH_P}, '))')))), -1), "
     f"if(match({_CH_AT}, concat('^(?s:.)(?:', {_CH_P}, ')')), "
     f"toInt64(lengthUTF8(extract({_CH_AT}, concat('^(?s:.)((?:', {_CH_P}, '))')))), -1))"
 )
+# REQ-913: template a system function's form authored of this module's constants, parsed once by its row
 _CH_SAID = (
     f"if(_i = 1, replaceRegexpOne({_CH_V}, concat('^(?:', {_CH_P}, ')(?s:.*)'), "
     f"{_CLICKHOUSE_RESULT}), replaceRegexpOne({_CH_AT}, "
     f"concat('^(?s:.)(?:', {_CH_P}, ')(?s:.*)'), {_CLICKHOUSE_RESULT}))"
 )
+# REQ-913: template a system function's form authored of this module's constants, parsed once by its row
 _CH_POSITIONS = (
     f"range(toUInt64(greatest({_CLICKHOUSE_START}, 1)), toUInt64(lengthUTF8({_CH_V})) + 2)"
 )
+# REQ-913: template a system function's form authored of this module's constants, parsed once by its row
 _CLICKHOUSE_EMPTY_MATCH = (
     f"concat(leftUTF8({_CH_V}, {_CLICKHOUSE_START} - 1), tupleElement(arrayFold("
     "(_acc, _i, _l) -> if(_i < tupleElement(_acc, 2), _acc, if(_l < 0, "
@@ -356,6 +378,7 @@ _DUCKDB_WALK = _Walk(
     "struct_pack(o := {0}, nx := {1}, k := {2})",
 )
 #: Trino's sequence holds at most 10000 places: a longer text is refused by name (_WALK_BOUND).
+# REQ-913: template a system function's form authored of this module's constants, parsed once by its row
 _TRINO_WALK = _Walk(
     "regexp_like({}, {})",
     "regexp_extract({}, {}, 1)",
@@ -377,6 +400,7 @@ _WALK_BOUND = 9998
 def _walk_length(walk: _Walk) -> str:
     """The length of the match at place ``_i``, or -1 where none starts there."""
     behind = walk.tail.format("_i - 1")
+    # REQ-913: template a system function's form authored of this module's constants, parsed once by its row
     return (
         f"CASE WHEN _i = 1 THEN CASE WHEN {walk.matches.format('value', _WALK_HEAD)} "
         f"THEN length({walk.group.format('value', _WALK_HEAD_GROUP)}) ELSE -1 END "
@@ -392,12 +416,14 @@ def _empty_match_walk(walk: _Walk) -> str:
     character where nothing matches is copied; a non-empty match is followed by the search at its
     end, where an empty match is one."""
     behind = walk.tail.format("_x.nx - 1")
+    # REQ-913: template a system function's form authored of this module's constants, parsed once by its row
     said = (
         f"CASE WHEN _x.nx = 1 THEN {walk.replaced.format('value', _WALK_HEAD_REST)} "
         f"ELSE {walk.replaced.format(behind, _WALK_BEHIND_REST)} END"
     )
     char = walk.char.format("_x.nx")
     copied = walk.state.format(f"_a.o || {char}", "_x.nx + 1", "_a.k")
+    # REQ-913: template a system function's form authored of this module's constants, parsed once by its row
     matched = walk.state.format(
         f"_a.o || CASE WHEN n = 0 OR _a.k + 1 = n THEN {said} "
         f"ELSE {walk.span.format('_x.nx', '_x.k')} END "
@@ -405,6 +431,7 @@ def _empty_match_walk(walk: _Walk) -> str:
         "_x.nx + greatest(_x.k, 1)",
         "_a.k + 1",
     )
+    # REQ-913: template a system function's form authored of this module's constants, parsed once by its row
     step = f"CASE WHEN _x.nx < _a.nx THEN _a WHEN _x.k < 0 THEN {copied} ELSE {matched} END"
     return walk.fold.format(start="start", length=_walk_length(walk), step=step)
 
@@ -419,6 +446,7 @@ _WALK_HOLES = {"value": "$v", "pattern": "$p", "replacement": "$r", "start": "1"
 _WALK_OPERAND = re.compile(r"\b(?:value|pattern|replacement|start|n)\b")
 
 
+@functools.cache
 def duckdb_every_match() -> str:
     """regexp_replace(text, pattern, replacement, 'g') on DuckDB, of the holes $v, $p and $r: where
     the pattern matches the empty text and the text holds a match that is not empty, PostgreSQL's
@@ -426,6 +454,7 @@ def duckdb_every_match() -> str:
     match otherwise, which is PostgreSQL's there (each match empty, or none)."""
     walk = _WALK_OPERAND.sub(lambda m: _WALK_HOLES[m.group()], _empty_match_walk(_DUCKDB_WALK))
     refused = _raised(_DUCKDB_ENGINE, "0A000", f"regexp_replace {REFUSED}", "VARCHAR")
+    # REQ-913: template a system function's form authored of this module's constants, parsed once by its row
     return (
         "CASE WHEN regexp_matches('', $p) AND regexp_replace($v, $p, '', 'g') <> $v THEN "
         f"CASE WHEN contains($r, '\\0') THEN {refused} ELSE {walk} END "
@@ -433,6 +462,7 @@ def duckdb_every_match() -> str:
     )
 
 
+# REQ-913: template a system function's form authored of this module's constants, parsed once by its row
 _REPLACED = {
     id(_DUCKDB_ENGINE): ("left(value, start - 1)", _DUCKDB_REPLACED),
     id(_TRINO_ENGINE): ("substr(value, 1, start - 1)", _TRINO_REPLACED),
@@ -449,12 +479,15 @@ def _regexp_replace_nth(engine: _Engine) -> str:
     pattern that matches the empty text is searched as PostgreSQL searches it
     (_CLICKHOUSE_EMPTY_MATCH)."""
     before, replaced = _REPLACED[id(engine)]
+    # REQ-913: template a system function's form authored of this module's constants, parsed once by its row
     nulls = " OR ".join(f"{p} IS NULL" for p in _REGEXP_PARAMS)
     if engine is _CLICKHOUSE_ENGINE:
+        # REQ-913: template a system function's form authored of this module's constants, parsed once by its row
         answer = (
             f"if(match('', assumeNotNull(pattern)), {_CLICKHOUSE_EMPTY_MATCH}, "
             f"concat({before}, {replaced}))"
         )
+        # REQ-913: template a system function's form authored of this module's constants, parsed once by its row
         return (
             f"if({nulls}, NULL, if("
             f"throwIf(coalesce(NOT ({nulls}) AND "
@@ -464,6 +497,7 @@ def _regexp_replace_nth(engine: _Engine) -> str:
         )
     raised = engine.fail.format
     prefix = _quoted(f"{MARK} 22023: invalid value for parameter ")
+    # REQ-913: template a system function's form authored of this module's constants, parsed once by its row
     message = "{} || " + _quoted('"{}": ') + " || CAST({} AS VARCHAR) || " + _quoted(f" {END}")
     refused = _raised(engine, "0A000", f"regexp_replace {REFUSED}", "VARCHAR")
     empty = engine.matches_nothing.format("pattern")
@@ -473,8 +507,11 @@ def _regexp_replace_nth(engine: _Engine) -> str:
     if id(engine) in _WALK_UNREAD:
         unread.append(engine.contains.format("replacement", _WALK_UNREAD[id(engine)]))
     if engine is _TRINO_ENGINE:
+        # REQ-913: template a system function's form authored of this module's constants, parsed once by its row
         unread.append(f"length(value) > {_WALK_BOUND}")
+    # REQ-913: template a system function's form authored of this module's constants, parsed once by its row
     walk_refused = f"WHEN {empty} AND ({' OR '.join(unread)}) THEN {refused} " if unread else ""
+    # REQ-913: template a system function's form authored of this module's constants, parsed once by its row
     return (
         f"CASE WHEN {nulls} THEN CAST(NULL AS VARCHAR) "
         f"WHEN start < 1 THEN CAST({raised(message.format(prefix, 'start', 'start'))} AS VARCHAR) "
@@ -528,6 +565,7 @@ def _rows() -> tuple[tuple[str, tuple[str, ...], dict[frozenset[str], str]], ...
         "pg_collation_for_text": _DEFAULT_COLLATION,
         "pg_collation_for_name": _COLLATION_OF_NAME,
     }
+    # REQ-913: template a system function's form authored of this module's constants, parsed once by its row
     return (
         *refusals,
         *collation,

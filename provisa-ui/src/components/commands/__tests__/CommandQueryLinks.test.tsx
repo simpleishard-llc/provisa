@@ -28,7 +28,13 @@ const TO_FLOAT: ServedCommand = {
   impl_kind: "sql_expression",
   graphql_root: null,
   graphql_field: null,
-  names: { sql: "apoc_convert_to_float", cypher: "apoc.convert.toFloat", rest: null, mcp: null },
+  names: {
+    sql: "apoc_convert_to_float",
+    cypher: "apoc.convert.toFloat",
+    rest: null,
+    mcp: null,
+    grpc: null,
+  },
 };
 const LIST_SCHEMAS: ServedCommand = {
   command: "provisa.list_schemas",
@@ -40,7 +46,9 @@ const LIST_SCHEMAS: ServedCommand = {
     sql: "provisa.list_schemas",
     cypher: "provisa.list_schemas",
     rest: "provisa.list_schemas",
-    mcp: null,
+    // Its MCP binding is excluded: the list_schemas tool is its MCP face.
+    mcp: "list_schemas",
+    grpc: "provisa_list_schemas",
   },
 };
 const ARCHIVE: ServedCommand = {
@@ -49,7 +57,13 @@ const ARCHIVE: ServedCommand = {
   impl_kind: "python",
   graphql_root: "Mutation",
   graphql_field: "sales__archiveOrders",
-  names: { sql: "archive_orders", cypher: "archive_orders", rest: null, mcp: "archive_orders" },
+  names: {
+    sql: "archive_orders",
+    cypher: "archive_orders",
+    rest: null,
+    mcp: "archive_orders",
+    grpc: "sales_archive_orders",
+  },
 };
 
 vi.mock("../../relationships/useRelationshipSurfaces", () => ({
@@ -155,19 +169,47 @@ describe("a command's Query it line", () => {
     expect(opened()).toEqual({
       to: "/explore",
       state: {
-        mcpDraft: 'Call the archive_orders tool with these arguments: {"before":"2026-01-31"}',
+        mcpDraft:
+          "Call the call_command tool with these arguments: " +
+          '{"name":"archive_orders","arguments":{"before":"2026-01-31"}}',
       },
     });
   });
 
   it("opens a command with no arguments at once, without asking", async () => {
     routed(<CommandQueryLinks call={listSchemas} actingRole="analyst" tables={[]} />);
-    expect(links()).toEqual(["cypher", "sql", "rest", "grpc", "jsonapi"]);
+    expect(links()).toEqual(["cypher", "sql", "rest", "grpc", "jsonapi", "mcp"]);
     await userEvent.click(screen.getByTestId("command-query-sql"));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(opened()).toEqual({
       to: "/sql",
       state: { sql: "select * from provisa.list_schemas()", autoRun: true },
+    });
+  });
+
+  it("asks the MCP chat to call a system command's tool face at once", async () => {
+    routed(<CommandQueryLinks call={listSchemas} actingRole="analyst" tables={[]} />);
+    await userEvent.click(screen.getByTestId("command-query-mcp"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(opened()).toEqual({
+      to: "/explore",
+      state: {
+        mcpQuestion:
+          'Call the call_command tool with these arguments: {"name":"list_schemas","arguments":{}}',
+      },
+    });
+  });
+
+  it("opens gRPC on the command's GraphQL binding, the name CallCommand binds it by", async () => {
+    routed(<CommandQueryLinks call={listSchemas} actingRole="analyst" tables={[]} />);
+    await userEvent.click(screen.getByTestId("command-query-grpc"));
+    expect(opened()).toEqual({
+      to: "/grpc",
+      state: {
+        grpcCommand: "provisa_list_schemas",
+        grpcBody: { name: "provisa_list_schemas", args: {} },
+        autoRun: true,
+      },
     });
   });
 });

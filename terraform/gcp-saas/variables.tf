@@ -180,15 +180,15 @@ variable "zaychik_image" {
 # ── Coordinator (planner + TCP listeners + stateful singletons) ─────────────────
 variable "coordinator_machine_type" {
   description = <<-EOT
-    Machine type for the control-plane VM (it runs the control-db Postgres too). With
-    node-scheduler.include-coordinator=false, the coordinator only plans + coordinates
-    + streams results, and execution belongs to the engine cluster's shards, so
-    e2-standard-2 (2 vCPU, 8 GB) is the SaaS baseline. e2-standard-4 was sized for a
-    concurrency this deployment does not have; step back up when paying concurrency
-    exists, and to n2-standard-4 (the enterprise baseline) beyond that.
+    Machine type for the control-plane VM (it runs the control-db Postgres too).
+    e2-standard-4 (4 vCPU, 16 GB, REQ-1335): the control DB serves the sandbox tier's
+    template processes (REQ-2006) as well as visitor sandbox starts, and e2-standard-2
+    starved on 2026-12-05 under 31 always-on template processes holding 1,116 of its
+    1,440 connections. Step up to n2-standard-4 (the enterprise baseline) when paying
+    concurrency exists.
   EOT
   type        = string
-  default     = "e2-standard-2"
+  default     = "e2-standard-4"
 }
 
 # ── Front door (always-free e2-micro: wake-on-hit + idle-suspend) ───────────────
@@ -404,6 +404,16 @@ variable "email_api_key" {
   description = "Resend API key for outbound invite mail. Blank leaves delivery refusing with a named error; invites still work as links."
   type        = string
   default     = ""
+  sensitive   = true
+}
+
+# REQ-2379: the live govdata demos (gleif among them) read AskAmerica live, at demo run time, on
+# the sandbox tier; their configs reference the key as ${env:ASKAMERICA_API_KEY}. No default: a
+# deployment that runs the sandbox tier states it, and a tier started without it refuses those
+# demos naming the variable.
+variable "askamerica_api_key" {
+  description = "AskAmerica API key the sandbox tier's live govdata demos read with (ASKAMERICA_API_KEY)."
+  type        = string
   sensitive   = true
 }
 

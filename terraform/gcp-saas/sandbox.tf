@@ -19,14 +19,21 @@ locals {
   coordinator_ip        = google_compute_address.coordinator_internal.address
 
   # With the sandbox VM, the coordinator runs the control plane alone and its UI server sends
-  # the tier's requests there, starting the VM when it finds it down. Without it, nothing: the
-  # coordinator runs both profiles, as it always has.
-  coordinator_sandbox_exports    = var.sandbox_vm ? local.coordinator_sandbox_vm_exports : ""
+  # the tier's requests there, starting the VM when it finds it down. Without it the coordinator
+  # runs both profiles, as it always has, and is given what the tier is (sandbox_tier_exports).
+  coordinator_sandbox_exports    = var.sandbox_vm ? local.coordinator_sandbox_vm_exports : local.sandbox_tier_exports
   coordinator_sandbox_vm_exports = <<-SHELL
     export COMPOSE_PROFILES=control
     export PROVISA_SANDBOX_SUPERVISOR_URL="https://${var.sandbox_internal_ip}:8000"
     export PROVISA_SANDBOX_REGIONS_NODES="us=https://${var.sandbox_internal_ip}:8100,warehouse=https://${var.sandbox_internal_ip}:8101"
     export PROVISA_SANDBOX_INSTANCE="${local.sandbox_instance_path}"
+  SHELL
+
+  # What the sandbox tier itself is given, wherever it runs: on the sandbox VM, or on the
+  # coordinator when it runs both profiles. REQ-2379: the live govdata demos' AskAmerica key,
+  # persisted into provisa.env by first-launch and forwarded to the tier's containers.
+  sandbox_tier_exports = <<-SHELL
+    export ASKAMERICA_API_KEY='${var.askamerica_api_key}'
   SHELL
 
   # The demo-stores sync (scripts/demo_stores_sync.sh) and its units, installed from the repo at
@@ -132,6 +139,7 @@ resource "google_compute_instance" "sandbox" {
       ${local.external_db_exports}
       ${local.store_credential_exports}
       ${local.engine_cluster_exports}
+      ${local.sandbox_tier_exports}
       # The sandbox tier alone, against the coordinator's control plane.
       export COMPOSE_PROFILES=sandbox
       export CONFIG_DB_HOST="${local.coordinator_ip}"

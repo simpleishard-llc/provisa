@@ -72,6 +72,16 @@
   content: " \26A0";
   color: var(--mantine-color-orange-5);
 }
+/* REQ-2281 (amended 2026-12-03): a term with an entity block carries its entity badge: a resolved
+   entity a lozenge, a keyed one a key. */
+.g3d-label-entity-resolved::after {
+  content: " \25C8";
+  color: var(--mantine-color-violet-5);
+}
+.g3d-label-entity-keyed::after {
+  content: " \26BF";
+  color: var(--mantine-color-violet-5);
+}
 /* The legend's key to a node's look: its shape, in its colour. */
 .g3d-shape {
   display: inline-block;

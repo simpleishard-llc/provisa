@@ -29,9 +29,17 @@ from provisa.mv.bitemporal import (
     AsOf,
     BitemporalSpec,
     parse_as_of,
-    view_read_sql,
+    view_read,
     with_read_columns,
 )
+from sqlglot import exp
+from datetime import datetime
+
+
+def _read_sql(log: str, spec, as_of=None, dialect: str = "duckdb") -> str:
+    """The view read over ``log`` (a table reference), written for ``dialect``."""
+    return view_read(exp.to_table(log), spec, as_of).sql(dialect=dialect)
+
 
 # id 1 changed in the source on Jan 1 and Feb 1, recorded on Jan 5 and Feb 3; id 2 changed on Jan 2,
 # recorded Jan 5, and was deleted, recorded Mar 1.
@@ -61,7 +69,7 @@ def _log(mode: str):
 def _read(con, spec, as_of=None) -> list[tuple]:
     return con.execute(
         "SELECT id, v, CAST(source_from AS DATE), CAST(source_to AS DATE) "
-        f"FROM ({view_read_sql('log', spec, as_of)}) t ORDER BY id, source_from"
+        f"FROM ({_read_sql('log', spec, as_of)}) t ORDER BY id, source_from"
     ).fetchall()
 
 
@@ -105,7 +113,7 @@ def test_a_range_that_ends_before_a_change_answers_the_version_before_it():
 def test_each_version_says_when_provisa_recorded_it():
     con, spec = _log(MODE_DELTA)
     rows = con.execute(
-        f"SELECT id, v, CAST(recorded_at AS DATE) FROM ({view_read_sql('log', spec)}) t"
+        f"SELECT id, v, CAST(recorded_at AS DATE) FROM ({_read_sql('log', spec)}) t"
     ).fetchall()
     assert [(r[0], r[1], str(r[2])) for r in rows] == [(1, "b", "2026-02-03")]
 
@@ -122,7 +130,7 @@ def test_with_no_valid_time_the_clock_is_when_provisa_recorded_each_version():
 
 
 def test_an_as_of_is_a_point_or_a_range_and_nothing_else():
-    assert parse_as_of("2026-01-01T00:00:00") == AsOf("TIMESTAMP '2026-01-01 00:00:00.000000'")
+    assert parse_as_of("2026-01-01T00:00:00") == AsOf(datetime(2026, 1, 1))
     window = parse_as_of("2026-01-01/2026-02-01T12:00:00")
     assert window.is_range and window.key() == (
         "TIMESTAMP '2026-01-01 00:00:00.000000'/TIMESTAMP '2026-02-01 12:00:00.000000'"

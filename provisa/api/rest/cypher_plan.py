@@ -36,6 +36,7 @@ registered commands, catalog probes), and a statement that failed any check."""
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -131,7 +132,9 @@ def kept_label_map(
 class CypherTranslation:
     """One admitted Cypher read, translated: everything a request needs short of its own values."""
 
-    semantic_sql: str
+    # REQ-913: the semantic statement as the translator built it, the tree the pipeline governs.
+    # Shared by every request it is kept for: never changed (:meth:`statement` copies it).
+    semantic: Any
     # $name parameters in the positional order the SQL binds them.
     ordered_params: tuple[str, ...]
     # Every $name the statement references: each request must supply all of them.
@@ -147,6 +150,21 @@ class CypherTranslation:
 
         bind_params(list(self.param_names), params)
         return [bindable(params.get(name)) for name in self.ordered_params]
+
+    @functools.cached_property
+    def text(self) -> str:
+        """The semantic statement's rendering, its key in the pipeline (REQ-913): written once
+        per kept translation, never per request."""
+        return self.semantic.sql(dialect="postgres")
+
+    def statement(self, values: list[Any]) -> Any:  # noqa: ANN401 -- a BoundStatement
+        """This request's statement as the pipeline takes it (REQ-913,
+        ``compiler.params.BoundStatement``): the shared semantic tree and its rendering, with
+        ``values`` (from :meth:`bind`) beside them. Neither copied nor rendered per request: the
+        pipeline never changes the tree and copies it only to govern it (REQ-1877)."""
+        from provisa.compiler.params import BoundStatement
+
+        return BoundStatement(self.semantic, self.text, tuple(values))
 
 
 def parameter_shape(params: dict[str, Any]) -> list[tuple[str, ...]]:
@@ -174,6 +192,10 @@ class TranslationRequest:
         cypher: str,
         params: dict[str, Any],
     ) -> None:
+        from provisa.security.selected_domains import wildcard_selection
+
+        # REQ-2376: a translation is made for the domain filter's selection its wildcards reach.
+        selection = wildcard_selection()
         self._slot = PlanSlot(
             state,
             "cypher",
@@ -182,6 +204,7 @@ class TranslationRequest:
             _access_key(domain_access),
             cypher,
             parameter_shape(params),
+            *(() if selection is None else (("provisa.wildcard_domains", sorted(selection)),)),
             extra_anchors=(*_registry_anchors(state), state.relationships),
         )
 

@@ -20,6 +20,8 @@ import sqlglot.expressions as exp
 
 import hashlib
 
+from provisa.pgcatalog_core.types import INFORMATION_SCHEMA_OID, PG_CATALOG_OID
+
 #: PostgreSQL's first oid for a user's object: a table's is this plus its registered id.
 FIRST_USER_OID = 16384
 #: A key's number is its table's id times this, plus its slot on the table (meta.table_keys).
@@ -32,9 +34,8 @@ UNIQUE_QUERY_NAME_SLOT = 1023
 #: of every table's oid.
 KEY_OID_BASE = 1_000_000
 
-#: PostgreSQL's own schemas, at PostgreSQL 17's oids, and the role that owns every table.
-PG_CATALOG_OID = 11
-INFORMATION_SCHEMA_OID = 13283
+#: PostgreSQL's own schemas, at PostgreSQL 17's oids (pgcatalog_core.types), and the role that
+#: owns every table.
 #: The system schemas, as SQL's list of their oids.
 SYSTEM_SCHEMA_OIDS = f"({PG_CATALOG_OID}, {INFORMATION_SCHEMA_OID})"
 PUBLIC_OID = 2200
@@ -59,11 +60,13 @@ def metric_oid(metric: str) -> int:
 def digest_sql(text: str) -> str:
     """28 bits of the digest of ``text`` (SQL): stable while the text is, whatever else is added
     to the model. Two texts share one about once in 500 across 1,000 of them."""
+    # REQ-913: template a catalog view's expression authored once from constant column names
     return f"(CAST('x' || SUBSTR(MD5({text}), 1, 7) AS BIT(28))::INTEGER)"
 
 
 def schema_oid_sql(schema: str) -> str:
     """A schema's oid, from its SQL name (SQL): a domain added to the model moves no other's."""
+    # REQ-913: template a catalog view's expression authored once from constant column names
     return (
         f"CASE {schema} WHEN 'pg_catalog' THEN {PG_CATALOG_OID} "
         f"WHEN 'information_schema' THEN {INFORMATION_SCHEMA_OID} WHEN 'public' THEN {PUBLIC_OID} "
@@ -120,9 +123,11 @@ def key_oid_sql(key_id: str) -> str:
 
 def table_id_sql(oid: str) -> str:
     """The registered table id the oid ``oid`` (SQL) names."""
+    # REQ-913: template a catalog view's expression authored once from constant column names
     return f"(CAST({oid} AS BIGINT) - {FIRST_USER_OID})"
 
 
 def key_id_sql(oid: str) -> str:
     """The meta.table_keys.key_id the constraint or index oid ``oid`` (SQL) names."""
+    # REQ-913: template a catalog view's expression authored once from constant column names
     return f"(CAST({oid} AS BIGINT) - {KEY_OID_BASE})"

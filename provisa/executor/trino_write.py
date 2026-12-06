@@ -20,8 +20,10 @@ from __future__ import annotations
 import logging
 import threading
 import uuid
+from collections.abc import Sequence
 
 import trino
+from sqlglot import exp
 
 # Requirements: REQ-029, REQ-044, REQ-138, REQ-141
 
@@ -38,6 +40,15 @@ from provisa.executor.redirect import (  # noqa: E402,F401  # re-export for impl
 RESULTS_CATALOG = "results"
 RESULTS_SCHEMA = "provisa_results"
 RESULTS_BUCKET = "provisa-results"
+
+
+def _result_table(table_name: str) -> exp.Table:
+    """A result table's name in the results schema, each part an identifier node."""
+    return exp.Table(
+        this=exp.to_identifier(table_name, quoted=True),
+        db=exp.to_identifier(RESULTS_SCHEMA),
+        catalog=exp.to_identifier(RESULTS_CATALOG),
+    )
 
 
 def _iceberg_format(fmt: str) -> str:
@@ -60,10 +71,16 @@ def ensure_results_schema(conn: trino.dbapi.Connection) -> None:
     global _results_schema_ensured
     if _results_schema_ensured:
         return
-    sql = (
-        f"CREATE SCHEMA IF NOT EXISTS {RESULTS_CATALOG}.{RESULTS_SCHEMA} "
-        f"WITH (location = 's3a://{RESULTS_BUCKET}/')"
-    )
+    sql = exp.Create(
+        this=exp.Table(
+            db=exp.to_identifier(RESULTS_SCHEMA), catalog=exp.to_identifier(RESULTS_CATALOG)
+        ),
+        kind="SCHEMA",
+        exists=True,
+        properties=exp.Properties(
+            expressions=[exp.LocationProperty(this=exp.Literal.string(f"s3a://{RESULTS_BUCKET}/"))]
+        ),
+    ).sql(dialect="trino")
     with _results_schema_lock:
         if _results_schema_ensured:
             return
@@ -74,11 +91,11 @@ def ensure_results_schema(conn: trino.dbapi.Connection) -> None:
         _results_schema_ensured = True
 
 
-def execute_ctas_redirect(  # REQ-029, REQ-044, REQ-138
+def execute_ctas_redirect(  # REQ-029, REQ-044, REQ-138, REQ-913
     conn: trino.dbapi.Connection,
-    select_sql: str,
+    select: exp.Expr,
     output_format: str = "parquet",
-    params: list | None = None,
+    values: Sequence[object] = (),  # object-ok: the statement's bound values
 ) -> dict:
     """Execute a query via CTAS, writing results directly to S3.
 
@@ -86,40 +103,34 @@ def execute_ctas_redirect(  # REQ-029, REQ-044, REQ-138
 
     Args:
         conn: Trino connection.
-        select_sql: The SELECT query to execute (already transpiled to Trino SQL).
+        select: The query's physical Trino tree (``EngineRuntime.physical_tree``), not changed.
         output_format: Target format (parquet, orc).
-        params: The statement's bound values, in ``$N`` order (None: it binds none). Bound
-            exactly as the Trino read binds them (``trino_flight.bound_statement``): the transpiled
-            ``@N`` placeholders become ``?`` in occurrence order, a repeated one repeating its
-            value.
+        values: The statement's bound values, ``$1`` first. The CTAS is written around the tree
+            (``bind_style.trino_ctas``) at the one render, its parameters ``?`` in the order the
+            Trino client binds them, a repeated one repeating its value.
 
     Returns:
         {"table_name": "...", "s3_prefix": "...", "row_count": N}
     """
+    from provisa.transpiler.bind_style import QMARK, trino_ctas
+    from provisa.transpiler.transpile import Lowered
+
     result_id = uuid.uuid4().hex[:16]
     table_name = f"r_{result_id}"
     from provisa.federation.result_sink import results_prefix
 
     s3_prefix = f"s3a://{RESULTS_BUCKET}/{results_prefix()}/{result_id}"
     iceberg_fmt = _iceberg_format(output_format)
-
-    ctas_sql = (
-        f'CREATE TABLE {RESULTS_CATALOG}.{RESULTS_SCHEMA}."{table_name}" '
-        f"WITH (format = '{iceberg_fmt}', location = '{s3_prefix}') "
-        f"AS {select_sql}"
+    table = _result_table(table_name)
+    statement = Lowered(select, "trino").bound(
+        QMARK, values, wrap=lambda tree: trino_ctas(tree, table, iceberg_fmt, s3_prefix)
     )
 
     log.info("[CTAS REDIRECT] table=%s format=%s", table_name, iceberg_fmt)
-    log.debug("[CTAS REDIRECT] sql=%s", ctas_sql[:300])
+    log.debug("[CTAS REDIRECT] sql=%s", statement.text[:300])
 
     cur = conn.cursor()
-    if params:
-        from provisa.compiler.params import bind_positionally
-
-        ctas_sql, bound = bind_positionally(ctas_sql, params, "?")
-        cur.execute(ctas_sql, bound)
-    else:
-        cur.execute(ctas_sql)
+    cur.execute(*statement.args(QMARK))
     # CTAS returns the row count
     rows = cur.fetchall()
     row_count = rows[0][0] if rows and rows[0] else 0
@@ -135,7 +146,9 @@ def execute_ctas_redirect(  # REQ-029, REQ-044, REQ-138
 
 def cleanup_result_table(conn: trino.dbapi.Connection, table_name: str) -> None:  # REQ-141
     """Drop a result table (metadata only — external table data stays on S3)."""
-    sql = f'DROP TABLE IF EXISTS {RESULTS_CATALOG}.{RESULTS_SCHEMA}."{table_name}"'
+    sql = exp.Drop(tables=[_result_table(table_name)], kind="TABLE", exists=True).sql(
+        dialect="trino"
+    )
     cur = conn.cursor()
     cur.execute(sql)
     log.info("[CTAS CLEANUP] dropped table %s", table_name)

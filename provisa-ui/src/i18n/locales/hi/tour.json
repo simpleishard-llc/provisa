@@ -2068,7 +2068,7 @@
       },
       "realcustomersRecap": {
         "title": "आपने क्या देखा",
-        "description": "तीन स्रोत लाए गए और लाइव पढ़े गए; प्रकार सहित संबंध; टेबलों के अर्थ के लिए शब्द, लोड टाइमस्टैम्प को छोड़कर। आगे, रिकॉर्ड ग्राहकों में हल होते हैं: entities customer और document।"
+        "description": "तीन स्रोत और GLEIF का संदर्भ डेटा शामिल और लाइव पढ़ा गया; संबंध उनके प्रकार के साथ; टेबलों के अर्थ के लिए शब्द, लोड टाइमस्टैम्प को छोड़कर; ग्राहक पहले पहचान से, फिर LEI से, फिर नाम से हल हुए, अधिक भरोसे वाला मिलान अंतिम, हर एक अपनी GLEIF मूल कंपनी के साथ।"
       },
       "realcustomersIngest": {
         "title": "तीन स्रोत, लाइव पढ़े जाते हैं",
@@ -2116,7 +2116,7 @@
       },
       "realcustomersRecordsAnswer": {
         "title": "रिकॉर्ड से पूछा गया प्रश्न",
-        "description": "हर CRM रिकॉर्ड की एक पंक्ति, उसके खाते, बकाया चालानों और खुले टिकटों के साथ। Northwind, Contoso, Adventure Works, Wide World और Fourth Coffee एक से अधिक बार आते हैं: रिकॉर्ड अभी ग्राहक नहीं हैं।"
+        "description": "हर CRM रिकॉर्ड की एक पंक्ति, उसके खाते, बकाया चालानों और खुले टिकटों के साथ। Northwind, Contoso, Adventure Works, Wide World और Fourth Coffee एक से अधिक बार आते हैं, हर रिकॉर्ड अपने बिलिंग खाते के साथ।"
       },
       "realcustomersGraphql": {
         "title": "हर खाते को क्या बिल हुआ",
@@ -2125,6 +2125,34 @@
       "realcustomersGraph": {
         "title": "खाता, रिकॉर्ड, टिकट, दस्तावेज़",
         "description": "हर बिलिंग खाता, वह CRM रिकॉर्ड जो वह है, उस रिकॉर्ड के टिकट और उनके साथ दर्ज दस्तावेज़, ग्राफ़ के रूप में।"
+      },
+      "realcustomersEntity": {
+        "title": "एंटिटी: customer",
+        "description": "<strong>customer</strong> एक एंटिटी भी है: इसके शब्द की एंटिटी सेटिंग्स उन कॉलमों के नाम बताती हैं जो इसे आधार देते हैं, हर एक अपनी भूमिका के साथ। CRM में ग्राहक का नाम इसका नाम है; बिलिंग का customer_id एक एट्रिब्यूट है, जो अपने रिकॉर्ड के साथ चलता है।"
+      },
+      "realcustomersByEntity": {
+        "title": "सवाल, एंटिटी के हिसाब से",
+        "description": "वही सवाल, हर ग्राहक के लिए एक पंक्ति: हर CRM रिकॉर्ड उस ग्राहक से जुड़ा जिसमें वह हल हुआ। IS_CUSTOMER ने पहले हर रिकॉर्ड को उसके अपने बिलिंग खाते के साथ हल किया, और अधिक भरोसे वाला मिलान अंतिम है: Northwind Traders और Northwind Traders Inc. दो ग्राहक बने रहते हैं, और कोई नाम मिलान उन्हें नहीं मिलाता।"
+      },
+      "realcustomersEntityGraph": {
+        "title": "रिकॉर्ड से ग्राहक तक",
+        "description": "हर CRM रिकॉर्ड और वह ग्राहक जिसमें वह हल होता है, ग्राफ के रूप में: हर रिकॉर्ड अपने ग्राहक नोड से मिलता है, जिसे वह अपने बिलिंग खाते के साथ साझा करता है।"
+      },
+      "realcustomersReference": {
+        "title": "संदर्भ डेटा: GLEIF",
+        "description": "<strong>gleif</strong> में कंपनी के बाहर का संदर्भ डेटा है: GLEIF की कानूनी संस्थाओं और उनकी प्रत्यक्ष मूल कंपनियों का एक छोटा अंश, जो डेमो के साथ फ़ाइलों के रूप में आता है और <strong>reference</strong> डोमेन में पंजीकृत है। हर संस्था की पहचान उसके LEI, यानी Legal Entity Identifier, से होती है।"
+      },
+      "realcustomersGleifHierarchy": {
+        "title": "GLEIF के अनुसार मूल कंपनियाँ",
+        "description": "<strong>CONSOLIDATED_BY</strong> हर GLEIF संस्था को उस संस्था से जोड़ता है जो उसे सीधे समेकित करती है, सहायक के LEI से मूल के LEI तक। इसका प्रकार पदानुक्रम है: HSBC Bank USA, HSBC USA Inc. और दो होल्डिंग कंपनियों से होते हुए HSBC Holdings plc तक जाता है।"
+      },
+      "realcustomersGlobalId": {
+        "title": "LEI, एक वैश्विक पहचानकर्ता",
+        "description": "CRM का <strong>lei</strong> और GLEIF का LEI एक ही पहचानकर्ता हैं: LEI वाला रिकॉर्ड किसी भी नाम की तुलना से पहले कंपनी के GLEIF रिकॉर्ड से सटीक रूप से जुड़ता है। GLEIF का कानूनी नाम आधिकारिक नाम है, और GLEIF की मूल कंपनियाँ ग्राहकों को एक पदानुक्रम देती हैं, <strong>CHILD_OF</strong>।"
+      },
+      "realcustomersLeiAnswer": {
+        "title": "LEI या नाम से जुड़े",
+        "description": "हर CRM रिकॉर्ड, उस ग्राहक के साथ जिसमें वह हल हुआ। HSBC Bank USA, N.A. और Nike में LEI है, इसलिए हर एक GLEIF रिकॉर्ड से सटीक रूप से जुड़ता है, स्कोर 1, भले ही HSBC के नाम अलग हों। State Street Corporation में LEI नहीं है: वह अपने नाम से GLEIF रिकॉर्ड से जुड़ता है। Tailspin Toys किसी GLEIF अंश में नहीं है और केवल CRM का रिकॉर्ड रहता है।"
       }
     },
     "status": {

@@ -47,6 +47,10 @@ class Link:
     raw_value: str
     hub_key: str
     score: float
+    #: REQ-2281 (amended 2026-12-04): the rung that resolved the link's row (``build.RUNGS``,
+    #: ``probabilistic`` or ``unresolved``) and the key space it resolved in (NULL for a name).
+    rung: str
+    rung_key_space: str | None
 
 
 @dataclass(frozen=True)
@@ -82,7 +86,15 @@ def references(
 
 
 #: The link table columns a reference is read from, in :class:`Link` order after its domain.
-_READ = ("source_table", "source_column", "raw_value", "hub_key", "score")
+_READ = (
+    "source_table",
+    "source_column",
+    "raw_value",
+    "hub_key",
+    "score",
+    "rung",
+    "rung_key_space",
+)
 
 
 def link_read_sql(entity_name: str, domain_id: str) -> str:
@@ -105,5 +117,5 @@ def link_read_sql(entity_name: str, domain_id: str) -> str:
 
 def link_of(domain_id: str, row: Iterable) -> Link:
     """The link one :func:`link_read_sql` row of ``domain_id``'s link table holds."""
-    table, column, raw, key, score = row
-    return Link(domain_id, table, column, raw, key, float(score))
+    table, column, raw, key, score, rung, space = row
+    return Link(domain_id, table, column, raw, key, float(score), rung, space)

@@ -423,6 +423,12 @@ class UniqueConstraintType:  # REQ-1093
 
 
 @strawberry.type
+class ComputedColumnType:  # REQ-2378
+    name: str
+    expression: str
+
+
+@strawberry.type
 class LiveOutputConfigType:  # REQ-565
     type: str  # "sse" | "kafka"
     topic: str | None = None
@@ -585,6 +591,8 @@ class RegisteredTableType:  # REQ-013, REQ-014, REQ-016, REQ-135
     unique_constraints: list[UniqueConstraintType] = strawberry.field(
         default_factory=list
     )  # REQ-1093
+    # REQ-2378: its computed columns, each a scalar SQL expression over the row's own columns.
+    computed_columns: list[ComputedColumnType] = strawberry.field(default_factory=list)
     api_endpoint: str | None = None
     # Why the table's OpenAPI source names no endpoint: its document could not be read.
     api_endpoint_error: str | None = None
@@ -1083,8 +1091,8 @@ class RelationshipType:  # REQ-019, REQ-020, REQ-158, REQ-413
     refresh_interval: int
     target_function_name: str | None
     function_arg: str | None
-    # REQ-2371: identity or association -- the suggested kind until relation_kind_confirmed says
-    # a steward confirmed or changed it.
+    # REQ-2371: identity, lookup, hierarchical or related -- the suggested kind until
+    # relation_kind_confirmed says a steward confirmed or changed it.
     relation_kind: str
     relation_kind_confirmed: bool
     alias: str | None = None
@@ -1516,6 +1524,12 @@ class UniqueConstraintInput:  # REQ-1093
 
 
 @strawberry.input
+class ComputedColumnInput:  # REQ-2378
+    name: str
+    expression: str
+
+
+@strawberry.input
 class LiveOutputConfigInput:  # REQ-565
     type: str  # "sse" | "kafka"
     topic: str | None = None
@@ -1570,6 +1584,9 @@ class TableInput:  # REQ-013, REQ-016, REQ-133, REQ-135, REQ-252
     unique_constraints: list[UniqueConstraintInput] = strawberry.field(
         default_factory=list
     )  # REQ-1093
+    # REQ-2378: the table's computed columns, checked against its columns when it is saved. Left
+    # out, a registration declares none and an update keeps the stored ones; [] clears them.
+    computed_columns: list[ComputedColumnInput] | None = strawberry.UNSET
     view_sql: str | None = None
     # REQ-1921: the region the table's data lives in. Left out, a new table starts in its
     # source's region, else the connected one (a view: the connected one); null = no region.
@@ -1693,8 +1710,10 @@ class RelationshipInput:  # REQ-019, REQ-020, REQ-158, REQ-413
     disable_cypher: bool = False  # when True, exclude from Cypher graph edges
     # REQ-2141: mark the rows this edge joins as the same entity (repositories/identity.py).
     same_entity: bool = False
-    # REQ-2371: the kind a steward states, identity or association, which confirms it. None states
-    # none: a stored relationship keeps its kind, a new one is given the suggested kind.
+    # REQ-2371: the kind a steward states, identity, lookup, hierarchical or related, which
+    # confirms it. None states none: a stored relationship keeps its kind, a new one is given the
+    # suggested kind (a name already in use gives its kind). Hierarchical on a one-to-one is
+    # refused (schema.hierarchical_one_to_one).
     relation_kind: str | None = None
     # REQ-1586: junction declaration — the associative table this edge traverses, its two key
     # columns, an optional discriminator, and which source names the exposed Cypher type.
@@ -2033,6 +2052,12 @@ class MetricType:  # REQ-1317: a governed, named aggregate definition (grain bou
     visible_to: list[str] | None = None
     from_fact: str | None = None  # REQ-1320: set when auto-registered from a fact measure
     term: str | None = None  # REQ-2243: the glossary term the metric names
+    # REQ-1319: the dimensions it may be grouped by, as table.column, stated by the server once
+    # (compiler/metric_dimensions.py) for every surface to read.
+    dimensions: list[str] = strawberry.field(default_factory=list)
+    # REQ-1319 (amended 2026-12-04): its domains, derived from the tables it reads and through the
+    # metrics it references, theirs (domain_guard.derived_metric_domains); never declared.
+    domains: list[str] = strawberry.field(default_factory=list)
 
 
 @strawberry.type

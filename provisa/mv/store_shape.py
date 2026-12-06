@@ -18,13 +18,22 @@ from __future__ import annotations
 
 from typing import Any
 
-from provisa.transpiler.pg_forms_geometric import around
+import sqlglot.expressions as exp
+
+from provisa.mv.store_sql import beneath_head
 
 
-def shape_probe(select_sql: str, alias: str = "_shape") -> str:
-    """A zero-row read of ``select_sql``: its columns alone. A geometric form's routines are kept
-    ahead of the read (REQ-2171)."""
-    return around(select_sql, lambda s: f"SELECT * FROM ({s}) AS {alias} LIMIT 0")
+def shape_probe(select: exp.Expr, alias: str = "_shape") -> exp.Expr:
+    """A zero-row read of the physical statement ``select``: its columns alone. A geometric
+    form's routines are kept ahead of the read (REQ-2171, ``store_sql.beneath_head``)."""
+    return beneath_head(
+        select,
+        lambda s: (
+            exp.select(exp.Star())
+            .from_(exp.Subquery(this=s, alias=exp.TableAlias(this=exp.to_identifier(alias))))
+            .limit(0)
+        ),
+    )
 
 
 def view_key(mv: Any) -> list[str]:
@@ -39,15 +48,15 @@ def view_key(mv: Any) -> list[str]:
 
 
 async def output_columns(
-    engine: Any, select_sql: str, *, authorization: Any
+    engine: Any, select: exp.Expr, *, authorization: Any
 ) -> list[tuple[str, str]] | None:
-    """The typed output columns of ``select_sql`` (name, IR type), read by a zero-row probe through
-    the engine; None when the engine returns no column types."""
+    """The typed output columns of the physical statement ``select`` (name, IR type), read by a
+    zero-row probe through the engine; None when the engine returns no column types."""
     from provisa.core.ir_types import to_ir
 
     probe = await engine.execute_engine(
         # Its columns alone: never its rows, a column transform's among them.
-        shape_probe(select_sql, "_mv_probe"),
+        engine.render(shape_probe(select, "_mv_probe")),
         authorization=authorization,
     )
     if probe.column_types is None:

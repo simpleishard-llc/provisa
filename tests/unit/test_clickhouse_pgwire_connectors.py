@@ -90,7 +90,7 @@ def test_clickhouse_splunk_details_builds_postgresql_engine_pointed_at_the_bundl
     assert details["local_schema"] == "ch_pgwire_ch_splunk_prod"
     (ddl,) = details["attach_ddl"]
     assert 'CREATE DATABASE IF NOT EXISTS "ch_pgwire_ch_splunk_prod"' in ddl
-    assert "ENGINE = PostgreSQL('127.0.0.1:5440', 'provisa', 'provisa', ''" in ddl
+    assert "ENGINE=PostgreSQL('127.0.0.1:5440', 'provisa', 'provisa', ''" in ddl
     assert "'ch_splunk_prod')" in ddl
 
 

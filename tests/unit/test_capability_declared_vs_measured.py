@@ -31,6 +31,8 @@ the cross-vendor parity e2e (test_cross_vendor_parity_e2e.py) exercises against 
 
 from __future__ import annotations
 
+import sqlglot
+
 import pytest
 
 from provisa.core.models import Source, SourceType
@@ -93,6 +95,7 @@ def test_router_scan_decision_for_file_native_engine_actually_runs(tmp_path):
         engine=engine,
         operator_floor={},
         statement="SELECT 1",
+        tree=sqlglot.parse_one("SELECT 1", read="postgres"),
     )
     assert decision.route is Route.ENGINE
     assert "scanned in place" in decision.reason  # decision driven by the declared trait
@@ -128,6 +131,7 @@ def test_self_only_engine_declares_no_file_native_and_gets_no_scan_plan():
         engine=engine,
         operator_floor={},
         statement="SELECT 1",
+        tree=sqlglot.parse_one("SELECT 1", read="postgres"),
     )
     # Not scanned in place — the non-file_native engine must LAND the file, matching the
     # declaration that it cannot scan in place.

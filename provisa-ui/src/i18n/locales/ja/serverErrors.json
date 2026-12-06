@@ -112,7 +112,6 @@
       "missing_role_id": "role_id がありません",
       "missing_x_provisa_role_header": "X-Provisa-Role ヘッダーがありません",
       "missing_x_role_header": "X-Role ヘッダーがありません",
-      "mixed_action_and_table_queries": "アクションフィールドとテーブルクエリを混在させることはできません",
       "mixed_action_table_mutation": "アクションフィールドとテーブルミューテーションを混在させることはできません",
       "no_accessible_schema_for_role": "ロールがアクセスできるスキーマがありません",
       "no_api_endpoint_for_table": "テーブル「{{table}}」に登録された API エンドポイントがありません",
@@ -137,7 +136,7 @@
       "schema_cache_not_ready": "スキーマビルドキャッシュの準備ができていません",
       "sql_generation_failed": "3回試行しましたが有効な SQL を生成できませんでした：{{error}}",
       "table_not_found": "テーブル「{{table}}」が見つかりません",
-      "unknown_action_field": "不明なアクションフィールド：「{{field}}」",
+      "unknown_command_field": "不明なコマンドフィールド：「{{field}}」",
       "unknown_command": "不明なコマンド「{{name}}」です",
       "write_not_admitted": "ロール '{{role}}' はこの書き込みを実行できません。書き込みには、書き込み権限、書き込む各列への書き込みアクセス、およびロールの行フィルターが許可する行が必要です。",
       "write_not_supported": "'{{table}}' は {{operation}} を受け付けません: そのソースでは実行できません",
@@ -388,6 +387,7 @@
       "invalid_calendar": "無効なカレンダーです：{{error}}",
       "invalid_cardinality": "無効なカーディナリティです：「{{cardinality}}」",
       "invalid_relation_kind": "無効なリレーションシップの種類: '{{kind}}'",
+      "hierarchical_one_to_one": "リレーションシップ '{{relationship}}' は一対一のため階層にできません: どちらの端も親となる一側ではありません。",
       "invalid_off_peak_window": "無効なオフピークウィンドウです：{{error}}",
       "load_protection_gate_required": "{{who}}: 負荷保護には少なくとも 1 つの更新ゲートが必要です。オフピークの時間帯、cache_ttl の周期、またはプローブする change_signal(probe/ttl_probe)を設定してください",
       "metric_deleted": "メトリクス「{{metric}}」を削除しました",
@@ -579,7 +579,9 @@
       "table_name_reserved": "テーブル名 '{{table}}' は予約されています。ドメインのコマンドは 'commands' の下で提供されます。別の名前またはエイリアスでテーブルを登録してください。",
       "domain_stewards_saved": "ドメイン '{{domain}}' のスチュワードを保存しました",
       "table_has_dependents": "テーブル '{{name}}' はまだ他のオブジェクトから読み取られているか参照されています。先にそれらを廃止するか変更してください",
-      "file_types_differ": "パターン {{glob}} は複数の種類のファイルに一致します（{{types}}）。1 つのテーブルのファイルはすべて同じ種類でなければなりません。"
+      "file_types_differ": "パターン {{glob}} は複数の種類のファイルに一致します（{{types}}）。1 つのテーブルのファイルはすべて同じ種類でなければなりません。",
+      "table_not_in_graphql": "{{table}} はどのロールのコンパイル済み GraphQL スキーマにも公開されていません",
+      "table_not_in_cypher": "{{table}} はコンパイル済み Cypher グラフスキーマに公開されていません"
     },
     "secrets": {
       "env_reference_object_locked": "このオブジェクトは運用者のものです。サーバー自身の環境を読み取るため、ここでは変更できません。代わりに独自のものを追加してください。",
@@ -821,7 +823,7 @@
       "not_found": "{{name}} からの派生ロールはありません"
     },
     "glossary": {
-      "term_is_property": "用語「{{term}}」は列参照（{{columns}}）を持つためプロパティであり、テーブルにグラウンディングできません。用語はテーブルにグラウンディングされたクラスか、列参照を持つプロパティのどちらかで、両方にはなりません。",
+      "term_is_property": "用語「{{term}}」はテーブルのキーでもその参照でもない列（{{columns}}）を持つため、テーブルにグラウンディングできません。これらの列によりプロパティになります。",
       "term_is_class": "用語「{{term}}」はテーブル（{{tables}}）にグラウンディングされているためクラスであり、列参照を持てません。用語はテーブルにグラウンディングされたクラスか、列参照を持つプロパティのどちらかで、両方にはなりません。",
       "abstract_is_derived": "「抽象」は設定できません。グラウンディングから導出されます。列参照もグラウンディングされたテーブルもない用語は概念です。",
       "key_column_derived": "この列はキーです。テーブルのクラスに従います。{{table}}.{{column}} は「{{class}}」のままで、手動では移動しません。",
@@ -1018,6 +1020,21 @@
       "invalid": "列ルールが無効です: {{reason}}",
       "not_found": "列ルール {{rule}} はありません",
       "tag_not_found": "タグ {{tag}} が見つかりません"
+    },
+    "commands": {
+      "argument_required": "{{argument}} は必須です",
+      "positive_integer_required": "{{argument}} は正の整数である必要があります",
+      "nl_rate_limited": "NL クエリのレート制限を超えました: {{seconds}} 秒後に再試行してください",
+      "argument_not_one_of": "{{argument}} は {{choices}} のいずれかです。'{{value}}' ではありません"
+    },
+    "stats": {
+      "columns_not_in_result": "列 {{columns}} は結果にありません。結果の列は {{available}} です",
+      "columns_not_numeric": "列 {{columns}} は数値ではありません",
+      "too_few_columns": "{{command}} には {{argument}} に {{needed}} 列以上が必要です。指定は {{given}} 列です",
+      "too_few_rows": "{{command}} には {{needed}} 行以上の完全な行が必要です。結果は {{rows}} 行です",
+      "logistic_target_not_binary": "ロジスティック回帰の目的変数は 2 値です。'{{target}}' は {{values}} 値あります",
+      "too_few_groups": "compare には '{{value}}' の値を持つ '{{group}}' のグループが 2 つ以上必要です",
+      "group_too_small": "各グループには 2 つ以上の値が必要です。{{groups}} は不足しています"
     }
   }
 }

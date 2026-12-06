@@ -22,6 +22,7 @@ import pytest
 
 from provisa.compiler.introspect import ColumnMetadata
 from provisa.core import domain_policy
+from tests.unit.join_side_trees import side
 
 ORDERS, PRODUCTS = 1, 2
 
@@ -168,8 +169,8 @@ def test_each_relationship_says_whether_it_links_from_a_constant(state, monkeypa
             join_source_column="__table_id__",
             join_target_column="table_query_name",
             field_name="_meta",
-            source_expr="('sales', 'orders')",
-            target_expr='({alias}."domain_id", {alias}."table_query_name")',
+            source_expr=side("('sales', 'orders')"),
+            target_expr=side('({alias}."domain_id", {alias}."table_query_name")'),
             **common,
         )
         label_map.relationships["LISTED_IN"] = RelationshipMapping(
@@ -185,3 +186,28 @@ def test_each_relationship_says_whether_it_links_from_a_constant(state, monkeypa
     types = {r["type"]: r for r in _graph_schema("r")["relationship_types"]}
     assert types["HAS_TABLE"]["constant_source"] is True
     assert types["LISTED_IN"]["constant_source"] is False
+
+
+def _graph_schema_within(role: str, domains: list[str] | None) -> dict:
+    import json
+
+    from provisa.api.rest.cypher_router import graph_schema
+
+    request = SimpleNamespace(state=SimpleNamespace(role=role))
+    response = asyncio.run(graph_schema(request, domains=domains))  # type: ignore[arg-type]
+    return json.loads(bytes(response.body))
+
+
+def test_a_selection_lists_only_its_labels_and_the_system_domains(state):
+    # REQ-2376: a schema listing is a wildcard, narrowed to the domain filter's selection; the
+    # system domains (meta here) are always listed.
+    body = _graph_schema_within("r", ["crm"])
+    assert {n["domain_id"] for n in body["node_labels"]} == {"meta"}
+    assert {r["table_name"] for r in body["root_fields"]} == {"data_products"}
+    assert {c["domain_id"] for c in body["commands"]} <= {"meta", "ontology", "ops"}
+
+
+def test_no_selection_lists_every_label(state):
+    body = _graph_schema_within("r", None)
+    assert {n["domain_id"] for n in body["node_labels"]} == {"sales", "meta"}
+    assert {r["table_name"] for r in body["root_fields"]} == {"orders", "data_products"}

@@ -1233,6 +1233,10 @@ async def register_org_triggers(  # REQ-1003, REQ-1266
         from provisa.judgments.review import register_org as register_org_review
 
         register_org_review(scheduler, org_id)
+        # REQ-2371: and its relationship kind checks, every relationships.check_interval.
+        from provisa.scheduler.relationship_checks import register_org as register_org_kind_checks
+
+        register_org_kind_checks(scheduler, org_id)
         # REQ-2282: and its rotating text scanner, one cycle per TEXT_SCAN_CYCLE_MINUTES.
         register_org_text_scan(scheduler, org_id)
         # REQ-2282, REQ-427: and its natural_language columns' embeddings, refreshed by text hash.

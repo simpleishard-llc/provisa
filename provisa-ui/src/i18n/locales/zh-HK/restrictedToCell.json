@@ -6,7 +6,7 @@
     "hideInheriting_other": "隱藏繼承自 {{role}} 的 {{count}} 個角色",
     "inheritsFrom": "因繼承自 {{role}} 而獲准入",
     "noRole": "無角色",
-    "alsoAdmits_one": "Also admits {{count}} role through inheritance",
-    "alsoAdmits_other": "Also admits {{count}} roles through inheritance"
+    "alsoAdmits_one": "亦透過繼承允許 {{count}} 個角色",
+    "alsoAdmits_other": "亦透過繼承允許 {{count}} 個角色"
   }
 }

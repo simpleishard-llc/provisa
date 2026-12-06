@@ -125,3 +125,19 @@ def test_the_three_scripts_carry_the_same_download():
 @pytest.mark.parametrize("script", _SCRIPTS, ids=lambda p: p.parent.name + "/" + p.name)
 def test_no_script_fetches_a_release_download_address(script):
     assert "releases/download" not in script.read_text()
+
+
+@pytest.mark.parametrize("script", _SCRIPTS, ids=lambda p: p.parent.name + "/" + p.name)
+def test_every_request_of_the_download_retries_and_gives_up_on_a_stall(script, tmp_path):
+    # A connection never made or a transfer that stops must end in a retry, never hang an install.
+    serve_release(tmp_path / "api", _REPO, _TAG, _ASSETS)
+    done = _run(script, tmp_path, "asset-1.tar.gz")
+    assert done.returncode == 0, done.stderr
+    calls = (tmp_path / "args").read_text().splitlines()
+    assert len(calls) == 3
+    for call in calls:
+        words = call.split()
+        assert int(words[words.index("--retry") + 1]) >= 3, call
+        assert int(words[words.index("--connect-timeout") + 1]) > 0, call
+        assert int(words[words.index("--speed-limit") + 1]) > 0, call
+        assert int(words[words.index("--speed-time") + 1]) > 0, call

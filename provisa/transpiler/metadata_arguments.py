@@ -20,10 +20,11 @@ from __future__ import annotations
 import re
 
 import sqlglot.expressions as exp
+from provisa.transpiler.node_names import pg_type_name
 
 from provisa.core.pg_error import PostgresError
-from provisa.pgwire.catalog_pg17 import TYPES
-from provisa.pgwire.catalog_pg17_procs import PROCS
+from provisa.pgcatalog_core.pg17 import TYPES
+from provisa.pgcatalog_core.pg17_procs import PROCS
 
 #: oidin's range (src/backend/utils/adt/oid.c, uint32in_subr): an unsigned 32-bit value, or a
 #: negative one an int4 holds, which it reads as that int4's unsigned value.
@@ -35,11 +36,11 @@ _DECIMAL = re.compile(r"\s*([+-]?(?:0|[1-9][0-9]*))\s*")
 _DIGITS = re.compile(r"[0-9]+")
 
 
-def read_oid(written: str) -> None:
-    """Raise oidin's error where ``written``, an oid literal's text, is past the type."""
-    read = _DECIMAL.fullmatch(written)
+def read_oid(said: str) -> None:
+    """Raise oidin's error where ``said``, an oid literal's text, is past the type."""
+    read = _DECIMAL.fullmatch(said)
     if read is not None and not _OID_MIN <= int(read[1]) <= _OID_MAX:
-        raise PostgresError("22003", f'value "{written}" is out of range for type oid')
+        raise PostgresError("22003", f'value "{said}" is out of range for type oid')
 
 
 def read_oid_literals(tree: exp.Expr) -> None:
@@ -50,7 +51,7 @@ def read_oid_literals(tree: exp.Expr) -> None:
         value = cast.this
         if not (isinstance(value, exp.Literal) and value.is_string):
             continue
-        to = cast.to.sql(dialect="postgres").lower().removeprefix("pg_catalog.")
+        to = pg_type_name(cast.to, sized=True).removeprefix("pg_catalog.")
         if to == "oid" or (to.startswith("reg") and _DIGITS.fullmatch(value.this)):
             read_oid(value.this)
 

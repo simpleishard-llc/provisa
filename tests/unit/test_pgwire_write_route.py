@@ -16,6 +16,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
+import sqlglot
 
 from provisa.api.data import pgwire_write
 from provisa.core.models import Source, SourceType
@@ -34,7 +35,9 @@ from provisa.federation.engine import (
     build_pg_engine,
     build_trino_engine,
 )
+from provisa.transpiler.bind_style import DOLLAR, PYFORMAT
 from provisa.transpiler.router import Route, decide_route
+from tests.bound_statements import Binds, native
 from tests.write_governance import grants_over
 
 _aio = pytest.mark.asyncio(loop_scope="session")
@@ -107,6 +110,7 @@ def test_a_read_is_never_routed_to_the_server(source_type):
         source_dialects={"s": "postgres"},
         operator_floor={},
         statement="SELECT 1",
+        tree=sqlglot.parse_one("SELECT 1", read="postgres"),
     )
     assert decision.route is Route.ENGINE
 
@@ -120,6 +124,7 @@ def test_a_write_routes_direct(source_type):
         operator_floor={},
         is_mutation=True,
         statement="SELECT 1",
+        tree=sqlglot.parse_one("SELECT 1", read="postgres"),
     )
     assert decision.route is Route.DIRECT
     assert decision.source_id == "s"
@@ -128,8 +133,12 @@ def test_a_write_routes_direct(source_type):
 # -- the pool a write runs on ------------------------------------------------------------------
 
 
-class _Pools:
+class _Pools(Binds):
+    """The pools a write server's driver is added to: it binds as the PostgreSQL driver the
+    pgwire server is written through (``PgwireServerDriver``)."""
+
     def __init__(self) -> None:
+        super().__init__(style=PYFORMAT, dialect="postgres")
         self.added: list[dict] = []
 
     def has(self, source_id: str) -> bool:
@@ -318,14 +327,14 @@ async def test_a_copy_opens_the_pool_before_its_first_insert(monkeypatch, regist
     state = _state()
     ran: list[tuple[bool, str]] = []
 
-    async def _execute(pools, source_id, sql, params, span_attrs=None):
-        ran.append((pools.has(source_id), sql))
+    async def _execute(pools, source_id, statement, span_attrs=None):
+        ran.append((pools.has(source_id), statement.text, statement.values))
 
     monkeypatch.setattr(direct, "execute_direct", _execute)
     monkeypatch.setattr(copy_handler, "state", state)
     inserted = await copy_handler._insert_rows("sf-sales", "sf_sales", "Account", ["Name"], [["a"]])
     assert inserted == 1
-    assert ran == [(True, 'INSERT INTO "sf_sales"."Account" ("Name") VALUES ($1)')]
+    assert ran == [(True, 'INSERT INTO "sf_sales"."Account" ("Name") VALUES (%(p1)s)', ("a",))]
 
 
 @_aio
@@ -340,13 +349,13 @@ async def test_the_direct_terminal_opens_the_pool_for_a_write(monkeypatch):
     monkeypatch.setattr(pgwire_write, "ensure_write_pool", _ensure)
 
     class _Engine:
-        async def execute_native(self, pools, source_id, sql, params, span_attrs):
-            return ("ran", source_id, sql)
+        async def execute_native(self, pools, source_id, statement, span_attrs):
+            return ("ran", source_id, statement.text)
 
     state = SimpleNamespace(
         federation_engine=_Engine(),
         source_types={"sf-sales": "salesforce"},
-        source_pools=SimpleNamespace(has=lambda source_id: True),
+        source_pools=SimpleNamespace(bind_style=lambda _sid: DOLLAR, has=lambda source_id: True),
     )
 
     def _plan(writes: bool):
@@ -366,6 +375,8 @@ async def test_the_direct_terminal_opens_the_pool_for_a_write(monkeypatch):
             sql="DELETE FROM t",
             exec_params=None,
             span_attrs=None,
+            # REQ-913: the DIRECT statement written for the source's driver at the terminal.
+            bound_statement=lambda pools, values=None: native("DELETE FROM t"),
         )
 
     assert await _pipeline._run_plan_terminal(_plan(False), state) == (  # pyright: ignore[reportArgumentType]
@@ -540,7 +551,7 @@ async def test_the_write_driver_refuses_a_server_side_cursor():
     from provisa.executor.drivers.pgwire_server import PgwireServerDriver
 
     with pytest.raises(NotImplementedError, match="transaction"):
-        await PgwireServerDriver().open_stream("SELECT 1")
+        await PgwireServerDriver().open_stream(native("SELECT 1"))
 
 
 @_aio

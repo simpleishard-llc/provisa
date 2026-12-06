@@ -119,14 +119,20 @@ def test_a_gt_on_a_sized_numeric_compares_as_a_number_on_duckdb():
     """As text "10.25" sorts before "9.75"; as the numbers they are, it is greater."""
     import duckdb
 
-    from provisa.compiler.params import bind_positionally
+    from provisa.transpiler import bind_style
+    from provisa.transpiler.transpile import transpile_bound
 
     root = _root_field(_model()[0])
     sql, params = _compiled(f'{{ {root}(where: {{amount: {{gt: "9.75"}}}}) {{ id }} }}')
-    predicate = sqlglot.parse_one(sql, read="postgres").args["where"].this.sql(dialect="duckdb")
-    statement, bound = bind_positionally(
-        f"SELECT id FROM ledger WHERE {predicate} ORDER BY id", params, "?"
+    predicate = sqlglot.parse_one(sql, read="postgres").args["where"].this.sql(dialect="postgres")
+    written = transpile_bound(
+        f"SELECT id FROM ledger WHERE {predicate} ORDER BY id",
+        "duckdb",
+        bind_style.QMARK,
+        params,
+        generated=False,
     )
+    statement, bound = written.text, list(written.values)
     con = duckdb.connect()
     try:
         con.execute("CREATE TABLE ledger (id INTEGER, amount DECIMAL(18,2))")
@@ -223,14 +229,15 @@ def test_a_having_on_the_max_of_a_sized_numeric_binds_a_decimal():
     from provisa.compiler.params import ParamCollector
 
     collector = ParamCollector()
-    sql = _compile_having(
+    having = _compile_having(
         {"max": {"amount": {"gt": "9.75"}}, "sum": {"amount": {"gt": 20.5}}},
         collector,
         1,
         {},
         {"amount": "numeric(18,2)"},
     )
-    assert sql == 'MAX("amount") > $1 AND SUM("amount") > $2'
+    assert having is not None
+    assert having.sql(dialect="postgres") == 'MAX("amount") > $1 AND SUM("amount") > $2'
     assert collector.params == [Decimal("9.75"), 20.5]
 
 

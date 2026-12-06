@@ -83,7 +83,7 @@ def test_every_core_test_file_is_in_exactly_one_shard(run_lane):
 def test_no_shard_holds_more_than_its_target_on_the_measured_times(run_lane):
     seconds = run_lane.recorded_seconds("core")
     for lane in _core_lanes(run_lane):
-        target = run_lane.SHARD_TARGET_S[lane]
+        target = run_lane.shard_target_s(lane)
         for files in _shards(run_lane, lane):
             load = run_lane.shard_load(files, seconds)
             assert load + run_lane.SESSION_START_S <= target, (lane, load / 60, files)
@@ -94,17 +94,53 @@ def test_the_core_shard_target_is_thirty_minutes_and_its_budget_fails_a_shard_th
 ):
     assert run_lane.SHARD_TARGET_S["core"] == 30 * 60
     for lane in _core_lanes(run_lane):
-        target = run_lane.SHARD_TARGET_S[lane]
+        target = run_lane.shard_target_s(lane)
+        assert target >= run_lane.SHARD_TARGET_S[lane]
         assert run_lane.budget_s(lane) == target + run_lane.HEADROOM_S
         assert run_lane.SUITE[lane][1] == run_lane.planned_timeout(lane)
 
 
-def test_the_shard_count_is_the_fewest_that_fit(run_lane):
+def test_the_shard_count_is_the_fewest_that_fit_or_the_lanes_runner_share(run_lane):
     total = run_lane.planned_shards("core")
     assert run_lane.SUITE["core"][0] == total
     seconds = run_lane.recorded_seconds("core")
     fewer = run_lane.pack(run_lane.lane_files("core"), seconds, total - 1)
-    assert max(run_lane.shard_load(s, seconds) for s in fewer) > run_lane.capacity_s("core")
+    fits = max(run_lane.shard_load(s, seconds) for s in fewer) > run_lane.capacity_s("core")
+    assert fits or total == run_lane.runner_share("core")
+    assert total <= run_lane.runner_share("core")
+
+
+def test_a_lane_past_its_runner_share_is_packed_into_it_with_a_raised_target(run_lane, monkeypatch):
+    """Forty 20-minute files want 40 core shards of 25 minutes; a full run leaves core fewer
+    runners, so core takes exactly its share and its target rises to what each shard holds."""
+    files = [f"tests/n{i:02}.py" for i in range(40)]
+    monkeypatch.setattr(run_lane, "lane_files", lambda lane: files)
+    monkeypatch.setattr(run_lane, "recorded_seconds", lambda lane: dict.fromkeys(files, 1200.0))
+    monkeypatch.setattr(
+        run_lane, "LANES", {k: v for k, v in run_lane.LANES.items() if k != "core_long"}
+    )
+    share = run_lane.RUNNERS - run_lane.fixed_jobs()
+    assert share < 40
+    assert run_lane.runner_share("core") == share
+    assert run_lane.planned_shards("core") == share
+    held = max(
+        run_lane.shard_load(s, dict.fromkeys(files, 1200.0))
+        for s in run_lane.pack(files, dict.fromkeys(files, 1200.0), share)
+    )
+    assert run_lane.shard_target_s("core") == run_lane.SESSION_START_S + held
+    assert run_lane.planned_timeout("core") * 60 == (
+        run_lane.SESSION_START_S
+        + held
+        + run_lane.HEADROOM_S
+        + run_lane.TEST_TIMEOUT_S
+        + run_lane.JOB_STEPS_S
+    )
+
+
+def test_a_full_run_that_leaves_a_planned_lane_no_runner_is_refused(run_lane, monkeypatch):
+    monkeypatch.setattr(run_lane, "RUNNERS", run_lane.fixed_jobs())
+    with pytest.raises(ValueError, match="lane core: a full run's other jobs take all"):
+        run_lane.runner_share("core")
 
 
 def test_a_file_no_core_shard_can_hold_runs_in_core_long(run_lane):
@@ -177,6 +213,7 @@ def test_a_full_run_fits_the_accounts_concurrent_runners(run_lane):
     the account runs 40 jobs at a time."""
     jobs = len(run_lane.matrix("all")["include"]) + len(run_lane.OWN_JOBS)
     jobs += len(run_lane.LIVE) + 1  # the warehouse lane's UI job
+    assert run_lane.WAREHOUSE_UI_JOBS == 1
     assert jobs <= run_lane.RUNNERS == 40
 
 

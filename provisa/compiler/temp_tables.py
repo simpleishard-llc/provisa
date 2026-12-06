@@ -181,14 +181,18 @@ def action_of(sql: str) -> Action | None:
     held = names()
     # Told by its opening words before anything is parsed: the pipeline parses a statement once,
     # and every statement passes here.
+    # REQ-913: walk-test -- the opening words, past leading comments, decide whether to parse.
     opening = _LEADING_COMMENTS_RE.sub("", sql, count=1)
     verb = opening.split(None, 1)[0].upper() if opening.strip() else ""
     if verb == "CREATE":
+        # REQ-913: walk-test -- only CREATE TEMPORARY TABLE is read further.
         if not _OPENS_TEMPORARY_TABLE_RE.match(opening):
             return None
     elif verb not in ("INSERT", "UPDATE", "DELETE", "DROP") or not held:
         return None
     try:
+        # REQ-913: client-statement -- the client's statement on a temporary table, read once;
+        # its plan is the governed SELECT built from this tree (Action.select).
         tree = sqlglot.parse_one(sql, read="postgres")
     except ParseError:
         return None  # the pipeline's own parse says what is wrong with it
@@ -241,8 +245,15 @@ def action_of(sql: str) -> Action | None:
         if unknown:
             raise ValueError(f"temporary table {name!r} has no column {unknown[0]!r}")
         if isinstance(source, exp.Values):
-            aliases = ", ".join(f'"{c}"' for c in named)
-            select = f"SELECT * FROM ({source.sql(dialect='postgres')}) AS v({aliases})"
+            rows = source.copy()
+            rows.set(
+                "alias",
+                exp.TableAlias(
+                    this=exp.to_identifier("v"),
+                    columns=[exp.to_identifier(c, quoted=True) for c in named],
+                ),
+            )
+            select = exp.select(exp.Star()).from_(rows).sql(dialect="postgres")
         else:
             select = source.sql(dialect="postgres")
         return Action("insert", name, select, [(c, "") for c in named])
@@ -257,19 +268,23 @@ def action_of(sql: str) -> Action | None:
             )
         assert session is not None
         where = tree.args.get("where")
-        condition = where.this.sql(dialect="postgres") if where is not None else "TRUE"
+        condition = where.this if where is not None else exp.true()
         columns = [c for c, _ in session.tables[name].columns]
+
+        def taken() -> exp.Expr:
+            """``COALESCE((<condition>), FALSE)``: whether the statement takes a row."""
+            return exp.func("COALESCE", exp.paren(condition.copy()), exp.false())
+
         # The table as the statement names it, its alias with it: its expressions name it so.
-        table = target.sql(dialect="postgres")
         if isinstance(tree, exp.Delete):
             gone = "__gone"
             while gone in columns:
                 gone += "_"
-            kept = ", ".join(f'"{c}"' for c in columns)
-            select = f'SELECT {kept}, COALESCE(({condition}), FALSE) AS "{gone}" FROM {table}'
+            items: list[exp.Expr] = [exp.column(c, quoted=True) for c in columns]
+            items.append(exp.alias_(taken(), gone, quoted=True))
         else:
             assigned = {
-                e.this.name: e.expression.sql(dialect="postgres")
+                e.this.name: e.expression
                 for e in tree.expressions
                 if isinstance(e, exp.EQ) and isinstance(e.this, exp.Column)
             }
@@ -278,13 +293,19 @@ def action_of(sql: str) -> Action | None:
             unknown = [c for c in assigned if c not in columns]
             if unknown:
                 raise ValueError(f"temporary table {name!r} has no column {unknown[0]!r}")
-            parts = [
-                f'CASE WHEN COALESCE(({condition}), FALSE) THEN ({assigned[c]}) ELSE "{c}" END '
-                f'AS "{c}"'
+            items = [
+                exp.alias_(
+                    exp.Case(
+                        ifs=[exp.If(this=taken(), true=exp.paren(assigned[c].copy()))],
+                        default=exp.column(c, quoted=True),
+                    ),
+                    c,
+                    quoted=True,
+                )
                 if c in assigned
-                else f'"{c}"'
+                else exp.column(c, quoted=True)
                 for c in columns
             ]
-            select = f"SELECT {', '.join(parts)} FROM {table}"
+        select = exp.select(*items).from_(target.copy()).sql(dialect="postgres")
         return Action("rewrite", name, select, marks_gone=isinstance(tree, exp.Delete))
     return None

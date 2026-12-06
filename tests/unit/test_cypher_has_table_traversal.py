@@ -24,10 +24,11 @@ import pytest
 from provisa.gql.label_map import CypherLabelMap, NodeMapping, RelationshipMapping
 from provisa.cypher.parser import parse_cypher
 from provisa.gql.translator import cypher_to_sql
+from tests.unit.join_side_trees import side
 
 pytestmark = pytest.mark.unit
 
-_TARGET_EXPR = '({alias}."domain_id", {alias}."table_query_name")'
+_TARGET_EXPR = side('({alias}."domain_id", {alias}."table_query_name")')
 
 
 def _node(label: str, table_id: int, schema: str, table: str) -> NodeMapping:
@@ -56,7 +57,7 @@ def _has_table(label: str, domain: str, table: str) -> RelationshipMapping:
         join_target_column="table_query_name",
         field_name="_meta",
         alias="HAS_TABLE",
-        source_expr=f"('{domain}', '{table}')",
+        source_expr=side(f"('{domain}', '{table}')"),
         target_expr=_TARGET_EXPR,
     )
 
@@ -122,7 +123,7 @@ def test_a_constant_source_expression_is_a_constant_source() -> None:
         join_source_column="x",
         join_target_column="y",
         field_name="r",
-        source_expr='LOWER({alias}."x")',
+        source_expr=side('LOWER({alias}."x")'),
     ).constant_source
 
 

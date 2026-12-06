@@ -4,8 +4,8 @@
 // This source code is licensed under the Business Source License 1.1
 // found in the LICENSE file in the root directory of this source tree.
 
-// REQ-2281 (amended 2026-12-01): Context > Entities. Asserted here: the four tabs (Entities,
-// Relationship types, Review, Settings with the review's thresholds) in the URL; one line per entity with its description, owner and
+// REQ-2281 (amended 2026-12-03): Context > Entities. Asserted here: the three tabs (Entities, Map,
+// Settings; rule 11 retires Relationship types and Review) in the URL; one line per entity with its description, owner and
 // feeding domains; no + Entity, and an empty list pointing to the Ontology page; the detail panel
 // opens from its deep link with its term (linked), its groundings and roles, its canonical setting
 // in order, its normalization, its references by domain with the count of those the reader cannot
@@ -15,14 +15,19 @@
 // the Overview, Sources, Matching and References tabs, the tab named in the address (?section=).
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, within } from "../../../test-utils/render";
+import { act, render, screen, waitFor, within } from "../../../test-utils/render";
 import userEvent from "@testing-library/user-event";
 import type { EntityDetail, EntitySummary, TermGrounding } from "../../../api/entities";
-import type { EdgeType, StatingRelationship } from "../../../api/entityGraph";
+import type { StatingRelationship } from "../../../api/entityGraph";
 import { expectFilterFindsEveryCell } from "../../../test-utils/listFilter";
 
 const auth = vi.hoisted(() => ({ capabilities: ["glossary_read"], role: { id: "analyst" } }));
 vi.mock("../../../context/AuthContext", () => ({ useAuth: () => auth }));
+// REQ-2281 (amended 2026-12-04): the navbar Domains filter; unnarrowed unless a case sets it.
+vi.mock("../../../context/DomainFilterContext", async () => ({
+  useDomainFilter: (await import("../../../test-utils/navDomains")).useNavDomainFilter,
+}));
+import { navDomains } from "../../../test-utils/navDomains";
 
 const api = vi.hoisted(() => ({
   fetchEntities: vi.fn(),
@@ -42,12 +47,7 @@ vi.mock("../../../api/entities", async (importOriginal) => ({
 }));
 
 const graphApi = vi.hoisted(() => ({
-  fetchEdgeTypes: vi.fn(),
   fetchStatingRelationships: vi.fn(),
-  fetchEdgeReview: vi.fn(),
-  fetchEdgeThresholds: vi.fn(),
-  createEdgeType: vi.fn(),
-  removeEdgeType: vi.fn(),
 }));
 vi.mock("../../../api/entityGraph", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/entityGraph")>()),
@@ -74,6 +74,14 @@ vi.mock("../../../api/entityText", async (importOriginal) => ({
   ...textApi,
 }));
 
+// REQ-2281 (amended 2026-12-03): the map tab draws the ontology graph flipped (EntityMap), stood in
+// for here by what it is opened on.
+vi.mock("../../../components/graph3d/OntologyGraph", () => ({
+  EntityMap: ({ focus }: { focus: string | null }) => (
+    <div data-testid="entity-map-stub">{focus ?? "every entity"}</div>
+  ),
+}));
+
 import { EntitiesPage } from "../EntitiesPage";
 
 const SCAN = {
@@ -87,6 +95,7 @@ const SCAN = {
 const PARTY: EntitySummary = {
   name: "party",
   term_id: 7,
+  kind: "resolved",
   definition: "Someone we deal with",
   normalization: {},
   canonical: [],
@@ -99,6 +108,7 @@ const PARTY: EntitySummary = {
   block_size_limit: 1000,
   owner: "steward@acme",
   created_at: "2026-11-30T10:00:00Z",
+  domains: ["crm"],
   sources: [
     {
       domain_id: "crm",
@@ -125,6 +135,7 @@ const grounding = (over: Partial<TermGrounding>): TermGrounding => ({
   column_name: "email",
   data_type: "varchar",
   integer: false,
+  value_kind: false,
   key: false,
   role: "identifier",
   key_space: "email_address",
@@ -182,17 +193,6 @@ const detail = (canEdit: boolean): EntityDetail => ({
   ],
 });
 
-const EMPLOYS: EdgeType = {
-  name: "EMPLOYS",
-  from_entity: "company",
-  to_entity: "party",
-  inverse_name: "EMPLOYED_BY",
-  hierarchical: false,
-  transitive: false,
-  description: null,
-  cypher_type: "EMPLOYS",
-};
-
 const STAFF: StatingRelationship = {
   id: "rel-9",
   relationship_id: "rel-9",
@@ -204,7 +204,11 @@ const STAFF: StatingRelationship = {
   target_table_name: "companies",
   target_column: "id",
   edge_type: "EMPLOYS",
-  origin: "accepted",
+  from_entity: "company",
+  to_entity: "party",
+  hierarchical: false,
+  term_edge_type: "RELATED_TO",
+  origin: "term_edge",
   row_entity: "party",
   end_entity: "company",
 };
@@ -212,32 +216,44 @@ const STAFF: StatingRelationship = {
 beforeEach(() => {
   vi.clearAllMocks();
   auth.capabilities = ["glossary_read"];
+  navDomains.reset();
   api.fetchEntityReferences.mockResolvedValue({
     references: {
-      crm: { customers: { email: [{ raw_value: "bob@x.com", hub_key: "k1", score: 1 }] } },
+      crm: {
+        customers: {
+          email: [
+            {
+              raw_value: "bob@x.com",
+              hub_key: "k1",
+              score: 1,
+              rung: "identifier",
+              rung_key_space: "email_address",
+            },
+          ],
+        },
+      },
     },
     hidden_count: 2,
   });
-  graphApi.fetchEdgeTypes.mockResolvedValue({ can_create: false, types: [EMPLOYS], scan: SCAN });
   graphApi.fetchStatingRelationships.mockResolvedValue({ relationships: [STAFF], hidden_count: 0 });
-  graphApi.fetchEdgeThresholds.mockResolvedValue({
-    auto_threshold: 0.9,
-    floor: 0.3,
-    can_edit: false,
-  });
-  graphApi.fetchEdgeReview.mockResolvedValue({
-    items: [],
-    applied: [],
-    rejected: [],
-    typed: [],
-    hidden_count: 0,
-    thresholds: { auto_threshold: 0.9, floor: 0.3, can_edit: false },
-    types: [EMPLOYS],
-    can_decide: false,
-  });
 });
 
 describe("EntitiesPage", () => {
+  it("lists the entities of the navbar's domains, and every entity once it is cleared", async () => {
+    // An entity is in its class term's domains; a whole-org term's entity is in every domain.
+    const ORDER: EntitySummary = { ...PARTY, name: "order", term_id: 8, domains: ["sales"] };
+    const PLACE: EntitySummary = { ...PARTY, name: "place", term_id: 9, domains: ["*"] };
+    api.fetchEntities.mockResolvedValue({ can_create: true, entities: [PARTY, ORDER, PLACE] });
+    navDomains.set(["crm", "sales"], ["sales"]);
+    render(<EntitiesPage />);
+    expect(await screen.findByTestId("entity-row-order")).toBeInTheDocument();
+    expect(screen.getByTestId("entity-row-place")).toBeInTheDocument();
+    expect(screen.queryByTestId("entity-row-party")).not.toBeInTheDocument();
+    act(() => navDomains.set(["crm", "sales"], []));
+    await waitFor(() => expect(screen.getByTestId("entity-row-party")).toBeInTheDocument());
+    expect(screen.getByTestId("entity-row-order")).toBeInTheDocument();
+  });
+
   it("lists each entity with its description, owner and feeding domains, and has no + Entity", async () => {
     api.fetchEntities.mockResolvedValue({ can_create: true, entities: [PARTY] });
     render(<EntitiesPage />);
@@ -263,23 +279,34 @@ describe("EntitiesPage", () => {
     );
   });
 
-  it("has the Entities, Relationship types, Review and Settings tabs, the tab in the URL", async () => {
+  it("has the Entities, Map and Settings tabs, the tab in the URL", async () => {
     api.fetchEntities.mockResolvedValue({ can_create: false, entities: [PARTY] });
-    render(<EntitiesPage />, { initialEntries: ["/context/entities?tab=types"] });
-    expect(await screen.findByTestId("entity-graph-type-EMPLOYS")).toBeInTheDocument();
-    expect(screen.queryByTestId("entities-table")).toBeNull();
-    // No edge declarations: edges follow from relationship kinds.
-    expect(screen.queryByTestId("entity-graph-declarations")).toBeNull();
-    await userEvent.click(screen.getByTestId("entities-tab-review"));
-    expect(await screen.findByTestId("entity-review-empty")).toBeInTheDocument();
-    await userEvent.click(screen.getByTestId("entities-tab-settings"));
+    render(<EntitiesPage />, { initialEntries: ["/context/entities?tab=settings"] });
+    const tabs = screen.getByTestId("entities-tabs");
+    expect(
+      within(tabs)
+        .getAllByRole("tab")
+        .map((t) => t.dataset.testid),
+    ).toEqual(["entities-tab-entities", "entities-tab-map", "entities-tab-settings"]);
+    // REQ-2281 rule 11: the Relationship types and Review tabs, and the review's thresholds, are
+    // retired.
     expect(await screen.findByTestId("text-scan-settings")).toBeInTheDocument();
     expect(screen.getByTestId("text-scan-status")).toBeInTheDocument();
-    // The review's thresholds, read only to a reader who may not change org settings.
-    expect(await screen.findByTestId("entity-thresholds-auto")).toHaveValue("90%");
-    expect(screen.queryByTestId("entity-thresholds-save")).toBeNull();
+    expect(screen.queryByTestId("entity-thresholds-auto")).toBeNull();
+    expect(screen.queryByTestId("entities-table")).toBeNull();
     await userEvent.click(screen.getByTestId("entities-tab-entities"));
     expect(await screen.findByTestId("entity-row-party")).toBeInTheDocument();
+  });
+
+  it("has a map tab opened on the entity the address names, every entity otherwise", async () => {
+    api.fetchEntities.mockResolvedValue({ can_create: false, entities: [PARTY] });
+    render(<EntitiesPage />, { initialEntries: ["/context/entities?tab=map&focus=party"] });
+    expect(await screen.findByTestId("entity-map-stub")).toHaveTextContent("party");
+    expect(screen.queryByTestId("entities-table")).toBeNull();
+    await userEvent.click(screen.getByTestId("entities-tab-entities"));
+    expect(await screen.findByTestId("entity-row-party")).toBeInTheDocument();
+    await userEvent.click(screen.getByTestId("entities-tab-map"));
+    expect(await screen.findByTestId("entity-map-stub")).toHaveTextContent("party");
   });
 
   it("opens the panel from its deep link with the term, groundings, canonical setting and references", async () => {
@@ -322,6 +349,59 @@ describe("EntitiesPage", () => {
       "customers.email",
     );
     expect(within(panel).getByTestId("entity-hidden-references")).toBeInTheDocument();
+  });
+
+  it("shows each column's links by the rung that resolved them, an identifier apart from a name", async () => {
+    // REQ-2281 (amended 2026-12-04): both links score 1, yet one was resolved by an email and the
+    // other by an equal name; the rung tells them apart.
+    api.fetchEntities.mockResolvedValue({ can_create: false, entities: [PARTY] });
+    api.fetchEntity.mockResolvedValue(detail(false));
+    api.fetchEntityReferences.mockResolvedValue({
+      references: {
+        crm: {
+          customers: {
+            email: [
+              {
+                raw_value: "a@x.com",
+                hub_key: "k1",
+                score: 1,
+                rung: "identifier",
+                rung_key_space: "email_address",
+              },
+              {
+                raw_value: "b@x.com",
+                hub_key: "k2",
+                score: 1,
+                rung: "identifier",
+                rung_key_space: "email_address",
+              },
+            ],
+            full_name: [
+              { raw_value: "Bob", hub_key: "k1", score: 1, rung: "name", rung_key_space: null },
+              {
+                raw_value: "Bobb",
+                hub_key: "k3",
+                score: 0.8,
+                rung: "probabilistic",
+                rung_key_space: null,
+              },
+            ],
+          },
+        },
+      },
+      hidden_count: 0,
+    });
+    render(<EntitiesPage />, {
+      initialEntries: ["/context/entities?entity=party&section=references"],
+    });
+    const panel = await screen.findByTestId("entity-detail-party");
+    const email = await within(panel).findByTestId("entity-reference-rungs-crm.customers.email");
+    expect(email.textContent).toBe("Identifier email_address: 2");
+    const name = within(panel).getByTestId("entity-reference-rungs-crm.customers.full_name");
+    expect([...name.querySelectorAll(".mantine-Badge-root")].map((b) => b.textContent)).toEqual([
+      "Name match: 1",
+      "Probabilistic match: 1",
+    ]);
   });
 
   it("shows Edit and Refresh as borderless icon buttons named for what they do", async () => {
@@ -629,6 +709,30 @@ describe("EntitiesPage", () => {
     render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
     await userEvent.click(await screen.findByTestId("entity-refresh-party"));
     expect(api.refreshEntity).toHaveBeenCalledWith("party");
+  });
+
+  it("shows the server's refusal of an entity in its panel", async () => {
+    const refusal =
+      "Entity 'party' has aliases stored before aliases kept their own text: 'bobby'; remove them and add them again, or reset the store";
+    api.fetchEntities.mockResolvedValue({ can_create: true, entities: [PARTY] });
+    api.fetchEntity.mockRejectedValue(new Error(refusal));
+    render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
+    const shown = await screen.findByTestId("entity-detail-error-party");
+    expect(shown.textContent).toBe(refusal);
+    // In the detail panel, not above the list.
+    expect(screen.getByTestId("entities-split")).toContainElement(shown);
+    expect(screen.getByTestId("entity-row-party")).toBeInTheDocument();
+  });
+
+  it("shows a refresh the server refuses in the panel by its message", async () => {
+    const refusal =
+      "Aliases 'Acme, Inc' and 'acme inc' of entity 'party' fold together under its name rules but mean different things; remove one";
+    api.fetchEntities.mockResolvedValue({ can_create: true, entities: [PARTY] });
+    api.fetchEntity.mockResolvedValue(detail(true));
+    api.refreshEntity.mockRejectedValue(new Error(refusal));
+    render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
+    await userEvent.click(await screen.findByTestId("entity-refresh-party"));
+    expect((await screen.findByTestId("entity-problem-party")).textContent).toBe(refusal);
   });
 
   it("finds each entity by every text its row shows", async () => {

@@ -26,6 +26,8 @@ import pytest
 
 from provisa.api.admin.introspect import native_columns, native_tables
 from provisa.executor.drivers.mysql import MySQLDriver
+from provisa.transpiler.bind_style import BoundStatement
+from tests.bound_statements import Binds
 
 _TABLES = {"provisa_demo": ["widgets"]}
 _COLUMNS = {("provisa_demo", "widgets"): [("id", "int"), ("name", "varchar")]}
@@ -73,18 +75,20 @@ class _BlockingPool:
         yield _Conn()
 
 
-class _Pool:
-    """The source pool: one MySQL source, executed by the real driver."""
+class _Pool(Binds):
+    """The source pool: one MySQL source, each statement written for and executed by the real
+    driver."""
 
     def __init__(self) -> None:
+        super().__init__("mysql")
         self.driver = MySQLDriver()
         self.driver._pool = _BlockingPool()  # type: ignore[assignment]
 
     def has(self, source_id: str) -> bool:
         return source_id == "shop"
 
-    async def execute(self, source_id: str, sql: str, params: list | None = None):
-        return await self.driver.execute(sql, params)
+    async def execute(self, source_id: str, statement: BoundStatement):
+        return await self.driver.execute(statement)
 
 
 @pytest.mark.asyncio

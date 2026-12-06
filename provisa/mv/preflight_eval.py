@@ -34,6 +34,8 @@ import asyncio
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from typing import Any
 
+import sqlglot.expressions as exp
+
 from provisa.federation.execution_auth import system_auth
 
 from provisa.mv.preflight import Verdict, run_preflight
@@ -55,9 +57,11 @@ async def _open_input_streams(engine: Any, input_nodes: Iterable[str]) -> dict[s
     iterates that input's rows — an input the hook never touches is never scanned."""
     streams: dict[str, Any] = {}
     for node in input_nodes:
-        # REQ-1912: an input served from its replica is streamed from its replica's address; the
-        # stream keeps the input's own name as its key, which is what the check names.
-        sql = engine.address_replicas(f"SELECT * FROM {_quoted_from(node)}")
+        # REQ-1912: an input served from its replica is streamed from its replica's address (the
+        # engine's physical tree, REQ-913); the stream keeps the input's own name as its key,
+        # which is what the check names.
+        read = exp.select(exp.Star()).from_(_quoted_from(node))
+        sql = engine.render(engine.physical_tree(read, generated=False))
         _schema, batches = await asyncio.to_thread(engine.execute_engine_stream, sql)
         del _schema  # the reader carries its own schema; we only stream batches
         streams[node] = BatchRows(batches)
@@ -86,10 +90,9 @@ async def evaluate_streams(
         return held
     sqlpf = translate(source)
     if sqlpf is not None:
-        # REQ-1912: the probe counts the input where the engine reads it.
-        res = await engine.execute_engine(
-            engine.address_replicas(sqlpf.count_sql()), authorization=system_auth("view preflight")
-        )
+        # REQ-1912: the probe counts the input where the engine reads it (its physical tree).
+        probe = engine.render(engine.physical_tree(sqlpf.count_tree(), generated=False))
+        res = await engine.execute_engine(probe, authorization=system_auth("view preflight"))
         return sqlpf.verdict_for(res.rows[0][0])
     from provisa.federation.runtime import EngineCapability  # noqa: PLC0415
 

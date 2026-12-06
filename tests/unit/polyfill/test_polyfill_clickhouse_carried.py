@@ -261,7 +261,8 @@ def test_an_overload_not_carried_stays_refused_by_name(sql):
 @pytest.mark.parametrize("dialect", ["duckdb", "trino", "postgres"])
 def test_every_other_dialect_keeps_what_it_had(dialect):
     sql = "SELECT pg_catalog.tidlt('(2,1)'::tid, '(10,0)'::tid) AS v"
-    assert ported.held_out(sql, dialect, generated=False)[0] == sql
+    tree = sqlglot.parse_one(sql, read="postgres")
+    assert ported.held_out(sql, tree, dialect, generated=False)[0] is tree
     assert (
         ported.carried(sqlglot.parse_one(sql, read="postgres").selects[0], dialect, generated=False)
         is None

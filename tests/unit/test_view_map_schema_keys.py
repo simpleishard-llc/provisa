@@ -250,7 +250,7 @@ def _two_catalogs_context():  # noqa: ANN202
 def test_lowering_keeps_the_catalog_a_reference_names() -> None:
     """Lowered, a reference naming its catalog stays that catalog's table: rewritten to the view's
     catalog, the expansion after governance read it as the view."""
-    from provisa.compiler.sql_rewrite import normalize_table_refs
+    from tests.sql_text import normalize_table_refs
 
     ctx = _two_catalogs_context()
     assert '"pg"."views"."v1"' in normalize_table_refs(_PG_TABLE, ctx)
@@ -289,16 +289,24 @@ def test_a_lowered_reference_in_a_non_default_org_is_the_view(mark: bool) -> Non
 def test_optimization_answers_a_bitemporal_view_lowered_in_a_non_default_org() -> None:
     """unnarrowed_view_bodies finds a bitemporal view a non-default org's lowered statement reads,
     and replaces it with the read over its append log (the sandbox reproduce demo's report)."""
-    from provisa.mv.view_read import lowered_view_catalog, unnarrowed_view_bodies
+    from sqlglot import exp
 
-    log_read = "SELECT * FROM mat_store.main.mv_v1"
-    state = _org_state(bitemporal_view_reads={"views.v1": ("mat_store.main.mv_v1", None)})
-    views = {"views.v1": log_read}
+    from provisa.mv.bitemporal import declared_spec, view_read
+    from provisa.mv.view_read import lowered_view_catalog
+    from tests.sql_text import unnarrowed_view_bodies
+
+    spec = declared_spec(
+        ["desk"], "valid_from", "recorded_at", ["desk", "valid_from", "recorded_at"]
+    )
+    log = exp.table_("mv_v1", db="main", catalog="mat_store")
+    log_read = view_read(log, spec)
+    state = _org_state(bitemporal_view_reads={"views.v1": (log, spec)})
+    views = {"views.v1": log_read.sql(dialect="postgres")}
     sql = f'SELECT e.desk FROM "{_ORG_DERIVED}"."views"."v1" AS e ORDER BY e.desk'
     bodies = unnarrowed_view_bodies(sql, views, state)
     assert bodies == {"views.v1": log_read}
     out = expand_view_refs(sql, bodies, view_catalog=lowered_view_catalog(state))
-    assert out == f"SELECT e.desk FROM ({log_read}) AS e ORDER BY e.desk"
+    assert out == f"SELECT e.desk FROM ({log_read.sql(dialect='postgres')}) AS e ORDER BY e.desk"
     other = 'SELECT * FROM "pg"."views"."v1"'
     assert unnarrowed_view_bodies(other, views, state) == {}
 
@@ -309,12 +317,15 @@ _AT = "TIMESTAMP '2026-01-01 00:00:00.000000'"
 def test_read_views_at_reads_a_non_default_orgs_bitemporal_view_at_its_time() -> None:
     from provisa.mv.bitemporal import declared_spec
     from provisa.mv.time_travel import Travel
-    from provisa.mv.view_read import read_views_at
+    from tests.sql_text import read_views_at
 
     spec = declared_spec(
         ["desk"], "valid_from", "recorded_at", ["desk", "valid_from", "recorded_at"]
     )
-    state = _org_state(bitemporal_view_reads={"views.v1": ("mat_store.main.mv_v1", spec)})
+    from sqlglot import exp
+
+    log = exp.table_("mv_v1", db="main", catalog="mat_store")
+    state = _org_state(bitemporal_view_reads={"views.v1": (log, spec)})
     sql = f'SELECT e.desk FROM "{_ORG_DERIVED}"."views"."v1" AS e'
     out = read_views_at(sql, state, Travel(default=None, by_alias={"e": _AT}))
     assert "mv_v1" in out

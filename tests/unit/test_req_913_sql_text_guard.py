@@ -148,6 +148,7 @@ def test_each_kind_of_text_step_is_found(fixture_sites):
         ("rendered_read", "rendered-read"),
         ("tainted_regex", "regex-read"),
         ("unnamed_comment", "parse-text"),
+        ("grid_record_sql", "fstring"),
     }
 
 
@@ -160,6 +161,8 @@ def test_allowed_steps_and_non_sql_string_work_are_not_flagged(fixture_sites):
         "prose",
         "identifier",
         "tree_replace",
+        "grid_message",
+        "docstring",
         "<module>",
     ):
         assert quiet not in scopes, quiet
@@ -193,6 +196,57 @@ def test_a_removed_listed_site_fails_the_guard(found):
     )
 
 
+def test_every_non_sql_scope_names_its_language_and_why():
+    for entry in scan.NON_SQL:
+        assert entry.language in {"SPARQL", "Cypher", "Mermaid"}, entry
+        assert len(entry.why.split()) >= 5, entry
+        assert entry.kinds is None or entry.kinds <= KINDS, entry
+
+
+def test_every_non_sql_scope_still_holds_its_text():
+    """An exclusion that leaves no site unflagged is stale: remove it with the text it covered."""
+    counts = scan.non_sql_counts(ROOT)
+    stale = [e for i, e in enumerate(scan.NON_SQL) if counts[i] == 0]
+    assert not stale, stale
+
+
+# narrowed_query takes the client's statement as a tree (REQ-913), so the kind narrowing is shown
+# on a stage of the same shape: an SQL statement parsed beside the SPARQL text stays flagged.
+_KIND_STAGE = """
+def narrowed_query(query_template, sql, table, columns):
+    tree = sqlglot.parse_one(sql, read="postgres")
+    return f"SELECT * WHERE {{ {tree} }}"
+"""
+
+
+def test_sql_in_a_non_sql_scope_is_still_found():
+    """A NON_SQL entry narrowed by kind leaves the SQL in its scope flagged."""
+    sites = scan.scan_source("provisa/sparql/pushdown.py", _KIND_STAGE)
+    assert [(s.scope, s.kind) for s in sites] == [("narrowed_query", "parse-text")]
+
+
+# The live _merge_part builds its INSERT ... RETURNING as a SQLGlot tree, so the target narrowing
+# is shown on a stage of the same shape: the Cypher RETURN items assigned to ``returned`` are not
+# flagged, an SQL text in the same scope is.
+_TARGET_STAGE = """
+async def _merge_part(items, insert, needed):
+    returned = ", ".join(f"{v}.{p} AS key{i}" for i, (v, p) in enumerate(items))
+    sql = f"{insert} RETURNING {needed}"
+    return returned, sql
+"""
+
+
+def test_sql_beside_a_non_sql_target_is_still_found():
+    """A NON_SQL entry narrowed by target leaves an SQL text assigned to another name flagged."""
+    narrowed = scan.scan_source("provisa/cypher/merge_writer.py", _TARGET_STAGE)
+    unscoped = scan.scan_source("provisa/compiler/synthetic_stage.py", _TARGET_STAGE)
+    assert [(s.scope, s.kind, s.line) for s in narrowed] == [("_merge_part", "fstring", 4)]
+    assert [(s.scope, s.kind, s.line) for s in unscoped] == [
+        ("_merge_part", "fstring", 3),
+        ("_merge_part", "fstring", 4),
+    ]
+
+
 @pytest.mark.parametrize(
     ("comment", "step"),
     [
@@ -206,3 +260,59 @@ def test_a_removed_listed_site_fails_the_guard(found):
 )
 def test_the_marker_names_an_allowed_step_and_a_why(comment, step):
     assert scan.marker_step(comment) == step
+
+
+_TYPE_SPELLING_STAGE = """\
+def _decimal(precision, scale):
+    return f"decimal({min(precision, _MAX_PRECISION)},{scale})"
+
+
+def _spelled(params):
+    return f"timestamp({params[0]})"
+
+
+def _column(data_type, is_list):
+    return {"data_type": f"array({data_type})" if is_list else data_type}
+"""
+
+_TYPE_SHAPED_SQL_STAGE = """\
+def _cast(col, precision, scale):
+    return f"CAST({col} AS decimal({precision},{scale}))"
+
+
+def _array_of(inner_sql):
+    return f"array({inner_sql})"
+
+
+def _array_value(col):
+    return f"array({col})"
+
+
+def _trunc(col):
+    return f"date_trunc({col})"
+
+
+def _tainted(data_type):
+    data_type = f"SELECT {data_type}"
+    return f"array({data_type})"
+"""
+
+
+def test_a_data_type_spelling_is_not_sql_text():
+    """An f-string that spells only a data-type name with its parameters (``decimal(p,s)``,
+    ``timestamp(p)``, ``array(t)``) is a model type name, not an SQL statement."""
+    assert scan.scan_source("provisa/compiler/synthetic_stage.py", _TYPE_SPELLING_STAGE) == []
+
+
+def test_sql_built_like_a_type_spelling_is_still_found():
+    """A statement around a type spelling, a type-named call over SQL text or a value, and a
+    function call that is not a type name stay flagged."""
+    sites = scan.scan_source("provisa/compiler/synthetic_stage.py", _TYPE_SHAPED_SQL_STAGE)
+    assert [(s.scope, s.kind) for s in sites] == [
+        ("_cast", "fstring"),
+        ("_array_of", "fstring"),
+        ("_array_value", "fstring"),
+        ("_trunc", "fstring"),
+        ("_tainted", "fstring"),
+        ("_tainted", "fstring"),
+    ]

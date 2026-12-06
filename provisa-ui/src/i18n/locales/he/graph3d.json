@@ -122,6 +122,7 @@
     "openAsQueryNoSparql": "לשאילתה הזו אין צורת SPARQL.",
     "openAsQuerySparqlRoots": "כל שורש של השאילתה הזו הוא שאילתת SPARQL משלו: פתחו את ה-GraphQL כדי לקרוא אותן אחת אחת.",
     "status_approved": "מאושר",
+    "lane_entity": "ישויות",
     "lane_term": "מונחים",
     "lane_column": "עמודות",
     "lane_table": "טבלאות",

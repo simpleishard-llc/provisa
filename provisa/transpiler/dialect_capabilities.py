@@ -20,7 +20,6 @@ a plain read of one table still goes direct to it, anything more is the engine's
 
 from __future__ import annotations
 
-import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.transpiler.engine_functions import uncomputable
@@ -69,7 +68,7 @@ _JSON_AGGREGATES = frozenset({"json_agg", "jsonb_agg", "json_group_array", "json
 _JSON_OBJECTS = frozenset({"json_build_object", "jsonb_build_object", "json_object"})
 
 
-def _constructs(tree: exp.Expr, sql: str, json_path: bool) -> list[str]:
+def _constructs(tree: exp.Expr, said: str, json_path: bool) -> list[str]:
     """The constructs ``tree`` holds, in the order the list names them."""
     found: list[str] = []
 
@@ -105,7 +104,7 @@ def _constructs(tree: exp.Expr, sql: str, json_path: bool) -> list[str]:
         found.append(JSON_OBJECT)
     if json_path or has(exp.JSONExtract, exp.JSONExtractScalar):
         found.append(JSON_PATH)
-    if uncomputable(sql, "") is not None:
+    if uncomputable(said, tree, "") is not None:
         found.append(ENGINE_FUNCTION)
     if any(c.to.is_type(exp.DataType.Type.INTERVAL) for c in tree.find_all(exp.Cast)) or any(
         n.name.upper() == "AGE" for n in tree.find_all(exp.Anonymous)
@@ -113,18 +112,18 @@ def _constructs(tree: exp.Expr, sql: str, json_path: bool) -> list[str]:
         found.append(DURATION)
     from provisa.vector.similarity import mentions
 
-    if mentions(sql):
+    if mentions(said):
         found.append(SIMILARITY)
     return found
 
 
-def unsupported(sql: str, dialect: str, *, json_path: bool = False) -> str | None:
-    """The first construct ``sql`` (PostgreSQL-dialect text) holds that a source of ``dialect``
-    does not run, or None. ``json_path``: the statement extracts JSON paths (the compiler says
-    so for a path column it lowered)."""
+def unsupported(said: str, tree: exp.Expr, dialect: str, *, json_path: bool = False) -> str | None:
+    """The first construct the statement ``tree`` (``said`` its PostgreSQL-dialect text, read only
+    by walk tests) holds that a source of ``dialect`` does not run, or None. ``json_path``: the
+    statement extracts JSON paths (the compiler says so for a path column it lowered). The tree
+    is read, never changed (REQ-913)."""
     supported = CAPABILITIES.get(dialect, frozenset())
-    tree = sqlglot.parse_one(sql, read="postgres")
-    for construct in _constructs(tree, sql, json_path):
+    for construct in _constructs(tree, said, json_path):
         if construct not in supported:
             return construct
     return None

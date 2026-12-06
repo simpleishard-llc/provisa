@@ -18,19 +18,45 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import re
+
 import pytest
 import sqlglot
 
-from provisa.mv.bitemporal import MODE_DELTA, BitemporalSpec, append_sql, create_sql
+from datetime import datetime
+
+import sqlglot.expressions as exp
+
+from provisa.mv.bitemporal import (
+    MODE_DELTA,
+    BitemporalSpec,
+    append_trees,
+    create_tree,
+    timestamp_node,
+)
 from provisa.mv.refresh import _probe_source_count
 from provisa.mv.store_shape import output_columns, shape_probe
 from provisa.transpiler import pg_forms_geometric as geometric
-from provisa.transpiler.pg_forms_geometric import around, routines_apart
-from provisa.transpiler.transpile import transpile, transpile_to_trino
+from provisa.transpiler.pg_forms_geometric import RoutinesHead, around, routines_apart
+from provisa.transpiler.transpile import transpile, transpile_to_trino, trino_lowered, written
 
 _CLOSE_SB = "SELECT close_sb('[(1,2),(3,4)]'::lseg, '(5,5),(0,0)'::box) AS v"
 _SQL = transpile(_CLOSE_SB, "trino", generated=False)
 _HEAD, _STATEMENT = routines_apart(_SQL)
+#: The same statement as the Trino backend's physical tree, headed by its writer node (REQ-913).
+_TREE = RoutinesHead(this=trino_lowered(_CLOSE_SB, generated=False, utc_wall={}))
+_TREE_HEAD, _TREE_STATEMENT = routines_apart(written(_TREE.copy(), "trino"))
+_LOG = exp.to_table("mv_t")
+_NOW = timestamp_node(datetime(2026, 1, 1))
+
+
+def _tree_kept(statement: str, before: str = "") -> str:
+    """What follows the tree's head in ``statement``, which holds it once, right after
+    ``before``."""
+    assert statement.startswith(before + _TREE_HEAD), statement[:300]
+    rest = statement[len(before + _TREE_HEAD) :]
+    assert "FUNCTION pg_geo_" not in rest, rest[:300]
+    return rest
 
 
 def _kept(written: str, before: str = "") -> str:
@@ -67,7 +93,7 @@ def test_a_statement_of_no_routine_is_wrapped_as_it_is(sql: str):
 def test_transpile_to_trino_keeps_each_routine_as_written():
     written = transpile_to_trino(_CLOSE_SB, generated=False)
     _kept(written)
-    for name in geometric._CALLED.findall(_HEAD):
+    for name in re.findall(r"\b(pg_geo_\w+)\s*\(", _HEAD):
         assert geometric.ROUTINES[name.lower()][0] in written, name
 
 
@@ -80,16 +106,24 @@ def test_the_trino_backend_keeps_the_head(monkeypatch):
     _kept(TrinoBackend(build_trino_engine()).transpile_physical(_CLOSE_SB, generated=False))
 
 
+def test_the_physical_tree_heads_its_statement_with_its_routines():
+    assert _TREE_HEAD == _HEAD and _TREE_STATEMENT.startswith("SELECT CASE WHEN ")
+
+
 def test_a_zero_row_probe_keeps_the_head():
-    assert _kept(shape_probe(_SQL)) == f"SELECT * FROM ({_STATEMENT}) AS _shape LIMIT 0"
+    probe = written(shape_probe(_TREE), "trino")
+    assert _tree_kept(probe) == f"SELECT * FROM ({_TREE_STATEMENT}) AS _shape LIMIT 0"
 
 
 class _Engine:
-    """An engine that records what it is asked to run."""
+    """An engine that records what it is asked to run, each tree written once in Trino's SQL."""
 
     def __init__(self) -> None:
         self.ran: list[str] = []
         self.engine = SimpleNamespace(dialect="trino")
+
+    def render(self, tree) -> str:
+        return written(tree, "trino")
 
     async def execute_engine(self, sql: str, authorization=None):
         self.ran.append(sql)
@@ -99,29 +133,41 @@ class _Engine:
 @pytest.mark.asyncio
 async def test_the_count_probe_keeps_the_head():
     engine = _Engine()
-    assert await _probe_source_count(engine, _SQL) == 2
-    assert _kept(engine.ran[0]) == f"SELECT COUNT(*) FROM ({_STATEMENT}) _probe"
+    assert await _probe_source_count(engine, _TREE) == 2
+    assert _tree_kept(engine.ran[0]) == f"SELECT COUNT(*) FROM ({_TREE_STATEMENT}) AS _probe"
 
 
 @pytest.mark.asyncio
 async def test_the_store_shape_probe_keeps_the_head():
     engine = _Engine()
-    await output_columns(engine, _SQL, authorization=None)
-    assert _kept(engine.ran[0]) == f"SELECT * FROM ({_STATEMENT}) AS _mv_probe LIMIT 0"
+    await output_columns(engine, _TREE, authorization=None)
+    assert _tree_kept(engine.ran[0]) == f"SELECT * FROM ({_TREE_STATEMENT}) AS _mv_probe LIMIT 0"
 
 
 def test_a_bitemporal_create_keeps_the_head_after_as():
-    written = create_sql("mv_t", _SQL, BitemporalSpec(key=("v",)), "TIMESTAMP '2026-01-01'")
-    assert f"FROM ({_STATEMENT}) _s" in _kept(written, "CREATE TABLE mv_t AS ")
+    created = written(create_tree(_LOG, _TREE, BitemporalSpec(key=("v",)), _NOW), "trino")
+    assert f"FROM ({_TREE_STATEMENT}) AS _s" in _tree_kept(created, "CREATE TABLE mv_t AS ")
 
 
 def test_a_snapshot_append_keeps_the_head_after_its_columns():
-    [written] = append_sql("mv_t", _SQL, BitemporalSpec(key=("v",)), ["v"], "now()", "trino")
-    assert _STATEMENT in _kept(written, 'INSERT INTO mv_t ("v", "sys_recorded_at") ')
+    [appended] = append_trees(_LOG, _TREE, BitemporalSpec(key=("v",)), ["v"], _NOW)
+    statement = written(appended, "trino")
+    assert _TREE_STATEMENT in _tree_kept(statement, 'INSERT INTO mv_t ("v", "sys_recorded_at") ')
 
 
 def test_each_delta_append_keeps_the_head_after_its_columns():
     spec = BitemporalSpec(key=("v",), mode=MODE_DELTA)
-    upserts, tombstones = append_sql("mv_t", _SQL, spec, ["v"], "now()", "trino")
-    assert _STATEMENT in _kept(upserts, 'INSERT INTO mv_t ("v", "sys_recorded_at", "sys_op") ')
-    assert _STATEMENT in _kept(tombstones, 'INSERT INTO mv_t ("v", "sys_recorded_at", "sys_op") ')
+    upserts, tombstones = (
+        written(s, "trino") for s in append_trees(_LOG, _TREE, spec, ["v"], _NOW)
+    )
+    columns = 'INSERT INTO mv_t ("v", "sys_recorded_at", "sys_op") '
+    assert _TREE_STATEMENT in _tree_kept(upserts, columns)
+    assert _TREE_STATEMENT in _tree_kept(tombstones, columns)
+
+
+def test_a_built_tree_is_never_changed_by_a_statement_over_it():
+    """REQ-913: a writer embeds a copy of the build's tree (``store_sql.beneath_head``)."""
+    before = _TREE.sql(dialect="trino")
+    create_tree(_LOG, _TREE, BitemporalSpec(key=("v",)), _NOW)
+    append_trees(_LOG, _TREE, BitemporalSpec(key=("v",), mode=MODE_DELTA), ["v"], _NOW)
+    assert _TREE.parent is None and _TREE.sql(dialect="trino") == before

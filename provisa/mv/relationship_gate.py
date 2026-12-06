@@ -89,6 +89,8 @@ def extract_join_deps(view_sql: str, dialect: str | None = None) -> list[JoinDep
     and the determinism/registration checks elsewhere reject it. Deduplicated, order-stable.
     """
     try:
+        # REQ-913: admin-rule the view definition an administrator wrote, read by the publish
+        # gate and the retire check; no pipeline stage wrote it.
         statement = sqlglot.parse_one(view_sql, dialect=dialect)
     except SqlglotError:
         return []

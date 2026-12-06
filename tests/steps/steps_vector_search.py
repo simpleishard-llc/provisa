@@ -11,6 +11,7 @@ source capability auto-detection, and REQ-423 cosine_similarity UDF."""
 
 from __future__ import annotations
 
+import sqlglot
 import asyncio
 import types
 
@@ -522,8 +523,9 @@ def compile_for_native_source(shared_data):
     shared_data["snowflake_sql"] = transpile(governed, "snowflake", generated=False)
     # REQ-863 dialect_supports: a source whose dialect lacks the call fails the gate, and the
     # statement routes to the engine.
-    shared_data["mysql_to_engine"] = unsupported(governed, "mysql") == SIMILARITY
-    shared_data["pg_to_engine"] = unsupported(governed, "postgres") is not None
+    tree = sqlglot.parse_one(governed, read="postgres")
+    shared_data["mysql_to_engine"] = unsupported(governed, tree, "mysql") == SIMILARITY
+    shared_data["pg_to_engine"] = unsupported(governed, tree, "postgres") is not None
     shared_data["engine_sql"] = transpile(governed, "duckdb", generated=False)
 
 

@@ -954,39 +954,39 @@ views:
   - {name: missed_by_hub, data_type: boolean, description: Whether the answer through the hub alone left it out, visible_to: [data_steward, customer_success]}
 relationships:
 # Inside each system: its own records' links.
-- {id: opportunity-to-account, relation_kind: association, alias: RENEWS, cardinality: many-to-one, source_table_id: opportunities, source_column: AccountId, target_table_id: accounts, target_column: Id}
-- {id: incident-to-company, relation_kind: association, alias: RAISED_BY, graphql_alias: coreCompany, cardinality: many-to-one, source_table_id: incidents, source_column: company, target_table_id: companies, target_column: sys_id}
-- {id: invoice-to-customer, relation_kind: association, alias: BILLS, graphql_alias: billedCustomer, cardinality: many-to-one, source_table_id: invoices, source_column: customer, target_table_id: stripe_customers, target_column: id}
+- {id: opportunity-to-account, relation_kind: related, alias: RENEWS, cardinality: many-to-one, source_table_id: opportunities, source_column: AccountId, target_table_id: accounts, target_column: Id}
+- {id: incident-to-company, relation_kind: related, alias: RAISED_BY, graphql_alias: coreCompany, cardinality: many-to-one, source_table_id: incidents, source_column: company, target_table_id: companies, target_column: sys_id}
+- {id: invoice-to-customer, relation_kind: related, alias: BILLS, graphql_alias: billedCustomer, cardinality: many-to-one, source_table_id: invoices, source_column: customer, target_table_id: stripe_customers, target_column: id}
 # An incident's fix: the Jira bug its correlation id names.
-- {id: incident-to-bug, relation_kind: association, alias: FIXED_BY, cardinality: many-to-one, source_table_id: incidents, source_column: correlation_id, target_table_id: bugs, target_column: key}
+- {id: incident-to-bug, relation_kind: related, alias: FIXED_BY, cardinality: many-to-one, source_table_id: incidents, source_column: correlation_id, target_table_id: bugs, target_column: key}
 # Hub and spoke: each system's id relates to the hub's crosswalk, the crosswalk to its master.
-- {id: link-to-master, relation_kind: association, alias: OF_CUSTOMER, cardinality: many-to-one, source_table_id: xref, source_column: master_id, target_table_id: master_customer, target_column: master_id}
-- {id: link-to-account, relation_kind: association, alias: IS_ACCOUNT, cardinality: many-to-one, source_table_id: xref, source_column: system_key, target_table_id: accounts, target_column: Id}
-- {id: link-to-company, relation_kind: association, alias: IS_COMPANY, cardinality: many-to-one, source_table_id: xref, source_column: system_key, target_table_id: companies, target_column: sys_id}
-- {id: link-to-stripe-customer, relation_kind: association, alias: IS_BILLED_AS, cardinality: many-to-one, source_table_id: xref, source_column: system_key, target_table_id: stripe_customers, target_column: id}
-- {id: bug-to-link, relation_kind: association, alias: FOR_CUSTOMER, cardinality: many-to-one, source_table_id: bugs, source_column: customer, target_table_id: xref, target_column: system_key}
+- {id: link-to-master, relation_kind: related, alias: OF_CUSTOMER, cardinality: many-to-one, source_table_id: xref, source_column: master_id, target_table_id: master_customer, target_column: master_id}
+- {id: link-to-account, relation_kind: related, alias: IS_ACCOUNT, cardinality: many-to-one, source_table_id: xref, source_column: system_key, target_table_id: accounts, target_column: Id}
+- {id: link-to-company, relation_kind: related, alias: IS_COMPANY, cardinality: many-to-one, source_table_id: xref, source_column: system_key, target_table_id: companies, target_column: sys_id}
+- {id: link-to-stripe-customer, relation_kind: related, alias: IS_BILLED_AS, cardinality: many-to-one, source_table_id: xref, source_column: system_key, target_table_id: stripe_customers, target_column: id}
+- {id: bug-to-link, relation_kind: related, alias: FOR_CUSTOMER, cardinality: many-to-one, source_table_id: bugs, source_column: customer, target_table_id: xref, target_column: system_key}
 # The check's findings, to the hub's master they question.
-- {id: finding-to-master, relation_kind: association, alias: QUESTIONS, cardinality: many-to-one, source_table_id: view_hub_findings, source_column: hub_master_id, target_table_id: master_customer, target_column: master_id}
+- {id: finding-to-master, relation_kind: related, alias: QUESTIONS, cardinality: many-to-one, source_table_id: view_hub_findings, source_column: hub_master_id, target_table_id: master_customer, target_column: master_id}
 # What the views join along. The hub's crosswalk to itself (the records of one master) and to each
 # system's id for a customer, as each system's records name it.
-- {id: link-to-link, relation_kind: association, alias: SAME_CUSTOMER, cardinality: one-to-many, source_table_id: xref, source_column: master_id, target_table_id: xref, target_column: master_id}
-- {id: incident-to-link, relation_kind: association, alias: RAISED_BY_CUSTOMER, cardinality: many-to-one, source_table_id: incidents, source_column: company, target_table_id: xref, target_column: system_key}
-- {id: invoice-to-link, relation_kind: association, alias: BILLS_CUSTOMER, cardinality: many-to-one, source_table_id: invoices, source_column: customer, target_table_id: xref, target_column: system_key}
+- {id: link-to-link, relation_kind: related, alias: SAME_CUSTOMER, cardinality: one-to-many, source_table_id: xref, source_column: master_id, target_table_id: xref, target_column: master_id}
+- {id: incident-to-link, relation_kind: related, alias: RAISED_BY_CUSTOMER, cardinality: many-to-one, source_table_id: incidents, source_column: company, target_table_id: xref, target_column: system_key}
+- {id: invoice-to-link, relation_kind: related, alias: BILLS_CUSTOMER, cardinality: many-to-one, source_table_id: invoices, source_column: customer, target_table_id: xref, target_column: system_key}
 # The check's rules: records sharing a domain or a normalised name.
-- {id: same-domain, relation_kind: association, alias: SAME_DOMAIN, graphql_alias: sameDomainRecords, cardinality: one-to-many, source_table_id: view_system_records, source_column: domain, target_table_id: view_system_records, target_column: domain}
-- {id: same-name, relation_kind: association, alias: SAME_NAME, graphql_alias: sameNameRecords, cardinality: one-to-many, source_table_id: view_system_records, source_column: normalised_name, target_table_id: view_system_records, target_column: normalised_name}
+- {id: same-domain, relation_kind: related, alias: SAME_DOMAIN, graphql_alias: sameDomainRecords, cardinality: one-to-many, source_table_id: view_system_records, source_column: domain, target_table_id: view_system_records, target_column: domain}
+- {id: same-name, relation_kind: related, alias: SAME_NAME, graphql_alias: sameNameRecords, cardinality: one-to-many, source_table_id: view_system_records, source_column: normalised_name, target_table_id: view_system_records, target_column: normalised_name}
 - {id: hub-link-to-record, relation_kind: identity, alias: LINKS_RECORD, cardinality: one-to-one, source_table_id: xref, source_column: system_key, target_table_id: view_system_records, target_column: system_key}
 # The crosswalk: each record to its anchor account, the records of one anchor, the master built
 # on it, and the hub's links it checks.
-- {id: crosswalk-to-anchor, relation_kind: association, alias: ANCHORED_ON, cardinality: many-to-one, source_table_id: view_crosswalk, source_column: anchor_account_id, target_table_id: accounts, target_column: Id}
-- {id: crosswalk-same-anchor, relation_kind: association, alias: SAME_ANCHOR, cardinality: one-to-many, source_table_id: view_crosswalk, source_column: anchor_account_id, target_table_id: view_crosswalk, target_column: anchor_account_id}
+- {id: crosswalk-to-anchor, relation_kind: related, alias: ANCHORED_ON, cardinality: many-to-one, source_table_id: view_crosswalk, source_column: anchor_account_id, target_table_id: accounts, target_column: Id}
+- {id: crosswalk-same-anchor, relation_kind: related, alias: SAME_ANCHOR, cardinality: one-to-many, source_table_id: view_crosswalk, source_column: anchor_account_id, target_table_id: view_crosswalk, target_column: anchor_account_id}
 - {id: crosswalk-to-stripe-customer, relation_kind: identity, alias: MATCHES_BILLED, cardinality: one-to-one, source_table_id: view_crosswalk, source_column: system_key, target_table_id: stripe_customers, target_column: id}
-- {id: master-to-crosswalk, relation_kind: association, alias: GROUPS, cardinality: one-to-many, source_table_id: view_master, source_column: anchor_account_id, target_table_id: view_crosswalk, target_column: anchor_account_id}
+- {id: master-to-crosswalk, relation_kind: related, alias: GROUPS, cardinality: one-to-many, source_table_id: view_master, source_column: anchor_account_id, target_table_id: view_crosswalk, target_column: anchor_account_id}
 - {id: crosswalk-to-link, relation_kind: identity, alias: CHECKS, graphql_alias: hubLink, cardinality: one-to-one, source_table_id: view_crosswalk, source_column: system_key, target_table_id: xref, target_column: system_key}
-- {id: anchor-to-link, relation_kind: association, alias: ANCHOR_LINK, graphql_alias: anchorHubLink, cardinality: many-to-one, source_table_id: view_crosswalk, source_column: anchor_account_id, target_table_id: xref, target_column: system_key}
+- {id: anchor-to-link, relation_kind: related, alias: ANCHOR_LINK, graphql_alias: anchorHubLink, cardinality: many-to-one, source_table_id: view_crosswalk, source_column: anchor_account_id, target_table_id: xref, target_column: system_key}
 # The corrected crosswalk, joined as the hub's is.
-- {id: corrected-same-customer, relation_kind: association, alias: SAME_CORRECTED_CUSTOMER, cardinality: one-to-many, source_table_id: view_hub_corrected, source_column: master_id, target_table_id: view_hub_corrected, target_column: master_id}
+- {id: corrected-same-customer, relation_kind: related, alias: SAME_CORRECTED_CUSTOMER, cardinality: one-to-many, source_table_id: view_hub_corrected, source_column: master_id, target_table_id: view_hub_corrected, target_column: master_id}
 - {id: corrected-to-account, relation_kind: identity, alias: CORRECTED_ACCOUNT, cardinality: one-to-one, source_table_id: view_hub_corrected, source_column: system_key, target_table_id: accounts, target_column: Id}
-- {id: incident-to-corrected, relation_kind: association, alias: RAISED_BY_CORRECTED, cardinality: many-to-one, source_table_id: incidents, source_column: company, target_table_id: view_hub_corrected, target_column: system_key}
-- {id: bug-to-corrected, relation_kind: association, alias: FOR_CORRECTED, cardinality: many-to-one, source_table_id: bugs, source_column: customer, target_table_id: view_hub_corrected, target_column: system_key}
-- {id: invoice-to-corrected, relation_kind: association, alias: BILLS_CORRECTED, cardinality: many-to-one, source_table_id: invoices, source_column: customer, target_table_id: view_hub_corrected, target_column: system_key}
+- {id: incident-to-corrected, relation_kind: related, alias: RAISED_BY_CORRECTED, cardinality: many-to-one, source_table_id: incidents, source_column: company, target_table_id: view_hub_corrected, target_column: system_key}
+- {id: bug-to-corrected, relation_kind: related, alias: FOR_CORRECTED, cardinality: many-to-one, source_table_id: bugs, source_column: customer, target_table_id: view_hub_corrected, target_column: system_key}
+- {id: invoice-to-corrected, relation_kind: related, alias: BILLS_CORRECTED, cardinality: many-to-one, source_table_id: invoices, source_column: customer, target_table_id: view_hub_corrected, target_column: system_key}

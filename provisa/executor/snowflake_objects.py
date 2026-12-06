@@ -22,6 +22,8 @@ Each statement names its object as an identifier, and only an object SHOW has ju
 
 from __future__ import annotations
 
+from provisa.transpiler.bind_style import BoundStatement
+
 from dataclasses import dataclass
 
 import sqlglot.expressions as exp
@@ -79,16 +81,17 @@ async def _execute(pool, source_id: str, sql: str, operation: str) -> QueryResul
     from provisa.executor.source_operation import _refused
 
     try:
-        return await pool.execute(source_id, sql)
+        return await pool.execute(source_id, BoundStatement.native(sql))
     except connector_error() as exc:
         raise _refused(source_id, operation, None, str(exc)) from exc
 
 
 async def _show(pool, source_id: str, what: str, schema_name: str) -> list[dict]:
     """Each object of a SHOW statement, its columns by lower-case name."""
-    result = await _execute(
-        pool, source_id, f"SHOW {what} IN SCHEMA {_schema(schema_name)}", f"SHOW {what}"
+    show = exp.Show(
+        this=what, scope_kind="SCHEMA", scope=exp.to_identifier(schema_name, quoted=True)
     )
+    result = await _execute(pool, source_id, show.sql(dialect=SNOWFLAKE), f"SHOW {what}")
     names = [c.lower() for c in result.column_names]
     return [dict(zip(names, row, strict=True)) for row in result.rows]
 

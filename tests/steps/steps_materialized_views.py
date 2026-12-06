@@ -23,7 +23,7 @@ from pytest_bdd import given, scenario, then, when
 from provisa.compiler.sql_gen import ColumnRef, CompiledQuery
 from provisa.mv.models import JoinPattern, MVDefinition, MVStatus, TableIdentity
 from provisa.compiler.sql_types import CompilationContext, TableMeta
-from provisa.mv.view_reinject import reinject
+from tests.sql_text import reinject
 
 
 # ---------------------------------------------------------------------------

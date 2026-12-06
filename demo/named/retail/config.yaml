@@ -400,12 +400,12 @@ views:
   - {name: table_name, data_type: varchar, description: The table it is in, visible_to: [data_steward, dpo]}
   - {name: row_key, data_type: integer, description: The row's key there, visible_to: [data_steward, dpo]}
 relationships:
-- {id: eu-order-customer, relation_kind: association, alias: PLACED_BY, graphql_alias: customer, cardinality: many-to-one, source_table_id: eu_orders, source_column: customer_id, target_table_id: eu_customers, target_column: customer_id}
-- {id: us-order-customer, relation_kind: association, alias: PLACED_BY, graphql_alias: customer, cardinality: many-to-one, source_table_id: us_orders, source_column: customer_id, target_table_id: us_customers, target_column: customer_id}
-- {id: eu-mail-sender, relation_kind: association, alias: SENT_BY, graphql_alias: sender, cardinality: many-to-one, source_table_id: eu_outbound_mail, source_column: staff_id, target_table_id: eu_staff, target_column: staff_id}
-- {id: request-eu-customer, relation_kind: association, alias: ASKS_ABOUT_EU, graphql_alias: eu_customers, cardinality: one-to-many, source_table_id: subject_requests, source_column: email, target_table_id: eu_customers, target_column: email}
-- {id: request-us-customer, relation_kind: association, alias: ASKS_ABOUT_US, graphql_alias: us_customers, cardinality: one-to-many, source_table_id: subject_requests, source_column: email, target_table_id: us_customers, target_column: email}
-- {id: eu-order-store, relation_kind: association, alias: PLACED_IN, graphql_alias: store, cardinality: many-to-one, source_table_id: eu_orders, source_column: store_id, target_table_id: stores, target_column: store_id}
-- {id: us-order-store, relation_kind: association, alias: PLACED_IN, graphql_alias: store, cardinality: many-to-one, source_table_id: us_orders, source_column: store_id, target_table_id: stores, target_column: store_id}
-- {id: eu-order-product, relation_kind: association, alias: OF, graphql_alias: product, cardinality: many-to-one, source_table_id: eu_orders, source_column: product_id, target_table_id: products, target_column: product_id}
-- {id: us-order-product, relation_kind: association, alias: OF, graphql_alias: product, cardinality: many-to-one, source_table_id: us_orders, source_column: product_id, target_table_id: products, target_column: product_id}
+- {id: eu-order-customer, relation_kind: related, alias: PLACED_BY, graphql_alias: customer, cardinality: many-to-one, source_table_id: eu_orders, source_column: customer_id, target_table_id: eu_customers, target_column: customer_id}
+- {id: us-order-customer, relation_kind: related, alias: PLACED_BY, graphql_alias: customer, cardinality: many-to-one, source_table_id: us_orders, source_column: customer_id, target_table_id: us_customers, target_column: customer_id}
+- {id: eu-mail-sender, relation_kind: related, alias: SENT_BY, graphql_alias: sender, cardinality: many-to-one, source_table_id: eu_outbound_mail, source_column: staff_id, target_table_id: eu_staff, target_column: staff_id}
+- {id: request-eu-customer, relation_kind: related, alias: ASKS_ABOUT_EU, graphql_alias: eu_customers, cardinality: one-to-many, source_table_id: subject_requests, source_column: email, target_table_id: eu_customers, target_column: email}
+- {id: request-us-customer, relation_kind: related, alias: ASKS_ABOUT_US, graphql_alias: us_customers, cardinality: one-to-many, source_table_id: subject_requests, source_column: email, target_table_id: us_customers, target_column: email}
+- {id: eu-order-store, relation_kind: related, alias: PLACED_IN, graphql_alias: store, cardinality: many-to-one, source_table_id: eu_orders, source_column: store_id, target_table_id: stores, target_column: store_id}
+- {id: us-order-store, relation_kind: related, alias: PLACED_IN, graphql_alias: store, cardinality: many-to-one, source_table_id: us_orders, source_column: store_id, target_table_id: stores, target_column: store_id}
+- {id: eu-order-product, relation_kind: related, alias: OF, graphql_alias: product, cardinality: many-to-one, source_table_id: eu_orders, source_column: product_id, target_table_id: products, target_column: product_id}
+- {id: us-order-product, relation_kind: related, alias: OF, graphql_alias: product, cardinality: many-to-one, source_table_id: us_orders, source_column: product_id, target_table_id: products, target_column: product_id}

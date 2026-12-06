@@ -40,10 +40,14 @@ from datetime import UTC, date, datetime
 
 from sqlalchemy import and_, delete as _delete, func, insert, or_, select, update
 
+from provisa.core.term_edge_proposals import CONFIRMED, PROPOSED, REJECTED, proposals
+
 from provisa.core.glossary import (
     GROUNDED,
     NOT_GROUNDED,
     TERM_EDGE_TYPES,
+    ALIASED_EDGE_TYPES,
+    edge_alias_refusal,
     AgentView,
     agent_view,
     approvals_that_ground,
@@ -74,6 +78,11 @@ from provisa.core.schema_org import (
     table_columns,
     tag_assignments,
 )
+
+#: REQ-2281 rule 2 (amended 2026-12-03): a term edge states its relationship once a steward
+#: confirmed it; a proposed edge (a table relationship's kind proposed it) is shown on the term
+#: edge list for confirming and is read nowhere else.
+_CONFIRMED = glossary_term_edges.c.status == CONFIRMED
 
 log = logging.getLogger(__name__)
 
@@ -540,10 +549,13 @@ async def _undeclared_references(
         )
     ).fetchall()
     by_concept: dict[str, list[tuple[str, int]]] = {}
+    concepts = set(wanted.values())
     for t in tables:
+        concept = table_concept(t.alias or t.table_name)
+        if concept not in concepts:
+            continue  # asks ``assume`` only of the tables it reads (class_tables relies on it)
         class_id = assume[t.id] if t.id in assume else t.class_term_id
         if class_id is not None:
-            concept = table_concept(t.alias or t.table_name)
             by_concept.setdefault(concept, []).append((t.domain_id, class_id))
     for col, concept in wanted.items():
         if col in out:
@@ -694,16 +706,43 @@ async def _table_domain(conn: "Connection", table_id: int) -> str:
     return row.domain_id
 
 
+async def _unclassed_keyed(conn: "Connection", concept: str, domain: str) -> set[int]:
+    """The keyed tables of ``concept`` in ``domain`` with no Class term: each derives the
+    concept's draft Class on its own sync (REQ-2141)."""
+    rows = (
+        await conn.execute_core(
+            select(
+                registered_tables.c.id, registered_tables.c.alias, registered_tables.c.table_name
+            ).where(
+                registered_tables.c.domain_id == domain,
+                registered_tables.c.class_term_id.is_(None),
+            )
+        )
+    ).fetchall()
+    return {
+        r.id
+        for r in rows
+        if table_concept(r.alias or r.table_name) == concept and await table_key(conn, r.id)
+    }
+
+
 async def _derive_class(conn: "Connection", table_id: int, concept: str, domain: str) -> int | None:
     """Ground a keyed table in a draft Class term named for its concept (REQ-2141): the term of
     that name when it holds no non-key column ref (it may already ground other tables of the same
     concept), else a new one. None -- no draft -- when the concept is already a Property with
     non-key refs; the class_and_attribute finding reports that table. ``domain`` is the table's
-    (REQ-1591)."""
+    (REQ-1591).
+
+    Every other keyed table of the concept in ``domain`` that has no Class yet derives this same
+    term (tables of one concept share one term), so the refs their keys hold are the Class's keys,
+    not non-key refs: a key a table gained after its first sync (assignments_by_breed.id, landed on
+    "assignment" before it was a key) does not stop the concept becoming the Class."""
     held = await _derivation_target(conn, concept, domain)
     if held is None:
         term_id = await _find_or_create_term(conn, concept, domain)
-    elif await _non_key_refs(conn, held, also_grounding=table_id):
+    elif await _non_key_refs(
+        conn, held, also_grounding={table_id} | await _unclassed_keyed(conn, concept, domain)
+    ):
         return None
     else:
         term_id = held
@@ -743,6 +782,17 @@ async def rehome_keys(
         for c in columns
         if (found := key_word(c.alias or c.column_name)) is not None and found.concept in concepts
     }
+    # REQ-2141: a relationship keys its target (relationship.upsert marks the target column the
+    # primary key), so a table its first sync found unkeyed -- employees, keyed only by
+    # assignments.employee_id -- derives its draft Class here, as its sync would have.
+    for table_id in sorted(tables):
+        if await _class_term_of(conn, table_id) is None and await table_key(conn, table_id):
+            await _derive_class(
+                conn,
+                table_id,
+                await _concept_of(conn, table_id),
+                await _table_domain(conn, table_id),
+            )
     domains_before = await term_domains(conn)
     graph = await _load_graph(conn)
     left: set[int] = set()
@@ -1141,7 +1191,7 @@ async def _load_graph(conn: "Connection") -> _TermGraph:
                 glossary_term_edges.c.from_term_id,
                 glossary_term_edges.c.to_term_id,
                 glossary_term_edges.c.rel_type,
-            )
+            ).where(_CONFIRMED)
         )
     ).fetchall()
     expert_rows = (
@@ -1348,7 +1398,7 @@ async def list_terms(
     related_rows = (
         await conn.execute_core(
             select(glossary_term_edges.c.from_term_id, glossary_term_edges.c.to_term_id).where(
-                glossary_term_edges.c.rel_type == "RELATED_TO"
+                (glossary_term_edges.c.rel_type == "RELATED_TO") & _CONFIRMED
             )
         )
     ).fetchall()
@@ -1454,6 +1504,8 @@ async def get_term(conn: "Connection", term_id: int) -> dict | None:
             select(
                 glossary_term_edges.c.to_term_id.label("term_id"),
                 glossary_term_edges.c.rel_type,
+                glossary_term_edges.c.alias,  # REQ-2281 rule 3
+                glossary_term_edges.c.status,  # REQ-2281 rule 2: proposed or confirmed
                 other.c.name,
             )
             .join(other, glossary_term_edges.c.to_term_id == other.c.id)
@@ -1465,6 +1517,8 @@ async def get_term(conn: "Connection", term_id: int) -> dict | None:
             select(
                 glossary_term_edges.c.from_term_id.label("term_id"),
                 glossary_term_edges.c.rel_type,
+                glossary_term_edges.c.alias,  # REQ-2281 rule 3
+                glossary_term_edges.c.status,  # REQ-2281 rule 2: proposed or confirmed
                 other.c.name,
             )
             .join(other, glossary_term_edges.c.from_term_id == other.c.id)
@@ -1477,8 +1531,16 @@ async def get_term(conn: "Connection", term_id: int) -> dict | None:
     def edge(r: Any) -> dict:
         return {**r._mapping, "domains": sorted(scopes.get(r.term_id, set()))}
 
-    term["edges_out"] = [edge(r) for r in outgoing]
-    term["edges_in"] = [edge(r) for r in incoming]
+    # REQ-2281 rule 2: a rejected edge is read nowhere but the term's rejected list, each with the
+    # side this term is on, from which a steward restores it to a proposal.
+    term["edges_out"] = [edge(r) for r in outgoing if r.status != REJECTED]
+    term["edges_in"] = [edge(r) for r in incoming if r.status != REJECTED]
+    term["edges_rejected"] = [
+        edge(r) | {"direction": side}
+        for side, rows in (("out", outgoing), ("in", incoming))
+        for r in rows
+        if r.status == REJECTED and not (side == "in" and r.term_id == term_id)
+    ]
     experts = (
         await conn.execute_core(
             select(glossary_term_experts.c.user_id, glossary_term_experts.c.kind)
@@ -2022,6 +2084,15 @@ async def _mark_retired(
         )
     )
     await conn.execute_core(as_delete(stmt) if deleted else stmt)
+    # REQ-2281 (amended 2026-12-03, AN ENTITY IS A PROPERTY OF ITS TERM): retiring or deleting a
+    # term takes its entity with it, retired with the same who, when and why.
+    from provisa.core.schema_org import entities
+
+    await conn.execute_core(
+        update(entities)
+        .where((entities.c.term_id == term_id) & entities.c.retired.is_(False))
+        .values(retired=True, status_reason=reason, status_by=by, status_at=func.now())
+    )
     if successor is not None:
         await add_edge(conn, successor, term_id, "REPLACES")
     model_change.name(  # REQ-1524
@@ -2293,21 +2364,35 @@ async def command_column_terms(conn: "Connection", command_name: str) -> dict[st
 
 
 async def term_edges(conn: "Connection") -> list[tuple[int, int, str]]:  # REQ-2135
-    """Every edge between terms: (from term id, to term id, relationship type)."""
+    """Every confirmed edge between terms: (from term id, to term id, relationship type). A
+    proposed edge (REQ-2281 rule 2) states nothing until a steward confirms it."""
     rows = await conn.execute_core(
         select(
             glossary_term_edges.c.from_term_id,
             glossary_term_edges.c.to_term_id,
             glossary_term_edges.c.rel_type,
-        )
+        ).where(_CONFIRMED)
     )
     return [(r.from_term_id, r.to_term_id, r.rel_type) for r in rows.fetchall()]
 
 
-async def add_edge(conn: "Connection", from_term_id: int, to_term_id: int, rel_type: str) -> None:
+async def add_edge(
+    conn: "Connection",
+    from_term_id: int,
+    to_term_id: int,
+    rel_type: str,
+    alias: str | None = None,
+) -> None:
+    """Add (or restate) the edge, confirmed: a person stating an edge confirms it, a proposed one
+    included (REQ-2281 rule 2). ``alias`` is its optional entity edge name (REQ-2281 rule 3). Only
+    a PART_OF or RELATED_TO edge may relate a term to itself: a hierarchy or relation within one
+    concept (a subsidiary of a party), which entity edges are read from (REQ-2281 rule 3)."""
     if rel_type not in TERM_EDGE_TYPES:
         raise ValueError(f"rel_type must be one of {TERM_EDGE_TYPES}")
-    if from_term_id == to_term_id:
+    refused = edge_alias_refusal(rel_type, alias)
+    if refused is not None:
+        raise ValueError(refused)
+    if from_term_id == to_term_id and rel_type not in ALIASED_EDGE_TYPES:
         raise ValueError("a term cannot relate to itself")
     for tid in (from_term_id, to_term_id):
         exists = (
@@ -2317,11 +2402,158 @@ async def add_edge(conn: "Connection", from_term_id: int, to_term_id: int, rel_t
             raise ValueError(f"term {tid} does not exist")
     await conn.upsert(
         glossary_term_edges,
-        {"from_term_id": from_term_id, "to_term_id": to_term_id, "rel_type": rel_type},
+        {
+            "from_term_id": from_term_id,
+            "to_term_id": to_term_id,
+            "rel_type": rel_type,
+            "alias": alias,
+            "status": CONFIRMED,
+        },
         index_elements=["from_term_id", "to_term_id", "rel_type"],
-        update_columns=["rel_type"],
+        update_columns=["alias", "status"],
     )
     await _touch(conn, from_term_id, to_term_id)
+
+
+def _edge_where(from_term_id: int, to_term_id: int, rel_type: str) -> Any:
+    return (
+        (glossary_term_edges.c.from_term_id == from_term_id)
+        & (glossary_term_edges.c.to_term_id == to_term_id)
+        & (glossary_term_edges.c.rel_type == rel_type)
+    )
+
+
+async def edge_alias(
+    conn: "Connection", from_term_id: int, to_term_id: int, rel_type: str
+) -> str | None:
+    """The edge's alias (REQ-2281 rule 3); None when it has none."""
+    row = (
+        await conn.execute_core(
+            select(glossary_term_edges.c.alias).where(
+                _edge_where(from_term_id, to_term_id, rel_type)
+            )
+        )
+    ).fetchone()
+    return None if row is None else row.alias
+
+
+async def set_edge_alias(
+    conn: "Connection", from_term_id: int, to_term_id: int, rel_type: str, alias: str | None
+) -> bool:
+    """REQ-2281 rule 3 (amended 2026-12-03): name (or with None unname) the edge's entity edges.
+    Refused (ValueError) for a type that produces no entity edges or a name that is not upper
+    snake case. False when there is no such edge."""
+    refused = edge_alias_refusal(rel_type, alias)
+    if refused is not None:
+        raise ValueError(refused)
+    result = await conn.execute_core(
+        update(glossary_term_edges)
+        .where(_edge_where(from_term_id, to_term_id, rel_type))
+        .values(alias=alias)
+    )
+    if (result.rowcount or 0) == 0:
+        return False
+    await _touch(conn, from_term_id, to_term_id)
+    return True
+
+
+async def confirm_edge(
+    conn: "Connection", from_term_id: int, to_term_id: int, rel_type: str
+) -> bool:
+    """REQ-2281 rule 2 (amended 2026-12-03): a steward confirms a proposed term edge, its type as
+    the table relationship's kind proposed it. False when there is no such proposed edge."""
+    return await _move_edge(conn, from_term_id, to_term_id, rel_type, PROPOSED, CONFIRMED)
+
+
+async def reject_edge(
+    conn: "Connection", from_term_id: int, to_term_id: int, rel_type: str
+) -> bool:
+    """REQ-2281 rule 2: a steward rejects a proposed term edge. The row stays, rejected, so the
+    kind never proposes the pair and type again; it is read nowhere but the term's rejected list.
+    False when there is no such proposed edge."""
+    return await _move_edge(conn, from_term_id, to_term_id, rel_type, PROPOSED, REJECTED)
+
+
+async def restore_edge(
+    conn: "Connection", from_term_id: int, to_term_id: int, rel_type: str
+) -> bool:
+    """REQ-2281 rule 2: a steward restores a rejected term edge to a proposal, to confirm or
+    reject again. False when there is no such rejected edge."""
+    return await _move_edge(conn, from_term_id, to_term_id, rel_type, REJECTED, PROPOSED)
+
+
+async def _move_edge(
+    conn: "Connection", from_term_id: int, to_term_id: int, rel_type: str, was: str, now: str
+) -> bool:
+    result = await conn.execute_core(
+        update(glossary_term_edges)
+        .where(
+            _edge_where(from_term_id, to_term_id, rel_type) & (glossary_term_edges.c.status == was)
+        )
+        .values(status=now)
+    )
+    if (result.rowcount or 0) == 0:
+        return False
+    await _touch(conn, from_term_id, to_term_id)
+    return True
+
+
+async def propose_term_edges(conn: "Connection") -> list[tuple[int, int, str]]:
+    """REQ-2281 rule 2 (amended 2026-12-03): write the term edges the table relationships' kinds
+    propose (:func:`provisa.core.term_edge_proposals.proposals`) that no edge states yet, as
+    proposed, and return them. A rejected edge is an edge stated, so its pair and type are never
+    proposed again. Current with the model: run whenever the term edges are read for
+    a steward, so a new relationship, kind, class term or approval shows its proposal."""
+    rels = [
+        dict(r._mapping)
+        for r in (
+            await conn.execute_core(
+                select(
+                    relationships.c.source_table_id,
+                    relationships.c.target_table_id,
+                    relationships.c.cardinality,
+                    relationships.c.relation_kind,
+                    relationships.c.via_table_id,
+                ).where(relationships.c.retired.is_(False))
+            )
+        ).fetchall()
+    ]
+    class_terms = {
+        r.id: r.class_term_id
+        for r in (
+            await conn.execute_core(
+                select(registered_tables.c.id, registered_tables.c.class_term_id).where(
+                    registered_tables.c.class_term_id.is_not(None)
+                )
+            )
+        ).fetchall()
+    }
+    approved = {
+        r.id
+        for r in (await conn.execute_core(select(glossary_terms))).fetchall()
+        if term_status(r._mapping) == "approved"
+    }
+    existing = [
+        (r.from_term_id, r.to_term_id, r.rel_type)
+        for r in (
+            await conn.execute_core(
+                select(
+                    glossary_term_edges.c.from_term_id,
+                    glossary_term_edges.c.to_term_id,
+                    glossary_term_edges.c.rel_type,
+                )
+            )
+        ).fetchall()
+    ]
+    found = proposals(rels, class_terms, approved, existing)
+    for a, b, rel_type in found:
+        await conn.upsert(
+            glossary_term_edges,
+            {"from_term_id": a, "to_term_id": b, "rel_type": rel_type, "status": PROPOSED},
+            index_elements=["from_term_id", "to_term_id", "rel_type"],
+            update_columns=[],
+        )
+    return found
 
 
 async def retype_edge(
@@ -2337,9 +2569,12 @@ async def retype_edge(
     """
     if new_rel_type not in TERM_EDGE_TYPES:
         raise ValueError(f"rel_type must be one of {TERM_EDGE_TYPES}")
+    alias = await edge_alias(conn, from_term_id, to_term_id, rel_type)
     if not await remove_edge(conn, from_term_id, to_term_id, rel_type):
         return False
-    await add_edge(conn, from_term_id, to_term_id, new_rel_type)
+    # REQ-2281 rule 3: the alias stays while the new type still produces entity edges.
+    kept = alias if new_rel_type in ALIASED_EDGE_TYPES else None
+    await add_edge(conn, from_term_id, to_term_id, new_rel_type, kept)
     return True
 
 
@@ -2457,7 +2692,7 @@ async def export_graph(conn: "Connection") -> dict:
                     glossary_term_edges.c.from_term_id,
                     glossary_term_edges.c.to_term_id,
                     glossary_term_edges.c.rel_type,
-                )
+                ).where(_CONFIRMED)
             )
         ).fetchall()
     ]
@@ -2550,12 +2785,14 @@ _ROLES_EXCLUSIVE = (
 
 
 class TermIsProperty(ValueError):
-    """A table grounding refused: the term owns column refs (it is a Property)."""
+    """A table grounding refused: the term holds columns that do not refer to the table's rows --
+    value columns, not the table's key nor a reference to it (REQ-2141 amended 2026-12-05)."""
 
     def __init__(self, term: str, columns: list[str]) -> None:
         super().__init__(
-            f"term {term!r} owns column refs ({', '.join(columns)}), so it cannot ground a table: "
-            + _ROLES_EXCLUSIVE
+            f"term {term!r} holds columns that are not the table's key or a reference to it "
+            f"({', '.join(columns)}), so it cannot ground the table: those columns make it a "
+            "Property"
         )
         self.term = term
         self.columns = columns
@@ -2618,33 +2855,77 @@ async def _term_table_ids(conn: "Connection", term_id: int) -> set[int]:
 
 
 async def _non_key_refs(
-    conn: "Connection", term_id: int, *, also_grounding: int | None = None
+    conn: "Connection", term_id: int, *, also_grounding: "Iterable[int]" = ()
 ) -> list[str]:
+    """The column refs ``term_id`` holds that a Class may not (:func:`_non_key_columns`), as
+    source.schema.table.column."""
+    return [
+        address
+        for _, _, address in await _non_key_columns(conn, term_id, also_grounding=also_grounding)
+    ]
+
+
+async def _non_key_columns(
+    conn: "Connection", term_id: int, *, also_grounding: "Iterable[int]" = ()
+) -> list[tuple[int, str, str]]:
     """The column refs ``term_id`` holds that a Class may not (REQ-2141): every ref but the names
     it holds (:func:`_class_targets`, REQ-1387 amended 2026-12-01) and the key
-    refs that target it -- its tables' primary keys (with ``also_grounding``, a table it is about
-    to ground) and the foreign keys referring to them. As source.schema.table.column."""
-    assume = {} if also_grounding is None else {also_grounding: term_id}
-    rows = (
-        await conn.execute_core(
-            select(
-                glossary_term_refs.c.table_id,
-                glossary_term_refs.c.column_name,
-                *_TABLE_ADDRESS[:3],
+    refs that target it -- its tables' primary keys (with ``also_grounding``, the tables it is
+    about to ground) and the foreign keys referring to them. Each as its table id, its column and
+    its source.schema.table.column address."""
+    assume = dict.fromkeys(also_grounding, term_id)
+    rows = await _held_refs(conn, term_id)
+    targets = {
+        t: await _class_targets(conn, t, assume=assume)
+        for t in dict.fromkeys(r.table_id for r in rows)
+    }
+    return _not_targeting(rows, targets, term_id)
+
+
+async def _held_refs(conn: "Connection", term_id: int) -> list[Any]:
+    """The column refs ``term_id`` holds, with their tables' addresses, in address order."""
+    return list(
+        (
+            await conn.execute_core(
+                select(
+                    glossary_term_refs.c.table_id,
+                    glossary_term_refs.c.column_name,
+                    *_TABLE_ADDRESS[:3],
+                )
+                .join(registered_tables, glossary_term_refs.c.table_id == registered_tables.c.id)
+                .where(glossary_term_refs.c.term_id == term_id)
+                .order_by(*_TABLE_ADDRESS[:3], glossary_term_refs.c.column_name)
             )
-            .join(registered_tables, glossary_term_refs.c.table_id == registered_tables.c.id)
-            .where(glossary_term_refs.c.term_id == term_id)
-            .order_by(*_TABLE_ADDRESS[:3], glossary_term_refs.c.column_name)
-        )
-    ).fetchall()
-    targets: dict[int, dict[str, int]] = {}
-    out = []
-    for r in rows:
-        if r.table_id not in targets:
-            targets[r.table_id] = await _class_targets(conn, r.table_id, assume=assume)
-        if targets[r.table_id].get(r.column_name) != term_id:
-            out.append(f"{_address(r)}.{r.column_name}")
-    return out
+        ).fetchall()
+    )
+
+
+def _not_targeting(
+    rows: "list[Any]", targets: "Mapping[int, Mapping[str, int]]", term_id: int
+) -> list[tuple[int, str, str]]:
+    """Each of ``rows`` (held refs) whose column ``targets`` places on a term other than
+    ``term_id``, as its table id, its column and its address."""
+    return [
+        (r.table_id, r.column_name, f"{_address(r)}.{r.column_name}")
+        for r in rows
+        if targets[r.table_id].get(r.column_name) != term_id
+    ]
+
+
+class _Asked(dict[int, int]):
+    """An empty ``assume`` that records which tables :func:`_class_targets` asks it of: a run that
+    never asked of a table is the same run with that table assumed (class_tables)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.asked: set[object] = set()
+
+    def __bool__(self) -> bool:  # kept, not replaced by ``assume or {}``
+        return True
+
+    def __contains__(self, key: object) -> bool:
+        self.asked.add(key)
+        return False
 
 
 async def _term_table_addresses(conn: "Connection", term_id: int) -> list[str]:
@@ -2661,9 +2942,58 @@ async def _term_table_addresses(conn: "Connection", term_id: int) -> list[str]:
 async def refuse_class_on_property(conn: "Connection", term_id: int, table_id: int) -> None:
     """TermIsProperty when grounding ``table_id`` on ``term_id`` would leave it a Class holding
     non-key column refs (REQ-2141)."""
-    columns = await _non_key_refs(conn, term_id, also_grounding=table_id)
+    columns = await _non_key_refs(conn, term_id, also_grounding=(table_id,))
     if columns:
         raise TermIsProperty(await term_name(conn, term_id), columns)
+
+
+async def class_tables(conn: "Connection", term_id: int) -> list[dict]:
+    """For each registered table, whether ``term_id`` can be its Class (REQ-2141 amended
+    2026-12-05, "a term with row-reference columns can be grounded in a table"): ``keyed``, the
+    table has a key, declared or inferred; ``blocking``, each column the term holds that does not
+    refer to the table's rows (:func:`_non_key_columns`), as its ``table_id`` and
+    ``column_name``. The term can be the table's Class when it is keyed and nothing blocks."""
+    if not await term_exists(conn, term_id):
+        raise TermNotFound(f"term {term_id} not found")
+    tables = (
+        await conn.execute_core(select(registered_tables.c.id).order_by(*_TABLE_ADDRESS[:3]))
+    ).fetchall()
+    refs = await _held_refs(conn, term_id)
+    # Each ref table's targets with no table assumed, and the tables that run asked of: assuming a
+    # table it never asked of changes nothing, so only the runs that asked are made again.
+    base: dict[int, dict[str, int]] = {}
+    asked: dict[int, set[object]] = {}
+    for table_id in dict.fromkeys(r.table_id for r in refs):
+        recorder = _Asked()
+        base[table_id] = await _class_targets(conn, table_id, assume=recorder)
+        asked[table_id] = recorder.asked
+    held = _not_targeting(refs, base, term_id)
+    # table_key, the declared primary keys read once: a table declaring none has its inferred key.
+    declared = {
+        r.table_id
+        for r in (
+            await conn.execute_core(
+                select(table_columns.c.table_id).where(table_columns.c.is_primary_key).distinct()
+            )
+        ).fetchall()
+    }
+    out = []
+    for r in tables:
+        keyed = r.id in declared or await inferred_key(conn, r.id) is not None
+        blocking = []
+        if keyed and held:
+            targets = dict(base)
+            for table_id in (t for t in base if r.id in asked[t]):
+                targets[table_id] = await _class_targets(conn, table_id, assume={r.id: term_id})
+            blocking = _not_targeting(refs, targets, term_id)
+        out.append(
+            {
+                "table_id": r.id,
+                "keyed": keyed,
+                "blocking": [{"table_id": t, "column_name": c} for t, c, _ in blocking],
+            }
+        )
+    return out
 
 
 async def refuse_property_on_class(conn: "Connection", term_id: int) -> None:
@@ -2721,7 +3051,7 @@ async def role_conflicts(conn: "Connection") -> dict:
         term_id = by_name.get(concept)
         if term_id is None:
             continue
-        columns = await _non_key_refs(conn, term_id, also_grounding=t.id)
+        columns = await _non_key_refs(conn, term_id, also_grounding=(t.id,))
         if columns:
             tables.append(
                 {
@@ -2815,22 +3145,16 @@ async def term_tables(conn: "Connection", term_id: int) -> list[dict]:
 
 
 async def _keyed_table(conn: "Connection", table_id: int) -> str:
-    """The address of ``table_id``, refused when it has no primary key -- its rows are then not
-    identifiable instances of a class."""
+    """The address of ``table_id``, refused when it has no key, declared or inferred -- its rows
+    are then not identifiable instances of a class."""
     table = (
         await conn.execute_core(select(*_TABLE_ADDRESS).where(registered_tables.c.id == table_id))
     ).fetchone()
     if table is None:
         raise TableNotFound(f"table {table_id} not found")
     address = f"{table.source_id}.{table.schema_name}.{table.table_name}"
-    keyed = (
-        await conn.execute_core(
-            select(table_columns.c.id).where(
-                (table_columns.c.table_id == table_id) & table_columns.c.is_primary_key
-            )
-        )
-    ).first()
-    if keyed is None:
+    # REQ-2141 (amended 2026-12-02): a table declaring no primary key is keyed by its inferred key.
+    if not await table_key(conn, table_id):
         raise TableHasNoPrimaryKey(address)
     return address
 
@@ -2999,7 +3323,9 @@ async def related_terms_for_tables(
         return []
     edge_rows = (
         await conn.execute_core(
-            select(glossary_term_edges.c.from_term_id, glossary_term_edges.c.to_term_id)
+            select(glossary_term_edges.c.from_term_id, glossary_term_edges.c.to_term_id).where(
+                _CONFIRMED
+            )
         )
     ).fetchall()
     adjacency: dict[int, set[int]] = {}

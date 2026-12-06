@@ -1,0 +1,171 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 1aecf8dc-47bb-4e2f-a711-50a134150caa
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""A watermark that cannot be read fails the refresh as any refresh failure does.
+
+``gather_input_signals`` raises ``WatermarkReadError`` when an input's declared watermark column
+cannot be read (REQ-260, REQ-862). Its callers read the signals before a refresh is claimed or
+anything is built, so the failure is recorded where every refresh failure is -- the view's status
+and error, the entity's (or the entity graph's) scan status the UI shows as FAILED with its
+message -- and nothing is built. No retry and no stand-in signal."""
+
+# Requirements: REQ-543, REQ-862, REQ-2281
+
+from __future__ import annotations
+
+import contextlib
+from types import SimpleNamespace
+
+import pytest
+
+from provisa.core.request_context import current_org
+from provisa.mv import input_signals
+from provisa.mv.input_signals import WatermarkReadError
+from provisa.mv.models import MVDefinition, MVStatus
+from provisa.mv.registry import MVRegistry
+from tests.helpers import RendersTrees, build_through_a_stand_in_pipeline, hold_registered_tables
+
+_UNREAD = "watermark src/public.events.updated_at could not be read: relation gone"
+
+
+async def _unreadable(*_a, **_k):
+    raise WatermarkReadError(_UNREAD)
+
+
+class _Engine(RendersTrees):
+    """Records every statement; a refresh that fails on its watermark sends none."""
+
+    name = "test-engine"
+    dialect = "duckdb"
+
+    def __init__(self) -> None:
+        self.sqls: list[str] = []
+
+    def engine_physical(self, sql):
+        return sql
+
+    def address_replicas(self, sql):
+        return sql
+
+    async def execute_engine(self, sql, *a, **k):
+        self.sqls.append(sql)
+        raise AssertionError(f"nothing is built: {sql}")
+
+    def supports(self, cap) -> bool:
+        return False
+
+
+async def test_a_view_whose_watermark_cannot_be_read_is_marked_failed_and_not_built(monkeypatch):
+    from provisa.mv.refresh import refresh_failure, refresh_mv
+
+    build_through_a_stand_in_pipeline(monkeypatch)
+    hold_registered_tables(monkeypatch, "orders")
+    monkeypatch.setattr(input_signals, "gather_input_signals", _unreadable)
+    mv = MVDefinition(
+        id="mv-x",
+        source_tables=["orders"],
+        target_catalog="postgresql",
+        target_schema="mv_cache",
+        sql="SELECT id, qty FROM orders",
+        refresh_interval=300,
+    )
+    registry = MVRegistry()
+    registry.register(mv)
+    refreshing: list[str] = []
+    monkeypatch.setattr(registry, "mark_refreshing", refreshing.append)
+    engine = _Engine()
+
+    await refresh_mv(engine, mv, registry)
+
+    assert mv.status is MVStatus.STALE
+    assert refresh_failure(mv) == _UNREAD
+    assert refreshing == []  # never claimed as refreshing
+    assert engine.sqls == []
+
+
+@contextlib.asynccontextmanager
+async def _acquire():
+    yield object()
+
+
+@pytest.fixture
+def entity_refresh(monkeypatch):
+    """refresh_entities over one entity (two grounded domains) and one edge declaration, whose
+    watermark reads fail; the builders record whether they ran."""
+    from provisa.api import _entity_tables, app
+    from provisa.entities import plans, runner
+
+    token = current_org.set("acme")
+    built: list[str] = []
+    plan = SimpleNamespace(
+        entity=SimpleNamespace(name="party"),
+        grounded=[SimpleNamespace(domain_id="d1"), SimpleNamespace(domain_id="d2")],
+    )
+    edge_plan = SimpleNamespace(declared=[SimpleNamespace(domain_id="e1")])
+
+    async def load_plans(_conn, _ref):
+        return [plan]
+
+    async def load_edge_plan(_conn, _ref):
+        return edge_plan
+
+    async def refresh_plan(*_a, **_k):
+        built.append("party")
+
+    async def refresh_edges(*_a, **_k):
+        built.append("edges")
+
+    async def signal(_state, domain_id, _tagged):
+        if domain_id in ("d2", "e1"):
+            raise WatermarkReadError(_UNREAD)
+        return "v1"
+
+    # The org's app state, as far as an entity refresh reads it before its builders run.
+    monkeypatch.setattr(
+        app,
+        "state",
+        SimpleNamespace(model_db=SimpleNamespace(acquire=_acquire), federation_engine=object()),
+        raising=False,
+    )
+    monkeypatch.setattr(plans, "load_plans", load_plans)
+    monkeypatch.setattr(plans, "load_edge_plan", load_edge_plan)
+    monkeypatch.setattr(runner, "refresh_plan", refresh_plan)
+    monkeypatch.setattr(runner, "refresh_edges", refresh_edges)
+    monkeypatch.setattr(_entity_tables, "entity_store", lambda _s, _r: object())
+    monkeypatch.setattr(_entity_tables, "_signal", signal)
+    yield _entity_tables, built
+    _entity_tables._BOOKS.pop(_entity_tables._bound(), None)
+    current_org.reset(token)
+
+
+async def test_an_entity_whose_watermark_cannot_be_read_is_marked_failed_and_not_built(
+    entity_refresh,
+):
+    tables, built = entity_refresh
+
+    with pytest.raises(WatermarkReadError):
+        await tables.refresh_entities({"party"}, edges=False)
+
+    status = tables.scan_book().status("party")
+    assert (status.state, status.error) == ("failed", _UNREAD)
+    assert built == []  # no domain of it built, the one whose signal read included
+
+
+async def test_the_entity_graph_whose_watermark_cannot_be_read_is_marked_failed_and_not_built(
+    entity_refresh,
+):
+    tables, built = entity_refresh
+
+    with pytest.raises(WatermarkReadError):
+        await tables.refresh_entities(set(), edges=True)
+
+    edges = tables.scan_book().edges
+    assert (edges.state, edges.error) == ("failed", _UNREAD)
+    assert built == []

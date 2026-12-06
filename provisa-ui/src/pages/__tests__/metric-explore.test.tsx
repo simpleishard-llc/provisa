@@ -16,7 +16,7 @@ import userEvent from "@testing-library/user-event";
 import { SchemaBrowser } from "../sql/SchemaBrowser";
 import { JoinCanvas } from "../sql/JoinCanvas";
 import { groupModelingTables, buildSemanticMetricSql } from "../sql/sqlHelpers";
-import type { Metric, RegisteredTable, Relationship, TableColumn } from "../../types/admin";
+import type { Metric, RegisteredTable, TableColumn } from "../../types/admin";
 
 // The canvas draws the joins the server approves for the acting role (GET /data/sql/approved-joins).
 const approvedJoins = vi.hoisted(() => vi.fn());
@@ -126,47 +126,6 @@ function makeTable(overrides: Partial<RegisteredTable> = {}): RegisteredTable {
   };
 }
 
-function makeRel(overrides: Partial<Relationship> = {}): Relationship {
-  return {
-    id: 1,
-    sourceTableId: 1,
-    targetTableId: 2,
-    sourceTableName: "orders",
-    sourceDomainId: "sales",
-    targetTableName: "customers",
-    sourceColumn: "customer_id",
-    targetColumn: "id",
-    cardinality: "many-to-one",
-    materialize: false,
-    refreshInterval: 0,
-    targetFunctionName: null,
-    functionArg: null,
-    alias: null,
-    graphqlAlias: null,
-    physicalName: null,
-    computedCypherAlias: null,
-    autoSuggested: false,
-    disableCypher: false,
-    sameEntity: false,
-    relationKind: "identity",
-    relationKindConfirmed: false,
-    withdrawn: false,
-    // REQ-1586: an FK/PK relationship declares no junction.
-    viaTableId: null,
-    viaTableName: null,
-    viaSourceColumn: null,
-    viaTargetColumn: null,
-    viaTypeColumn: null,
-    viaTypeValue: null,
-    viaLabelSource: null,
-    shape: "direct",
-    properties: [],
-    cypherType: null,
-    parameters: [],
-    ...overrides,
-  };
-}
-
 const factTable = makeTable({
   id: 1,
   tableName: "orders",
@@ -190,6 +149,9 @@ const revenueMetric: Metric = {
   visibleTo: ["admin"],
   fromFact: "orders",
   term: null,
+  // The server's list (compiler/metric_dimensions.py), never worked out by the UI (REQ-1319).
+  dimensions: ["orders.status", "customers.region"],
+  domains: ["sales"],
 };
 
 describe("groupModelingTables", () => {
@@ -267,7 +229,6 @@ describe("JoinCanvas metric drop (REQ-1322 / REQ-1321)", () => {
     render(
       <JoinCanvas
         tables={[factTable, dimTable, plainTable]}
-        existingRels={[makeRel()]}
         metrics={[revenueMetric]}
         onGenerateSql={onGenerateSql}
       />,
@@ -275,15 +236,51 @@ describe("JoinCanvas metric drop (REQ-1322 / REQ-1321)", () => {
     return { onGenerateSql };
   }
 
-  it("renders a metric card with dimensions from expression tables plus one hop", () => {
+  it("renders a metric card listing exactly the server's dimensions", () => {
     renderCanvas();
     dropMetric("revenue");
-    expect(screen.getByTestId("canvas-metric-card-revenue")).toBeInTheDocument();
-    // orders.amount from the expression table; customers.region one relationship hop away
-    expect(screen.getByTestId("canvas-metric-dim-revenue-orders.amount")).toBeInTheDocument();
-    expect(screen.getByTestId("canvas-metric-dim-revenue-customers.region")).toBeInTheDocument();
-    // audit_log is unrelated — not a valid dimension source
-    expect(screen.queryByTestId("canvas-metric-dim-revenue-audit_log.col")).not.toBeInTheDocument();
+    const card = screen.getByTestId("canvas-metric-card-revenue");
+    const listed = [...card.querySelectorAll("[data-testid^='canvas-metric-dim-revenue-']")].map(
+      (el) => el.getAttribute("data-testid")?.slice("canvas-metric-dim-revenue-".length),
+    );
+    // Not the measure orders.amount the expression references, nor any column the UI might
+    // reach by walking relationships itself.
+    expect(listed).toEqual(["orders.status", "customers.region"]);
+  });
+
+  it("labels a role-playing dimension readably; checking it sends its path name", async () => {
+    // REQ-1319 (amended 2026-12-04): dim_date reached by order and ship dates, once per path.
+    const user = userEvent.setup();
+    const onGenerateSql = vi.fn();
+    render(
+      <JoinCanvas
+        tables={[factTable]}
+        metrics={[
+          { ...revenueMetric, dimensions: ["order_date.dim_date.year", "ship_date.dim_date.year"] },
+        ]}
+        onGenerateSql={onGenerateSql}
+      />,
+    );
+    dropMetric("revenue");
+    expect(screen.getByText("dim_date.year (order_date)")).toBeInTheDocument();
+    expect(screen.getByText("dim_date.year (ship_date)")).toBeInTheDocument();
+    await user.click(screen.getByTestId("canvas-metric-dim-revenue-ship_date.dim_date.year"));
+    await user.click(screen.getByText("→ SQL"));
+    expect(onGenerateSql).toHaveBeenLastCalledWith(
+      "SELECT ship_date.dim_date.year, value\nFROM metrics.revenue\nGROUP BY ship_date.dim_date.year",
+    );
+  });
+
+  it("says a metric has no dimensions when the server lists none", () => {
+    render(
+      <JoinCanvas
+        tables={[factTable]}
+        metrics={[{ ...revenueMetric, dimensions: [] }]}
+        onGenerateSql={vi.fn()}
+      />,
+    );
+    dropMetric("revenue");
+    expect(screen.getByText("No related dimension columns found")).toBeInTheDocument();
   });
 
   it("generates exactly the semantic SQL — no joins, no aggregation", async () => {
@@ -328,19 +325,6 @@ describe("JoinCanvas join removal", () => {
     tableName: "customers",
     columns: [makeCol({ id: 2, columnName: "id", computedSqlAlias: "id" })],
   });
-  // The same relationship registered in both directions: one canonical join, not two.
-  const forward = makeRel();
-  const reverse = makeRel({
-    id: 2,
-    sourceTableId: 2,
-    targetTableId: 1,
-    sourceTableName: "customers",
-    targetTableName: "orders",
-    sourceColumn: "id",
-    targetColumn: "customer_id",
-    cardinality: "one-to-many",
-  });
-
   function dropTable(name: string, x: number) {
     fireEvent.drop(screen.getByTestId("join-canvas"), {
       dataTransfer: { getData: (key: string) => (key === "tableName" ? name : "") },
@@ -354,14 +338,7 @@ describe("JoinCanvas join removal", () => {
     approvedJoins.mockResolvedValueOnce([
       { fromTableId: 1, fromColumn: "customer_id", toTableId: 2, toColumn: "id" },
     ]);
-    render(
-      <JoinCanvas
-        tables={[ordersT, customersT]}
-        existingRels={[forward, reverse]}
-        metrics={[]}
-        onGenerateSql={vi.fn()}
-      />,
-    );
+    render(<JoinCanvas tables={[ordersT, customersT]} metrics={[]} onGenerateSql={vi.fn()} />);
     await waitFor(() => expect(approvedJoins).toHaveBeenCalled());
     await Promise.resolve();
     dropTable("customers", 100);

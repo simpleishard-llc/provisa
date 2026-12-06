@@ -14,7 +14,7 @@
 
 import { describe, it, expect } from "vitest";
 import type { TermGrounding } from "../../../api/entities";
-import { choiceFor, cleanChoice, rolesFor, sameChoice } from "../groundingChoice";
+import { choiceFor, cleanChoice, kindOf, rolesFor, sameChoice } from "../groundingChoice";
 
 const grounding = (over: Partial<TermGrounding>): TermGrounding => ({
   term_id: 7,
@@ -25,6 +25,7 @@ const grounding = (over: Partial<TermGrounding>): TermGrounding => ({
   column_name: "aka",
   data_type: "varchar",
   integer: false,
+  value_kind: false,
   key: false,
   role: null,
   key_space: null,
@@ -70,5 +71,64 @@ describe("groundingChoice for an alias column", () => {
     const held = { role: "alias" as const, key_space: null, separator: ";" };
     expect(sameChoice(held, { ...held })).toBe(true);
     expect(sameChoice(held, { ...held, separator: "," })).toBe(false);
+  });
+});
+
+describe("groundingChoice for an authoritative key (REQ-2281, amended 2026-12-03)", () => {
+  it("offers the authoritative key to a table's key column alone", () => {
+    expect(rolesFor(grounding({ data_type: "bigint", integer: true, key: true }), [])).toEqual([
+      "key",
+    ]);
+    expect(rolesFor(grounding({ key: true }), [])).toContain("key");
+    expect(rolesFor(grounding({}), [])).not.toContain("key");
+    expect(rolesFor(grounding({ data_type: "integer", integer: true }), [])).not.toContain("key");
+  });
+
+  it("starts and sends an authoritative key with no key space", () => {
+    expect(choiceFor(grounding({ key: true }), "key")).toEqual({
+      role: "key",
+      key_space: null,
+      survivorship: null,
+    });
+    expect(cleanChoice({ role: "key", key_space: "x" }).key_space).toBeNull();
+  });
+
+  it("makes a keyed entity when a choice is an authoritative key, else a resolved one", () => {
+    expect(kindOf([{ role: "key", key_space: null }, null])).toBe("keyed");
+    expect(kindOf([{ role: "name", key_space: null }, null])).toBe("resolved");
+    expect(kindOf([])).toBe("resolved");
+  });
+});
+
+describe("groundingChoice for a value-kind column (REQ-2281 amended 2026-12-05)", () => {
+  const valueKind = (over: Partial<TermGrounding> = {}): TermGrounding =>
+    grounding({ value_kind: true, data_type: "date", ...over });
+
+  it("does not offer Name or Alias for a value-kind column", () => {
+    expect(rolesFor(valueKind(), [])).not.toContain("name");
+    expect(rolesFor(valueKind(), [])).not.toContain("alias");
+  });
+
+  it("always offers Attribute for a value-kind column", () => {
+    expect(rolesFor(valueKind(), [])).toContain("attribute");
+  });
+
+  it("offers Identifier when the org declares a kind, not when it declares none", () => {
+    const numericKind = { id: "zip_code", label: "ZIP code", numeric: false };
+    expect(rolesFor(valueKind(), [numericKind])).toContain("identifier");
+    expect(rolesFor(valueKind(), [])).not.toContain("identifier");
+  });
+
+  it("offers the authoritative key to a value-kind column that is the table key", () => {
+    expect(rolesFor(valueKind({ key: true }), [])).toContain("key");
+    expect(rolesFor(valueKind(), [])).not.toContain("key");
+  });
+
+  it("offers all roles for a non-value-kind text column", () => {
+    const text = grounding({ value_kind: false, data_type: "varchar" });
+    expect(rolesFor(text, [])).toContain("name");
+    expect(rolesFor(text, [])).toContain("alias");
+    expect(rolesFor(text, [])).toContain("attribute");
+    expect(rolesFor(text, [])).toContain("identifier");
   });
 });

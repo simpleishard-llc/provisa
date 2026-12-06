@@ -17,6 +17,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from tests.sql_text import compiled_query
 from provisa.api.errors import ApiError
 from provisa.compiler.directives import NO_CACHE_HINT
 from provisa.executor.redirect import DeliveryFailed
@@ -32,7 +33,7 @@ def _field_through(monkeypatch, *, materialize, failure):
     monkeypatch.setattr(_pipeline, "_govern_and_route_compiled", AsyncMock(return_value=plan))
     monkeypatch.setattr(_pipeline, "_execute_plan", AsyncMock(side_effect=failure))
     monkeypatch.setattr(endpoint, "note_request_route", lambda route: None)
-    compiled = SimpleNamespace(root_field="orders", sql="SELECT 1", params=[], has_nodes=False)
+    compiled = compiled_query("SELECT 1", root_field="orders", has_nodes=False)
     return endpoint._execute_one_field(
         compiled,
         SimpleNamespace(),

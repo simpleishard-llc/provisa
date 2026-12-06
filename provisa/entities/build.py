@@ -30,15 +30,19 @@ RESOLUTION. Every other statement reads and writes the store alone. A source row
 identifier values are nodes: a normalized name, an identifier in its kind. So is each value of a
 column through which an identity relationship joins its rows to another source table's, in the
 space the relationships give it (a row locator, ``groundings.row_locators``; amended 2026-12-02:
-rows joined by an identity relationship are one entity and merge, an association never joins two,
-and there is no surrogate role). Two rows sharing a node are one hub row, and the hub rows are the
-connected components, found by label propagation (:class:`Resolution`): each row takes the least
-node it reaches until no label moves. A component reached only through row locators is no hub
-row: a locator only joins rows, whose names or identifiers give the hub row. A hub key is the
+rows joined by an identity relationship are one entity and merge, no other kind ever joins two,
+and there is no surrogate role). Resolution is a ladder (amended 2026-12-04): row locators
+(identity relationships and crosswalks), then identifiers, then names and aliases, each rung found by
+label propagation (:class:`Resolution`) over its own nodes: each row takes the least label it
+reaches until no label moves. Two rows sharing a rung's node are one hub row; a row a rung resolves
+keeps its hub row on every later rung, which may add rows to it but never merge it with another, and
+only a row no rung resolves is ever a probabilistic candidate. A component reached only through row
+locators is no hub row: a locator only joins rows, whose names or identifiers give the hub row. A hub key is the
 entity and the component's least name or identifier node hashed, nothing the engine mints, so it
 is the same on every refresh and every engine while that value stands. A closed entity's hub rows
 are the components of its canonical sources' rows alone; every other row links to the hub row it
-shares a node with, or is listed as unmatched with its best candidate and score.
+shares a node with, by the earliest rung, or is listed as unmatched with its best candidate and
+score.
 
 IDENTIFIER VETO (REQ-2373). An identifier is stable only within the domain that holds it: two rows
 of one domain that hold values of one identifier kind and share none of them conflict, and never
@@ -75,7 +79,13 @@ row, or a row alone in its hub row), ``name`` (reached through an equal normaliz
 the best name weight it shares), ``candidate`` (a name too common to merge, a scored candidate of
 another hub row holding it), ``fuzzy`` (a scored candidate of another hub row by Levenshtein
 similarity band) or ``unmatched``; a candidate never merges. A link an active exclusion names, and
-every link of an excluded hub row, is never written, so no refresh recreates them.
+every link of an excluded hub row, is never written, so no refresh recreates them. Beside its
+score each link records the rung that resolved its row (amended 2026-12-04, THE RUNG IS RECORDED):
+``locator`` (an identity relationship or a crosswalk, with its space), ``identifier`` (with its
+kind), ``key`` (an authoritative key, with its table) or ``name``, recorded by the stage that first
+resolved the row in the final pass; ``probabilistic`` for a scored candidate; ``unresolved`` for a
+row no rung resolved (alone in its hub row, or unmatched with no candidate). So an exact identifier
+match is told from an exact name match.
 
 COLUMN ALIASES (amended 2026-12-03). A column grounded as an alias holds aliases of the name in
 the same row: one per value of a text column, one per element of an array column, or the text split
@@ -87,6 +97,16 @@ one mapped to two different names resolves to neither and is listed, with each n
 domain's column alias table. A steward's alias overrides a column alias of the same alias, and a
 negative alias is never observed. The text scanner's vocabulary reads the column alias tables
 (:func:`vocabulary_aliases`).
+
+KEYED (REQ-2281 amended 2026-12-03, amendment cddda6318b). A keyed entity's authoritative key is
+observed with the role ``key`` in its table's space, the node ``a|<table>|<key>``, which sorts
+before every other node. Its table is the entity's one canonical source, so only its rows mint hub
+rows, as a closed entity's canonical rows do, and each of them is pinned to its key from the first
+pass, so two authoritative rows never share a hub row, whatever names or identifiers they share:
+one hub row per authoritative row, keyed by the entity and its key hashed, with no matching step.
+Every other row links to the authoritative row it shares a node with (an identity relationship's
+row locator, or a name or identifier), or is listed as unmatched. No other source observes the key
+role, so a key is compared with no other source's value.
 
 HUB AND VALUES. One hub table per entity, one row per resolved instance, refreshed in place: a key
 present is kept or added (first seen when added, last seen now), a key absent is retired and never
@@ -107,7 +127,7 @@ from dataclasses import dataclass
 
 from provisa.compiler.naming import entity_stage_name
 from provisa.entities.blocking import effective_keys
-from provisa.entities.model import Entity, EntityRefused
+from provisa.entities.model import KEY_ROLE, Entity, EntityRefused
 from provisa.entities.normalize import effective_rules, normalize_sql
 from provisa.entities.weights import m_sql, pair_score_sql, score_sql, similarity_sql, weight_sql
 
@@ -204,8 +224,16 @@ LINK_COLUMNS: tuple[tuple[str, str], ...] = (
     ("row_key", "TEXT"),
     ("score", "DOUBLE PRECISION"),
     ("match", "TEXT"),
+    # REQ-2281 (amended 2026-12-04, THE RUNG IS RECORDED): the rung that resolved the row
+    # (:data:`RUNGS`), and the key space it resolved in: an identifier's kind, a row locator's
+    # space or an authoritative key's table; NULL for a name, probabilistic or unresolved rung.
+    ("rung", "TEXT"),
+    ("rung_key_space", "TEXT"),
     ("seen_at", "TIMESTAMP"),
 )
+#: REQ-2281 (amended 2026-12-04): the columns a link table gained after it was first built, each
+#: added where a standing table lacks it (V1: no migrations; an idempotent ADD COLUMN IF NOT EXISTS).
+LINK_ADDED_COLUMNS: tuple[tuple[str, str], ...] = (("rung", "TEXT"), ("rung_key_space", "TEXT"))
 HUB_COLUMNS: tuple[tuple[str, str], ...] = (
     ("hub_key", "TEXT"),
     ("display_name", "TEXT"),
@@ -221,7 +249,8 @@ HUB_COLUMNS: tuple[tuple[str, str], ...] = (
 )
 VALUE_COLUMNS: tuple[tuple[str, str], ...] = (
     ("hub_key", "TEXT"),
-    # name, identifier, attribute, or broader (a broader entity's hub row, key_space its name).
+    # name, identifier, attribute, key (a keyed entity's authoritative key, key_space its table),
+    # or broader (a broader entity's hub row, key_space its name).
     ("role", "TEXT"),
     ("key_space", "TEXT"),
     ("value", "TEXT"),
@@ -288,6 +317,50 @@ ALIAS_COLUMNS: tuple[tuple[str, str], ...] = (
     ("conflict", "BOOLEAN"),
 )
 
+#: REQ-2281 (amended 2026-12-04, DETERMINISTIC METHODS FIRST, FUZZY LAST): the rung of each kind of
+#: node, by its prefix. Rungs 1 and 2 (identity relationships and crosswalks) are both row locators:
+#: a crosswalk is an identity relationship (``RelationKind.identity``) whose table also holds
+#: another key space's values, which its row then carries to the later rungs. Rung 4 (an
+#: authoritative key) is each authoritative row's own, so it pins those rows before the first rung
+#: and is compared with nothing. Rung 6, probabilistic matching, is not a node.
+RUNG_LOCATOR, RUNG_IDENTIFIER, RUNG_KEY, RUNG_NAME = 1, 3, 4, 5
+#: The rungs resolution climbs in order, each its own propagation (:class:`Resolution`).
+LADDER: tuple[int, ...] = (RUNG_LOCATOR, RUNG_IDENTIFIER, RUNG_NAME)
+#: REQ-2281 (amended 2026-12-04, THE RUNG IS RECORDED): a link's ``rung``, by the rung number.
+RUNGS: dict[int, str] = {
+    RUNG_LOCATOR: "locator",
+    RUNG_IDENTIFIER: "identifier",
+    RUNG_KEY: "key",
+    RUNG_NAME: "name",
+}
+#: A link's ``rung`` when a scored candidate put it there (rung 6: a fuzzy candidate, a name too
+#: common to merge, an unmatched row's best candidate), never a merge.
+RUNG_PROBABILISTIC = "probabilistic"
+#: A link's ``rung`` when no rung resolved its row: a row alone in its hub row, or a closed
+#: entity's unmatched row with no candidate ("A record alone in its group is unresolved").
+RUNG_UNRESOLVED = "unresolved"
+
+
+def _rung_name(rung: str) -> str:
+    """The ``rung`` (:data:`RUNGS`) of the rung number ``rung`` (SQL)."""
+    whens = " ".join(f"WHEN {n} THEN {_lit(name)}" for n, name in sorted(RUNGS.items()))
+    return f"CASE {rung} {whens} END"
+
+
+def _rung_case(node: str) -> str:
+    """The rung of ``node`` (SQL)."""
+    return (
+        f"CASE WHEN {node} LIKE 'r|%' THEN {RUNG_LOCATOR} WHEN {node} LIKE 'i|%' "
+        f"THEN {RUNG_IDENTIFIER} WHEN {node} LIKE 'a|%' THEN {RUNG_KEY} ELSE {RUNG_NAME} END"
+    )
+
+
+#: REQ-2281 (amended 2026-12-04): the prefix of a hub row's label once a rung resolved it. It sorts
+#: after an authoritative key's or a vetoed row's pin ("0") and before every unresolved row's label
+#: ("1"), so a later rung only adds unresolved rows to a resolved hub row, never the reverse, and an
+#: unresolved row reaching two resolved hub rows on one rung joins the one with the least label.
+LADDER_PIN = "0~"
+
 #: The most label-propagation rounds a resolution runs: a component whose labels still move after
 #: this many is refused by the entity's name, never left half-resolved.
 MAX_ROUNDS = 200
@@ -314,6 +387,15 @@ def _create(ref: str, columns: tuple[tuple[str, str], ...]) -> str:
     return f"CREATE TABLE IF NOT EXISTS {ref} ({cols})"
 
 
+def link_table_statements(ref: str) -> list[str]:
+    """Link table ``ref`` created where it does not stand, and given every column it gained since
+    (:data:`LINK_ADDED_COLUMNS`) where it does."""
+    return [
+        _create(ref, LINK_COLUMNS),
+        *(f"ALTER TABLE {ref} ADD COLUMN IF NOT EXISTS {n} {k}" for n, k in LINK_ADDED_COLUMNS),
+    ]
+
+
 def _cols(columns: tuple[tuple[str, str], ...], prefix: str = "") -> str:
     return ", ".join(f"{prefix}{name}" for name, _ in columns)
 
@@ -332,17 +414,20 @@ def _transpile(sql: str, dialect: str) -> str:
 
 
 def node_sql(role: str, key_space: str | None, value_sql: str) -> str:
-    """The node a value of ``role`` in ``key_space`` is, as SQL: ``i|<kind>|<v>``, ``n||<v>`` or
-    ``r|<space>|<v>`` (a row locator). Identifiers sort before names and names before row
-    locators, so a component's least node is a name or identifier whenever it has one."""
-    prefix = {"identifier": "i", "name": "n", LOCATOR: "r"}[role]
+    """The node a value of ``role`` in ``key_space`` is, as SQL: ``a|<table>|<v>`` (an
+    authoritative key, REQ-2281 amended 2026-12-03), ``i|<kind>|<v>``, ``n||<v>`` or
+    ``r|<space>|<v>`` (a row locator). Authoritative keys sort before identifiers, identifiers
+    before names and names before row locators, so a component's least node is its authoritative
+    key, else a name or identifier whenever it has one."""
+    prefix = {KEY_ROLE: "a", "identifier": "i", "name": "n", LOCATOR: "r"}[role]
     space = key_space or ""
     return f"{_lit(prefix + '|' + space + '|')} || {value_sql}"
 
 
 def _node_case(alias: str = "") -> str:
     return (
-        f"CASE {alias}role WHEN 'identifier' THEN 'i|' || {alias}key_space || '|' || "
+        f"CASE {alias}role WHEN '{KEY_ROLE}' THEN 'a|' || {alias}key_space || '|' || "
+        f"{alias}norm_value WHEN 'identifier' THEN 'i|' || {alias}key_space || '|' || "
         f"{alias}norm_value WHEN 'name' THEN 'n||' || {alias}norm_value "
         f"WHEN '{LOCATOR}' THEN 'r|' || {alias}key_space || '|' || {alias}norm_value END"
     )
@@ -416,7 +501,8 @@ def _observed_norm(entity: Entity, grounding: Grounding) -> str:
         return normalize_sql(
             "raw_value", effective_rules(entity.name_rules, grounding.column_rules)
         )
-    if grounding.role == "attribute":
+    if grounding.role in ("attribute", KEY_ROLE):
+        # An authoritative key is its text alone (REQ-2281 amended 2026-12-03).
         return "NULLIF(raw_value, '')"
     return value_sql(entity, grounding, "raw_value")
 
@@ -475,7 +561,8 @@ def _table_observations(entity: Entity, groundings: list[Grounding]) -> str:
         observed(
             g.column_name,
             g.role,
-            g.key_space,
+            # An authoritative key's space is its table: no other source's key is in it.
+            first.table_name if g.role == KEY_ROLE else g.key_space,
             _observed_norm(entity, g),
             _negative(entity, g, "raw_value"),
         )
@@ -617,8 +704,16 @@ def found_observations(entity: Entity, found: Iterable[tuple[str, str]]) -> list
 class Resolution:
     """The store statements resolving ``entity``'s observations in the observation tables of
     ``domains`` into hub rows, run as :meth:`setup`, then :meth:`step` and :meth:`advance` while
-    :meth:`changed_sql` counts a moved label, then :meth:`next_pass` and the rounds again until it
-    returns None, then :meth:`finish`."""
+    :meth:`changed_sql` counts a moved label, then :meth:`next_stage` and the rounds again until it
+    returns None, then :meth:`finish`.
+
+    LADDER (REQ-2281 amended 2026-12-04). Each pass climbs the rungs of :data:`LADDER` in order,
+    one stage each. A stage propagates labels over that rung's nodes alone; a row already resolved
+    (``pin``) keeps its label, so a row the rung reaches it through joins its hub row, and two
+    resolved hub rows never merge on a later rung's evidence. When the labels settle, every row
+    sharing its label with another row is resolved by the rung and pinned: no later rung offers it
+    elsewhere. A row no rung resolves is a hub row alone and the only kind of row probabilistic
+    matching (fuzzy candidates, names too common to merge) ever proposes."""
 
     def __init__(
         self,
@@ -640,8 +735,9 @@ class Resolution:
         self.found = sorted(set(found))
         self._attributes = attribute_rules(groundings, entity.name)
         # REQ-2373: the first pass finds the components, the second resolves them with the
-        # vetoed rows pinned (:meth:`next_pass`).
+        # vetoed rows pinned (:meth:`next_stage`). Each pass climbs the ladder, one stage a rung.
         self._pass = 1
+        self._stage = 0
 
     def _st(self, part: str) -> str:
         return self.targets.stage_ref(entity_stage_name(self.entity.name, part))
@@ -659,6 +755,8 @@ class Resolution:
                 "nw",
                 "rn",
                 "pin",
+                "rr",
+                "rk",
                 "lab",
                 "lab2",
                 "nl",
@@ -674,6 +772,7 @@ class Resolution:
     def setup(self) -> list[str]:
         name = _lit(self.entity.name)
         self._pass = 1
+        self._stage = 0
         out = [f"DROP TABLE IF EXISTS {ref}" for ref in self.stages()]
         selects = [
             f"SELECT {_cols(OBS_COLUMNS)}, {_lit(d)} AS domain_id "
@@ -701,29 +800,128 @@ class Resolution:
             "AND domain_id IS NOT NULL"
         )
         out.extend(self._name_weights())
-        minting = " AND o.canon_rank IS NOT NULL" if self.entity.closed else ""
+        minting = " AND o.canon_rank IS NOT NULL" if self.entity.mints_from_canonical else ""
         # REQ-2372: a name too common to merge is a node of its own row alone.
         node = (
             "CASE WHEN o.role = 'name' AND NOT w.merges THEN 'n|' || o.row_key || '|' || "
             f"o.norm_value ELSE {_node_case('o.')} END"
         )
+        # Each node's key space (a name's is NULL): what a row's recorded rung names.
+        space = "CASE WHEN o.role = 'name' THEN CAST(NULL AS TEXT) ELSE o.key_space END"
         out.append(
-            f"CREATE TABLE {self._st('rn')} AS SELECT DISTINCT o.row_key, {node} AS node "
+            f"CREATE TABLE {self._st('rn')} AS SELECT row_key, node, key_space, "
+            f"{_rung_case('node')} AS rung "
+            f"FROM (SELECT DISTINCT o.row_key, {node} AS node, {space} AS key_space "
             f"FROM {self._st('obs')} o LEFT JOIN {self._st('nw')} w ON o.role = 'name' "
-            f"AND w.norm_value = o.norm_value WHERE o.role <> 'attribute'{minting}"
+            f"AND w.norm_value = o.norm_value WHERE o.role <> 'attribute'{minting}) n"
         )
-        # No row is pinned in the first pass.
-        out.append(
-            f"CREATE TABLE {self._st('pin')} AS SELECT CAST(NULL AS TEXT) AS row_key, "
-            "CAST(NULL AS TEXT) AS label WHERE 1 = 0"
-        )
-        # A label is "1" and a node, or (second pass) "0" and a pinned row's values: a pin sorts
-        # before every node. A hub key hashes the label without that first character.
-        out.append(
-            f"CREATE TABLE {self._st('lab')} AS SELECT row_key, '1' || MIN(node) AS label "
-            f"FROM {self._st('rn')} GROUP BY row_key"
-        )
+        out.append(f"CREATE TABLE {self._st('pin')} AS {self._key_pins()}")
+        out.extend(self._start_rungs())
+        out.extend(self._start_rung())
         return out
+
+    def _start_rungs(self) -> list[str]:
+        """REQ-2281 (amended 2026-12-04, THE RUNG IS RECORDED): the rows' recorded rungs (``rr``:
+        row, rung, key space) at a pass's start: each authoritative row, resolved by its key alone
+        (rung 4, its table the key space); every other row is recorded by the stage that first
+        resolves it (:meth:`_record_rungs`)."""
+        rr, rn = self._st("rr"), self._st("rn")
+        return [
+            f"DROP TABLE IF EXISTS {rr}",
+            f"CREATE TABLE {rr} AS SELECT row_key, CAST({_lit(RUNGS[RUNG_KEY])} AS TEXT) AS rung, "
+            f"MIN(key_space) AS key_space FROM {rn} WHERE node LIKE 'a|%' GROUP BY row_key",
+        ]
+
+    def _record_rungs(self) -> list[str]:
+        """After a stage's labels settle, before its rows are pinned: each row the stage resolves
+        and no earlier stage did, recorded with the stage's rung and the least key space of a node
+        it shares with another row of its label (a name's is NULL)."""
+        rr, rk, lab = self._st("rr"), self._st("rk"), self._st("lab")
+        rung = _lit(RUNGS[LADDER[self._stage]])
+        return [
+            f"INSERT INTO {rr} (row_key, rung, key_space) SELECT l.row_key, {rung}, "
+            f"MIN(r.key_space) FROM {lab} l JOIN {rk} r ON r.row_key = l.row_key "
+            f"JOIN {rk} r2 ON r2.node = r.node AND r2.row_key <> r.row_key "
+            f"JOIN {lab} l2 ON l2.row_key = r2.row_key AND l2.label = l.label "
+            f"WHERE NOT EXISTS (SELECT 1 FROM {rr} x WHERE x.row_key = l.row_key) "
+            "GROUP BY l.row_key"
+        ]
+
+    def _start_rung(self) -> list[str]:
+        """The current stage's nodes (``rk``: the rows' nodes of its rung) and starting labels. A
+        label is "1" and a node, "0" and a pinned row's values (an authoritative key or a vetoed
+        row's identifiers), or ``LADDER_PIN`` and the label a rung resolved its hub row under: a
+        pin sorts before every node, so a row a later rung reaches a resolved hub row through joins
+        it, and a resolved row keeps its label. A hub key hashes the final label without that
+        first character (:meth:`_final_labels`)."""
+        rn, rk, lab, pin = self._st("rn"), self._st("rk"), self._st("lab"), self._st("pin")
+        return [
+            f"DROP TABLE IF EXISTS {rk}",
+            f"CREATE TABLE {rk} AS SELECT row_key, node, key_space FROM {rn} "
+            f"WHERE rung = {LADDER[self._stage]}",
+            f"DROP TABLE IF EXISTS {lab}",
+            f"CREATE TABLE {lab} AS SELECT r.row_key, COALESCE(p.label, '1' || MIN(r.node)) "
+            f"AS label FROM {rk} r LEFT JOIN {pin} p ON p.row_key = r.row_key "
+            "GROUP BY r.row_key, p.label",
+        ]
+
+    def _settle(self) -> list[str]:
+        """After a stage's labels settle: every row sharing its label with another row is resolved
+        by the rung (with another unresolved row, or into a resolved row's hub row) and pinned to
+        that label, so no later rung offers it to another hub row."""
+        lab, lab2, pin = self._st("lab"), self._st("lab2"), self._st("pin")
+        return [
+            *self._record_rungs(),
+            f"DROP TABLE IF EXISTS {lab2}",
+            f"CREATE TABLE {lab2} AS SELECT row_key, label FROM {pin} UNION ALL "
+            f"SELECT l.row_key, CASE WHEN l.label LIKE '1%' THEN {_lit(LADDER_PIN)} || "
+            f"SUBSTRING(l.label, 2) ELSE l.label END AS label FROM {lab} l "
+            f"WHERE NOT EXISTS (SELECT 1 FROM {pin} p "
+            f"WHERE p.row_key = l.row_key) AND l.label IN (SELECT label FROM {lab} "
+            "GROUP BY label HAVING COUNT(*) > 1)",
+            f"DROP TABLE {pin}",
+            f"CREATE TABLE {pin} AS SELECT row_key, label FROM {lab2}",
+            f"DROP TABLE {lab2}",
+        ]
+
+    def _final_labels(self) -> list[str]:
+        """After a pass climbs every rung: each row's label (``lab``). A pinned row keeps its pin;
+        a hub row the ladder resolved is labelled by its rows' least node, as a component was
+        (so its key is the same on every refresh while that value stands), with the label it was
+        resolved under appended where another such hub row has the same least node (two hub rows
+        resolved apart sharing a later rung's value never share a key); a row no rung resolved is
+        labelled by its own least node, which no other row holds."""
+        rn, lab, pin = self._st("rn"), self._st("lab"), self._st("pin")
+        groups = (
+            f"SELECT p.label AS grp, MIN(r.node) AS least FROM {pin} p "
+            f"JOIN {rn} r ON r.row_key = p.row_key GROUP BY p.label"
+        )
+        named = (
+            f"SELECT grp, CASE WHEN grp NOT LIKE {_lit(LADDER_PIN + '%')} THEN grp "
+            f"WHEN COUNT(CASE WHEN grp LIKE {_lit(LADDER_PIN + '%')} "
+            "THEN 1 END) OVER (PARTITION BY least) > 1 THEN '1' || least || '␟' || "
+            f"SUBSTRING(grp, {len(LADDER_PIN) + 1}) ELSE '1' || least END AS label "
+            f"FROM ({groups}) g"
+        )
+        return [
+            f"DROP TABLE IF EXISTS {lab}",
+            f"CREATE TABLE {lab} AS SELECT r.row_key, COALESCE(MIN(g.label), '1' || MIN(r.node)) "
+            f"AS label FROM {rn} r LEFT JOIN {pin} p ON p.row_key = r.row_key "
+            f"LEFT JOIN ({named}) g ON g.grp = p.label GROUP BY r.row_key",
+        ]
+
+    def _key_pins(self) -> str:
+        """The rows pinned from the first pass: none for a resolved entity; for a keyed one
+        (REQ-2281 amended 2026-12-03) each authoritative row, pinned to its key, so no two of them
+        ever share a hub row whatever else they share -- one entity record per authoritative row,
+        with no matching step. Every other row takes the label of the authoritative row it
+        reaches."""
+        if not self.entity.keyed:
+            return "SELECT CAST(NULL AS TEXT) AS row_key, CAST(NULL AS TEXT) AS label WHERE 1 = 0"
+        return (
+            f"SELECT row_key, '0' || MIN(node) AS label FROM {self._st('rn')} "
+            "WHERE node LIKE 'a|%' GROUP BY row_key"
+        )
 
     def _column_aliases(self) -> list[str]:
         """REQ-2281 (amended 2026-12-03): each column alias mapped to the names of the rows holding
@@ -792,7 +990,7 @@ class Resolution:
         ]
 
     def step(self) -> list[str]:
-        rn, lab, lab2, nl = self._st("rn"), self._st("lab"), self._st("lab2"), self._st("nl")
+        rn, lab, lab2, nl = self._st("rk"), self._st("lab"), self._st("lab2"), self._st("nl")
         pin = self._st("pin")
         return [
             f"DROP TABLE IF EXISTS {nl}",
@@ -819,15 +1017,22 @@ class Resolution:
             f"DROP TABLE {lab2}",
         ]
 
-    def next_pass(self) -> list[str] | None:
-        """REQ-2373: after the first pass's labels settle, the statements scoring every pair of
-        rows of one component and one domain that hold one identifier kind (a conflicting pair's
-        score forced to 0), pinning each row of a vetoed pair and starting the second pass from
-        the rows' own labels; None after the second pass."""
-        if self._pass != 1:
+    def next_stage(self) -> list[str] | None:
+        """After a stage's labels settle, the statements starting the next: the rows the rung
+        resolved pinned, then the next rung's stage. After the first pass's last rung, REQ-2373:
+        the final labels, then every pair of rows of one hub row and one domain that hold one
+        identifier kind scored (a conflicting pair's score forced to 0), each row of a vetoed pair
+        pinned, and the second pass started from its first rung. None after the second pass's
+        last rung (:meth:`finish` settles it)."""
+        if self._pass == 2 and self._stage == len(LADDER) - 1:
             return None
-        self._pass = 2
-        ids, rn, lab = self._st("ids"), self._st("rn"), self._st("lab")
+        out = self._settle()
+        if self._stage < len(LADDER) - 1:
+            self._stage += 1
+            return out + self._start_rung()
+        out += self._final_labels()
+        self._pass, self._stage = 2, 0
+        ids, lab = self._st("ids"), self._st("lab")
         pair, pin = self._st("pair"), self._st("pin")
         kinds = f"SELECT DISTINCT row_key, domain_id, key_space FROM {ids}"
         shared = (
@@ -845,7 +1050,11 @@ class Resolution:
             f"FROM ({conflicting}) c JOIN {ids} i ON i.row_key = c.row_key "
             "AND i.key_space = c.key_space GROUP BY c.row_key"
         )
+        # A keyed entity's authoritative rows are each pinned to their key already, and only they
+        # mint hub rows, so a veto pins nothing more.
+        pins = self._key_pins() if self.entity.keyed else signature
         return [
+            *out,
             f"CREATE TABLE {pair} AS SELECT a.row_key AS a_key, b.row_key AS b_key, a.key_space, "
             "SUBSTRING(la.label, 2) AS joined_by, "
             f"CAST(CASE WHEN {shared} THEN 1.0 ELSE 0.0 END AS DOUBLE PRECISION) AS score "
@@ -854,11 +1063,9 @@ class Resolution:
             f"JOIN {lab} la ON la.row_key = a.row_key "
             f"JOIN {lab} lb ON lb.row_key = b.row_key AND lb.label = la.label",
             f"DROP TABLE {pin}",
-            f"CREATE TABLE {pin} AS {signature}",
-            f"DROP TABLE {lab}",
-            f"CREATE TABLE {lab} AS SELECT r.row_key, COALESCE(p.label, '1' || MIN(r.node)) "
-            f"AS label FROM {rn} r LEFT JOIN {pin} p ON p.row_key = r.row_key "
-            "GROUP BY r.row_key, p.label",
+            f"CREATE TABLE {pin} AS {pins}",
+            *self._start_rungs(),
+            *self._start_rung(),
         ]
 
     def not_converged(self) -> EntityRefused:
@@ -889,9 +1096,10 @@ class Resolution:
         nw = self._st("nw")
         # REQ-2372: a row reached through a name scores the best name it shares.
         strength = (
-            f"SELECT rn.row_key, MAX(CASE WHEN rn.node LIKE 'i|%' THEN 1 "
+            f"SELECT rn.row_key, MAX(CASE WHEN rn.node LIKE 'i|%' OR rn.node LIKE 'a|%' THEN 1 "
             f"WHEN rn.node LIKE 'r|%' AND c.n > 1 THEN 1 ELSE 0 END) AS strong, "
-            "MAX(CASE WHEN rn.node LIKE 'n||%' AND c.n > 1 THEN w.score END) AS name_score "
+            "MAX(CASE WHEN rn.node LIKE 'n||%' AND c.n > 1 THEN w.score END) AS name_score, "
+            "MAX(CASE WHEN rn.node LIKE 'a|%' THEN 1 ELSE 0 END) AS authoritative "
             f"FROM {rn} rn JOIN (SELECT node, COUNT(*) AS n FROM {rn} GROUP BY node) c "
             f"ON c.node = rn.node LEFT JOIN {nw} w ON rn.node = 'n||' || w.norm_value "
             "GROUP BY rn.row_key"
@@ -899,22 +1107,37 @@ class Resolution:
         sizes = f"SELECT label, COUNT(*) AS size FROM {lab} GROUP BY label"
         score = "CASE WHEN s.strong = 1 OR z.size = 1 THEN 1.0 ELSE s.name_score END"
         match = "CASE WHEN s.strong = 1 OR z.size = 1 THEN 'exact' ELSE 'name' END"
+        # REQ-2281 (amended 2026-12-04): a row a rung resolved shares its hub row with another row
+        # (an authoritative row is resolved by its key alone); a row alone is unresolved.
+        resolved = "CASE WHEN z.size > 1 OR s.authoritative = 1 THEN TRUE ELSE FALSE END"
+        # REQ-2281 (amended 2026-12-04, THE RUNG IS RECORDED): a resolved row's rung is the one its
+        # stage recorded (``rr``); a row no rung resolved is unresolved. A resolved row with no
+        # recorded rung keeps a NULL rung, never a default: the build's tests refuse one.
+        rung = (
+            f"CASE WHEN rr.rung IS NOT NULL THEN rr.rung WHEN NOT ({resolved}) "
+            f"THEN {_lit(RUNG_UNRESOLVED)} END"
+        )
         minted = (
             f"SELECT l.row_key, {_key(e.name, 'SUBSTRING(l.label, 2)')} AS hub_key, "
-            f"CAST({score} AS DOUBLE PRECISION) AS score, {match} AS match "
+            f"CAST({score} AS DOUBLE PRECISION) AS score, {match} AS match, {resolved} AS resolved, "
+            f"{rung} AS rung, rr.key_space AS rung_key_space "
             f"FROM {lab} l JOIN ({strength}) s ON s.row_key = l.row_key "
-            f"JOIN ({sizes}) z ON z.label = l.label WHERE l.label NOT LIKE '1r|%'"
+            f"JOIN ({sizes}) z ON z.label = l.label "
+            f"LEFT JOIN {self._st('rr')} rr ON rr.row_key = l.row_key "
+            "WHERE l.label NOT LIKE '1r|%'"
         )
-        if not e.closed:
+        if not e.mints_from_canonical:
             return minted
-        # A closed entity's other rows link to the canonical hub row they share a node with,
-        # an identifier or row locator before a name, never to one holding a row they conflict
-        # with (REQ-2373).
+        # A closed entity's other rows link to the canonical hub row they share a node with, by
+        # the earliest rung that reaches one (REQ-2281 amended 2026-12-04), never to one holding a
+        # row they conflict with (REQ-2373).
         obs = self._st("obs")
         nl = f"SELECT rn.node, l.label FROM {rn} rn JOIN {lab} l ON l.row_key = rn.row_key"
         candidates = (
             f"SELECT DISTINCT o.row_key, nl.label, CASE WHEN nl.node LIKE 'n|%' THEN 0 ELSE 1 END "
-            f"AS strong, w.score AS name_score FROM {obs} o JOIN ({nl}) nl "
+            f"AS strong, {_rung_case('nl.node')} AS rung, w.score AS name_score, "
+            "CASE WHEN o.role = 'name' THEN CAST(NULL AS TEXT) ELSE o.key_space END "
+            f"AS rung_key_space FROM {obs} o JOIN ({nl}) nl "
             f"ON nl.node = {_node_case('o.')} LEFT JOIN {nw} w ON nl.node = 'n||' || w.norm_value "
             f"WHERE o.role <> 'attribute' AND o.canon_rank IS NULL "
             "AND nl.label NOT LIKE '1r|%'"
@@ -926,9 +1149,12 @@ class Resolution:
         linked = (
             f"SELECT row_key, {_key(e.name, 'SUBSTRING(label, 2)')} AS hub_key, "
             "CAST(CASE WHEN strong = 1 THEN 1.0 ELSE name_score END AS DOUBLE PRECISION) "
-            "AS score, CASE WHEN strong = 1 THEN 'exact' ELSE 'name' END AS match FROM ("
-            "SELECT row_key, label, strong, name_score, ROW_NUMBER() OVER (PARTITION BY row_key "
-            f"ORDER BY strong DESC, name_score DESC, label) AS rn FROM ({allowed}) c) b "
+            "AS score, CASE WHEN strong = 1 THEN 'exact' ELSE 'name' END AS match, "
+            f"TRUE AS resolved, {_rung_name('rung')} AS rung, rung_key_space "
+            "FROM (SELECT row_key, label, strong, name_score, rung, rung_key_space, ROW_NUMBER() "
+            f"OVER (PARTITION BY row_key ORDER BY rung, name_score DESC, label, rung_key_space) "
+            "AS rn "
+            f"FROM ({allowed}) c) b "
             "WHERE rn = 1"
         )
         return f"{minted} UNION ALL {linked}"
@@ -939,11 +1165,13 @@ class Resolution:
         unmatched rows and (with a threshold) the fuzzy candidates."""
         e = self.entity
         obs, row, link = self._st("obs"), self._st("row"), self._st("link")
-        out = [f"CREATE TABLE {row} AS {self._rows()}"]
+        # The second pass's last rung settles here (:meth:`next_stage`).
+        out = [*self._settle(), *self._final_labels(), f"CREATE TABLE {row} AS {self._rows()}"]
         linked = (
             f"SELECT o.entity, r.hub_key, o.source_ref, o.source_table, o.source_column, "
             "o.raw_value, o.norm_value, o.role, o.key_space, o.row_key, r.score, r.match, "
-            f"o.seen_at, o.domain_id, o.canon_rank FROM {obs} o JOIN {row} r "
+            "r.rung, r.rung_key_space, "
+            f"o.seen_at, o.domain_id, o.canon_rank, r.resolved FROM {obs} o JOIN {row} r "
             f"ON r.row_key = o.row_key WHERE o.role <> {_lit(LOCATOR)}"
         )
         withheld = _withheld(self.exclusions)
@@ -952,7 +1180,7 @@ class Resolution:
         out.append(f"CREATE TABLE {link} AS {linked}")
         for d in self.domains:
             ref = self.targets.link_ref(d)
-            out.append(_create(ref, LINK_COLUMNS))
+            out.extend(link_table_statements(ref))
             out.append(f"DELETE FROM {ref} WHERE entity = {_lit(e.name)}")
             out.append(
                 f"INSERT INTO {ref} ({_cols(LINK_COLUMNS)}) SELECT {_cols(LINK_COLUMNS)} "
@@ -965,7 +1193,7 @@ class Resolution:
         out.extend(self._common())
         out.extend(self._blocking())
         out.extend(self._alias_listing())
-        if e.closed:
+        if e.mints_from_canonical:
             out.extend(self._unmatched())
         if e.fuzzy_threshold is not None:
             out.extend(self._fuzzy())
@@ -978,7 +1206,7 @@ class Resolution:
         canonical hub row it shares a node with."""
         pairs = f"SELECT a_key, b_key, key_space, joined_by, score FROM {self._st('pair')} "
         pairs += "WHERE score = 0"
-        if not self.entity.closed:
+        if not self.entity.mints_from_canonical:
             return pairs
         obs, rn, lab, ids = self._st("obs"), self._st("rn"), self._st("lab"), self._st("ids")
         shared = (
@@ -1139,6 +1367,13 @@ class Resolution:
             f"CAST(NULL AS TEXT) AS reason FROM {link} WHERE role = 'name'"
         )
         parts = [identifiers, names]
+        if e.keyed:
+            # REQ-2281 (amended 2026-12-03): a keyed hub row's authoritative key, its identity.
+            parts.append(
+                f"SELECT DISTINCT hub_key, {_lit(KEY_ROLE)} AS role, key_space, norm_value AS "
+                "value, source_ref, TRUE AS reference, 'authoritative' AS reason "
+                f"FROM {link} WHERE role = {_lit(KEY_ROLE)}"
+            )
         for attribute, rule in sorted(self._attributes.items()):
             parts.append(
                 "SELECT hub_key, 'attribute' AS role, key_space, raw_value AS value, source_ref, "
@@ -1179,16 +1414,18 @@ class Resolution:
         """REQ-2372: each name too common to merge (its frequency above the entity's
         threshold), linked as a scored candidate (``candidate``) to every other hub row holding a
         row of the same name, scored by its exact band. A candidate never merges; an excluded
-        link is never written as one, nor one between rows that conflict (REQ-2373)."""
+        link is never written as one, nor one between rows that conflict (REQ-2373), nor one of a
+        row a deterministic rung resolved (REQ-2281 amended 2026-12-04)."""
         link, nw = self._st("link"), self._st("nw")
         scored = (
             "SELECT l.entity, o.hub_key, l.source_ref, l.source_table, l.source_column, "
             "l.raw_value, l.norm_value, l.role, l.key_space, l.row_key, "
-            "CAST(w.score AS DOUBLE PRECISION) AS score, 'candidate' AS match, l.seen_at, "
+            "CAST(w.score AS DOUBLE PRECISION) AS score, 'candidate' AS match, "
+            f"{_lit(RUNG_PROBABILISTIC)} AS rung, CAST(NULL AS TEXT) AS rung_key_space, l.seen_at, "
             f"l.domain_id FROM {link} l JOIN {nw} w ON w.norm_value = l.norm_value "
             f"AND NOT w.merges JOIN (SELECT DISTINCT hub_key, norm_value FROM {link} "
             "WHERE role = 'name') o ON o.norm_value = l.norm_value AND o.hub_key <> l.hub_key "
-            "WHERE l.role = 'name'"
+            "WHERE l.role = 'name' AND NOT l.resolved"
         )
         where = (
             f"NOT EXISTS (SELECT 1 FROM {link} m WHERE m.hub_key = c.hub_key "
@@ -1236,7 +1473,7 @@ class Resolution:
             f"SELECT block_key, block_value, COUNT(*) AS size FROM {blk} "
             f"GROUP BY block_key, block_value HAVING COUNT(*) > {limit}"
         )
-        compared = e.fuzzy_threshold is not None or e.closed
+        compared = e.fuzzy_threshold is not None or e.mints_from_canonical
         out: list[str] = []
         for d in self.domains:
             ref = self.targets.blocks_ref(d)
@@ -1289,6 +1526,8 @@ class Resolution:
             "SELECT u.entity, b.hub_key, u.source_ref, u.source_table, u.source_column, "
             "u.raw_value, u.norm_value, u.role, u.key_space, u.row_key, "
             "CAST(b.score AS DOUBLE PRECISION) AS score, 'unmatched' AS match, "
+            f"CASE WHEN b.hub_key IS NULL THEN {_lit(RUNG_UNRESOLVED)} "
+            f"ELSE {_lit(RUNG_PROBABILISTIC)} END AS rung, CAST(NULL AS TEXT) AS rung_key_space, "
             f"u.seen_at, u.domain_id FROM ({rows}) u LEFT JOIN ({best}) b ON b.row_key = u.row_key"
         )
         out: list[str] = []
@@ -1306,7 +1545,8 @@ class Resolution:
         similar enough (``fuzzy_threshold``), scored
         by the Levenshtein similarity band the two names agree in against the frequency of the
         candidate's name (REQ-2372). A candidate never merges; an excluded link is never written
-        as one, nor one between rows that conflict (REQ-2373)."""
+        as one, nor one between rows that conflict (REQ-2373). Only a row no deterministic rung
+        resolved is ever a candidate (REQ-2281 amended 2026-12-04)."""
         e = self.entity
         assert e.fuzzy_threshold is not None
         link, hub = self._st("link"), self.targets.hub_ref(e.name)
@@ -1315,12 +1555,14 @@ class Resolution:
             "SELECT l.entity, h.hub_key, l.source_ref, l.source_table, l.source_column, "
             "l.raw_value, l.norm_value, l.role, l.key_space, l.row_key, "
             f"CAST({pair_score_sql(sim, 'w')} AS DOUBLE PRECISION) AS score, 'fuzzy' AS match, "
+            f"{_lit(RUNG_PROBABILISTIC)} AS rung, CAST(NULL AS TEXT) AS rung_key_space, "
             f"l.seen_at, l.domain_id, {sim} AS sim FROM {link} l "
             f"JOIN {self._st('cand')} p ON p.row_key = l.row_key "
             f"JOIN (SELECT hub_key, norm_name FROM {hub} WHERE retired = FALSE "
             "AND excluded = FALSE AND norm_name IS NOT NULL) h ON h.hub_key = p.hub_key "
             "AND h.hub_key <> l.hub_key "
-            f"JOIN {self._st('nw')} w ON w.norm_value = h.norm_name WHERE l.role = 'name'"
+            f"JOIN {self._st('nw')} w ON w.norm_value = h.norm_name WHERE l.role = 'name' "
+            "AND NOT l.resolved"
         )
         where = (
             f"sim >= {float(e.fuzzy_threshold)!r} AND sim < 1 AND NOT EXISTS (SELECT 1 FROM {link} "

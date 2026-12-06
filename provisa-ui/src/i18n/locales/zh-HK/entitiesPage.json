@@ -86,8 +86,7 @@
     "tabs": "實體頁面的分區",
     "tab": {
       "entities": "實體",
-      "types": "關係類型",
-      "review": "審核",
+      "map": "圖",
       "settings": "設定"
     },
     "panelTabs": "實體分區",
@@ -123,6 +122,15 @@
     "linkCount_one": "{{count}} 個連結",
     "linkCount_other": "{{count}} 個連結",
     "hiddenReferences": "您無法讀取的領域中的引用：{{count}}",
+    "rungCount": "{{rung}}：{{count}}",
+    "rung": {
+      "locator": "行定位符 {{space}}",
+      "identifier": "識別碼 {{space}}",
+      "key": "權威鍵 {{space}}",
+      "name": "名稱匹配",
+      "probabilistic": "概率匹配",
+      "unresolved": "未解析"
+    },
     "edgesTitle": "邊",
     "edgesIntro": "宣告此實體之邊的已登記關係。邊由關係類型決定；請在關係頁面上更改。",
     "noEdges": "沒有關係宣告此實體的邊。",

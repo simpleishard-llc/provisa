@@ -32,10 +32,11 @@ one on the table's column, and is not the part's.
 
 from __future__ import annotations
 
+from provisa.transpiler.bind_style import BoundStatement
+
 from dataclasses import dataclass
 from typing import Any
 
-import sqlglot
 from sqlglot import exp
 
 from provisa.compiler.governed_relation import ReadThrough, relation_of
@@ -177,10 +178,10 @@ def _top_k(select: exp.Select) -> tuple[exp.Expr, exp.Expr] | None:
     return ordered, limit.expression
 
 
-def cut(sql: str, table: dict) -> Part:
-    """``table``'s part of the governed physical ``sql``, or :class:`LiveReadRefused`."""
+def cut(tree: exp.Expr, table: dict) -> Part:
+    """``table``'s part of the governed physical statement ``tree`` (REQ-913: its tree, read and
+    never changed), or :class:`LiveReadRefused`."""
     name = table["table_name"]
-    tree = sqlglot.parse_one(sql, read="postgres")
     places = [
         place
         for tbl in tree.find_all(exp.Table)
@@ -239,7 +240,7 @@ async def read(state: Any, part: Part) -> Any:
     reason = await driver.reason(part.sql, table)
     if reason is not None:
         raise LiveReadRefused(table["table_name"], reason)
-    result = await driver.execute(part.sql)
+    result = await driver.execute(BoundStatement.native(part.sql))
     names = result.column_names
     columns = {c["column_name"]: c for c in table["columns"]}
     return PipelineRead(

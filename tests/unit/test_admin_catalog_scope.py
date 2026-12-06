@@ -245,7 +245,7 @@ def _model(monkeypatch):
         return [
             {
                 **m,
-                "expression": "COUNT(*)",
+                "expression": "COUNT(orders.id)",
                 "datatype": None,
                 "description": None,
                 "ai_context": None,
@@ -256,6 +256,33 @@ def _model(monkeypatch):
         ]
 
     monkeypatch.setattr("provisa.core.repositories.metric.list_all", _metrics)
+
+    async def _registered(conn):  # noqa: ARG001
+        # The registered tables a metric's dimensions are computed from (REQ-1319).
+        return [
+            {
+                **t,
+                "columns": [
+                    {"column_name": c, "is_primary_key": c == "id"} for c in _COLUMNS[t["id"]]
+                ],
+            }
+            for t in _TABLES
+        ]
+
+    async def _relationships(conn):  # noqa: ARG001
+        return [
+            {
+                "source_table_id": 1,
+                "source_column": "customer_id",
+                "target_table_id": 2,
+                "target_column": "id",
+                "cardinality": "many-to-one",
+                "via_table_id": None,
+            }
+        ]
+
+    monkeypatch.setattr("provisa.core.repositories.table.list_all", _registered)
+    monkeypatch.setattr("provisa.core.repositories.relationship.list_all", _relationships)
     monkeypatch.setattr(
         appmod.state, "global_gql_naming_convention", "apollo_graphql", raising=False
     )
@@ -462,6 +489,40 @@ async def test_view_governance_does_not_widen_what_is_listed():
     assert await _tables(_caller("auditor")) == await _tables(_caller("analyst"))
 
 
+async def test_lists_column_true_for_uncompiled_tables_only_to_governance_callers():
+    """REQ-1958: a governance caller (view_governance) sees uncompiled tables in relationship and
+    read-rights checks immediately; a non-governance caller does not (REQ-2152)."""
+    from provisa.api.admin.catalog_scope import CatalogScope
+
+    compiled = frozenset({1, 2, 3})
+    uncompiled_id = 5
+
+    governance_scope = CatalogScope(
+        whole=False,
+        reach=None,
+        served={},
+        governance=True,
+        role="registrar_all",
+        compiled=compiled,
+    )
+    non_governance_scope = CatalogScope(
+        whole=False,
+        reach=None,
+        served={},
+        governance=False,
+        role="registrar",
+        compiled=compiled,
+    )
+
+    # Governance caller sees an uncompiled table's column.
+    assert governance_scope.lists_column(uncompiled_id, "bird_id") is True
+    # Non-governance caller does not.
+    assert non_governance_scope.lists_column(uncompiled_id, "bird_id") is False
+    # Neither sees a compiled table they are not served.
+    assert governance_scope.lists_column(1, "id") is False
+    assert non_governance_scope.lists_column(1, "id") is False
+
+
 # --- relationships --------------------------------------------------------------------------------
 
 
@@ -549,6 +610,23 @@ async def test_a_metric_is_listed_by_its_own_visibility():
     # Who a metric is granted to is a grant list, read with view_governance.
     assert all(m.visible_to is None for m in await Query().metrics(_caller("analyst")))
     assert (await Query().metrics(_caller("auditor")))[0].visible_to == ["analyst", "auditor"]
+
+
+async def test_a_metric_names_only_the_dimensions_the_caller_is_served():
+    """REQ-1319: the server's dimension list (the degenerate columns and the dimension reached
+    many-to-one, never a key), narrowed to the columns the caller is answered (REQ-1958)."""
+    both = {m.name: m for m in await Query().metrics(_caller("analyst"))}["both"]
+    # Not orders.margin nor orders.rep_id: the analyst is not served them.
+    assert both.dimensions == ["orders.region", "customers.name"]
+    maskers = {m.name: m for m in await Query().metrics(_caller("masker"))}["both"]
+    assert maskers.dimensions == []
+
+
+async def test_a_metric_is_listed_with_the_domains_of_the_tables_it_reads():
+    """REQ-1319 (amended 2026-12-04): a metric's domains are derived from the tables it reads,
+    never declared; COUNT(orders.id) reads a sales table."""
+    both = {m.name: m for m in await Query().metrics(_caller("analyst"))}["both"]
+    assert both.domains == ["sales"]
 
 
 # --- listed names (REQ-2153) ------------------------------------------------------------------------

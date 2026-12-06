@@ -26,6 +26,8 @@ from unittest.mock import MagicMock
 from tests.integration.conftest import no_replica_routes
 from tests.helpers import serve_surfaces
 
+from tests.sql_text import entry_parts
+
 # The middleware here is built without the wiring, so it serves its own default org, root; the app
 # serves root as its own org to match (REQ-1266) -- every request reads that org's runtime.
 pytestmark = [pytest.mark.integration, pytest.mark.deployment_org("root")]
@@ -645,9 +647,8 @@ class TestJSONAPIPaginationHTTP:
         # integration: mock-justified — pipeline execution is an external boundary;
         # real generator+serializer run against the stub rows below.
         async def _fake_govern(
-            sql,
+            statement,
             role_id,
-            exec_params,
             state,
             deliver=None,
             buffered=False,
@@ -656,6 +657,7 @@ class TestJSONAPIPaginationHTTP:
             serve_cached,
             sdl_joins,
         ):
+            sql, _ = entry_parts(statement)
             assert serve_cached is True  # REQ-544: an opted-in read is served from the cache
             assert sdl_joins is True  # a generated GraphQL document: the SDL's joins
             # The count query wraps the compiled SELECT in COUNT(*); tag the plan so the
@@ -708,9 +710,8 @@ class TestJSONAPIPaginationHTTP:
         ]
 
         async def _fake_govern(
-            sql,
+            statement,
             role_id,
-            exec_params,
             state,
             deliver=None,
             buffered=False,
@@ -719,6 +720,7 @@ class TestJSONAPIPaginationHTTP:
             serve_cached,
             sdl_joins,
         ):
+            sql, _ = entry_parts(statement)
             assert serve_cached is True  # REQ-544: an opted-in read is served from the cache
             assert sdl_joins is True  # a generated GraphQL document: the SDL's joins
             # The count query wraps the compiled SELECT in COUNT(*); tag the plan so the
@@ -777,9 +779,8 @@ class TestJSONAPIPaginationHTTP:
         stub_rows = [{"id": 1, "region": "US", "amount": 10.0, "created_at": "2026-01-01"}]
 
         async def _fake_govern(
-            sql,
+            statement,
             role_id,
-            exec_params,
             state,
             deliver=None,
             buffered=False,
@@ -788,6 +789,7 @@ class TestJSONAPIPaginationHTTP:
             serve_cached,
             sdl_joins,
         ):
+            sql, _ = entry_parts(statement)
             assert serve_cached is True  # REQ-544: an opted-in read is served from the cache
             assert sdl_joins is True  # a generated GraphQL document: the SDL's joins
             # The count query wraps the compiled SELECT in COUNT(*); tag the plan so the
@@ -871,9 +873,8 @@ class TestJSONAPIPaginationHTTP:
         ]
 
         async def _fake_govern(
-            sql,
+            statement,
             role_id,
-            exec_params,
             state,
             deliver=None,
             buffered=False,
@@ -882,6 +883,7 @@ class TestJSONAPIPaginationHTTP:
             serve_cached,
             sdl_joins,
         ):
+            sql, _ = entry_parts(statement)
             assert serve_cached is True  # REQ-544: an opted-in read is served from the cache
             assert sdl_joins is True  # a generated GraphQL document: the SDL's joins
             # The count query wraps the compiled SELECT in COUNT(*); tag the plan so the

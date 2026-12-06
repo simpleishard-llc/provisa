@@ -14,6 +14,8 @@ import { useState, useCallback, useRef, useEffect, useMemo } from "react";
 import { useNavPayload } from "../hooks/useNavPayload";
 import { useTranslation } from "react-i18next";
 import { useDomainFilter } from "../context/DomainFilterContext";
+import { useViewDomains } from "../lib/viewDomains";
+import { selectedDomainsQuery } from "../api/selectedDomains";
 import { GraphFrame } from "../components/graph/GraphFrame";
 import {
   type FrameData,
@@ -70,8 +72,14 @@ import { QueryBar } from "../components/graph/QueryBar";
 import { GraphStreamEmpty } from "../components/graph/GraphStreamEmpty";
 import { NativeFilterModal } from "../components/graph/graph-context-menus";
 import { GraphExportModal } from "../components/graph/GraphExportModal";
-import { buildDropExpansion, nativeFilterClauses, withExpansion } from "./graph-drop";
-import { inSelectedDomains } from "../components/graph/dropPath";
+import { buildDropExpansion, nativeFilterClauses } from "./graph-drop";
+import { compoundLabelOf, inSelectedDomains } from "../components/graph/dropPath";
+import {
+  allNodesQuery,
+  allRelsQuery,
+  propertyKeyQuery,
+  relTypeQuery,
+} from "../components/graph/sidebarQueries";
 import { useFramePaths, usePathScope } from "./use-frame-paths";
 import { getStored, getStoredJson, removeStored, setStored } from "../lib/browserStorage";
 import type { ExplorerHold } from "../lib/explorerHandoff";
@@ -99,6 +107,8 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
   const roleHeaderValue =
     selectedRoles.length > 0 ? selectedRoles.map((r) => r.id).join(",") : role?.id;
   const { checkedDomains } = useDomainFilter();
+  // REQ-2376: a statement's wildcards reach only the navbar filter's selection (null: none).
+  const viewDomains = useViewDomains();
   // A query forwarded from NL "Open in Cypher" or the guided tour, captured ONCE at mount.
   // Consumed after auth resolves so it runs exactly once with the correct role (see below).
   // REQ-1472: the localStorage handoff is READ here but deleted only where it is actually run.
@@ -396,12 +406,13 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
     if (schemaNodeLabels.length === 0 && schemaRels.length === 0) return;
     const headers: Record<string, string> = {};
     if (roleHeaderValue) headers["X-Provisa-Role"] = roleHeaderValue;
-    const domainsKey = [...checkedDomains].sort().join(",");
+    // REQ-2376: the sweep is a listing, so it counts only the navbar filter's selection (and the
+    // system domains); no selection is no narrowing.
+    const domainsKey = viewDomains === null ? "" : [...viewDomains].sort().join(",");
     // v3: only counts are stored (a v2 entry could hold a refused request's error body).
     const countsKey = `provisa.graph.counts.v3.${roleHeaderValue ?? "default"}.${domainsKey}`;
     setCounts(getStoredJson<GraphCounts>(countsKey));
-    const domainsParam = checkedDomains.size > 0 ? `?domains=${[...checkedDomains].join(",")}` : "";
-    fetch(`/data/graph-counts${domainsParam}`, { headers })
+    fetch(`/data/graph-counts${selectedDomainsQuery(viewDomains)}`, { headers })
       .then(async (r) => {
         // A refused request's body is its error, never counts: shown, and not stored.
         if (!r.ok) throw new Error(refusalOf(await r.text()));
@@ -416,7 +427,7 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
         setCounts(null);
         setCountsError(e instanceof Error ? e.message : String(e));
       });
-  }, [schemaNodeLabels, schemaRels, roleHeaderValue, checkedDomains, sparql]);
+  }, [schemaNodeLabels, schemaRels, roleHeaderValue, viewDomains, sparql]);
 
   // Each frame's request still out, by frame: its token and the controller that aborts it. A frame
   // shows only the answer to its latest request: a newer request, Stop, or closing the frame takes
@@ -446,7 +457,7 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
             Accept: SPARQL_ACCEPT,
           };
           if (roleHeaderValue) hdrs["X-Provisa-Role"] = roleHeaderValue;
-          const res = await fetch("/data/sparql", {
+          const res = await fetch(`/data/sparql${selectedDomainsQuery(viewDomains)}`, {
             method: "POST",
             headers: hdrs,
             body: query,
@@ -462,7 +473,7 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
         hdrs["X-Provisa-Stats"] = "true";
         // The box may hold several statements, as Neo4j Browser's editor does: the server splits
         // them and answers each on its own, in order; the frame shows one at a time.
-        const res = await fetch("/data/cypher", {
+        const res = await fetch(`/data/cypher${selectedDomainsQuery(viewDomains)}`, {
           method: "POST",
           headers: hdrs,
           body: JSON.stringify({ query, params: {}, results: "each" }),
@@ -505,7 +516,7 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
         settle(() => ({ status: "error" as const, error: String(err) }));
       }
     },
-    [roleHeaderValue, maxNodes, sparql, framePrefixes, changeFrame],
+    [roleHeaderValue, maxNodes, sparql, framePrefixes, changeFrame, viewDomains],
   );
 
   /** Stop frame ``id``: its request, if one is out, is aborted, and a frame still running says it
@@ -689,17 +700,19 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
 
   const { parameterized, pathScope } = usePathScope(schemaNodeLabels, checkedDomains);
 
-  const onTableDrop = useCallback(
-    (frameId: string, compoundLabel: string) => {
+  // A label dropped on a frame joins it along a path of named labels and types; a domain dropped
+  // joins the nearest of its tables the same way (REQ-2376: never a hop of no type to its label).
+  const dropOn = useCallback(
+    (frameId: string, name: string, targets: string[]) => {
       const frame = framesRef.current.find((fr) => fr.id === frameId);
       if (!frame) return;
-
       const done = buildDropExpansion(
         frame.query,
-        compoundLabel,
+        name,
         schemaRels,
         parameterized,
         pathScope,
+        targets,
       );
       if ("refused" in done) {
         const { refused } = done;
@@ -709,6 +722,19 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
       rerunFrame(frameId, done.query, { notices: done.notices });
     },
     [changeFrame, rerunFrame, schemaRels, parameterized, pathScope],
+  );
+  const onTableDrop = useCallback(
+    (frameId: string, compoundLabel: string) => dropOn(frameId, compoundLabel, [compoundLabel]),
+    [dropOn],
+  );
+  const onDomainDrop = useCallback(
+    (frameId: string, domainLabel: string) =>
+      dropOn(
+        frameId,
+        domainLabel,
+        schemaNodeLabels.filter((n) => n.domainLabel === domainLabel).map(compoundLabelOf),
+      ),
+    [dropOn, schemaNodeLabels],
   );
 
   const { onSparqlDrop, onNodePath } = useFramePaths({
@@ -723,35 +749,6 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
     rerunFrame,
     runQuery,
   });
-
-  const onDomainDrop = useCallback(
-    (frameId: string, domainLabel: string) => {
-      const frame = framesRef.current.find((fr) => fr.id === frameId);
-      if (!frame) return;
-
-      const nodeVarMatch = frame.query.match(/\bMATCH\s*\(\s*(\w+)/i);
-      const firstVar = nodeVarMatch?.[1] ?? "n";
-
-      const suffix = domainLabel.replace(/[^a-zA-Z0-9]/g, "").slice(0, 12);
-      let targetVar = `z${suffix}`;
-      const trimmed = frame.query.trim();
-      let counter = 2;
-      while (trimmed.includes(` ${targetVar}`) || trimmed.includes(`(${targetVar}`)) {
-        targetVar = `z${suffix}${counter}`;
-        counter++;
-      }
-
-      const optMatchPattern = `(${firstVar})-[]-(${targetVar}:${domainLabel})`;
-      const newQuery = withExpansion(
-        trimmed,
-        `OPTIONAL MATCH ${optMatchPattern}`,
-        `, ${targetVar}`,
-        `${firstVar}, ${targetVar}`,
-      );
-      rerunFrame(frameId, newQuery);
-    },
-    [rerunFrame],
-  );
 
   const handleColorChange = useCallback(
     (label: string, color: string) => {
@@ -887,7 +884,10 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
   const handleLabelClick = useCallback(
     (compoundLabel: string) => {
       if (compoundLabel === "*") {
-        runQuery("MATCH (n) RETURN n LIMIT 25");
+        // REQ-2376: every label the view draws, named; the chip is disabled when there is none.
+        const all = allNodesQuery(visibleNodeLabels);
+        if (all === null) throw new Error("the view draws no label for the * chip to match");
+        runQuery(all);
         return;
       }
       const node = schemaNodeLabels.find((n) => {
@@ -909,27 +909,32 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
         runQuery(`MATCH (n:${compoundLabel}) RETURN n LIMIT 25`);
       }
     },
-    [runQuery, schemaNodeLabels],
+    [runQuery, schemaNodeLabels, visibleNodeLabels],
   );
 
   const handleRelClick = useCallback(
     (type: string) => {
-      if (type === "*") {
-        runQuery("MATCH p=()-->() RETURN p LIMIT 25");
-        return;
-      }
-      runQuery(`MATCH ()-[r:${type}]->() RETURN r LIMIT 25`);
+      // REQ-2376: each relationship by its type and its ends' labels, from what the view draws;
+      // a chip with none is disabled.
+      const q =
+        type === "*"
+          ? allRelsQuery(visibleNodeLabels, visibleSchemaRels)
+          : relTypeQuery(type, visibleNodeLabels, visibleSchemaRels);
+      if (q === null) throw new Error(`the view draws no relationship for the ${type} chip`);
+      runQuery(q);
     },
-    [runQuery],
+    [runQuery, visibleNodeLabels, visibleSchemaRels],
   );
 
   const handlePropertyKeyClick = useCallback(
     (key: string) => {
-      runQuery(
-        `MATCH (n)\nWHERE n.${key} IS NOT NULL\nRETURN DISTINCT "node" AS entity, n.${key} AS ${key}\nLIMIT 25\nUNION ALL\nMATCH ()-[r]-()\nWHERE r.${key} IS NOT NULL\nRETURN DISTINCT "relationship" AS entity, r.${key} AS ${key}\nLIMIT 25`,
-      );
+      // REQ-2376: each label and relationship the view draws that holds the key, named; a key
+      // none holds has no chip to click.
+      const q = propertyKeyQuery(key, visibleNodeLabels, visibleSchemaRels);
+      if (q === null) throw new Error(`the view draws nothing holding the property ${key}`);
+      runQuery(q);
     },
-    [runQuery],
+    [runQuery, visibleNodeLabels, visibleSchemaRels],
   );
 
   const handleNfConfirm = useCallback(

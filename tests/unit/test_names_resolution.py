@@ -20,7 +20,7 @@ from graphql import parse
 from provisa.compiler import names_table, naming
 from provisa.compiler.names_table import NamesTable
 from provisa.compiler.sql_gen import UnknownRootField, compile_query
-from provisa.compiler.sql_rewrite import normalize_table_refs
+from tests.sql_text import normalize_table_refs
 from provisa.cypher.parser import parse_cypher
 from provisa.gql.label_map import CypherLabelMap
 from provisa.gql.translator import cypher_to_sql

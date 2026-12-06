@@ -33,7 +33,7 @@ from tests.role_state import RoleState
 pytestmark = pytest.mark.asyncio
 
 _A1, _B2, _C3, _X9 = "key-a1", "key-b2", "key-c3", "key-x9"
-_PARENT_OF = EdgeType("PARENT_OF", "lei", "lei", "CHILD_OF", hierarchical=True, transitive=True)
+_PARENT_OF = EdgeType("PARENT_OF", "lei", "lei", hierarchical=True)
 
 
 class _Acquire:
@@ -293,7 +293,7 @@ async def test_resolve_entity_refuses_a_caller_outside_the_entities_domain():
 
 
 def _link_row(entity, hub_key, table, raw, *, role="name", match="exact"):
-    """A link-table row (``build.LINK_COLUMNS``): 13 columns."""
+    """A link-table row (``build.LINK_COLUMNS``): 15 columns."""
     return (
         entity,
         hub_key,
@@ -307,6 +307,8 @@ def _link_row(entity, hub_key, table, raw, *, role="name", match="exact"):
         "row",
         1.0,
         match,
+        "mention" if match == "mention" else "name",
+        None,
         "2026-12-01 00:00:00",
     )
 
@@ -349,7 +351,10 @@ async def _references(allowed, disclosure: str = "count"):
             ),
             (
                 "gleif.gleif_entity_links",
-                [("level1", "lei", "A1", _A1, 1.0), ("level1", "lei", "a1 ", _A1, 1.0)],
+                [
+                    ("level1", "lei", "A1", _A1, 1.0, "identifier", "lei"),
+                    ("level1", "lei", "a1 ", _A1, 1.0, "name", None),
+                ],
             ),
         ]
     )
@@ -381,7 +386,16 @@ async def test_entity_references_groups_the_readable_links_and_counts_the_rest()
     assert answer["references"] == {
         "gleif": {
             "level1": {
-                "lei": [{"raw_value": "A1", "score": 1.0}, {"raw_value": "a1 ", "score": 1.0}]
+                # REQ-2281 (amended 2026-12-04): each with the rung that resolved it.
+                "lei": [
+                    {
+                        "raw_value": "A1",
+                        "score": 1.0,
+                        "rung": "identifier",
+                        "rung_key_space": "lei",
+                    },
+                    {"raw_value": "a1 ", "score": 1.0, "rung": "name", "rung_key_space": None},
+                ]
             }
         }
     }
@@ -483,10 +497,11 @@ async def test_entity_neighbors_walks_with_path_confidence_and_counts_hidden_edg
     ]
     b2, c3 = answer["neighbors"]
     assert b2["confidence"] == 1.0 and c3["confidence"] == pytest.approx(0.9)
-    # Walked backward along PARENT_OF: A1 is CHILD_OF B2, which is CHILD_OF C3.
-    assert [(s["from_key"], s["rel"], s["to_key"]) for s in c3["path"]] == [
-        (_A1, "CHILD_OF", _B2),
-        (_B2, "CHILD_OF", _C3),
+    # Walked backward along PARENT_OF: B2 is A1's parent, C3 is B2's. Inverse names are retired
+    # (REQ-2281, 06a9b8609d): the step names the type and the way it was walked.
+    assert [(s["from_key"], s["rel"], s["direction"], s["to_key"]) for s in c3["path"]] == [
+        (_A1, "PARENT_OF", "in", _B2),
+        (_B2, "PARENT_OF", "in", _C3),
     ]
     assert answer["hidden_edges"] == 1
     assert all("crm" not in s for s in governed.statements)
@@ -503,11 +518,11 @@ async def test_entity_neighbors_drops_a_path_below_min_score():
     assert [n["hub_key"] for n in answer["neighbors"]] == [_B2]
 
 
-async def test_entity_neighbors_walks_one_direction_by_type_name():
-    forward, _, _ = await _neighbors(frozenset({"entities", "gleif"}), rel_type="PARENT_OF")
-    assert forward["neighbors"] == []
-    backward, _, _ = await _neighbors(frozenset({"entities", "gleif"}), rel_type="CHILD_OF")
-    assert [n["hub_key"] for n in backward["neighbors"]] == [_B2]
+async def test_entity_neighbors_walks_one_type_by_its_name_both_ways():
+    # REQ-2281 rule 3: a type is walked by its one name either way (inverse names retired by
+    # 06a9b8609d, so CHILD_OF names no type).
+    walked, _, _ = await _neighbors(frozenset({"entities", "gleif"}), rel_type="PARENT_OF")
+    assert [n["hub_key"] for n in walked["neighbors"]] == [_B2]
 
 
 async def test_a_caller_without_the_edges_domain_sees_counts_not_neighbors():
@@ -566,7 +581,7 @@ _LISTED = {
 
 
 async def test_list_entities_carries_definitions_rules_and_relationship_types():
-    other = EdgeType("SUPPLIES", "duns", "duns", "SUPPLIED_BY")
+    other = EdgeType("SUPPLIES", "duns", "duns")
     with (
         patch(
             "provisa.api.admin.entities_router.list_entities",
@@ -583,7 +598,7 @@ async def test_list_entities_carries_definitions_rules_and_relationship_types():
     assert lei["term_id"] == 7 and lei["normalization"] == {"name": ["trim"]}
     assert lei["sources"] == _LISTED["sources"] and lei["hidden_sources"] == 1
     assert [t["name"] for t in lei["relationship_types"]] == ["PARENT_OF"]
-    assert lei["relationship_types"][0]["inverse_name"] == "CHILD_OF"
+    assert lei["relationship_types"][0]["hierarchical"] is True
     assert "scan" not in lei
 
 
@@ -712,8 +727,17 @@ async def _ground(grounded_to: int | None, *, reached: bool = True, **kw):
         patch(
             "provisa.entities.groundings._grounded_term", new=AsyncMock(return_value=grounded_to)
         ),
+        # The entity's groundings (its term's, its narrower terms' and its owned properties',
+        # REQ-2281 amended 2026-12-04): the column is one only when grounded to the entity's term.
         patch(
-            "provisa.entities.groundings.kind_of_closure", new=AsyncMock(return_value=[_TERM_LEI])
+            "provisa.entities.groundings.entity_groundings_of",
+            new=AsyncMock(
+                return_value=(
+                    [{"table_id": 3, "column_name": "lei", "term_id": _TERM_LEI}]
+                    if grounded_to == _TERM_LEI
+                    else []
+                )
+            ),
         ),
         patch("provisa.entities.groundings.refuse_last_grounding", new=AsyncMock()) as last,
         patch("provisa.entities.groundings.confirm_role", new=AsyncMock()) as confirm,
@@ -781,11 +805,15 @@ async def test_request_entity_grounding_of_an_ungrounded_column_is_refused_by_na
         await _ground(None, grounding_role="name")
 
 
-async def test_request_entity_grounding_refuses_a_role_that_does_not_fit():
+@pytest.mark.parametrize("role", ["name", "alias", "key"])
+async def test_request_entity_grounding_refuses_a_role_that_does_not_fit(role):
     from provisa.api.errors import ApiError
 
-    with pytest.raises(ApiError, match="A name and an alias have no key space"):
-        await _ground(_TERM_CODE, grounding_role="name", key_space="lei")
+    # REQ-2281: a name, an alias and an authoritative key (role ``key``) take no key space.
+    with pytest.raises(
+        ApiError, match="A name, an alias and an authoritative key have no key space"
+    ):
+        await _ground(_TERM_CODE, grounding_role=role, key_space="lei")
 
 
 async def test_request_entity_grounding_needs_a_reach_of_the_columns_domain():

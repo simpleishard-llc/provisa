@@ -13,7 +13,7 @@
     %%sql [name] [--role ROLE]
     SELECT ...
 
-``%%graphql`` and ``%%cypher`` take the same arguments. The cell is answered by
+``%%graphql``, ``%%cypher`` and ``%%sparql`` take the same arguments. The cell is answered by
 :func:`provisa_client.query` as a pandas DataFrame, which is the cell's result; ``name`` also
 binds it in the notebook's namespace. The server detects the statement's language, so the magic's
 name says what the cell holds and changes nothing about how it is read.
@@ -65,6 +65,15 @@ class ProvisaMagics(Magics):
     def cypher(self, line: str, cell: str):
         """A Cypher query, read from Provisa as a DataFrame."""
         return self._read(self.cypher, line, cell)
+
+    @magic_arguments()
+    @argument("name", nargs="?", help="the variable the DataFrame is also bound to")
+    @argument("--role", help="the role to act as, in place of the connection's")
+    @cell_magic
+    def sparql(self, line: str, cell: str):  # REQ-2070
+        """A SPARQL SELECT, read from Provisa as a DataFrame: one row per solution, one column
+        per projected variable."""
+        return self._read(self.sparql, line, cell)
 
 
 def load_ipython_extension(ipython: Any) -> None:

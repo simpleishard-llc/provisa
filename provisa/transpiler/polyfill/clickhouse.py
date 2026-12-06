@@ -77,7 +77,6 @@ import math
 import re
 import struct
 
-import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.pgwire import function_types
@@ -87,6 +86,7 @@ from provisa.transpiler.polyfill.server import plain
 from provisa.transpiler.polyfill.matching import graft
 from provisa.transpiler.polyfill.notation import Refusal, Refused, Rewrite, replacement
 from provisa.transpiler.polyfill.numbers import ch_fail
+from provisa.transpiler.polyfill.templates import data_type
 
 FAMILY = "ClickHouse answers"
 
@@ -132,6 +132,7 @@ _DIMENSIONS = ch_fail("2202E", "cannot accumulate arrays of different dimensiona
 #: one, or the first whose dimensions are not the first array's, raising as it raises. Its NULL of
 #: no rows is a NULL of an array, which ClickHouse 24.3 holds none of (no Nullable(Array), and NULL
 #: has no common type with an array): that edge raises by name.
+# REQ-913: template forms of constant pieces, authored at import
 _OF_ARRAYS = (
     "arrayMap(_g -> arrayMap(_f -> if("
     + " + ".join(
@@ -218,7 +219,7 @@ _OF_NO_VALUE = frozenset({"max", "min"})
 def _arities() -> tuple[frozenset[tuple[str, int]], frozenset[tuple[str, int]]]:
     """Each (name, argument count) whose every overload pg_proc lists as STRICT, and each of which
     an overload returns a set (proretset)."""
-    from provisa.pgwire.catalog_pg17_procs import PROCS
+    from provisa.pgcatalog_core.pg17_procs import PROCS
 
     strict: dict[tuple[str, int], bool] = {}
     sets: set[tuple[str, int]] = set()
@@ -319,6 +320,7 @@ NULL_ARRAY = Feature(
 
 #: percentile_cont and percentile_disc keep the old table's forms (function_macros._EXACT): the
 #: sorted keys, and the first past each fraction or the line between the two either side of it.
+# REQ-913: template forms of constant pieces, authored at import
 PERCENTILE = Feature(
     "percentile_cont and percentile_disc",
     FAMILY,
@@ -359,7 +361,9 @@ def truncated(unit: str, value: exp.Expr, zone: str = "UTC") -> exp.Expr:
     shorter than a minute the microseconds since the epoch floored to it; a NULL of it for no unit
     (a NULL part)."""
     if not unit:
-        to = exp.DataType.build(f"Nullable(DateTime64(6, '{zone}'))", dialect="clickhouse")
+        to = data_type(
+            "Nullable(DateTime64(6, __zone))", "clickhouse", zone=exp.Literal.string(zone)
+        )
         return exp.Cast(this=exp.null(), to=to)
     step = SUBMINUTE.get(unit.lower())
     if step is not None:
@@ -945,6 +949,12 @@ _TID_KEY = (
     "(toUInt64OrZero(splitByChar(',', replaceRegexpAll(ifNull($a, ''), '[() ]', ''))[1]) * 65536 + "
     "toUInt64OrZero(splitByChar(',', replaceRegexpAll(ifNull($a, ''), '[() ]', ''))[2]))"
 )
+#: max and min of tids: the value of the largest (smallest) key, NULL of no value.
+_TID_EXTREMES = {
+    # REQ-913: template max's and min's forms of constant pieces, authored once at import
+    node: f"if(count($a) = 0, NULL, {kind}($a, {_TID_KEY}, $a IS NOT NULL))"
+    for node, kind in ((exp.Max, "argMaxIf"), (exp.Min, "argMinIf"))
+}
 
 
 def _tid_extreme(node: exp.Expr, dialect: str) -> exp.Expr | None:
@@ -957,8 +967,7 @@ def _tid_extreme(node: exp.Expr, dialect: str) -> exp.Expr | None:
     value = node.this
     if trino.said(value) != "tid":
         return None
-    kind = "argMaxIf" if isinstance(node, exp.Max) else "argMinIf"
-    form = f"if(count($a) = 0, NULL, {kind}($a, {_TID_KEY}, $a IS NOT NULL))"
+    form = _TID_EXTREMES[type(node)]
     return graft(replacement(form, dialect, "f($a)"), {"a": value})
 
 
@@ -1043,8 +1052,11 @@ def numeric_read(node: exp.Expr, dialect: str) -> exp.Expr | None:
         whole = max(0, len(digits) - scale)
         if whole > _MOST_DIGITS or scale > _MOST_DIGITS:
             raise Refused(Refusal("0A000", _NUMERIC_OUT_OF_BOUND))
-        to = exp.DataType.build(
-            f"DECIMAL({min(_DECIMAL256, max(len(digits), scale) + 18)}, {scale})"
+        to = data_type(
+            "DECIMAL(__precision, __scale)",
+            None,
+            precision=min(_DECIMAL256, max(len(digits), scale) + 18),
+            scale=scale,
         )
     else:
         precision, scale = said
@@ -1385,7 +1397,9 @@ def framed(function: str) -> Rewrite:
             false=window,
         )
 
-    frame.__doc__ = f"{function} over a window: NULL where ClickHouse answers its type's default."
+    frame.__doc__ = " ".join(
+        (function, "over a window: NULL where ClickHouse answers its type's default.")
+    )
     frame.__qualname__ = frame.__name__ = f"framed_{function}"
     return Rewrite(frame, mentions=rf"\b{function}\b")
 
@@ -1482,6 +1496,7 @@ NTILE = Feature(
 def _scale_of(value: str) -> str:
     """The scale of ``value``'s Decimal type (0 for any other): ClickHouse holds a numeric's scale
     in its type, and writes its text without trailing zeros."""
+    # REQ-913: template forms of constant pieces, authored at import
     return f"toUInt8OrZero(extract(toTypeName({value}), 'Decimal\\\\(\\\\d+, (\\\\d+)\\\\)'))"
 
 
@@ -1490,6 +1505,7 @@ def _scale_of(value: str) -> str:
 #: its operands (toDecimalString writes a scale of 0 with its point, trimmed); by nullIf of the
 #: divisor, as ClickHouse folds a constant remainder by 0 whichever branch is chosen (the old table's form cut the text, which ClickHouse writes without trailing zeros:
 #: 1000 % 1000 answered '').
+# REQ-913: template forms of constant pieces, authored at import
 _NUMERIC_MOD = (
     "CASE WHEN $a IS NULL OR $b IS NULL THEN CAST(NULL AS Nullable(String)) "
     "WHEN $b = 0 THEN CAST(throwIf(1, 'postgresql-error 22012: division by zero"
@@ -1527,6 +1543,7 @@ NUMERIC_MOD = Feature(
 #: scale(numeric): a Decimal's scale is its type's, which holds it (ClickHouse writes a Decimal's
 #: text without trailing zeros: scale('1.10'::numeric) read from the text answered 1); a value of
 #: any other type (an integer, a text) is read from its text, as the old table's form read it.
+# REQ-913: template forms of constant pieces, authored at import
 _SCALE = (
     "CASE WHEN $x IS NULL THEN CAST(NULL AS Nullable(Int32)) "
     f"WHEN position(toTypeName($x), 'Decimal(') > 0 THEN CAST({_scale_of('$x')} AS Nullable(Int32)) "
@@ -1657,56 +1674,50 @@ _DESCRIBED_NULL = "Nullable(FixedString(1))"
 def _untyped_null(value: exp.Expr) -> bool:
     """Whether ClickHouse types ``value`` Nullable(Nothing): a NULL, or a comparison one operand
     of which is a NULL (in_range of NULLs is NULL = 1)."""
-    node = value.unnest()
+    from provisa.transpiler.semantic_dialect import clickhouse_written
+
+    node = clickhouse_written(value.unnest()).unnest()
     if isinstance(node, exp.Null):
         return True
     return isinstance(node, (exp.EQ, exp.NEQ, exp.LT, exp.LTE, exp.GT, exp.GTE)) and any(
-        isinstance(side.unnest(), exp.Null) for side in (node.this, node.expression)
+        isinstance(clickhouse_written(side), exp.Null) for side in (node.this, node.expression)
     )
 
 
-def _described(pg_sql: str, count: int) -> tuple[bool, ...]:
-    """For each of a ``count``-column result of ``pg_sql``, whether pgwire describes it by
-    PostgreSQL's type of its expression: where cast_types.result_casts types it, read as pgwire
-    reads it (server._describe_casts), which describes no column of a statement whose columns it
-    does not count alike."""
-    from provisa.pgwire.cast_types import result_casts
+def _described(given: exp.Expr, said: str, count: int) -> tuple[bool, ...]:
+    """For each of a ``count``-column result of ``given`` (the statement as given; ``said`` its
+    text), whether pgwire describes it by PostgreSQL's type of its expression: where
+    cast_types.result_casts types it, read as pgwire reads it (server._describe_casts), which
+    describes no column of a statement whose columns it does not count alike."""
+    from provisa.pgwire.cast_types import tree_casts
 
-    casts = result_casts(pg_sql)
+    casts = tree_casts(given, said)
     if casts is None or len(casts) != count:
         return (False,) * count
     return tuple(cast is not None for cast in casts)
 
 
-def typed_null_columns(written: str, pg_sql: str) -> str:
-    """``written``, ``pg_sql`` in ClickHouse's SQL, with each column of its select list that
-    ClickHouse types Nullable(Nothing) a NULL the server's Arrow output types: the server sends its
-    result as Arrow (REQ-986), and 24.3's Arrow output has no type for Nothing. A column pgwire
-    describes by PostgreSQL's type is a NULL of ``_DESCRIBED_NULL``, any other a NULL of
-    ``_UNTYPED_NULL``. Read on the statement as written, for the generator folds a CASE of NULLs
-    to NULL. Only a plain SELECT's list: a set operation's branch takes its type from the other
-    branches, which a typed NULL would not share. Unchanged where no column is such a NULL."""
-    if not _MENTIONS_NULL.search(written):
-        return written
-    tree = sqlglot.parse_one(written, read="clickhouse")
+def typed_null_columns(tree: exp.Expr, given: exp.Expr, said: str) -> exp.Expr:
+    """``tree``, the statement ``given`` (``said`` its text) as written for ClickHouse, with each column of its select list that
+    ClickHouse types Nullable(Nothing) a NULL the server's Arrow output types, in place: the server
+    sends its result as Arrow (REQ-986), and 24.3's Arrow output has no type for Nothing. A column
+    pgwire describes by PostgreSQL's type is a NULL of ``_DESCRIBED_NULL``, any other a NULL of
+    ``_UNTYPED_NULL``. Read on the statement as written, after every form, not as given. Only a
+    plain SELECT's list: a set operation's branch takes its type from the other branches, which a
+    typed NULL would not share. Unchanged where no column is such a NULL."""
     if not isinstance(tree, exp.Select):
-        return written
-    nulls = [
-        (c.unalias(), described)
-        for c, described in zip(tree.selects, _described(pg_sql, len(tree.selects)))
-        if _untyped_null(c.unalias())
-    ]
-    if not nulls:
-        return written
-    for value, described in nulls:
+        return tree
+    columns = [c.unalias() for c in tree.selects]
+    if not any(_untyped_null(c) for c in columns):
+        return tree
+    for value, described in zip(columns, _described(given, said, len(columns))):
+        if not _untyped_null(value):
+            continue
         typed = exp.DataType.build(
             _DESCRIBED_NULL if described else _UNTYPED_NULL, dialect="clickhouse"
         )
         value.replace(exp.cast(exp.null(), typed))
-    return tree.sql(dialect="clickhouse")
-
-
-_MENTIONS_NULL = re.compile(r"\bNULL\b", re.IGNORECASE)
+    return tree
 
 
 def distinct_result_names(tree: exp.Expr) -> exp.Expr:

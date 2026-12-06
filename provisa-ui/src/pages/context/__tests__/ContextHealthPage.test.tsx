@@ -14,12 +14,17 @@
 // only for a viewer holding that page's right; the Context Sync card only for a holder of its right.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, within } from "../../../test-utils/render";
+import { act, fireEvent, render, screen, waitFor, within } from "../../../test-utils/render";
 import type { GlossaryTermSummary } from "../../../api/glossary";
 import type { SyncEntry } from "../../../api/syncing";
 
 const auth = vi.hoisted(() => ({ capabilities: ["glossary_read"] as string[] }));
 vi.mock("../../../context/AuthContext", () => ({ useAuth: () => auth }));
+// REQ-2259 (amended 2026-12-04): the navbar Domains filter; unnarrowed unless a case sets it.
+vi.mock("../../../context/DomainFilterContext", async () => ({
+  useDomainFilter: (await import("../../../test-utils/navDomains")).useNavDomainFilter,
+}));
+import { navDomains } from "../../../test-utils/navDomains";
 
 const api = vi.hoisted(() => ({
   listGlossaryTerms: vi.fn(),
@@ -30,9 +35,12 @@ const api = vi.hoisted(() => ({
   fetchReviewsDue: vi.fn(),
   fetchSyncing: vi.fn(),
   fetchReview: vi.fn(),
+  fetchEntities: vi.fn(),
   fetchEntityVetoes: vi.fn(),
   fetchUnresolvableTables: vi.fn(),
   fetchEntityBlocks: vi.fn(),
+  fetchSuspiciousRelationships: vi.fn(),
+  fetchRelationshipConsistency: vi.fn(),
 }));
 vi.mock("../../../api/glossary", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/glossary")>()),
@@ -44,9 +52,12 @@ vi.mock("../../../api/contextViews", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/contextViews")>()),
   fetchClassificationAwaiting: api.fetchClassificationAwaiting,
   fetchTagsLost: api.fetchTagsLost,
+  fetchSuspiciousRelationships: api.fetchSuspiciousRelationships,
+  fetchRelationshipConsistency: api.fetchRelationshipConsistency,
 }));
 vi.mock("../../../api/entities", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/entities")>()),
+  fetchEntities: api.fetchEntities,
   fetchEntityVetoes: api.fetchEntityVetoes,
   fetchUnresolvableTables: api.fetchUnresolvableTables,
   fetchEntityBlocks: api.fetchEntityBlocks,
@@ -91,6 +102,7 @@ const entry = (id: string, extra: Partial<SyncEntry>): SyncEntry => ({
 
 beforeEach(() => {
   auth.capabilities = ["glossary_read"];
+  navDomains.reset();
   api.listGlossaryTerms.mockResolvedValue([
     term(1, "approved", "grounded", true),
     term(2, "approved", "grounded", true),
@@ -169,6 +181,104 @@ beforeEach(() => {
       entry("owl", { type: "ontology", direction: "import", role: null }),
     ],
   });
+  api.fetchSuspiciousRelationships.mockResolvedValue({
+    suspicious: [
+      {
+        check: "name_kinds_disagree",
+        relationships: ["org-parent", "team-org"],
+        name: "REPORTS_TO",
+        count: 2,
+        sample: [],
+        kinds: ["hierarchical", "related"],
+      },
+      {
+        check: "hierarchy_cycle",
+        relationships: ["org-parent"],
+        name: null,
+        count: 1,
+        sample: [[1, 2, 3]],
+        kinds: [],
+      },
+      {
+        check: "lookup_key_missing",
+        relationships: ["order-status"],
+        name: null,
+        count: 12,
+        sample: ["X1", "X2"],
+        kinds: [],
+      },
+    ],
+    unread: 1,
+    scheduled: {
+      ran_at: "2026-12-03T04:00:00Z",
+      counts: {
+        name_kinds_disagree: 1,
+        lookup_key_repeats: 2,
+        lookup_key_missing: 1,
+        hierarchy_cycle: 0,
+        two_parents: 0,
+        one_to_one_repeats: 0,
+      },
+      unread: 0,
+    },
+  });
+  api.fetchRelationshipConsistency.mockResolvedValue({
+    uncovered: {
+      count: 3,
+      pairs: [
+        {
+          terms: [1, 4],
+          names: ["Party", "Order"],
+          specific: false,
+          count: 3,
+          relationships: ["o-c", "o-s"],
+        },
+        {
+          terms: [2, 4],
+          names: ["Customer", "Order"],
+          specific: true,
+          count: 1,
+          relationships: ["o-c"],
+        },
+        {
+          terms: [3, 4],
+          names: ["Supplier", "Order"],
+          specific: true,
+          count: 2,
+          relationships: ["o-s"],
+        },
+      ],
+    },
+    unstated: [
+      {
+        from_term_id: 5,
+        from_name: "Invoice",
+        to_term_id: 4,
+        to_name: "Order",
+        rel_type: "PART_OF",
+      },
+    ],
+    no_entity_edges: [
+      {
+        from_term_id: 5,
+        from_name: "Invoice",
+        to_term_id: 2,
+        to_name: "Customer",
+        rel_type: "RELATED_TO",
+      },
+    ],
+    waiting: { count: 2, relationships: ["o-d"] },
+    proposed: [
+      {
+        from_term_id: 4,
+        from_name: "Order",
+        to_term_id: 2,
+        to_name: "Customer",
+        rel_type: "RELATED_TO",
+      },
+    ],
+    keyed: ["Ticket"],
+  });
   api.fetchEntityVetoes.mockResolvedValue({
     vetoes: [
       {
@@ -196,6 +306,14 @@ beforeEach(() => {
       },
     ],
     hidden_count: 2,
+  });
+  api.fetchEntities.mockResolvedValue({
+    can_create: true,
+    entities: [
+      { name: "party", kind: "resolved" },
+      { name: "inquiry", kind: "keyed" },
+      { name: "order", kind: "keyed" },
+    ],
   });
   api.fetchUnresolvableTables.mockResolvedValue({
     tables: [
@@ -514,7 +632,7 @@ describe("Context Sync per catalog, for a holder of its right", () => {
     );
     expect(within(purview).queryByTestId("health-sync-waiting-purview")).not.toBeInTheDocument();
     // An ontology source has no catalog differences to read.
-    expect(api.fetchReview).not.toHaveBeenCalledWith("owl");
+    expect(api.fetchReview.mock.calls.map(([id]) => id)).not.toContain("owl");
     expect(screen.getByTestId("health-sync-owl")).toBeInTheDocument();
   });
 
@@ -565,6 +683,118 @@ describe("Context Health's oversized blocks (REQ-2374)", () => {
   });
 });
 
+describe("Context Health's suspicious relationships (REQ-2371)", () => {
+  it("lists each finding with its relationships to a holder of table_registration", async () => {
+    auth.capabilities = ["glossary_read", "table_registration"];
+    render(<ContextHealthPage />);
+    expect(await count("health-relationships-total")).toHaveTextContent("3");
+    const names = screen.getByTestId("health-relationships-finding-0");
+    expect(names).toHaveTextContent(
+      "Relationships named REPORTS_TO disagree on kind: hierarchical, related",
+    );
+    expect(screen.getByTestId("health-relationships-finding-0-team-org")).toHaveTextContent(
+      "team-org",
+    );
+    expect(screen.getByTestId("health-relationships-finding-1")).toHaveTextContent(
+      "Cycles in the hierarchy: 1",
+    );
+    expect(screen.getByTestId("health-relationships-finding-1")).toHaveTextContent("1 → 2 → 3");
+    const missing = screen.getByTestId("health-relationships-finding-2");
+    expect(missing).toHaveTextContent("Lookup values with no referenced row: 12");
+    expect(missing).toHaveTextContent("X1; X2 and 10 more");
+    expect(screen.getByTestId("health-relationships-unread")).toHaveTextContent(
+      "1 check over data you cannot read was not run",
+    );
+  });
+
+  it("shows the REQ-2281 consistency counts, each relationship count opening its list", async () => {
+    auth.capabilities = ["glossary_read", "table_registration"];
+    render(<ContextHealthPage />);
+    const total = await count("health-consistency-uncovered-total");
+    expect(total).toHaveTextContent("3");
+    // Counted at the most specific pair and summed for the broader concept.
+    expect(screen.getByTestId("health-consistency-pair-2-4")).toHaveTextContent("Customer – Order");
+    expect(screen.getByTestId("health-consistency-pair-2-4-count")).toHaveTextContent("1");
+    expect(screen.getByTestId("health-consistency-pair-1-4")).toHaveTextContent(
+      "Party – Order, with narrower terms",
+    );
+    expect(screen.getByTestId("health-consistency-pair-1-4-count")).toHaveTextContent("3");
+    // The count opens its list: the ones the viewer reads linked, the rest counted.
+    fireEvent.click(screen.getByTestId("health-consistency-pair-1-4-count"));
+    expect(await screen.findByTestId("health-consistency-pair-1-4-count-o-s")).toHaveTextContent(
+      "o-s",
+    );
+    expect(screen.getByTestId("health-consistency-pair-1-4-count-hidden")).toHaveTextContent(
+      "1 more you cannot read",
+    );
+    expect(screen.getByTestId("health-consistency-unstated-total")).toHaveTextContent("1");
+    expect(screen.getByTestId("health-consistency-unstated-0")).toHaveTextContent(
+      "Invoice PART_OF Order",
+    );
+    expect(screen.getByTestId("health-consistency-no-entity-edges-total")).toHaveTextContent("1");
+    expect(screen.getByTestId("health-consistency-no-entity-edges-0")).toHaveTextContent(
+      "Invoice RELATED_TO Customer",
+    );
+    expect(screen.getByTestId("health-consistency-waiting")).toHaveTextContent("2");
+    expect(screen.getByTestId("health-consistency-proposed-total")).toHaveTextContent("1");
+    expect(screen.getByTestId("health-consistency-proposed-0")).toHaveTextContent(
+      "Order RELATED_TO Customer",
+    );
+    expect(screen.getByTestId("health-consistency-keyed-total")).toHaveTextContent("1");
+    expect(screen.getByTestId("health-consistency-keyed")).toHaveTextContent("Ticket");
+  });
+
+  it("counts the findings of the latest scheduled run (amended 2026-12-03)", async () => {
+    auth.capabilities = ["glossary_read", "table_registration"];
+    render(<ContextHealthPage />);
+    expect(await count("health-relationships-scheduled")).toHaveTextContent("4");
+    expect(screen.getByTestId("health-relationships")).toHaveTextContent(
+      "Findings at the scheduled run of",
+    );
+  });
+
+  it("says when no scheduled run has happened yet", async () => {
+    auth.capabilities = ["glossary_read", "table_registration"];
+    api.fetchSuspiciousRelationships.mockResolvedValueOnce({
+      suspicious: [],
+      unread: 0,
+      scheduled: null,
+    });
+    render(<ContextHealthPage />);
+    expect(await count("health-relationships-scheduled-none")).toHaveTextContent(
+      "The scheduled checks have not run yet",
+    );
+  });
+
+  it("is not drawn for a viewer without table_registration", async () => {
+    api.fetchSuspiciousRelationships.mockClear();
+    render(<ContextHealthPage />);
+    await count("health-terms-agent-visible");
+    expect(screen.queryByTestId("health-relationships")).not.toBeInTheDocument();
+    expect(api.fetchSuspiciousRelationships).not.toHaveBeenCalled();
+  });
+});
+
+describe("Context Health's entities by kind (REQ-2281, amended 2026-12-03)", () => {
+  it("counts keyed entities as keyed, apart from the resolved ones", async () => {
+    auth.capabilities = ["glossary_read", "table_registration"];
+    render(<ContextHealthPage />);
+    expect(await count("health-entities-resolved")).toHaveTextContent("1");
+    expect(screen.getByTestId("health-entities-keyed")).toHaveTextContent("2");
+    expect(screen.getByTestId("health-entities")).toHaveTextContent(
+      "Keyed by an authoritative source",
+    );
+  });
+
+  it("is not drawn for a viewer who is no entity steward", async () => {
+    api.fetchEntities.mockClear();
+    render(<ContextHealthPage />);
+    await count("health-terms-agent-visible");
+    expect(screen.queryByTestId("health-entities")).not.toBeInTheDocument();
+    expect(api.fetchEntities).not.toHaveBeenCalled();
+  });
+});
+
 describe("Context Health's entity tables without a key (REQ-2281)", () => {
   it("lists each table whose rows cannot be located to an entity steward", async () => {
     auth.capabilities = ["glossary_read", "table_registration"];
@@ -584,5 +814,96 @@ describe("Context Health's entity tables without a key (REQ-2281)", () => {
     await count("health-terms-agent-visible");
     expect(screen.queryByTestId("health-unresolvable")).not.toBeInTheDocument();
     expect(api.fetchUnresolvableTables).not.toHaveBeenCalled();
+  });
+});
+
+// REQ-2259 (amended 2026-12-04): Context Health has no domain filter of its own; every card counts
+// only the navbar's selected domains, and clearing the filter counts everything the role reads.
+describe("Context Health under the navbar Domains filter", () => {
+  const CARD_READS = [
+    "fetchOntologyDrift",
+    "fetchClassificationAwaiting",
+    "fetchTagsLost",
+    "fetchReviewsDue",
+    "fetchEntityVetoes",
+    "fetchUnresolvableTables",
+    "fetchEntityBlocks",
+    "fetchSuspiciousRelationships",
+    "fetchRelationshipConsistency",
+  ] as const;
+
+  beforeEach(() => {
+    auth.capabilities = ["glossary_read", "org_settings", "table_registration"];
+    api.fetchEntities.mockResolvedValue({
+      can_create: true,
+      entities: [
+        { name: "party", kind: "resolved", domains: ["crm"] },
+        { name: "inquiry", kind: "keyed", domains: ["sales"] },
+        { name: "order", kind: "keyed", domains: ["sales", "crm"] },
+        { name: "place", kind: "resolved", domains: ["*"] },
+      ],
+    });
+    api.fetchSyncing.mockResolvedValue({
+      entries: [entry("collibra", { domains: ["sales"] }), entry("purview", { domains: ["crm"] })],
+    });
+  });
+
+  it("asks every card's read for the selected domains, and counts what is in them", async () => {
+    navDomains.set(["crm", "sales"], ["sales"]);
+    render(<ContextHealthPage />);
+    expect(await count("health-entities-keyed")).toHaveTextContent("2");
+    expect(screen.getByTestId("health-entities-resolved")).toHaveTextContent("1");
+    expect(await screen.findByTestId("health-sync-collibra")).toBeInTheDocument();
+    expect(screen.queryByTestId("health-sync-purview")).not.toBeInTheDocument();
+    // Each catalog's differences waiting are only those of the selected domains.
+    expect(api.fetchReview).toHaveBeenLastCalledWith("collibra", new Set(["sales"]));
+    expect(api.listGlossaryTerms).toHaveBeenLastCalledWith("", true, ["sales"]);
+    for (const read of CARD_READS) {
+      await waitFor(() => expect(api[read]).toHaveBeenLastCalledWith(new Set(["sales"])));
+    }
+  });
+
+  it("counts the scheduled run's findings in the selected domains, and all once cleared", async () => {
+    const scheduledCounts = (total: number) => ({
+      ran_at: "2026-12-03T04:00:00Z",
+      counts: {
+        name_kinds_disagree: 0,
+        lookup_key_repeats: total,
+        lookup_key_missing: 0,
+        hierarchy_cycle: 0,
+        two_parents: 0,
+        one_to_one_repeats: 0,
+      },
+      unread: 0,
+    });
+    api.fetchSuspiciousRelationships.mockImplementation(async (within) => ({
+      suspicious: [],
+      unread: 0,
+      scheduled: scheduledCounts(within === null ? 5 : 2),
+    }));
+    navDomains.set(["crm", "sales"], ["sales"]);
+    render(<ContextHealthPage />);
+    expect(await count("health-relationships-scheduled")).toHaveTextContent("2");
+    act(() => navDomains.set(["crm", "sales"], []));
+    await waitFor(() =>
+      expect(screen.getByTestId("health-relationships-scheduled")).toHaveTextContent("5"),
+    );
+  });
+
+  it("counts everything the role reads once the filter is cleared", async () => {
+    navDomains.set(["crm", "sales"], ["sales"]);
+    render(<ContextHealthPage />);
+    expect(await count("health-entities-keyed")).toHaveTextContent("2");
+    act(() => navDomains.set(["crm", "sales"], []));
+    await waitFor(() =>
+      expect(screen.getByTestId("health-entities-resolved")).toHaveTextContent("2"),
+    );
+    expect(await screen.findByTestId("health-sync-purview")).toBeInTheDocument();
+    expect(api.fetchReview).toHaveBeenCalledWith("purview", null);
+    expect(api.fetchReview).toHaveBeenLastCalledWith(expect.any(String), null);
+    await waitFor(() => expect(api.listGlossaryTerms).toHaveBeenLastCalledWith("", true, null));
+    for (const read of CARD_READS) {
+      await waitFor(() => expect(api[read]).toHaveBeenLastCalledWith(null));
+    }
   });
 });

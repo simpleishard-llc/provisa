@@ -25,6 +25,7 @@ from unittest.mock import patch
 
 import pytest
 
+from tests.sql_text import entry_statement
 from tests.unit.test_raw_sql_column_governance import (
     SOURCE_ID,
     TABLE_ID,
@@ -70,7 +71,9 @@ async def _compiled(monkeypatch, sql: str, *, tables: list[dict]) -> str:
 
     state = _fake_pipeline_state(tables=tables)
     monkeypatch.setattr(app_mod, "state", state, raising=False)
-    governed = await _pipeline._govern_compiled(sql, "analyst", state, {}, sdl_joins=True)
+    governed = await _pipeline._govern_compiled(
+        entry_statement(sql), "analyst", state, {}, sdl_joins=True
+    )
     return governed.governed_sql
 
 

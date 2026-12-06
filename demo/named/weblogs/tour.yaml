@@ -33,6 +33,9 @@
 #   term          a glossary term of config.yaml, by name: opened on the Glossary page
 #   product       a data product of config.yaml, by id: opened on the Data Products page, its
 #                 members and lineage shown
+#   entity        an entity of config.yaml (a glossary term's entity block), by the term's name:
+#                 its panel opened on the Entities page (/context/entities); with open: <tab>
+#                 (sources, matching, references), on that tab of the panel
 #   role          a role of config.yaml (or "all"): picked on Next, in the SQL explorer's run-as
 #                 picker on /sql and in the header's role picker on any other page. Beside an
 #                 example, sql or mcp the step is one target: the role is picked first and what

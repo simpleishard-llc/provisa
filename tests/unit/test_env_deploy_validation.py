@@ -16,7 +16,7 @@ it and the thing it names, in one answer -- not the first one found, and never a
 foreign-key error after the apply began.
 """
 
-# Requirements: REQ-1496, REQ-1502, REQ-1526
+# Requirements: REQ-1496, REQ-1502, REQ-1526, REQ-2281
 
 from __future__ import annotations
 
@@ -155,3 +155,36 @@ def test_a_relationship_tag_is_resolved_by_the_name_the_projection_wrote():
     (tag,) = rows["tag_assignments"]
     assert tag["relationship_id"] == "orders_customer"
     assert tag["object_key"] == "relationship:orders_customer"
+
+
+# --- REQ-2281: column rules (edge types and relationship edge decisions retired, rule 11) ---
+
+
+def test_entity_column_rules_round_trip():
+    """A column with entity_rules → rows['entity_column_rules'] populated."""
+    tree = _tree()
+    tree["sales/tables/Order.yaml"]["columns"] = [
+        {"column_name": "customer_id", "entity_rules": [{"kind": "id"}]},
+    ]
+    rows = _decompose(tree, EXISTING, ROLES)
+    assert len(rows["entity_column_rules"]) == 1
+    (rule,) = rows["entity_column_rules"]
+    assert rule["table_name"] == "orders"
+    assert rule["column_name"] == "customer_id"
+    assert rule["rules"] == [{"kind": "id"}]
+
+
+def test_a_term_edges_alias_round_trips_and_an_unaliased_edge_has_none():
+    """REQ-2281 rule 3: a term edge's alias is carried in its term's file; absent, it is None."""
+    tree = _tree()
+    tree["terms/employee.yaml"] = {
+        "origin": "admin",
+        "edges": [
+            {"to": "terms/employer.yaml", "rel_type": "RELATED_TO", "alias": "WORKS_FOR"},
+            {"to": "terms/employer.yaml", "rel_type": "KIND_OF"},
+        ],
+    }
+    tree["terms/employer.yaml"] = {"origin": "admin"}
+    rows = _decompose(tree, EXISTING, ROLES)
+    by_type = {e["rel_type"]: e["alias"] for e in rows["glossary_term_edges"]}
+    assert by_type == {"RELATED_TO": "WORKS_FOR", "KIND_OF": None}

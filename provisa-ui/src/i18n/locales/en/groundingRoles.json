@@ -4,7 +4,8 @@
       "name": "Name",
       "identifier": "Identifier",
       "attribute": "Attribute",
-      "alias": "Alias"
+      "alias": "Alias",
+      "key": "Authoritative key"
     },
     "none": "Not a source",
     "columnOf": "Grounds {{term}} · {{type}} · suggested: {{suggested}}",
@@ -27,6 +28,6 @@
     "referencesHelp": "A foreign key: it references the entity's hub row through its relationship and takes no role.",
     "noGroundings": "The term is grounded to no column you can read.",
     "noSuggestion": "no role",
-    "keyLocates": "An integer key of its table: it locates the table's rows and is never a grounding."
+    "keyLocates": "A key of its table: it locates the table's rows. As the authoritative key it makes the entity keyed, one entity record per row."
   }
 }

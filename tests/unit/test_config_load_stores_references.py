@@ -190,7 +190,8 @@ async def assert_no_value_is_stored(db: Database, tmp_path, schema: str) -> None
     async with db.acquire() as conn:
         await apply_config(_config(str(spec)), conn)
     stored = await _everything_stored(db)
-    assert stored["sources.id"].split() == ["pg", "petstore", "graph", "kg"]  # the load happened
+    # The load happened. The select is unordered, so the ids are compared as a set.
+    assert sorted(stored["sources.id"].split()) == ["graph", "kg", "petstore", "pg"]
     leaked = sorted(
         f"{where} holds the value of {name}"
         for where, text in stored.items()

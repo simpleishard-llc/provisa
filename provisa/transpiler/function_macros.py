@@ -44,6 +44,7 @@ from dataclasses import replace
 
 import sqlglot
 import sqlglot.expressions as exp
+from provisa.transpiler.node_names import pg_type_name
 
 from provisa.core.pg_error import MARK, PostgresError
 from provisa.core.pg_range import (
@@ -88,6 +89,7 @@ from provisa.transpiler.polyfill import texts as polyfill_texts
 from provisa.transpiler.polyfill import trino as polyfill_trino
 from provisa.transpiler.polyfill.numbers import ch_fail
 from provisa.transpiler.polyfill.regex import said_text
+from provisa.transpiler.form_templates import decimal, fill, template
 from provisa.transpiler.pg_literals import literal_input as postgres_literal
 from provisa.transpiler.pg_literals import values_cast
 
@@ -311,7 +313,7 @@ def said_type(node: exp.Expr) -> str | None:
     if isinstance(node, exp.Column):
         said = values_cast(node)
         return None if said is None else said_type(said)
-    return node.to.sql(dialect="postgres").lower() if isinstance(node, exp.Cast) else None
+    return pg_type_name(node.to, sized=True) if isinstance(node, exp.Cast) else None
 
 
 #: The rows of a type whose NULL answers NULL, whatever digits the function would give a value.
@@ -442,6 +444,7 @@ def mentioned(sql: str, dialect: str) -> bool:
     if dialect in NATIVE:
         # REQ-2236: only a function PostgreSQL lacks (a grid rule with a postgres form).
         return grid is not None and grid.search(sql) is not None
+    # REQ-913: walk-test read-only tests that only decide whether the statement is walked
     return (
         _MENTIONED.search(sql) is not None
         or _QUALIFIED.search(sql) is not None
@@ -453,6 +456,7 @@ def mentioned(sql: str, dialect: str) -> bool:
 def _parsed(name: str, arity: int, dialect: str) -> exp.Expr:
     _, form = MACROS[(name, arity)].resolved(dialect)
     assert isinstance(form, str)
+    # REQ-913: template a macro row's form authored as text, parsed once (cached)
     parsed = sqlglot.parse_one(form, read="postgres" if isinstance(form, Pg) else dialect)
     return parsed.transform(_thrown) if dialect == "clickhouse" else parsed
 
@@ -468,7 +472,7 @@ def _thrown(node: exp.Expr) -> exp.Expr:
         return exp.Cast(this=exp.Array(expressions=[]), to=node.to)
     if not isinstance(text, exp.Cast) or not text.is_type(*exp.DataType.INTEGER_TYPES):
         return node
-    if MARK not in text.this.sql():
+    if not any(lit.is_string and MARK in lit.this for lit in text.this.find_all(exp.Literal)):
         return node
     return exp.Cast(
         this=exp.Anonymous(this="throwIf", expressions=[exp.Literal.number(1), text.this]),
@@ -687,41 +691,53 @@ def _polyfilled_by_rule(
     return _named(written, node)
 
 
-#: The functions that count the NULLs of any number of arguments: which of the two a form answers.
-_COUNTS = {"num_nulls": "IS NULL", "num_nonnulls": "IS NOT NULL"}
+#: The functions that count the NULLs of any number of arguments: a value's count, and DuckDB's
+#: count of an array's elements, of each.
+_COUNTS = {
+    "num_nulls": ("CASE WHEN (__v) IS NULL THEN 1 ELSE 0 END", "_x IS NULL"),
+    "num_nonnulls": ("CASE WHEN (__v) IS NOT NULL THEN 1 ELSE 0 END", "_x IS NOT NULL"),
+}
+_COUNTED_ELEMENTS = {
+    "num_nulls": "CAST(len(list_filter(__a, _x -> _x IS NULL)) AS INTEGER)",
+    "num_nonnulls": "CAST(len(list_filter(__a, _x -> _x IS NOT NULL)) AS INTEGER)",
+}
 
 
 def _counted(name: str, args: list[exp.Expr], dialect: str) -> exp.Expr:
     """num_nulls and num_nonnulls, of arguments or of an array's elements (VARIADIC)."""
-    test = _COUNTS[name]
+    counted, _ = _COUNTS[name]
     values = args
     if len(args) == 1 and isinstance(args[0], exp.Variadic):
         array = args[0].this
         if isinstance(array, exp.Array):
             values = list(array.expressions)
         elif dialect in _DUCKDB:
-            written = f"CAST(len(list_filter(a, _x -> _x {test})) AS INTEGER)"
-            bound = sqlglot.parse_one(written, read="duckdb")
-            return bound.transform(lambda n: array.copy() if n == exp.column("a") else n)
+            return fill(_COUNTED_ELEMENTS[name], a=array, dialect="duckdb")
         else:
             raise FunctionRefused(name, dialect)
-    terms = " + ".join(
-        f"CASE WHEN ({v.sql(dialect='postgres')}) {test} THEN 1 ELSE 0 END" for v in values
-    )
-    return sqlglot.parse_one(f"CAST({terms or '0'} AS INTEGER)", read="postgres")
+    terms: exp.Expr = exp.Literal.number(0)
+    for at, value in enumerate(values):
+        term = fill(counted, v=value)
+        terms = term if at == 0 else exp.Add(this=terms, expression=term)
+    return fill("CAST(__t AS INTEGER)", t=terms)
 
 
 #: What a hypothetical-set aggregate answers of a row placed among the rows, over ``ahead``, the
 #: rows sorting before it, ``peers``, those level with it, and ``groups``, the sets of level rows
 #: before it.
 _HYPOTHETICAL = {
-    "rank": "CAST(1 + {ahead} AS BIGINT)",
-    "dense_rank": "CAST(1 + {groups} AS BIGINT)",
+    "rank": "CAST(1 + __ahead AS BIGINT)",
+    "dense_rank": "CAST(1 + __groups AS BIGINT)",
     "percent_rank": (
         "CASE WHEN COUNT(*) = 0 THEN CAST(0 AS DOUBLE PRECISION) "
-        "ELSE CAST({ahead} AS DOUBLE PRECISION) / COUNT(*) END"
+        "ELSE CAST(__ahead AS DOUBLE PRECISION) / COUNT(*) END"
     ),
-    "cume_dist": "CAST({ahead} + {peers} + 1 AS DOUBLE PRECISION) / (COUNT(*) + 1)",
+    "cume_dist": "CAST(__ahead + __peers + 1 AS DOUBLE PRECISION) / (COUNT(*) + 1)",
+}
+#: A row sorting before the hypothetical one, by the key's direction.
+_BEFORE = {
+    False: "(__k < __v OR (__a IS NULL AND __b IS NOT NULL))",
+    True: "(__k > __v OR (__a IS NULL AND __b IS NOT NULL))",
 }
 
 
@@ -737,20 +753,24 @@ def _hypothetical(node: exp.WithinGroup, dialect: str) -> exp.Expr:
     direct, keys = node.this.expressions, node.expression.expressions
     if len(direct) != 1 or len(keys) != 1:
         raise FunctionRefused(name, dialect)
-    key, value = (f"({e.sql(dialect='postgres')})" for e in (keys[0].this, direct[0]))
-    sooner = ">" if keys[0].args.get("desc") else "<"
-    nulls = (key, value) if keys[0].args.get("nulls_first") else (value, key)
-    before = f"({key} {sooner} {value} OR ({nulls[0]} IS NULL AND {nulls[1]} IS NOT NULL))"
-    level = f"(({key} = {value}) OR ({key} IS NULL AND {value} IS NULL))"
-    ahead = f"COALESCE(SUM(CASE WHEN {before} THEN 1 ELSE 0 END), 0)"
-    peers = f"COALESCE(SUM(CASE WHEN {level} THEN 1 ELSE 0 END), 0)"
+    key, value = (exp.Paren(this=e.copy()) for e in (keys[0].this, direct[0]))
+    first, second = (key, value) if keys[0].args.get("nulls_first") else (value, key)
+    before = fill(_BEFORE[bool(keys[0].args.get("desc"))], k=key, v=value, a=first, b=second)
+    level = fill("((__k = __v) OR (__k IS NULL AND __v IS NULL))", k=key, v=value)
+    counted = "COALESCE(SUM(CASE WHEN __b THEN 1 ELSE 0 END), 0)"
     # COUNT(DISTINCT) leaves out NULL, which sorts as one group where it is before the row.
-    groups = (
-        f"(COUNT(DISTINCT CASE WHEN {before} THEN {key} END) + "
-        f"COALESCE(MAX(CASE WHEN {before} AND {key} IS NULL THEN 1 ELSE 0 END), 0))"
+    groups = fill(
+        "(COUNT(DISTINCT CASE WHEN __b THEN __k END) + "
+        "COALESCE(MAX(CASE WHEN __b AND __k IS NULL THEN 1 ELSE 0 END), 0))",
+        b=before,
+        k=key,
     )
-    written = _HYPOTHETICAL[name].format(ahead=ahead, peers=peers, groups=groups)
-    return sqlglot.parse_one(written, read="postgres")
+    return fill(
+        _HYPOTHETICAL[name],
+        ahead=fill(counted, b=before),
+        peers=fill(counted, b=level),
+        groups=groups,
+    )
 
 
 def _fractions(argument: exp.Expr) -> list[float | None]:
@@ -778,44 +798,58 @@ _FIRST_DESCENDING = 5e-324
 
 
 def _lerped(
-    node: exp.WithinGroup,
-    fractions: list[float],
-    array: bool,
-    key: str,
-    order: str,
-    lerp: Callable[[str, str, str], str],
+    node: exp.WithinGroup, fractions: list[float], array: bool, intervals: bool
 ) -> exp.Expr:
     """percentile_cont as PostgreSQL's (percentile_cont_final_common): each fraction's two
-    neighbours among the keys sorted by ``order``, the lower alone where the fraction's place is a
-    row, else ``lerp`` between them -- even where the two are equal, so two equal infinities answer
-    NaN as PostgreSQL's float8_lerp does."""
+    neighbours among the keys sorted as PostgreSQL compares them, the lower alone where the
+    fraction's place is a row, else their lerp -- even where the two are equal, so two equal
+    infinities answer NaN as PostgreSQL's float8_lerp does."""
     ordered = node.expression.expressions[0]
-    direction = " DESC" if ordered.args.get("desc") else ""
+    written = _lerp_form(intervals, array, bool(ordered.args.get("desc")))
+    said = [exp.Literal.number(repr(fraction)) for fraction in fractions]
+    return fill(written, key=ordered.this, said=said, dialect="duckdb")
+
+
+@functools.cache
+def _lerp_form(intervals: bool, array: bool, descending: bool) -> str:
+    """:func:`_lerped`'s form, authored once for each kind of key, fraction and order: ``__key``
+    the key, ``__said`` the fractions."""
+    if intervals:
+        key, lerp = "__key", pg_forms.interval_lerp
+        order = pg_forms.interval_span(key)
+    else:
+        # REQ-913: template a percentile's key, its holes taking the key
+        key, lerp = "CAST(__key AS DOUBLE)", _float8_lerp
+        order = key
+    direction = " DESC" if descending else ""
     place = "(_f * (_n - 1))"
+    # REQ-913: template a percentile's form authored once per kind, its holes taking nodes
     lo = f"_k[CAST(floor({place}) AS BIGINT) + 1]"
+    # REQ-913: template a percentile's form authored once per kind, its holes taking nodes
     hi = f"_k[CAST(ceil({place}) AS BIGINT) + 1]"
+    # REQ-913: template a percentile's form authored once per kind, its holes taking nodes
     each = (
         f"CASE WHEN ceil({place}) = floor({place}) THEN {lo} "
         f"ELSE {lerp(lo, hi, f'{place} - floor({place})')} END"
     )
-    said = ", ".join(map(repr, fractions))
+    said = "__said"
+    # REQ-913: template a percentile's form authored once per kind, its holes taking nodes
     answer = (
         f"list_transform([{said}], _f -> {each})" if array else pg_forms.bound("_f", said, each)
     )
-    written = pg_forms.bound(
+    # REQ-913: template a percentile's form authored once per kind, its holes taking nodes
+    return pg_forms.bound(
         "_k",
         f"list({key} ORDER BY {order}{direction}) FILTER (WHERE {key} IS NOT NULL)",
         pg_forms.bound("_n", f"count({key})", f"CASE WHEN _n = 0 THEN NULL ELSE {answer} END"),
     )
-    return sqlglot.parse_one(written, read="duckdb")
 
 
 def _of_intervals(node: exp.WithinGroup, fractions: list[float], array: bool) -> exp.Expr:
     """DuckDB's percentile_cont of intervals interpolates microseconds, carrying months and days
     into hours: as PostgreSQL's, the keys sorted as PostgreSQL compares intervals, and
     interval_lerp between two that differ."""
-    key = node.expression.expressions[0].this.sql(dialect="duckdb")
-    return _lerped(node, fractions, array, key, pg_forms.interval_span(key), pg_forms.interval_lerp)
+    return _lerped(node, fractions, array, True)
 
 
 def _float8_lerp(lo: str, hi: str, fraction: str) -> str:
@@ -827,8 +861,7 @@ def _of_doubles(node: exp.WithinGroup, fractions: list[float], array: bool) -> e
     """DuckDB's percentile_cont of doubles answers the lower of two equal keys where PostgreSQL
     interpolates them, so two equal infinities answer the infinity where PostgreSQL's answer
     is NaN: as PostgreSQL's, float8_lerp between each fraction's two neighbours."""
-    key = f"CAST({node.expression.expressions[0].this.sql(dialect='duckdb')} AS DOUBLE)"
-    return _lerped(node, fractions, array, key, key, _float8_lerp)
+    return _lerped(node, fractions, array, False)
 
 
 #: The rows' keys, sorted, bound to ``_s``, and each fraction, bound to ``_f`` where there are
@@ -885,15 +918,29 @@ _NO_KEYS = "percentile of an array of fractions over no keys does not read this 
 def _exact(node: exp.WithinGroup, fractions: list[float], array: bool, dialect: str) -> exp.Expr:
     """A percentile from the sorted keys, as PostgreSQL's: the first key past the fraction, or the
     line between the two either side of it."""
-    forms = _EXACT["trino" if dialect in _TRINO else dialect]
     ordered = node.expression.expressions[0]
     interpolated = isinstance(node.this, exp.PercentileCont)
     if interpolated and said_type(ordered.this) == "interval":
         raise FunctionRefused(node.this.sql_name().lower(), dialect)
-    key = ordered.this.sql(dialect=dialect)
-    key = forms["number"].format(k=key) if interpolated else key
+    written = _exact_form(
+        "trino" if dialect in _TRINO else dialect,
+        interpolated,
+        bool(ordered.args.get("desc")),
+        array,
+    )
+    said = [exp.Literal.number(repr(fraction)) for fraction in fractions]
+    fractions_hole = {"fractions": said} if array else {"f": said[0]}
+    return fill(written, k=ordered.this, dialect=dialect, **fractions_hole)
+
+
+@functools.cache
+def _exact_form(engine: str, interpolated: bool, descending: bool, array: bool) -> str:
+    """:func:`_exact`'s form, authored once for each kind of percentile: ``__k`` the key,
+    ``__fractions`` an array's fractions, ``__f`` the one fraction."""
+    forms = _EXACT[engine]
+    key = forms["number"].format(k="__k") if interpolated else "__k"
     sorted_ = forms["sorted"].format(k=key)
-    if ordered.args.get("desc"):
+    if descending:
         sorted_ = forms["descending"].format(sorted=sorted_, k=key)
 
     def answer(fraction: str) -> str:
@@ -907,16 +954,15 @@ def _exact(node: exp.WithinGroup, fractions: list[float], array: bool, dialect: 
         )
 
     each = (
-        forms["each"].format(fractions=", ".join(map(repr, fractions)), answer=answer("_f"))
+        forms["each"].format(fractions="__fractions", answer=answer("_f"))
         if array
-        else answer(repr(fractions[0]))
+        else answer("__f")
     )
     bound = forms["bound array"] if array and "bound array" in forms else forms["bound"]
     no_keys = ch_fail("0A000", _NO_KEYS)
-    written = bound.format(
+    return bound.format(
         sorted=sorted_, answer=each, no_keys=no_keys.format(condition="length(_s) = 0")
     )
-    return sqlglot.parse_one(written, read=dialect)
 
 
 #: An element of an array, counted from 1, as each dialect reads one.
@@ -1177,7 +1223,7 @@ def _range_as_written(value: exp.Expr) -> exp.Expr:
     node = value.unnest()
     if not isinstance(node, exp.Cast):
         return value
-    literal, said = node.this.unnest(), node.to.sql(dialect="postgres").lower()
+    literal, said = node.this.unnest(), pg_type_name(node.to, sized=True)
     if isinstance(literal, exp.Null):
         return literal
     if not isinstance(literal, exp.Literal) or not literal.is_string:
@@ -1263,6 +1309,13 @@ _EDGE_FORMS: dict[tuple[type[exp.Expr], bool], str] = {
     ),
 }
 
+#: ClickHouse's: its length is unsigned, which no position mixes with a signed n.
+_EDGE_FORMS_CLICKHOUSE = {
+    # REQ-913: template the edge forms authored at import from the constant forms above
+    key: form.replace("LENGTH(v)", "CAST(LENGTH(v) AS BIGINT)")
+    for key, form in _EDGE_FORMS.items()
+}
+
 
 def _constant(node: exp.Expr | None) -> int | None:
     """The whole number ``node`` always is; None for anything a row decides."""
@@ -1336,10 +1389,8 @@ def _past_the_edge(node: exp.Expr, dialect: str) -> exp.Expr | None:
             return _argument(values[part.name]).copy()
         return part
 
-    form = _EDGE_FORMS[key]
-    if dialect == "clickhouse":  # its length is unsigned, which no position mixes with a signed n
-        form = form.replace("LENGTH(v)", "CAST(LENGTH(v) AS BIGINT)")
-    return sqlglot.parse_one(form, read="postgres").transform(bound)
+    form = (_EDGE_FORMS_CLICKHOUSE if dialect == "clickhouse" else _EDGE_FORMS)[key]
+    return template(form).transform(bound)  # parsed once; transform writes a copy
 
 
 #: The most digits past the point a decimal of 38 holds and leaves room for a whole part.
@@ -1637,8 +1688,7 @@ def inline(tree: exp.Expr, dialect: str, *, generated: bool) -> exp.Expr:
                 ],
             )
         if digits is not None:  # the scale PostgreSQL's numeric answers with, 0 for one below it
-            scaled = f"DECIMAL(38, {max(digits, 0)})"
-            written = exp.Cast(this=written, to=exp.DataType.build(scaled, dialect="postgres"))
+            written = exp.Cast(this=written, to=decimal(38, max(digits, 0)))
         return _named(written, node)
 
     return tree.transform(rewrite, copy=False)

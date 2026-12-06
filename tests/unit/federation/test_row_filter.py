@@ -19,6 +19,7 @@ from types import SimpleNamespace
 import duckdb
 import pyarrow as pa
 import pytest
+import sqlglot
 
 from provisa.api.errors import RowLevelFilterNotPushable
 from provisa.compiler.pk_bounds import FilterBound
@@ -98,7 +99,7 @@ def _replace(con, path, where, fetched_at=datetime(2026, 10, 5, 12, 0, 0)):
         table="orders",
         columns=_full_columns(),
         pk_columns=["id"],
-        where_sql=where,
+        where=sqlglot.parse_one(where, read="postgres"),
         spool_path=path,
         filter_hash="h1",
         filter_sql='"amount" > 100',

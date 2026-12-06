@@ -21,7 +21,7 @@ from __future__ import annotations
 import re
 
 from provisa.compiler.sql_where import META_QUERY_NAME
-from provisa.pgwire.catalog_pg17_tables import create_relation
+from provisa.pgcatalog_core.relations import create_relation, insert_rows
 
 from typing import TYPE_CHECKING
 
@@ -369,11 +369,11 @@ def catalog_constraint_rows(ctx, idx: CatalogIndex) -> list[tuple]:
 
 
 def _populate_pg_constraint(db, ctx, idx: CatalogIndex) -> list[tuple]:
-    create_relation(db, "pg_catalog", "pg_constraint")
+    create_relation(db, "pg_catalog", "pg_constraint", "_pg_constraint")
     constraint_rows = catalog_constraint_rows(ctx, idx)
     if constraint_rows:
         db.executemany(
-            f"INSERT INTO _pg_constraint VALUES ({','.join(['?'] * 26)})",
+            insert_rows("_pg_constraint", 26),
             constraint_rows,
         )
     # What pg_get_constraintdef(oid) answers (catalog_rewrite): each constraint's definition as
@@ -463,7 +463,7 @@ def _populate_pg_index(db, constraint_rows: list[tuple]) -> None:
             )
         )
     if index_rows:
-        db.executemany(f"INSERT INTO _pg_index VALUES ({','.join(['?'] * 21)})", index_rows)
+        db.executemany(insert_rows("_pg_index", 21), index_rows)
 
 
 _BTREE_AM_OID = 403
@@ -479,7 +479,7 @@ def _populate_index_classes(db, constraint_rows: list[tuple]) -> None:  # REQ-21
         if con[3] in ("p", "u") and con[18]
     ]
     if rows:
-        db.executemany(f"INSERT INTO _pg_class VALUES ({','.join(['?'] * 33)})", rows)
+        db.executemany(insert_rows("_pg_class", 33), rows)
 
 
 def _index_class_row(oid: int, name: str, namespace: int, natts: int) -> tuple:
@@ -579,18 +579,18 @@ def _populate_is_constraints(db, constraint_rows: list[tuple], idx: CatalogIndex
                 )
     if is_tc_rows:
         db.executemany(
-            f"INSERT INTO _is_table_constraints VALUES ({','.join(['?'] * 11)})",
+            insert_rows("_is_table_constraints", 11),
             is_tc_rows,
         )
     if is_kcu_rows:
         db.executemany(
-            f"INSERT INTO _is_key_column_usage VALUES ({','.join(['?'] * 9)})",
+            insert_rows("_is_key_column_usage", 9),
             is_kcu_rows,
         )
     is_rc_rows = _build_referential_rows(constraint_rows, oid_to_ns, idx.database)
     if is_rc_rows:
         db.executemany(
-            f"INSERT INTO _is_referential_constraints VALUES ({','.join(['?'] * 9)})",
+            insert_rows("_is_referential_constraints", 9),
             is_rc_rows,
         )
 

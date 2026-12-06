@@ -31,7 +31,7 @@ from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.schema_gen import SchemaInput, generate_schema
 from provisa.compiler.sql_gen import compile_query
-from provisa.compiler.sql_rewrite import rewrite_semantic_to_physical
+from tests.sql_text import rewrite_semantic_to_physical
 
 _V = ["admin"]
 
@@ -253,14 +253,14 @@ def test_governance_keeps_the_link_columns_in_a_projection_and_a_join():
         "capabilities": ["query_development"],
     }
     gov = build_governance_context("admin", RLSContext.empty(), {}, ctx, raw, role)
-    governed = sqlglot.parse_one(
-        govern_fragment(
+    governed = govern_fragment(
+        sqlglot.parse_one(
             'SELECT o.id, m.table_query_name FROM "sales"."purchases" AS o '
             'JOIN "meta"."registered_tables" AS m '
             "ON m.domain_id = o._domain_ AND m.table_query_name = o._name_",
-            gov,
+            read="postgres",
         ),
-        read="postgres",
+        gov,
     )
     assert "table_query_name" in [e.alias_or_name for e in governed.selects]
     on = governed.find(sqlglot.exp.Join).args["on"]

@@ -8,10 +8,12 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""GraphQL action-field builders (REQ-205–210, REQ-304, REQ-360–362).
+"""GraphQL command-field builders (REQ-205–210, REQ-304, REQ-360–362).
 
 Mutation-name derivation, JSON-Schema->GraphQL type conversion, and tracked
-function/webhook action fields. Extracted from schema_gen.py; leaf module.
+function/webhook command fields: a query command's field is a read field on Query,
+a mutation command's an action field on Mutation (REQ-205). Extracted from
+schema_gen.py; leaf module.
 """
 
 from typing import cast

@@ -24,11 +24,15 @@ from typing import Any
 from provisa.executor.drivers.arrow_result import source_arrow_result
 from provisa.executor.drivers.pooled import SingleStatementConnectionDriver
 from provisa.executor.result import QueryResult
+from provisa.transpiler.bind_style import DATABRICKS, BoundStatement
 
 
 class DatabricksDriver(SingleStatementConnectionDriver):  # REQ-987
     """databricks-sql-connector is DB-API ``threadsafety = 1``: a connection per statement, from
     the pool (see ``pooled``)."""
+
+    #: REQ-913: the connector's native parameters, ``:pN`` by name.
+    bind_style = DATABRICKS
 
     def __init__(self) -> None:
         self._http_path: str | None = None
@@ -69,7 +73,7 @@ class DatabricksDriver(SingleStatementConnectionDriver):  # REQ-987
             _open, min_pool=min_pool, max_pool=max_pool, name=f"databricks:{host}{self._http_path}"
         )
 
-    def _run(self, conn: Any, sql: str, params: list | None) -> QueryResult:
+    def _run(self, conn: Any, statement: BoundStatement) -> QueryResult:
         """One statement, its result read through the connector's Arrow interface
         (``fetchall_arrow``), never its rows (REQ-2194)."""
         from provisa.core import request_deadline
@@ -77,10 +81,7 @@ class DatabricksDriver(SingleStatementConnectionDriver):  # REQ-987
         cur = conn.cursor()
         try:
             with request_deadline.cancel_on_deadline(cur.cancel):
-                if params:
-                    cur.execute(sql, params)
-                else:
-                    cur.execute(sql)
+                cur.execute(*statement.args(self.bind_style))
                 if not cur.description:
                     return QueryResult(rows=[], column_names=[])
                 return source_arrow_result(cur.fetchall_arrow())

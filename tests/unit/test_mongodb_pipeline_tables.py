@@ -368,7 +368,7 @@ def _state(table: dict) -> SimpleNamespace:
 
 
 async def test_a_read_runs_the_pipeline_with_its_arguments_and_lands_the_rows():
-    from provisa.api.data.materialization import _materialize_api_to_engine_cache
+    from tests.sql_text import materialize_api_to_engine_cache as _materialize_api_to_engine_cache
     from provisa.api_source.engine_cache import CacheLocation
 
     state = _state(_state_table())
@@ -416,7 +416,7 @@ async def test_a_read_runs_the_pipeline_with_its_arguments_and_lands_the_rows():
 
 
 async def test_a_read_without_a_required_argument_runs_nothing():
-    from provisa.api.data.materialization import _materialize_api_to_engine_cache
+    from tests.sql_text import materialize_api_to_engine_cache as _materialize_api_to_engine_cache
 
     state = _state(_state_table())
     with patch("provisa.mongodb.pipeline_table.read", AsyncMock()) as ran:
@@ -428,7 +428,7 @@ async def test_a_read_without_a_required_argument_runs_nothing():
 
 
 async def test_an_argument_of_the_wrong_type_runs_nothing():
-    from provisa.api.data.materialization import _materialize_api_to_engine_cache
+    from tests.sql_text import materialize_api_to_engine_cache as _materialize_api_to_engine_cache
     from provisa.api_source.engine_cache import CacheLocation
 
     state = _state(_state_table())
@@ -450,7 +450,7 @@ async def test_an_argument_of_the_wrong_type_runs_nothing():
 
 
 def test_a_pipeline_table_is_always_materialized():
-    from provisa.api.data.materialization import would_materialize_optimize
+    from tests.sql_text import would_materialize_optimize
 
     assert would_materialize_optimize(
         "SELECT * FROM similar", _state(_state_table()), table_ids=[TABLE]
@@ -568,7 +568,7 @@ async def test_a_preview_reports_a_half_written_pipeline_as_its_error():
 
 
 def test_sql_gives_a_query_vector_as_an_array_literal():
-    from provisa.compiler.nf_extractor import extract_nf_args
+    from tests.sql_text import extract_nf_args
 
     sql, params, args = extract_nf_args(
         "SELECT title FROM similar WHERE similar._nf_query_vector = ARRAY[0.5, -0.25, 1] "

@@ -8,21 +8,19 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""REQ-2281 (amended 2026-11-30): entities form a graph, its nodes hub rows and its edges typed
-from a closed list.
+"""REQ-2281 (amended 2026-11-30): entities form a graph, its nodes hub rows and its edges typed.
 
-TYPES. The closed list of entity relationship types is kept in the Entities domain. Each type names its from and to entity (possibly the same), its inverse name
-(``PARENT_OF`` and ``CHILD_OF``), and whether it is hierarchical (acyclic, walked as a tree) and
-transitive. A name and an inverse name share one namespace, so a declaration may name either.
-REQ-2371 (amended 2026-12-02): names follow the Cypher convention for relationship types, an
-upper snake case verb phrase read from the from entity to the to entity; the name is the Cypher
-type its edges are served under, and the inverse name reads the same edges the other way round.
+TYPES. REQ-2281 rule 3 (amended 2026-12-03): an edge's type is a confirmed PART_OF or RELATED_TO
+term edge between the two entities' terms (:mod:`provisa.entities.edge_derivation`), served under
+the term edge's alias, else its type's name: a Cypher relationship type read from the from entity
+to the to entity. PART_OF is hierarchical (transitive and acyclic). The closed list of entity
+relationship types, with its inverse names, is retired (REQ-2281 rule 11 and the 2026-12-03
+amendment ENTITY EDGES ARE TERM EDGES WITH AN OPTIONAL ALIAS).
 
-DECLARATIONS (amended 2026-12-01). An edge is declared on a registered relationship (a foreign
-key such as customers.sub to customers.id) by a steward of its source table's domain, who maps it
-to a type or its inverse, or -- where a column of the source table holds the relationship kind
-(GLEIF level 2 relationship types) -- maps each kind value to a type on the list. A value mapped to
-a type's inverse name states the edge the other way round.
+DECLARATIONS (amended 2026-12-03). A registered relationship (a foreign key such as customers.sub
+to customers.id) states edges under the confirmed term edge its kind and its ends' terms meet
+(:mod:`provisa.entities.edge_derivation`), from the row's end to the referenced end, or the other
+way round where the term edge reads from the referenced end (``Typing.inverted``).
 
 EDGES. Each source domain keeps the edges it states in its own entity edge table: a from hub key,
 a type, a to hub key, a score, an origin (declared, found or curated), its source domain and row,
@@ -40,11 +38,9 @@ row, is never written. A hierarchical type refuses a cycle by name (:func:`find_
 
 from __future__ import annotations
 
-import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
-from provisa.compiler.naming import entity_relationship_type
 from provisa.entities.build import (
     Exclusion,
     Grounding,
@@ -80,97 +76,30 @@ EDGE_COLUMNS: tuple[tuple[str, str], ...] = (
 #: What joins a source row's values in ``source_row``: a character no identifier value holds.
 ROW_SEPARATOR = "␟"
 
-#: REQ-2371 (amended 2026-12-02): a type's name and inverse name, upper snake case (PARENT_OF).
-TYPE_NAME = re.compile(r"^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$")
-
 
 @dataclass(frozen=True)
 class EdgeType:
-    """A relationship type on the closed list."""
+    """A relationship type entity edges are built and served under, between one pair of entities:
+    a confirmed term edge's alias, else its type (:mod:`provisa.entities.edge_derivation`). One
+    name may type edges between several pairs (RELATED_TO between any two entities); a type is
+    its name and its two entities. ``hierarchical``: a PART_OF term edge's (REQ-2281 rule 3)."""
 
     name: str
     from_entity: str
     to_entity: str
-    inverse_name: str
     hierarchical: bool = False
-    transitive: bool = False
-    description: str | None = None
 
     @property
     def cypher_type(self) -> str:
-        """The Cypher type its edges are served under: its name (REQ-2371)."""
+        """The Cypher type its edges are served under: its name (REQ-2281 rule 3)."""
         return self.name
-
-    @property
-    def inverse_cypher_type(self) -> str:
-        """The Cypher type its edges are served under read the other way round: its inverse
-        name (REQ-2371)."""
-        return self.inverse_name
-
-
-def _bad_name(name: str) -> EntityRefused | None:
-    if TYPE_NAME.match(name):
-        return None
-    return EntityRefused(
-        f"A relationship type's name is upper snake case (PARENT_OF), not {name!r}",
-        "entity.edge_type_bad_name",
-        name=name,
-    )
-
-
-def check_type(new: EdgeType, listed: Iterable[EdgeType], entities: Iterable[str]) -> None:
-    """Refuse ``new`` by name when it may not join the list ``listed`` of an org whose entities
-    are ``entities``."""
-    for name in (new.name, new.inverse_name):
-        refused = _bad_name(name)
-        if refused is not None:
-            raise refused
-    if new.inverse_name == new.name:
-        raise EntityRefused(
-            f"Relationship type {new.name!r} needs an inverse name of its own",
-            "entity.edge_type_inverse_same",
-            name=new.name,
-        )
-    known = set(entities)
-    for end in (new.from_entity, new.to_entity):
-        if end not in known:
-            raise EntityRefused(f"No entity {end!r}", "entity.not_found", name=end)
-    if (new.hierarchical or new.transitive) and new.from_entity != new.to_entity:
-        raise EntityRefused(
-            f"Relationship type {new.name!r} is hierarchical or transitive, so it relates an "
-            f"entity to itself; it relates {new.from_entity!r} to {new.to_entity!r}",
-            "entity.edge_type_not_self",
-            name=new.name,
-        )
-    taken: dict[str, str] = {}
-    for t in listed:
-        taken[t.name] = t.name
-        taken[t.inverse_name] = t.name
-    for name in (new.name, new.inverse_name):
-        if name in taken:
-            raise EntityRefused(
-                f"{name!r} already names relationship type {taken[name]!r}",
-                "entity.edge_type_name_taken",
-                name=name,
-                type=taken[name],
-            )
-    # An entity's generated relationship to its hub is served as IS_<ENTITY>.
-    for name in (new.name, new.inverse_name):
-        for entity in known:
-            if name == entity_relationship_type(entity):
-                raise EntityRefused(
-                    f"{name!r} is the type entity {entity!r}'s sources are related to its hub by",
-                    "entity.edge_type_name_taken",
-                    name=name,
-                    type=entity_relationship_type(entity),
-                )
 
 
 @dataclass(frozen=True)
 class Typing:
     """One way a declaration types its edges: ``type`` stated from the declared from column to
-    the declared to column, or the other way round (``inverted``: a value mapped to the type's
-    inverse name), for the rows whose kind is one of ``kinds`` (None: every row)."""
+    the declared to column, or the other way round (``inverted``: the type reads from the referenced
+    end to the row's end), for the rows whose kind is one of ``kinds`` (None: every row)."""
 
     type: EdgeType
     inverted: bool
@@ -185,14 +114,6 @@ class Typing:
         return self.type.from_entity if self.inverted else self.type.to_entity
 
 
-def _by_name(types: Iterable[EdgeType]) -> dict[str, tuple[EdgeType, bool]]:
-    out: dict[str, tuple[EdgeType, bool]] = {}
-    for t in types:
-        out[t.name] = (t, False)
-        out[t.inverse_name] = (t, True)
-    return out
-
-
 def typings(
     *,
     edge_type: str | None,
@@ -201,10 +122,10 @@ def typings(
     types: Iterable[EdgeType],
 ) -> list[Typing]:
     """The typings of a declaration of one type (``edge_type``) or of a kind column's values
-    (``kind_column`` and ``kind_map``: value -> a type's name or inverse name). Refused by name
-    when it names no type on the list, is both or neither, or relates its two columns' values as
-    different entities by different values."""
-    listed = _by_name(types)
+    (``kind_column`` and ``kind_map``: value -> a type's name), each stated from the declared from
+    column to the declared to column. Refused by name when it names no type of ``types``, is both
+    or neither, or relates its two columns' values as different entities by different values."""
+    listed = {t.name: (t, False) for t in types}
     if (edge_type is None) == (kind_column is None):
         raise EntityRefused(
             "A declaration states one relationship type, or maps a kind column's values to types",

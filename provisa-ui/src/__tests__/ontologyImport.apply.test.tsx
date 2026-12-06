@@ -142,6 +142,7 @@ describe("a term's IRI", () => {
         navigateToTerm={vi.fn()}
         canEdit
         onTagsChanged={vi.fn()}
+        onEdgesChanged={vi.fn()}
       />,
     );
 

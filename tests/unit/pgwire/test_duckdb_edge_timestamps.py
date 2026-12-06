@@ -24,6 +24,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+import sqlglot
 from psycopg import pq
 
 from provisa.transpiler.polyfill.duckdb_literals import (
@@ -137,6 +138,9 @@ def test_a_timestamp_within_duckdbs_range_is_read():
     from provisa.core.pg_error import PostgresError
     from provisa.transpiler.polyfill.duckdb_literals import refuse_past_stamps
 
-    refuse_past_stamps("SELECT '294247-01-10 04:00:54.775806'::timestamp")
+    def refused(sql: str) -> None:
+        refuse_past_stamps(sql, sqlglot.parse_one(sql, read="postgres"))
+
+    refused("SELECT '294247-01-10 04:00:54.775806'::timestamp")
     with pytest.raises(PostgresError, match="has no exact form on duckdb"):
-        refuse_past_stamps("SELECT '294247-01-10 04:00:54.775807'::timestamp")
+        refused("SELECT '294247-01-10 04:00:54.775807'::timestamp")

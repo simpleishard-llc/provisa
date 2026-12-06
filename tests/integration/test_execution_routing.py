@@ -20,6 +20,7 @@ Tests cover the routing pipeline functions directly — not HTTP endpoints.
 
 from __future__ import annotations
 
+import sqlglot
 import time
 from unittest.mock import MagicMock
 
@@ -50,6 +51,7 @@ class TestDecideRoute:
             source_dialects={"sales-pg": "postgres"},
             operator_floor={},
             statement="SELECT 1",
+            tree=sqlglot.parse_one("SELECT 1", read="postgres"),
         )
         assert result.route == Route.DIRECT
         assert result.source_id == "sales-pg"
@@ -64,6 +66,7 @@ class TestDecideRoute:
             source_dialects={"sales-pg": "postgres", "crm-pg": "postgres"},
             operator_floor={},
             statement="SELECT 1",
+            tree=sqlglot.parse_one("SELECT 1", read="postgres"),
         )
         assert result.route == Route.ENGINE
         assert result.source_id is None
@@ -79,6 +82,7 @@ class TestDecideRoute:
             steward_hint="federated",
             operator_floor={},
             statement="SELECT 1",
+            tree=sqlglot.parse_one("SELECT 1", read="postgres"),
         )
         assert result.route == Route.ENGINE
 
@@ -93,6 +97,7 @@ class TestDecideRoute:
             steward_hint="direct",
             operator_floor={},
             statement="SELECT 1",
+            tree=sqlglot.parse_one("SELECT 1", read="postgres"),
         )
         assert result.route == Route.DIRECT
 
@@ -107,6 +112,7 @@ class TestDecideRoute:
             is_mutation=True,
             operator_floor={},
             statement="SELECT 1",
+            tree=sqlglot.parse_one("SELECT 1", read="postgres"),
         )
         assert result.route == Route.DIRECT
         assert "mutation" in result.reason
@@ -121,6 +127,7 @@ class TestDecideRoute:
             source_dialects={"events-kafka": ""},
             operator_floor={},
             statement="SELECT 1",
+            tree=sqlglot.parse_one("SELECT 1", read="postgres"),
         )
         assert result.route == Route.ENGINE
 
@@ -134,6 +141,7 @@ class TestDecideRoute:
             source_dialects={"ext-api": ""},
             operator_floor={},
             statement="SELECT 1",
+            tree=sqlglot.parse_one("SELECT 1", read="postgres"),
         )
         assert result.route == Route.ENGINE
         assert result.reason.startswith("landed: trusted_to_answer:")
@@ -148,6 +156,7 @@ class TestDecideRoute:
             source_dialects={"sales-pg": "postgres", "analytics-mysql": "mysql"},
             operator_floor={},
             statement="SELECT 1",
+            tree=sqlglot.parse_one("SELECT 1", read="postgres"),
         )
         assert result.route == Route.ENGINE
 
@@ -163,6 +172,7 @@ class TestDecideRoute:
             source_dsns={"src-a": dsn, "src-b": dsn},
             operator_floor={},
             statement="SELECT 1",
+            tree=sqlglot.parse_one("SELECT 1", read="postgres"),
         )
         assert result.route == Route.DIRECT
 
@@ -338,6 +348,7 @@ class TestTypeCoercedRouting:
             has_json_extract=True,
             operator_floor={},
             statement="SELECT 1",
+            tree=sqlglot.parse_one("SELECT 1", read="postgres"),
         )
         assert result.route == Route.ENGINE
 
@@ -352,6 +363,7 @@ class TestTypeCoercedRouting:
             has_json_extract=True,
             operator_floor={},
             statement="SELECT 1",
+            tree=sqlglot.parse_one("SELECT 1", read="postgres"),
         )
         assert result.route == Route.DIRECT
 
@@ -630,8 +642,11 @@ class TestFederationHints:
             "orders": (loc_orders, "r_orders_hash"),
             "customers": (loc_customers, "r_cust_hash"),
         }
-        result = rewrite_all_from_cache(sql, rewrites)
-        assert "r_orders_hash" in result or "r_cust_hash" in result
+        # The statement's tree is rewritten in place (REQ-913); both references move to the cache.
+        tree = sqlglot.parse_one(sql, read="postgres")
+        assert rewrite_all_from_cache(tree, rewrites) is tree
+        result = tree.sql(dialect="postgres")
+        assert "r_orders_hash" in result and "r_cust_hash" in result
 
     async def test_parse_accept_header(self):
         # REQ-279: _parse_accept returns format name from MIME type
@@ -659,7 +674,7 @@ class TestFederationHints:
 
     async def test_mv_rewrite_skips_stale_mv(self):
         # REQ-275: a statement no fresh view answers is left to its tables
-        from provisa.mv.view_reinject import reinject
+        from tests.sql_text import reinject
 
         sql = 'SELECT "t0"."id" FROM "pg"."public"."orders" AS "t0"'
         assert reinject(sql, [], CompilationContext()) is None
@@ -668,7 +683,7 @@ class TestFederationHints:
         # REQ-276: a governed join a fresh view covers reads the view
         from provisa.compiler.sql_types import TableMeta
         from provisa.mv.models import JoinPattern, MVDefinition, MVStatus, TableIdentity
-        from provisa.mv.view_reinject import reinject
+        from tests.sql_text import reinject
 
         sql = (
             'SELECT "t0"."id", "t1"."name" '

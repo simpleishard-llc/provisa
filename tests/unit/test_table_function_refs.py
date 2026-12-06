@@ -20,7 +20,7 @@ from __future__ import annotations
 import pytest
 
 from provisa.compiler.sql_gen import CompilationContext, TableMeta
-from provisa.compiler.sql_rewrite import normalize_table_refs
+from tests.sql_text import normalize_table_refs
 
 
 def _context() -> CompilationContext:

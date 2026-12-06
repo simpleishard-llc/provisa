@@ -44,6 +44,8 @@ from collections.abc import Hashable, Iterator
 from contextlib import contextmanager
 from typing import Any, Callable
 
+import sqlglot.expressions as exp
+
 from provisa.core.held_sizes import held
 from provisa.core.secrets import resolve_secrets
 from provisa.core.source_type_descriptor import types_with
@@ -1099,21 +1101,24 @@ async def land_via_select(
     *,
     password: str,
     connect: Callable[[str, int, str], Any] | None = None,
-    where: str = "",
+    where: exp.Expr | None = None,
     columns: list[str] | None = None,
 ) -> list[dict]:
     """Connect to the pgwire endpoint as generic PostgreSQL and SELECT the connector table's rows
     (REQ-954). Returns the rows as dicts keyed by column name; the caller lands them into the store.
-    ``where`` is the table's landing filter (REQ-2062), `` WHERE ...`` in PostgreSQL, or ``""``.
+    ``where`` is the table's landing filter (REQ-2062) as a predicate, or None.
     ``columns`` are the registered columns the replica keeps, the ones asked for; None (a table
     named bare, with none registered) asks for every column."""
     do_connect = connect if connect is not None else _pg_connect
     conn = await do_connect(ports.pgwire_host, ports.pgwire_port, password)
-    select = ", ".join('"' + c.replace('"', '""') + '"' for c in columns) if columns else "*"
+    projection = [exp.column(c, quoted=True) for c in columns] if columns else [exp.Star()]
+    query = exp.select(*projection).from_(exp.table_(table, db=schema, quoted=True))
+    if where is not None:
+        # Every identifier is quoted: a column named as a keyword of the server's SQL (year,
+        # month, date in Calcite's) is read as that keyword unquoted (landing_filter.where).
+        query = query.where(where.copy())
     try:
-        rows = await conn.fetch(
-            f'SELECT {select} FROM "{schema}"."{table}"{where}', timeout=_fetch_timeout()
-        )
+        rows = await conn.fetch(_pg(query, identify=where is not None), timeout=_fetch_timeout())
         return [dict(row) for row in rows]
     finally:
         await conn.close()
@@ -1127,6 +1132,16 @@ async def land_via_select(
 # table it serves. An engine's attach reads pg_catalog (the engine's own scanner), so
 # a statement the engine computes waits for that (``ConnectorReplica.await_catalog``); the
 # Register Table lists, the catalog index and the search's column fill do not.
+
+
+def _pg(node: exp.Expr, *, identify: bool = False) -> str:
+    """``node`` written as the source's pgwire server reads it: PostgreSQL (REQ-913)."""
+    return node.sql("postgres", identify=identify)
+
+
+def _named(schema: str, table: str) -> exp.Table:
+    """``"schema"."table"`` on the source's server."""
+    return exp.table_(table, db=schema, quoted=True)
 
 
 def _identifier(name: str, what: str) -> str:
@@ -1193,11 +1208,13 @@ async def _read_information_schema(source: Any, statement: str) -> list[Any]:
 async def adapter_tables(source: Any, schema: str) -> list[str]:
     """The tables of one schema of the source's server: one statement."""
     schema = _identifier(schema, "schema")
-    rows = await _read_information_schema(
-        source,
-        "SELECT table_name FROM information_schema.tables "
-        f"WHERE table_schema = '{schema}' ORDER BY table_name",  # noqa: S608 - identifier
+    listing = (
+        exp.select("table_name")
+        .from_(exp.table_("tables", db="information_schema"))
+        .where(exp.column("table_schema").eq(exp.Literal.string(schema)))
+        .order_by(exp.column("table_name"))
     )
+    rows = await _read_information_schema(source, _pg(listing))
     # Read by position: the server labels a result column in its own lexical case (TABLE_NAME
     # under its ORACLE lexer), so the label is not the name the statement wrote.
     return [row[0] for row in rows]
@@ -1210,10 +1227,9 @@ async def servicenow_table_list(source: Any, schema: str) -> list[tuple[str, str
     from provisa.federation.servicenow import TABLE_LIST
 
     schema = _identifier(schema, "schema")
+    listing = exp.select("name", "label", "theme").from_(_named(schema, TABLE_LIST))
     rows = await _read_information_schema(
-        source,
-        f'SELECT name, label, theme FROM "{schema}"."{TABLE_LIST}" '  # noqa: S608 - identifiers
-        "ORDER BY theme, name",
+        source, _pg(listing.order_by(exp.column("theme"), exp.column("name")))
     )
     return [(row[0], row[1], row[2]) for row in rows]  # by position, as in adapter_tables
 
@@ -1225,11 +1241,13 @@ async def servicenow_columns(source: Any, schema: str, table: str) -> list[tuple
 
     schema = _identifier(schema, "schema")
     table = _identifier(table, "table")
-    rows = await _read_information_schema(
-        source,
-        f'SELECT column_name, data_type FROM "{schema}"."{COLUMN_LIST}" '  # noqa: S608 - identifiers
-        f"WHERE table_name = '{table}' ORDER BY ordinal_position",
+    listing = (
+        exp.select("column_name", "data_type")
+        .from_(_named(schema, COLUMN_LIST))
+        .where(exp.column("table_name").eq(exp.Literal.string(table)))
+        .order_by(exp.column("ordinal_position"))
     )
+    rows = await _read_information_schema(source, _pg(listing))
     return [(row[0], row[1]) for row in rows]
 
 
@@ -1244,19 +1262,21 @@ async def servicenow_transform_maps(source: Any, schema: str, target: str) -> li
 
     schema = _identifier(schema, "schema")
     target = _identifier(target, "table")
-    rows = await _read_information_schema(
-        source,
-        f'SELECT name, source_table FROM "{schema}"."{TRANSFORM_MAP_LIST}" '  # noqa: S608 - identifiers
-        f"WHERE target_table = '{target}' AND active "
-        f'AND source_table IN (SELECT name FROM "{schema}"."{TABLE_LIST}") ORDER BY name',
+    readable = exp.select("name").from_(_named(schema, TABLE_LIST))
+    listing = (
+        exp.select("name", "source_table")
+        .from_(_named(schema, TRANSFORM_MAP_LIST))
+        .where(
+            exp.and_(
+                exp.column("target_table").eq(exp.Literal.string(target)),
+                exp.column("active"),
+                exp.column("source_table").isin(query=readable),
+            )
+        )
+        .order_by(exp.column("name"))
     )
+    rows = await _read_information_schema(source, _pg(listing))
     return [(row[0], row[1]) for row in rows]
-
-
-def _quoted(value: str) -> str:
-    """``value`` as a SQL string literal: a Jira project key or issue type name, which may hold a
-    space ("Service Request") and so is no identifier."""
-    return "'" + value.replace("'", "''") + "'"
 
 
 async def jira_form_list(source: Any, schema: str) -> list[tuple[str, str, str]]:
@@ -1266,10 +1286,9 @@ async def jira_form_list(source: Any, schema: str) -> list[tuple[str, str, str]]
     from provisa.federation.jira import FORM_LIST
 
     schema = _identifier(schema, "schema")
+    listing = exp.select("project_key", "issue_type", "name").from_(_named(schema, FORM_LIST))
     rows = await _read_information_schema(
-        source,
-        f'SELECT project_key, issue_type, name FROM "{schema}"."{FORM_LIST}" '  # noqa: S608 - identifiers
-        "ORDER BY project_key, issue_type",
+        source, _pg(listing.order_by(exp.column("project_key"), exp.column("issue_type")))
     )
     return [(row[0], row[1], row[2]) for row in rows]
 
@@ -1284,13 +1303,19 @@ async def jira_fields(
     from provisa.federation.jira import FIELD_LIST
 
     schema = _identifier(schema, "schema")
-    rows = await _read_information_schema(
-        source,
-        "SELECT field_id, field_name, column_name, data_type, required, read_only "
-        f'FROM "{schema}"."{FIELD_LIST}" '  # noqa: S608 - identifiers; the values quoted
-        f"WHERE project_key = {_quoted(project_key)} AND issue_type = {_quoted(issue_type)} "
-        "ORDER BY ordinal_position",
+    # A project key or issue type name may hold a space ("Service Request"): a literal.
+    listing = (
+        exp.select("field_id", "field_name", "column_name", "data_type", "required", "read_only")
+        .from_(_named(schema, FIELD_LIST))
+        .where(
+            exp.and_(
+                exp.column("project_key").eq(exp.Literal.string(project_key)),
+                exp.column("issue_type").eq(exp.Literal.string(issue_type)),
+            )
+        )
+        .order_by(exp.column("ordinal_position"))
     )
+    rows = await _read_information_schema(source, _pg(listing))
     return [(row[0], row[1], row[2], row[3], bool(row[4]), bool(row[5])) for row in rows]
 
 
@@ -1300,13 +1325,16 @@ async def adapter_columns(
     """``{table: [(column, type), ...]}`` for one schema of the source's server — every table
     of it, or ``table`` alone — in one statement, columns in their order."""
     schema = _identifier(schema, "schema")
-    only = "" if table is None else f" AND table_name = '{_identifier(table, 'table')}'"
-    rows = await _read_information_schema(
-        source,
-        "SELECT table_name, column_name, data_type FROM information_schema.columns "
-        f"WHERE table_schema = '{schema}'{only} "  # noqa: S608 - identifiers
-        "ORDER BY table_name, ordinal_position",
+    which = [exp.column("table_schema").eq(exp.Literal.string(schema))]
+    if table is not None:
+        which.append(exp.column("table_name").eq(exp.Literal.string(_identifier(table, "table"))))
+    listing = (
+        exp.select("table_name", "column_name", "data_type")
+        .from_(exp.table_("columns", db="information_schema"))
+        .where(exp.and_(*which))
+        .order_by(exp.column("table_name"), exp.column("ordinal_position"))
     )
+    rows = await _read_information_schema(source, _pg(listing))
     columns: dict[str, list[tuple[str, str]]] = {}
     for row in rows:  # by position, as in adapter_tables
         columns.setdefault(row[0], []).append((row[1], row[2]))
@@ -1350,11 +1378,13 @@ async def land_via_select_keys(
     try:
         col = pk_columns[0]
         values = [k[0] for k in keys]
-        rows = await conn.fetch(
-            f'SELECT * FROM "{schema}"."{table}" WHERE "{col}" = ANY($1)',
-            values,
-            timeout=_fetch_timeout(),
+        bound = exp.Any(this=exp.Paren(this=exp.Parameter(this=exp.Literal.number(1))))
+        query = (
+            exp.select(exp.Star())
+            .from_(_named(schema, table))
+            .where(exp.column(col, quoted=True).eq(bound))
         )
+        rows = await conn.fetch(_pg(query), values, timeout=_fetch_timeout())
         return [dict(row) for row in rows]
     finally:
         await conn.close()
@@ -1544,13 +1574,13 @@ class ConnectorReplica:  # REQ-954/955/956
     async def load(self, table: Any) -> list[dict]:
         """Land the connector table's current rows: start the server if needed, then SELECT (REQ-954).
         ``table`` may be a registered Table (``.table_name``) or a bare table-name string."""
-        from provisa.core.landing_filter import where as landing_where
+        from provisa.core.landing_filter import predicate as landing_predicate
 
         ports = self.endpoint()
         table_name = getattr(table, "table_name", table)
         # REQ-2062: a registered table's landing filter, read by the server as PostgreSQL; a bare
         # name is no registered table and has none.
-        where = "" if isinstance(table, str) else landing_where(table, lambda: "postgres")
+        where = None if isinstance(table, str) else landing_predicate(table)
         return await land_via_select(
             ports,
             self._schema_of(table),

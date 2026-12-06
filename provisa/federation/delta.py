@@ -31,6 +31,8 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
+from provisa.transpiler.bind_style import BoundStatement
+
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
@@ -181,10 +183,20 @@ async def apply_sql_delta(
         raise ValueError(
             f"table {table.table_name!r}: delta apply needs a primary key to upsert/delete by "
         )
-    field_list = ", ".join(f'"{name}"' for name, _ in args.columns)
-    src = f'"{table.schema_name}"."{table.table_name}"'
-    sql = f'SELECT {field_list} FROM {src} WHERE "{wm}" > $1 ORDER BY "{wm}"'
-    result = await engine.execute_native(state.source_pools, source.id, sql, [cursor])
+    import sqlglot.expressions as exp
+
+    # REQ-913: built as a tree, its cursor a parameter node, lowered for the source and written
+    # for its driver with the cursor's value.
+    watermark = exp.column(wm, quoted=True)
+    select = (
+        exp.select(*(exp.column(name, quoted=True) for name, _ in args.columns))
+        .from_(exp.table_(table.table_name, db=table.schema_name, quoted=True))
+        .where(exp.GT(this=watermark, expression=exp.Parameter(this=exp.Literal.number(1))))
+        .order_by(watermark.copy())
+    )
+    pools = state.source_pools
+    statement = pools.bound(source.id, select, [cursor])
+    result = await engine.execute_native(pools, source.id, statement)
     rows = [dict(zip(result.column_names, r, strict=False)) for r in result.rows]
     if delta_is_fresh(rows):
         return 0, cursor
@@ -210,7 +222,7 @@ async def source_max_watermark(state: Any, engine: Any, source: Any, table: Any)
         raise ValueError(f"table {table.table_name!r}: delta needs watermark_column")
     src = f'"{table.schema_name}"."{table.table_name}"'
     result = await engine.execute_native(
-        state.source_pools, source.id, f'SELECT MAX("{wm}") FROM {src}', []
+        state.source_pools, source.id, BoundStatement.native(f'SELECT MAX("{wm}") FROM {src}')
     )
     if not result.rows or result.rows[0][0] is None:
         return None

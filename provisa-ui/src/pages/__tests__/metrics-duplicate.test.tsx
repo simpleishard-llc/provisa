@@ -31,10 +31,14 @@ const METRICS: Metric[] = [
     visibleTo: ["*"],
     fromFact: "orders",
     term: null,
+    dimensions: [],
+    domains: ["sales"],
   },
 ];
 
-vi.mock("../../context/AuthContext", () => ({ useAuth: () => ({ role: { id: "analyst" } }) }));
+vi.mock("../../context/AuthContext", () => ({
+  useAuth: () => ({ role: { id: "analyst" }, domainAccess: ["*"] }),
+}));
 vi.mock("../../hooks/useAdminQueries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../hooks/useAdminQueries")>()),
   useMetrics: () => ({ metrics: METRICS, loading: false, error: undefined, refetch: vi.fn() }),

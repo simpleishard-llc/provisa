@@ -192,6 +192,7 @@ def _clickhouse_shape(value: exp.Expr) -> list[int] | None:
 #: then its number of dimensions and their lengths, none of an empty array. ClickHouse compares a
 #: tuple by its items in order, so two keys compare as PostgreSQL compares two arrays of any
 #: dimensions, where ClickHouse has no comparison of an array of arrays with an array.
+# REQ-913: template array key and comparison forms of constant pieces, authored at import
 _KEY = (
     "tuple(arrayFlatten({0}), if(length(arrayFlatten({0})) = 0, emptyArrayUInt64(), "
     "[toUInt64(countSubstrings(toTypeName({0}), 'Array(')), JSONLength(toJSONString({0})), "
@@ -202,6 +203,7 @@ _KEY = (
 )
 _KEY_A, _KEY_B = _KEY.format("$a"), _KEY.format("$b")
 #: Each comparison of two arrays, by its name: its form over the two arrays' keys.
+# REQ-913: template array key and comparison forms of constant pieces, authored at import
 _COMPARED = {
     "array_eq": f"{_KEY_A} = {_KEY_B}",
     "array_ne": f"{_KEY_A} <> {_KEY_B}",
@@ -213,6 +215,7 @@ _COMPARED = {
 }
 #: array_larger and array_smaller: the first where it compares above (below) the second, else the
 #: second, as array_larger and array_smaller choose.
+# REQ-913: template array key and comparison forms of constant pieces, authored at import
 _CHOSEN = {
     "array_larger": f"CASE WHEN {_KEY_A} > {_KEY_B} THEN $a ELSE $b END",
     "array_smaller": f"CASE WHEN {_KEY_A} < {_KEY_B} THEN $a ELSE $b END",

@@ -41,13 +41,26 @@ from provisa.compiler.parser import parse_query  # noqa: E402
 from provisa.compiler.rls import RLSContext  # noqa: E402
 from provisa.compiler.schema_gen import SchemaInput, generate_schema  # noqa: E402
 from provisa.compiler.sql_gen import compile_query  # noqa: E402
-from provisa.compiler.sql_rewrite import (  # noqa: E402
-    propagate_literal_join_predicates,
-    rewrite_semantic_to_physical,
-)
+import sqlglot  # noqa: E402
+
+from provisa.compiler import sql_rewrite  # noqa: E402
+from tests.sql_text import rewrite_semantic_to_physical  # noqa: E402
 from provisa.compiler.stage2 import apply_governance, build_governance_context  # noqa: E402
 from provisa.federation.pg_runtime import PgFederationRuntime  # noqa: E402
 from provisa.transpiler.transpile import transpile  # noqa: E402
+
+
+def propagate_literal_join_predicates(
+    sql, dialect, eligible, column_types=None, *, allow_params=False
+):
+    """The statement read, carried on its tree (REQ-913), written back when it changed."""
+    tree = sqlglot.parse_one(sql, read=dialect)
+    changed = sql_rewrite.propagate_literal_join_predicates(
+        tree, eligible, column_types, allow_params=allow_params
+    )
+    return tree.sql(dialect=dialect) if changed else sql
+
+
 from tests.embedded_pg import start_local_postgres  # noqa: E402
 from tests.helpers import (  # noqa: E402
     ALL_DATA_CAPABILITIES,

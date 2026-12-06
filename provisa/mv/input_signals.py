@@ -21,16 +21,22 @@ than always degrading to the refresh wall-clock:
 
 Both are queried through the same the engine connection the refresh already uses (the
 config DB is the ``provisa_admin`` catalog, the Iceberg store is its own catalog),
-so gathering needs no extra plumbing. It is best-effort telemetry: a source that is
-neither Iceberg nor watermarked simply contributes nothing, and any query error is
-logged and skipped — signal gathering never fails a refresh. ``resolve_input_version``
-then picks the strongest signal, or the refresh epoch when there are none.
+so gathering needs no extra plumbing. A source that is neither Iceberg nor watermarked
+contributes nothing. A declared watermark that cannot be read raises: a watermark read that
+silently gave nothing would degrade the input to no signal and rebuild it on every refresh.
+A view input's watermark is read through its definition (``mv.view_read.answered_views``, by
+way of ``EngineRuntime.engine_physical``), since a view has no engine address (REQ-135).
+``resolve_input_version`` then picks the strongest signal, or the refresh epoch when there
+are none.
 """
 
 from __future__ import annotations
 
 import logging
 
+import sqlglot.expressions as exp
+
+from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.federation.execution_auth import system_auth
 
 from typing import TYPE_CHECKING
@@ -78,12 +84,16 @@ async def _iceberg_snapshot(engine, table: "TableIdentity") -> str | None:
     no live attach to read it through and contributes no snapshot signal."""
     try:
         catalog, schema, name = await engine.registered_key(table)
-        from provisa.federation.runtime import quoted_name
-
+        snapshots = exp.table_(name + "$snapshots", db=schema, catalog=catalog, quoted=True)
+        latest = (
+            exp.select(exp.column("snapshot_id"))
+            .from_(snapshots)
+            .order_by(exp.Ordered(this=exp.column("committed_at"), desc=True))
+            .limit(1)
+        )
         rows = (
             await engine.execute_engine(
-                f"SELECT snapshot_id FROM {quoted_name((catalog, schema, name + '$snapshots'))} "
-                "ORDER BY committed_at DESC LIMIT 1",
+                latest.sql(dialect=engine.dialect),
                 authorization=system_auth("view input signal"),
             )
         ).rows
@@ -94,22 +104,29 @@ async def _iceberg_snapshot(engine, table: "TableIdentity") -> str | None:
     return str(row[0]) if row and row[0] is not None else None
 
 
+class WatermarkReadError(RuntimeError):
+    """A declared watermark column (REQ-260) of an input could not be read."""
+
+
 async def _table_watermark(engine, table: "TableIdentity", column: str) -> str | None:
-    """``MAX(column)`` for ``table`` as an RDB watermark value, or None on failure.
+    """``MAX(column)`` for ``table`` as an RDB watermark value; None when the table holds no
+    value in it (``MAX`` over no rows is NULL).
 
     ``table`` is a registered table, read where the engine reads it (REQ-1912): the view
-    built from it reads that same address, so this is the version of what the view will read."""
+    built from it reads that same address, so this is the version of what the view will read.
+    A view input is named by :meth:`EngineRuntime.read_ref` under the derived catalog and
+    answered by its definition in :meth:`EngineRuntime.engine_physical` (REQ-135). A read that
+    fails raises :class:`WatermarkReadError` naming the table and column."""
+    sql = engine.engine_physical(f'SELECT MAX("{column}") FROM {await engine.read_ref(table)}')
     try:
         rows = (
-            await engine.execute_engine(
-                f'SELECT MAX("{column}") FROM {await engine.read_ref(table)}',
-                authorization=system_auth("view input signal"),
-            )
+            await engine.execute_engine(sql, authorization=system_auth("view input signal"))
         ).rows
-        row = rows[0] if rows else None
-    except Exception as exc:  # noqa: BLE001 — column/table may be unqueryable here
-        log.debug("no watermark for %s.%s: %s", table.label, column, exc)
-        return None
+    except Exception as exc:
+        raise WatermarkReadError(
+            f"watermark {table.label}.{column} could not be read: {exc}"
+        ) from exc
+    row = rows[0] if rows else None
     return str(row[0]) if row and row[0] is not None else None
 
 
@@ -129,16 +146,21 @@ async def gather_input_signals(engine, source_tables: list["TableIdentity"]) -> 
     """Gather the strongest available input-version signal per source table (REQ-862).
 
     Prefers an Iceberg snapshot id; falls back to an RDB watermark when the source
-    declares a watermark column. Sources offering neither contribute nothing. Never
-    raises — pass the result to ``resolve_input_version``. Reads vithe engine terminal.
+    declares a watermark column. Sources offering neither contribute nothing. A declared
+    watermark that cannot be read raises :class:`WatermarkReadError`. Pass the result to
+    ``resolve_input_version``. Reads via the engine terminal.
     """
     watermarks = await _watermark_columns(engine)
     signals: list[InputVersion] = []
     for table in source_tables:
-        snapshot = await _iceberg_snapshot(engine, table)
-        if snapshot is not None:
-            signals.append(InputVersion(snapshot, "iceberg_snapshot"))
-            continue
+        # REQ-1328, REQ-135: a derived relation (a view, entity, fact or metric view) has no
+        # engine address and no Iceberg snapshot list of its own -- its rows derive from its
+        # definition -- so it offers no snapshot by design; only a declared watermark.
+        if table.source_id != DERIVED_SOURCE_ID:
+            snapshot = await _iceberg_snapshot(engine, table)
+            if snapshot is not None:
+                signals.append(InputVersion(snapshot, "iceberg_snapshot"))
+                continue
         column = watermarks.get((table.source_id, table.schema_name, table.table_name))
         if column:
             value = await _table_watermark(engine, table, column)

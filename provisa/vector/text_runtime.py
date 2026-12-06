@@ -334,13 +334,14 @@ async def searchable(  # REQ-2282
     """The ``natural_language`` columns ``role`` may search (only those of ``domains`` and
     ``tables`` when given: a domain by its id or SQL name, a table by its name or
     ``schema.table``; only the domains' library sections tables when ``sections_only``), and the
-    columns it reads but cannot search, with why."""
+    columns it reads but cannot search, with why. Unless ``tables`` names them, only the columns
+    of the domain filter's selection and the system domains (REQ-2376)."""
     from provisa.api.mcp.column_state import column_state
     from provisa.api.catalog_commands import _role_governance
     from provisa.compiler.naming import domain_to_sql_name
     from provisa.compiler.sql_rewrite import semantic_ref, semantic_table_name
     from provisa.entities.text.scope import load_targets
-    from provisa.security.selected_domains import admits
+    from provisa.security.selected_domains import admits, wildcard_admits
     from provisa.vector.text_search import NotSearched, SearchColumn
 
     async with state.model_db.acquire() as conn:
@@ -360,6 +361,10 @@ async def searchable(  # REQ-2282
         if domains is not None and not ({meta.domain_id, domain} & domains):
             continue
         if tables is not None and not ({table, f"{domain}.{table}"} & tables):
+            continue
+        # REQ-2376: a search is a wildcard, reaching only the domain filter's selection; a table
+        # named in ``tables`` is an explicit reference, governed by the role alone.
+        if tables is None and not wildcard_admits(meta.domain_id):
             continue
         state_of = column_state(gov, meta.table_id, target.column_name)
         column = ctx.physical_to_sql.get((meta.table_id, target.column_name))

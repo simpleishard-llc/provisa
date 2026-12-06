@@ -29,6 +29,19 @@ from mcp import types
 LANGUAGE = "mcp"
 
 
+def mcp_name(command: dict) -> str | None:
+    """The MCP tool ``command`` is called as: its MCP command binding (REQ-2168), or, for a system
+    command whose binding is excluded because an MCP tool is its face (core/system_commands.yaml),
+    that tool. None for a command excluded from MCP."""
+    from provisa.api.mcp import tool_commands
+    from provisa.core.command_bindings import binding_name
+
+    bound = binding_name(command, LANGUAGE)
+    if bound is not None:
+        return bound
+    return tool_commands.TOOL_OF.get(command["name"])
+
+
 def visible(state: Any, role: str) -> list[dict]:
     """The commands ``role`` sees, each by its MCP command binding."""
     from provisa.api.data.action_exec import list_visible_commands
@@ -102,3 +115,16 @@ async def call(state: Any, role: str, name: str, arguments: dict[str, Any]) -> d
     registered = command["command"]
     args = bind_named_args(registered, arguments, state, role)
     return {"rows": await invoke_tracked_function(registered, args, state, role)}
+
+
+async def call_served(
+    state: Any, role: str, name: str, arguments: dict[str, Any]
+) -> dict[str, Any]:
+    """Run the command whose MCP tool is ``name`` (``mcp_name``) as ``role``: a system command's
+    tool face calls it as that tool does (``tool_commands.call``), any other name is a command's
+    own tool (``call``). Both are the one command invocation, admitted for ``role``."""
+    from provisa.api.mcp import tool_commands
+
+    if name in tool_commands.COMMAND_OF:
+        return {"rows": await tool_commands.call(state, role, name, arguments)}
+    return await call(state, role, name, arguments)

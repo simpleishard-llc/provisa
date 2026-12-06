@@ -33,7 +33,7 @@ from __future__ import annotations
 from sqlglot import exp
 from sqlglot.dialects.bigquery import BigQuery
 from sqlglot.dialects.clickhouse import ClickHouse
-from sqlglot.dialects.dialect import rename_func
+from sqlglot.dialects.dialect import Dialect, rename_func
 from sqlglot.dialects.postgres import Postgres
 from sqlglot.dialects.presto import Presto
 from sqlglot.dialects.spark import Spark
@@ -74,6 +74,7 @@ def _trino_extract_year(self: Trino.Generator, expression: exp.Extract) -> str:
     if expression.name.upper() != "YEAR":
         return _trino_extract(self, expression)
     year = self.func("YEAR", expression.expression)
+    # REQ-913: writer a dialect generator transform writes this node once at final emission
     return f"CASE WHEN {year} <= 0 THEN {year} - 1 ELSE {year} END"
 
 
@@ -96,6 +97,7 @@ def _split_part(self: Generator, expression: exp.SplitPart) -> str:
     delimiter = self.sql(expression.args["delimiter"])
     part = self.sql(expression.args["part_index"])
     # An Array cannot be Nullable, so the parts are of the value with its NULL taken out first.
+    # REQ-913: writer a dialect generator transform writes this node once at final emission
     return (
         f"if(isNull({value}), NULL, "
         f"splitByString(assumeNotNull({delimiter}), assumeNotNull({value}))[{part}])"
@@ -155,6 +157,7 @@ ClickHouse.Generator.TRANSFORMS[exp.LogicalOr] = rename_func("max")
 ClickHouse.Generator.TRANSFORMS[exp.ArrayAppend] = rename_func("arrayPushBack")
 ClickHouse.Generator.TRANSFORMS[exp.ArrayPrepend] = rename_func("arrayPushFront")
 #: array_position: the first index of the value, NULL where it is not there (indexOf's 0).
+# REQ-913: writer a dialect generator transform writes this node once at final emission
 ClickHouse.Generator.TRANSFORMS[exp.ArrayPosition] = lambda self, e: (
     f"nullIf(indexOf({self.sql(e.this)}, {self.sql(e.expression)}), 0)"
 )
@@ -423,9 +426,14 @@ def _clickhouse_cast(self: Generator, expression: exp.Cast) -> str:
     """A NULL cast to an array type as a bare NULL: ClickHouse has no NULL of an array (an Array is
     never Nullable), and its multiIf takes a NULL beside an array (run 43410717058: a server
     function's form of a NULL argument, pg_blocking_pids(NULL), failed on the cast)."""
-    if isinstance(expression.this, exp.Null) and expression.to.is_type(exp.DataType.Type.ARRAY):
+    if _clickhouse_bare_null(expression):
         return "NULL"
     return self.cast_sql(expression)
+
+
+def _clickhouse_bare_null(expression: exp.Cast) -> bool:
+    """Whether ClickHouse is given ``expression`` as a bare NULL (:func:`_clickhouse_cast`)."""
+    return isinstance(expression.this, exp.Null) and expression.to.is_type(exp.DataType.Type.ARRAY)
 
 
 ClickHouse.Generator.TRANSFORMS[exp.Cast] = _clickhouse_cast
@@ -460,31 +468,60 @@ def _decided(condition: exp.Expr) -> bool | None:
     return None
 
 
-def _clickhouse_case(self: Generator, expression: exp.Case) -> str:
-    """A CASE whose first conditions the statement's NULLs decide, as the branch they choose:
-    ClickHouse folds each branch's constants, a throw among them, whichever is chosen (run
-    43410717058: pg_ls_dir(NULL) raised its refusal of a path)."""
+def _clickhouse_folded(expression: exp.Case) -> tuple[bool, exp.Expr | None]:
+    """How ClickHouse is given ``expression`` (:func:`_clickhouse_case`): (True, the CASE to write)
+    where a row decides it, else (False, the branch the statement's NULLs choose, None for NULL)."""
     if expression.this is not None:
-        return self.case_sql(expression)
+        return True, expression
     ifs = list(expression.args.get("ifs") or [])
     for at, branch in enumerate(ifs):
         decided = _decided(branch.this)
         if decided is None:
             if at == 0:
-                return self.case_sql(expression)
+                return True, expression
             if _drops_an_aggregate(expression, ifs[at:]):
-                return self.case_sql(expression)
+                return True, expression
             rest = expression.copy()
             rest.set("ifs", [b.copy() for b in ifs[at:]])
-            return self.case_sql(rest)
+            return True, rest
         if decided:
             if _drops_an_aggregate(expression, [branch.args["true"]]):
-                return self.case_sql(expression)
-            return self.sql(branch.args["true"])
+                return True, expression
+            return False, branch.args["true"]
     default = expression.args.get("default")
     if _drops_an_aggregate(expression, [default] if default is not None else []):
-        return self.case_sql(expression)
-    return self.sql(default) if default is not None else "NULL"
+        return True, expression
+    return False, default
+
+
+def clickhouse_written(node: exp.Expr) -> exp.Expr:
+    """What ClickHouse's generator writes ``node`` as, where it is a CASE the statement's NULLs
+    decide (:func:`_clickhouse_case`): the chosen branch, or a NULL; a NULL where it is a NULL of
+    an array (:func:`_clickhouse_cast`); ``node`` otherwise."""
+    while isinstance(node, (exp.Case, exp.Cast, exp.Paren)):
+        if isinstance(node, exp.Paren):
+            node = node.this
+            continue
+        if isinstance(node, exp.Cast):
+            return exp.null() if type(node) is exp.Cast and _clickhouse_bare_null(node) else node
+        as_case, written = _clickhouse_folded(node)
+        if as_case:
+            return node
+        if written is None:
+            return exp.null()
+        node = written
+    return node
+
+
+def _clickhouse_case(self: Generator, expression: exp.Case) -> str:
+    """A CASE whose first conditions the statement's NULLs decide, as the branch they choose:
+    ClickHouse folds each branch's constants, a throw among them, whichever is chosen (run
+    43410717058: pg_ls_dir(NULL) raised its refusal of a path)."""
+    as_case, written = _clickhouse_folded(expression)
+    if as_case:
+        assert isinstance(written, exp.Case)
+        return self.case_sql(written)
+    return self.sql(written) if written is not None else "NULL"
 
 
 def _drops_an_aggregate(case: exp.Case, kept: list[exp.Expr]) -> bool:
@@ -552,6 +589,7 @@ def _duckdb_joined(self: DuckDB.Generator, expression: exp.ArrayToString) -> str
     elements = self.sql(expression.this)
     if _filtered(expression.this):  # this form read and written again
         return self.func("ARRAY_TO_STRING", expression.this, expression.expression)
+    # REQ-913: writer a dialect generator transform writes this node once at final emission
     return (
         f"ARRAY_TO_STRING(LIST_FILTER({elements}, LAMBDA _e : _e IS NOT NULL), "
         f"{self.sql(expression.expression)})"
@@ -570,6 +608,7 @@ def _duckdb_strict_array_to_string(self: DuckDB.Generator, expression: exp.Array
         or (isinstance(constant, exp.Literal) and constant.is_string)
     ):
         return _duckdb_joined(self, expression)
+    # REQ-913: writer a dialect generator transform writes this node once at final emission
     return (
         f"CASE WHEN {self.sql(separator)} IS NULL THEN NULL "
         f"ELSE {_duckdb_joined(self, expression)} END"
@@ -577,6 +616,23 @@ def _duckdb_strict_array_to_string(self: DuckDB.Generator, expression: exp.Array
 
 
 DuckDB.Generator.TRANSFORMS[exp.ArrayToString] = _duckdb_strict_array_to_string
+
+
+_duckdb_regexp_like = DuckDB.Generator.regexplike_sql
+
+
+def _duckdb_strict_regexp_like(self: DuckDB.Generator, expression: exp.RegexpLike) -> str:
+    """regexp_like is strict in its flags: NULL flags answer NULL (REQ-2236), where DuckDB's
+    REGEXP_MATCHES refuses NULL options. Any other flags are DuckDB's options, as sqlglot writes
+    them."""
+    flags = expression.args.get("flag")
+    constant = flags.this if isinstance(flags, exp.Cast) else flags
+    if isinstance(constant, exp.Null):
+        return self.sql(exp.cast(exp.null(), exp.DataType.Type.BOOLEAN))
+    return _duckdb_regexp_like(self, expression)
+
+
+DuckDB.Generator.TRANSFORMS[exp.RegexpLike] = _duckdb_strict_regexp_like
 
 
 def _duckdb_regexp_matches(self: DuckDB.Generator, expression: exp.RegexpCount) -> str:
@@ -626,7 +682,35 @@ def _duckdb_regexp_count(self: DuckDB.Generator, expression: exp.RegexpCount) ->
         return written
     held = self.sql(start)
     refused = raising("22023", f"'invalid value for parameter \"start\": ' || {held}")
+    # REQ-913: writer a dialect generator transform writes this node once at final emission
     return f"CASE WHEN {held} < 1 THEN {refused} ELSE {written} END"
 
 
 DuckDB.Generator.TRANSFORMS[exp.RegexpCount] = _duckdb_regexp_count
+
+
+class DialectForm(exp.Expression):
+    """A dialect's own form SQLGlot cannot write (a JSON_TABLE, a regex pick, a stored value's
+    arithmetic): its text with ``{name}`` holes, each an argument node held under its alias, and
+    the dialect (and whether it quotes every identifier) its arguments are written in. The text is
+    written once, at emission (REQ-913: writer)."""
+
+    arg_types = {"this": True, "expressions": True, "dialect": True, "identify": True}
+
+
+def _dialect_form_sql(self: Generator, e: DialectForm) -> str:
+    """A :class:`DialectForm`, written: each hole its argument as the form's dialect writes it."""
+    dialect = Dialect.get_or_raise(e.args["dialect"])
+    written = {
+        held.alias: dialect.generate(held.this, identify=e.args["identify"])
+        for held in e.expressions
+    }
+    # REQ-913: writer -- a dialect form SQLGlot cannot write, written once at final emission
+    return e.this.format(**written)
+
+
+# Every dialect writes it: those loaded now, and (through the base generator's table, which a
+# dialect's own copies when it is defined) any loaded later.
+Generator.TRANSFORMS[DialectForm] = _dialect_form_sql
+for _dialect in Dialect.classes.values():
+    _dialect.generator_class.TRANSFORMS[DialectForm] = _dialect_form_sql

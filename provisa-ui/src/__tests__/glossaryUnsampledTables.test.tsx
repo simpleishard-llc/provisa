@@ -78,6 +78,8 @@ const TERM = {
   command_refs: [],
   edges_out: [],
   edges_in: [],
+  edges_rejected: [],
+  uncovered: [],
   experts: [],
   tags: [],
   pending_on: [],

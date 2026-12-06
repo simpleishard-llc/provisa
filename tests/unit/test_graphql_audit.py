@@ -25,6 +25,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.responses import JSONResponse
 
+from tests.sql_text import compiled_query
 from provisa.audit.context import audit_identity_scope
 from provisa.api.data.endpoint import _execute_one_field as _real_execute_one_field
 from provisa.audit.graphql import document_table_ids
@@ -280,14 +281,14 @@ def test_a_response_cache_hit_records_the_cache_route(audited, monkeypatch):
     async def _execute(plan, state):
         return QueryResult(rows=[(1,), (2,)], column_names=["order_id"])
 
-    from provisa.compiler.sql_types import ColumnRef, CompiledQuery
+    from provisa.compiler.sql_types import ColumnRef
     from tests.unit import test_graphql_plan_cache
 
     # The field's one column, which the cached rows hold (the encoder writes each by its column).
     monkeypatch.setattr(
         test_graphql_plan_cache,
         "_cq",
-        lambda: CompiledQuery(
+        lambda: compiled_query(
             sql='SELECT "order_id" FROM "sales"."orders"',
             params=[1],
             root_field="orders",

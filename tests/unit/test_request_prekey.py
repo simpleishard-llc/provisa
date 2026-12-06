@@ -27,6 +27,7 @@ from unittest.mock import patch
 
 import pytest
 
+from tests.sql_text import entry_statement
 from provisa.compiler.directives import CacheHint
 from provisa.compiler.rls import RLSContext
 from provisa.transpiler.router import Route
@@ -57,9 +58,8 @@ class _Counter:
 
 async def _compiled(p, params, *, cache_hint: CacheHint = _OPT_IN, role_id: str = "analyst"):
     plan = await p.mod._govern_and_route_compiled(
-        _PLAIN,
+        entry_statement(_PLAIN, params),
         role_id,
-        exec_params=params,
         state=p.state,
         cache_hint=cache_hint,
         serve_cached=True,
@@ -209,13 +209,27 @@ async def test_a_request_that_did_not_opt_in_keeps_no_pre_key(pipe):  # noqa: F8
     assert len(pipe.state.compiled_query_cache) - before == kept
 
 
-async def _p50(fn, n: int = 200) -> float:
-    samples = []
+async def _interleaved_p50s(mod, fns, n: int = 300) -> list[tuple[float, float]]:
+    """The p50 of each of ``fns`` with the pre-key on (after) and off (before: ``_pre_keyed_plan``
+    answers None, so the request takes the text-only kept plan), in ms. The samples are taken
+    alternately -- after, before, after, before -- so a change in the machine's load (other test
+    workers starting or finishing) falls on both sides alike instead of on whichever was measured
+    second."""
+
+    async def _none(*_a, **_k):
+        return None
+
+    samples: list[tuple[list[float], list[float]]] = [([], []) for _ in fns]
     for _ in range(n):
-        t0 = time.perf_counter()
-        await fn()
-        samples.append((time.perf_counter() - t0) * 1000)
-    return statistics.median(samples)
+        for (after, before), fn in zip(samples, fns):
+            t0 = time.perf_counter()
+            await fn()
+            after.append((time.perf_counter() - t0) * 1000)
+            with patch.object(mod, "_pre_keyed_plan", new=_none):
+                t0 = time.perf_counter()
+                await fn()
+                before.append((time.perf_counter() - t0) * 1000)
+    return [(statistics.median(a), statistics.median(b)) for a, b in samples]
 
 
 async def test_cached_one_row_p50_before_and_after(pipe, capsys):  # noqa: F811
@@ -229,22 +243,31 @@ async def test_cached_one_row_p50_before_and_after(pipe, capsys):  # noqa: F811
 
     def _cmp():
         return pipe.mod._govern_and_route_compiled(
-            _PLAIN,
+            entry_statement(_PLAIN, [7]),
             "analyst",
-            exec_params=[7],
             state=pipe.state,
             cache_hint=_OPT_IN,
             serve_cached=True,
             sdl_joins=True,
         )
 
-    after_sql, after_cmp = await _p50(_sql), await _p50(_cmp)
+    # What the pre-key saves: an exact repeat reaches neither entry's governed stage, which the
+    # request takes when the pre-key is off.
+    with (
+        _Counter(pipe.mod, "_govern_and_route_planned") as sql_planned,
+        _Counter(pipe.mod, "_govern_and_route_compiled_planned") as cmp_planned,
+    ):
+        await _sql()
+        await _cmp()
+        assert (sql_planned.calls, cmp_planned.calls) == (0, 0), "a pre-keyed repeat was governed"
+        await _interleaved_p50s(pipe.mod, [_sql, _cmp], n=1)
+        assert (sql_planned.calls, cmp_planned.calls) == (1, 1), (
+            "the pre-key could not be turned off"
+        )
 
-    async def _none(*_a, **_k):
-        return None
-
-    with patch.object(pipe.mod, "_pre_keyed_plan", new=_none):
-        before_sql, before_cmp = await _p50(_sql), await _p50(_cmp)
+    (after_sql, before_sql), (after_cmp, before_cmp) = await _interleaved_p50s(
+        pipe.mod, [_sql, _cmp]
+    )
     with capsys.disabled():
         print(
             f"\nprekey p50 ms: sql before={before_sql:.3f} after={after_sql:.3f}; "

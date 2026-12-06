@@ -48,7 +48,7 @@ from typing import Any
 
 from sqlalchemy import delete, func, insert, select, update
 
-from provisa.api.demo_templates import PublishedDemo, follow_latest, published_demo
+from provisa.api.demo_templates import PublishedDemo, serve_ready, published_demo
 from provisa.api.errors import ApiError
 from provisa.api.sandbox_process import supervised
 from provisa.api.sandbox_tier import new_sandbox_org_id
@@ -232,7 +232,7 @@ def _refuse_failed_template(demo: PublishedDemo) -> None:
     """A demo whose template's preparation failed (TemplateBuilds.run) is refused by name: its Test
     (synthetic) environments or profile runs are not there to copy, opening it failed on the copy,
     and a visitor told it was being prepared would wait on nothing. Trying again, an open, builds
-    it again (follow_latest)."""
+    it again (serve_ready)."""
     from provisa.api.demo_templates import template_builds
 
     if template_builds.state_of(demo.name) == "failed":
@@ -275,7 +275,7 @@ async def _ready_demo(name: str, org_id: str) -> PublishedDemo:
         try:
             # REQ-2049: a demo published since is served first, its template rebuilt from it.
             async with _stage(org_id, name, "its newest version"):
-                await follow_latest(name)
+                await serve_ready(name)
             demo = published_demo(name)
             async with _stage(org_id, name, "its template's readiness"):
                 await _template_ready(demo)
@@ -577,6 +577,10 @@ async def _prepare(
 
         await seed_secrets(_admin_pool(), org_id, demo.directory)
         await org_files.prepare(org_id, state.admin_db, _stop_org_servers)
+        # REQ-2267: the code its built-in sources' cloned records name, read from its own folder.
+        from provisa.codesource.builtin import copy_code
+
+        await asyncio.to_thread(copy_code, demo.template_org, org_id)
     # The demo version it is opened from: its examples and tour are that version's, whatever is
     # published after (demo_directory_of).
     from provisa.core.demo_bundles import SANDBOX_DEMO_DIRECTORY

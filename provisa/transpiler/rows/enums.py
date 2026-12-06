@@ -25,6 +25,7 @@ def _enum_ordered(answer: str) -> str:
     text has lost that order: compared, it would answer the alphabet's (REQ-2171, AN ANSWER THAT
     DIFFERS IS REFUSED)."""
     refused = raising("0A000", f"'enum order {pg_forms_types.REFUSED}'")
+    # REQ-913: template a macro row authored at import from constants, parsed once (cached)
     return f"CASE WHEN typeof(a) = 'VARCHAR' THEN {refused} ELSE {answer} END"
 
 

@@ -29,13 +29,16 @@ from types import SimpleNamespace
 
 import pyarrow as pa
 import pytest
+import sqlglot
 
 from provisa.codehost import residual
 from provisa.codesource import source as code_source
 from provisa.codesource import worker as w
 from provisa.codesource.manifest import PYTHON_RULES, read_manifest
 from provisa.python.source import HOST, READER
+from provisa.transpiler.bind_style import INLINE
 from provisa.transpiler.router import Route, decide_route
+from tests.bound_statements import bound
 
 pytestmark = pytest.mark.unit
 
@@ -340,6 +343,12 @@ def _state(tables=(TABLE, REGIONS), floored=(), kept=()):
         tables=list(tables),
         source_types={"scores-src": "python", "pg": "postgresql"},
         replica_routes=SimpleNamespace(floored=set(floored), kept_for_good=set(kept)),
+        # Each source's declared cache settings, as app_loaders records them: the code source
+        # declares no landing TTL, so a table without its own is read live (REQ-2267, REQ-1907).
+        source_cache={
+            "scores-src": {"cache_enabled": True, "cache_ttl": None},
+            "pg": {"cache_enabled": True, "cache_ttl": None},
+        },
     )
 
 
@@ -448,16 +457,24 @@ async def test_the_driver_answers_its_statement_with_its_bound_values(prepared, 
     monkeypatch.setattr("provisa.api.app.state", _state())
     driver = CodeDriver()
     driver.bind_source("scores-src")
-    sql = "SELECT id FROM main.scores WHERE region = $1 ORDER BY id"
-    first = await driver.execute(sql, ["EU"])
+    # REQ-913: a code source takes no values beside a statement; each is written in as a literal.
+    statement = bound(
+        "SELECT id FROM main.scores WHERE region = $1 ORDER BY id",
+        ["EU"],
+        style=INLINE,
+        dialect="duckdb",
+    )
+    assert statement.values == () and "'EU'" in statement.text
+    first = await driver.execute(statement)
     # The terminal may run it again (the row after its limit): it answers the same.
-    again = await driver.execute(sql, ["EU"])
+    again = await driver.execute(statement)
     assert first.rows == again.rows == [(1,), (3,)]
     assert first.column_names == ["id"]
 
 
 def test_a_statement_is_read_direct_when_it_reads_one_code_sources_tables_each_once():
-    from provisa.codesource.direct import direct_tables, parameters
+    from tests.sql_text import direct_parameters as parameters
+    from tests.sql_text import direct_tables
 
     one = "SELECT id FROM main.scores WHERE _nf_region = 'EU'"
     assert [t["table_name"] for t in direct_tables(_state(), {9}, one)] == ["scores"]
@@ -505,21 +522,27 @@ async def test_a_statement_the_engine_runs_after_all_lands_its_tables_then(monke
         inline[tn] = SimpleNamespace(rows=[], columns=[])
 
     monkeypatch.setattr(materialization, "_mat_pipeline_table", _land)
-    monkeypatch.setattr(
-        "provisa.cache.values_cte.build_values_ctes_sql",
-        lambda sql, entries: f"{sql} /*{sorted(entries)}*/",
-    )
-    sql, params = await materialization.land_direct_reads(
-        "SELECT id FROM main.scores WHERE _nf_as_of = $1 AND id > $2",
+    inlined: list = []
+
+    def _inline(tree, entries):
+        inlined.append(sorted(entries))
+        return tree
+
+    monkeypatch.setattr("provisa.cache.values_cte.with_values_ctes", _inline)
+    tree, params = await materialization.land_direct_reads(
+        sqlglot.parse_one(
+            "SELECT id FROM main.scores WHERE _nf_as_of = $1 AND id > $2", read="postgres"
+        ),
         ["2026", 1],
         _state((TABLE,)),
         {9},
     )
+    sql = tree.sql(dialect="postgres")
     # The parameter's condition is the call's argument, taken out with its bound value.
     assert [(tn, name, args) for tn, name, args, _ in landed] == [
         ("scores", "scores", {"as_of": "2026"})
     ]
-    assert "_nf_as_of" not in sql and sql.endswith("/*['scores']*/")
+    assert "_nf_as_of" not in sql and inlined == [["scores"]]
     assert params == [1]
 
 
@@ -590,6 +613,7 @@ def _route(sources, types, floor=None):
         source_dialects={s: "duckdb" for s in sources},
         operator_floor=floor or {},
         statement="SELECT 1",
+        tree=sqlglot.parse_one("SELECT 1", read="postgres"),
         # A code source's proxy plans its own statement as its complete dataset.
         complete_dataset=True,
     )
@@ -639,10 +663,11 @@ async def test_a_code_statement_is_complete_only_when_it_is_read_direct():
     target = {**REGIONS, "id": 11, "source_id": "pg", "table_name": "targets"}
     landing = {**TABLE, "cache_ttl": 300}
     sql = "SELECT s.id FROM main.scores AS s"
-    across = await _proxy_plan({"scores-src"}, sql, None, _state((TABLE, target)), (9, 11))
+    tree = sqlglot.parse_one(sql, read="postgres")
+    across = await _proxy_plan({"scores-src"}, sql, tree, None, _state((TABLE, target)), (9, 11))
     assert across == {
         "complete_dataset": False,
         "incomplete": "its tables are read where they landed",
     }
-    landed = await _proxy_plan({"scores-src"}, sql, None, _state((landing,)), (9,))
+    landed = await _proxy_plan({"scores-src"}, sql, tree, None, _state((landing,)), (9,))
     assert landed["complete_dataset"] is False

@@ -37,7 +37,7 @@ import sqlglot.expressions as exp
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 
-from provisa.pgwire.catalog_pg17_overloads import FUNCTION_OVERLOADS  # noqa: E402
+from provisa.pgcatalog_core.pg17_overloads import FUNCTION_OVERLOADS  # noqa: E402
 
 OUT = REPO / "tests" / "integration" / "function_replay_covered.json"
 ENGINES = ("trino", "clickhouse")

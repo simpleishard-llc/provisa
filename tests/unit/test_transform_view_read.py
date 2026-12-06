@@ -38,7 +38,8 @@ from sqlglot import exp
 from provisa.compiler.stage2 import GovernanceContext
 from provisa.mv.models import MVDefinition, MVStatus
 from provisa.mv.registry import MVRegistry
-from provisa.mv.view_read import semantic_statement, unnarrowed_view_bodies
+from provisa.mv.view_read import semantic_statement
+from tests.sql_text import unnarrowed_view_bodies
 
 pytestmark = pytest.mark.unit
 
@@ -62,6 +63,8 @@ CLEAN_ADDRESS = {
 class _Store:
     """The engine a stored view's table is read through: it answers a probe of the stored table
     with the columns it was built with, and counts the probes."""
+
+    dialect = "duckdb"  # the SQL dialect it reads, as every engine terminal names it
 
     def __init__(self, columns: list[str] | None) -> None:
         self.columns = columns

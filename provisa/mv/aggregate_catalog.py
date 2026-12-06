@@ -185,13 +185,13 @@ def _reaggregate(node: exp.Expression, shape: AggregateShape) -> exp.Expression 
 _AGGREGATES = (exp.Sum, exp.Min, exp.Max, exp.Count, exp.Avg)
 
 
-def rewrite_over(sql: str, relation: Relation, shape: AggregateShape, stored: str) -> str | None:
-    """``sql`` (a single-table aggregate over ``relation``) read from the view stored at
-    ``stored`` instead, or None when the view cannot answer it exactly."""
-    try:
-        tree = sqlglot.parse_one(sql, read="postgres")
-    except (SqlglotError, RecursionError):
-        return None
+def rewrite_over(
+    statement: exp.Expr, relation: Relation, shape: AggregateShape, stored: exp.Table
+) -> exp.Expr | None:  # REQ-882, REQ-913
+    """``statement`` (a single-table aggregate over ``relation``) read from the view stored at
+    ``stored`` instead, as a new tree, or None when the view cannot answer it exactly.
+    ``statement`` is read and never changed."""
+    tree = statement.copy()
     table = _single_table_select(tree)
     if table is None or shape.relation != relation:
         return None
@@ -228,23 +228,24 @@ def rewrite_over(sql: str, relation: Relation, shape: AggregateShape, stored: st
         if swapped is None:
             return None
         aggregate.replace(swapped)
-    table.replace(sqlglot.parse_one(stored, into=exp.Table, read="postgres"))
-    return tree.sql(dialect="postgres")
+    table.replace(stored.copy())
+    return tree
 
 
 def rewrite_aggregate_query(
-    sql: str, relation: Relation, fresh_mvs: list[MVDefinition]
-) -> tuple[str, MVDefinition] | None:  # REQ-882
-    """``sql`` -- a statement over ``relation`` -- read from the first fresh view that answers it
-    exactly, with that view; None when none does."""
+    statement: exp.Expr, relation: Relation, fresh_mvs: list[MVDefinition]
+) -> tuple[exp.Expr, MVDefinition] | None:  # REQ-882, REQ-913
+    """``statement`` -- a statement over ``relation`` -- read from the first fresh view that
+    answers it exactly, as a new tree, with that view; None when none does."""
     for mv in fresh_mvs:
         if not mv.sql or mv.join_pattern is not None:
             continue
         shape = derive_shape(mv.sql)
         if shape is None or shape.relation != relation:
             continue
-        rewritten = rewrite_over(sql, relation, shape, mv.stored_ref())
+        rewritten = rewrite_over(statement, relation, shape, mv.stored_table())
         if rewritten is not None:
             log.info("aggregate view %s answers a query over %s", mv.id, ".".join(relation))
-            return f"/* aggregate_mv: {mv.id} */\n{rewritten}", mv
+            rewritten.add_comments([f"aggregate_mv: {mv.id}"], prepend=True)
+            return rewritten, mv
     return None

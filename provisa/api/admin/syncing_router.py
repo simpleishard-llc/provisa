@@ -41,9 +41,9 @@ carries its products' latest outcomes, and the Data Products list reads every pr
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from pydantic import ValidationError
 
 from provisa.api.admin._guards import require_active_org_id
@@ -616,15 +616,21 @@ async def _standing_choices(entry_id: str) -> dict[str, dict[str, str]]:
 
 
 @router.get("/admin/syncing/{entry_id}/review")
-async def review_entry(request: Request, entry_id: str) -> dict:  # REQ-2247, REQ-2122
+async def review_entry(
+    request: Request, entry_id: str, domains: Annotated[list[str] | None, Query()] = None
+) -> dict:  # REQ-2247, REQ-2122, REQ-2259
     """The entry's differences with its catalog: each with Provisa's value, the catalog's and the
-    value last exchanged, grouped by kind and then by table or term, with counts."""
+    value last exchanged, grouped by kind and then by table or term, with counts. REQ-2259
+    (amended 2026-12-04): only the differences of the navbar's selected ``domains``
+    (:func:`syncing_review.in_domains`)."""
     from provisa.api.admin import syncing_review
+    from provisa.api.admin.view_domains import selection
 
     require_org_settings(request)
     org_id = require_active_org_id(request)
     entry = _entry(await stored_settings(), entry_id)
-    _, diffs = await entry_differences(org_id, entry)
+    snapshot, diffs = await entry_differences(org_id, entry)
+    diffs = syncing_review.in_domains(snapshot, diffs, selection(domains))
     return {
         "id": entry_id,
         "provider": entry.provider,

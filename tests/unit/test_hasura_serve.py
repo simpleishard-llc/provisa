@@ -296,7 +296,7 @@ def test_insert_objects_with_on_conflict_writes_every_row_and_updates_the_named_
     assert m.sql == (
         'INSERT INTO "public"."order_lines" ("id", "customer_name", "total")'
         " VALUES ($1, $2, $3), ($4, DEFAULT, $5)"
-        ' ON CONFLICT ("id") DO UPDATE SET "total" = EXCLUDED."total"'
+        ' ON CONFLICT("id") DO UPDATE SET "total" = EXCLUDED."total"'
         ' RETURNING "id"'
     )
     assert m.params == [1, "a", 2, 2, 3]
@@ -308,7 +308,7 @@ def test_an_on_conflict_updating_no_column_leaves_the_row():
         "mutation { insert_order_lines(objects: [{id: 1}], "
         "on_conflict: {constraint: order_lines_pkey, update_columns: []}) { affected_rows } }",
     )
-    assert 'ON CONFLICT ("id") DO NOTHING' in m.sql
+    assert 'ON CONFLICT("id") DO NOTHING' in m.sql
 
 
 def test_insert_one_returns_the_row_it_wrote():
@@ -375,7 +375,7 @@ def test_graphql_default_mutations_take_its_spellings():
         'mutation { insertOrderLinesOne(object: {id: 1, customerName: "a"}, '
         "onConflict: {constraint: order_lines_pkey, updateColumns: [customerName]}) { id } }",
     )
-    assert 'ON CONFLICT ("id") DO UPDATE SET "customer_name" = EXCLUDED."customer_name"' in m.sql
+    assert 'ON CONFLICT("id") DO UPDATE SET "customer_name" = EXCLUDED."customer_name"' in m.sql
     m = _mutation(
         built,
         'mutation { updateOrderLinesByPk(pkColumns: {id: 1}, _set: {customerName: "x"}) '

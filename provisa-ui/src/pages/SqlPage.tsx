@@ -73,7 +73,7 @@ export function SqlPage() {
   const { roles: rolesData } = useRoles();
   const { domains: domainsData } = useDomains();
   const { tables: tablesData, refetch: refetchTables } = useTables();
-  const { relationships: relsData, refetch: refetchRelationships } = useRelationships();
+  const { refetch: refetchRelationships } = useRelationships();
   const { metrics } = useMetrics();
   const { registerTable } = useRegisterTable();
   const { updateTable } = useUpdateTable();
@@ -98,7 +98,6 @@ export function SqlPage() {
   // REQ-1318: pure semantic metric queries can save as a metric view.
   const [saveAsMetricView, setSaveAsMetricView] = useState(true);
   const tables = tablesData;
-  const existingRels = relsData;
   const [topTab, setTopTab] = useState<TopTab>("sql");
   // Set from a navigation hand-off (useNavPayload below), never read from location.state in
   // render: a handled payload is removed from the history entry.
@@ -423,17 +422,16 @@ export function SqlPage() {
     return groups;
   }, [tables, isDomainVisible]);
 
-  // Facts/Dimensions read straight off the table list, and Metrics attribute to the fact table
-  // they were derived from — a hand-authored metric (fromFact null) has no domain to filter by, so
-  // it stays visible under every selection, the same way a table with no domain does above.
+  // Facts/Dimensions read straight off the table list. REQ-1319 (amended 2026-12-04): a metric is
+  // shown when any of its domains -- derived by the server from the tables it reads -- is visible.
   const domainFilteredTables = useMemo(
     () => tables.filter((t) => !t.domainId || isDomainVisible(t.domainId)),
     [tables, isDomainVisible],
   );
-  const domainFilteredMetrics = useMemo(() => {
-    const visibleTableNames = new Set(domainFilteredTables.map((t) => t.tableName));
-    return metrics.filter((m) => !m.fromFact || visibleTableNames.has(m.fromFact));
-  }, [metrics, domainFilteredTables]);
+  const domainFilteredMetrics = useMemo(
+    () => metrics.filter((m) => m.domains.length === 0 || m.domains.some(isDomainVisible)),
+    [metrics, isDomainVisible],
+  );
 
   const insertAtCursor = useCallback((text: string) => {
     const view = editorViewRef.current;
@@ -1020,7 +1018,6 @@ export function SqlPage() {
         >
           <JoinCanvas
             tables={tables}
-            existingRels={existingRels}
             metrics={metrics}
             onGenerateSql={(generatedSql) => {
               setSqlText(generatedSql);

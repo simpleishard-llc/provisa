@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import sqlglot.expressions as exp
 
-from provisa.pgwire.catalog_pg17 import RELATIONS
+from provisa.pgcatalog_core.pg17 import RELATIONS
 from provisa.transpiler.metadata_oids import owner_table
 
 _PG = "pg_catalog"

@@ -100,10 +100,12 @@ def integer_literal(node: exp.Expr, dialect: str) -> exp.Expr:
 
 def element(said: str, hole: str) -> str:
     """A value's JSON text inside a container: null of NULL."""
+    # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
     return f"if(isNull({hole}), 'null', {_SCALAR[said].format(v=hole)})"
 
 
 def written(form: str, holes: dict[str, exp.Expr], dialect: str) -> exp.Expr:
+    # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
     pattern = f"f({', '.join(f'${h}' for h in holes)})" if holes else "f()"
     return graft(replacement(form, dialect, pattern), holes)
 
@@ -128,6 +130,7 @@ def scalar_json(node: exp.Expr, dialect: str) -> exp.Expr | None:
     if len(args) != 1:
         return None
     said, value = value_of(args[0], function, dialect)
+    # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
     form = f"CAST(if(isNull($v), NULL, {_SCALAR[said].format(v='$v')}) AS Nullable(String))"
     return written(form, {"v": value}, dialect)
 
@@ -147,6 +150,7 @@ def built_array(node: exp.Expr, dialect: str) -> exp.Expr | None:
     values = [value_of(a, function, dialect) for a in args]
     holes = {f"a{i}": value for i, (_, value) in enumerate(values)}
     elements = [element(said, f"$a{i}") for i, (said, _) in enumerate(values)]
+    # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
     form = f"concat('[', arrayStringConcat([{', '.join(elements)}], ', '), ']')" if args else "'[]'"
     return written(form, holes, dialect)
 
@@ -196,7 +200,9 @@ def array_json(node: exp.Expr, dialect: str) -> exp.Expr | None:
     if len(args) == 2 and trino.said(args[1]) != "boolean":
         raise Refused(trino.no_form(function, dialect))
     holes = {f"a{i}": a for i, a in enumerate(args)}
+    # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
     nulls = " OR ".join(f"isNull($a{i})" for i in range(len(args)))
+    # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
     form = f"CAST(if({nulls}, NULL, toJSONString(assumeNotNull($a0))) AS Nullable(String))"
     return written(form, holes, dialect)
 
@@ -238,9 +244,11 @@ def row_json(node: exp.Expr, dialect: str) -> exp.Expr | None:
         raise Refused(trino.no_form("row_to_json", dialect))
     values = [value_of(f, "row_to_json", dialect) for f in fields]
     holes = {f"f{i}": value for i, (_, value) in enumerate(values)}
+    # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
     members = [
         f"concat('\"f{i + 1}\":', {element(said, f'$f{i}')})" for i, (said, _) in enumerate(values)
     ]
+    # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
     form = f"concat('{{', arrayStringConcat([{', '.join(members)}], ','), '}}')"
     return written(form, holes, dialect)
 
@@ -276,6 +284,7 @@ def sorted_by(ordered: exp.Ordered, null_at: int = 2, value_at: int = 3) -> tupl
     nulls_first = ordered.args.get("nulls_first")
     first = desc if nulls_first is None else bool(nulls_first)
     # arraySort puts the smaller first, arrayReverseSort the larger: the NULL flag decides first.
+    # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
     null_rank = f"_t.{null_at}" if first == desc else f"NOT _t.{null_at}"
     return ("arrayReverseSort" if desc else "arraySort"), f"({null_rank}, _t.{value_at})"
 
@@ -301,12 +310,15 @@ def aggregate_json(node: exp.Expr, dialect: str) -> exp.Expr | None:
         value = value.this
     said, holes["v"] = value_of(value, function, dialect)
     key = "isNull($k), assumeNotNull($k)" if sort else "0, 0"
+    # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
     rows = f"groupArray(tuple({element(said, '$v')}, {key}, isNull($v)))"
     if _AGGREGATES[function]:
+        # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
         rows = f"arrayFilter(_t -> NOT _t.4, {rows})"
     if sort:
         rows = f"{sort[0]}(_t -> {sort[1]}, {rows})"
     # NULL of no rows; a _strict one's rows all NULL are the empty array.
+    # REQ-913: template JSON forms of constant pieces and holes, parsed once by written()
     form = (
         "if(count() = 0, NULL, "
         f"concat('[', arrayStringConcat(arrayMap(_t -> _t.1, {rows}), ', '), ']'))"

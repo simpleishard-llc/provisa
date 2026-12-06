@@ -2067,8 +2067,8 @@
         "description": "銷售在 <strong>CRM</strong> 管理客戶，財務在 <strong>billing</strong>，服務在 <strong>support</strong>。同一家公司經常出現兩三次，拼寫各有不同。本導覽一步步建立答案：接入數據、關聯表格、命名其含義、解析客戶。"
       },
       "realcustomersRecap": {
-        "title": "回顧",
-        "description": "接入並即時讀取三個數據源；帶類型的關係；表示表格含義的術語，排除了載入時間戳。下一步，記錄解析為客戶：實體 customer 和 document。"
+        "title": "您看到了甚麼",
+        "description": "三個數據來源和 GLEIF 參考數據已接入並即時讀取；帶有類型的關係；表示表格含義的術語，排除了載入時間戳；客戶先按身份、再按 LEI、再按名稱解析，置信度更高的匹配為最終結果，各自帶有其在 GLEIF 中的母公司。"
       },
       "realcustomersIngest": {
         "title": "三個數據源，即時讀取",
@@ -2116,7 +2116,7 @@
       },
       "realcustomersRecordsAnswer": {
         "title": "向記錄提問",
-        "description": "每條 CRM 記錄一行，附其賬戶、未付發票和未結工單。Northwind、Contoso、Adventure Works、Wide World 和 Fourth Coffee 各出現不止一次：記錄還不是客戶。"
+        "description": "每條 CRM 記錄一行，附其賬戶、未付發票和未結工單。Northwind、Contoso、Adventure Works、Wide World 和 Fourth Coffee 各出現不止一次，每條記錄都有自己的計費賬戶。"
       },
       "realcustomersGraphql": {
         "title": "每個賬戶的收費",
@@ -2125,6 +2125,34 @@
       "realcustomersGraph": {
         "title": "賬戶、記錄、工單、文件",
         "description": "每個賬單賬戶、其對應的 CRM 記錄、針對該記錄的工單以及隨之歸檔的文件，以圖的形式展示。"
+      },
+      "realcustomersEntity": {
+        "title": "實體：customer",
+        "description": "<strong>customer</strong> 也是一個實體：其術語的實體設定列出為它提供依據的欄，每欄都有自己的角色。CRM 中的客戶名稱是它的名稱；賬單的 customer_id 是一個屬性，隨其所屬的記錄一併攜帶。"
+      },
+      "realcustomersByEntity": {
+        "title": "按實體提出的問題",
+        "description": "同一個問題，每個客戶一行：每條 CRM 記錄都連結到其解析到的客戶。IS_CUSTOMER 先將每條記錄與其自己的計費賬戶一起解析，置信度更高的匹配即為最終結果：Northwind Traders 和 Northwind Traders Inc. 仍是兩個客戶，任何名稱匹配都不會合併它們。"
+      },
+      "realcustomersEntityGraph": {
+        "title": "從記錄到客戶",
+        "description": "每條 CRM 記錄及其解析到的客戶，以圖的形式呈現：每條記錄連到自己的客戶節點，即它與其計費賬戶共享的節點。"
+      },
+      "realcustomersReference": {
+        "title": "參考數據：GLEIF",
+        "description": "<strong>gleif</strong> 保存來自公司外部的參考數據：GLEIF 法人實體及其直接母公司的一小份摘錄，以檔案形式隨示範提供，並登記在 <strong>reference</strong> 域中。每個實體以其 LEI（Legal Entity Identifier）識別。"
+      },
+      "realcustomersGleifHierarchy": {
+        "title": "GLEIF 中的母公司",
+        "description": "<strong>CONSOLIDATED_BY</strong> 將每個 GLEIF 實體連接到直接合併它的實體，由子公司的 LEI 到母公司的 LEI。其類型為層級：HSBC Bank USA 經由 HSBC USA Inc. 和兩家控股公司上溯至 HSBC Holdings plc。"
+      },
+      "realcustomersGlobalId": {
+        "title": "LEI，全球識別碼",
+        "description": "CRM 的 <strong>lei</strong> 與 GLEIF 的 LEI 是同一個識別碼：帶有 LEI 的記錄在比較任何名稱之前，就與該公司的 GLEIF 記錄精確關聯。GLEIF 的法定名稱是權威名稱，GLEIF 的母公司為客戶提供層級 <strong>CHILD_OF</strong>。"
+      },
+      "realcustomersLeiAnswer": {
+        "title": "按 LEI 或按名稱關聯",
+        "description": "每條 CRM 記錄及其解析到的客戶。HSBC Bank USA, N.A. 和 Nike 帶有 LEI，因此即使 HSBC 的名稱不同，各自亦與 GLEIF 記錄精確關聯，得分 1。State Street Corporation 沒有 LEI：它按名稱與 GLEIF 記錄關聯。Tailspin Toys 不在任何 GLEIF 摘錄中，仍只是 CRM 的記錄。"
       }
     },
     "status": {

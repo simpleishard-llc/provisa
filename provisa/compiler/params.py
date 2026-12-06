@@ -14,34 +14,10 @@
 
 import functools
 import math
+from dataclasses import dataclass
 import re as _re
-from collections.abc import Callable, Sequence
-
-
-def substitute_positional_placeholders(
-    sql: str, params: Sequence[object] | None, placeholder_for: Callable[[int], str]
-) -> str:
-    """Replace the governed pipeline's canonical 1-indexed ``@N``/``$N`` positional placeholders
-    (SQLGlot's generic bind-parameter rendering — neither Trino's nor ClickHouse's SQLGlot dialect
-    defines its own native placeholder syntax, so both fall back to the same spelling) with
-    ``placeholder_for(i)``'s target-specific text.
-
-    Every DIRECT-route driver needs a *different* final form here — Trino's DBAPI wants bare
-    ``?``, ClickHouse's client wants a named ``%(pN)s`` dict slot, trino_flight inlines escaped
-    literals — so the driver-specific rendering can't be centralized. What CAN be, and is: the
-    reverse-index-order replacement itself, so ``@10`` is never corrupted by an ``@1``
-    replacement running first. That exact logic was independently reimplemented per driver
-    (trino.py, trino_flight.py) before this helper existed, and a since-fixed ClickHouse bug
-    (confirmed live: `@N` reaching ClickHouse unsubstituted, rejected as a syntax error) was
-    exactly a driver that never got its own copy written. Centralizing it here means the next new
-    driver calls one shared, tested helper instead of writing a fourth copy from scratch."""
-    if not params:
-        return sql
-    for i in range(len(params), 0, -1):
-        text = placeholder_for(i)
-        sql = sql.replace(f"@{i}", text)
-        sql = sql.replace(f"${i}", text)
-    return sql
+from collections.abc import Sequence
+from typing import Any
 
 
 class ParametersDoNotFit(ValueError):
@@ -70,6 +46,7 @@ def statement_placeholders(sql: str) -> tuple[int, ...]:
     inside a string, a quoted identifier, a comment or a dollar-quoted body is text, not a
     placeholder. Kept per statement text: a statement sent again with other values is not read
     again (REQ-1877)."""
+    # REQ-913: client-statement -- the placeholders the client wrote, read before any parse.
     numbers = {int(found["number"]) for found in _PLACEHOLDER_SCAN.finditer(sql) if found["number"]}
     return tuple(sorted(numbers))
 
@@ -91,39 +68,6 @@ def require_parameters_fit(sql: str, params: Sequence[object]) -> None:
         f"the statement holds {len(numbered)} placeholder(s) and {len(params)} value(s) were "
         f"sent: {detail}"
     )
-
-
-_PLACEHOLDER_RE = _re.compile(r"[$@](\d+)")
-
-
-def bind_positionally(
-    sql: str, params: Sequence[object] | None, placeholder: str | Callable[[int], str]
-) -> tuple[str, list[object]]:
-    """Rewrite the canonical ``$N``/``@N`` placeholders for a driver that binds POSITIONALLY
-    (``?``, ``%s``, Oracle ``:N`` in SQL): each occurrence becomes ``placeholder`` (or
-    ``placeholder(k)`` for the k-th occurrence, 1-based) and the values are returned in OCCURRENCE
-    order.
-
-    Binding the caller's list as-is is only right when every placeholder appears once, in number
-    order — true of the compiler's own output, not of a client's SQL (pgwire, REQ-589), where
-    ``... $2 ... $1`` or a repeated ``$1`` silently bound the wrong values."""
-    if not params:
-        return sql, []
-    ordered: list[object] = []
-
-    def _sub(m: _re.Match) -> str:
-        n = int(m.group(1))
-        if not 1 <= n <= len(params):
-            raise ValueError(f"placeholder ${n} has no bound value ({len(params)} supplied)")
-        ordered.append(params[n - 1])
-        return placeholder if isinstance(placeholder, str) else placeholder(len(ordered))
-
-    bound = _PLACEHOLDER_RE.sub(_sub, sql)
-    if not ordered:
-        # Values with no $N to bind them to: the driver would run the statement with none bound
-        # (a `?` written for it bound nothing -- SQL Server: "07002 COUNT field incorrect").
-        raise ValueError(f"{len(params)} value(s) given, but the statement has no $N placeholder")
-    return bound, ordered
 
 
 def _comment_value(val: object, index: int) -> str:  # object-ok: one bound parameter value
@@ -207,6 +151,61 @@ def embed_params_comment(sql: str, params: list) -> str:
     return f"{_COMMENT_PREFIX} {parts}\n{sql}"
 
 
+# REQ-603, REQ-913: the key a statement tree carries its provisa-params values under (SQLGlot's
+# ``Expression.meta``, which copies with the tree). The directive is a line comment by its grammar
+# and SQLGlot writes every comment it keeps as a block comment, so the values ride on the tree as
+# metadata and the line comment is written only where the statement leaves as text.
+PARAMS_META = "provisa_params"
+
+
+def with_params(tree: Any, params: list) -> Any:  # noqa: ANN401 -- a sqlglot statement
+    """``tree`` carrying ``params`` as its provisa-params values (:data:`PARAMS_META`); the
+    statement returned is ``tree``."""
+    tree.meta[PARAMS_META] = list(params)
+    return tree
+
+
+def params_of(tree: Any) -> list:  # noqa: ANN401 -- a sqlglot statement
+    """The provisa-params values ``tree`` carries. A tree given none carries no directive: an
+    empty list, as :func:`extract_params_comment` answers a statement with no comment."""
+    return list(tree.meta.get(PARAMS_META, ()))
+
+
+@dataclass(frozen=True)
+class BoundStatement:  # REQ-913, REQ-1877
+    """A statement as the compiled pipeline entry takes it.
+
+    ``tree``: the statement as its surface built it, shared with every request the surface keeps
+    it for (a kept compiled query, a kept Cypher translation). The pipeline never changes it:
+    governance copies it, and only when no governed plan is kept for ``text`` -- a kept-plan hit
+    copies nothing. ``text``: its PostgreSQL rendering, written once where the tree was built, the
+    statement's key (kept plans, the pre-key, the audit record); a hit renders nothing.
+    ``params``: this request's bound values, carried beside the shared tree, never on it."""
+
+    tree: Any
+    text: str
+    params: tuple
+
+    @property
+    def exec_params(self) -> list | None:
+        """The bound values as the pipeline's stages take them: a list, None for none."""
+        return list(self.params) or None
+
+
+def bound_statement(tree: Any, params: Sequence[object] | None) -> BoundStatement:  # noqa: ANN401
+    """``tree`` with ``params`` as the compiled pipeline entry takes it (:class:`BoundStatement`),
+    for a tree built for this request: rendered here, once. A surface that keeps its tree keeps
+    its rendering with it and builds the :class:`BoundStatement` from both."""
+    return BoundStatement(tree, tree.sql(dialect="postgres"), tuple(params or ()))
+
+
+def render_with_params(tree: Any, dialect: str = "postgres") -> str:  # noqa: ANN401
+    """``tree`` written as text, its provisa-params values (:func:`params_of`) as the directive's
+    line comment ahead of it -- the one place the directive is written, where the statement
+    leaves the tree as text (a client's display, a golden)."""
+    return embed_params_comment(tree.sql(dialect=dialect), params_of(tree))
+
+
 def extract_params_comment(sql: str) -> tuple[str, list]:  # REQ-603
     """Strip the provisa-params comment and return (sql, params_list).
 
@@ -246,6 +245,7 @@ def extract_relationship_guard_comment(sql: str) -> tuple[str, bool]:  # REQ-603
     opted_out = False
     out_parts: list[str] = []
     last = 0
+    # REQ-913: client-statement -- the client's own opt-out comment, which no tree holds.
     for m in _RELATIONSHIP_GUARD_RE.finditer(sql):
         # Parse-aware: the same text inside a string literal is inert — only a real comment opts out
         # (and only then does the role flag decide whether V002 is actually bypassed).

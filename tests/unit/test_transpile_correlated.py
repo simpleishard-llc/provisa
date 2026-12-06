@@ -12,13 +12,23 @@
 
 from __future__ import annotations
 
-from provisa.transpiler.transpile_correlated import (
-    _rewrite_correlated_json_to_ctes,
-    rewrite_correlated_subqueries_for_trino,
-)
+import sqlglot
+
+from provisa.transpiler.transpile_correlated import rewrite_correlated_subqueries_for_trino
 
 
-# --- _rewrite_correlated_json_to_ctes -------------------------------------------
+def _postgres(sql: str) -> str:
+    """``sql`` as SQLGlot writes it back for PostgreSQL: the form an unchanged tree renders."""
+    return sqlglot.parse_one(sql, read="postgres").sql(dialect="postgres")
+
+
+def _lift(sql: str) -> str:
+    """``sql`` parsed, its correlated subqueries lifted on the tree, written for PostgreSQL."""
+    tree = sqlglot.parse_one(sql, read="postgres")
+    return rewrite_correlated_subqueries_for_trino(tree).sql(dialect="postgres")
+
+
+# --- json_object / json_agg subqueries through the one tree rewrite ---------------
 
 
 def test_rewrite_json_to_ctes_many_to_one():
@@ -27,21 +37,21 @@ def test_rewrite_json_to_ctes_many_to_one():
         "(SELECT json_object('name': p.name) FROM parts p WHERE p.id = w.part_id) AS part "
         "FROM widgets w"
     )
-    out = _rewrite_correlated_json_to_ctes(sql)
+    out = _lift(sql)
     assert "WITH" in out.upper()
-    assert "_rel_0" in out
+    assert "_grel_0" in out
     assert "LEFT JOIN" in out.upper()
 
 
 def test_rewrite_json_to_ctes_no_match_returns_input_unchanged():
     sql = "SELECT w.id, w.name FROM widgets w"
-    out = _rewrite_correlated_json_to_ctes(sql)
-    assert out == sql
+    out = _lift(sql)
+    assert out == _postgres(sql)
 
 
 def test_rewrite_json_to_ctes_non_select_tree_returns_input():
     sql = "CREATE TABLE t (id int)"
-    out = _rewrite_correlated_json_to_ctes(sql)
+    out = _lift(sql)
     assert "CREATE TABLE" in out.upper()
 
 
@@ -52,7 +62,7 @@ def test_rewrite_json_to_ctes_sampling_wrapper_hoists_ctes():
         "FROM widgets w"
     )
     sql = f"SELECT * FROM ({inner}) AS sample_wrap LIMIT 100"
-    out = _rewrite_correlated_json_to_ctes(sql)
+    out = _lift(sql)
     assert "WITH" in out.upper()
     assert "LIMIT 100" in out
 
@@ -60,8 +70,8 @@ def test_rewrite_json_to_ctes_sampling_wrapper_hoists_ctes():
 def test_rewrite_json_to_ctes_sampling_wrapper_no_inner_change_returns_input():
     inner = "SELECT w.id, w.name FROM widgets w"
     sql = f"SELECT * FROM ({inner}) AS sample_wrap LIMIT 100"
-    out = _rewrite_correlated_json_to_ctes(sql)
-    assert out == sql
+    out = _lift(sql)
+    assert out == _postgres(sql)
 
 
 def test_rewrite_json_to_ctes_nested_json_flattened_with_join():
@@ -72,15 +82,15 @@ def test_rewrite_json_to_ctes_nested_json_flattened_with_join():
         "FROM parts p WHERE p.id = w.part_id) AS part "
         "FROM widgets w"
     )
-    out = _rewrite_correlated_json_to_ctes(sql)
+    out = _lift(sql)
     assert "makers" in out.lower()
     assert "LEFT JOIN" in out.upper()
 
 
 def test_rewrite_json_to_ctes_many_to_one_no_where_not_rewritten():
     sql = "SELECT w.id, (SELECT json_object('name': p.name) FROM parts p) AS part FROM widgets w"
-    out = _rewrite_correlated_json_to_ctes(sql)
-    assert out == sql
+    out = _lift(sql)
+    assert out == _postgres(sql)
 
 
 def test_rewrite_json_to_ctes_many_to_one_non_eq_where_not_rewritten():
@@ -89,8 +99,8 @@ def test_rewrite_json_to_ctes_many_to_one_non_eq_where_not_rewritten():
         "(SELECT json_object('name': p.name) FROM parts p WHERE p.id > w.part_id) AS part "
         "FROM widgets w"
     )
-    out = _rewrite_correlated_json_to_ctes(sql)
-    assert out == sql
+    out = _lift(sql)
+    assert out == _postgres(sql)
 
 
 def test_rewrite_json_to_ctes_many_to_one_from_subquery():
@@ -100,8 +110,8 @@ def test_rewrite_json_to_ctes_many_to_one_from_subquery():
         "FROM (SELECT id, name FROM parts) p WHERE p.id = w.part_id) AS part "
         "FROM widgets w"
     )
-    out = _rewrite_correlated_json_to_ctes(sql)
-    assert "_rel_0" in out
+    out = _lift(sql)
+    assert "_grel_0" in out
 
 
 def test_rewrite_json_to_ctes_existing_with_clause_merges():
@@ -111,9 +121,9 @@ def test_rewrite_json_to_ctes_existing_with_clause_merges():
         "(SELECT json_object('name': p.name) FROM parts p WHERE p.id = w.part_id) AS part "
         "FROM widgets w"
     )
-    out = _rewrite_correlated_json_to_ctes(sql)
+    out = _lift(sql)
     assert "base" in out
-    assert "_rel_0" in out
+    assert "_grel_0" in out
 
 
 # --- rewrite_correlated_subqueries_for_trino ------------------------------------
@@ -125,7 +135,7 @@ def test_lift_general_scalar_subquery_no_agg_no_limit():
         "(SELECT p.name FROM parts p WHERE p.widget_id = w.id) AS part_name "
         "FROM widgets w"
     )
-    out = rewrite_correlated_subqueries_for_trino(sql)
+    out = _lift(sql)
     assert "_grel_0" in out
     assert "ARBITRARY" in out.upper()
     assert "LEFT JOIN" in out.upper()
@@ -137,7 +147,7 @@ def test_lift_general_scalar_subquery_with_limit():
         "(SELECT p.name FROM parts p WHERE p.widget_id = w.id LIMIT 1) AS part_name "
         "FROM widgets w"
     )
-    out = rewrite_correlated_subqueries_for_trino(sql)
+    out = _lift(sql)
     assert "_grel_0" in out
     assert "ARBITRARY" not in out.upper()
 
@@ -148,20 +158,20 @@ def test_lift_general_aggregate_subquery():
         "(SELECT COUNT(p.id) FROM parts p WHERE p.widget_id = w.id) AS part_count "
         "FROM widgets w"
     )
-    out = rewrite_correlated_subqueries_for_trino(sql)
+    out = _lift(sql)
     assert "_grel_0" in out
     assert "GROUP BY" in out.upper()
 
 
 def test_lift_general_no_correlated_subquery_returns_input():
     sql = "SELECT w.id, w.name FROM widgets w"
-    out = rewrite_correlated_subqueries_for_trino(sql)
-    assert out == sql
+    out = _lift(sql)
+    assert out == _postgres(sql)
 
 
 def test_lift_general_non_select_tree_returns_input():
     sql = "CREATE TABLE t (id int)"
-    out = rewrite_correlated_subqueries_for_trino(sql)
+    out = _lift(sql)
     assert "CREATE TABLE" in out.upper()
 
 
@@ -172,7 +182,7 @@ def test_lift_general_sampling_wrapper_hoists_ctes():
         "FROM widgets w"
     )
     sql = f"SELECT * FROM ({inner}) AS sample_wrap LIMIT 50"
-    out = rewrite_correlated_subqueries_for_trino(sql)
+    out = _lift(sql)
     assert "_grel_0" in out
     assert "LIMIT 50" in out
 
@@ -180,8 +190,8 @@ def test_lift_general_sampling_wrapper_hoists_ctes():
 def test_lift_general_sampling_wrapper_no_inner_change_returns_input():
     inner = "SELECT w.id, w.name FROM widgets w"
     sql = f"SELECT * FROM ({inner}) AS sample_wrap LIMIT 50"
-    out = rewrite_correlated_subqueries_for_trino(sql)
-    assert out == sql
+    out = _lift(sql)
+    assert out == _postgres(sql)
 
 
 def test_lift_general_multi_condition_and_where():
@@ -190,7 +200,7 @@ def test_lift_general_multi_condition_and_where():
         "(SELECT p.name FROM parts p WHERE p.widget_id = w.id AND p.active = w.active) AS part_name "
         "FROM widgets w"
     )
-    out = rewrite_correlated_subqueries_for_trino(sql)
+    out = _lift(sql)
     assert "_grel_0" in out
     assert out.count("_jk0") >= 1
     assert "_jk1" in out
@@ -202,7 +212,7 @@ def test_lift_general_local_condition_kept_in_cte_where():
         "(SELECT p.name FROM parts p WHERE p.widget_id = w.id AND p.status = 'active') AS part_name "
         "FROM widgets w"
     )
-    out = rewrite_correlated_subqueries_for_trino(sql)
+    out = _lift(sql)
     assert "'active'" in out
 
 
@@ -212,7 +222,7 @@ def test_lift_general_json_object_expression():
         "json_object('nm': (SELECT p.name FROM parts p WHERE p.widget_id = w.id)) AS blob "
         "FROM widgets w"
     )
-    out = rewrite_correlated_subqueries_for_trino(sql)
+    out = _lift(sql)
     assert "_grel_0" in out
 
 
@@ -222,9 +232,9 @@ def test_lift_general_json_agg_expression():
         "json_agg(json_object('nm': p.name)) AS blob "
         "FROM widgets w, parts p WHERE p.widget_id = w.id"
     )
-    out = rewrite_correlated_subqueries_for_trino(sql)
+    out = _lift(sql)
     # No correlated subquery inside json_agg/json_object literal args here -> no lift.
-    assert out == sql
+    assert out == _postgres(sql)
 
 
 def test_lift_general_json_array_agg_expression():
@@ -236,14 +246,14 @@ def test_lift_general_json_array_agg_expression():
         "JSON_AGG((SELECT p.name FROM parts p WHERE p.widget_id = w.id)) AS blob "
         "FROM widgets w"
     )
-    out = rewrite_correlated_subqueries_for_trino(sql)
+    out = _lift(sql)
     assert "_grel_0" in out
 
 
 def test_lift_general_no_where_clause_inner_select_no_lift():
     sql = "SELECT w.id, (SELECT p.name FROM parts p) AS part_name FROM widgets w"
-    out = rewrite_correlated_subqueries_for_trino(sql)
-    assert out == sql
+    out = _lift(sql)
+    assert out == _postgres(sql)
 
 
 def test_lift_general_uncorrelated_subquery_not_lifted():
@@ -252,8 +262,8 @@ def test_lift_general_uncorrelated_subquery_not_lifted():
         "(SELECT p.name FROM parts p WHERE p.status = 'active' LIMIT 1) AS part_name "
         "FROM widgets w"
     )
-    out = rewrite_correlated_subqueries_for_trino(sql)
-    assert out == sql
+    out = _lift(sql)
+    assert out == _postgres(sql)
 
 
 def test_lift_general_multiple_select_expressions_only_correlated_rewritten():
@@ -262,7 +272,7 @@ def test_lift_general_multiple_select_expressions_only_correlated_rewritten():
         "(SELECT p.name FROM parts p WHERE p.widget_id = w.id) AS part_name "
         "FROM widgets w"
     )
-    out = rewrite_correlated_subqueries_for_trino(sql)
+    out = _lift(sql)
     assert "w.name" in out.lower() or '"name"' in out.lower()
     assert "_grel_0" in out
 
@@ -278,10 +288,10 @@ def test_one_to_many_json_agg_json_object_lifts_to_sub_cte():
         "FROM t WHERE t.pid = o.id) AS items "
         "FROM o"
     )
-    out = _rewrite_correlated_json_to_ctes(sql)
-    assert out != sql  # rewrite fired (was dead code)
-    assert "_rel_0_agg" in out
-    assert "JSON_AGG(_REL_0._JSON)" in out.upper().replace('"', "")
+    out = _lift(sql)
+    assert out != _postgres(sql)  # rewrite fired
+    assert "_grel_0" in out
+    assert "JSON_AGG(JSON_OBJECT(" in out.upper().replace('"', "")
     assert "GROUP BY" in out.upper()
 
 
@@ -295,6 +305,6 @@ def test_one_to_many_json_agg_json_object_nested_in_parent_object():
         "FROM p WHERE p.oid = o.id) AS tree "
         "FROM o"
     )
-    out = _rewrite_correlated_json_to_ctes(sql)
-    assert out != sql
+    out = _lift(sql)
+    assert out != _postgres(sql)
     assert "JSON_AGG" in out.upper().replace('"', "")

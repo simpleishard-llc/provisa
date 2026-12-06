@@ -26,7 +26,7 @@ import duckdb
 import pytest
 import sqlglot
 
-from provisa.compiler.native_subtype import mark_subtype_operations
+from tests.sql_text import mark_subtype_operations
 from provisa.core import pg_range
 from provisa.core.pg_error import PostgresError, from_engine
 from provisa.federation.duckdb_pg_functions import register

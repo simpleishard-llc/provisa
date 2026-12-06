@@ -33,11 +33,12 @@ from dataclasses import dataclass
 import json
 import logging
 import time as _time
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from fastapi import APIRouter, Header, Query, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
+import sqlglot.expressions as exp
 
 if TYPE_CHECKING:
     from provisa.gql.label_map import CypherLabelMap  # noqa: F401
@@ -295,7 +296,7 @@ def _build_sql_from_ast(
     *,
     expand: Any = None,
 ) -> tuple[Any, list, dict] | Response:
-    """Stages 1-2: translate Cypher AST → SQL AST with graph rewrites. Returns (sql_str, ordered_params, graph_vars) or error Response.
+    """Stages 1-2: translate Cypher AST → SQL AST with graph rewrites. Returns (sql_tree, ordered_params, graph_vars) or error Response.
     ``expand`` puts the graph session's relations in place (REQ-2176, ``ephemeral.seam.expand``)."""
     try:
         sql_ast, ordered_params, graph_vars = cypher_to_sql(ast, label_map, body.params)
@@ -324,21 +325,29 @@ def _build_sql_from_ast(
             500, "cypher.rewrite_failed", f"Graph rewrite failed: {exc}", error=str(exc)
         )
 
-    try:
-        sql_str = sql_ast.sql(dialect="postgres")
-        if ast.comments:
-            prefix = "\n".join(f"-- {c}" for c in ast.comments)
-            sql_str = f"{prefix}\n{sql_str}"
-    except Exception as exc:
-        log.exception("Cypher SQL render failed")
-        return cypher_error(
-            500, "cypher.sql_generation_failed", f"SQL generation failed: {exc}", error=str(exc)
-        )
-
-    return sql_str, ordered_params, graph_vars
+    # REQ-913: the Cypher statement's comments ride on the tree as node comments, ahead of any the
+    # translation put there, on the node a parse of them as leading line comments puts them on.
+    if ast.comments:
+        lead = _leading_node(sql_ast)
+        lead.comments = [*ast.comments, *(lead.comments or [])]
+    return sql_ast, ordered_params, graph_vars
 
 
-async def _governed_plan(semantic_sql: str, role_id: str, **route: Any) -> Any:
+def _leading_node(tree: Any) -> Any:
+    """The node of ``tree`` that holds its first token, which SQLGlot's parser gives a statement's
+    leading comments to: the WITH clause, else the left branch of a set operation, else the
+    statement. No SQLGlot helper names it; its generator writes a node's comments at that node."""
+    node = tree
+    while True:
+        with_ = node.args.get("with_")
+        if with_ is not None:
+            return with_
+        if not isinstance(node, exp.SetOperation):
+            return node
+        node = node.this
+
+
+async def _governed_plan(statement: Any, role_id: str, **route: Any) -> Any:
     """The Cypher read's plan, governed and routed by the one pipeline, or the failure as this
     transport answers it. A refusal by name -- the app's coded errors (ApiError: a row-level
     table read without a filter its source can apply, REQ-1915) and a read the deployment cannot
@@ -347,7 +356,7 @@ async def _governed_plan(semantic_sql: str, role_id: str, **route: Any) -> Any:
     from provisa.pgwire._pipeline import _govern_and_route_compiled
 
     try:
-        return await _govern_and_route_compiled(semantic_sql, role_id, **route)
+        return await _govern_and_route_compiled(statement, role_id, **route)
     except (ComplexityLimitExceeded, ApiError, ReadRefused):
         raise  # REQ-1174 (413), REQ-1350, REQ-1915: answered by the app's handlers
     except PermissionError as exc:
@@ -444,7 +453,7 @@ async def _run_plan(plan: Any, state: AppState) -> QueryResult | Response:
 
 
 def access_violations(
-    semantic_sql: str, surface: Any, role_id: str, state: "AppState"
+    semantic: str | exp.Expr, surface: Any, role_id: str, state: "AppState"
 ) -> Response | None:
     """The 403 naming each access violation of a graph statement the role sent, or None: the
     validation every graph surface over HTTP runs before the pipeline (Cypher's, SPARQL's)."""
@@ -457,7 +466,7 @@ def access_violations(
     ctx = surface.context
     governance = role_governance(state, surface, role_id)
     violations = validate_sql(
-        semantic_sql,
+        semantic,
         ctx,
         governance,
         role,
@@ -625,10 +634,17 @@ async def cypher_query(  # REQ-345, REQ-346, REQ-347, REQ-349, REQ-350, REQ-351,
     request: Request,
     query_id: str | None = Query(None),
     x_provisa_stats: str | None = Header(None),
+    domains: Annotated[list[str] | None, Query()] = None,
 ) -> Response:
     """Execute a Cypher read or write query and return typed rows or affected_rows. A request
-    runs in its principal's graph session (REQ-2176), and its answer says when it wrote to it."""
+    runs in its principal's graph session (REQ-2176), and its answer says when it wrote to it.
+
+    ``domains`` (repeated): the navbar domain filter's selection, which the explorer sends. Its
+    statement's wildcards -- a node no label names, a hop no type names, a walk of no type --
+    reach only those domains and the system domains (REQ-2376); what it names is governed by the
+    role alone. A request sending none is narrowed by nothing."""
     from provisa.api.rest import cypher_session
+    from provisa.security.selected_domains import wildcards_within
 
     if query_id:
         return cypher_error(
@@ -638,8 +654,9 @@ async def cypher_query(  # REQ-345, REQ-346, REQ-347, REQ-349, REQ-350, REQ-351,
             "directly — access is governed by table/view and relationship rights",
         )
 
-    async with cypher_session.statement(request, body.query) as held:
-        response = await _answer(body, request, x_provisa_stats)
+    with wildcards_within(None if domains is None else frozenset(domains)):
+        async with cypher_session.statement(request, body.query) as held:
+            response = await _answer(body, request, x_provisa_stats)
     return cypher_session.answered(response, held)
 
 
@@ -953,25 +970,26 @@ async def planned_read(  # REQ-345, REQ-2222
         )
         if isinstance(_sql_result, Response):
             return _sql_result
-        sql_str, ordered_params, graph_vars = _sql_result
+        sql_tree, ordered_params, graph_vars = _sql_result
 
-        # Stage 3: Semantic conversion + access validation (transport responsibility)
-        semantic_sql = make_semantic_sql(sql_str, ctx)
+        # Stage 3: Semantic conversion + access validation (transport responsibility). REQ-913:
+        # the semantic statement stays the translator's tree, which the pipeline governs as it is.
+        semantic = make_semantic_sql(sql_tree, ctx)
         # REQ-2168: a command composed in the statement runs now, as the role, and its rows take
         # its place. Its argument values are in the statement, so it is never kept.
         from provisa.api.data.cypher_commands import calls_commands, put_command_rows
 
-        composed = calls_commands(semantic_sql)
+        composed = calls_commands(semantic)
         if composed and explain is not None:
             return _not_explainable("a composed command runs while the statement is translated")
         if composed:
-            semantic_sql = await put_command_rows(semantic_sql, role_id, state)
-        _refusal = access_violations(semantic_sql, surface, role_id, state)
+            semantic = await put_command_rows(semantic, role_id, state)
+        _refusal = access_violations(semantic, surface, role_id, state)
         if _refusal is not None:
             return _refusal
 
         translation = CypherTranslation(
-            semantic_sql=semantic_sql,
+            semantic=semantic,
             ordered_params=tuple(ordered_params),
             param_names=tuple(param_names),
             graph_vars=graph_vars,
@@ -979,7 +997,7 @@ async def planned_read(  # REQ-345, REQ-2222
         if not composed and not involved:
             kept.record(translation)
 
-    semantic_sql, graph_vars = translation.semantic_sql, translation.graph_vars
+    graph_vars = translation.graph_vars
     from provisa.api.rest.cypher_drawing import graph_columns
 
     # A read that returns nodes, relationships or paths is drawn: answered inline, never delivered
@@ -1004,9 +1022,8 @@ async def planned_read(  # REQ-345, REQ-2222
     except ValueError as exc:
         return cypher_error(400, "cypher.refused", str(exc), reason=str(exc))
     plan = await _governed_plan(
-        semantic_sql,
+        translation.statement(resolved_params),
         role_id,
-        exec_params=resolved_params or None,
         deliver=delivery,
         # A drawing is never delivered to a file: the redirect threshold is a rule for rows.
         buffered=not drawn and explain is None,
@@ -1206,16 +1223,31 @@ def _with_withdrawn(state: Any, role_id: str, surface: Any) -> tuple[Any, frozen
 
 
 @router.get("/data/graph-schema")
-async def graph_schema(
-    request: Request, include_withdrawn: bool = False
-) -> JSONResponse:  # REQ-392, REQ-398
+async def graph_schema(  # REQ-392, REQ-398, REQ-2376
+    request: Request,
+    include_withdrawn: bool = False,
+    domains: Annotated[list[str] | None, Query()] = None,
+) -> JSONResponse:
     """Return node labels and relationship types for the current role. REQ-1921: a withdrawn
     table and its relationships are left out; ``include_withdrawn`` returns them, marked
-    withdrawn, to a role that may preview them (table registration reaching their domains)."""
+    withdrawn, to a role that may preview them (table registration reaching their domains).
+
+    ``domains`` (repeated): the navbar domain filter's selection. A schema listing is a wildcard,
+    so it lists only those domains' labels, relationships, tables and commands and the system
+    domains' (REQ-2376); a request sending none is narrowed by nothing."""
+    from provisa.security.selected_domains import wildcards_within
+
+    with wildcards_within(None if domains is None else frozenset(domains)):
+        return _graph_schema(request, include_withdrawn)
+
+
+def _graph_schema(request: Request, include_withdrawn: bool) -> JSONResponse:
+    """:func:`graph_schema`'s answer, within the bound wildcard selection."""
     from provisa.api.app import state
 
     from provisa.api.role_surface import role_surface
     from provisa.security.rights import SYSTEM_DOMAINS
+    from provisa.security.selected_domains import wildcard_admits
 
     role_id = _resolve_role_id(request, state)
     # One surface, taken once: its context and its root fields come from the same build.
@@ -1298,7 +1330,8 @@ async def graph_schema(
                         n.table_label, {"scl1": None, "scl2": None, "scl3": None}
                     ),
                 }
-                for n in label_map.nodes.values()
+                for type_name, n in label_map.nodes.items()
+                if label_map.wildcard_reaches(type_name)
             ],
             # REQ-2128: every table's root query field in this role's GraphQL schema and the name
             # it is registered under, so a client queries a table by the field the compiler named
@@ -1311,11 +1344,16 @@ async def graph_schema(
                     "graphql_field": field,
                 }
                 for field, info in surface.table_path_map.items()
+                if wildcard_admits(info["domain_id"])
             ],
             # REQ-1159 (amended 2026-11-27): every command the role may use, by the names it is
             # called by on each surface, so a client writes its call (a command's Query it line) by
             # the field and names the compiler gave it rather than re-deriving them.
-            "commands": served_commands(surface.schema, state, role_id),
+            "commands": [
+                c
+                for c in served_commands(surface.schema, state, role_id)
+                if wildcard_admits(c["domain_id"])
+            ],
             "relationship_types": [
                 {
                     "type": r.rel_type,
@@ -1339,6 +1377,8 @@ async def graph_schema(
                     or (r.via is not None and r.via.table_name in withdrawn_junctions),
                 }
                 for r in label_map.relationships.values()
+                if label_map.wildcard_reaches(r.source_label)
+                and label_map.wildcard_reaches(r.target_label)
             ],
         }
     )
@@ -1347,7 +1387,7 @@ async def graph_schema(
 #: The languages a command is called in by its own name. REST (and JSON:API, bound by its REST
 #: name) offers only a command GraphQL offers (api/command_fields.py), so its name is read from the
 #: GraphQL field; the others offer every command the role may use that they are not excluded from.
-_CALL_LANGUAGES = ("sql", "cypher", "mcp")
+_CALL_LANGUAGES = ("sql", "cypher")
 
 
 def served_commands(schema: Any, state: Any, role_id: str) -> list[dict]:
@@ -1356,9 +1396,11 @@ def served_commands(schema: Any, state: Any, role_id: str) -> list[dict]:
     no field for it: excluded from GraphQL, REQ-2168), and its name in each language it is called
     by (None where it is not offered). SQL, Cypher and MCP recognise every command the role may use
     by its binding (action_exec.usable_commands, mcp/command_tools); GraphQL, gRPC (which takes the
-    GraphQL name), REST and JSON:API only the commands the role's GraphQL schema has a field for."""
+    GraphQL binding, served as its ``grpc`` name), REST and JSON:API only the commands the role's
+    GraphQL schema has a field for."""
     from provisa.api.command_fields import command_fields
-    from provisa.core.command_bindings import binding_name
+    from provisa.api.mcp import command_tools
+    from provisa.core.command_bindings import binding_name, offered_name
     from provisa.security.mutation_authz import command_reachable
 
     fields = {cf.command: cf for cf in command_fields(schema)}
@@ -1388,16 +1430,19 @@ def served_commands(schema: Any, state: Any, role_id: str) -> list[dict]:
                 "graphql_field": None if cf is None else cf.field_name,
                 "names": {
                     **{language: binding_name(command, language) for language in _CALL_LANGUAGES},
+                    # The MCP tool it is called as: a system command's is its tool face.
+                    "mcp": command_tools.mcp_name(command),
                     "rest": None if cf is None else cf.name_in("rest"),
+                    # gRPC (CallCommand, /data/grpc-command) binds a command by its GraphQL
+                    # binding and offers only a command GraphQL offers (api/data/endpoint_grpc_proxy).
+                    "grpc": None if cf is None else offered_name(command, "graphql"),
                 },
             }
         )
     return out
 
 
-def _countable_labels(
-    label_map, filtered_domains: set[str], reads_domain
-) -> tuple[list[str], list[str]]:
+def _countable_labels(label_map, reads_domain) -> tuple[list[str], list[str]]:
     """The node labels and relationship types the schema-wide count sweep may safely count.
 
     ``reads_domain(domain_id)``: whether the role reads that domain's tables directly. A count is a
@@ -1409,13 +1454,16 @@ def _countable_labels(
     it: ``MATCH (n:Label) RETURN count(n)`` has no value to give, so it is left out with any
     relationship that touches it -- asked of the metadata, never found out by counting (one refused
     count would, because ``_run_count`` re-raises, zero the WHOLE panel). A node whose parameters
-    are all optional is counted as any other. Domain filtering (when a domain set is supplied) is
-    also applied.
+    are all optional is counted as any other. The sweep is a listing, a wildcard: it counts only
+    the labels of the domain filter's selection bound for the request and the system domains'
+    (REQ-2376, ``wildcard_admits``), and only relationships both of whose ends it counts.
     """
+    from provisa.security.selected_domains import wildcard_admits
+
     node_labels = [
         nm.label
         for nm in label_map.nodes.values()
-        if (not filtered_domains or nm.domain_id in filtered_domains)
+        if wildcard_admits(nm.domain_id)
         and not nm.required_parameters
         and reads_domain(nm.domain_id)
     ]
@@ -1424,9 +1472,7 @@ def _countable_labels(
     for rel in label_map.relationships.values():
         src_nm = label_map.nodes[rel.source_label]
         tgt_nm = label_map.nodes[rel.target_label]
-        if filtered_domains and (
-            src_nm.domain_id not in filtered_domains or tgt_nm.domain_id not in filtered_domains
-        ):
+        if not (wildcard_admits(src_nm.domain_id) and wildcard_admits(tgt_nm.domain_id)):
             continue
         if src_nm.required_parameters or tgt_nm.required_parameters:
             continue  # a rel to/from a node that requires a parameter is uncountable without it
@@ -1439,12 +1485,27 @@ def _countable_labels(
 
 
 @router.get("/data/graph-counts")
-async def graph_counts(request: Request) -> JSONResponse:  # REQ-392
-    """Count nodes and relationships via the normal Cypher pipeline, filtered by domain."""
+async def graph_counts(  # REQ-392, REQ-2376
+    request: Request, domains: Annotated[list[str] | None, Query()] = None
+) -> JSONResponse:
+    """Count nodes and relationships via the normal Cypher pipeline.
+
+    ``domains`` (repeated): the navbar domain filter's selection. The sweep is a listing, a
+    wildcard, so it counts only those domains' labels and the system domains' (REQ-2376); a
+    request sending none is narrowed by nothing."""
+    from provisa.security.selected_domains import wildcards_within
+
+    with wildcards_within(None if domains is None else frozenset(domains)):
+        return await _graph_counts(request)
+
+
+async def _graph_counts(request: Request) -> JSONResponse:
+    """:func:`graph_counts`'s answer, within the bound wildcard selection."""
     from provisa.api.app import state
     from provisa.cypher.parser import parse_cypher
     from provisa.gql.translator import cypher_to_sql
     from provisa.gql.graph_rewriter import apply_graph_rewrites
+    from provisa.compiler.params import bound_statement
     from provisa.compiler.sql_rewrite import make_semantic_sql
     from provisa.pgwire._pipeline import _govern_and_route_compiled
 
@@ -1454,11 +1515,6 @@ async def graph_counts(request: Request) -> JSONResponse:  # REQ-392
         return cypher_error(
             503, "data.no_schema_for_role", f"No schema for role '{role_id}'", role_id=role_id
         )
-
-    domains_param = request.query_params.get("domains", "")
-    filtered_domains: set[str] = (
-        set(d for d in domains_param.split(",") if d) if domains_param else set()
-    )
 
     label_map = _build_label_map(ctx, role_id, state)
 
@@ -1472,11 +1528,13 @@ async def graph_counts(request: Request) -> JSONResponse:  # REQ-392
         )
         if isinstance(result, Response):
             return _uncounted(cypher, result)
-        sql_str, _, _ = result
-        semantic_sql = make_semantic_sql(sql_str, ctx)
+        sql_tree, _, _ = result
         try:
             plan = await _govern_and_route_compiled(
-                semantic_sql, role_id, exec_params=None, cache_hint=NO_CACHE_HINT, sdl_joins=False
+                bound_statement(make_semantic_sql(sql_tree, ctx), []),
+                role_id,
+                cache_hint=NO_CACHE_HINT,
+                sdl_joins=False,
             )
         except ParameterRequired as exc:
             # A parameterized table: a count gives no parameter, so the read is refused -- said,
@@ -1505,7 +1563,7 @@ async def graph_counts(request: Request) -> JSONResponse:  # REQ-392
     def _reads_domain(domain_id: str | None) -> bool:
         return not domain_id or reaches_domain(_domain_access, domain_id)
 
-    node_labels, rel_types = _countable_labels(label_map, filtered_domains, _reads_domain)
+    node_labels, rel_types = _countable_labels(label_map, _reads_domain)
 
     # Counts run SEQUENTIALLY, not via asyncio.gather: a native engine (DuckDB) executes on ONE
     # connection whose ATTACH/cache state is not reentrant, so concurrent count queries race and

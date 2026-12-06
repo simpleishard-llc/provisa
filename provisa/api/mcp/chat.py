@@ -46,6 +46,7 @@ from typing import Any
 
 from provisa.api.mcp import (
     admin_api,
+    command_tools,
     docs_tools,
     model_tool_specs,
     polly_files,
@@ -348,7 +349,15 @@ _TOOLS: list[Any] = [
             "result is then also delivered as a file the user downloads in the chat, and you "
             "still get its first rows. A result with more rows than the cap, asked for without a "
             "limit, is also delivered as a CSV file the user can download, alongside the first "
-            "rows."
+            "rows. It reads registered tables and the meta and ontology system schemas. "
+            "Ontology tables: ontology._terms (id, name, definition, is_class, is_property, "
+            "retired), ontology._term_refs (term_id, table_id, column_name, schema_name, "
+            "table_name), ontology._term_edges (from_term_id, to_term_id, rel_type, from_term, "
+            "to_term). A table's class term is meta.registered_tables.class_term_id; there is "
+            "no ontology._class_terms or meta.tables. "
+            "there is no information_schema "
+            "-- list schemas, tables and columns with list_schemas, list_tables and "
+            "describe_table."
         ),
         "input_schema": {
             "type": "object",
@@ -359,6 +368,24 @@ _TOOLS: list[Any] = [
                 "file_format": {"type": "string", "enum": ["csv", "parquet"]},
             },
             "required": ["sql"],
+        },
+    },
+    {
+        # REQ-2246: a command's MCP tool, which the MCP server lists for each command the role
+        # sees; the chat calls one by name instead of listing them all.
+        "name": "call_command",
+        "description": (
+            "Call a command the user's role is served, by the name of its MCP tool, with its "
+            "arguments by name (an empty object when it takes none), as the user; returns its "
+            "rows."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string"},
+                "arguments": {"type": "object"},
+            },
+            "required": ["name", "arguments"],
         },
     },
     {
@@ -563,7 +590,9 @@ _TOOLS: list[Any] = [
             "draft (the default), approved, deprecated or retired; its `grounding` is computed: "
             "grounded, grounded_pending (it reaches data only through terms not yet approved) "
             "or not_grounded. Use this before create_glossary_term to avoid creating a "
-            "duplicate."
+            "duplicate. The columns a term is grounded to are not listed here: read them with "
+            "run_sql over ontology._term_refs (term_id, table_id, column_name, schema_name, "
+            "table_name)."
         ),
         "input_schema": {
             "type": "object",
@@ -976,9 +1005,13 @@ _CLIENT_TOOLS: list[Any] = [
             "carries over between cells). Use the tab the user names; only when they name "
             "neither, use the Python tab. Never call the Python tab a notebook. Code you write "
             "for the Python tab starts with `import provisa_client` and "
-            "`provisa_client.sign_in()`. Every Notebook kernel already has provisa_client, "
-            "the signed-in user and the %%sql, %%graphql and %%cypher cell magics, so notebook "
-            "cells carry no setup cell. Cells added without autoRun are not run: say they were "
+            "`provisa_client.sign_in()`. A Notebook kernel gives only the %%sql, %%graphql, "
+            "%%cypher and %%sparql cell magics for free: it does not have provisa_client imported "
+            "or signed "
+            "in, so notebook code that uses provisa_client directly (provisa_client.query(...) "
+            "for a DataFrame, and so on) begins with `import provisa_client` and "
+            "`provisa_client.sign_in()`, exactly like the Python tab, while cells that use only "
+            "the cell magics need neither. Cells added without autoRun are not run: say they were "
             "added, not run, and offer to run them. A "
             "navigate to either with autoRun waits for the run and its result says what the "
             "code printed, its last value (a DataFrame as its columns, first rows and row count) "
@@ -1391,8 +1424,11 @@ _REGISTER_AND_RELATE = (
     "a cross-source join landed, refreshed every refreshInterval seconds); sameEntity (the two "
     "rows are one entity: two tables one class term grounds, one-to-one on a key of each); "
     "relationKind (identity: the source column names the same thing the target column names; "
-    "association: it relates two different things; stating it confirms it, and left out a new "
-    "relationship takes the suggested kind and a stored one keeps its own); "
+    "lookup: many-to-one onto the target's key, the target row a value of the source row, a code "
+    "to its label; hierarchical: the one side's row is the parent of the many side's, never on a "
+    "one-to-one; related: two different things; stating it confirms it, and left out a new "
+    "relationship takes its Cypher name's kind when the name is in use, else the suggested kind, "
+    "and a stored one keeps its own); "
     "parameters (each {parameter, sourceColumn}: a target parameter fed from a source column); "
     "recordCandidate (also record it as an accepted discovery candidate); owners and ownerRoles "
     "(the user ids and role names that own the relationship; omitted, existing owners are kept); "
@@ -1644,6 +1680,10 @@ _SYSTEM = (
     + " "
     + model_tool_specs.TAG_SYSTEM_SECTION
     + "\n\n"
+    + polly_pages.CATALOG_READS
+    + "\n\n"
+    + polly_pages.TECHNICAL_TAGS
+    + "\n\n"
     "THE QUERY SURFACES: Provisa has TEN query surfaces under Explore, each its "
     "own route and each with its own exact deep-link format — never assume one surface's names or "
     "state shape transfer to another. Route + navigate `state` key per surface: GraphQL /query "
@@ -1655,8 +1695,11 @@ _SYSTEM = (
     "and state.title for a new one when the user asks) and the Notebook tab /notebook (state.cells) "
     "-- use the one the user names, the Python tab only when they name neither, never call the "
     "Python tab a notebook, start the Python tab's code with `import provisa_client` and "
-    "`provisa_client.sign_in()`, and give notebook cells no setup cell (every Notebook kernel "
-    "already has provisa_client and the %%sql, %%graphql and %%cypher cell magics); the run's "
+    "`provisa_client.sign_in()`, and start notebook code that uses provisa_client directly "
+    "with the same two lines (a Notebook kernel gives only the %%sql, %%graphql, %%cypher and "
+    "%%sparql cell magics for free, not provisa_client; cells that use only the magics need "
+    "neither); "
+    "the run's "
     "output, value and error come back in the navigate "
     "result. Cypher /graph and SPARQL /sparql run a handed query as soon as they open, with no "
     'autoRun; set state.hold to open it unrun instead, waiting for Run: state.hold="write" for a '
@@ -1687,8 +1730,12 @@ _SYSTEM = (
     "backticked -- and relate nodes only along the typed, directed relationships it lists, e.g. "
     "`(o:Shop:Orders)-[:PLACED_BY]->(c:Shop:Customers)`. Write a pattern as one path, e.g. "
     "`(o:Shop:Orders)<-[:ON_ORDER]-(i:Shop:OrderItems)-[:OF_PRODUCT]->(p:Shop:Products)`, or one "
-    "MATCH per path: comma-separated patterns do not parse here, an untyped `--` or `-[]-` "
-    "matches every relationship, and a join on columns in WHERE draws no relationship. "
+    "MATCH per path: comma-separated patterns do not parse here, and a join on columns in WHERE "
+    "draws no relationship. Name every reference: every node its label and every "  # REQ-2376
+    "relationship its type, a variable-length path its types and an upper bound, e.g. "
+    "`-[:KNOWS*1..3]-` -- never `(n)`, `()`, `--`, `-[r]-` or `-[*]-`, which reach only what the "
+    "user's domain filter selects; a node may be written bare only as a variable a labelled node "
+    "binds earlier. A /graph navigate or a drawing with a wildcard is refused. "
     "A statement for the Graph page that matches a path binds every relationship on it and "
     "returns it with the nodes, e.g. `MATCH (l:Poems:Line)-[e:EVOKES]->(t:Poems:Theme) RETURN l, "
     "e, t`: returning only the nodes draws no edges, so the page can neither connect nor group "
@@ -2215,6 +2262,10 @@ async def _dispatch_tool(
         if quote_error is not None:
             result["sql_note"] = _unquoted_note(quote_error)
         return result
+    if name == "call_command":  # REQ-2246
+        ran = await command_tools.call_served(state, role, args["name"], args["arguments"])
+        # Capped at run_sql's row ceiling (mcp.max_rows) with run_sql's summary.
+        return mcp_tools.capped_rows(ran["rows"], mcp_tools._max_rows())
     if name == "render_graph":
         return await _render_graph(
             state, role, args["cypher"], args.get("layout", "force"), request=request
@@ -2529,8 +2580,13 @@ def _prepare_client_call(
 
 def _tool_error(exc: BaseException) -> str:
     """A failed tool's result, as the model is told it: its text told as a client is told an
-    error's, since the model's answer returns to the caller (REQ-2087)."""
-    return client_text(f"Error: {exc}")
+    error's, since the model's answer returns to the caller (REQ-2087). A caller error (ApiError)
+    is told by its message, the ``detail`` its HTTP error response carries (REQ-1008), never the
+    exception's ``<status>: <message>`` text."""
+    from provisa.api.errors import ApiError
+
+    text = exc.detail if isinstance(exc, ApiError) else exc
+    return client_text(f"Error: {text}")
 
 
 async def _checked_graph_navigates(
@@ -2656,14 +2712,65 @@ def _result_text(content: Any) -> str:
     return "".join(str(_block_field(b, "text") or "") for b in content or ())
 
 
+# A round that answered nothing -- blank text and no tool call -- while the turn has rounds left
+# is asked once to answer, not ended: after a refused tool call (run_sql on information_schema,
+# V006) the model ended its turn blank with seven rounds unused, and the user saw only "The model
+# returned no answer". Told this, it tries another tool or says what failed and why. A second
+# blank round ends the turn with _no_answer.
+#
+# REQ-1838/2114: when tool calls failed this turn, the nudge names each one and its error
+# explicitly so the model can retry with corrected SQL or explain what it could not read.
+#: First phrase common to both the static and dynamic answer-now messages; _failed_tool_calls
+#: skips messages that start with it so they are not counted as the user's question.
+_ANSWER_NOW_PREFIX = "Your last reply was empty."
+
+_ANSWER_NOW = (
+    _ANSWER_NOW_PREFIX + " Reply now. If a tool call failed, its error is above: call "
+    "another tool that can do what was asked (the catalog is read with list_schemas, "
+    "list_tables, describe_table, search_catalog and list_glossary_terms, and run_sql reads the "
+    "meta and ontology system schemas; there is no information_schema). If no tool can, say "
+    "in plain text what you tried, what failed and why."
+)
+
+
+def _answer_now(convo: list[Any]) -> dict:
+    """The user turn that asks a blank round's model to reply.
+
+    When tool calls failed this turn, names each one and its error explicitly so the model can
+    either retry with corrected SQL or explain what it could not read and why — not just 'the
+    error is above'. When no call failed, returns the static _ANSWER_NOW message.
+    """  # REQ-1838, REQ-2114
+    failed = _failed_tool_calls(convo)
+    if not failed:
+        return {"role": "user", "content": _ANSWER_NOW}
+    lines = [
+        f"- {name}: {error}" + (f" ({times} times)" if times > 1 else "")
+        for name, error, times in failed
+    ]
+    return {
+        "role": "user",
+        "content": (
+            f"{_ANSWER_NOW_PREFIX} These tool calls failed:\n" + "\n".join(lines) + "\n\n"
+            "Reply now. Call a different tool that can answer the question (the catalog is read "
+            "with list_schemas, list_tables, describe_table, search_catalog and "
+            "list_glossary_terms; run_sql reads the meta and ontology system schemas; there is no "
+            "information_schema). If no tool can answer, say in plain text what you tried, what "
+            "failed and why."
+        ),
+    }
+
+
 def _failed_tool_calls(convo: list[Any]) -> list[tuple[str, str, int]]:
     """This turn's failed tool calls -- since the user's question, rounds resumed after a client
-    tool included -- as (tool, error, times), each distinct one once, in the order first seen."""
+    tool included, and the request to reply after a blank round (_ANSWER_NOW) not a question --
+    as (tool, error, times), each distinct one once, in the order first seen."""
     start = 0
     for i in range(len(convo) - 1, -1, -1):
         message = convo[i]
         role = message["role"] if isinstance(message, dict) else message.role
         content = message["content"] if isinstance(message, dict) else message.content
+        if isinstance(content, str) and content.startswith(_ANSWER_NOW_PREFIX):
+            continue
         if role == "user" and (
             isinstance(content, str)
             or any(_block_field(b, "type") != "tool_result" for b in content)
@@ -2861,8 +2968,10 @@ async def _run_chat_anthropic(
     prior_messages: list[Any] = []
     # REQ-2012: the turn's token usage, summed over every call, tool round trips included.
     usage = polly_usage.Usage()
+    asked_to_answer = False  # _ANSWER_NOW is sent at most once a turn
 
     for round_no in range(max_iterations):
+        ask_to_answer = False
         # REQ-1838: the last round the turn allows calls no tool, so the model answers from what
         # it has rather than the turn ending in silence mid-search.
         tool_choice: Any = {"type": "none"} if round_no == max_iterations - 1 else omit
@@ -2942,9 +3051,19 @@ async def _run_chat_anthropic(
                 text = "".join(b.text for b in resp.content if b.type == "text" and b.text)
                 if _is_answer(text):
                     yield {"type": "text", "text": text}
-                elif resp.stop_reason != "max_tokens":  # that ends with its own note below
+                elif resp.stop_reason == "max_tokens":
+                    pass  # that ends with its own note below
+                elif round_no < max_iterations - 1 and not asked_to_answer:
+                    ask_to_answer = True
+                else:
                     yield _no_answer(convo, str(resp.stop_reason))
 
+        if ask_to_answer:
+            asked_to_answer = True
+            nudge = _answer_now(convo)  # REQ-1838/2114: names failed calls when present
+            convo.append(nudge)
+            prior_messages.append(nudge)  # REQ-1850: the resumed convo keeps it
+            continue
         if resp.stop_reason == "max_tokens":
             # REQ-1838: never end the turn silently on this — the user sees exactly the same
             # "said she'd do it, then nothing" symptom whether the cause is a truncated tool call
@@ -3222,6 +3341,7 @@ async def _run_chat_aisuite(
     prior_messages: list[Any] = []  # REQ-1850, same reasoning as the Anthropic loop above
     usage = polly_usage.Usage()
     billed: float | None = None
+    asked_to_answer = False  # _ANSWER_NOW is sent at most once a turn
 
     for round_no in range(max_iterations):
         last_round = round_no == max_iterations - 1
@@ -3286,6 +3406,12 @@ async def _run_chat_aisuite(
                 reasoning = getattr(message, "reasoning", None)
                 if reasoning:
                     yield {"type": "reasoning", "text": reasoning}
+                if not last_round and not asked_to_answer:
+                    asked_to_answer = True
+                    nudge = _answer_now(convo)  # REQ-1838/2114: names failed calls when present
+                    convo.append(nudge)
+                    prior_messages.append(nudge)  # REQ-1850: the resumed convo keeps it
+                    continue
                 yield _no_answer(convo, str(resp.choices[0].finish_reason))
             break
         if last_round:

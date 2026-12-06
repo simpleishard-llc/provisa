@@ -8,7 +8,7 @@
 
 The other suites test each piece; this drives the whole read chain end-to-end through the REAL
 components (no mocks of the compiler): refresh_mv materializes the append log on a DuckDB engine, the
-view's inline-expansion entry is the view_read_sql reconstruction (as app_rebuild wires it), a query
+view's inline-expansion entry is the view_read reconstruction (as app_rebuild wires it), a query
 referencing the view is put through the REAL expand_views, and the expanded SQL is executed on the
 engine. It asserts current-by-default reads and as-of time-travel reads return the right
 rows — the live create->materialize->query path, minus only the HTTP/control-plane layer.
@@ -17,20 +17,33 @@ rows — the live create->materialize->query path, minus only the HTTP/control-p
 from __future__ import annotations
 
 import duckdb
+from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
 
-from tests.helpers import hold_registered_tables, build_through_a_stand_in_pipeline
+from tests.helpers import RendersTrees, hold_registered_tables, build_through_a_stand_in_pipeline
 
 import provisa.mv.refresh as refresh_mod
 from provisa.compiler.sql_gen import CompiledQuery
 from provisa.compiler.view_expand import VIEW_CATALOG, expand_views
 from provisa.executor.result import QueryResult
-from provisa.mv.bitemporal import BitemporalSpec, as_of_view_map, parse_as_of, view_read_sql
+from provisa.mv.bitemporal import (
+    BitemporalSpec,
+    as_of_view_map,
+    parse_as_of,
+    view_read,
+)
 from provisa.mv.models import MVDefinition
-from provisa.mv.refresh import _target_ref, refresh_mv
+from provisa.mv.refresh import refresh_mv
 from provisa.mv.registry import MVRegistry
+from sqlglot import exp
+
+
+def _read_sql(log: str, spec, as_of=None, dialect: str = "duckdb") -> str:
+    """The view read over ``log`` (a table reference), written for ``dialect``."""
+    return view_read(exp.to_table(log), spec, as_of).sql(dialect=dialect)
+
 
 VIEW = "orders_v"
 # How a lowered query references the registered view: under the view's own catalog, the derived
@@ -51,7 +64,7 @@ STEP3 = [(1, "west", 15, "2026-02-01"), (3, "north", 30, "2026-02-01")]  # id=2 
 TS = ["2026-01-01 00:00:00.000000", "2026-02-01 00:00:00.000000", "2026-03-01 00:00:00.000000"]
 
 
-class DuckEngine:
+class DuckEngine(RendersTrees):
     # The engine it stands for names a catalog in its SQL (REQ-1730).
     engine = SimpleNamespace(catalog_qualified=True)
 
@@ -62,7 +75,7 @@ class DuckEngine:
         self.con = con
 
     def engine_physical(self, sql):
-        return self.address_replicas(sql)
+        return sql
 
     def address_replicas(self, sql):
         return sql  # this stand-in's tables are all read where the statement names them
@@ -106,8 +119,8 @@ async def _materialize(monkeypatch, mode: str):
     registry.register(mv)
 
     # Deterministic system-time stamps so as-of boundaries are known.
-    stamps = iter(f"TIMESTAMP '{t}'" for t in TS)
-    monkeypatch.setattr(refresh_mod, "_now_ts_literal", lambda: next(stamps))
+    stamps = iter(datetime.fromisoformat(t) for t in TS)
+    monkeypatch.setattr(refresh_mod, "_now", lambda: next(stamps))
 
     for rows in (STEP1, STEP2, STEP3):
         con.execute("DELETE FROM base")
@@ -116,9 +129,9 @@ async def _materialize(monkeypatch, mode: str):
         await refresh_mv(engine, mv, registry)
 
     # app_rebuild wires the view's inline-expansion entry to the reconstruction over the append log.
-    mv_ref = _target_ref(mv)
-    view_sql_map = {VIEW_KEY: view_read_sql(mv_ref, spec)}
-    bitemporal_reads = {VIEW_KEY: (mv_ref, spec)}
+    log = mv.stored_table()
+    view_sql_map = {VIEW_KEY: view_read(log, spec).sql(dialect="postgres")}
+    bitemporal_reads = {VIEW_KEY: (log, spec)}
     return con, view_sql_map, bitemporal_reads, spec
 
 
@@ -164,8 +177,8 @@ async def test_as_of_read_through_overlay_expand_and_engine(monkeypatch, mode):
 async def test_two_references_read_the_view_at_two_times(monkeypatch, mode):
     """REQ-1163 (amended 2026-10-25): time travel is an argument of the view, so one statement
     reads it at two times through two references, each lifted to its alias and read at it."""
-    from provisa.mv.time_travel import lift
-    from provisa.mv.view_read import read_views_at
+    from tests.sql_text import lift
+    from tests.sql_text import read_views_at
 
     con, _view_sql_map, reads, _spec = await _materialize(monkeypatch, mode)
     sql, travel = lift(

@@ -120,6 +120,7 @@
     "openAsQueryNoSparql": "This query has no SPARQL form.",
     "openAsQuerySparqlRoots": "Each root of this query is its own SPARQL query: open the GraphQL to read them one by one.",
     "status_approved": "Approved",
+    "lane_entity": "Entities",
     "lane_term": "Terms",
     "lane_column": "Columns",
     "lane_table": "Tables",

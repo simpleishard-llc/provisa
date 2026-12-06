@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from provisa.api.jsonapi.naming import physical_rel_name
 from provisa.api.role_surface import role_surface
+from provisa.cypher.named_references import named_or_refused
 from provisa.grpc.proto_gen import _to_proto_type_name
 from provisa.nl.job import BranchResult, InMemoryJobStore, NlTarget, RedisJobStore
 from provisa.nl.loop import (
@@ -764,14 +765,18 @@ def non_strict_sql(sql: str, ctx: Any) -> str:
     """Non-strict NL's statement for the model's ``sql``: its semantic SQL, opting out of the
     relationship guard (REQ-603) -- the bypass takes effect only for a role whose flag allows it.
     Strict NL's SQL never carries the opt-out."""
-    from provisa.compiler.sql_rewrite import make_semantic_sql, rewrite_semantic_to_physical
+    import sqlglot
+
+    from provisa.compiler.sql_rewrite import lowered_to_physical, make_semantic_sql
 
     # Queries are always expressed in semantic SQL with {schema}.{table} using the
     # logical domain schema (e.g. pet_store.users), never the physical schema (default).
     # The model may emit bare or physical-schema refs; normalize to physical first to
     # qualify every table, then lift to the semantic domain form for display/execution.
     # _execute_sql re-runs make_semantic_sql, so semantic input round-trips correctly.
-    return f"{GUARD_OPT_OUT}\n{make_semantic_sql(rewrite_semantic_to_physical(sql, ctx), ctx)}"
+    # REQ-913: client-statement -- the model's SQL, read once where it enters the pipeline.
+    physical = lowered_to_physical(sqlglot.parse_one(sql, read="postgres"), ctx)
+    return f"{GUARD_OPT_OUT}\n{make_semantic_sql(physical, ctx).sql(dialect='postgres')}"
 
 
 def _nl_cypher_compiler(
@@ -824,7 +829,8 @@ def best_effort_cypher_for_sql(
     Reuses the same translator as the strict (GraphQL-backed) path. There is no compiled-query
     list here with per-query result_limit/params, so the whole SQL string is passed through once.
     Returns None (not an error) when the SQL has no Cypher-representable pattern — the SQL result
-    is still valid and useful on its own.
+    is still valid and useful on its own. A join no one relationship type resolves raises
+    UnresolvedRelationship (REQ-464), which names the pair for the caller to report.
     """
     from provisa.cypher.sql_to_cypher import semantic_sql_to_cypher
 
@@ -994,14 +1000,14 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
     embed_fn = make_embed_fn(app_state)
     # REQ-1319: metrics visible to this role join the matcher vocabulary; REQ-1320: table
     # modeling roles ground the star shape in the prompt and metric resolution.
-    _metrics = [
-        m for m in (getattr(app_state, "metrics", {}) or {}).values() if role in m.visible_to
-    ]
+    _registry = getattr(app_state, "metrics", {}) or {}
+    _metrics = [m for m in _registry.values() if role in m.visible_to]
     if scope is not None and surface is not None:
         from provisa.nl.scope import metrics_within
 
-        # REQ-2253: a metric over a table outside the selected domains is no vocabulary.
-        _metrics = metrics_within(_metrics, surface.context, scope)
+        # REQ-2253: a metric over a table outside the selected domains is no vocabulary. Its
+        # metric('name') references resolve in the whole registry, seen by the role or not.
+        _metrics = metrics_within(_metrics, surface.context, scope, _registry)
     _table_roles = {
         t["table_name"]: t["modeling_role"]
         for t in getattr(app_state, "tables", [])
@@ -1156,7 +1162,10 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
                 if chain_cypher is None:
                     # Strict is exact or refused: the query's IR has no Cypher form.
                     return target, None, "the question's query has no Cypher form"
-                return target, chain_cypher, None
+                # REQ-2376: a generated query names every label and type; the SQL's Cypher form
+                # with a wildcard (a join no relationship type resolves) is refused, by name.
+                named, refused = named_or_refused(chain_cypher)
+                return target, named, refused
             if target == "sql":
                 # REQ-1319: a metric-shaped question resolves to the governed semantic
                 # form (metric + matched dimension columns) instead of asking the model

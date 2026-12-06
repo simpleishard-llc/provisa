@@ -60,3 +60,41 @@ test("Context Health shows the steward summary and a card per signal, read from 
     expect((await request.delete(`/admin/glossary/terms/${id}`)).ok()).toBe(true);
   }
 });
+
+// REQ-2281 rules 7 and 8: the suspicious relationships card reads the consistency counts from the
+// server (uncovered table relationships per pair of terms, rolled up; unstated term edges; term
+// edges between entities with no entity edges; what waits on approval; keyed entities) and lays
+// out at 1280 and 1900 wide with nothing pushing the page wider than the window.
+for (const width of [1280, 1900]) {
+  test(`Context Health shows the relationship consistency counts at ${width}px`, async ({
+    page,
+    request,
+  }, testInfo) => {
+    const read = await request.get("/admin/relationships/consistency");
+    if (!read.ok()) throw new Error(`consistency: ${read.status()} ${await read.text()}`);
+    const counts = (await read.json()) as { uncovered: { count: number }; keyed: string[] };
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/context/health");
+    const card = page.getByTestId("health-relationships");
+    await expect(card).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByTestId("health-relationships-error")).toHaveCount(0);
+    await expect(page.getByTestId("health-consistency")).toBeVisible();
+    await expect(page.getByTestId("health-consistency-uncovered-total")).toHaveText(
+      String(counts.uncovered.count),
+    );
+    await expect(page.getByTestId("health-consistency-keyed-total")).toHaveText(
+      String(counts.keyed.length),
+    );
+    await card.scrollIntoViewIfNeeded();
+    const shot = testInfo.outputPath(`context-health-consistency-${width}.png`);
+    await card.screenshot({ path: shot });
+    await testInfo.attach(`context-health-consistency-${width}.png`, {
+      path: shot,
+      contentType: "image/png",
+    });
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    expect(overflow, "page wider than the window").toBeLessThanOrEqual(0);
+  });
+}

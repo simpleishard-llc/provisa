@@ -27,11 +27,12 @@ pa = pytest.importorskip("pyarrow")
 from provisa.api.flight import server as flight_server  # noqa: E402
 from provisa.api.flight.server import ProvisaFlightServer  # noqa: E402
 from provisa.cache.store import NoopCacheStore  # noqa: E402
+from provisa.compiler.sql_gen import ColumnRef  # noqa: E402
 from provisa.executor.formats.arrow import rows_to_arrow_table  # noqa: E402
 from provisa.executor.result import QueryResult  # noqa: E402
-from provisa.compiler.sql_gen import ColumnRef  # noqa: E402
 from provisa.pgwire import _pipeline  # noqa: E402
 from provisa.transpiler.router import Route  # noqa: E402
+from tests.bound_statements import native  # noqa: E402
 
 # asyncio_mode = "auto" (pyproject.toml) already collects the async def tests below;
 # an explicit pytestmark here would double-mark the sync test classes too.
@@ -220,6 +221,8 @@ class TestFlightSqlDispatchHopCount:
             source_id="src1",
             sql="SELECT 1",
             exec_params=None,
+            # REQ-913: the DIRECT statement written for the source's driver at the terminal.
+            bound_statement=lambda pools, values=None: native("SELECT 1"),
             stamp="governed",
             response_cacheable=False,  # REQ-1897: the cache read folds into execute's dispatch
             cache_opt_in=False,
@@ -271,6 +274,7 @@ class TestFlightSqlDispatchHopCount:
             scratch=(),  # as _Plan: no scratch tables (REQ-1986)
             route=Route.ENGINE,
             physical_sql="SELECT 1",
+            physical_tree=None,  # REQ-913: no row-level table for the key pushdown to read
             sources=["src1"],
             pk_bounds=[],
             exec_params=None,

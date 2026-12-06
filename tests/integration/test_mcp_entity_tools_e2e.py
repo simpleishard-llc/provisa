@@ -11,8 +11,8 @@
 """REQ-2281 (amended 2026-12-01): the MCP server's entity tools over the Streamable-HTTP MCP
 transport of one real server, on the entity graph scenario's model (``test_entity_graph_e2e``):
 entity ``lei`` made from a grounded term, fed by GLEIF level 1's LEI (an identifier of kind lei)
-and legal name (a name) and level 2's child (an identifier), ``PARENT_OF`` stated by every row of
-level 2's registered relationship, accepted as ``CHILD_OF`` in the review (B2 parent of A1, C3
+and legal name (a name) and level 2's child (an identifier), ``CHILD_OF`` stated from child to
+parent by every row of level 2's registered relationship and read both ways (B2 parent of A1, C3
 parent of B2, A1 parent of Z9).
 
 * resolve_entity normalizes a name by the entity's name rules, and an identifier by its kind's, to
@@ -132,11 +132,16 @@ def test_entity_neighbors_walks_the_graph_with_path_confidence(graph):  # noqa: 
         (2, "Gamma Group", 1.0),
     ]
     assert [n["depth"] for n in walked["neighbors"]] == [1, 1, 2]
-    paths = {n["display_name"]: [s["rel"] for s in n["path"]] for n in walked["neighbors"]}
+    # One name read both ways (REQ-2281, amended 2026-12-03: no inverse names are served): Z9 is
+    # A1's child, so A1 reaches it against Z9's CHILD_OF edge.
+    paths = {
+        n["display_name"]: [(s["rel"], s["direction"]) for s in n["path"]]
+        for n in walked["neighbors"]
+    }
     assert paths == {
-        "Beta Holdings": ["CHILD_OF"],
-        "Zeta Branch": ["PARENT_OF"],
-        "Gamma Group": ["CHILD_OF", "CHILD_OF"],
+        "Beta Holdings": [("CHILD_OF", "out")],
+        "Zeta Branch": [("CHILD_OF", "in")],
+        "Gamma Group": [("CHILD_OF", "out"), ("CHILD_OF", "out")],
     }
     assert walked["hidden_edges"] == 0
     hidden = _ok(

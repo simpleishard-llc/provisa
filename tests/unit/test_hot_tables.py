@@ -30,6 +30,16 @@ from provisa.compiler.sql_literals import sql_literal
 from provisa.executor.result import QueryResult
 
 
+def _built(sql: str, **fields) -> CompiledQuery:
+    """A compiled query of ``sql`` as the compiler hands one over: its statement tree with it
+    (REQ-913, rewrite_hot_joins rewrites the tree)."""
+    import sqlglot
+
+    from provisa.compiler.sql_gen import compiled_statement
+
+    return compiled_statement(sqlglot.parse_one(sql, read="postgres"), **fields)
+
+
 class _FakeEngine:
     """Minimal EngineRuntime stand-in: load_table/count go through execute_engine."""
 
@@ -339,7 +349,7 @@ class TestRewriteHotJoins:
         )
         mgr = self._make_manager({"countries": entry})
 
-        compiled = CompiledQuery(
+        compiled = _built(
             sql=(
                 'SELECT "t0"."order_id", "t1"."code" '
                 'FROM "public"."orders" "t0" '
@@ -366,7 +376,7 @@ class TestRewriteHotJoins:
     def test_no_rewrite_when_not_hot(self):
         mgr = self._make_manager({})
 
-        compiled = CompiledQuery(
+        compiled = _built(
             sql=(
                 'SELECT "t0"."id" FROM "public"."orders" "t0" '
                 'LEFT JOIN "public"."countries" "t1" '
@@ -395,7 +405,7 @@ class TestRewriteHotJoins:
             column_names=["id", "code"],
         )
         mgr = self._make_manager({"countries": entry})
-        compiled = CompiledQuery(
+        compiled = _built(
             sql=(
                 'SELECT "t0"."id" FROM "public"."orders" "t0" '
                 'LEFT JOIN "public"."countries" "t1" ON "t0"."country_id" = "t1"."id"'
@@ -420,7 +430,7 @@ class TestRewriteHotJoins:
         )
         mgr = self._make_manager({"countries": entry})
 
-        compiled = CompiledQuery(
+        compiled = _built(
             sql='SELECT "id", "name" FROM "public"."orders"',
             params=[],
             root_field="orders",
@@ -624,7 +634,8 @@ def _recording_runtime(engine_key: str, rows=((1, "a"),), columns=("id", "name")
 
     # A state with no registered table: no read is made exact at its source (exact_numeric).
     runtime = EngineRuntime(
-        build_engine(engine_key), SimpleNamespace(schema_build_cache={"tables": []})
+        build_engine(engine_key),
+        SimpleNamespace(schema_build_cache={"tables": []}, view_sql_map={}),
     )
     sent: list[str] = []
 

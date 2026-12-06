@@ -37,7 +37,8 @@ from buenavista.core import BVType
 
 from provisa.core.pg_error import PostgresError
 from provisa.core.session_time_zone import StatementZone
-from provisa.transpiler.pg_forms_type_io import zoned_call
+from provisa.pgwire.client_statement import ClientStatement
+from provisa.transpiler.pg_forms_type_io import calls_zoned, zoned_call
 from provisa.transpiler.pg_forms_types import REFUSED
 
 #: A zone no statement of this session names: a set_config of an expression, a ROLLBACK TO.
@@ -299,9 +300,11 @@ class SessionZone:
         elif _TO_SAVEPOINT.match(sql):
             if (self.current, self._session) != (self._at_begin, self._at_begin):
                 self.current = self._session = UNKNOWN_ZONE
+        # REQ-913: client-utility -- SET and RESET, read only as commands, once
         if _RESET.match(sql):
             self._set(self.started, False, was_open)
             return
+        # REQ-913: client-utility -- SET and RESET, read only as commands, once
         written = _SET.match(sql)
         if written is None:
             self._set_config(sql, was_open, params)
@@ -310,11 +313,11 @@ class SessionZone:
             self._set(self._said(written.group("value")), local, was_open)
 
 
-def refuse_other_zone(sql: str, zone: str | None) -> None:
+def refuse_other_zone(statement: ClientStatement, zone: str | None) -> None:
     """Refuse, by name, a statement that calls a form bound to UTC in a session on another zone."""
-    if on_utc(zone):
+    if on_utc(zone) or not calls_zoned(statement.text):
         return
-    name = zoned_call(sql)
+    name = zoned_call(statement.text, statement.tree())
     if name is not None:
         raise PostgresError(
             "0A000",

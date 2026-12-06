@@ -30,10 +30,19 @@ import { OssieInterchangePanel } from "./metrics/OssieInterchangePanel";
 import { MetricDetailPanel } from "./metrics/MetricDetailPanel";
 import { SplitPane } from "../components/list/SplitPane";
 import { useRememberedDetail } from "../components/list/useDetailParam";
-import { detailListOf, searchNarrowing, shownBy } from "../components/list/leftOut";
+import {
+  detailListOf,
+  domainNarrowing,
+  searchNarrowing,
+  shownBy,
+} from "../components/list/leftOut";
+import { useViewDomains } from "../lib/viewDomains";
+import { useDomainFilter } from "../context/DomainFilterContext";
+import { domainsOutOfReach } from "./metrics/metricDomains";
 import { useUrlFilter } from "../components/list/useUrlFilter";
 import { FilterInput } from "../components/admin/FilterInput";
 import { useDependentsDialog } from "../hooks/useDependentsDialog";
+import { useAuth } from "../context/AuthContext";
 import {
   ListTable,
   ListHead,
@@ -263,6 +272,7 @@ export function MetricsPage({ readOnly = false }: { readOnly?: boolean }) {
   // REQ-1918: a delete is refused while anything depends on the object; this lists them.
   const refusal = useDependentsDialog();
   const { t } = useTranslation();
+  const { actingRoles, domainAccess } = useAuth();
   const { metrics, loading, error, refetch: refetchMetrics } = useMetrics();
   const { tables } = useTables();
   const { upsertMetric, loading: saving } = useUpsertMetric();
@@ -295,6 +305,14 @@ export function MetricsPage({ readOnly = false }: { readOnly?: boolean }) {
       ),
     [t, search, setSearch],
   );
+  // REQ-1319 (amended 2026-12-04): the navbar's Domains filter shows a metric when any of its
+  // domains, derived from the tables it reads, is selected.
+  const viewDomains = useViewDomains();
+  const { ensureDomainChecked } = useDomainFilter();
+  const domainNarrowed = useMemo(
+    () => domainNarrowing<Metric>(t, viewDomains, ensureDomainChecked, (m) => m.domains),
+    [t, viewDomains, ensureDomainChecked],
+  );
   const detail = useRememberedDetail(
     "metrics",
     detailListOf(
@@ -302,7 +320,7 @@ export function MetricsPage({ readOnly = false }: { readOnly?: boolean }) {
       loading ? null : metrics,
       (m) => m.name,
       (m) => m.name,
-      [searchNarrowed],
+      [domainNarrowed, searchNarrowed],
     ),
   );
   const expanded = detail.id;
@@ -470,7 +488,10 @@ export function MetricsPage({ readOnly = false }: { readOnly?: boolean }) {
     ],
     [t],
   );
-  const shownMetrics = useMemo(() => shownBy(metrics, [searchNarrowed]), [metrics, searchNarrowed]);
+  const shownMetrics = useMemo(
+    () => shownBy(metrics, [domainNarrowed, searchNarrowed]),
+    [metrics, domainNarrowed, searchNarrowed],
+  );
   const sortGroup = useListSortGroup(shownMetrics, metricColumns, "metrics");
   // REQ-2240: metrics selected and deleted together.
   const shownMetricNames = useMemo(() => shownMetrics.map((m) => m.name), [shownMetrics]);
@@ -500,7 +521,9 @@ export function MetricsPage({ readOnly = false }: { readOnly?: boolean }) {
       <MetricDetailPanel
         readOnly={readOnly}
         m={selectedMetric}
+        actingRole={actingRoles}
         dependentViews={dependentViews(selectedMetric.name)}
+        outOfReach={domainsOutOfReach(domainAccess, selectedMetric.domains)}
         onEdit={() => openEdit(selectedMetric)}
         onDuplicate={() => openDuplicate(selectedMetric)}
         onDelete={() => handleDelete(selectedMetric.name)}

@@ -25,11 +25,16 @@ from typing import Any
 from provisa.core import request_deadline
 from provisa.executor.drivers.pooled import SingleStatementConnectionDriver
 from provisa.executor.result import QueryResult
+from provisa.transpiler.bind_style import INLINE, BoundStatement
 
 
 class ExasolDriver(SingleStatementConnectionDriver):
     """A pyexasol connection is one websocket carrying one request at a time: a connection per
     statement, from the pool (see ``pooled``)."""
+
+    #: REQ-913: pyexasol sends no values beside a statement, so each is written into it as a
+    #: literal at the one render.
+    bind_style = INLINE
 
     def __init__(self) -> None:
         self._extra: dict[str, str] = {}
@@ -73,11 +78,12 @@ class ExasolDriver(SingleStatementConnectionDriver):
 
         self._open_pool(_open, min_pool=min_pool, max_pool=max_pool, name=f"exasol:{dsn}")
 
-    def _run(self, conn: Any, sql: str, params: list | None) -> QueryResult:  # pyright: ignore[reportUnusedParameter]
+    def _run(self, conn: Any, statement: BoundStatement) -> QueryResult:
         # abort_query is pyexasol's own cross-thread cancel: it opens a second websocket and
         # aborts the request running on this connection, which stays usable.
+        text = statement.args(self.bind_style)[0]  # an inline statement carries no values
         with request_deadline.cancel_on_deadline(conn.abort_query):
-            stmt = conn.execute(sql)
+            stmt = conn.execute(text)
             # pyexasol names what a statement answered: "resultSet" (a query) or "rowCount" (DDL,
             # DML). Fetching from a rowCount statement raises "Attempt to fetch from statement
             # without result set", so a CREATE/INSERT failed after it had already run.
@@ -92,8 +98,9 @@ class ExasolDriver(SingleStatementConnectionDriver):
     def _stream_cursor(self, conn: Any) -> Any:
         return _ExaStatementCursor(conn)
 
-    def _stream_execute(self, cursor: Any, sql: str, params: list | None) -> None:  # pyright: ignore[reportUnusedParameter]
-        cursor.execute(sql)
+    def _stream_execute(self, cursor: Any, statement: BoundStatement) -> None:
+        text = statement.args(self.bind_style)[0]  # an inline statement carries no values
+        cursor.execute(text)
 
     def _stream_cancel(self, conn: Any, cursor: Any) -> None:
         conn.abort_query()  # pyexasol's own cross-thread cancel; the connection stays usable

@@ -242,7 +242,7 @@ def test_a_function_named_with_wrong_arguments_is_postgresqls_undefined_function
     ("opclass", "method"), [("int4_ops", 403), ("text_ops", 403), ("int4_ops", 405)]
 )
 def test_an_operator_class_postgresql_ships_validates(opclass, method):
-    """REQ-2167: amvalidate validates an operator class PostgreSQL 17 ships (catalog_pg17_procs
+    """REQ-2167: amvalidate validates an operator class PostgreSQL 17 ships (pg17_procs
     OPCLASSES), on any engine; any other oid is PostgreSQL's cache lookup error."""
     assert _rows(
         'SELECT pg_catalog."amvalidate"((SELECT oid FROM pg_catalog.pg_opclass '

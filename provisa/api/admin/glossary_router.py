@@ -36,6 +36,7 @@ from provisa.api.admin.entities_router import _servable as _entity_model_servabl
 from provisa.api.admin.entities_router import _unservable as _entity_model_unservable
 from provisa.api.errors import ApiError
 from provisa.compiler.context import ModelNotServable
+from provisa.core import relationship_consistency
 from provisa.core.repositories import glossary as glossary_repo
 from provisa.entities.groundings import entity_of_term
 from provisa.discovery.analyzer import read_answer_list
@@ -43,6 +44,7 @@ from provisa.security.rights import Capability
 
 if TYPE_CHECKING:
     from provisa.api.admin.definition_context import BoundColumn
+    from provisa.api.admin.read_rights import DependentsReader
     from provisa.llm.client import Completion
     from datetime import date as _date
 
@@ -383,6 +385,12 @@ async def get_term(request: Request, term_id: int) -> dict:
     pool = await _pool()
     async with pool.acquire() as conn:
         _conn = cast("Connection", conn)
+        # REQ-2281 rule 2: the term edge list shows what the table relationships' kinds propose,
+        # current with the model, for a steward to confirm.
+        await glossary_repo.propose_term_edges(_conn)
+        # REQ-2281 rule 8: the uncovered counts beside it, read after the proposals are written.
+        model = await relationship_consistency.load_model(_conn)
+        names = await relationship_consistency.term_names(_conn)
         term = await glossary_repo.get_term(_conn, term_id)
         if term is None:
             raise ApiError(404, "glossary.term_not_found", f"term {term_id} not found")
@@ -406,7 +414,27 @@ async def get_term(request: Request, term_id: int) -> dict:
     # REQ-1159: and the command output columns of the commands it reads.
     term["command_refs"] = [r for r in term["command_refs"] if reader.command(r["command_name"])]
     term["table_count"] = sum(1 for t in grounds if reader.column(t["table_id"], None))
+    term["uncovered"] = _uncovered_rows(term_id, model, names, reader)
     return _with_class_refusal(term)
+
+
+def _uncovered_rows(
+    term_id: int,
+    model: "relationship_consistency.Model",
+    names: dict[int, str],
+    reader: "DependentsReader",
+) -> list[dict]:
+    """REQ-2281 rule 8: per other term, the live count of uncovered table relationships between
+    the two, rolled up from narrower terms, with the ones whose tables the caller reads."""
+    rc = relationship_consistency
+    tables = {str(r["id"]): (r["source_table_id"], r["target_table_id"]) for r in model.rels}
+    rows = []
+    for other, ids in rc.term_counts(term_id, model, rc.uncovered(model)).items():
+        shown = [i for i in ids if all(reader.column(t, None) for t in tables[i])]
+        rows.append(
+            {"term_id": other, "name": names[other], "count": len(ids), "relationships": shown}
+        )
+    return rows
 
 
 def _name_taken(exc: "glossary_repo.TermNameTaken") -> ApiError:
@@ -1336,11 +1364,102 @@ async def add_edge(request: Request, term_id: int) -> dict:
                 term_id,
                 int(body["to_term_id"]),
                 str(body["rel_type"]),
+                body.get("alias"),  # REQ-2281 rule 3: its optional entity edge name
             )
         except ValueError as exc:
             raise ApiError(400, "glossary.invalid", str(exc)) from exc
     await _notify(org_id, "ontology edge added")
     return {"ok": True}
+
+
+@router.put("/terms/{term_id}/edges/alias")
+async def set_edge_alias(request: Request, term_id: int) -> dict:
+    """REQ-2281 rule 3 (amended 2026-12-03): name a PART_OF or RELATED_TO edge's entity edges
+    (``alias``, upper snake case), or with null serve them under the type's name again."""
+    _require_glossary_rw(request)
+    org_id = require_active_org_id(request)
+    body = await request.json()
+    alias = body.get("alias")
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        _conn = cast("Connection", conn)
+        await _require_term_curatable(_conn, term_id, request)
+        try:
+            changed = await glossary_repo.set_edge_alias(
+                _conn,
+                term_id,
+                int(body["to_term_id"]),
+                str(body["rel_type"]),
+                None if alias is None else str(alias),
+            )
+        except ValueError as exc:
+            raise ApiError(400, "glossary.invalid", str(exc)) from exc
+    if not changed:
+        raise ApiError(404, "glossary.edge_not_found", "edge not found")
+    await _notify(org_id, "ontology edge alias set")
+    return {"ok": True}
+
+
+_EdgeMove = Callable[["Connection", int, int, str], Awaitable[bool]]
+
+
+async def _move_edge(
+    request: Request, term_id: int, move: _EdgeMove, missing: str, notice: str
+) -> dict:
+    """Run one steward act on a term edge's status (``move``: confirm, reject or restore); the
+    route has gated the caller on glossary_rw."""
+    org_id = require_active_org_id(request)
+    body = await request.json()
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        _conn = cast("Connection", conn)
+        await _require_term_curatable(_conn, term_id, request)
+        changed = await move(_conn, term_id, int(body["to_term_id"]), str(body["rel_type"]))
+    if not changed:
+        raise ApiError(404, "glossary.edge_not_found", missing)
+    await _notify(org_id, notice)
+    return {"ok": True}
+
+
+@router.post("/terms/{term_id}/edges/confirm")
+async def confirm_edge(request: Request, term_id: int) -> dict:
+    """REQ-2281 rule 2 (amended 2026-12-03): confirm a term edge a table relationship's kind
+    proposed, its type as proposed (a steward never picks it)."""
+    _require_glossary_rw(request)
+    return await _move_edge(
+        request,
+        term_id,
+        glossary_repo.confirm_edge,
+        "no proposed edge to confirm",
+        "ontology edge confirmed",
+    )
+
+
+@router.post("/terms/{term_id}/edges/reject")
+async def reject_edge(request: Request, term_id: int) -> dict:
+    """REQ-2281 rule 2: reject a term edge a table relationship's kind proposed. It stays rejected,
+    so the kind never proposes it again, and is read only on the term's rejected list."""
+    _require_glossary_rw(request)
+    return await _move_edge(
+        request,
+        term_id,
+        glossary_repo.reject_edge,
+        "no proposed edge to reject",
+        "ontology edge rejected",
+    )
+
+
+@router.post("/terms/{term_id}/edges/restore")
+async def restore_edge(request: Request, term_id: int) -> dict:
+    """REQ-2281 rule 2: restore a rejected term edge to a proposal."""
+    _require_glossary_rw(request)
+    return await _move_edge(
+        request,
+        term_id,
+        glossary_repo.restore_edge,
+        "no rejected edge to restore",
+        "ontology edge restored",
+    )
 
 
 @router.patch("/terms/{term_id}/edges")
@@ -1784,11 +1903,17 @@ async def _term_ids_by_name(conn: "Connection") -> dict[str, int]:
 
 
 @router.get("/drift")
-async def ontology_drift(request: Request) -> dict:
+async def ontology_drift(
+    request: Request, domains: Annotated[list[str] | None, Query()] = None
+) -> dict:
     """The Ontology quality report's drift (REQ-1386): the terms that lost or gained grounding
     since the previous period, computed from the environment's repository. Narrowed to the terms
     the caller reads, counts included. A term that no longer exists has no domains to read it by:
-    only a caller limited to no domains is told of it."""
+    only a caller limited to no domains is told of it. REQ-2259 (amended 2026-12-04): and to the
+    terms of the navbar's selected ``domains``; a term that no longer exists has none to be
+    selected by, so it is told only with no narrowing."""
+    from provisa.api.admin.view_domains import in_view, selection
+
     from provisa.core import term_drift
     from provisa.core.environments import PROD
     from provisa.core.glossary import readable_term
@@ -1806,11 +1931,13 @@ async def ontology_drift(request: Request) -> dict:
         ids = await _term_ids_by_name(_conn)
         scopes = await glossary_repo.term_domains(_conn)
     allowed = _authority(request)
+    selected = selection(domains)
 
     def told(name: str) -> bool:
         if name not in ids:
-            return allowed is None
-        return readable_term(allowed, scopes.get(ids[name], set()))
+            return allowed is None and selected is None
+        scope = scopes.get(ids[name], set())
+        return readable_term(allowed, scope) and in_view(selected, scope)
 
     rows = [{**t, "term_id": ids.get(t["name"])} for t in found["terms"] if told(t["name"])]
     return {**found, "terms": rows, "counts": term_drift.counted(rows)}
@@ -1958,6 +2085,42 @@ async def list_term_tables(request: Request, term_id: int) -> list[dict]:
     # REQ-2152: only the tables the caller is served a column of.
     reader = reader_for_request(request)
     return [t for t in grounds if reader.column(t["table_id"], None)]
+
+
+@router.get("/terms/{term_id}/class-tables")
+async def list_class_tables(request: Request, term_id: int) -> list[dict]:
+    """For each table the caller is served, whether the term can be its Class and the columns
+    that block it (REQ-2141 amended 2026-12-05): the term editor offers Grounded in tables on the
+    rule the grounding itself is refused by. ``groundable`` is the answer; ``blocking`` names only
+    the columns the caller reads (REQ-2152), and ``unread`` counts the others."""
+    _require_glossary_read(request)
+    require_active_org_id(request)
+    from provisa.api.admin.read_rights import reader_for_request
+
+    reader = reader_for_request(request)
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        _conn = cast("Connection", conn)
+        await _require_term_readable(_conn, term_id, request)
+        try:
+            found = await glossary_repo.class_tables(_conn, term_id)
+        except glossary_repo.TermNotFound as exc:
+            raise ApiError(404, "glossary.term_not_found", str(exc)) from exc
+    out = []
+    for t in found:
+        if not reader.column(t["table_id"], None):
+            continue
+        told = [c for c in t["blocking"] if reader.column(c["table_id"], c["column_name"])]
+        out.append(
+            {
+                "table_id": t["table_id"],
+                "keyed": t["keyed"],
+                "groundable": t["keyed"] and not t["blocking"],
+                "blocking": told,
+                "unread": len(t["blocking"]) - len(told),
+            }
+        )
+    return out
 
 
 @router.post("/terms/{term_id}/tables")

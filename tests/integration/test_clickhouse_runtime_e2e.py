@@ -21,6 +21,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.bound_statements import native
+
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
 
 chdb = pytest.importorskip("chdb")
@@ -210,11 +212,11 @@ async def test_clickhouse_backend_arrow_capabilities_wired():
 
     backend = ClickHouseBackend(engine)
     state = SimpleNamespace(config=None)
-    table = backend.execute_arrow(state, "SELECT number AS n FROM numbers(3)")
+    table = backend.execute_arrow(state, native("SELECT number AS n FROM numbers(3)"))
     assert isinstance(table, pa.Table)
     assert table.num_rows == 3
 
-    schema, batches = backend.execute_stream(state, "SELECT number AS n FROM numbers(4)")
+    schema, batches = backend.execute_stream(state, native("SELECT number AS n FROM numbers(4)"))
     assert schema.names == ["n"]
     assert sum(b.num_rows for b in batches) == 4
 

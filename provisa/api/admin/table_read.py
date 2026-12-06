@@ -249,10 +249,9 @@ def _view_body(state: Any, table: dict) -> str | None:
         from provisa.federation.replica_state import ReplicaBuilding
 
         raise ReplicaBuilding(table["table_name"], 0.0)
-    from provisa.mv.bitemporal import view_read_sql
+    from provisa.mv.bitemporal import view_read
 
-    stored = mv.stored_ref()
-    return view_read_sql(stored, mv.bitemporal)
+    return view_read(mv.stored_table(), mv.bitemporal).sql(dialect="postgres")
 
 
 def _statement(table: dict, limit: int | None, request: Any) -> tuple[str, list]:
@@ -333,14 +332,20 @@ async def plan_previewing(
     reads, and the view of the state it was governed in, which is the one it runs in: the one
     path a withdrawn table is read by, its steward's preview (REQ-1921). Nothing of it is kept:
     no plan, no response."""
+    import sqlglot
+
     from provisa.compiler.directives import NO_CACHE_HINT
+    from provisa.compiler.params import bound_statement
+    from provisa.compiler.sql_validator import READ
     from provisa.pgwire._pipeline import _govern_and_route_compiled
 
     seen = await previewing(state, role_id, withdrawn)
+    # REQ-913: the preview's statement is written as text from the table's registration
+    # (_statement), read once here, as written, into the tree the pipeline takes.
+    statement = bound_statement(sqlglot.parse_one(sql, read=READ), exec_params)
     plan = await _govern_and_route_compiled(
-        sql,
+        statement,
         role_id,
-        exec_params=exec_params,
         state=seen,
         cache_hint=NO_CACHE_HINT,
         sdl_joins=False,

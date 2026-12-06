@@ -129,7 +129,8 @@ def _reads(monkeypatch, table, *, keeps: bool) -> str:
     monkeypatch.setattr(commit_time, "tracks_commit_time", lambda _s: keeps)
     seen: list[str] = []
     monkeypatch.setattr(
-        "provisa.executor.direct.open_direct_stream", lambda _p, _sid, sql, _a: seen.append(sql)
+        "provisa.executor.direct.open_direct_stream",
+        lambda _p, _sid, statement: seen.append(statement.text),
     )
     state = SimpleNamespace(source_pools=_Pools(), source_dialects={"pg": "postgres"})
     engine = SimpleNamespace(dialect="duckdb")

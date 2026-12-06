@@ -890,7 +890,8 @@ def build_mcp_server(state: Any):
     @_tool
     async def list_metrics(role: str | None = None) -> list[dict]:
         """List governed metrics: name, description, ai_context (its definition, for AI),
-        datatype, from_fact. Evaluate one with query_metric instead of writing its SQL."""
+        datatype, from_fact, dimensions (what it may be grouped by, as table.column). Evaluate one
+        with query_metric instead of writing its SQL."""
         # REQ-1319; REQ-1008: the system command provisa.list_metrics, called as the caller.
         return await tool_commands.call(state, _role(role), "list_metrics", {})
 
@@ -901,9 +902,9 @@ def build_mcp_server(state: Any):
         filters: str | None = None,
         role: str | None = None,
     ) -> list[dict]:
-        """Evaluate a governed metric by name, grouped by the dimensions you choose (none: one
-        grand-total row). Use instead of writing the aggregate in run_sql. filters: a SQL
-        boolean condition."""
+        """Evaluate a governed metric by name, grouped by the dimensions you choose from
+        list_metrics (none: one grand-total row). Use instead of writing the aggregate
+        in run_sql. filters: a SQL boolean condition."""
         # REQ-1319: reads the reserved ``metrics`` schema; the governed pipeline validates filters.
         # REQ-1008: the system command provisa.query_metric, called as the caller.
         return await tool_commands.call(
@@ -1257,7 +1258,7 @@ def build_mcp_server(state: Any):
         min_score: float | None = None,
         role: str | None = None,
     ) -> dict:
-        """Walk the entity graph from a hub key: type (or its inverse name) narrows it. Each
+        """Walk the entity graph from a hub key: type (its name, either way) narrows it. Each
         neighbor's confidence is the product of its path's scores; hidden edges are counted."""
         resolved = _role(role)
         return await entity_tools.entity_neighbors(

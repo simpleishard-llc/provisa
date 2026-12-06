@@ -24,8 +24,8 @@ class _Engine:
         self.native: list[tuple[str, str]] = []
         self.engine_sql: list[str] = []
 
-    async def execute_native(self, pools, source_id, sql, params):
-        self.native.append((source_id, sql))
+    async def execute_native(self, pools, source_id, statement):
+        self.native.append((source_id, statement.text))
         return SimpleNamespace(column_names=["id", "status"], rows=[(1, "a"), (2, "b")])
 
     async def execute_engine(self, sql, authorization=None):  # pragma: no cover - the failure
@@ -59,11 +59,15 @@ def test_the_direct_keyed_loader_is_registered_only_where_the_engine_cannot_atta
         "provisa.federation.strategy.engine_attaches", lambda engine, stype: stype in attached
     )
     state = SimpleNamespace(
-        source_types={"pg": "postgresql", "ms": "sqlserver", "api": "openapi"},
+        source_types={"pg": "postgresql", "ms": "sqlserver", "api": "openapi", "kg": "sparql"},
         source_dialects={},
         config=SimpleNamespace(sources=[]),
     )
     loaders = app_wiring.build_keyed_adapter_loaders(state, SimpleNamespace(engine=object()))
     assert "sqlserver" in loaders  # a driver, not attached: its own pool
     assert "postgresql" not in loaders  # attached: the engine reads it in place
-    assert "openapi" not in loaders  # an API source has no driver
+    # An API source has no driver: none is read through the direct keyed loader. OpenAPI fetches
+    # a list of keys through its spec's operation (REQ-1865, REQ-2100); SPARQL has no key fetch.
+    assert loaders["openapi"] is not loaders["sqlserver"]
+    assert loaders["openapi"].__qualname__.startswith("make_openapi_keyed_loader.")
+    assert "sparql" not in loaders

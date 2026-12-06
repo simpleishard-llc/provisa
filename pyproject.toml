@@ -144,7 +144,10 @@ dependencies = [
     # REQ-052/REQ-1882: the PostgreSQL DIRECT source driver — psycopg 3's extended protocol gives
     # per-connection server-side prepared statements (prepare_threshold) that psycopg2 lacks, and
     # psycopg_pool is its thread-safe shared pool.
-    "psycopg[binary]",
+    # Pinned to the tested minor: provisa/core/database.py (_scope_transactions, REQ-828) sets the
+    # private Connection._begin_statement and calls _get_tx_start_command(). Recheck both, and
+    # tests/unit/test_pgbouncer_search_path.py, before widening this pin.
+    "psycopg[binary]>=3.3,<3.4",
     "psycopg-pool",
     "sqlalchemy-redshift",  # REQ-1730: redshift+psycopg2 dialect — generic-RDB land driver
     "pyathena",  # REQ-1981: Amazon Athena source, through its own API (over boto3)
@@ -627,6 +630,33 @@ name = "the graph back end imports no front end"
 type = "forbidden"
 source_modules = ["provisa.gql"]
 forbidden_modules = ["provisa.cypher", "provisa.sparql_query"]
+
+# REQ-532: the PostgreSQL catalog core is read by Provisa's catalog and by a code host's, and a
+# built code-host image carries it: it imports nothing of the control plane, the query path or
+# either host (tests/unit/test_pgcatalog_core.py also holds it to the standard library and sqlglot).
+[[tool.importlinter.contracts]]
+name = "the PostgreSQL catalog core imports no control plane and no host"
+type = "forbidden"
+source_modules = ["provisa.pgcatalog_core"]
+forbidden_modules = [
+    "provisa.api",
+    "provisa.auth",
+    "provisa.cache",
+    "provisa.codehost",
+    "provisa.codesource",
+    "provisa.compiler",
+    "provisa.control_plane",
+    "provisa.core",
+    "provisa.cypher",
+    "provisa.executor",
+    "provisa.federation",
+    "provisa.mv",
+    "provisa.pgwire",
+    "provisa.scheduler",
+    "provisa.security",
+    "provisa.storage",
+    "provisa.transpiler",
+]
 
 [tool.ruff]
 target-version = "py312"
