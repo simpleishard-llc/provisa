@@ -2671,8 +2671,6 @@ async def _run_staged(plan: "_Plan", state: Any) -> QueryResult:  # REQ-2131
     Every read is the governed statement's own, routed as any read is; the tables end with it."""
     import dataclasses
 
-    import sqlglot
-
     from provisa.api.data.action_exec import admit_command
     from provisa.codesource import columns_fold
     from provisa.codesource.columns_stage import own_params, stage_columns
@@ -2704,25 +2702,24 @@ async def _run_staged(plan: "_Plan", state: Any) -> QueryResult:  # REQ-2131
         table_id = gov.table_map.get(ref)
         return None if table_id is None else dict(gov.all_columns.get(table_id, []))
 
-    async def read(sql: str) -> QueryResult:
-        # Folded as the statement is governed: its column transforms, then its embed() calls,
-        # whose select-list positions are then the folded ones (REQ-2131, REQ-2002).
-        folded = columns_fold.fold(sql, transforms, admit)
+    async def read(tree: Any) -> QueryResult:
+        # REQ-913: each read is a tree of the staged statement, folded on a copy (the staged
+        # statement is kept for its next execution): its column transforms, then its embed()
+        # calls, whose select-list positions are then the folded ones (REQ-2131, REQ-2002).
+        folded = columns_fold.fold_tree(tree.copy(), transforms, admit)
         memo: dict[str, Any] = {"columns": folded} if folded.calls else {}
-        statement = folded.sql
-        if embed_fn.mentions(statement):
-            embedded = await embed_fn.fold(
-                statement, await vector_registry(state), embedding_provider
+        read_tree = folded.tree
+        if embed_fn.called(read_tree):
+            embedded = await embed_fn.fold_tree(
+                read_tree, await vector_registry(state), embedding_provider
             )
-            statement = embedded.sql
             memo["embed"] = embedded
         given = None
         if params:
-            statement, given = own_params(statement, params)
-        read_tree = sqlglot.parse_one(statement, read="postgres")
+            read_tree, given = own_params(read_tree, params)
         governed = dataclasses.replace(
             run.governed,
-            governed_semantic=statement,
+            governed_semantic=read_tree.sql(dialect="postgres"),
             tree=read_tree,
             parsed=read_tree.copy(),
             comment_params=None,
@@ -2735,9 +2732,10 @@ async def _run_staged(plan: "_Plan", state: Any) -> QueryResult:  # REQ-2131
     landed: list[str] = []
     try:
         for stage in run.staged.stages:
-            body = stage.body
-            if stage.key_read is not None:
-                body = stage.restricted([row[0] for row in (await read(stage.key_read)).rows])
+            body = stage.body_tree
+            if stage.key_read_tree is not None:
+                keys = (await read(stage.key_read_tree)).rows
+                body = stage.restricted([row[0] for row in keys])
             # Typed as the model declares its columns, so an empty stage lands an empty table.
             declared = stage_columns(body, table_types, transforms)
             enriched = await read(body)
@@ -2748,7 +2746,7 @@ async def _run_staged(plan: "_Plan", state: Any) -> QueryResult:  # REQ-2131
             landed.append(stage.table)
             await reland(state, session, stage.table, columns, list(enriched.rows))
             landed_types[stage.table] = dict(declared)
-        return await read(run.staged.outer)
+        return await read(run.staged.outer_tree)
     finally:
         store = state.federation_engine.engine.materialize_store()
         for table in landed:
@@ -3179,9 +3177,9 @@ async def route_governed(
     # searched column's model here -- once per execution, before anything reads the values.
     from provisa.vector import similarity as _similarity
 
-    if embedded_params and _similarity.mentions(governed_semantic):
-        embedded_params = await _similarity.bind_query_vectors(
-            governed_semantic, embedded_params, await vector_registry(state)
+    if embedded_params and _similarity.mentions(governed_semantic):  # REQ-913: walk-test
+        embedded_params = await _similarity.bind_tree_query_vectors(
+            governed.tree, embedded_params, await vector_registry(state)
         )
 
     # REQ-074/REQ-1386: open the audit record for this execution of the governed statement. The
@@ -6834,10 +6832,10 @@ async def _route_compiled(
     from provisa.api.data.materialization import bind_statement
     from provisa.vector import similarity as _similarity
 
-    if exec_params and _similarity.mentions(governed_sql):
+    if exec_params and _similarity.mentions(governed_sql):  # REQ-913: walk-test
         # REQ-429/430: a similar search's query value made a vector of the column's model.
-        exec_params = await _similarity.bind_query_vectors(
-            governed_sql, exec_params, await vector_registry(state)
+        exec_params = await _similarity.bind_tree_query_vectors(
+            governed_tree, exec_params, await vector_registry(state)
         )
     # REQ-1986: the one step that binds the statement's parameters, as on the raw-SQL stage.
     # REQ-2031: a table kept for good is read from its landed rows, a parameter filtering them.

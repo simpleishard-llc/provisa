@@ -106,6 +106,40 @@ async def test_a_searched_text_is_embedded_in_the_tree_it_is_given():  # REQ-430
     assert "'[0.0, 1.0, 0.0]'" in tree.sql(dialect="postgres")
 
 
+def test_a_staged_statement_hands_on_trees_and_has_no_text_forms():  # REQ-2131
+    """Each stage's read, its key read and the statement as it then runs are trees, restricted,
+    renumbered and typed as trees; the text forms are gone."""
+    from provisa.codesource import columns_fold, columns_stage
+    from provisa.vector import embed_fn, similarity
+
+    tree = _tree(
+        "WITH c AS (SELECT id, enrich(id) FROM t WHERE t.k = $2) "
+        "SELECT c.id FROM c JOIN o ON c.id = o.cid WHERE c.score > $1"
+    )
+    staged = columns_stage.stage(tree, {"enrich": _ENRICH}, lambda command, name: None)
+    assert staged is not None
+    (step,) = staged.stages
+    assert isinstance(staged.outer_tree, exp.Select)
+    assert isinstance(step.key_read_tree, exp.Select)
+    restricted = step.restricted([1, 2])
+    assert isinstance(restricted, exp.Select) and restricted is not step.body_tree
+    assert columns_stage.stage_columns(
+        step.body_tree, lambda _ref: {"id": "integer"}, {"enrich": _ENRICH}
+    ) == [("id", "integer"), ("score", "integer")]
+    body, given = columns_stage.own_params(step.body_tree.copy(), ["x", "y"])
+    assert given == ["y"] and "$1" in body.sql(dialect="postgres")
+    for gone in (
+        (columns_fold, "fold"),
+        (columns_fold.Folded, "sql"),
+        (embed_fn, "fold"),
+        (embed_fn.Folded, "sql"),
+        (similarity, "bind_query_vectors"),
+        (columns_stage.Stage, "body"),
+        (columns_stage.Stage, "key_read"),
+    ):
+        assert not hasattr(*gone), gone
+
+
 _BODY = 'SELECT "secret" AS v FROM "vault"."notes"'
 _VIEWS = {"views.v1": _BODY}
 _STATE = SimpleNamespace(mv_registry=SimpleNamespace(get=lambda _id: None))

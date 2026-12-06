@@ -33,7 +33,7 @@ from provisa.vector.embed_fn import (
     EmbedRefused,
     RowEmbed,
     embed_rows,
-    fold,
+    fold_tree,
     mentions,
 )
 from provisa.vector.registry import VectorModel, VectorModelError, VectorModelRegistry
@@ -64,6 +64,15 @@ def _registry(*models: VectorModel) -> VectorModelRegistry:
     return VectorModelRegistry(list(models) or [_MINI])
 
 
+async def fold(sql: str, registry: Any, provider_for: Any):
+    """:func:`fold_tree` of the statement ``sql``, parsed here as it enters (REQ-913)."""
+    return await fold_tree(sqlglot.parse_one(sql, read="postgres"), registry, provider_for)
+
+
+def _sql(folded) -> str:
+    return folded.tree.sql(dialect="postgres")
+
+
 async def test_a_literal_text_is_embedded_once_with_the_statement():
     provider = _Provider()
     folded = await fold(
@@ -71,8 +80,8 @@ async def test_a_literal_text_is_embedded_once_with_the_statement():
         _registry(),
         lambda _m: provider,
     )
-    assert "embed" not in folded.sql.lower()
-    assert "CAST(ARRAY[6.0, 1.0, 0.0] AS REAL[])" in folded.sql
+    assert "embed" not in _sql(folded).lower()
+    assert "CAST(ARRAY[6.0, 1.0, 0.0] AS REAL[])" in _sql(folded)
     assert provider.batches == [["refund"]]
     assert folded.rows == ()
 
@@ -81,7 +90,7 @@ async def test_a_text_of_rows_is_a_select_list_item_embedded_once_the_rows_are_r
     folded = await fold(
         "SELECT id, embed('mini', subject) AS vec FROM tickets", _registry(), lambda _m: _Provider()
     )
-    assert folded.sql == "SELECT id, subject AS vec FROM tickets"
+    assert _sql(folded) == "SELECT id, subject AS vec FROM tickets"
     assert folded.rows == (RowEmbed(position=1, name="vec", model="mini"),)
 
 
@@ -89,7 +98,7 @@ async def test_an_unnamed_select_list_embed_keeps_its_column_name():
     folded = await fold(
         "SELECT embed('mini', subject) FROM tickets", _registry(), lambda _m: _Provider()
     )
-    assert folded.sql == "SELECT subject AS embed FROM tickets"
+    assert _sql(folded) == "SELECT subject AS embed FROM tickets"
 
 
 @pytest.mark.parametrize(

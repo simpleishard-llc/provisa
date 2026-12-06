@@ -54,6 +54,11 @@ def _governed(sql: str, gov: GovernanceContext | None = None) -> str:
     return apply_governance(sql, gov or _gov())
 
 
+def _tree(sql: str) -> sqlglot.exp.Expr:
+    """The governed statement as the pipeline hands it on: a tree (REQ-913)."""
+    return sqlglot.parse_one(sql, read="postgres")
+
+
 # --- 1. governed with the statement -----------------------------------------------------------
 
 
@@ -151,15 +156,19 @@ async def test_bound_values_become_vectors_of_the_model():  # REQ-429, REQ-430
         "SELECT id FROM docs WHERE id = $1 ORDER BY cosine_similarity(vec, $2) DESC"
     )
     provider = _Provider([0.5, 0.5, 0.0])
-    assert await similarity.bind_query_vectors(governed, [7, [1, 0, 0]], _REGISTRY) == [
+    assert await similarity.bind_tree_query_vectors(_tree(governed), [7, [1, 0, 0]], _REGISTRY) == [
         7,
         "[1.0, 0.0, 0.0]",
     ]
-    assert await similarity.bind_query_vectors(governed, [7, "[0, 1, 0]"], _REGISTRY) == [
+    assert await similarity.bind_tree_query_vectors(
+        _tree(governed), [7, "[0, 1, 0]"], _REGISTRY
+    ) == [
         7,
         "[0.0, 1.0, 0.0]",
     ]
-    bound = await similarity.bind_query_vectors(governed, [7, "comfy"], _REGISTRY, provider)
+    bound = await similarity.bind_tree_query_vectors(
+        _tree(governed), [7, "comfy"], _REGISTRY, provider
+    )
     assert bound == [7, "[0.5, 0.5, 0.0]"] and provider.texts == ["comfy"]
 
 
@@ -167,9 +176,9 @@ async def test_bound_values_become_vectors_of_the_model():  # REQ-429, REQ-430
 async def test_a_bound_vector_of_other_dimensions_or_type_is_refused():
     governed = _governed("SELECT cosine_similarity(vec, $1) FROM docs")
     with pytest.raises(SimilarityRefused, match="2 dimensions"):
-        await similarity.bind_query_vectors(governed, [[1, 0]], _REGISTRY)
+        await similarity.bind_tree_query_vectors(_tree(governed), [[1, 0]], _REGISTRY)
     with pytest.raises(SimilarityRefused, match="must be a vector or a text"):
-        await similarity.bind_query_vectors(governed, [42], _REGISTRY)
+        await similarity.bind_tree_query_vectors(_tree(governed), [42], _REGISTRY)
 
 
 # --- 4. lowered to the terminal -----------------------------------------------------------------

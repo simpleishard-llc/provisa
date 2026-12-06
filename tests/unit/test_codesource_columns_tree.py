@@ -81,10 +81,11 @@ def test_a_stage_is_built_on_the_tree_parsing_only_the_statement_where_it_enters
     staged = stage(tree, TRANSFORMS, _admit)
     assert staged is not None
     (step,) = staged.stages
-    assert step.body == (
+    assert step.body_tree.sql(dialect="postgres") == (
         "SELECT id, region, ENRICH(note) FROM t WHERE t.tenant = 'a' AND region = 'EU'"
     )
-    assert step.key_read == (
+    assert step.key_read_tree is not None
+    assert step.key_read_tree.sql(dialect="postgres") == (
         "SELECT DISTINCT o.customer_id FROM orders AS o WHERE o.total > 100 AND o.tenant = 'a'"
     )
 
@@ -95,12 +96,12 @@ def test_a_stage_restricted_to_its_keys_is_built_on_the_tree(parses):
     assert staged is not None
     (step,) = staged.stages
     parses.ban()
-    assert step.restricted([7, 9]) == (
+    assert step.restricted([7, 9]).sql(dialect="postgres") == (
         "SELECT id, region, ENRICH(note) FROM t WHERE (t.tenant = 'a' AND region = 'EU') "
         "AND id IN (7, 9)"
     )
-    assert step.restricted(["x'y"]).endswith("AND id IN ('x''y')")
-    assert step.restricted([]).endswith("AND region = 'EU') AND FALSE")
+    assert step.restricted(["x'y"]).sql(dialect="postgres").endswith("AND id IN ('x''y')")
+    assert step.restricted([]).sql(dialect="postgres").endswith("AND region = 'EU') AND FALSE")
 
 
 def test_the_transforms_a_statement_calls_are_read_from_its_tree(parses):

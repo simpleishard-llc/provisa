@@ -40,7 +40,6 @@ from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from typing import Literal
 
-import sqlglot
 import sqlglot.expressions as exp
 
 #: When a restricting condition's values are known.
@@ -279,8 +278,7 @@ class Stage:
     ``body_tree`` is its read: the CTE's statement (the CTEs before it that it reads kept with it),
     each condition known in advance pushed in. With a ``key_read_tree`` -- the other side of its
     join, read first -- its read is restricted to the keys that yields (:meth:`restricted`). Each
-    is a tree, built and changed as one (REQ-913); :attr:`body` and :attr:`key_read` are their
-    PostgreSQL renderings, the reads the pipeline routes."""
+    is a tree, built and changed as one, and the pipeline routes it as one (REQ-913)."""
 
     cte: str
     table: str
@@ -289,16 +287,8 @@ class Stage:
     key_column: exp.Expr | None
     classified: Classified
 
-    @property
-    def body(self) -> str:
-        return self.body_tree.sql(dialect="postgres")
-
-    @property
-    def key_read(self) -> str | None:
-        return None if self.key_read_tree is None else self.key_read_tree.sql(dialect="postgres")
-
-    def restricted(self, keys: list) -> str:
-        """``body`` restricted to the rows whose key column is one of ``keys``."""
+    def restricted(self, keys: list) -> exp.Select:
+        """A copy of ``body_tree`` restricted to the rows whose key column is one of ``keys``."""
         from provisa.compiler.sql_literals import literal_expr
 
         assert self.key_column is not None
@@ -307,16 +297,17 @@ class Stage:
             if keys
             else exp.false()
         )
-        return self.body_tree.copy().where(condition, copy=False).sql(dialect="postgres")
+        return self.body_tree.copy().where(condition, copy=False)
 
 
 @dataclass(frozen=True)
 class Staged:
     """A statement whose CTEs holding a transform are staged: each stage in the CTEs' order, and
-    the statement as it then runs, each staged CTE read from its table."""
+    the statement as it then runs (``outer_tree``, REQ-913), each staged CTE read from its
+    table."""
 
     stages: tuple[Stage, ...]
-    outer: str
+    outer_tree: exp.Select
 
 
 def _calls_in(select: exp.Select, by_name: Mapping[str, str]) -> list[exp.Anonymous]:
@@ -371,11 +362,10 @@ def _rename(tree: exp.Expr, tables: Mapping[str, str]) -> None:
         table.set("alias", exp.TableAlias(this=exp.to_identifier(alias)))
 
 
-def own_params(sql: str, params: list) -> tuple[str, list]:
-    """``sql`` -- one read of a staged statement -- with only the statement's parameters
-    (``params``, bound ``$1``..``$n``) it uses, renumbered ``$1``..``$k`` in their order, and their
-    values: a source's driver is given exactly the parameters its statement names."""
-    tree = sqlglot.parse_one(sql, read="postgres")
+def own_params(tree: exp.Expr, params: list) -> tuple[exp.Expr, list]:  # REQ-913
+    """``tree`` -- one read of a staged statement -- with only the statement's parameters
+    (``params``, bound ``$1``..``$n``) it uses, renumbered ``$1``..``$k`` in their order, in place,
+    and their values: a source's driver is given exactly the parameters its statement names."""
     named = [
         p
         for p in tree.find_all(exp.Parameter)
@@ -383,11 +373,11 @@ def own_params(sql: str, params: list) -> tuple[str, list]:
     ]
     used = sorted({int(p.this.this) for p in named})
     if not used:
-        return sql, []
+        return tree, []
     number = {n: i + 1 for i, n in enumerate(used)}
     for p in named:
         p.set("this", exp.Literal.number(number[int(p.this.this)]))
-    return tree.sql(dialect="postgres"), [params[n - 1] for n in used]
+    return tree, [params[n - 1] for n in used]
 
 
 def _holding(tree: exp.Expr, by_name: Mapping[str, str]) -> dict[str, list[exp.Anonymous]]:
@@ -477,7 +467,7 @@ def stage(
     left = [c for c in outer.args["with_"].expressions if c.alias not in holding]
     outer.set("with_", exp.With(expressions=left) if left else None)
     _rename(outer, tables)
-    return Staged(tuple(stages), outer.sql(dialect="postgres"))
+    return Staged(tuple(stages), outer)
 
 
 # -- a stage's columns, typed from the model ------------------------------------------------------
@@ -526,17 +516,15 @@ def _select_type(
 
 
 def stage_columns(
-    sql: str,
+    tree: exp.Select,
     table_types: Callable[[str], Mapping[str, str] | None],
     transforms: Mapping[str, dict],
 ) -> list[tuple[str, str]]:
-    """Each column a stage's read ``sql`` gives, with the type the model declares for it
+    """Each column a stage's read ``tree`` (read, never changed: REQ-913) gives, with the type the model declares for it
     (REQ-2131): a transform's outputs as it declares them, an input column as the table it reads
     declares it (``table_types``: by ``schema.table`` or a landed stage's name, its columns'
     types), a CAST as its type. A stage is landed as these, so an empty one is an empty table of
     them. A column the model types no way is refused by name."""
-    tree = sqlglot.parse_one(sql, read="postgres")
-    assert isinstance(tree, exp.Select)
     by_name = {name.lower(): name for name in transforms}
     with_ = tree.args.get("with_")
     ctes = {

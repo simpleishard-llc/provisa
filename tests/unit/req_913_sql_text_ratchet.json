@@ -1,7 +1,4 @@
 [
-["provisa/codesource/columns_fold.py", "fold", "parse-text", 1, "ast913-codesource-columns-fold"],
-["provisa/codesource/columns_stage.py", "own_params", "parse-text", 1, "ast913-codesource-columns-stage"],
-["provisa/codesource/columns_stage.py", "stage_columns", "parse-text", 1, "ast913-codesource-columns-stage"],
 ["provisa/compiler/sql_rewrite.py", "fold_catalog_into_schema", "parse-text", 1, "ast-one-expression"],
 ["provisa/compiler/view_expand.py", "parse_marked", "parse-text", 2, "ast-one-expression"],
 ["provisa/executor/direct.py", "execute_direct", "regex-read", 1, "ast-text-decisions"],
@@ -61,7 +58,6 @@
 ["provisa/pgwire/_pipeline.py", "_merged_rows", "reparse", 1, "ast-one-expression"],
 ["provisa/pgwire/_pipeline.py", "_pk_bounds_inputs", "parse-text", 1, "ast-one-expression"],
 ["provisa/pgwire/_pipeline.py", "_resolve_session_settings", "parse-text", 1, "ast-one-expression"],
-["provisa/pgwire/_pipeline.py", "_run_staged.read", "parse-text", 1, "ast-one-expression"],
 ["provisa/pgwire/_pipeline.py", "_run_two_step", "fstring", 1, "ast-pipeline-builders"],
 ["provisa/pgwire/_pipeline.py", "_run_two_step", "reparse", 1, "ast-one-expression"],
 ["provisa/pgwire/_pipeline.py", "_two_step_write", "parse-text", 1, "ast-one-expression"],
@@ -113,7 +109,5 @@
 ["provisa/pgwire/temp_exec.py", "landed_type", "fstring", 1, "ast-pipeline-builders"],
 ["provisa/transpiler/pg_ranges.py", "_Rewrite._subdiff", "concat", 3, "ast-forms-templates"],
 ["provisa/transpiler/pg_ranges.py", "_Writer.any", "concat", 1, "ast-forms-templates"],
-["provisa/transpiler/polyfill/ported.py", "duckdb_form", "parse-text", 1, "ast-forms-templates"],
-["provisa/vector/embed_fn.py", "fold", "parse-text", 1, "ast-vector-trees"],
-["provisa/vector/similarity.py", "bind_query_vectors", "parse-text", 1, "ast-vector-trees"]
+["provisa/transpiler/polyfill/ported.py", "duckdb_form", "parse-text", 1, "ast-forms-templates"]
 ]
