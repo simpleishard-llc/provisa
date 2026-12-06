@@ -1217,7 +1217,27 @@ async def test_a_term_holding_a_value_column_is_refused_as_a_class_naming_it(
         assert held == sorted([*_PET_ROWS, "__derived__.m.owners.pet"])
         listed = await glossary_router.list_class_tables(_request(), pet)
         [row] = [t for t in listed if t["table_id"] == pets]
-        assert row == {"table_id": pets, "keyed": True, "blocking": ["__derived__.m.owners.pet"]}
+        assert row == {
+            "table_id": pets,
+            "keyed": True,
+            "groundable": False,
+            "blocking": [{"table_id": await _id_of("owners"), "column_name": "pet"}],
+        }
+        # REQ-2152: a caller not served owners.pet is told pets is blocked, and by no column
+        owners = await _id_of("owners")
+
+        class _Reader:
+            def column(self, table_id: int, column: "str | None") -> bool:
+                return (table_id, column) != (owners, "pet")
+
+        with monkeypatch.context() as m:
+            m.setattr("provisa.api.admin.read_rights.reader_for_request", lambda request: _Reader())
+            [row] = [
+                t
+                for t in await glossary_router.list_class_tables(_request(), pet)
+                if t["table_id"] == pets
+            ]
+        assert (row["groundable"], row["blocking"]) == (False, [])
         with pytest.raises(ApiError) as err:
             await _ground(pet, pets)
         assert (err.value.status_code, err.value.code) == (409, "glossary.term_is_property")
@@ -1245,9 +1265,10 @@ async def test_a_term_whose_columns_all_refer_to_a_tables_rows_is_grounded_in_it
         listed = {
             t["table_id"]: t for t in await glossary_router.list_class_tables(_request(), pet)
         }
-        assert listed[pets] == {"table_id": pets, "keyed": True, "blocking": []}
+        assert listed[pets] == {"table_id": pets, "keyed": True, "groundable": True, "blocking": []}
         # none of them refers to a visit's row
-        assert listed[visits] == {"table_id": visits, "keyed": True, "blocking": _PET_ROWS}
+        assert listed[visits]["groundable"] is False
+        assert [await _address_of(c) for c in listed[visits]["blocking"]] == _PET_ROWS
         await _ground(pet, pets)
         async with db.acquire() as conn:
             assert await _class_of(conn, "pets") == "pet"
@@ -1256,6 +1277,27 @@ async def test_a_term_whose_columns_all_refer_to_a_tables_rows_is_grounded_in_it
         assert held == sorted([*_PET_ROWS, "__derived__.m.pet_companions.companion_pet_id"])
         async with db.acquire() as conn:
             assert (await glossary_repo.get_term_by_ref(conn, owners, "pet"))["id"] == favourite
+
+
+async def _id_of(table: str) -> int:
+    from provisa.api.admin.glossary_router import _pool
+
+    async with (await _pool()).acquire() as conn:
+        return await _table_id(conn, table)
+
+
+async def _address_of(column: dict) -> str:
+    from provisa.api.admin.glossary_router import _pool
+
+    async with (await _pool()).acquire() as conn:
+        row = (
+            await conn.execute_core(
+                select(registered_tables.c.table_name).where(
+                    registered_tables.c.id == column["table_id"]
+                )
+            )
+        ).fetchone()
+    return f"__derived__.m.{row.table_name}.{column['column_name']}"
 
 
 async def _refs(conn, term_id: int) -> list[dict]:

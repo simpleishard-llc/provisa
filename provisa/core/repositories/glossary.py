@@ -2854,10 +2854,22 @@ async def _term_table_ids(conn: "Connection", term_id: int) -> set[int]:
 async def _non_key_refs(
     conn: "Connection", term_id: int, *, also_grounding: "Iterable[int]" = ()
 ) -> list[str]:
+    """The column refs ``term_id`` holds that a Class may not (:func:`_non_key_columns`), as
+    source.schema.table.column."""
+    return [
+        address
+        for _, _, address in await _non_key_columns(conn, term_id, also_grounding=also_grounding)
+    ]
+
+
+async def _non_key_columns(
+    conn: "Connection", term_id: int, *, also_grounding: "Iterable[int]" = ()
+) -> list[tuple[int, str, str]]:
     """The column refs ``term_id`` holds that a Class may not (REQ-2141): every ref but the names
     it holds (:func:`_class_targets`, REQ-1387 amended 2026-12-01) and the key
     refs that target it -- its tables' primary keys (with ``also_grounding``, the tables it is
-    about to ground) and the foreign keys referring to them. As source.schema.table.column."""
+    about to ground) and the foreign keys referring to them. Each as its table id, its column and
+    its source.schema.table.column address."""
     assume = dict.fromkeys(also_grounding, term_id)
     rows = (
         await conn.execute_core(
@@ -2877,7 +2889,7 @@ async def _non_key_refs(
         if r.table_id not in targets:
             targets[r.table_id] = await _class_targets(conn, r.table_id, assume=assume)
         if targets[r.table_id].get(r.column_name) != term_id:
-            out.append(f"{_address(r)}.{r.column_name}")
+            out.append((r.table_id, r.column_name, f"{_address(r)}.{r.column_name}"))
     return out
 
 
@@ -2903,24 +2915,30 @@ async def refuse_class_on_property(conn: "Connection", term_id: int, table_id: i
 async def class_tables(conn: "Connection", term_id: int) -> list[dict]:
     """For each registered table, whether ``term_id`` can be its Class (REQ-2141 amended
     2026-12-05, "a term with row-reference columns can be grounded in a table"): ``keyed``, the
-    table has a key, declared or inferred; ``blocking``, the columns the term holds that do not
-    refer to the table's rows (:func:`_non_key_refs`), as source.schema.table.column. The term can
-    be the table's Class when it is keyed and nothing blocks."""
+    table has a key, declared or inferred; ``blocking``, each column the term holds that does not
+    refer to the table's rows (:func:`_non_key_columns`), as its ``table_id`` and
+    ``column_name``. The term can be the table's Class when it is keyed and nothing blocks."""
     if not await term_exists(conn, term_id):
         raise TermNotFound(f"term {term_id} not found")
     rows = (
         await conn.execute_core(select(registered_tables.c.id).order_by(*_TABLE_ADDRESS[:3]))
     ).fetchall()
-    # Grounding a table only ever turns a ref's target into the term, so a ref placed on the term
-    # with no table assumed blocks no table, and a term with no other ref is blocked by none.
-    held = await _non_key_refs(conn, term_id)
+    # Grounding a table only ever turns a ref's target into the term, so a term holding nothing a
+    # Class may not, with no table assumed, is blocked by no table.
+    held = await _non_key_columns(conn, term_id)
     out = []
     for r in rows:
         keyed = bool(await table_key(conn, r.id))
         blocking = (
-            await _non_key_refs(conn, term_id, also_grounding=(r.id,)) if keyed and held else []
+            await _non_key_columns(conn, term_id, also_grounding=(r.id,)) if keyed and held else []
         )
-        out.append({"table_id": r.id, "keyed": keyed, "blocking": blocking})
+        out.append(
+            {
+                "table_id": r.id,
+                "keyed": keyed,
+                "blocking": [{"table_id": t, "column_name": c} for t, c, _ in blocking],
+            }
+        )
     return out
 
 
