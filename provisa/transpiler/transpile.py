@@ -26,6 +26,7 @@ from sqlglot.dialects.postgres import Postgres
 from provisa.core.pg_error import MARK, raising
 from provisa.transpiler import (
     clickhouse_case_fold,
+    dialects,
     function_macros,
     opengauss_bytea_like,
     opengauss_regexp,
@@ -36,6 +37,7 @@ from provisa.transpiler import (
     pg_held_types,
     pg_money,
     pg_syntax,
+    sqlglot_ext,
     zoned_instants,
 )
 from provisa.transpiler.bind_style import BindStyle, BoundStatement, bound_text
@@ -900,16 +902,18 @@ def duckdb_statement(pg_sql: str) -> exp.Expr:  # REQ-913
     return sqlglot.parse_one(pg_sql, read=DuckDBInput)
 
 
-class DuckDBInput(Postgres):
+class DuckDBInput(dialects.Postgres):
     """PostgreSQL as a statement for DuckDB is read: to_char and to_hex as the calls they are
     (to_char.CallsKept, pg_functions' _HexKept), which DuckDB's forms of them read."""
 
-    class Parser(Postgres.Parser):
-        FUNCTIONS = {
-            **Postgres.Parser.FUNCTIONS,
-            "TO_CHAR": lambda args: exp.Anonymous(this="to_char", expressions=args),
-            "TO_HEX": lambda args: exp.Anonymous(this="to_hex", expressions=args),
-        }
+    Parser = sqlglot_ext.DuckDBInputParser
+
+
+sqlglot_ext.DuckDBInputParser.FUNCTIONS = {
+    **Postgres.Parser.FUNCTIONS,
+    "TO_CHAR": lambda args: exp.Anonymous(this="to_char", expressions=args),
+    "TO_HEX": lambda args: exp.Anonymous(this="to_hex", expressions=args),
+}
 
 
 #: What a statement may cast or hold that pg_literals.postgres_literals_tree writes.

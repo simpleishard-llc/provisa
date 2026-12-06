@@ -38,18 +38,21 @@ import sqlglot
 import sqlglot.expressions as exp
 from sqlglot.dialects.postgres import Postgres
 
+from provisa.transpiler import dialects, sqlglot_ext
 from provisa.transpiler.form_templates import decimal
 from provisa.transpiler.pg_literals import text_literal, values_cast
 
 
-class CallsKept(Postgres):
+class CallsKept(dialects.Postgres):
     """PostgreSQL, with to_char read as the call it is (not sqlglot's TimeToStr)."""
 
-    class Parser(Postgres.Parser):
-        FUNCTIONS = {
-            **Postgres.Parser.FUNCTIONS,
-            "TO_CHAR": lambda args: exp.Anonymous(this="to_char", expressions=args),
-        }
+    Parser = sqlglot_ext.CallsKeptParser
+
+
+sqlglot_ext.CallsKeptParser.FUNCTIONS = {
+    **Postgres.Parser.FUNCTIONS,
+    "TO_CHAR": lambda args: exp.Anonymous(this="to_char", expressions=args),
+}
 
 
 class ElementRefused(NotImplementedError):

@@ -33,7 +33,7 @@ from sqlglot.dialects.postgres import Postgres
 from sqlglot.errors import TokenError
 from sqlglot.tokens import TokenType
 
-from provisa.transpiler import function_macros, pg_syntax, pg_xml
+from provisa.transpiler import dialects, function_macros, pg_syntax, pg_xml, sqlglot_ext
 from provisa.transpiler.form_templates import decimal, fill, raised
 from provisa.transpiler.pg_forms_types import REFUSED
 from provisa.transpiler.pg_literals import postgres_literals_tree, text_literal
@@ -1354,14 +1354,16 @@ _TO_HEX = re.compile(r"\"?\bto_hex\"?\s*\(", re.IGNORECASE)
 _SPECIAL_LITERAL = re.compile(r"\bB'[01]*'|\bU&'", re.IGNORECASE)
 
 
-class _HexKept(Postgres):
+class _HexKept(dialects.Postgres):
     """PostgreSQL, with to_hex read as the call it is (not sqlglot's HEX of any value)."""
 
-    class Parser(Postgres.Parser):
-        FUNCTIONS = {
-            **Postgres.Parser.FUNCTIONS,
-            "TO_HEX": lambda args: exp.Anonymous(this="to_hex", expressions=args),
-        }
+    Parser = sqlglot_ext.HexKeptParser
+
+
+sqlglot_ext.HexKeptParser.FUNCTIONS = {
+    **Postgres.Parser.FUNCTIONS,
+    "TO_HEX": lambda args: exp.Anonymous(this="to_hex", expressions=args),
+}
 
 
 #: PostgreSQL's calls sqlglot reads as syntax of its own, and the form DuckDB's engine has of each.
