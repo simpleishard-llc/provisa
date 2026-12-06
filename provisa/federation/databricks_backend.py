@@ -68,8 +68,10 @@ class DatabricksBackend(NativeEngineBackend):
         redirect.ensure_results_bucket_sync(config)
         target = result_sink.new_target(config)
         runtime = self._runtime_for(state)
-        physical_sql, params = runtime_args(self.bound_physical(physical, values))
-        _ = runtime.run_sync(result_sink.databricks_insert(physical_sql, target), params).rows
+        insert = self.bound_physical(
+            physical, values, wrap=lambda t: result_sink.databricks_insert(t, target)
+        )
+        _ = runtime.run_sync(*runtime_args(insert)).rows
         counted = runtime.run_sync(result_sink.databricks_count(target), None).rows
         return {"s3_prefix": target.s3_prefix, "row_count": int(counted[0][0])}
 

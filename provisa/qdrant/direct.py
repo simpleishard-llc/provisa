@@ -47,7 +47,7 @@ from typing import Any
 import sqlglot
 from sqlglot import exp
 
-from provisa.transpiler.bind_style import DOLLAR, BoundStatement
+from provisa.transpiler.bind_style import TREE, BoundStatement
 from provisa.compiler.governed_relation import inline
 from provisa.executor.drivers.base import DirectDriver
 from provisa.executor.result import QueryResult
@@ -547,7 +547,7 @@ class QdrantDriver(DirectDriver):  # REQ-2000
 
     #: REQ-913: the statement written in PostgreSQL's ``$N``, the values a list; read here as
     #: the Qdrant calls it states.
-    bind_style = DOLLAR
+    bind_style = TREE
 
     def __init__(self) -> None:
         self._source_id: str | None = None
@@ -623,9 +623,8 @@ class QdrantDriver(DirectDriver):  # REQ-2000
         return None
 
     async def execute(self, statement: BoundStatement) -> QueryResult:
-        text, *values = statement.args(self.bind_style)
-        params = list(values[0]) if values else None
-        tree = sqlglot.parse_one(text, read="postgres")
+        # The statement's own tree copy (REQ-913): read as it is, never parsed from its text.
+        tree, params = statement.read_tree(self.bind_style)
         if isinstance(tree, exp.Insert):
             return await self._insert(tree, params)
         if isinstance(tree, exp.Update):

@@ -27,6 +27,7 @@ pytest.importorskip("duckdb")
 from provisa.core.models import DeltaConfig  # noqa: E402
 from provisa.executor.result import QueryResult  # noqa: E402
 from provisa.federation import delta as _delta  # noqa: E402
+from tests.bound_statements import Binds  # noqa: E402
 
 _COLS = [
     ("id", "integer"),
@@ -47,16 +48,17 @@ class _FakeEngine:
         self.last_sql: str | None = None
         self.last_params: list | None = None
 
-    async def execute_native(self, source_pools, source_id, sql, params):  # noqa: ANN001
-        if sql.strip().upper().startswith("SELECT MAX"):
+    async def execute_native(self, source_pools, source_id, statement):  # noqa: ANN001
+        if statement.text.strip().upper().startswith("SELECT MAX"):
             return QueryResult(rows=[(self._max_wm,)], column_names=["m"])
-        self.last_sql = sql
-        self.last_params = params
+        self.last_sql = statement.text
+        self.last_params = list(statement.values)
         return QueryResult(rows=self._delta_rows, column_names=_NAMES)
 
 
 def _ctx(store: Path):
-    state = SimpleNamespace(source_pools=object())
+    # A PostgreSQL source's pool: the statement lowered for it, written for psycopg (%(pN)s).
+    state = SimpleNamespace(source_pools=Binds("postgresql"))
     source = SimpleNamespace(id="pg")
     table = SimpleNamespace(
         table_name="orders",
@@ -119,7 +121,7 @@ def test_delta_upserts_tombstones_and_advances_the_cursor():
         assert cursor == 2  # max(updated_at)
         assert e1.last_params == [0]
         assert e1.last_sql is not None
-        assert '"updated_at" > $1' in e1.last_sql and 'ORDER BY "updated_at"' in e1.last_sql
+        assert '"updated_at" > %(p1)s' in e1.last_sql and 'ORDER BY "updated_at"' in e1.last_sql
         assert _store_rows(store) == {1: 10, 2: 20}
 
         # Second delta: id=2 updated (upsert), id=1 tombstoned (deleted). One transaction.

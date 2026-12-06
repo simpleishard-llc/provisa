@@ -25,6 +25,8 @@ lands nothing for that node and logs; it never fabricates an empty snapshot).
 
 from __future__ import annotations
 
+import sqlglot.expressions as exp
+
 from provisa.transpiler.bind_style import BoundStatement
 
 from provisa.security.sandbox_egress import pinned_source
@@ -38,7 +40,7 @@ from provisa.federation.execution_auth import system_auth
 
 from typing import Any
 
-from provisa.compiler.sql_literals import sql_literal
+from provisa.compiler.sql_literals import literal_expr
 
 # A source type whose "current rows" are fetched by calling its adapter or loader, not by an engine
 # SQL scan, says so in its descriptor (``adapter_fetch``, REQ-2251): an API, a mailbox, log files, a
@@ -72,18 +74,18 @@ AdapterLoader = Any  # Callable[[source, table], Awaitable[list[dict]]] — a pe
 AdapterKeyedLoader = Any
 
 
-def _projection(table: Any, dialect_of: Callable[[], str | None]) -> str:
-    """The select list that reads ``table``'s rows from its source (REQ-1965): ``*`` for a table
-    with no natively nested or subtyped column -- the table as it is, and the dialect is not
-    asked for -- otherwise each column by name, a natively array, struct or map one as the JSON
-    the backend that runs the read produces, and a subtyped one in its subtype's own form
+def _projection_nodes(table: Any, dialect_of: Callable[[], str | None]) -> list[exp.Expr]:
+    """The select list that reads ``table``'s rows from its source (REQ-1965), as nodes: ``*``
+    for a table with no natively nested or subtyped column -- the table as it is, and the dialect
+    is not asked for -- otherwise each column by name, a natively array, struct or map one as the
+    JSON the backend that runs the read produces, and a subtyped one in its subtype's own form
     (REQ-2171, ``native_json.source_projection``)."""
     from provisa.federation.commit_time import SOURCE_COMMITTED_AT
 
     # REQ-1163: the commit time is the landing's, never a column of the source.
     own = [c for c in table.columns if c.name != SOURCE_COMMITTED_AT]
     if not any(getattr(c, "native_type", None) or getattr(c, "subtype", None) for c in own):
-        return "*"
+        return [exp.Star()]
     from provisa.transpiler.native_json import source_projection
 
     dialect = dialect_of()
@@ -92,8 +94,17 @@ def _projection(table: Any, dialect_of: Callable[[], str | None]) -> str:
             f"{table.schema_name}.{table.table_name} has a natively nested or subtyped column "
             "and its source has no SQL dialect to read it in"
         )
-    # The select list's nodes, written in the dialect the read is sent in.
-    return ", ".join(node.sql(dialect=dialect) for node in source_projection(own, dialect))
+    return list(source_projection(own, dialect))
+
+
+def _projection(table: Any, dialect_of: Callable[[], str | None]) -> str:
+    """:func:`_projection_nodes` written in the dialect the read is sent in, for the engine's
+    table source (``replica_source.EngineTableSource``), which takes its select list as text."""
+    nodes = _projection_nodes(table, dialect_of)
+    if isinstance(nodes[0], exp.Star):
+        return "*"
+    dialect = dialect_of()
+    return ", ".join(node.sql(dialect=dialect) for node in nodes)
 
 
 _COMMITTED = "source_committed_at"  # federation/commit_time.SOURCE_COMMITTED_AT
@@ -111,29 +122,81 @@ async def engine_table_rows(engine: Any, source: Any, table: Any) -> list[dict]:
     from provisa.compiler.naming import source_to_catalog
 
     catalog = source_to_catalog(source.id)
-    ref = f'"{catalog}"."{table.schema_name}"."{table.table_name}"'
     # REQ-1965: a natively array/struct/map column is landed as JSON the engine produces.
-    projection = _projection(table, lambda: engine.dialect)
-    sql = f"SELECT {projection} FROM {ref}"
+    tree: exp.Expr = exp.select(*_projection_nodes(table, lambda: engine.dialect)).from_(
+        exp.table_(table.table_name, db=table.schema_name, catalog=catalog, quoted=True)
+    )
     if not engine.engine.catalog_qualified:
         # An engine whose SQL names no catalog (pg: PostgreSQL has no cross-database reference)
         # reads the table at its folded name, as every statement it runs does (#269, REQ-1730).
-        from provisa.compiler.sql_rewrite import fold_catalog_into_schema
+        from provisa.compiler.sql_rewrite import catalog_folded_into_schema
 
-        sql = fold_catalog_into_schema(sql)
-    result = await engine.execute_engine(sql, authorization=system_auth("source row load"))
+        tree = catalog_folded_into_schema(tree)
+    # REQ-913: built as a tree and written for the engine's driver at the one render.
+    result = await engine.execute_engine(
+        engine.bound(tree, []), authorization=system_auth("source row load")
+    )
     return [dict(zip(result.column_names, row)) for row in result.rows]
 
 
-def direct_relation(table: Any, dialect: str | None) -> str:
+def direct_relation(table: Any, dialect: str | None) -> exp.Table:
     """``table`` as its source's own driver names it. A SQLite file has one schema: the schema a
     table is registered under is the model's grouping, so it is named by the table alone, quoted
     (a registered name may be a reserved word), as :func:`make_sqlite_loader` reads it."""
-    import sqlglot.expressions as exp
-
     if dialect == "sqlite":
-        return exp.to_identifier(table.table_name, quoted=True).sql(dialect=dialect)
-    return exp.table_(table.table_name, db=table.schema_name).sql(dialect=dialect)
+        return exp.table_(table.table_name, quoted=True)
+    return exp.table_(table.table_name, db=table.schema_name)
+
+
+def _source_dialect(pools: Any, source_id: str) -> str:
+    """The dialect the source's driver is written for: the pool's, as every DIRECT read is."""
+    dialect = pools.dialect_for(source_id)
+    if dialect is None:
+        raise KeyError(f"source {source_id!r} has no driver in the source pool")
+    return dialect
+
+
+def direct_statement(
+    pools: Any,
+    source_id: str,
+    tree: exp.Expr,
+    values: list[Any] | None = None,
+) -> BoundStatement:
+    """REQ-913: a read built as a tree in its source's own dialect (:func:`_source_dialect`),
+    written for the source's driver with ``values`` at the one render."""
+    from provisa.transpiler.transpile import Lowered
+
+    return Lowered(tree, _source_dialect(pools, source_id)).bound(
+        pools.bind_style(source_id), values or []
+    )
+
+
+def _no_commit_time() -> exp.Expr:
+    """``CAST(NULL AS TIMESTAMP) AS source_committed_at``: a row read with no change event to
+    take a commit time from."""
+    return exp.alias_(exp.cast(exp.null(), exp.DataType.build("TIMESTAMP")), _COMMITTED)
+
+
+def _direct_landing_read(
+    pools: Any, source: Any, table: Any, committed_at: exp.Expr | None
+) -> BoundStatement:
+    """The read that lands ``table`` from its source's own driver, as a tree written for that
+    driver (REQ-913): its select list (REQ-1965) and, when ``committed_at`` is given, that
+    select item as the landing's commit time (REQ-1163), over the table as the driver names it,
+    under its landing filter (REQ-2062, its names quoted)."""
+    from provisa.core import landing_filter
+
+    dialect = _source_dialect(pools, source.id)
+    items = _projection_nodes(table, lambda: dialect)
+    if committed_at is not None:
+        items = [*items, committed_at]
+    tree = exp.select(*items).from_(direct_relation(table, dialect))
+    predicate = landing_filter.predicate(table)
+    if predicate is not None:
+        for name in predicate.find_all(exp.Identifier):
+            name.set("quoted", True)
+        tree = tree.where(predicate)
+    return direct_statement(pools, source.id, tree)
 
 
 def make_floored_direct_loader(state: Any, engine: Any) -> AdapterLoader:  # REQ-030, REQ-1141
@@ -154,38 +217,42 @@ def make_floored_direct_loader(state: Any, engine: Any) -> AdapterLoader:  # REQ
     async def _load(source: Any, table: Any) -> list[dict]:
         if floor_setting(source) is None and engine_attaches(engine, reach_type(source, engine)):
             return await engine_table_rows(engine, source, table)
-        dialect = state.source_dialects[source.id] or None
-        relation = direct_relation(table, dialect)
+        pools = state.source_pools
+        dialect = _source_dialect(pools, source.id)
         # REQ-1965: a natively array/struct/map column is landed as JSON the source produces.
-        projection = _projection(table, lambda: dialect)
-        sql = f"SELECT {projection} FROM {relation}"
+        tree = exp.select(*_projection_nodes(table, lambda: dialect)).from_(
+            direct_relation(table, dialect)
+        )
         result = await engine.execute_native(
-            state.source_pools, source.id, BoundStatement.native(sql)
+            pools, source.id, direct_statement(pools, source.id, tree)
         )
         return [dict(zip(result.column_names, row)) for row in result.rows]
 
     return _load
 
 
-def direct_keyed_sql(
-    table: Any, pk_columns: list[str], keys: list[tuple[Any, ...]], dialect: str | None
-) -> str:
-    """``SELECT * FROM <schema>.<table> WHERE <key> IN (...)`` naming exactly ``keys`` in the
-    source's own ``dialect`` -- identifiers quoted and values rendered by that dialect, never a
-    range."""
-    import sqlglot.expressions as exp
-
+def _pk_in(pk_columns: list[str], keys: list[tuple[Any, ...]]) -> exp.In:
+    """``"pk" IN (...)`` (single-column key) or ``("pk1", "pk2") IN ((...), ...)`` (composite)
+    naming exactly ``keys`` -- never a range, never unbounded -- each key value a literal node
+    (``sql_literals.literal_expr``), written by the dialect of the one render. The keys are the
+    statement's own literals, not values sent beside it: a keyed fetch names up to millions of
+    keys, past any driver's limit on bound values."""
     if len(pk_columns) == 1:
         target: exp.Expr = exp.column(pk_columns[0], quoted=True)
-        values = [exp.convert(k[0]) for k in keys]
+        values: list[exp.Expr] = [literal_expr(k[0]) for k in keys]
     else:
         target = exp.Tuple(expressions=[exp.column(c, quoted=True) for c in pk_columns])
-        values = [exp.Tuple(expressions=[exp.convert(v) for v in k]) for k in keys]
+        values = [exp.Tuple(expressions=[literal_expr(v) for v in k]) for k in keys]
+    return exp.In(this=target, expressions=values)
+
+
+def direct_keyed_select(table: Any, pk_columns: list[str], keys: list[tuple[Any, ...]]) -> exp.Expr:
+    """``SELECT * FROM <schema>.<table> WHERE <key> IN (...)`` naming exactly ``keys``, as a
+    tree (:func:`_pk_in`), written in the source's own dialect at the one render."""
     return (
         exp.select("*")
         .from_(exp.table_(table.table_name, db=table.schema_name, quoted=True))
-        .where(exp.In(this=target, expressions=values))
-        .sql(dialect=dialect)
+        .where(_pk_in(pk_columns, keys))
     )
 
 
@@ -199,9 +266,10 @@ def make_direct_keyed_loader(state: Any, engine: Any) -> AdapterKeyedLoader:  # 
     ) -> list[dict]:
         if not keys:
             return []
-        sql = direct_keyed_sql(table, pk_columns, keys, state.source_dialects[source.id] or None)
+        pools = state.source_pools
+        tree = direct_keyed_select(table, pk_columns, keys)
         result = await engine.execute_native(
-            state.source_pools, source.id, BoundStatement.native(sql)
+            pools, source.id, direct_statement(pools, source.id, tree)
         )
         return [dict(zip(result.column_names, row)) for row in result.rows]
 
@@ -313,16 +381,9 @@ class SourceRowLoader:
             ):
                 # REQ-1163: PostgreSQL's commit time of each row is read by the source's own driver,
                 # whatever the engine: an engine's attach of the table cannot see its xmin.
-                dialect = state.source_dialects[source.id] or None
-                relation = direct_relation(table, dialect)
-                committed_at = source_expression(source).sql(
-                    dialect=dialect, normalize_functions=False
-                )
-                projection = f"{_projection(table, lambda: dialect)}, {committed_at}"
-                sql = f"SELECT {projection} FROM {relation}{landing_where(table, lambda: dialect)}"
+                statement = _direct_landing_read(pools, source, table, source_expression(source))
                 return DirectTableSource(
-                    lambda: open_direct_stream(pools, source.id, BoundStatement.native(sql)),
-                    columns,
+                    lambda: open_direct_stream(pools, source.id, statement), columns
                 )
         if (
             floor_setting(source) is not None
@@ -332,16 +393,12 @@ class SourceRowLoader:
             and pools.has(source.id)
             and pools.supports_stream(source.id)
         ):
-            dialect = state.source_dialects[source.id] or None
-            relation = direct_relation(table, dialect)
-            # REQ-1965: a natively array/struct/map column is copied as JSON the source produces.
-            projection = _projection(table, lambda: dialect)
-            if carries:
-                # A copy of the row has no change event to take a commit time from: empty.
-                projection += f", CAST(NULL AS TIMESTAMP) AS {_COMMITTED}"
-            sql = f"SELECT {projection} FROM {relation}{landing_where(table, lambda: dialect)}"
+            # A copy of the row has no change event to take a commit time from: empty.
+            statement = _direct_landing_read(
+                pools, source, table, _no_commit_time() if carries else None
+            )
             return DirectTableSource(
-                lambda: open_direct_stream(pools, source.id, BoundStatement.native(sql)), columns
+                lambda: open_direct_stream(pools, source.id, statement), columns
             )
         loader = (
             self._adapter_loaders.get(stype)
@@ -430,17 +487,21 @@ class SourceRowLoader:
         from provisa.compiler.naming import source_to_catalog
 
         catalog = source_to_catalog(source.id)
-        ref = f'"{catalog}"."{table.schema_name}"."{table.table_name}"'
-        where = _pk_in_clause(pk_columns, keys, self._engine.dialect)
+        where: exp.Expr = _pk_in(pk_columns, keys)
         if admit is not None:
             import sqlglot
 
-            rule = sqlglot.parse_one(admit, read="postgres").sql(dialect=self._engine.dialect)
-            where = f"({where}) AND ({rule})"
-        projection = _projection(table, lambda: self._engine.dialect)  # REQ-1965
-        result = await self._engine.execute_engine(
-            f"SELECT {projection} FROM {ref} WHERE {where}",
-            authorization=system_auth("source row load"),
+            # REQ-913: the region's rule, PostgreSQL text read once, joins the key match as a node.
+            where = exp.and_(where, sqlglot.parse_one(admit, read="postgres"))
+        engine = self._engine
+        tree = (
+            exp.select(*_projection_nodes(table, lambda: engine.dialect))  # REQ-1965
+            .from_(exp.table_(table.table_name, db=table.schema_name, catalog=catalog, quoted=True))
+            .where(where)
+        )
+        # REQ-913: built as a tree and written for the engine's driver at the one render.
+        result = await engine.execute_engine(
+            engine.bound(tree, []), authorization=system_auth("source row load")
         )
         return [dict(zip(result.column_names, row)) for row in result.rows]
 
@@ -467,19 +528,6 @@ class SourceRowLoader:
         return pa.Table.from_pylist(
             await self.load_keys(source, table, pk_columns, keys, admit=admit)
         )
-
-
-def _pk_in_clause(pk_columns: list[str], keys: list[tuple[Any, ...]], dialect: str) -> str:
-    """A ``col IN (...)`` (single-column PK) or ``(col1, col2) IN ((...), (...))`` (composite PK)
-    predicate naming exactly ``keys`` -- never a range, never unbounded. Each key value is a
-    literal of ``dialect`` (the engine the statement runs on), by the dialect's one rule."""
-    if len(pk_columns) == 1:
-        col = pk_columns[0]
-        values = ", ".join(sql_literal(k[0], dialect) for k in keys)
-        return f'"{col}" IN ({values})'
-    cols = ", ".join(f'"{c}"' for c in pk_columns)
-    tuples = ", ".join("(" + ", ".join(sql_literal(v, dialect) for v in key) + ")" for key in keys)
-    return f"({cols}) IN ({tuples})"
 
 
 def _whole(source: Any, table: Any, rows: list[dict], cut: Any) -> list[dict]:
@@ -1291,6 +1339,25 @@ def make_redis_keyed_loader() -> AdapterKeyedLoader:
     return _load
 
 
+def _clickhouse_statement(
+    driver: Any,
+    names: list[str],
+    table: Any,
+    where: exp.Expr | None = None,
+    values: list[Any] | None = None,
+) -> BoundStatement:
+    """``SELECT <names> FROM "<table>" [WHERE <where>]`` as a tree, written for the ClickHouse
+    driver with ``values`` (``$1`` first) at the one render (REQ-913)."""
+    from provisa.transpiler.transpile import Lowered
+
+    tree = exp.select(*(exp.column(n, quoted=True) for n in names)).from_(
+        exp.table_(table.table_name, quoted=True)
+    )
+    if where is not None:
+        tree = tree.where(where)
+    return Lowered(tree, "clickhouse").bound(driver.bind_style, values or [])
+
+
 def make_clickhouse_loader() -> AdapterLoader:
     """Build the ClickHouse row-fetch (REQ-1730 gap): the table's registered data columns,
     SELECTed from ``<database>.<table>`` over the same ``ClickHouseDriver`` (HTTP via
@@ -1323,10 +1390,7 @@ def make_clickhouse_loader() -> AdapterLoader:
             resolve_secrets(getattr(source, "password", "") or "", credential=True),
         )
         try:
-            cols = ", ".join(f'"{n}"' for n in names)
-            result = await driver.execute(
-                BoundStatement.native(f'SELECT {cols} FROM "{table.table_name}"')
-            )
+            result = await driver.execute(_clickhouse_statement(driver, names, table))
             return [dict(zip(result.column_names, row)) for row in result.rows]
         finally:
             await driver.close()
@@ -1334,8 +1398,7 @@ def make_clickhouse_loader() -> AdapterLoader:
     def _replica_source(source: Any, table: Any, columns: list[tuple[str, str]]) -> Any:
         from provisa.federation.replica_source import ArrowStreamSource
 
-        cols = ", ".join(f'"{name}"' for name, _ in columns)
-        sql = f'SELECT {cols} FROM "{table.table_name}"'
+        names = [name for name, _ in columns]
 
         async def _open() -> Any:
             # A driver of its own for the stream, opened here and closed when the stream ends.
@@ -1348,7 +1411,8 @@ def make_clickhouse_loader() -> AdapterLoader:
                 getattr(source, "username", None) or "default",
                 resolve_secrets(getattr(source, "password", "") or "", credential=True),
             )
-            return (lambda: driver.iter_arrow_batches(sql)), driver.close
+            statement = _clickhouse_statement(driver, names, table)
+            return (lambda: driver.iter_arrow_batches(statement)), driver.close
 
         return ArrowStreamSource(_open)
 
@@ -1403,10 +1467,9 @@ def make_clickhouse_keyed_arrow_loader() -> AdapterKeyedLoader:
             resolve_secrets(getattr(source, "password", "") or "", credential=True),
         )
         try:
-            cols = ", ".join(f'"{n}"' for n in names)
             parts = [
                 await driver.execute_arrow(
-                    f'SELECT {cols} FROM "{table.table_name}" WHERE {where}', bound
+                    _clickhouse_statement(driver, names, table, where, bound)
                 )
                 for where, bound in _pk_in_clauses_within(
                     pk_columns, keys, _CLICKHOUSE_MAX_IN_CLAUSE_CHARS
@@ -1448,22 +1511,23 @@ _CLICKHOUSE_MAX_IN_CLAUSE_CHARS = 200_000
 
 def _bound_in_clause(
     pk_columns: list[str], keys: list[tuple[Any, ...]]
-) -> tuple[str, dict[str, Any]]:
-    """``_pk_in_clause`` with each key value a ``%(kN)s`` placeholder, and the values by name: the
-    driver binds them, escaping each for the source, so no value is written into the text."""
-    bound: dict[str, Any] = {}
+) -> tuple[exp.Expr, list[Any]]:
+    """:func:`_pk_in` with each key value a parameter node (``$1`` first), and the values in
+    order: the driver binds them, escaping each for the source, so no value is written into the
+    text (REQ-913)."""
+    bound: list[Any] = []
 
-    def _slot(value: Any) -> str:
-        name = f"k{len(bound) + 1}"
-        bound[name] = value
-        return f"%({name})s"
+    def _slot(value: Any) -> exp.Expr:
+        bound.append(value)
+        return exp.Parameter(this=exp.Literal.number(len(bound)))
 
     if len(pk_columns) == 1:
-        values = ", ".join(_slot(k[0]) for k in keys)
-        return f'"{pk_columns[0]}" IN ({values})', bound
-    cols = ", ".join(f'"{c}"' for c in pk_columns)
-    tuples = ", ".join("(" + ", ".join(_slot(v) for v in key) + ")" for key in keys)
-    return f"({cols}) IN ({tuples})", bound
+        target: exp.Expr = exp.column(pk_columns[0], quoted=True)
+        values = [_slot(k[0]) for k in keys]
+    else:
+        target = exp.Tuple(expressions=[exp.column(c, quoted=True) for c in pk_columns])
+        values = [exp.Tuple(expressions=[_slot(v) for v in key]) for key in keys]
+    return exp.In(this=target, expressions=values), bound
 
 
 def _bound_chars(value: Any) -> int:
@@ -1476,28 +1540,35 @@ def _bound_chars(value: Any) -> int:
 
 def _pk_in_clauses_within(
     pk_columns: list[str], keys: list[tuple[Any, ...]], max_chars: int
-) -> list[tuple[str, dict[str, Any]]]:
+) -> list[tuple[exp.Expr, list[Any]]]:
     """Predicates that together name exactly ``keys``, each key once, each rendering to at most
     ``max_chars``. A run of three or more consecutive integers of a single-column key is one
     ``BETWEEN`` -- over integers it names exactly the run's members -- and the rest are
     ``_bound_in_clause`` batches. Confirmed live: large_federated_join's 1..1M order_id keys as IN
     batches were 35 statements of ~200 KB whose parameter-comment scan alone took ~20s; as a
     run they are one statement."""
-    clauses: list[tuple[str, dict[str, Any]]] = []
+    clauses: list[tuple[exp.Expr, list[Any]]] = []
     if len(pk_columns) == 1 and keys and all(type(k[0]) is int for k in keys):
         runs, singles = _integer_runs(sorted({k[0] for k in keys}))
         col = pk_columns[0]
-        between = [f'"{col}" BETWEEN {lo} AND {hi}' for lo, hi in runs]
-        part: list[str] = []
+        part: list[exp.Expr] = []
         size = 0
-        for b in between:
-            if part and size + len(b) + 4 > max_chars:
-                clauses.append(("(" + " OR ".join(part) + ")", {}))
+        for lo, hi in runs:
+            # Written '"col" BETWEEN lo AND hi': its length, without writing it.
+            chars = len(col) + len(str(lo)) + len(str(hi)) + 16
+            if part and size + chars + 4 > max_chars:
+                clauses.append((exp.paren(exp.or_(*part)), []))
                 part, size = [], 0
-            part.append(b)
-            size += len(b) + 4
+            part.append(
+                exp.Between(
+                    this=exp.column(col, quoted=True),
+                    low=exp.Literal.number(lo),
+                    high=exp.Literal.number(hi),
+                )
+            )
+            size += chars + 4
         if part:
-            clauses.append(("(" + " OR ".join(part) + ")", {}))
+            clauses.append((exp.paren(exp.or_(*part)), []))
         keys = [(v,) for v in singles]
     batch: list[tuple[Any, ...]] = []
     size = 0

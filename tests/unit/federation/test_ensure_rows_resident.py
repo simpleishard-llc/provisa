@@ -486,13 +486,19 @@ async def test_the_engine_fetch_carries_the_admission_predicate_in_its_own_diale
     class _Engine:
         dialect = "duckdb"
 
-        async def execute_engine(self, sql, *, authorization):
-            sent.append(sql)
+        def bound(self, physical, values, wrap=None):
+            from tests.bound_statements import physical_bound
+
+            return physical_bound(physical, values, self.dialect)
+
+        async def execute_engine(self, statement, *, authorization):
+            sent.append(statement.text)
             return types.SimpleNamespace(column_names=["id"], rows=[(2,)])
 
     loader = SourceRowLoader(_Engine())
     rows = await loader.load_keys(_source(), _table(), ["id"], [(1,), (2,)], admit="home = 'us'")
     assert rows == [{"id": 2}]
     assert sent == [
-        'SELECT * FROM "pg1"."public"."orders" WHERE ("id" IN (1, 2)) AND (home = \'us\')'
+        # REQ-913: the key match and the region's rule AND-ed as nodes, written once.
+        'SELECT * FROM "pg1"."public"."orders" WHERE "id" IN (1, 2) AND home = \'us\''
     ]

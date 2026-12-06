@@ -24,9 +24,6 @@ untyped for the administrator to finish.
 
 from __future__ import annotations
 
-from provisa.transpiler.bind_style import BoundStatement
-from provisa.compiler.sql_literals import sql_literal
-
 from typing import Any
 
 from provisa.api.admin.introspect import native_column_typings
@@ -45,14 +42,12 @@ from provisa.security.rights import ORG_ADMIN_ROLE
 
 _SQL_KINDS = {"postgresql", "mysql"}
 
+# REQ-913: authored once in PostgreSQL SQL, lowered for the source and written for its driver
+# with the schema and table as values.
 _COLUMNS_SQL = (
     "SELECT column_name, data_type FROM information_schema.columns "
-    "WHERE table_schema = %s AND table_name = %s ORDER BY ordinal_position"
+    "WHERE table_schema = $1 AND table_name = $2 ORDER BY ordinal_position"
 )
-
-
-def _quote(value: str, dialect: str) -> str:
-    return sql_literal(value, dialect)
 
 
 async def _discover(pool: Any, source: Source, schema: str, table: str) -> dict[str, ColumnTyping]:
@@ -63,11 +58,7 @@ async def _discover(pool: Any, source: Source, schema: str, table: str) -> dict[
     if kind == "postgresql":
         typings = await native_column_typings(source.id, kind, schema, table, pool)
         return dict(typings or [])
-    dialect = source.dialect or "postgres"
-    result = await pool.execute(
-        source.id,
-        BoundStatement.native(_COLUMNS_SQL % (_quote(schema, dialect), _quote(table, dialect))),
-    )
+    result = await pool.execute(source.id, pool.bound(source.id, _COLUMNS_SQL, [schema, table]))
     found: dict[str, ColumnTyping] = {}
     for name, native in result.rows:
         typing = column_typing(str(native), kind)
@@ -200,7 +191,7 @@ _FUNCTION_SQL = (
     "JOIN pg_type rt ON rt.oid = p.prorettype "
     "LEFT JOIN pg_class rc ON rc.oid = rt.typrelid "
     "LEFT JOIN pg_namespace rn ON rn.oid = rc.relnamespace "
-    "WHERE n.nspname = %s AND p.proname = %s"
+    "WHERE n.nspname = $1 AND p.proname = $2"
 )
 
 
@@ -210,12 +201,7 @@ async def _discover_function(
     """A tracked function as the command it is, its arguments and the table it returns read from
     the database's catalog: Hasura tracks a function returning rows of a tracked table."""
     sid, schema, name = pending["source_id"], pending["schema_name"], pending["name"]
-    result = await pool.execute(
-        sid,
-        BoundStatement.native(
-            _FUNCTION_SQL % (_quote(schema, "postgres"), _quote(name, "postgres"))
-        ),
-    )
+    result = await pool.execute(sid, pool.bound(sid, _FUNCTION_SQL, [schema, name]))
     rows = list(result.rows)
     if len(rows) != 1:
         collector.warn(

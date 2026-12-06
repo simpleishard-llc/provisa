@@ -2153,6 +2153,62 @@
       "realcustomersLeiAnswer": {
         "title": "按 LEI 或按名称关联",
         "description": "每条 CRM 记录及其解析到的客户。HSBC Bank USA, N.A. 和 Nike 带有 LEI，因此即使 HSBC 的名称不同，各自也与 GLEIF 记录精确关联，得分 1。State Street Corporation 没有 LEI：它按名称与 GLEIF 记录关联。Tailspin Toys 不在任何 GLEIF 摘录中，仍只是 CRM 的记录。"
+      },
+      "gleifScenario": {
+        "title": "谁拥有谁",
+        "description": "GLEIF(全球法人机构识别编码体系)为每个法人机构分配一个 LEI,并记录哪个机构合并哪个机构。本演示从 AskAmerica 的政府数据中实时读取全部内容:不向 Provisa 复制任何数据。"
+      },
+      "gleifEntities": {
+        "title": "每个 LEI 一个节点",
+        "description": "GLEIF 登记的每个法人机构(约 350 万个)在这里是一行,在图中是一个节点。"
+      },
+      "gleifParents": {
+        "title": "所有权边",
+        "description": "每一行是一个子公司及其母公司:直接母公司,或位于集团顶端的最终母公司。"
+      },
+      "gleifParentOf": {
+        "title": "遍历所有权",
+        "description": "这个关系沿直接母公司的边从母公司走到子公司,因此 Cypher 可以沿控股公司链追溯到任意深度。"
+      },
+      "gleifPollyCount": {
+        "title": "GLEIF 有多大?",
+        "description": "Polly 统计法人机构和企业集团(下面有机构的最终母公司)的数量,并显示它运行的 SQL。它的回答在构建演示时生成,并随演示一起保存。"
+      },
+      "gleifPollyLargest": {
+        "title": "最大的集团",
+        "description": "接下来,哪些最终母公司的子公司最多。大型银行位居榜首。"
+      },
+      "gleifPollyTree": {
+        "title": "一个集团的树",
+        "description": "Polly 绘制 HSBC Holdings plc 的所有权树,从控股公司经过每一层中间控股公司直到子公司。"
+      },
+      "gleifPollyShared": {
+        "title": "同一母公司下的姐妹公司",
+        "description": "哪些机构与 HSBC Bank USA 拥有同一个最终母公司:HSBC 集团中的每个机构,无论在链条中多深。"
+      },
+      "gleifFamilyGraph": {
+        "title": "以图呈现的集团",
+        "description": "整个图无法绘制,因此这个 Cypher 查询从 HSBC Holdings plc 沿 PARENT_OF 遍历:几百个机构,最多七层,实时读取。"
+      },
+      "gleifFamiliesSql": {
+        "title": "用 SQL 查看所有集团",
+        "description": "同样的集团用 SQL 表示:每个最终母公司,以及有多少机构将其报告为本集团的顶端。"
+      },
+      "gleifAliases": {
+        "title": "各来源的每种写法",
+        "description": "每一行是 SEC、FEC、专利、卫生、环境、能源、交通或财政数据中写出的一个组织名称，附带它匹配的 GLEIF LEI 和一个分数。GLEIF 是规范来源，这些写法是它的别名；分数低于 0.85 表示没有可信的匹配。"
+      },
+      "gleifRollup": {
+        "title": "一个母公司贯穿政府数据",
+        "description": "SEC、专利和 FEC 记录中提到的 Alphabet Inc. 家族：每个别名连接到它的 LEI，再汇总到最终母公司，因此 Google LLC 和 Verily 都计入 Alphabet。实时读取。"
+      },
+      "gleifExample": {
+        "title": "用 GraphQL 给出答案",
+        "description": "再次列出最大的集团,作为对集团视图的 GraphQL 查询。"
+      },
+      "gleifRecap": {
+        "title": "您看到了什么",
+        "description": "一个包含数百万机构的公共登记库,无需复制即以图的形式提供:一个实时读取的数据源,一个用于遍历所有权的关系,以及 Polly、Cypher、SQL 和 GraphQL 中的答案。"
       }
     },
     "status": {
@@ -2298,6 +2354,10 @@
       "realcustomers": {
         "title": "真正的客户",
         "summary": "CRM、账单和支持系统各自保存客户记录；关系、术语和实体将它们解析为您真正拥有的客户。"
+      },
+      "gleif": {
+        "title": "GLEIF 中谁拥有谁",
+        "summary": "全球法人机构之间谁拥有谁?从政府数据实时读取整个 GLEIF,呈现为 Cypher 图:最大的企业集团和一个集团的所有权树,通过 Polly 提问。"
       }
     }
   }

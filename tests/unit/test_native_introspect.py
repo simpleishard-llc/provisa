@@ -38,6 +38,7 @@ def _pool(rows: list[tuple], kind: str | None = None) -> MagicMock:
     if kind is not None:
         binds = Binds(kind)
         pool.bind_style = binds.bind_style
+        pool.dialect_for = binds.dialect_for
         pool.lowered = binds.lowered
         pool.bound = binds.bound
         pool.authored = binds.authored
@@ -207,7 +208,7 @@ async def test_native_schemas_openapi():
 
 @pytest.mark.asyncio
 async def test_native_schemas_postgresql():
-    pool = _pool([("pet_store",)])
+    pool = _pool([("pet_store",)], "postgresql")
     result = await native_schemas("src", "postgresql", pool, _no_conn())
     assert result == ["pet_store"]
 
@@ -220,7 +221,7 @@ async def test_native_schemas_no_driver_returns_none():
 
 @pytest.mark.asyncio
 async def test_native_schemas_mysql():
-    pool = _pool([("mydb",), ("information_schema",), ("mysql",), ("sys",)])
+    pool = _pool([("mydb",), ("information_schema",), ("mysql",), ("sys",)], "mysql")
     result = await native_schemas("src", "mysql", pool, _no_conn())
     assert result == ["mydb"]
 
@@ -240,7 +241,7 @@ async def test_native_schemas_unknown_type_returns_none():
 
 @pytest.mark.asyncio
 async def test_native_schemas_trino():
-    pool = _pool([("tiny",), ("information_schema",)])
+    pool = _pool([("tiny",), ("information_schema",)], "trino")
     result = await native_schemas("src", "trino", pool, _no_conn())
     assert result == ["tiny"]
 
@@ -253,7 +254,7 @@ async def test_native_schemas_trino_no_driver_returns_none():
 
 @pytest.mark.asyncio
 async def test_native_tables_trino():
-    pool = _pool([("nation",), ("orders",)])
+    pool = _pool([("nation",), ("orders",)], "trino")
     result = await native_tables("src", "trino", "tiny", pool, _no_conn(), None)
     assert result is not None
     assert [t.name for t in result] == ["nation", "orders"]
@@ -261,7 +262,7 @@ async def test_native_tables_trino():
 
 @pytest.mark.asyncio
 async def test_native_columns_trino():
-    pool = _pool([("nationkey", "bigint"), ("name", "varchar(25)")])
+    pool = _pool([("nationkey", "bigint"), ("name", "varchar(25)")], "trino")
     result = await native_columns("src", "trino", "tiny", "nation", pool)
     assert result == [("nationkey", "bigint"), ("name", "varchar(25)")]
 
@@ -277,7 +278,8 @@ async def test_native_columns_lists_postgresql_through_its_own_driver():
         [
             ("id", "integer", "int4", "integer", "b"),
             ("label", "character varying", "varchar", "character varying(40)", "b"),
-        ]
+        ],
+        "postgresql",
     )
     result = await native_columns("src", "postgresql", "public", "widgets", pool)
     assert result == [("id", "integer"), ("label", "text")]
@@ -329,7 +331,7 @@ async def test_native_columns_mysql():
 
 @pytest.mark.asyncio
 async def test_native_columns_mariadb():
-    pool = _pool([("id", "int")])
+    pool = _pool([("id", "int")], "mariadb")
     result = await native_columns("src", "mariadb", "verify_db", "widgets", pool)
     assert result == [("id", "int")]
 
@@ -351,7 +353,7 @@ async def test_native_columns_mysql_no_driver_returns_none():
 
 @pytest.mark.asyncio
 async def test_native_schemas_tidb():
-    pool = _pool([("mydb",), ("information_schema",), ("mysql",), ("sys",)])
+    pool = _pool([("mydb",), ("information_schema",), ("mysql",), ("sys",)], "tidb")
     result = await native_schemas("src", "tidb", pool, _no_conn())
     assert result == ["mydb"]
 
@@ -387,11 +389,11 @@ async def test_native_schemas_saphana_excludes_system_schemas_in_sql():
     # The exclusion runs in the SQL text (a NOT IN clause), not a Python-side filter — this pool
     # mock doesn't execute SQL, so it's given only what a real HANA's SYS.SCHEMAS would already
     # have filtered, and the assertion is on the generated query text, not a re-filtered result.
-    pool = _pool([("SYSTEM",), ("MYAPP",)])
+    pool = _pool([("SYSTEM",), ("MYAPP",)], "saphana")
     result = await native_schemas("src", "saphana", pool, _no_conn())
     assert result == ["SYSTEM", "MYAPP"]
     query = _sent(pool).text
-    assert "SYS.SCHEMAS" in query
+    assert '"SYS"."SCHEMAS"' in query  # the saphana dialect quotes every name
     assert "'SYS'" in query and "'PUBLIC'" in query
 
 
@@ -431,7 +433,7 @@ async def test_native_columns_duckdb_scoped_to_current_database():
     result = await native_columns("src", "duckdb", "main", "widgets", pool)
     assert result == [("id", "int"), ("name", "varchar")]
     statement = _sent(pool)
-    assert "current_database()" in statement.text
+    assert "CURRENT_DATABASE()" in statement.text
     assert statement.parameters == ["main", "widgets"]
 
 
@@ -552,7 +554,7 @@ async def test_native_tables_no_driver_returns_none():
 
 @pytest.mark.asyncio
 async def test_native_tables_postgresql():
-    pool = _pool([("orders", "Customer orders"), ("pets", None)])
+    pool = _pool([("orders", "Customer orders"), ("pets", None)], "postgresql")
     result = await native_tables("src", "postgresql", "public", pool, _no_conn(), MagicMock())
     assert result is not None
     assert len(result) == 2
@@ -823,7 +825,8 @@ async def test_native_columns_pg_wire_family_reports_ir_types(source_type):
             ("price", "double precision", "float8", "double precision", "b"),
             ("seen_at", "timestamp without time zone", "timestamp", None, None),
             ("opens", "time without time zone", "time", None, None),
-        ]
+        ],
+        source_type,
     )
     result = await native_columns("src", source_type, "public", "widgets", pool)
     assert result == [

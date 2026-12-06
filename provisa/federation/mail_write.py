@@ -40,10 +40,9 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, cast
 
-import sqlglot
 from sqlglot import exp
 
-from provisa.transpiler.bind_style import DOLLAR, BoundStatement
+from provisa.transpiler.bind_style import TREE, BoundStatement
 from provisa.core import canonical_mail as cm
 from provisa.executor.drivers.base import DirectDriver
 from provisa.executor.result import QueryResult
@@ -205,9 +204,9 @@ class MailWriteDriver(DirectDriver):
     one account (an async context manager); ``accounts`` answers the source's accounts now;
     ``provider`` is ``canonical_mail.GOOGLE`` or ``MICROSOFT``."""
 
-    #: REQ-913: the statement written in PostgreSQL's ``$N``, the values a list; read here as
-    #: the writes it states.
-    bind_style = DOLLAR
+    #: REQ-913: the statement read as its tree (each parameter a ``$N`` node, the values a
+    #: list), never as rendered text: the writes it states are read from the tree.
+    bind_style = TREE
 
     def __init__(
         self,
@@ -231,9 +230,7 @@ class MailWriteDriver(DirectDriver):
         self._connected = False
 
     async def execute(self, statement: BoundStatement) -> QueryResult:
-        text, *values = statement.args(self.bind_style)
-        params = list(values[0]) if values else None
-        tree = sqlglot.parse_one(text, read="postgres")
+        tree, params = statement.read_tree(self.bind_style)
         if isinstance(tree, exp.Insert):
             count = await self._insert(tree, params)
         elif isinstance(tree, exp.Update):
