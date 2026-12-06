@@ -203,14 +203,14 @@ async def _embed(text: str, model_id: str, registry: Any, provider: Any) -> list
     return await vectorize_text(text, registry.get(model_id), provider)
 
 
-async def embed_text_queries(governed_sql: str, registry: Any, provider: Any = None) -> str:
-    """``governed_sql`` with each text literal query embedded by its column's model (REQ-430).
-    The text is part of the statement, so the vector is too: it is kept with the governed
-    statement."""
-    if not mentions(governed_sql):
-        return governed_sql
-    tree = sqlglot.parse_one(governed_sql, read="postgres")
-    changed = False
+async def embed_text_queries(
+    tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    registry: Any,
+    provider: Any = None,
+) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]  # REQ-913
+    """The governed statement ``tree`` with each text literal query embedded by its column's model
+    (REQ-430), in place: ``tree`` itself is returned. The text is part of the statement, so the
+    vector is too: it is kept with the governed statement."""
     for call in _governed_calls(tree):
         col, query, model, dims = call.expressions
         if not (isinstance(query, exp.Literal) and query.is_string):
@@ -220,8 +220,7 @@ async def embed_text_queries(governed_sql: str, registry: Any, provider: Any = N
         vector = await _embed(query.this, model.this, registry, provider)
         _check_dimensions(vector, model.this, int(dims.this))
         call.set("expressions", [col, exp.Literal.string(_vector_text(vector)), model, dims])
-        changed = True
-    return tree.sql(dialect="postgres") if changed else governed_sql
+    return tree
 
 
 async def bind_query_vectors(

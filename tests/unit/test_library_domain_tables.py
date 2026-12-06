@@ -35,6 +35,7 @@ from provisa.api.errors import ApiError
 from provisa.compiler.stage2 import GovernanceContext
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.core.schema_org import domains, registered_tables, sources
+from provisa.compiler.view_expand import statement_tree
 from provisa.mv.view_read import semantic_statement, statement_as_read
 from provisa.reference_library import domain_tables, library
 
@@ -471,9 +472,12 @@ def test_an_owned_table_is_read_as_the_domains_table_with_nothing_of_meta_judged
     )
     assert "meta." not in governed and "meta." not in validated
     touched = statement_as_read(
-        "SELECT body FROM library_sections__a", stored, _state(owned=True), _reader()
+        statement_tree("SELECT body FROM library_sections__a"),
+        stored,
+        _state(owned=True),
+        _reader(),
     )
-    assert "meta." not in touched
+    assert "meta." not in touched.sql(dialect="postgres")
 
 
 def test_a_stored_view_not_owned_is_judged_on_what_it_reads():

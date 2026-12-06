@@ -137,9 +137,12 @@ class _Provider:
 async def test_a_text_literal_is_embedded_once_with_the_statement():  # REQ-430
     governed = _governed("SELECT id, cosine_similarity(vec, 'red shoes') AS s FROM docs")
     provider = _Provider([0.0, 1.0, 0.0])
-    out = await similarity.embed_text_queries(governed, _REGISTRY, provider)
+    tree = sqlglot.parse_one(governed, read="postgres")
+    out = await similarity.embed_text_queries(tree, _REGISTRY, provider)
     assert provider.texts == ["red shoes"]
-    assert "'[0.0, 1.0, 0.0]', 'mini', 3" in out
+    # REQ-913: the governed tree goes in and is the tree that comes out, changed in place.
+    assert out is tree
+    assert "'[0.0, 1.0, 0.0]', 'mini', 3" in out.sql(dialect="postgres")
 
 
 @pytest.mark.asyncio

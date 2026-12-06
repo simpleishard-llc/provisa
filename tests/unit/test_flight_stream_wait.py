@@ -33,6 +33,7 @@ from unittest.mock import patch
 import pyarrow as pa
 import pyarrow.flight as flight
 import pytest
+import sqlglot
 
 from provisa.api.flight import stream_slots
 from provisa.api.flight.server import ProvisaFlightServer
@@ -335,7 +336,7 @@ def test_a_column_transform_plan_streams_its_answer_from_the_engine(monkeypatch)
         tier_caps=None,
         tier_plan=None,
         result_shape=None,
-        columns=Folded("SELECT id, v AS __provisa_columns_0_0 FROM t", (call,)),
+        columns=Folded(sqlglot.parse_one("SELECT id, v AS __provisa_columns_0_0 FROM t"), (call,)),
     )
     _hit, schema, batches = run_rpc(lambda: server._engine_arrow_through_cache(plan, []))
     assert schema.names == ["id", "label"]
