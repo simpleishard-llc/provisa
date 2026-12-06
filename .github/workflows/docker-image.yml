@@ -25,7 +25,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
+      # The whole history: the demo image's staging places each bundle's commit in it (REQ-2006).
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       # Pyodide from this directory, not from its CDN mid-build.
       - name: Pyodide downloads
@@ -71,3 +74,21 @@ jobs:
       # compiled and linked by the image's own C compiler.
       - name: a Rust source is prepared inside the image
         run: docker run --rm -e PROVISA_CONFIG=/app/config/provisa-install-base.yaml -i -v "$PWD/tests/fixtures/rust_source:/fixture:ro" provisa/provisa:ci python - /fixture < scripts/ci/rust_source_smoke.py
+
+      # REQ-2006: the demo image the sandbox and regions tiers run -- this app image with this
+      # commit's demo bundles baked in (docker/demo.Dockerfile). Its build verifies every bundle
+      # inside the image and fails on one this code cannot serve.
+      - uses: ./.github/actions/setup-python
+        with:
+          cache: "true"
+
+      - name: Stage this commit's demo bundles
+        run: uv run --frozen python scripts/demo_image.py stage --commit "$GITHUB_SHA" --out "$RUNNER_TEMP/demo-image"
+
+      - name: Build the demo image (linux/amd64, not pushed)
+        run: >-
+          docker build --platform linux/amd64
+          -f docker/demo.Dockerfile
+          --build-arg APP_IMAGE=provisa/provisa:ci
+          --build-context demo-bundles="$RUNNER_TEMP/demo-image"
+          -t provisa/provisa-demo:ci .
