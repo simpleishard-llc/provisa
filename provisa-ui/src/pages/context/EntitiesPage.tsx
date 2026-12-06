@@ -9,7 +9,6 @@
 // permission from the copyright holder.
 
 import { useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { Alert, Code, Stack, Table, Tabs, Text } from "@mantine/core";
@@ -41,7 +40,7 @@ import { useViewDomains } from "../../lib/viewDomains";
 import { useUrlFilter, useUrlTab } from "../../components/list/useUrlFilter";
 import { EntityEditForm } from "./EntityEditForm";
 import { EntityPanel, ScanStatus } from "./EntityPanel";
-import { EntityMap } from "../../components/graph3d/OntologyGraph";
+import { EntityMapTab } from "./EntityMapTab";
 
 /** REQ-2281 (amended 2026-12-01): the Entities page's tabs; amended 2026-12-03, the map beside the
  * list: the ontology graph flipped (EntityMap). Rule 11 (amended 2026-12-03): the Relationship
@@ -126,17 +125,6 @@ export function EntitiesPage() {
         </Stack>
       )}
     </div>
-  );
-}
-
-/** REQ-2281 (amended 2026-12-03): the map tab, opened on the entity the address names (?focus=,
- * as an entity term's link in the ontology graph opens it), every entity otherwise. */
-function EntityMapTab() {
-  const [params] = useSearchParams();
-  return (
-    <Stack mt="md" style={{ flex: 1, minHeight: 0 }} data-testid="entities-map">
-      <EntityMap focus={params.get("focus")} />
-    </Stack>
   );
 }
 
