@@ -1067,8 +1067,9 @@ services:
       - "\${PROVISA_SANDBOX_BIND_IP:-127.0.0.1}:18200-18247:18200-18247"
     volumes:
       - ${CERT_DIR}:/app/certs:ro
-      # A host directory, not a named volume: the node's demo stores sync
-      # (scripts/demo_stores_sync.sh) reads and writes demo-bundles/ under it.
+      # A host directory, not a named volume: the node's demo stores unit
+      # (packaging/linux/demo-stores/provisa-demo-stores.service) copies the demo image's bundles
+      # into demo-bundles/ under it and writes each one's stores.env there.
       - ${PROVISA_HOME}/sandbox-data:/var/lib/provisa
     environment:
       <<: *provisa_env
@@ -1110,12 +1111,11 @@ services:
       PROVISA_TELEMETRY_DIR: /var/lib/provisa/telemetry
       # Its own engine is DuckDB (each sandbox's is anyway): it never wakes a Trino shard.
       PROVISA_ENGINE: "duckdb"
-      # REQ-2049: the demos it offers. The node's sync (provisa-demo-stores units) pulls each
-      # one's bundle into demo-bundles/ and runs its stores; the tier serves the ready version
-      # and, at each sandbox opened, asks for a newer published one -- no redeploy. A demo's
-      # logs are read live from its bundle there.
+      # REQ-2049, REQ-2006: the demos it offers. The node's demo stores unit starts every demo's
+      # stores once, at the node's start and at each deploy, from the bundles baked into this
+      # image (demo-bundles/demo-image.json names each one's version); the tier serves that
+      # version. A demo's logs are read live from its bundle there.
       PROVISA_DEMO_BUNDLES: "starthere,weblogs,files,sonnets,reviews,quality,insider,testdata,datavault,profiling,vulnerabilities,agriculture,streaming,storefront,churn,provisioning,hasuramigration,insurance,worldcup,cloudpolicy,churnprod,dataroom,reproduce,opioids,pharma,groupexposure,agentdata,banksecrecy,audit,affirmation"
-      PROVISA_DEMO_REGISTRY: "https://ghcr.io/simpleishard-llc"
       PROVISA_LOGS_ALLOWED_ROOTS: /var/lib/provisa/demo-bundles
       # This tier builds the deployment's org at startup too, from the control plane, and the
       # demo config's SQLite sources resolve \${env:PROVISA_DEMO_DIR} there: without it they
@@ -1171,8 +1171,8 @@ services:
     volumes:
       - ${CERT_DIR}:/app/certs:ro
       - ${PROVISA_HOME}/sandbox-regions-data:/var/lib/provisa
-      # The demo stores sync pulls every bundle into provisa-sandbox's demo-bundles/; this tier
-      # serves its demos from there.
+      # The node's demo stores unit copies every bundle of the demo image into provisa-sandbox's
+      # demo-bundles/; this tier serves its demos from there.
       - ${PROVISA_HOME}/sandbox-data/demo-bundles:/var/lib/provisa/demo-bundles
     environment: &regions_env
       <<: *provisa_env
@@ -1188,7 +1188,6 @@ services:
       PROVISA_DATA_DIR: /var/lib/provisa
       PROVISA_ENGINE: "duckdb"
       PROVISA_DEMO_BUNDLES: "retail"
-      PROVISA_DEMO_REGISTRY: "https://ghcr.io/simpleishard-llc"
       PROVISA_LOGS_ALLOWED_ROOTS: /var/lib/provisa/demo-bundles
       PROVISA_SANDBOX_INSTANCE: "\${PROVISA_SANDBOX_INSTANCE:-}"
       PROVISA_SANDBOX_IDLE_STOP_SECONDS: "\${PROVISA_SANDBOX_IDLE_STOP_SECONDS:-}"

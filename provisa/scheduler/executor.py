@@ -69,12 +69,12 @@ def runs_in_each_region(job_id: str) -> bool:
 
 
 def _waits_for_its_stores(job_id: str) -> bool:
-    """REQ-2049: a demo template's job, while the node has its demo's stores down: it would read
-    databases that are gone, so it fires again once the next open has brought them back."""
-    from provisa.core.demo_bundles import stores_taken_down
+    """REQ-2049: a demo template's job, while the node has not started its demo's stores yet: it
+    would read databases that are not there, so it fires again once they are up."""
+    from provisa.core.demo_bundles import stores_down
 
     _name, sep, org = job_id.partition(":org_")
-    return bool(sep) and stores_taken_down(org.partition(":env_")[0])
+    return bool(sep) and stores_down(org.partition(":env_")[0])
 
 
 class BackgroundJobExecutor(BaseExecutor):

@@ -8702,8 +8702,6 @@
   "es/settings.json::settings.sandbox.ai_base_url.label": "Sandbox AI endpoint",
   "es/settings.json::settings.sandbox.ai_model.help": "The model a demo sandbox uses for Polly and every AI feature.",
   "es/settings.json::settings.sandbox.ai_model.label": "Sandbox AI model",
-  "es/settings.json::settings.sandbox.demo_stores_linger.help": "How long a demo's databases stay up after its last sandbox closes. Opened again before then, it opens at once; after it, they are stopped, and its next visitor waits while they start.",
-  "es/settings.json::settings.sandbox.demo_stores_linger.label": "Demo stores kept after use",
   "es/settings.json::settings.sandbox.disk_limit.help": "The most a demo sandbox may hold on disk: its data and its uploaded files together. A write past it is refused.",
   "es/settings.json::settings.sandbox.disk_limit.label": "Disk per demo sandbox",
   "es/settings.json::settings.sandbox.idle_ttl.help": "A demo sandbox nobody has used for this long is deleted, with everything in it.",

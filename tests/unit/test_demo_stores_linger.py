@@ -8,97 +8,85 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""REQ-2049: a demo's stores linger sandbox.demo_stores_linger seconds after its last sandbox
-closes. The tier marks the time in <name>/requested when none is left open, and marks it
-requested again while one is; the node takes the stores down once the time has passed
-(scripts/demo_stores_sync.sh, tested in test_demo_bundle_setup.py)."""
+"""REQ-2049, REQ-2006 (amended 2026-12-05): a demo's stores no longer linger after use and the tier
+asks the node for nothing. The node starts every demo's stores once, at its start and at each
+deploy, from the demo image's bundles; the tier reads the version the image's record names and
+whether that version's stores are up (its stores.env, written by scripts/demo_stores.py up-all)."""
 
-# Requirements: REQ-2049
+# Requirements: REQ-2049, REQ-2006
 
 from __future__ import annotations
 
-import time
-from contextlib import asynccontextmanager
+import json
 
 import pytest
 
 from provisa.core import demo_bundles
 
 
-class _Rows:
-    def __init__(self, rows):
-        self._rows = rows
-
-    def fetchall(self):
-        return self._rows
-
-
-class _Pool:
-    def __init__(self, open_orgs):
-        self._open = open_orgs
-
-    @asynccontextmanager
-    async def acquire(self):
-        pool = self
-
-        class _Conn:
-            async def execute_core(self, _stmt):
-                return _Rows([(org,) for org in pool._open])
-
-        yield _Conn()
-
-
 @pytest.fixture
 def bundles(tmp_path, monkeypatch):
-    from provisa.api.admin import orgs_router
-    from provisa.core import settings_registry
-
     root = tmp_path / "bundles"
-    (root / "weblogs").mkdir(parents=True)
-    (root / "weblogs" / "requested").write_text("requested\n")
+    root.mkdir()
     monkeypatch.setattr(demo_bundles, "bundles_root", lambda: root)
-    monkeypatch.setenv("PROVISA_DEMO_BUNDLES", "weblogs")
-    monkeypatch.setattr(demo_bundles, "own_demo_directory", lambda _org: None)
-    real = settings_registry.value
-    monkeypatch.setattr(
-        settings_registry,
-        "value",
-        lambda key: 1800 if key == "sandbox.demo_stores_linger" else real(key),
-    )
-
-    def open_now(orgs):
-        monkeypatch.setattr(orgs_router, "_admin_pool", lambda: _Pool(orgs))
-
-    return root / "weblogs", open_now
+    monkeypatch.setenv("PROVISA_DEMO_BUNDLES", "weblogs,files")
+    return root
 
 
-@pytest.mark.asyncio
-async def test_the_last_sandbox_closing_marks_when_its_stores_are_taken_down(bundles):
-    from provisa.api.demo_sandbox import note_in_use
-
-    demo, open_now = bundles
-    open_now([])
-    before = time.time()
-    await note_in_use("weblogs")
-    marked = (demo / "requested").read_text().strip()
-    assert marked.startswith("until ")
-    assert before + 1800 - 1 <= int(marked.removeprefix("until ")) <= time.time() + 1800
+def _record(root, demos: dict[str, str]) -> None:
+    (root / "demo-image.json").write_text(json.dumps({"commit": "a" * 40, "demos": demos}))
 
 
-@pytest.mark.asyncio
-async def test_a_sandbox_open_again_keeps_its_stores_up(bundles):
-    from provisa.api.demo_sandbox import note_in_use
-
-    demo, open_now = bundles
-    open_now([])
-    await note_in_use("weblogs")
-    open_now(["sbx0123456789ab"])
-    await note_in_use("weblogs")
-    assert (demo / "requested").read_text().strip() == "requested"
+def test_the_version_served_is_the_one_the_demo_images_record_names(bundles):
+    assert demo_bundles.image_version("weblogs") is None  # the node has not copied it in yet
+    _record(bundles, {"weblogs": "w2", "files": "f1"})
+    assert demo_bundles.image_version("weblogs") == "w2"
+    assert demo_bundles.image_version("opioids") is None  # a demo the image does not hold
 
 
-def test_the_linger_is_an_operator_setting_of_half_an_hour():
+def test_a_demos_stores_are_up_once_the_node_has_written_their_stores_env(bundles):
+    _record(bundles, {"weblogs": "w2", "files": "f1"})
+    home = bundles / "weblogs" / "w2"
+    home.mkdir(parents=True)
+    (home / "docker-compose.run.yml").write_text("services: {}\n")
+    assert not demo_bundles.stores_up("weblogs")
+    (home / "stores.env").write_text("WEBLOGS_PG_HOST=provisa-demo-stores-postgres-1\n")
+    assert demo_bundles.stores_up("weblogs")
+    # A demo running no stores of its own is up once its bundle is there.
+    (bundles / "files" / "f1").mkdir(parents=True)
+    assert demo_bundles.stores_up("files")
+
+
+def test_a_template_waits_for_its_stores_until_the_node_has_started_them(bundles):
+    _record(bundles, {"weblogs": "w2"})
+    home = bundles / "weblogs" / "w2"
+    home.mkdir(parents=True)
+    (home / "docker-compose.run.yml").write_text("services: {}\n")
+    assert demo_bundles.stores_down("sbxtplweblogs")
+    (home / "stores.env").write_text("WEBLOGS_PG_HOST=h\n")
+    assert not demo_bundles.stores_down("sbxtplweblogs")
+    assert not demo_bundles.stores_down("acme")  # no template's
+
+
+def test_the_tier_keeps_no_handshake_with_the_node():
+    """Nothing asks the node for a demo, marks one in use, or schedules its stores' end."""
+    for gone in (
+        "request",
+        "linger",
+        "hold",
+        "record_in_use",
+        "pulled_version",
+        "ready_version",
+        "signal_resumed",
+        "stores_taken_down",
+    ):
+        assert not hasattr(demo_bundles, gone), gone
+    from provisa.api import demo_sandbox
+
+    assert not hasattr(demo_sandbox, "note_in_use")
+
+
+def test_there_is_no_linger_setting():
     from provisa.core.settings_catalog_sandbox import DECLARED
 
-    (setting,) = [s for s in DECLARED if s.key == "sandbox.demo_stores_linger"]
-    assert setting.default == 1800 and setting.unit == "seconds"
+    assert "sandbox.demo_stores_linger" not in {s.key for s in DECLARED}

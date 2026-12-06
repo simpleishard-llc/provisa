@@ -766,10 +766,6 @@
         "label": "Limite de inatividade de um sandbox de demonstração",
         "help": "Um sandbox de demonstração que ninguém usou por esse tempo é excluído, com tudo o que contém."
       },
-      "demo_stores_linger": {
-        "label": "Armazenamentos da demonstração mantidos após o uso",
-        "help": "Por quanto tempo os bancos de dados de uma demonstração continuam ativos depois que seu último sandbox é fechado. Se for aberta de novo antes disso, abre na hora; depois, eles são parados e o próximo visitante espera enquanto iniciam."
-      },
       "telemetry_retention_days": {
         "label": "Registros de rastreamento das demos mantidos",
         "help": "Por quantos dias os registros de rastreamento de cada sandbox e modelo de demo (o que suas tabelas de operações relatam) são mantidos. Dias mais antigos são removidos, um dia de cada vez."

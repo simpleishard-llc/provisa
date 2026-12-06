@@ -766,10 +766,6 @@
         "label": "Limite di inattività di una sandbox demo",
         "help": "Una sandbox demo che nessuno ha usato per questo tempo viene eliminata, con tutto ciò che contiene."
       },
-      "demo_stores_linger": {
-        "label": "Archivi della demo mantenuti dopo l'uso",
-        "help": "Per quanto tempo i database di una demo restano attivi dopo la chiusura del suo ultimo sandbox. Se viene riaperta prima, si apre subito; dopo, vengono fermati e il visitatore successivo attende che si avviino."
-      },
       "telemetry_retention_days": {
         "label": "Tracce delle demo conservate",
         "help": "Per quanti giorni vengono conservate le tracce di ogni sandbox e modello demo (ciò che riportano le sue tabelle operative). I giorni più vecchi vengono rimossi, un giorno alla volta."

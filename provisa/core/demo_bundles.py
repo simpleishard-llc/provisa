@@ -457,30 +457,21 @@ def _ok(response: httpx.Response, what: str) -> None:
         raise BundleError(f"{what}: HTTP {response.status_code} {response.text[:300]}")
 
 
-# -- where a deployment's demos are (REQ-2049) ----------------------------------------------------
+# -- where a deployment's demos are (REQ-2049, REQ-2006) -------------------------------------------
 #
-# A deployment offering demos as bundles (the sandbox tier) names them in PROVISA_DEMO_BUNDLES. The
-# node pulls each bundle (scripts/demo_stores_sync.sh) and marks its version offered
-# (<name>/pulled); it starts the demo's stores only once the tier has asked for the demo since the
-# node started (<name>/requested, which the node clears when it starts, with <name>/ready): its
-# data is loaded into the node's shared stores, its stores.env written (where its stores are, and
-# the names of its data), and the version marked ready (<name>/ready) -- or, when they cannot be
-# brought up, why in <name>/failed, which a waiting visitor is answered with. The tier asks for a demo at
-# its first open, and again when the registry names a version newer than the ready one (the node
-# always pulls the latest published); it records in <name>/in-use the versions its open sandboxes
-# and template read, which the node keeps. When a demo's last sandbox closes, the tier rewrites
-# <name>/requested as the time its stores are taken down (sandbox.demo_stores_linger after the
-# close); an open before then marks it requested again, and at that time the node takes its stores
-# down and clears <name>/requested and <name>/ready, so the next open asks for it again.
+# A deployment offering demos as bundles (the sandbox and regions tiers) names them in
+# PROVISA_DEMO_BUNDLES. Their bundles are baked into the demo image the tier runs (REQ-2006, amended
+# 2026-12-05); the node's demo stores unit (packaging/linux/demo-stores/provisa-demo-stores.service)
+# copies them out of that image into the tier's bundles directory, with the image's record of each
+# demo's version (demo-image.json), at the node's start and at each deploy, then starts every
+# demo's stores from them once (scripts/demo_stores.py up-all): its data loaded into the node's
+# shared stores and its stores.env written (where its stores are, and the names of its data) once
+# they pass their check -- or, when they cannot be started, why in <name>/failed, which a waiting
+# visitor is answered with. There is no sync, timer, path unit, on-demand start or pull: the tier
+# asks the node for nothing.
 
 _PKG_NAMED = Path(__file__).resolve().parents[1] / "_config" / "demo" / "named"
 _REPO_NAMED = Path(__file__).resolve().parents[2] / "demo" / "named"
-#: Touched whenever the tier asks for a demo: the node's path unit watches this one file.
-WANTED_SIGNAL = ".wanted"
-#: Touched when a process of the tier sees its VM resume from a suspend (REQ-2006): the node's
-#: path unit runs the sync, which checks every demo store and restarts what the suspend left
-#: unhealthy (scripts/demo_stores.py heal).
-RESUMED_SIGNAL = ".resumed"
 
 
 def named_demos_dir() -> Path:
@@ -515,87 +506,47 @@ def _read(path: Path) -> str | None:
     return path.read_text().strip() or None if path.is_file() else None
 
 
-def _write(path: Path, text: str) -> None:
-    """A marker the node's sync reads, written by any of the tier's processes at once (REQ-2006):
-    each write is staged under its writer's own name and renamed over the marker atomically."""
-    from provisa.core.replaced_file import replace_with
+def image_version(name: str) -> str | None:
+    """The version of demo ``name`` the demo image holds, as the node copied its record beside the
+    bundles (provisa.core.demo_image.RECORD): the one served. None until the node has copied the
+    image's bundles at its start, and for a demo the image does not hold."""
+    import json
 
-    replace_with(path, (text + "\n").encode())
+    from provisa.core.demo_image import RECORD
 
-
-def pulled_version(name: str) -> str | None:
-    """The version of demo ``name`` the node has pulled: the one offered."""
-    return _read(bundles_root() / name / "pulled")
-
-
-def ready_version(name: str) -> str | None:
-    """The version of demo ``name`` whose stores the node has up: the one served. The node clears
-    it when it starts (scripts/demo_stores_sync.sh --boot), before docker does, as its stores are
-    not running then."""
-    return _read(bundles_root() / name / "ready")
+    record = bundles_root() / RECORD
+    if not record.is_file():
+        return None
+    return json.loads(record.read_text())["demos"].get(name)
 
 
-def request(name: str) -> None:
-    """Ask the node to bring demo ``name``'s stores up: they are started only once it is asked for
-    (its first open since the node started). An ask is a new attempt: why the last one failed is
-    cleared, and the node says it again if this one fails too."""
-    (bundles_root() / name / "failed").unlink(missing_ok=True)
-    _write(bundles_root() / name / "requested", "requested")
-    (bundles_root() / WANTED_SIGNAL).touch()
-
-
-def signal_resumed() -> None:
-    """Tell the node this VM resumed from a suspend (REQ-2006), for its demo stores' check. Only
-    where the node keeps bundles: its sync makes the directory, and a node without it runs no demo
-    stores to check."""
-    root = bundles_root()
-    if root.is_dir():
-        (root / RESUMED_SIGNAL).touch()
+def stores_up(name: str) -> bool:
+    """Whether demo ``name``'s stores are up for the version the image holds: the node has written
+    its stores.env (scripts/demo_stores.py up-all, once they passed their check), or it runs no
+    stores. The node removes every stores.env when it copies the image's bundles, before it starts
+    them again."""
+    version = image_version(name)
+    if version is None:
+        return False
+    home = bundles_root() / name / version
+    return (home / "stores.env").is_file() or not (home / "docker-compose.run.yml").is_file()
 
 
 def stores_failed(name: str) -> str | None:
-    """Why the node could not bring demo ``name``'s stores up since it was last asked for
-    (``<name>/failed``, scripts/demo_stores_sync.sh); None when nothing failed."""
+    """Why the node could not start demo ``name``'s stores at its last start
+    (``<name>/failed``, scripts/demo_stores.py up-all); None when nothing failed."""
     return _read(bundles_root() / name / "failed")
 
 
-#: ``<name>/requested`` once demo ``name``'s last sandbox has closed: the time its stores are
-#: taken down unless it is asked for again first (``until <epoch seconds>``).
-LINGER_PREFIX = "until "
-
-
-def linger(name: str, until: float) -> None:
-    """Demo ``name``'s last sandbox has closed: the node takes its stores down at ``until`` (epoch
-    seconds) unless it is asked for again first (scripts/demo_stores_sync.sh). A demo not asked
-    for is left as it is: none of its stores is up."""
-    marker = bundles_root() / name / "requested"
-    if marker.is_file():
-        _write(marker, f"{LINGER_PREFIX}{int(until)}")
-
-
-def hold(name: str) -> None:
-    """Demo ``name`` is opened again: one lingering since its last sandbox closed is kept up."""
-    marker = bundles_root() / name / "requested"
-    if (_read(marker) or "").startswith(LINGER_PREFIX):
-        _write(marker, "requested")
-
-
-def record_in_use(name: str, versions: set[str]) -> None:
-    """The versions of demo ``name`` something on the tier still reads (its template's, its open
-    sandboxes'), so the node keeps their stores up."""
-    _write(bundles_root() / name / "in-use", "\n".join(sorted(versions)))
-
-
-def stores_taken_down(org_id: str) -> bool:
-    """Whether ``org_id`` is the template of a bundled demo whose stores the node has not up: none
-    started since the node started, or taken down after the linger (REQ-2049), its ready marker
-    cleared. Its work reads them, so it waits for the next open to bring them back."""
+def stores_down(org_id: str) -> bool:
+    """Whether ``org_id`` is the template of a bundled demo whose stores the node has not started
+    yet (REQ-2049): its work reads them, so it waits until they are up."""
     from provisa.core.org_ids import TEMPLATE_PREFIX, is_template_org
 
     if not is_template_org(org_id):
         return False
     name = org_id[len(TEMPLATE_PREFIX) :]
-    return name in bundled_demos() and ready_version(name) is None
+    return name in bundled_demos() and not stores_up(name)
 
 
 def own_demo_directory(org_id: str | None) -> Path | None:
@@ -701,8 +652,9 @@ def unhealthy_stores(directory: Path) -> list[str]:
 def pull_into(spec: str, into: Path, registry_url: str) -> Path:
     """Pull ``<name>[@<version>]`` (its latest when no version is named) into
     ``into/<name>/<version>``, unless that version is there already -- a version names one bundle
-    forever -- and return the directory. The pull ``start-ui-install.sh --demo`` and the sandbox
-    tier's node run (scripts/demo_bundle.py pull; python -m provisa.core.demo_bundles pull)."""
+    forever -- and return the directory. The pull ``start-ui-install.sh --demo`` runs
+    (scripts/demo_bundle.py pull). The sandbox and regions tiers pull nothing: their bundles are
+    baked into the demo image they run (REQ-2006, amended 2026-12-05)."""
     name, _, version = spec.partition("@")
     registry = Registry(registry_url)
     if not version:
@@ -717,31 +669,19 @@ def pull_into(spec: str, into: Path, registry_url: str) -> Path:
 
 
 def _main(argv: list[str] | None = None) -> int:
-    """``python -m provisa.core.demo_bundles pull <name>[@<version>] --into DIR``: the pull, where
-    only the package is installed (the app image, which the sandbox tier's node runs it in)."""
+    """``python -m provisa.core.demo_bundles prune-engines``: run by the node's demo stores unit in
+    the tier's container (packaging/linux/demo-stores/provisa-demo-stores.service), where the
+    runtime-deps cache is: the connector engine releases this Provisa does not read deleted."""
     import argparse
-    import os
-    import sys
 
-    parser = argparse.ArgumentParser(description="Pull a named demo's bundle.")
+    parser = argparse.ArgumentParser(description="The sandbox tier node's demo housekeeping.")
     sub = parser.add_subparsers(dest="command", required=True)
-    q = sub.add_parser("pull", help="pull a demo's bundle and print its directory")
-    q.add_argument("spec", help="<name> or <name>@<version>")
-    q.add_argument("--into", type=Path, required=True)
-    q.add_argument("--registry", default=os.environ.get("PROVISA_DEMO_REGISTRY", PUBLISHED_AT))
     sub.add_parser("prune-engines", help="delete the engine releases this Provisa does not read")
-    args = parser.parse_args(argv)
-    if args.command == "prune-engines":
-        from provisa.runtime_deps.pgwire_bundles import prune_releases
+    parser.parse_args(argv)
+    from provisa.runtime_deps.pgwire_bundles import prune_releases
 
-        for release in prune_releases():
-            print(f"engine release {release} deleted")
-        return 0
-    try:
-        print(pull_into(args.spec, args.into, args.registry))
-    except BundleError as refused:
-        print(f"ERROR: {refused}", file=sys.stderr)
-        return 2
+    for release in prune_releases():
+        print(f"engine release {release} deleted")
     return 0
 
 

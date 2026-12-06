@@ -9,8 +9,9 @@
 # permission from the copyright holder.
 
 """A live demo comes up without a visitor being refused on the way (REQ-2006): every published
-demo is prepared at the tier's start, every demo's stores asked of the node at once, and an open
-waits for a demo's stores and template rather than answering "not ready"."""
+demo is prepared at the tier's start, each template once the stores the node starts at its start
+(REQ-2006, amended 2026-12-05) are up, and an open waits for a demo's stores and template rather
+than answering "not ready"."""
 
 # Requirements: REQ-2006, REQ-2049
 
@@ -53,22 +54,23 @@ def builds(monkeypatch):
 
 @pytest.fixture
 def node(monkeypatch, builds):
-    """The node's side: ``asked`` the demos requested, ``up`` the demos with stores up, ``queued``
-    the templates queued to be built. Asking brings a demo's stores up."""
+    """The node's side: ``up`` the demos whose stores it has started (from the image's bundles, at
+    its start: nothing the tier does starts them), ``failed`` why one did not start, ``looked``
+    each look the tier took at whether a demo's stores are up, ``queued`` the templates queued to
+    be built."""
     from provisa.core import demo_bundles
 
     state = SimpleNamespace(
-        asked=[], up=set(), failed={}, queued=[], published=[_demo("a"), _demo("b")]
+        looked=[], up=set(), failed={}, queued=[], published=[_demo("a"), _demo("b")]
     )
 
-    def _request(name):
-        state.asked.append(name)
-        if name not in state.failed:
-            state.up.add(name)
+    def _stores_up(name):
+        state.looked.append(name)
+        return name in state.up
 
-    monkeypatch.setattr(demo_bundles, "request", _request)
     monkeypatch.setattr(demo_bundles, "stores_failed", lambda name: state.failed.get(name))
-    monkeypatch.setattr(demo_bundles, "ready_version", lambda n: "v1" if n in state.up else None)
+    monkeypatch.setattr(demo_bundles, "image_version", lambda _name: "v1")
+    monkeypatch.setattr(demo_bundles, "stores_up", _stores_up)
     monkeypatch.setattr(
         demo_templates, "published_demos", lambda: {d.name: d for d in state.published}
     )
@@ -85,49 +87,41 @@ def node(monkeypatch, builds):
     monkeypatch.setattr(demo_templates, "_templated", _templated)
     monkeypatch.setattr(demo_templates, "_queue_template", _queue)
     monkeypatch.setattr(demo_templates, "_start_builds", lambda: None)
-    gone = []
-
-    async def _note(name):
-        gone.append(name)
-
-    monkeypatch.setattr(demo_sandbox, "note_in_use", _note)
-    state.let_go = gone
     return state
 
 
 def test_every_published_template_is_built_ahead(node):
+    node.up.update({"a", "b"})
     asyncio.run(demo_templates.build_ahead(object()))
-    assert sorted(node.asked) == ["a", "b"]
     assert sorted(node.queued) == ["a", "b"]
     assert demo_templates.template_builds.state_of("a") == "ready"
     assert demo_templates.template_builds.state_of("b") == "ready"
-    # Each demo's stores are let go once it is prepared, to linger (sandbox.demo_stores_linger).
-    assert sorted(node.let_go) == ["a", "b"]
 
 
-def test_every_published_demos_stores_are_asked_for_at_once(node, monkeypatch):
-    """REQ-2006 (amended 2026-11-04): the node prepares every demo together after a wake, not one
-    after another's template: here no demo's stores come up until every demo was asked for."""
+def test_every_published_demo_waits_for_the_stores_the_node_is_still_starting(node, monkeypatch):
+    """The tier starts before the node has started every demo's stores: each demo's preparation
+    waits for its own, all at once, and asks the node for nothing."""
     from provisa.core import demo_bundles
 
-    monkeypatch.setattr(demo_bundles, "request", lambda name: node.asked.append(name))
-    monkeypatch.setattr(
-        demo_bundles,
-        "ready_version",
-        lambda n: "v1" if sorted(node.asked) == ["a", "b"] else None,
-    )
+    def _stores_up(name):
+        node.looked.append(name)
+        # Up once each demo has been looked at twice: the node finishes its start meanwhile.
+        return node.looked.count("a") >= 2 and node.looked.count("b") >= 2
+
+    monkeypatch.setattr(demo_bundles, "stores_up", _stores_up)
     monkeypatch.setattr(demo_templates, "_STORES_LIMIT_S", 2.0)
-    for name in ("a", "b"):
-        node.up.add(name)  # _queue's check: the stores are up once every demo was asked
+    node.up.update({"a", "b"})  # _queue's check
     asyncio.run(demo_templates.build_ahead(object()))
     assert sorted(node.queued) == ["a", "b"]
+    assert not hasattr(demo_bundles, "request")
 
 
 def test_a_template_already_built_for_this_version_has_its_stores_prepared_not_its_build(
     node, monkeypatch
 ):
-    """A template served as built after a wake has its stores down as any other's: they are asked
-    for at the start, and the template is not built again."""
+    """A template served as built after a wake waits for its stores as any other's, and is not
+    built again."""
+    node.up.update({"a", "b"})
     demo_templates.template_builds.record("a", True)
 
     async def _templated(_pool, name):
@@ -135,12 +129,12 @@ def test_a_template_already_built_for_this_version_has_its_stores_prepared_not_i
 
     monkeypatch.setattr(demo_templates, "_templated", _templated)
     asyncio.run(demo_templates.build_ahead(object()))
-    assert sorted(node.asked) == ["a", "b"]
+    assert sorted(set(node.looked)) == ["a", "b"]
     assert node.queued == ["b"]
-    assert sorted(node.let_go) == ["a", "b"]
 
 
 def test_a_newer_version_pulled_since_the_start_is_built_ahead_too(node, monkeypatch):
+    node.up.update({"a", "b"})
     demo_templates.template_builds.record("a", True)
     demo_templates.template_builds.record("b", True)
 
@@ -152,52 +146,45 @@ def test_a_newer_version_pulled_since_the_start_is_built_ahead_too(node, monkeyp
     assert node.queued == ["a"]
 
 
-def test_a_demo_whose_stores_fail_does_not_keep_the_others_and_is_asked_for_again_by_itself(
+def test_a_demo_whose_stores_failed_does_not_keep_the_others_and_is_waited_for_again_by_itself(
     node, caplog
 ):
-    """REQ-2006 (amended 2026-11-30): demos come back with no one acting. Stores that fail at the
-    tier's start (after a reboot, a store still starting) are asked for again by themselves, as a
-    template that fails to prepare is queued again: every TEMPLATE_RETRY_DELAY_S, at most
-    TEMPLATE_RETRIES times, each attempt logged with its cause."""
+    """REQ-2006 (amended 2026-11-30): demos come back with no one acting. A demo whose stores the
+    node could not start is waited for again by itself, as a template that fails to prepare is
+    queued again: every TEMPLATE_RETRY_DELAY_S, at most TEMPLATE_RETRIES times, each attempt
+    logged with its cause."""
+    node.up.add("b")
     node.failed["a"] = "pull access denied"
     asyncio.run(demo_templates.build_ahead(object()))
     retries = demo_templates.TEMPLATE_RETRIES
-    assert node.asked.count("a") == 1 + retries
-    assert node.asked.count("b") == 1
     assert node.queued == ["b"]
     assert caplog.text.count("pull access denied") == 1 + retries
     assert f"given up after {1 + retries} attempts" in caplog.text
     asyncio.run(demo_templates.build_ahead(object()))
-    assert node.asked.count("a") == 1 + retries, "a later pass does not start the attempts again"
+    assert caplog.text.count("pull access denied") == 1 + retries, (
+        "a later pass does not start the attempts again"
+    )
 
 
-def test_stores_that_fail_once_at_the_start_come_up_on_the_next_ask_and_are_built(
-    node, monkeypatch
-):
-    """A reboot's first ask met a store still starting: the next ask brings them up, and the
-    template is prepared without a visitor's open."""
+def test_stores_not_up_at_the_first_wait_are_built_once_the_node_has_them_up(node, monkeypatch):
+    """After a reboot the tier's first wait can end before the node has started a demo's stores:
+    the next wait finds them up, and the template is prepared without a visitor's open."""
     from provisa.core import demo_bundles
 
-    def _request(name):
-        node.asked.append(name)
-        if name == "a" and node.asked.count("a") == 1:
-            node.failed["a"] = "kafka: partitions with no leader"
-            return
-        node.failed.pop(name, None)
-        node.up.add(name)
+    def _stores_up(name):
+        node.looked.append(name)
+        return name == "b" or node.looked.count("a") > 1
 
-    monkeypatch.setattr(demo_bundles, "request", _request)
+    monkeypatch.setattr(demo_bundles, "stores_up", _stores_up)
+    monkeypatch.setattr(demo_templates, "_STORES_LIMIT_S", 0)
+    node.up.update({"a", "b"})  # _queue's check
     asyncio.run(demo_templates.build_ahead(object()))
-    assert node.asked.count("a") == 2
     assert sorted(node.queued) == ["a", "b"]
     assert demo_templates.template_builds.state_of("a") == "ready"
 
 
 def test_stores_that_never_come_up_are_given_up_on_by_name(node, monkeypatch, caplog):
     node.published = [_demo("a")]
-    from provisa.core import demo_bundles
-
-    monkeypatch.setattr(demo_bundles, "request", lambda name: node.asked.append(name))
     monkeypatch.setattr(demo_templates, "_STORES_LIMIT_S", 0)
     asyncio.run(demo_templates.build_ahead(object()))
     assert "a" not in node.up
@@ -216,7 +203,7 @@ def test_an_open_during_the_starts_preparation_waits_on_it_and_builds_nothing_mo
 ):
     """A visitor who opens demo ``b`` while the start prepares every demo finds ``b``'s template
     already queued by it, waits for that build, and queues no second one (serve_ready)."""
-    from provisa.core import demo_bundles
+    node.up.update({"a", "b"})
 
     async def _queue(_pool, demo):
         node.queued.append(demo.name)
@@ -228,7 +215,6 @@ def test_an_open_during_the_starts_preparation_waits_on_it_and_builds_nothing_mo
             _not_ready(demo.name)
 
     monkeypatch.setattr(demo_templates, "_queue_template", _queue)
-    monkeypatch.setattr(demo_bundles, "hold", lambda name: None)
     monkeypatch.setattr("provisa.api.admin.orgs_router._admin_pool", lambda: object())
     monkeypatch.setattr(demo_sandbox, "_template_ready", _template_ready)
     monkeypatch.setattr(demo_sandbox, "_refuse_unhealthy_stores", lambda demo: None)
@@ -467,11 +453,11 @@ def test_ensure_demo_templates_starts_preparing_every_demo_ahead(node, monkeypat
 
     async def _start():
         outcome = await demo_templates.ensure_demo_templates(object())
-        await _until(lambda: sorted(node.let_go) == ["a", "b"])
+        node.up.update({"a", "b"})  # the node finishes starting the stores after the tier's start
+        await _until(lambda: node.queued == ["b"] and builds.state_of("b") == "ready")
         return outcome
 
     outcome = asyncio.run(_start())
     assert outcome == {"a": "ready (as built)", "b": "built ahead"}
     assert started == ["demo-templates-ahead"]
-    assert sorted(node.asked) == ["a", "b"]
     assert node.queued == ["b"]
