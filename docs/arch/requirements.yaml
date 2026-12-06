@@ -43986,7 +43986,7 @@
     not data - the rows in the tenant schema are gone for good, and the confirmation (REQ-1300) still
     says so. The download is not gated by the live_config_export opt-in - that flag exists because a normalized
     patch cannot stay faithful to a hand-authored config file, and this is a standalone snapshot, not
-    a patch. A failure to build the config aborts the deletion rather than proceeding without the snapshot. (Split 2026-11-27 after verification: the rules not yet delivered moved to REQ-2292.)'
+    a patch. A failure to build the config aborts the deletion rather than proceeding without the snapshot. (Split 2026-11-27 after verification: the rules not yet delivered moved to REQ-2292.) (Amended 2026-12-06, maintainer; supersedes the platform_admin download in this requirement and REQ-2292, keeping REQ-1605''s no cross-org read:) A platform_admin who deletes an org they are not org_admin of is not given its config download; the delete dialog warns that only that org''s org_admin can download its config before deletion, and the deletion proceeds on confirm. An org_admin deleting their own org still downloads its config first.'
   use_case: Deletion is irreversible, so the moment before it is the last moment the org's structure exists
     anywhere. An operator who deletes an org they built over months loses the rows and also every source registration, relationship and view definition that made it useful - and those are the expensive
     part to rebuild. Handing the config back on the way out turns an irreversible act into a recoverable
