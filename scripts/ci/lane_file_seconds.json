@@ -199,6 +199,7 @@
   "tests/integration/test_entities_e2e.py": 150.0,
   "tests/integration/test_entity_text_scan_e2e.py": 150.0,
   "tests/integration/test_entity_column_aliases_e2e.py": 120.0,
+  "tests/integration/test_entity_fold_name_on_engines.py": 60.0,
   "tests/integration/test_entity_graph_e2e.py": 150.0,
   "tests/integration/test_entity_keyed_e2e.py": 150.0,
   "tests/integration/test_entity_party_e2e.py": 150.0,
