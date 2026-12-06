@@ -373,6 +373,40 @@ def is_integer_type(data_type: str | None) -> bool:
     return data_type is not None and data_type.strip().lower() in _INTEGER_TYPES
 
 
+# REQ-2281 (amended 2026-12-05): value-kind types -- date, time, timestamp, interval, numeric,
+# decimal, float, double, real and money -- are never name or alias groundings.
+_VALUE_KIND_TYPES = frozenset(
+    {
+        "date",
+        "time",
+        "timetz",
+        "time with time zone",
+        "time without time zone",
+        "timestamp",
+        "timestamptz",
+        "timestamp with time zone",
+        "timestamp without time zone",
+        "interval",
+        "numeric",
+        "decimal",
+        "float",
+        "float4",
+        "float8",
+        "real",
+        "double",
+        "double precision",
+        "money",
+    }
+)
+
+
+@functools.lru_cache(maxsize=1024)
+def is_value_kind_type(data_type: str | None) -> bool:
+    """REQ-2281 (amended 2026-12-05): a column whose type is a date, time, timestamp, interval,
+    numeric, decimal, float, double, real or money type -- never a name or alias grounding."""
+    return data_type is not None and data_type.strip().lower() in _VALUE_KIND_TYPES
+
+
 @dataclass(frozen=True)
 class ColumnRef:
     """A column in the SELECT list with serialization metadata."""
