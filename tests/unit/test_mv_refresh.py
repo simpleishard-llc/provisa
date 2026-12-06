@@ -42,7 +42,8 @@ class _FakeEngine(RegisteredNames):
         self._side_effect = side_effect
         self._raise_all = raise_all
 
-    async def execute_engine(self, sql, *a, **k):
+    async def execute_engine(self, statement, *a, **k):
+        sql = self.ran(statement)
         self.sqls.append(sql)
         if self._side_effect is not None:
             self._side_effect(sql)
@@ -405,7 +406,8 @@ class TestRefreshMV:
                 if target_probe and "_shape" not in sql and not self.reconciled:
                     raise Exception("TABLE_NOT_FOUND")
 
-            async def execute_engine(self, sql, *a, **k):
+            async def execute_engine(self, statement, *a, **k):
+                sql = self.ran(statement)
                 if "_mv_probe" in sql:
                     self.sqls.append(sql)
                     return QueryResult(
@@ -413,7 +415,7 @@ class TestRefreshMV:
                         column_names=["customer_id", "name", "order_count"],
                         column_types=["integer", "varchar", "bigint"],
                     )
-                return await super().execute_engine(sql, *a, **k)
+                return await super().execute_engine(statement, *a, **k)
 
             async def reconcile_mv_table(self, **kw):
                 self.reconciled.append(kw)

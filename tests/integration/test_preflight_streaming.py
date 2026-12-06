@@ -51,15 +51,17 @@ class _DuckEngine(RendersTrees):
     # The engine it stands for names a catalog in its SQL (REQ-1730).
     engine = SimpleNamespace(catalog_qualified=True)
 
-    def engine_physical(self, tree) -> str:
-        return tree.sql(dialect="postgres")
+    def engine_physical(self, tree):
+        return tree
 
-    async def execute_engine(self, sql: str, *a, **k) -> QueryResult:
+    async def execute_engine(self, statement, *a, **k) -> QueryResult:
+        sql = self.ran(statement)
         cur = self.con.execute(sql)
         cols = [d[0] for d in cur.description] if cur.description else []
         return QueryResult(rows=[tuple(r) for r in cur.fetchall()], column_names=cols)
 
-    def execute_engine_stream(self, sql: str, *a, **k):
+    def execute_engine_stream(self, statement, *a, **k):
+        sql = self.ran(statement)
         self.stream_calls.append(sql)
         # A cursor of its own per stream, as each engine runtime opens one (run_arrow_stream):
         # DuckDB refuses a second query on a connection whose result is still open, and a check

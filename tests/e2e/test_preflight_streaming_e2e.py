@@ -35,6 +35,7 @@ from provisa.executor.result import QueryResult
 from provisa.federation import store_writer
 from provisa.federation.runtime import EngineCapability, UnsupportedCapabilityError
 from provisa.mv.preflight_eval import make_rows_evaluator, make_streams_evaluator
+from tests.helpers import RendersTrees
 
 pytestmark = [pytest.mark.e2e, pytest.mark.asyncio]
 
@@ -58,7 +59,7 @@ class _StoreWriteFace:
         return await store_writer.persist_land(self.store_dsn, **kw)
 
 
-class _DuckEngine(_StoreWriteFace):
+class _DuckEngine(_StoreWriteFace, RendersTrees):
     dialect = "duckdb"
 
     def __init__(self, con, store_dsn, caps=frozenset({EngineCapability.ARROW_STREAM})):
@@ -69,15 +70,17 @@ class _DuckEngine(_StoreWriteFace):
     # The engine it stands for names a catalog in its SQL (REQ-1730).
     engine = SimpleNamespace(catalog_qualified=True)
 
-    def engine_physical(self, tree) -> str:
-        return tree.sql(dialect="postgres")
+    def engine_physical(self, tree):
+        return tree
 
-    async def execute_engine(self, sql, *a, **k):
+    async def execute_engine(self, statement, *a, **k):
+        sql = self.ran(statement)
         cur = self.con.execute(sql)
         cols = [d[0] for d in cur.description] if cur.description else []
         return QueryResult(rows=[tuple(r) for r in cur.fetchall()], column_names=cols)
 
-    def execute_engine_stream(self, sql, *a, **k):
+    def execute_engine_stream(self, statement, *a, **k):
+        sql = self.ran(statement)
         reader = self.con.execute(sql).to_arrow_reader(1)
         return reader.schema, reader
 

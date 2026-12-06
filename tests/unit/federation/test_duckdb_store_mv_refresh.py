@@ -39,17 +39,19 @@ class _Engine(RendersTrees):
     def __init__(self, rt: DuckDBFederationRuntime) -> None:
         self.rt = rt
 
-    def engine_physical(self, tree) -> str:
-        return tree.sql(dialect="postgres")
+    def engine_physical(self, tree):
+        return tree
 
     def address_replicas(self, sql):
         return sql  # this stand-in's tables are all read where the statement names them
 
-    async def execute_engine(self, sql, params=None, *, authorization=None):
+    async def execute_engine(self, statement, params=None, *, authorization=None):
+        sql = self.ran(statement)
         del authorization
         return await self.rt.run(sql, params)
 
-    def execute_engine_stream(self, sql, params=None, *, authorization=None):
+    def execute_engine_stream(self, statement, params=None, *, authorization=None):
+        sql = self.ran(statement)
         from provisa.federation.execution_auth import verify_execution_authorization
 
         assert authorization is not None  # the refresh stream carries its SystemAuth (REQ-1760)

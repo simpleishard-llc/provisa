@@ -31,6 +31,7 @@ import sqlglot
 
 from provisa.cache.store import NoopCacheStore
 from tests.bound_statements import Binds, authored
+from tests.helpers import RendersTrees
 
 _otel_missing = importlib.util.find_spec("opentelemetry") is None
 _skip_otel = pytest.mark.skipif(_otel_missing, reason="opentelemetry SDK not installed")
@@ -131,14 +132,15 @@ class TestInsertOtelIceberg:
     def _make_engine(self, engine_cols: dict[str, str]):
         from provisa.executor.result import QueryResult
 
-        class _FakeEngine:
+        class _FakeEngine(RendersTrees):
             dialect = "trino"  # the OTel Iceberg tables are written through Trino
 
             def __init__(self, cols):
                 self._cols = cols
                 self.calls = []  # (sql, params)
 
-            def execute_engine_sync(self, sql, params=None, authorization=None):
+            def execute_engine_sync(self, statement, params=None, authorization=None):
+                sql = self.ran(statement)
                 self.calls.append((sql, params))
                 if "SHOW COLUMNS" in sql:
                     return QueryResult(
@@ -404,8 +406,9 @@ class TestSignalPartitionLayout:
                 return {}
 
         class _DescribingEngine(_FakeEngine):
-            def execute_engine_sync(self, sql, params=None, **kw):
-                super().execute_engine_sync(sql, params, **kw)
+            def execute_engine_sync(self, statement, params=None, **kw):
+                sql = self.ran(statement)
+                super().execute_engine_sync(statement, params, **kw)
                 from provisa.executor.result import QueryResult
 
                 if "SHOW COLUMNS" in sql:
@@ -491,7 +494,7 @@ class TestSignalPartitionLayout:
         assert dates == [datetime(2026, 8, 9), datetime(2026, 8, 11)]
 
 
-class _FakeEngine:
+class _FakeEngine(RendersTrees):
     """Records every statement the compactor sends, so commit count is observable."""
 
     dialect = "trino"  # the OTel Iceberg tables are written through Trino
@@ -499,7 +502,8 @@ class _FakeEngine:
     def __init__(self):
         self.statements: list[str] = []
 
-    def execute_engine_sync(self, sql, params=None, **kw):
+    def execute_engine_sync(self, statement, params=None, **kw):
+        sql = self.ran(statement)
         assert params is None, (
             "compaction inlines its literals; a parameterised statement is capped"
         )
@@ -597,15 +601,21 @@ class TestPipelineSpanAttributes:
 
         seen: dict = {}
 
-        class _Engine:
+        class _Engine(RendersTrees):
             dialect = "trino"
 
             def address_replicas(self, sql):
                 return sql  # this stand-in's tables are all read where the statement names them
 
             async def execute_engine(
-                self, sql, params=None, session_hints=None, span_attrs=None, authorization=None
+                self,
+                statement,
+                params=None,
+                session_hints=None,
+                span_attrs=None,
+                authorization=None,
             ):
+                self.ran(statement)
                 seen["span_attrs"] = span_attrs
                 return QueryResult(rows=[(1,)], column_names=["n"])
 
@@ -620,6 +630,7 @@ class TestPipelineSpanAttributes:
             source_id="pg",
             dialect="trino",
             physical_sql="SELECT 1",
+            physical_tree=sqlglot.parse_one("SELECT 1"),
             span_attrs=attrs,
             stamp=_mint_stamp(),
         )
@@ -642,13 +653,14 @@ class TestOtelStorageReclamation:
 
         calls: list[tuple[str, dict]] = []
 
-        class _Engine:
+        class _Engine(RendersTrees):
             has_otel_catalog = True  # Trino's runtime: the otel Iceberg catalog is its
+            dialect = "trino"
 
             def execute_engine_sync(
-                self, sql, params=None, *, session_hints=None, authorization=None
+                self, statement, params=None, *, session_hints=None, authorization=None
             ):
-                calls.append((sql, session_hints))
+                calls.append((self.ran(statement), session_hints))
 
         monkeypatch.setattr(app_module.state, "otel_snapshot_retention_hours", retention)
         monkeypatch.setattr(app_module.state, "federation_engine", _Engine())
