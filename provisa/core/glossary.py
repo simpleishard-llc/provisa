@@ -193,6 +193,11 @@ _GENERIC_TERMS = frozenset(
 # (REQ-1582).
 _CONNECTIVE_TOKENS = frozenset({"by"})
 
+# Star-schema role prefixes (REQ-2141): a dimension or fact table's concept is the thing it
+# models, not the role itself — dim_pet and pet share the "pet" Class.  Defined once here;
+# table_concept strips a leading token in this set when more tokens remain.
+_STAR_SCHEMA_PREFIXES = frozenset({"dim", "dimension", "fact", "fct"})
+
 # Proxy tokens (post-expansion): a trailing one means the column carries a stand-in value
 # (key, code, index number) for the concept the preceding tokens name — drop it so the
 # term IS the concept. Compared after abbreviation expansion, so id/key/pk/sk arrive
@@ -329,7 +334,14 @@ def table_concept(table_name: str) -> str:
     concepts are "user" and "order". Keeping the tail would make the surrogate key on
     ``user_by_name`` normalize to "user name" and collide with the genuine ``users.name``
     attribute -- one term holding both a thing and one of its fields.
+
+    A leading star-schema role prefix (REQ-2141) is dropped when more tokens remain:
+    ``dim_pet`` and ``fact_pet_inquiries`` derive "pet" and "pet inquiry" so a dimension
+    or fact table shares the Class term of the table it models.
     """
+    words = _raw_words(table_name)
+    if len(words) > 1 and words[0] in _STAR_SCHEMA_PREFIXES:
+        table_name = "_".join(words[1:])
     tokens = _phrase(table_name, cut_at_connective=True).split(" ")
     tokens[-1] = singular(tokens[-1])  # REQ-194: dictionary singular
     return " ".join(tokens)
