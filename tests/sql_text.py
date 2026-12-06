@@ -254,27 +254,28 @@ async def materialize_api_to_engine_cache(sql: str, *args: Any, **kwargs: Any) -
     return await materialization._materialize_api_to_engine_cache(_read(sql), *args, **kwargs)
 
 
-_KEPT: dict[str, exp.Expr] = {}
+_KEPT: dict[str, tuple[exp.Expr, str]] = {}
 
 
-def entry_statement(sql: str, params: list | None = None) -> exp.Expr:
-    """``sql`` as the compiled pipeline entry takes a statement (REQ-913): its tree, carrying
-    ``params`` as its provisa-params. Read once per text and copied per call, as a surface keeps
-    its translated statement and hands each request a copy, so a test counting the pipeline's
-    parses counts none of its own after the first."""
-    from provisa.compiler.params import with_params
+def entry_statement(sql: str, params: list | None = None) -> Any:
+    """``sql`` as the compiled pipeline entry takes a statement (REQ-913,
+    ``compiler.params.BoundStatement``): its tree, its rendering and ``params``. Read once per
+    text and the tree shared by every call, as a surface keeps its translated statement and hands
+    each request the same tree, so a test counting the pipeline's parses counts none of its own
+    after the first."""
+    from provisa.compiler.params import BoundStatement
 
     if sql not in _KEPT:
-        _KEPT[sql] = _read(sql)
-    return with_params(_KEPT[sql].copy(), list(params or []))
+        tree = _read(sql)
+        _KEPT[sql] = (tree, _written(tree))
+    tree, text = _KEPT[sql]
+    return BoundStatement(tree, text, tuple(params or ()))
 
 
-def entry_parts(statement: exp.Expr) -> tuple[str, list | None]:
+def entry_parts(statement: Any) -> tuple[str, list | None]:
     """``(sql, exec_params)`` of a statement the compiled pipeline entry was given: its text and
     its bound values (None for none), as a stand-in for the entry records them."""
-    from provisa.compiler.params import params_of
-
-    return _written(statement), params_of(statement) or None
+    return statement.text, statement.exec_params
 
 
 def compiled_query(sql: str, **fields: Any) -> Any:

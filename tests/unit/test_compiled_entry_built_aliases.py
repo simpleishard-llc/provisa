@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import sqlglot.expressions as exp
 
-from provisa.compiler.params import with_params
+from provisa.compiler.params import bound_statement
 from tests.unit.test_raw_sql_column_governance import _ORDERS_TABLE_DICT, _fake_pipeline_state
 
 
@@ -33,7 +33,7 @@ def _built() -> exp.Expr:
     relation = exp.alias_(exp.to_table("orders"), "o")
     assert isinstance(relation.args["alias"], exp.Identifier)  # the built shape, not a parse's
     statement = exp.select(exp.column("id", "o"), exp.column("region", "o")).from_(relation)
-    return with_params(statement, [])
+    return statement
 
 
 async def test_a_column_qualified_by_a_built_relation_alias_is_governed(monkeypatch):
@@ -42,7 +42,9 @@ async def test_a_column_qualified_by_a_built_relation_alias_is_governed(monkeypa
 
     state = _fake_pipeline_state(tables=[_ORDERS_TABLE_DICT])
     monkeypatch.setattr(app_mod, "state", state, raising=False)
-    governed = await _pipeline._govern_compiled(_built(), "analyst", state, {}, sdl_joins=False)
+    governed = await _pipeline._govern_compiled(
+        bound_statement(_built(), []), "analyst", state, {}, sdl_joins=False
+    )
     assert "'***'" in governed.governed_sql  # the analyst's mask on region
 
 
@@ -53,6 +55,8 @@ async def test_the_surface_keeps_its_built_statement(monkeypatch):
     state = _fake_pipeline_state(tables=[_ORDERS_TABLE_DICT])
     monkeypatch.setattr(app_mod, "state", state, raising=False)
     statement = _built()
-    await _pipeline._govern_compiled(statement, "analyst", state, {}, sdl_joins=False)
+    await _pipeline._govern_compiled(
+        bound_statement(statement, []), "analyst", state, {}, sdl_joins=False
+    )
     # Governed on a copy: the surface's kept translation is not rewritten.
     assert isinstance(statement.find(exp.Table).args["alias"], exp.Identifier)
