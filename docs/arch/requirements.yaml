@@ -83714,6 +83714,7 @@
     a sandbox''s sources reach only declared or public, pinned addresses.'
   code:
   - scripts/gen-site-demos.mjs
+  - scripts/demo_walk.py
   - site/demos.html
   - provisa/api/sandbox_tier.py
   - provisa/api/demo_templates.py
@@ -83738,6 +83739,8 @@
   - tests/unit/test_sandbox_wake.py
   - tests/unit/federation/test_engine_memory_limit.py
   - tests/integration/test_affirmation_demo.py
+  - tests/unit/test_deploy_cloud_verify_demos.py
+  - tests/unit/test_demo_walk_timeout.py
 - id: REQ-1998
   status: complete
   tests:

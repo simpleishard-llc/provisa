@@ -202,13 +202,16 @@ class Walk:
     ) -> Any:
         deadline = self.clock() + self.retry_s
         while True:
-            resp = self.client.request(
-                method,
-                path,
-                json=body,
-                headers=self.headers(sql=sql is not None),
-                timeout=STEP_TIMEOUT_S,
-            )
+            try:
+                resp = self.client.request(
+                    method,
+                    path,
+                    json=body,
+                    headers=self.headers(sql=sql is not None),
+                    timeout=STEP_TIMEOUT_S,
+                )
+            except (httpx.TimeoutException, httpx.TransportError) as exc:
+                raise self.fail(f"{what}: {exc!r}") from exc
             try:
                 said, answer = answered(what, resp, sql)
                 self.walked.append(said)
@@ -303,7 +306,10 @@ def open_demo(
     ready, as the demos page opens it; :class:`StepFailed` when it is refused otherwise or is not
     open by ``deadline``."""
     while True:
-        resp = client.post(f"/public/demos/{demo}", timeout=600)
+        try:
+            resp = client.post(f"/public/demos/{demo}", timeout=600)
+        except (httpx.TimeoutException, httpx.TransportError) as exc:
+            raise StepFailed(f"open: {exc!r}") from exc
         if resp.status_code == 200:
             return resp.json()
         if _code(resp) not in _OPEN_WAITS:
@@ -359,7 +365,7 @@ def verify(
         print(f"== demo {i}/{len(demos)}: {demo}", flush=True)
         try:
             failed = verify_demo(client, demo, deadline, named, clock=clock, sleep=sleep)
-        except StepFailed as refused:
+        except (StepFailed, httpx.TimeoutException, httpx.TransportError) as refused:
             failed = [str(refused)]
         for why in failed:
             print(f"   {demo}: FAILED {why[:300]}", flush=True)
