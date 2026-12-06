@@ -35,9 +35,29 @@ from pathlib import Path
 
 #: Where the demo image holds its bundles: ``<BAKED>/<name>/<version>`` and the record.
 BAKED = Path("/opt/provisa/demo-image")
+#: Where the demo image holds each demo's prepared template, one export per demo
+#: (provisa.core.template_export), copied in by docker/demo.Dockerfile's second stage.
+TEMPLATES = BAKED / "templates"
+#: The variable the demo image sets to :data:`TEMPLATES`: a tier with it imports each template.
+TEMPLATES_ENV = "PROVISA_DEMO_TEMPLATES"
 #: What the staging wrote: ``{"commit": <sha>, "demos": {<name>: <version>}}``.
 RECORD = "demo-image.json"
 _COMMIT = re.compile(r"^[0-9a-f]{40}$")
+
+
+def prepared_templates() -> Path | None:
+    """Where the demo image this process runs in holds its prepared templates
+    (``$PROVISA_DEMO_TEMPLATES``); None where it is unset -- a tier that prepares its templates
+    itself. Set but not a directory is refused: the image is broken."""
+    import os
+
+    stated = os.environ.get(TEMPLATES_ENV)
+    if not stated:
+        return None
+    root = Path(stated)
+    if not root.is_dir():
+        raise DemoImageError(f"{TEMPLATES_ENV}={stated} is not a directory")
+    return root
 
 
 class DemoImageError(Exception):

@@ -318,11 +318,13 @@ async def demo_status(name: str, ticket: str | None = None) -> dict:
     name. With the ``ticket`` an open under way was sent with, ``queued``: its sandbox's place in
     the start queue while it waits for a start (:func:`_queue_place`)."""
     from provisa.api.admin.orgs_router import _admin_pool
-    from provisa.api.demo_templates import template_builds
+    from provisa.api.demo_templates import refuse_not_prepared, template_builds
 
     # A visitor's page asks this while it waits for the demo: that wait is use of the tier.
     used()
     demo = published_demo(name)
+    # REQ-2006: a demo whose template the demo image does not hold is refused by name.
+    refuse_not_prepared(demo.name)
     _refuse_failed_stores(demo)
     _refuse_failed_template(demo)
     state = template_builds.state_of(demo.name)
