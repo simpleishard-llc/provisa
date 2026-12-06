@@ -95,6 +95,21 @@ DECLARED: list[Setting] = [
         min=0,
         unit="seconds",
     ),
+    Setting(
+        key="sandbox.telemetry_retention_days",
+        card="limits",
+        type="int",
+        effect="live",  # read at each pass of the supervisor's housekeeping (a minute apart)
+        # REQ-2006: each sandbox-tier process's trace records (its ops tables) are removed a day
+        # at a time once older than this; kept indefinitely, 25 templates' records grew the
+        # sandbox VM's disk ~5 GB a day until it filled (2026-12-05). 7 days is the design's
+        # stated default.
+        req="REQ-2006",
+        env="PROVISA_SANDBOX_TELEMETRY_RETENTION_DAYS",
+        default=7,
+        min=1,
+        unit="days",
+    ),
     # REQ-2006: the AI models a sandbox's visitor uses -- Polly and every completion role (column
     # and table descriptions, relationship discovery, natural-language SQL, table selection), all
     # through one OpenAI-wire endpoint. Off unless both the endpoint and its key are set. Never an

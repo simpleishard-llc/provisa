@@ -770,6 +770,10 @@
         "label": "Stockages d'une démo conservés après usage",
         "help": "Durée pendant laquelle les bases de données d'une démo restent actives après la fermeture de son dernier bac à sable. Rouverte avant, elle s'ouvre aussitôt ; ensuite, elles sont arrêtées et le visiteur suivant attend qu'elles démarrent."
       },
+      "telemetry_retention_days": {
+        "label": "Traces des démos conservées",
+        "help": "Pendant combien de jours les traces de chaque sandbox et de chaque modèle de démo (ce que rapportent ses tables d'exploitation) sont conservées. Les jours plus anciens sont supprimés, un jour à la fois."
+      },
       "ai_base_url": {
         "label": "Point de terminaison IA du bac à sable",
         "help": "Le point de terminaison au protocole OpenAI (celui d'OpenRouter est https://openrouter.ai/api/v1) qu'utilisent les fonctions IA de chaque bac à sable de démo. Non défini : pas d'IA dans les bacs à sable."
