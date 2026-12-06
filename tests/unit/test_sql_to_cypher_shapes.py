@@ -86,8 +86,10 @@ def _inline(text: str, params: list) -> str:
 
 def _cypher_rows(con, cypher: str, lm: CypherLabelMap, ctx) -> list[str]:
     sql_ast, _, graph_vars = cypher_to_sql(parse_cypher(cypher), lm, {})
-    sql = apply_graph_rewrites(sql_ast, graph_vars, lm).sql(dialect="postgres")
-    return _rows(con, make_semantic_sql(sql, ctx) if ctx is not None else sql)
+    tree = apply_graph_rewrites(sql_ast, graph_vars, lm)
+    if ctx is not None:
+        tree = make_semantic_sql(tree, ctx)
+    return _rows(con, tree.sql(dialect="postgres"))
 
 
 # --- (1) and (2): relationship conditions and nested fields -------------------------------
@@ -127,7 +129,7 @@ def _same_rows(model, con, query: str) -> str:
     assert not validate(schema, doc)
     (root,) = compile_query(doc, ctx)
     cypher = semantic_sql_to_cypher(
-        make_semantic_sql(root.sql, ctx),
+        make_semantic_sql(root.statement_tree.copy(), ctx).sql(dialect="postgres"),
         lm,
         ctx,
         override_limit=root.result_limit,
@@ -136,7 +138,12 @@ def _same_rows(model, con, query: str) -> str:
     assert cypher is not None
     # The Cypher is run as written, with no parameters: the values the SQL binds are in it.
     assert "$" not in cypher, cypher
-    sql_rows = _rows(con, _inline(make_semantic_sql(root.sql, ctx), root.params))
+    sql_rows = _rows(
+        con,
+        _inline(
+            make_semantic_sql(root.statement_tree.copy(), ctx).sql(dialect="postgres"), root.params
+        ),
+    )
     assert sql_rows, "the case must answer some rows"
     assert _cypher_rows(con, cypher, lm, ctx) == sql_rows, cypher
     return cypher
@@ -496,7 +503,7 @@ def test_a_junction_field_not_kept_to_declared_types_has_no_cypher_form(meta):
     # Every edge row, ANTONYM_OF's included: it has the declared types' rows and others'.
     (schema, ctx, lm), _con = meta
     (root,) = compile_query(parse("{ on_terms { id edgesOut { id } } }"), ctx)
-    semantic = make_semantic_sql(root.sql, ctx)
+    semantic = make_semantic_sql(root.statement_tree.copy(), ctx).sql(dialect="postgres")
     assert semantic_sql_to_cypher(semantic, lm, ctx, params=root.params) is None
 
 
@@ -562,7 +569,7 @@ def test_a_pick_cypher_cannot_state_exactly_has_no_export(model, query):
     (root,) = compile_query(parse(query), ctx)
     assert (
         semantic_sql_to_cypher(
-            make_semantic_sql(root.sql, ctx),
+            make_semantic_sql(root.statement_tree.copy(), ctx).sql(dialect="postgres"),
             lm,
             ctx,
             override_limit=root.result_limit,

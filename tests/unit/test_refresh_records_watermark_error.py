@@ -30,7 +30,7 @@ from provisa.mv import input_signals
 from provisa.mv.input_signals import WatermarkReadError
 from provisa.mv.models import MVDefinition, MVStatus
 from provisa.mv.registry import MVRegistry
-from tests.helpers import build_through_a_stand_in_pipeline, hold_registered_tables
+from tests.helpers import RendersTrees, build_through_a_stand_in_pipeline, hold_registered_tables
 
 _UNREAD = "watermark src/public.events.updated_at could not be read: relation gone"
 
@@ -39,7 +39,7 @@ async def _unreadable(*_a, **_k):
     raise WatermarkReadError(_UNREAD)
 
 
-class _Engine:
+class _Engine(RendersTrees):
     """Records every statement; a refresh that fails on its watermark sends none."""
 
     name = "test-engine"

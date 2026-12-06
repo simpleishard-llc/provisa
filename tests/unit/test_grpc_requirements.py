@@ -15,10 +15,12 @@ import grpc
 import grpc.aio
 import pytest
 
+from tests.sql_text import compiled_query
 from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.schema_gen import SchemaInput
 from provisa.grpc.proto_gen import generate_proto
 from provisa.grpc.server import ProvisaServicer, _rpc_role
+from tests.bound_statements import native
 from tests.role_state import RoleState
 
 
@@ -334,6 +336,7 @@ class TestREQ617RoleSelectionViaMetadata:
     async def test_streaming_query_emits_one_message_per_row(self):
         # REQ-617: Streaming query RPCs emit one response message per result row.
         from unittest.mock import patch
+
         from provisa.compiler.rls import RLSContext
         from provisa.transpiler.router import Route
 
@@ -381,6 +384,8 @@ class TestREQ617RoleSelectionViaMetadata:
             source_id="test-pg",
             sql="SELECT id, amount FROM orders",
             exec_params=None,
+            # REQ-913: the DIRECT statement written for the source's driver at the terminal.
+            bound_statement=lambda pools, values=None: native("SELECT id, amount FROM orders"),
             audit_written=False,
             audit=MagicMock(),
             # The DIRECT terminal consults the response cache (REQ-544): an un-hinted plan.
@@ -409,7 +414,7 @@ class TestREQ617RoleSelectionViaMetadata:
             ),
             patch(
                 "provisa.api.generated_plan.compile_generated_graphql",
-                return_value=[SimpleNamespace(sql="SELECT id, amount FROM orders", params=[])],
+                return_value=[compiled_query("SELECT id, amount FROM orders", params=[])],
             ),
             patch(
                 "provisa.pgwire._pipeline._govern_and_route_compiled",

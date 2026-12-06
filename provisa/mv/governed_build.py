@@ -34,14 +34,19 @@ import hashlib
 import json
 from typing import TYPE_CHECKING, Any
 
+import sqlglot.expressions as exp
+
 if TYPE_CHECKING:
     from provisa.mv.models import MVDefinition
 
 
-async def view_build_sql(mv: "MVDefinition", engine: Any) -> str:
+async def view_build_sql(mv: "MVDefinition", engine: Any) -> exp.Expr:
     """The engine statement a build of ``mv`` lands from (the landing itself is the system's
-    write): its definition through the one pipeline as the administrator, its inputs made readable
-    as the administrator's read's are. ``engine`` is the FederationEngine it lands through."""
+    write), as its physical tree (REQ-913): its definition through the one pipeline as the
+    administrator, its inputs made readable as the administrator's read's are. ``engine`` is the
+    engine runtime it lands through; each statement built over the tree is written once by its
+    ``render``. The tree is the plan's: a statement built over it embeds a copy
+    (``store_sql.beneath_head``)."""
     from provisa.api.app import state
     from provisa.federation.query_residency import prepare_engine_residency
 
@@ -52,7 +57,7 @@ async def view_build_sql(mv: "MVDefinition", engine: Any) -> str:
     if plan.route != Route.DIRECT:
         # Its inputs are made readable as the administrator's read's are, before it runs.
         await prepare_engine_residency(state, plan)
-        assert plan.physical_sql is not None  # an ENGINE plan always carries it
+        assert plan.physical_tree is not None  # an ENGINE plan always carries it
     if plan.columns is not None:
         # REQ-2131: a column transform's outputs are computed by its function, not the engine:
         # the build's rows are read and transformed through the one pipeline's terminal, however
@@ -61,7 +66,7 @@ async def view_build_sql(mv: "MVDefinition", engine: Any) -> str:
         return await _transformed_rows_sql(state, mv, plan, engine)
     if plan.route == Route.DIRECT:
         return await _staged_direct_build(state, mv, plan, engine)
-    return plan.physical_sql
+    return plan.physical_tree
 
 
 async def _typed_columns(mv: "MVDefinition", plan: Any) -> list[tuple[str, str]]:
@@ -71,10 +76,8 @@ async def _typed_columns(mv: "MVDefinition", plan: Any) -> list[tuple[str, str]]
     return [(name, str(declared)) for name, declared in shape]
 
 
-async def _transformed_shape_sql(mv: "MVDefinition", plan: Any, engine: Any) -> str:
+async def _transformed_shape_sql(mv: "MVDefinition", plan: Any, engine: Any) -> exp.Select:
     """A statement with the view's columns, typed, and no rows: its shape, with nothing run."""
-    import sqlglot.expressions as exp
-
     from provisa.core.ir_types import to_physical
 
     # The engine's SQL dialect as SQLAlchemy names it, as command_localize renders its casts.
@@ -89,14 +92,14 @@ async def _transformed_shape_sql(mv: "MVDefinition", plan: Any, engine: Any) -> 
         )
         for name, ir in await _typed_columns(mv, plan)
     ]
-    return exp.select(*items).where(exp.false()).sql(dialect=engine.dialect)
+    return exp.select(*items).where(exp.false())
 
 
-async def _transformed_rows_sql(state: Any, mv: "MVDefinition", plan: Any, engine: Any) -> str:
+async def _transformed_rows_sql(
+    state: Any, mv: "MVDefinition", plan: Any, engine: Any
+) -> exp.Select:
     """The engine statement that reads ``plan``'s rows, its column transforms applied: the rows
     landed in the org's cache schema for the build, dropped after it."""
-    import sqlglot.expressions as exp
-
     from provisa.api_source.engine_cache import (
         cache_location,
         ensure_cache_schema,
@@ -127,7 +130,7 @@ async def _transformed_rows_sql(state: Any, mv: "MVDefinition", plan: Any, engin
         db=exp.to_identifier(loc.schema),
         catalog=exp.to_identifier(loc.catalog),
     )
-    return exp.select(exp.Star()).from_(landed).sql(dialect=engine.dialect)
+    return exp.select(exp.Star()).from_(landed)
 
 
 def staged_table(mv: "MVDefinition") -> str:
@@ -136,25 +139,28 @@ def staged_table(mv: "MVDefinition") -> str:
     return f"{mv.target_table}__direct"
 
 
-def lineage_sql(mv: "MVDefinition", select_sql: str) -> str:
-    """The SQL a build's column lineage is read from: its statement, or for a staged DIRECT build
-    (which reads only :func:`staged_table`) the view's definition, which names what it derives
-    from (REQ-2108)."""
-    if staged_table(mv) not in select_sql:
-        return select_sql
+def lineage_sql(mv: "MVDefinition", select: exp.Expr) -> str | exp.Expr:
+    """What a build's column lineage is read from: its statement's tree (the query beneath any
+    routines head), or for a staged DIRECT build (which reads only :func:`staged_table`) the
+    view's definition, which names what it derives from (REQ-2108)."""
+    from provisa.transpiler.pg_forms_geometric import RoutinesHead
+
+    staged = staged_table(mv)
+    if not any(t.name == staged for t in select.find_all(exp.Table)):
+        return select.this if isinstance(select, RoutinesHead) else select
     definition = mv.sql or mv.semantic_sql
     assert definition is not None  # a staged build was governed from it
     return definition
 
 
-async def _staged_direct_build(state: Any, mv: "MVDefinition", plan: Any, engine: Any) -> str:
+async def _staged_direct_build(
+    state: Any, mv: "MVDefinition", plan: Any, engine: Any
+) -> exp.Select:
     """REQ-2108: a build its definition routes DIRECT (one source reads it all) runs whole at that
     source, on any engine kind, so only its result rows come back. They are landed through the
     store's write face (``land_source_table``) into :func:`staged_table` in the view's store, and
     the engine statement every build step runs reads them from there, unchanged whatever the step
     (create, append, bitemporal version, shape probe, size guard)."""
-    import sqlglot.expressions as exp
-
     from provisa.mv.models import stored_table
     from provisa.pgwire._pipeline import _execute_plan
 
@@ -170,7 +176,7 @@ async def _staged_direct_build(state: Any, mv: "MVDefinition", plan: Any, engine
     ref = stored_table(
         mv.target_catalog, mv.target_schema, table, catalog_qualified=mv.target_catalog_qualified
     )
-    return exp.select(exp.Star()).from_(ref).sql(dialect="postgres")
+    return exp.select(exp.Star()).from_(ref)
 
 
 async def _direct_columns(
@@ -188,8 +194,10 @@ async def _direct_columns(
             (n, to_ir(t, plan.dialect))
             for n, t in zip(result.column_names, result.column_types, strict=True)
         ]
+    from provisa.mv.store_shape import shape_probe
+
     shape = await engine.execute_engine(
-        f"SELECT * FROM ({await view_shape_sql(mv, engine)}) AS _shape LIMIT 0",
+        engine.render(shape_probe(await view_shape_sql(mv, engine))),
         authorization=SystemAuth(mint_system_token(), reason=f"mv_direct_shape:{mv.id}"),
     )
     if shape.column_types is None:
@@ -200,8 +208,9 @@ async def _direct_columns(
     ]
 
 
-async def view_shape_sql(mv: "MVDefinition", engine: Any) -> str:
-    """The engine statement of ``mv``'s definition, governed as :func:`view_build_sql`'s is: what
+async def view_shape_sql(mv: "MVDefinition", engine: Any) -> exp.Expr:
+    """The engine statement of ``mv``'s definition as its physical tree, governed as
+    :func:`view_build_sql`'s is: what
     reading its shape (``LIMIT 0``) runs, never its rows (REQ-2108: a DIRECT build would read and
     stage them; REQ-2131: a column transform's would run its function)."""
     from provisa.api.app import state
@@ -212,8 +221,8 @@ async def view_shape_sql(mv: "MVDefinition", engine: Any) -> str:
     if plan.columns is not None:
         return await _transformed_shape_sql(mv, plan, engine)
     await prepare_engine_residency(state, plan)
-    assert plan.physical_sql is not None  # an ENGINE plan always carries it
-    return plan.physical_sql
+    assert plan.physical_tree is not None  # an ENGINE plan always carries it
+    return plan.physical_tree
 
 
 async def view_build_rows(mv: "MVDefinition", engine: Any) -> list[dict]:
@@ -301,7 +310,8 @@ async def _join_semantic_sql(state: Any, mv: "MVDefinition") -> str:
     """A join-pattern view's definition in the model's terms: the same SELECT a physical build
     runs (``refresh.join_pattern_sql``), naming each table it was bound to by its name in the
     model and taking its columns from the registry."""
-    from provisa.compiler.sql_rewrite import semantic_ref
+    from provisa.compiler.naming import domain_to_sql_name
+    from provisa.compiler.sql_rewrite import semantic_table_name
     from provisa.federation.registry_view import registered_tables
     from provisa.mv.refresh import join_pattern_sql
 
@@ -319,12 +329,15 @@ async def _join_semantic_sql(state: Any, mv: "MVDefinition") -> str:
         identity = bound[table]
         return identity.source_id, identity.schema_name, identity.table_name
 
-    async def _ref(table: str) -> str:
+    async def _ref(table: str) -> exp.Table:
         source_id, schema, name = _identity(table)
         meta = metas.get((source_id, schema, name))
         if meta is None:
             raise ViewNotBuildable(mv.id, f"its table {table!r} has no name in the model")
-        return semantic_ref(meta)
+        # The registered table's name in the model's SQL (``sql_rewrite.semantic_ref``).
+        return exp.table_(
+            semantic_table_name(meta), db=domain_to_sql_name(meta.domain_id), quoted=True
+        )
 
     async def _columns(table: str) -> list[str]:
         reg = registered.get(_identity(table))
@@ -332,4 +345,5 @@ async def _join_semantic_sql(state: Any, mv: "MVDefinition") -> str:
             raise ViewNotBuildable(mv.id, f"its table {table!r} is not registered")
         return [c.name for c in reg.columns]
 
-    return await join_pattern_sql(mv, _ref, _columns)
+    # Written once, in PostgreSQL's SQL, where it enters the one pipeline as a definition does.
+    return (await join_pattern_sql(mv, _ref, _columns)).sql(dialect="postgres")

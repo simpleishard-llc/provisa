@@ -30,7 +30,7 @@ says this copy IS the creation (``seed``). Afterwards they are the environment's
 may do what (REQ-1539).
 """
 
-# Requirements: REQ-1488, REQ-1489, REQ-1491, REQ-1539, REQ-2201
+# Requirements: REQ-1488, REQ-1489, REQ-1491, REQ-1539, REQ-2006, REQ-2052, REQ-2201
 
 from __future__ import annotations
 
@@ -38,6 +38,8 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import MetaData, Table, case, delete, insert, literal, select
+from sqlalchemy import column as sa_column
+from sqlalchemy import table as sa_table
 
 from provisa.core.env_classes import (
     BINDING_COLUMN,
@@ -331,16 +333,9 @@ async def copy_profile_results(conn: "Connection", src_schema: str, dst_schema: 
     superseded = set(await superseded_results(conn, src_schema))
 
     names = [
-        r[0]
-        for r in (
-            await conn.execute_core(
-                text(
-                    "SELECT table_name FROM information_schema.tables "
-                    "WHERE table_schema = :schema AND table_type = 'BASE TABLE' ORDER BY table_name"
-                ).bindparams(schema=src_schema)
-            )
-        ).fetchall()
-        if is_result_table_name(r[0]) and r[0] not in superseded
+        name
+        for name in await base_table_names(conn, src_schema)
+        if is_result_table_name(name) and name not in superseded
     ]
     for name in names:
         src, dst = f'"{src_schema}"."{name}"', f'"{dst_schema}"."{name}"'
@@ -348,6 +343,39 @@ async def copy_profile_results(conn: "Connection", src_schema: str, dst_schema: 
         await conn.execute_core(text(f"CREATE TABLE {dst} (LIKE {src} INCLUDING ALL)"))
         await conn.execute_core(text(f"INSERT INTO {dst} SELECT * FROM {src}"))
     return names
+
+
+_PG_NAMESPACE = sa_table(
+    "pg_namespace", sa_column("oid"), sa_column("nspname"), schema="pg_catalog"
+)
+_PG_CLASS = sa_table(
+    "pg_class",
+    sa_column("relname"),
+    sa_column("relnamespace"),
+    sa_column("relkind"),
+    schema="pg_catalog",
+)
+#: The relkinds information_schema.tables reports as table_type 'BASE TABLE': ordinary and
+#: partitioned tables.
+_BASE_TABLE_RELKINDS = ("r", "p")
+
+
+async def base_table_names(conn: "Connection", schema: str) -> list[str]:
+    """The base tables of ``schema``, by name, in name order -- the set information_schema.tables
+    reports as 'BASE TABLE' for it, read from pg_class and pg_namespace so the cost follows the
+    schema, not the whole catalog: information_schema.tables is a view over every relation of
+    every schema, and on a control plane holding every sandbox's and template's org schema each
+    sandbox open read slower than the last (REQ-2006, 2026-12-05)."""
+    stmt = (
+        select(_PG_CLASS.c.relname)
+        .select_from(_PG_CLASS.join(_PG_NAMESPACE, _PG_CLASS.c.relnamespace == _PG_NAMESPACE.c.oid))
+        .where(
+            _PG_NAMESPACE.c.nspname == schema,
+            _PG_CLASS.c.relkind.in_(_BASE_TABLE_RELKINDS),
+        )
+        .order_by(_PG_CLASS.c.relname)
+    )
+    return [r[0] for r in (await conn.execute_core(stmt)).fetchall()]
 
 
 #: REQ-2201: a library document, its domains, passages and tags (REQ-2208), and the scans of it with their drafts,

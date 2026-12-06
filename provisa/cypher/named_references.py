@@ -96,7 +96,7 @@ def wildcard_problem(ast: CypherAST) -> str | None:
         return None
     return (
         "a generated query names every label and relationship type it reaches, so it answers the "
-        "same under any domain filter (REQ-2376): " + "; ".join(found)
+        "same under any domain filter: " + "; ".join(found)  # REQ-2376
     )
 
 

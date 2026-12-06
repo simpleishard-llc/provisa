@@ -80,7 +80,8 @@ def test_every_subtyped_column_lands_on_every_engine(platform):
 
 def test_a_money_column_on_an_engine_without_money_is_read_from_its_replica():
     """The requirement's scenario: answered from its landing, never refused as not landed."""
-    from provisa.federation.replica_address import ReplicaRoute, ReplicaRoutes, address_replicas
+    from provisa.federation.replica_address import ReplicaRoute, ReplicaRoutes
+    from tests.helpers import addressed_sql as address_replicas
     from provisa.federation.residency import resolve_landing_args
 
     table = _table(("id", "integer", None), ("amount", "numeric(21,4)", "money"))

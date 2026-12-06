@@ -119,14 +119,20 @@ def test_a_gt_on_a_sized_numeric_compares_as_a_number_on_duckdb():
     """As text "10.25" sorts before "9.75"; as the numbers they are, it is greater."""
     import duckdb
 
-    from provisa.compiler.params import bind_positionally
+    from provisa.transpiler import bind_style
+    from provisa.transpiler.transpile import transpile_bound
 
     root = _root_field(_model()[0])
     sql, params = _compiled(f'{{ {root}(where: {{amount: {{gt: "9.75"}}}}) {{ id }} }}')
-    predicate = sqlglot.parse_one(sql, read="postgres").args["where"].this.sql(dialect="duckdb")
-    statement, bound = bind_positionally(
-        f"SELECT id FROM ledger WHERE {predicate} ORDER BY id", params, "?"
+    predicate = sqlglot.parse_one(sql, read="postgres").args["where"].this.sql(dialect="postgres")
+    written = transpile_bound(
+        f"SELECT id FROM ledger WHERE {predicate} ORDER BY id",
+        "duckdb",
+        bind_style.QMARK,
+        params,
+        generated=False,
     )
+    statement, bound = written.text, list(written.values)
     con = duckdb.connect()
     try:
         con.execute("CREATE TABLE ledger (id INTEGER, amount DECIMAL(18,2))")

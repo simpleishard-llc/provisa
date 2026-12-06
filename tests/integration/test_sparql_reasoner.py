@@ -178,7 +178,7 @@ async def test_the_reasoners_inferred_tables_are_what_hermit_infers(pg_conn):
 
 async def test_a_pushed_down_query_is_answered_by_the_endpoint(pg_conn):
     from provisa.api_source.caller import answer_rows, call_api
-    from provisa.sparql.pushdown import pushed_arguments
+    from tests.sql_text import sparql_pushed_arguments as pushed_arguments
 
     endpoints, sources = await _endpoints(pg_conn)
     endpoint = endpoints[(_SOURCE_ID, "named")]

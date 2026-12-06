@@ -35,8 +35,14 @@ def _nested(depth: int) -> exp.Select:
 
 
 def test_fifty_nested_calls_are_written_for_clickhouse():
+    # Each lower() in the fold of the ClickHouse product (REQ-2236, amended 2026-12-05): chDB's
+    # translateUTF8 where no product is named, a server's lowerUTF8.
     written = transpile(_nested(_DEPTH), "clickhouse", generated=False)
-    assert written.count("LOWER(") == _DEPTH, written
+    assert written.count("translateUTF8(") == _DEPTH, written
+    on_server = transpile(
+        _nested(_DEPTH), "clickhouse", generated=False, engine_kind="clickhouse-server"
+    )
+    assert on_server.count("lowerUTF8(") == _DEPTH, on_server
 
 
 def test_the_null_column_beside_them_is_typed_on_the_tree():

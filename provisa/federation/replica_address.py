@@ -23,7 +23,7 @@ Two faces:
 
 * the WRITER asks :func:`replica_address` for the ``(schema, table)`` it writes;
 * the READER's statement, already lowered to the engine's own table names, passes through
-  :func:`address_replicas`, which renames each table that is served from its replica to that
+  :func:`addressed_replicas`, which renames each table that is served from its replica to that
   same address. The set of such tables is the published :class:`ReplicaRoutes`.
 """
 
@@ -36,6 +36,8 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
+
+import sqlglot.expressions as exp
 
 
 if TYPE_CHECKING:
@@ -295,13 +297,14 @@ class ReplicaRoutes:
         return bool(self.routes) or bool(self.ambiguous)
 
 
-def address_replicas(pg_sql: str, routes: ReplicaRoutes) -> str:
-    """Rename each table of ``pg_sql`` that is served from its replica to its replica's address.
+def addressed_replicas(tree: exp.Expr, routes: ReplicaRoutes) -> bool:
+    """Rename each table of ``tree`` that is served from its replica to its replica's address, in
+    place; whether one was.
 
-    ``pg_sql`` is PostgreSQL-dialect SQL whose tables are already in the engine's own addressing
-    (catalog-physical, the catalog folded into the schema where the engine has none). A table's
-    alias is kept — the lowering pins one on every table — so the statement's column references
-    still bind. A table read live is left exactly as written.
+    ``tree`` is a PostgreSQL-dialect statement whose tables are already in the engine's own
+    addressing (catalog-physical, the catalog folded into the schema where the engine has none). A
+    table's alias is kept — the lowering pins one on every table — so the statement's column
+    references still bind. A table read live is left exactly as written.
 
     A replica holds a natively array, struct or map column as JSON already (REQ-1965: it was
     landed through the datasource cast), so the cast marked on a read of such a column is
@@ -309,13 +312,13 @@ def address_replicas(pg_sql: str, routes: ReplicaRoutes) -> str:
 
     Raises ``ReplicaUnavailable`` for a table whose replica could not be reconciled (it has no
     replica a read may be answered from), and ``AmbiguousReplica`` for a name two sources share.
-    """
-    if not routes or not _names_a_routed_table(pg_sql, routes):
-        return pg_sql
-    import sqlglot
-    import sqlglot.expressions as exp
 
-    tree = sqlglot.parse_one(pg_sql, read="postgres")
+    Each table node is renamed where it stands. ``exp.replace_tables`` was considered: it maps by
+    name alone, while a route is refused (unreconciled, ambiguous) and keeps an unaliased table's
+    name as its alias, and the casts are dropped by which tables were renamed.
+    """
+    if not routes:
+        return False
     changed = False
     replica_aliases: set[str] = set()
     live_tables = 0
@@ -348,14 +351,14 @@ def address_replicas(pg_sql: str, routes: ReplicaRoutes) -> str:
 
         strip_native_json(tree, _read_from_a_replica)
         strip_reads(tree, _read_from_a_replica)
-    return tree.sql(dialect="postgres") if changed else pg_sql
+    return changed
 
 
 def read_address(key: TableKey, routes: ReplicaRoutes) -> TableKey:
     """Where the table an engine statement names ``key`` is read: its replica's address when it
     is served from its replica, ``key`` itself when it is read live.
 
-    The one lookup :func:`address_replicas` applies to each table of a query; a caller whose
+    The one lookup :func:`addressed_replicas` applies to each table of a query; a caller whose
     statement is not a query the rewrite parses (``ANALYZE``, a catalog listing of one table)
     asks it directly. Raises exactly what the rewrite raises."""
     if key in routes.ambiguous:
@@ -371,9 +374,10 @@ def read_address(key: TableKey, routes: ReplicaRoutes) -> TableKey:
     return route.target
 
 
-def _names_a_routed_table(pg_sql: str, routes: ReplicaRoutes) -> bool:
+def names_a_routed_table(pg_sql: str, routes: ReplicaRoutes) -> bool:
     """Whether the statement's text names any routed table at all — the parse is skipped for the
-    statement that reads only live tables. A name inside a literal costs one parse, nothing more."""
+    statement that reads only live tables (REQ-913: walk-test, it decides only whether the tree is
+    read). A name inside a literal costs one parse, nothing more."""
     return any(key[2] in pg_sql for key in routes.routes) or any(
         key[2] in pg_sql for key in routes.ambiguous
     )

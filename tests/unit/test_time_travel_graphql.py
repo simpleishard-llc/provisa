@@ -24,7 +24,7 @@ from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.schema_gen import SchemaInput, generate_schema
 from provisa.compiler.sql_gen import compile_query
-from provisa.mv.time_travel import lift
+from tests.sql_text import lift
 
 
 def _col(name: str, data_type: str) -> ColumnMetadata:

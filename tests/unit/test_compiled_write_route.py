@@ -23,6 +23,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from tests.sql_text import entry_statement
 from provisa.compiler.directives import NO_CACHE_HINT
 from tests.unit.test_buffered_auto_threshold import _decision
 from tests.unit.test_view_route import _state
@@ -65,7 +66,7 @@ async def _routed_as(monkeypatch, sql: str) -> Mapping[str, Any]:
     route = AsyncMock(side_effect=_decision("DIRECT"))
     with patch.object(_pipeline, "_optimize_and_route", new=route):
         await _pipeline._govern_and_route_compiled(
-            sql, "analyst", state=state, cache_hint=NO_CACHE_HINT, sdl_joins=False
+            entry_statement(sql), "analyst", state=state, cache_hint=NO_CACHE_HINT, sdl_joins=False
         )
     return route.call_args.kwargs
 

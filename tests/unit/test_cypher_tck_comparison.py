@@ -120,6 +120,17 @@ def test_nan_is_equal_to_nothing_and_has_no_order(query, row):
     assert _row(query) == row
 
 
+def test_the_nan_guard_runs_on_duckdb_as_the_tree_the_translator_built():
+    # REQ-913: the pipeline takes the translator's tree, never a parse of its text, so the guard
+    # is the IR node each engine renders (DuckDB's isnan), not a call named is_nan.
+    from provisa.transpiler.transpile import duckdb_lowered
+
+    sql_ast, _, _ = cypher_to_sql(parse_cypher("RETURN 0.0 / 0.0 = 0.0 / 0.0 AS a"), _EMPTY, {})
+    lowered = duckdb_lowered(sql_ast, generated=True)
+    (row,) = duckdb.sql(lowered.sql(dialect="duckdb")).fetchall()
+    assert row == (False,)
+
+
 def test_a_comparison_of_floats_no_division_makes_is_not_guarded():
     # A column's own float is compared as its source holds it: the comparison may still go there.
     sql_ast, _, _ = cypher_to_sql(parse_cypher("RETURN 1.5 > 1.0 AS a"), _EMPTY, {})

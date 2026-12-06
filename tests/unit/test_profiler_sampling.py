@@ -308,7 +308,7 @@ def test_governance_keeps_the_block_sample_and_adds_the_row_rule():
 def test_lowering_the_semantic_ref_keeps_the_block_sample():
     """normalize_table_refs rebuilt each table ref without its TABLESAMPLE, so a block-sampled
     statement routed DIRECT read the whole table (found by the run's sample-clause guard)."""
-    from provisa.compiler.sql_rewrite import (
+    from tests.sql_text import (
         normalize_table_refs,
         rewrite_semantic_to_catalog_physical,
         rewrite_semantic_to_physical,

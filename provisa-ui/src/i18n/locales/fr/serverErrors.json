@@ -112,7 +112,6 @@
       "missing_role_id": "role_id manquant",
       "missing_x_provisa_role_header": "En-tête X-Provisa-Role manquant",
       "missing_x_role_header": "En-tête X-Role manquant",
-      "mixed_action_and_table_queries": "Impossible de mélanger des champs d'action avec des requêtes de table",
       "mixed_action_table_mutation": "Impossible de mélanger des champs d'action avec des mutations de table",
       "no_accessible_schema_for_role": "Aucun schéma accessible pour ce rôle",
       "no_api_endpoint_for_table": "Aucun endpoint API enregistré pour la table « {{table}} »",
@@ -137,7 +136,7 @@
       "schema_cache_not_ready": "Cache de construction du schéma non prêt",
       "sql_generation_failed": "Impossible de générer du SQL valide après 3 tentatives : {{error}}",
       "table_not_found": "Table « {{table}} » introuvable",
-      "unknown_action_field": "Champ d'action inconnu : « {{field}} »",
+      "unknown_command_field": "Champ de commande inconnu : « {{field}} »",
       "unknown_command": "Commande « {{name}} » inconnue",
       "write_not_admitted": "Le rôle '{{role}}' ne peut pas effectuer cette écriture : une écriture exige le droit d'écriture, l'accès en écriture à chaque colonne écrite et des lignes admises par le filtre de lignes du rôle.",
       "write_not_supported": "'{{table}}' n'accepte pas {{operation}} : sa source ne peut pas l'exécuter",
@@ -824,7 +823,7 @@
       "not_found": "Aucun rôle dérivé de {{name}}"
     },
     "glossary": {
-      "term_is_property": "Le terme « {{term}} » possède des références de colonne ({{columns}}) : c'est une Propriété, il ne peut pas ancrer une table. Un terme est soit une Classe, ancrée dans des tables, soit une Propriété, qui possède des références de colonne, jamais les deux.",
+      "term_is_property": "Le terme « {{term}} » contient des colonnes qui ne sont ni la clé de la table ni une référence à celle-ci ({{columns}}) : il ne peut pas ancrer la table, ces colonnes en font une Propriété.",
       "term_is_class": "Le terme « {{term}} » ancre des tables ({{tables}}) : c'est une Classe, il ne peut pas posséder de référence de colonne. Un terme est soit une Classe, ancrée dans des tables, soit une Propriété, qui possède des références de colonne, jamais les deux.",
       "abstract_is_derived": "« Abstrait » ne peut pas être défini : il découle de l'ancrage. Un terme sans références de colonne ni tables ancrées est un Concept.",
       "key_column_derived": "Cette colonne est une clé ; elle suit la classe de sa table. {{table}}.{{column}} reste sur « {{class}} » et ne se déplace pas à la main.",

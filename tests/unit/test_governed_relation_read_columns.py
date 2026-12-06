@@ -27,7 +27,7 @@ import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.compiler.governed_relation import relations
-from provisa.compiler.nf_extractor import extract_nf_args
+from tests.sql_text import extract_nf_args
 from provisa.compiler.stage2 import GovernanceContext, apply_governance
 from provisa.mv.bitemporal import READ_COLUMNS, BitemporalSpec
 from provisa.mv.bitemporal_inherit import with_inherited_read_columns

@@ -112,7 +112,6 @@
       "missing_role_id": "缺少 role_id",
       "missing_x_provisa_role_header": "缺少 X-Provisa-Role 標頭",
       "missing_x_role_header": "缺少 X-Role 標頭",
-      "mixed_action_and_table_queries": "不可將動作欄位與資料表查詢混用",
       "mixed_action_table_mutation": "不可將動作欄位與資料表變更混用",
       "no_accessible_schema_for_role": "該角色沒有可存取的結構描述",
       "no_api_endpoint_for_table": "資料表「{{table}}」沒有已註冊的 API 端點",
@@ -137,7 +136,7 @@
       "schema_cache_not_ready": "結構描述建置快取尚未就緒",
       "sql_generation_failed": "嘗試 3 次後仍無法產生有效的 SQL：{{error}}",
       "table_not_found": "找不到資料表「{{table}}」",
-      "unknown_action_field": "未知的動作欄位：「{{field}}」",
+      "unknown_command_field": "未知的命令欄位：「{{field}}」",
       "unknown_command": "未知命令「{{name}}」",
       "write_not_admitted": "角色 '{{role}}' 不能執行此寫入：寫入需要寫入權限、對所寫每一欄的寫入權限，以及該角色的行過濾器允許的行。",
       "write_not_supported": "'{{table}}' 不接受 {{operation}}：其資料來源無法執行",
@@ -824,7 +823,7 @@
       "not_found": "沒有從 {{name}} 派生的角色"
     },
     "glossary": {
-      "term_is_property": "詞彙「{{term}}」擁有欄位引用（{{columns}}），因此是屬性，不能關聯到表。詞彙要麼是關聯到表的類，要麼是擁有欄位引用的屬性，絕不會同時是兩者。",
+      "term_is_property": "詞彙「{{term}}」包含既不是該表的鍵、也不是對它的引用的欄位（{{columns}}），因此不能關聯到該表：這些欄位使其成為屬性。",
       "term_is_class": "詞彙「{{term}}」關聯到表（{{tables}}），因此是類，不能擁有欄位引用。詞彙要麼是關聯到表的類，要麼是擁有欄位引用的屬性，絕不會同時是兩者。",
       "abstract_is_derived": "「抽象」不能設定：它由關聯情況推導而來。沒有欄位引用、也沒有關聯表的詞彙是概念。",
       "key_column_derived": "此欄位是鍵；它跟隨其表的類。{{table}}.{{column}} 保留在「{{class}}」上，不能手動移動。",

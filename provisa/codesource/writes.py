@@ -32,7 +32,7 @@ from provisa.codesource.mutations import (
     bindings,
     changes_of,
     inserted_rows,
-    key_read,
+    key_select,
     keys_of,
     operation_of,
 )
@@ -51,8 +51,9 @@ class CodeWrite:
     key: list[str]
     #: An INSERT ... VALUES's rows, by registered column; None when the rows are read.
     rows: list[dict[str, Any]] | None = None
-    #: The read the write needs: an INSERT ... SELECT's SELECT, or an UPDATE's or a DELETE's keys.
-    read_sql: str | None = None
+    #: The read the write needs, as a tree (REQ-913): an INSERT ... SELECT's SELECT, or an
+    #: UPDATE's or a DELETE's keys.
+    read: exp.Expr | None = None
     #: The columns of an INSERT ... SELECT's rows, or an UPDATE's SET, in order, as registered.
     columns: list[str] = field(default_factory=list)
 
@@ -84,9 +85,7 @@ async def _prepared(state: Any, table: dict) -> Any:
     return await prepare(source.id, source.type.value, source.mapping, await context_for(state))
 
 
-async def plan(
-    state: Any, table_id: int, tree: exp.Expr, params: list | None, dialect: str = "postgres"
-) -> CodeWrite:
+async def plan(state: Any, table_id: int, tree: exp.Expr, params: list | None) -> CodeWrite:
     """The write ``tree`` (governed) makes on the code table ``table_id``: refused by name when
     the table has no command bound for it, or an UPDATE or a DELETE is made on a table with no
     primary key."""
@@ -119,9 +118,9 @@ async def plan(
             write.columns = (
                 [c.name for c in schema.expressions] if isinstance(schema, exp.Schema) else []
             )
-            write.read_sql = tree.expression.sql(dialect=dialect)
+            write.read = tree.expression.copy()
         return write
-    write.read_sql, write.columns = key_read(tree, registered_key, dialect)
+    write.read, write.columns = key_select(tree, registered_key)
     return write
 
 

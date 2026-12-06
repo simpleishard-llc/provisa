@@ -20,7 +20,7 @@ from provisa.api import app_loaders
 from provisa.mv.models import JoinPattern, MVDefinition, MVStatus, TableIdentity
 from provisa.mv.registry import MVRegistry
 from provisa.compiler.sql_types import CompilationContext, TableMeta
-from provisa.mv.view_reinject import reinject
+from tests.sql_text import reinject
 
 
 class _Engine:

@@ -17,8 +17,11 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
+import sqlglot
 
+from tests.sql_text import entry_statement
 from provisa.executor.redirect import Delivery, RedirectConfig, auto_delivery_for_buffered
+from provisa.transpiler.bind_style import DOLLAR
 
 
 def _config(threshold: int) -> RedirectConfig:
@@ -97,6 +100,7 @@ def _plan(auto_deliver):
         source_id="s",
         dialect="duckdb",
         physical_sql="SELECT n FROM t",
+        physical_tree=sqlglot.parse_one("SELECT n FROM t"),  # REQ-913: what is landed
         auto_deliver=auto_deliver,
         stamp=P._mint_stamp(),  # governed-provenance: the terminal refuses an unstamped plan
     )
@@ -144,7 +148,7 @@ async def test_terminal_materializes_above_threshold(monkeypatch):
         "row_count": None,
         "redirect_url": "http://x",
     }
-    assert captured["sql"] == "SELECT n FROM t"  # the engine-physical CTAS source
+    assert captured["sql"].sql() == "SELECT n FROM t"  # the engine-physical CTAS source
     assert closed[0]  # partial buffer abandoned — the stream was closed early, not fully drained
 
 
@@ -168,10 +172,12 @@ class _Source:
         self.engine_statements: list[str] = []
         self._rows_for = rows_for
 
-    async def execute_native(self, pools, source_id, sql, params=None, span_attrs=None):
+    async def execute_native(self, pools, source_id, statement, span_attrs=None):
         from provisa.executor.result import QueryResult
 
-        self.statements.append((source_id, sql, list(params or [])))
+        # REQ-913: the statement written for the source's driver (DOLLAR: PostgreSQL's $N).
+        sql, params = statement.text, list(statement.values)
+        self.statements.append((source_id, sql, params))
         return QueryResult(rows=self._rows_for(sql, params), column_names=["id"])
 
     def execute_engine_sync(self, sql, params=None, *, session_hints=None, authorization=None):
@@ -182,6 +188,17 @@ class _Source:
         from provisa.transpiler.transpile import transpile_to_duckdb
 
         return transpile_to_duckdb(pg_sql, generated=False)
+
+    def physical_tree(self, pg_sql: str, *, generated: bool = False):
+        """The DuckDB physical tree (``EngineRuntime.physical_tree``, REQ-913)."""
+        from provisa.transpiler.transpile import duckdb_lowered
+
+        return duckdb_lowered(pg_sql, generated=generated)
+
+    def render(self, tree) -> str:
+        from provisa.transpiler.transpile import written
+
+        return written(tree, "duckdb")
 
 
 def _decision(route_name: str):
@@ -222,7 +239,9 @@ def buffered(monkeypatch):
     state = gov_state(["*"])
     state.source_dialects = {"pg": "postgres"}
     state.source_catalogs = {"pg": "pg"}
-    state.source_pools = SimpleNamespace(source_ids=["pg"], has=lambda sid: sid == "pg")
+    state.source_pools = SimpleNamespace(
+        source_ids=["pg"], bind_style=lambda _sid: DOLLAR, has=lambda sid: sid == "pg"
+    )
     state.response_cache_store = NoopCacheStore()
     state.settings_overrides = {}  # as AppState: no org override of the redirect settings
     state.roles["analyst"]["max_rows"] = 100  # the role's own row ceiling, above the threshold
@@ -246,9 +265,8 @@ async def _run(b, sql, params):
     from provisa.compiler.directives import NO_CACHE_HINT
 
     plan = await b.mod._govern_and_route_compiled(
-        sql,
+        entry_statement(sql, params),
         "analyst",
-        exec_params=params,
         state=b.state,
         buffered=True,
         cache_hint=NO_CACHE_HINT,
@@ -298,7 +316,8 @@ async def test_a_buffered_read_past_the_threshold_still_redirects(buffered, monk
     assert landed["sql"] == await plan.engine_landing()
     assert landed["params"] == [50000], "the landed statement lost its bound values"
     # The landing reads the whole governed result (the role's own row ceiling), not the probe.
-    assert landed["sql"].endswith("LIMIT 100") and "LIMIT 6" not in landed["sql"]
+    landing = landed["sql"].sql(dialect="duckdb")  # REQ-913: the physical tree, written here
+    assert landing.endswith("LIMIT 100") and "LIMIT 6" not in landing
 
 
 @pytest.mark.asyncio
@@ -335,9 +354,8 @@ async def test_a_buffered_read_the_router_sends_to_the_engine_stays_on_the_engin
 
     with buffered.use("ENGINE", lambda sql, params: []):
         plan = await buffered.mod._govern_and_route_compiled(
-            _LOOKUP,
+            entry_statement(_LOOKUP, [7, 1]),
             "analyst",
-            exec_params=[7, 1],
             state=buffered.state,
             buffered=True,
             cache_hint=NO_CACHE_HINT,
@@ -352,7 +370,7 @@ async def test_an_unbuffered_direct_read_is_not_probed(buffered):
 
     with buffered.use("DIRECT", lambda sql, params: [(1,)]):
         plan = await buffered.mod._govern_and_route_compiled(
-            "SELECT o.id FROM sales.orders o",
+            entry_statement("SELECT o.id FROM sales.orders o"),
             "analyst",
             state=buffered.state,
             cache_hint=NO_CACHE_HINT,
@@ -430,9 +448,8 @@ async def test_a_direct_read_issues_no_control_plane_statement(buffered, monkeyp
         )
         for _ in range(3):
             plan = await buffered.mod._govern_and_route_compiled(
-                _LOOKUP,
+                entry_statement(_LOOKUP, [7, 1]),
                 "analyst",
-                exec_params=[7, 1],
                 state=state,
                 cache_hint=NO_CACHE_HINT,
                 sdl_joins=True,

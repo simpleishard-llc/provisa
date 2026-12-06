@@ -29,7 +29,7 @@ from provisa.api._meta_views import _META_TABLE_VIEWS
 from provisa.api._pg_catalog_views import CATALOG_VIEWS
 from provisa.api.app_loaders import _META_TABLES
 from provisa.pgwire.catalog import classify
-from provisa.pgwire.catalog_pg17 import RELATIONS
+from provisa.pgcatalog_core.pg17 import RELATIONS
 from provisa.pgwire.catalog_populate import _physical_to_pg_name, _physical_to_pg_oid
 from provisa.security.rights import (
     META_CATALOG_ROW_SCOPES,

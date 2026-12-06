@@ -191,7 +191,9 @@ class _EveryRelMixin:  # mixin for _Translator
         identity = parts[0]
         for part in parts[1:]:
             identity = exp.DPipe(
-                this=exp.DPipe(this=identity, expression=exp.Literal.string("|")), expression=part
+                safe=True,
+                this=exp.DPipe(safe=True, this=identity, expression=exp.Literal.string("|")),
+                expression=part,
             )
         return identity
 
@@ -496,7 +498,7 @@ class _EveryRelMixin:  # mixin for _Translator
         outer = [c for h in hops for c in h.outer]
         joins[start:] = [
             {
-                "table": exp.alias_(exp.Subquery(this=body), alias=alias),
+                "table": exp.alias_(exp.Subquery(this=body), alias=alias, table=True),
                 "on": exp.and_(*outer) if outer else exp.true(),
                 "join_type": "LEFT",
             }

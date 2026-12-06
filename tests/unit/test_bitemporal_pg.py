@@ -18,14 +18,18 @@ from __future__ import annotations
 import time
 
 import pytest
+from datetime import datetime
+
+import sqlglot.expressions as exp
 
 from provisa.mv.bitemporal import (
     MODE_DELTA,
     MODE_SNAPSHOT,
     BitemporalSpec,
-    append_sql,
-    create_sql,
-    reconstruct_as_of_sql,
+    append_trees,
+    create_tree,
+    reconstruct_as_of,
+    timestamp_node,
 )
 
 from tests.unit.test_bitemporal_exec import STEP1, STEP2, STEP3, STEP4, T1, T2, T3, T4
@@ -35,8 +39,8 @@ psycopg2 = pytest.importorskip("psycopg2")
 COLS = ["id", "region", "amount"]
 SCHEMA = "bitemporal_test"
 BASE = f'"{SCHEMA}"."base"'
-TARGET = f'"{SCHEMA}"."mv_t"'
-SELECT = f"SELECT id, region, amount FROM {BASE}"
+TARGET = exp.table_("mv_t", db=SCHEMA, quoted=True)
+SELECT = exp.select("id", "region", "amount").from_(exp.table_("base", db=SCHEMA, quoted=True))
 
 
 def _connect_ready(dsn: str, timeout: float = 30.0):
@@ -75,18 +79,18 @@ class PgDriver:
             cur.execute(f"DELETE FROM {BASE}")
             for r in rows:
                 cur.execute(f"INSERT INTO {BASE} VALUES (%s, %s, %s)", r)
-            now = f"TIMESTAMP '{ts}'"
+            now = timestamp_node(datetime.fromisoformat(ts))
             if not self.exists:
-                cur.execute(create_sql(TARGET, SELECT, self.spec, now))
+                cur.execute(create_tree(TARGET, SELECT, self.spec, now).sql(dialect="postgres"))
                 self.exists = True
             else:
-                for stmt in append_sql(TARGET, SELECT, self.spec, COLS, now, "postgres"):
-                    cur.execute(stmt)
+                for stmt in append_trees(TARGET, SELECT, self.spec, COLS, now):
+                    cur.execute(stmt.sql(dialect="postgres"))
 
     def state(self, ts: str | None = None) -> set[tuple]:
-        ts_sql = f"TIMESTAMP '{ts}'" if ts else None
+        at = timestamp_node(datetime.fromisoformat(ts)) if ts else None
         with self.conn.cursor() as cur:
-            cur.execute(reconstruct_as_of_sql(TARGET, self.spec, COLS, ts_sql))
+            cur.execute(reconstruct_as_of(TARGET, self.spec, COLS, at).sql(dialect="postgres"))
             return set(cur.fetchall())
 
     def close(self) -> None:

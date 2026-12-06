@@ -29,11 +29,16 @@ from provisa.core.ir_types import SUBTYPES
 from provisa.core.modeling_tags import append_modeling_tag, column_comment
 from provisa.core.parameters import describe_limits
 from provisa.pgwire.cast_types import described_type, registered_spelling
-from provisa.pgwire.catalog_pg17 import RELATIONS, TYPES
-from provisa.transpiler.metadata_oids import INFORMATION_SCHEMA_OID, PG_CATALOG_OID, PUBLIC_OID
+from provisa.pgcatalog_core.pg17 import RELATIONS
+from provisa.pgcatalog_core.types import (
+    INFORMATION_SCHEMA_OID,
+    PG_CATALOG_OID,
+    pg_type_row,
+    storage,
+)
+from provisa.transpiler.metadata_oids import PUBLIC_OID
+from provisa.pgcatalog_core.relations import create_relation, insert_rows
 from provisa.pgwire.catalog_pg17_tables import (
-    create_relation,
-    insert_rows,
     populate_client_relations,
     populate_unqueried_relations,
 )
@@ -688,7 +693,7 @@ def _insert_attributes(db, rows: list[tuple]) -> None:
 
 
 def _populate_pg_attribute(db, idx: CatalogIndex) -> None:
-    create_relation(db, "pg_catalog", "pg_attribute")
+    create_relation(db, "pg_catalog", "pg_attribute", "_pg_attribute")
     attr_rows = []
     for toid, col_name, col_type, is_nullable, ordinal in idx.all_cols:
         pg_oid = _physical_to_pg_oid(col_type)
@@ -702,21 +707,13 @@ def _populate_pg_attribute(db, idx: CatalogIndex) -> None:
     _insert_attributes(db, attr_rows)
 
 
-def _type_storage(type_oid: int) -> tuple[int, bool, str, str]:
-    """A PostgreSQL 17 type's (typlen, typbyval, typalign, typstorage)."""
-    _ns, _name, length, _kind, _category, _notnull, _base, byval, align, storage, *_ = TYPES[
-        type_oid
-    ]
-    return length, byval, align, storage
-
-
 def _populate_system_attributes(db) -> None:  # REQ-2167
     """Each pg_catalog and information_schema relation's columns, as PostgreSQL 17 declares them
     (what SELECT * from one sends), so a client describing one is told what it will read."""
     _insert_attributes(
         db,
         [
-            _attribute_row(relid, column, type_oid, attnum, _type_storage(type_oid))
+            _attribute_row(relid, column, type_oid, attnum, storage(type_oid))
             for schema, relations in (
                 ("information_schema", _IS_VIEW_OIDS),
                 ("pg_catalog", _PG_CAT_TABLE_OIDS),
@@ -727,76 +724,11 @@ def _populate_system_attributes(db) -> None:  # REQ-2167
     )
 
 
-# PostgreSQL 17's subscripting functions (pg_type.dat's typsubscript): an array's, a fixed-length
-# type's that subscripts as an array of its parts, and jsonb's.
-_ARRAY_SUBSCRIPT_HANDLER = 6179
-_RAW_ARRAY_SUBSCRIPT_HANDLER = 6180
-_JSONB_SUBSCRIPT_HANDLER = 6098
-_JSONB_OID = 3802
-#: name, point, lseg, box and line.
-_RAW_ARRAY_TYPES = frozenset({19, 600, 601, 603, 628})
-
-
-def _subscript_handler(oid: int, category: str, base: int) -> int:
-    """pg_type.typsubscript: 0 (written "-") for a type that takes no subscript. A domain
-    subscripts as its base type does."""
-    subscripted = base or oid
-    if subscripted == _JSONB_OID:
-        return _JSONB_SUBSCRIPT_HANDLER
-    if subscripted in _RAW_ARRAY_TYPES:
-        return _RAW_ARRAY_SUBSCRIPT_HANDLER
-    return _ARRAY_SUBSCRIPT_HANDLER if category == "A" else 0
-
-
-def _element_type(oid: int) -> int:
-    """pg_type.typelem: the element type of an array type (oidvector and int2vector too), as
-    PostgreSQL 17 records it; 0 for any other type."""
-    entry = TYPES.get(oid)
-    return 0 if entry is None or entry[4] != "A" else entry[10]
-
-
 def _populate_pg_type(db) -> None:
-    create_relation(db, "pg_catalog", "pg_type")
+    create_relation(db, "pg_catalog", "pg_type", "_pg_type")
     db.executemany(
         insert_rows("_pg_type", len(RELATIONS[("pg_catalog", "pg_type")])),
-        [
-            (
-                oid,
-                name,
-                ns,
-                10,
-                ln,
-                byval,
-                tt,
-                cat,
-                False,
-                True,
-                ",",
-                0,
-                _subscript_handler(oid, cat, base),
-                _element_type(oid),
-                0,
-                # regproc: no I/O functions are listed (0, whose text form is "-").
-                0,
-                0,
-                0,
-                0,
-                0,
-                0,
-                0,
-                align,
-                storage,
-                nn,
-                base,
-                -1,
-                0,
-                0,
-                None,
-                None,
-                None,
-            )
-            for oid, name, ns, ln, tt, cat, nn, base, byval, align, storage in pg_type_rows()
-        ],
+        [pg_type_row(fields, array=0) for fields in pg_type_rows()],
     )
 
 
@@ -812,7 +744,7 @@ _MASKED = "********"
 
 
 def _populate_pg_roles_and_database(db, role_id: str, state=None) -> None:
-    create_relation(db, "pg_catalog", "pg_roles")
+    create_relation(db, "pg_catalog", "pg_roles", "_pg_roles")
 
     rows: list[tuple] = []
     seen_names: set[str] = set()
@@ -848,12 +780,12 @@ def _populate_pg_roles_and_database(db, role_id: str, state=None) -> None:
         "rolconfig) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
         rows,
     )
-    create_relation(db, "pg_catalog", "pg_user")
+    create_relation(db, "pg_catalog", "pg_user", "_pg_user")
     db.execute(
         "INSERT INTO _pg_user SELECT rolname, oid, rolcreatedb, rolsuper, rolreplication, "
         "rolbypassrls, rolpassword, rolvaliduntil, rolconfig FROM _pg_roles WHERE rolcanlogin"
     )
-    create_relation(db, "pg_catalog", "pg_database")
+    create_relation(db, "pg_catalog", "pg_database", "_pg_database")
     # A libc-provider database (datlocale and daticurules are NULL) with no login event trigger
     # (dathasloginevt) and no recorded collation version.
     db.execute(

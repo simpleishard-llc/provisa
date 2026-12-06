@@ -113,7 +113,7 @@ async def fetch_tables(  # REQ-155, REQ-393, REQ-399
     )
     rows = await conn.fetch(
         "SELECT id, source_id, domain_id, schema_name, table_name, "
-        "alias, description, unique_constraints, l1_cluster, l2_cluster, l3_cluster, "
+        "alias, description, unique_constraints, computed_columns, l1_cluster, l2_cluster, l3_cluster, "
         "enable_aggregates, enable_group_by, view_sql, dq_contract, profiler_source_id, "  # REQ-1443/1934
         "live, push_debounce_quiet, push_debounce_max_delay, cache_ttl, "  # REQ-1733, REQ-1730
         "row_materialize, role_ttl, replicate, load_protected, region, "  # REQ-1865/1907/826/1141/1921
@@ -166,6 +166,7 @@ async def fetch_tables(  # REQ-155, REQ-393, REQ-399
         col_rows = columns_of.get(row["id"], [])
         table["write_grants"] = grants.get(row["id"], [])  # REQ-2074
         table["unique_constraints"] = _as_list(row.get("unique_constraints"))  # REQ-1093
+        table["computed_columns"] = _as_list(row["computed_columns"])  # REQ-2378
         table["live"] = _as_dict(row.get("live"))  # REQ-1733
         table["delta"] = row.get("delta")  # REQ-874: dict or None, reconstructed on the registry
         table["role_ttl"] = _as_dict(row["role_ttl"])  # REQ-1907

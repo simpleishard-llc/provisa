@@ -8,10 +8,10 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { User, Compass, ChevronDown } from "lucide-react";
-import { ActionIcon, Badge, Button, Menu, Stack, Text } from "@mantine/core";
+import { ActionIcon, Badge, Button, Divider, Menu, Stack, Text } from "@mantine/core";
 import { ModalLayout } from "./modal/ModalLayout";
 import { useDialogParam } from "./modal/useDialogParam";
 import { useTranslation } from "react-i18next";
@@ -259,18 +259,27 @@ export function NavBar() {
         if (barEntryTarget(entry, capabilities, billing) === undefined) return null;
         const isActive = routeGroup === group.id || pinnedGroup === group.id;
         return (
-          <button
-            key={group.id}
-            type="button"
-            data-tour={`nav-${group.id}`}
-            data-testid={`nav-group-${group.id}`}
-            className={`nav-group-label${isActive ? " nav-group-active" : ""}`}
-            aria-expanded={isActive}
-            aria-current={isActive ? "true" : undefined}
-            onClick={() => toggleGroup(group.id)}
-          >
-            {t(group.labelKey)}
-          </button>
+          <Fragment key={group.id}>
+            {/* REQ-2259: Security is set apart at the far right, after a divider. */}
+            {entry.apart && (
+              <Divider
+                orientation="vertical"
+                className="navbar-links-apart"
+                data-testid={`nav-apart-${group.id}`}
+              />
+            )}
+            <button
+              type="button"
+              data-tour={`nav-${group.id}`}
+              data-testid={`nav-group-${group.id}`}
+              className={`nav-group-label${isActive ? " nav-group-active" : ""}`}
+              aria-expanded={isActive}
+              aria-current={isActive ? "true" : undefined}
+              onClick={() => toggleGroup(group.id)}
+            >
+              {t(group.labelKey)}
+            </button>
+          </Fragment>
         );
       })}
     </div>
@@ -459,7 +468,9 @@ export function NavBar() {
                     orAllOf={item.orAllOf}
                     navigable
                   >
-                    <NavLink to={item.to}>{t(item.labelKey)}</NavLink>
+                    <NavLink to={item.to} data-tour={item.tour}>
+                      {t(item.labelKey)}
+                    </NavLink>
                   </CapabilityGate>
                 )}
               </span>

@@ -69,7 +69,14 @@
       "country_code": "國家代碼 (ISO 3166)",
       "currency_code": "貨幣代碼 (ISO 4217)",
       "language_code": "語言代碼 (ISO 639)",
-      "city": "世界城市"
+      "city": "世界城市",
+      "guid": "GUID / UUID",
+      "street_name": "街道名稱",
+      "street_address": "街道地址",
+      "postal_address": "郵政地址",
+      "first_name": "名字",
+      "last_name": "姓氏",
+      "full_name": "全名"
     },
     "test": {
       "us_ssn": "九位數字，寫作 123-45-6789 或連寫：區號不為 000、666 或 900 至 999，組號不為 00，序號不為 0000。",
@@ -100,7 +107,14 @@
       "country_code": "兩位或三位字母的 ISO 3166 國家代碼。",
       "currency_code": "三位字母的 ISO 4217 貨幣代碼。",
       "language_code": "兩位或三位字母的 ISO 639 語言代碼。",
-      "city": "隨附列表中人口 15,000 或以上城市的名稱。"
+      "city": "隨附列表中人口 15,000 或以上城市的名稱。",
+      "guid": "32 位十六進位數字，按 8-4-4-4-12 分組並以連字號連接，大小寫均可，整體可加花括號。",
+      "street_name": "不含門牌號、指明一條街道的詞語：末尾為隨附街道類型列表中的詞 (USPS 後綴及常見歐洲形式)，或開頭為 Rue、Calle 等街道詞，或為 Hauptstraße 這類複合詞。",
+      "street_address": "隨附街道類型列表中的街道名稱之前或之後帶門牌號 (12 Rue de Rivoli、Hauptstraße 5)，其後可帶單位、套房或室號。",
+      "postal_address": "一個值中的完整地址：街道地址，之後在逗號或換行後跟郵政編碼 (美國 ZIP、英國、加拿大、荷蘭格式及 4 至 6 位數字格式) 或隨附列表中的城市。",
+      "first_name": "隨附列表中的名字，取自 Wikidata 收錄的所有語言。",
+      "last_name": "隨附列表中的姓氏，取自 Wikidata 收錄的所有語言及 2010 年美國人口普查的姓氏。",
+      "full_name": "由字母組成的二至四個詞，第一個是已知名字，最後一個是已知姓氏 (或姓氏在前，後跟逗號)；含 Inc、Ltd、Bank 等公司用詞，或同時也是街道名稱的值，不通過。"
     },
     "noun": {
       "us_ssn": "美國社會安全號碼",
@@ -131,7 +145,14 @@
       "country_code": "ISO 3166 國家代碼",
       "currency_code": "ISO 4217 貨幣代碼",
       "language_code": "ISO 639 語言代碼",
-      "city": "世界城市"
+      "city": "世界城市",
+      "guid": "GUID",
+      "street_name": "街道名稱",
+      "street_address": "街道地址",
+      "postal_address": "郵政地址",
+      "first_name": "名字",
+      "last_name": "姓氏",
+      "full_name": "全名"
     }
   }
 }

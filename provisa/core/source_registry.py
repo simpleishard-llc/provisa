@@ -37,6 +37,8 @@ ENGINE_DIALECT_ALIASES: dict[str, str] = {
     "opengauss": "postgres",  # openGauss is a PostgreSQL fork on the pg wire
     "ibm_db_sa": "db2",  # ibm_db_sa's own URL scheme for Db2 (provisa/db2/dialect.py)
     "hana": "saphana",  # sqlalchemy-hana's URL scheme for SAP HANA (provisa/saphana/dialect.py)
+    # The ClickHouse server engine kind; chDB is "clickhouse" (REQ-2236, ClickHouseBackend).
+    "clickhouse-server": "clickhouse",
 }
 
 

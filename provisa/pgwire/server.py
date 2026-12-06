@@ -880,7 +880,7 @@ BVTYPE_TO_OID[XML_ARRAY] = 143
 def _register_catalog_names() -> None:  # REQ-2194
     """Hands the encoder's reg* writers the catalog's procedure and type names, once."""
     from provisa._encoders import pgwire as encoder
-    from provisa.pgwire.catalog_pg17 import PROC_NAMES, TYPES
+    from provisa.pgcatalog_core.pg17 import PROC_NAMES, TYPES
 
     encoder.register_catalog_names(
         list(PROC_NAMES.items()), [(oid, entry[-1]) for oid, entry in TYPES.items()]
@@ -2755,6 +2755,7 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
         from provisa.pgwire._pipeline import (
             _execute_plan,
             _Plan,
+            engine_statement,
             govern_pgwire_plan,
             governed_statement_is_current,
             plan_pgwire_statement,
@@ -2930,8 +2931,7 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
                                 else None
                             ),
                             open_rows=lambda: state.federation_engine.execute_engine_sync(
-                                engine_plan.physical_sql,
-                                engine_plan.exec_params,
+                                engine_statement(engine_plan, state.federation_engine),
                                 session_hints=engine_plan.session_hints,
                                 authorization=plan_authorization(engine_plan),
                             ),
@@ -2977,8 +2977,7 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
                         open_rows=lambda: state.federation_engine.execute_native_stream(
                             state.source_pools,
                             direct_plan.source_id,
-                            direct_plan.sql,
-                            direct_plan.exec_params,
+                            direct_plan.bound_statement(state.source_pools),
                             run=cl.run,
                         ),
                     )
@@ -3004,8 +3003,7 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
                         open_rows=lambda: state.federation_engine.execute_native_stream(
                             state.source_pools,
                             direct_plan.source_id,
-                            direct_plan.sql,
-                            direct_plan.exec_params,
+                            direct_plan.bound_statement(state.source_pools),
                             run=cl.run,
                         ),
                     )

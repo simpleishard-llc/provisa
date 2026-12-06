@@ -20,8 +20,8 @@ is text unless it names a type (``x:bigint``): an argument may be of a type no f
 
 from __future__ import annotations
 
-from provisa.pgwire.catalog_pg17_acl import NO_PUBLIC_SELECT, PG17_ROLES, REVOKED_FUNCTIONS
-from provisa.pgwire.catalog_pg17_procs import CATALOG_FOREIGN_KEYS, OPCLASSES, SETTING_FLAGS
+from provisa.pgcatalog_core.pg17_acl import NO_PUBLIC_SELECT, PG17_ROLES, REVOKED_FUNCTIONS
+from provisa.pgcatalog_core.pg17_procs import CATALOG_FOREIGN_KEYS, OPCLASSES, SETTING_FLAGS
 from provisa.transpiler.metadata_oids import SYSTEM_SCHEMA_OIDS
 
 WAL_SEGMENT = 16777216
@@ -1474,7 +1474,7 @@ def _listed(a: _Answers, name: str, params: str, columns: str, rows: tuple[tuple
 
 
 def _shipped(a: _Answers) -> None:
-    from provisa.pgwire.catalog_pg17_overloads import PG_KEYWORDS, TS_TOKEN_TYPES
+    from provisa.pgcatalog_core.pg17_overloads import PG_KEYWORDS, TS_TOKEN_TYPES
 
     _listed(
         a,

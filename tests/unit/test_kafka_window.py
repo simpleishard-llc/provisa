@@ -6,7 +6,15 @@
 
 """Tests for Kafka time-window and discriminator injection."""
 
-from provisa.compiler.sql_gen import CompiledQuery, CompilationContext, TableMeta
+import pytest
+import sqlglot
+
+from provisa.compiler.sql_gen import (
+    CompiledQuery,
+    CompilationContext,
+    TableMeta,
+    compiled_statement,
+)
 from provisa.kafka.window import (
     inject_kafka_filters,
     inject_kafka_window,
@@ -30,8 +38,9 @@ def _ctx(source_id="event-stream", table_name="order_events"):
 
 
 def _compiled(sql="SELECT * FROM order_events"):
-    return CompiledQuery(
-        sql=sql,
+    # The compiler's statement: its rendering and its tree (REQ-913, compiled_statement).
+    return compiled_statement(
+        sqlglot.parse_one(sql, read="postgres"),
         params=[],
         root_field="order_events",
         columns=[],
@@ -41,16 +50,16 @@ def _compiled(sql="SELECT * FROM order_events"):
 
 class TestParseWindow:
     def test_hours(self):
-        assert _parse_window("1h") == "INTERVAL '1' HOUR"
+        assert _parse_window("1h").sql(dialect="postgres") == "INTERVAL '1 HOUR'"
 
     def test_minutes(self):
-        assert _parse_window("30m") == "INTERVAL '30' MINUTE"
+        assert _parse_window("30m").sql(dialect="postgres") == "INTERVAL '30 MINUTE'"
 
     def test_days(self):
-        assert _parse_window("7d") == "INTERVAL '7' DAY"
+        assert _parse_window("7d").sql(dialect="postgres") == "INTERVAL '7 DAY'"
 
     def test_seconds(self):
-        assert _parse_window("60s") == "INTERVAL '60' SECOND"
+        assert _parse_window("60s").sql(dialect="postgres") == "INTERVAL '60 SECOND'"
 
 
 class TestInjectKafkaFilters:
@@ -62,7 +71,7 @@ class TestInjectKafkaFilters:
             kafka_configs={"order_events": KafkaTableConfig(window="1h")},
         )
         assert "_timestamp" in result.sql
-        assert "INTERVAL '1' HOUR" in result.sql
+        assert "INTERVAL '1 HOUR'" in result.sql
 
     def test_ands_onto_existing_where(self):
         result = inject_kafka_filters(
@@ -132,7 +141,7 @@ class TestInjectKafkaFilters:
             },
         )
         assert "\"event_type\" = 'OrderShipped'" in result.sql
-        assert "INTERVAL '2' HOUR" in result.sql
+        assert "INTERVAL '2 HOUR'" in result.sql
 
     def test_discriminator_sql_injection_safe(self):
         result = inject_kafka_filters(
@@ -158,4 +167,73 @@ class TestBackwardCompat:
             kafka_windows={"event-stream": "1h"},
         )
         assert "_timestamp" in result.sql
-        assert "INTERVAL '1' HOUR" in result.sql
+        assert "INTERVAL '1 HOUR'" in result.sql
+
+
+class TestTreeEdits:
+    """REQ-913: the filters are tree edits; the filtered statement travels as its tree."""
+
+    def _filtered(self, compiled):
+        return inject_kafka_filters(
+            compiled,
+            _ctx(),
+            source_types={"event-stream": "kafka"},
+            kafka_configs={
+                "order_events": KafkaTableConfig(
+                    window="1h", discriminator_field="event_type", discriminator_value="A"
+                )
+            },
+        )
+
+    def test_result_carries_its_tree(self):
+        result = self._filtered(_compiled())
+        tree = result.statement_tree
+        assert tree is not None
+        assert tree.sql(dialect="postgres") == result.sql
+
+    def test_compiler_tree_is_not_changed(self):
+        compiled = _compiled()
+        before = compiled.sql
+        self._filtered(compiled)
+        assert compiled.statement_tree is not None
+        assert compiled.statement_tree.sql(dialect="postgres") == before
+
+    def test_filters_and_into_the_select_reading_the_table(self):
+        result = self._filtered(
+            _compiled("SELECT x FROM (SELECT x FROM order_events WHERE amount > 1) AS s LIMIT 5")
+        )
+        tree = result.statement_tree
+        inner = tree.find(sqlglot.exp.Subquery).this
+        assert "_timestamp" in inner.args["where"].sql()
+        assert "event_type" in inner.args["where"].sql()
+        assert tree.args.get("where") is None
+        assert result.sql.endswith("LIMIT 5")
+
+    def test_other_fields_are_kept(self):
+        compiled = _compiled()
+        compiled.is_aggregate = True
+        compiled.api_args = {"k": "v"}
+        result = self._filtered(compiled)
+        assert result.is_aggregate is True
+        assert result.api_args == {"k": "v"}
+
+    def test_statement_without_tree_is_refused(self):
+        bare = CompiledQuery(
+            sql="SELECT * FROM order_events",
+            params=[],
+            root_field="order_events",
+            columns=[],
+            sources={"event-stream"},
+        )
+        with pytest.raises(ValueError, match="carries no tree"):
+            self._filtered(bare)
+
+    def test_unchanged_statement_is_returned_as_is(self):
+        compiled = _compiled()
+        result = inject_kafka_filters(
+            compiled,
+            _ctx(),
+            source_types={"event-stream": "kafka"},
+            kafka_configs={"order_events": KafkaTableConfig()},
+        )
+        assert result is compiled

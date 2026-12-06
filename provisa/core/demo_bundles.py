@@ -349,6 +349,24 @@ class Registry:
     def manifest_of(self, name: str, oci_manifest: dict) -> BundleManifest:
         return BundleManifest.read(json.loads(self._blob(name, oci_manifest["config"])))
 
+    def versions(self, name: str) -> list[str]:
+        """Every version of demo ``name`` published, oldest first, from the repository's tag list
+        (the demo image's staging picks the one built for its commit: scripts/demo_image.py)."""
+        prefix = f"{name}-"
+        url: str | None = self._url("tags/list?n=1000")
+        found: list[str] = []
+        while url is not None:
+            response = self._request("GET", url, self._scope("pull"))
+            _ok(response, f"the tags of {self.origin}/{self.namespace}/{REPOSITORY}")
+            for tag in response.json().get("tags") or []:
+                version = tag[len(prefix) :] if tag.startswith(prefix) else ""
+                if _VERSION.match(version):
+                    found.append(version)
+            # The next page, when the registry pages the list (OCI distribution: a Link header).
+            next_page = response.links.get("next", {}).get("url")
+            url = str(httpx.URL(self.origin).join(next_page)) if next_page else None
+        return sorted(found)
+
     def pull(self, name: str, tag: str, target: Path, running: str) -> BundleManifest:
         """Pull demo ``name``'s bundle ``tag`` into the new directory ``target``; refused before
         its layer is fetched when it needs a newer Provisa than ``running``."""

@@ -915,9 +915,8 @@ def create_rest_router(state: Any) -> APIRouter:  # REQ-222, REQ-256, REQ-266, R
             raise ApiError(400, "data.invalid_cache_control", str(exc), error=str(exc))
         try:
             plan = await _govern_and_route_compiled(
-                compiled.sql,
+                compiled.pipeline_statement(),
                 role_id,
-                exec_params=compiled.params or None,
                 state=state,
                 deliver=delivery,
                 # REQ-1224: buffered transport (terminal auto-thresholds inline vs CTAS) only applies

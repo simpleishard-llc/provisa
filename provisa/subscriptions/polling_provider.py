@@ -59,7 +59,10 @@ class SourcePoolRowSource:
         self._source_id = source_id
 
     async def fetch_rows(self, sql: str, params: list) -> list[dict]:
-        result = await self._source_pool.execute(self._source_id, sql, params)
+        # REQ-913: the statement is PostgreSQL SQL, lowered for the source and written for its
+        # driver with the values.
+        pool, source_id = self._source_pool, self._source_id
+        result = await pool.execute(source_id, pool.bound(source_id, sql, params))
         return [dict(zip(result.column_names, row)) for row in result.rows]
 
 

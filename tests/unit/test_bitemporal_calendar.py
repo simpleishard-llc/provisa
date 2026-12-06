@@ -8,7 +8,7 @@
 
 A repeating-calendar snapshot MV = a calendar TRIGGER (when a version is cut + its window_id) over an
 append-only bitemporal store (how history is kept). This proves the binding: stamping each append
-with the calendar boundary (``window.end`` via ``system_ts_literal``) instead of wall-clock makes the
+with the calendar boundary (``window.end`` via ``timestamp_node``) instead of wall-clock makes the
 snapshot DETERMINISTIC and time-travel-addressable — a read as-of a boundary returns exactly the
 period sealed at that boundary. Time travel is intrinsic to the append log, not a separate feature.
 """
@@ -19,22 +19,23 @@ from datetime import datetime, timezone
 
 import duckdb
 import pytest
+import sqlglot.expressions as exp
 
 from provisa.events.calendars import Calendar, NthWeekday, window_for
 from provisa.mv.bitemporal import (
     MODE_DELTA,
     MODE_SNAPSHOT,
     BitemporalSpec,
-    append_sql,
-    create_sql,
-    reconstruct_as_of_sql,
-    system_ts_literal,
+    append_trees,
+    create_tree,
+    reconstruct_as_of,
+    timestamp_node,
 )
 
 UTC = timezone.utc
 _COLS = ["id", "region", "amount"]
-_SELECT = "SELECT id, region, amount FROM base"
-_TARGET = "mv_bt"
+_SELECT = exp.select("id", "region", "amount").from_("base")
+_TARGET = exp.to_table("mv_bt")
 
 
 class _CalendarDriver:
@@ -51,23 +52,22 @@ class _CalendarDriver:
         the boundary the batch is addressed by (for as-of assertions)."""
         win = window_for(self.cal, self.grain, instant)
         assert win is not None
-        stamp = system_ts_literal(win.end)
+        stamp = timestamp_node(win.end)
         self.con.execute("DELETE FROM base")
         for r in rows:
             self.con.execute("INSERT INTO base VALUES (?, ?, ?)", r)
         if not self._created:
-            self.con.execute(create_sql(_TARGET, _SELECT, self.spec, stamp))
+            self.con.execute(create_tree(_TARGET, _SELECT, self.spec, stamp).sql(dialect="duckdb"))
             self._created = True
         else:
-            for stmt in append_sql(_TARGET, _SELECT, self.spec, _COLS, stamp, "duckdb"):
-                self.con.execute(stmt)
+            for stmt in append_trees(_TARGET, _SELECT, self.spec, _COLS, stamp):
+                self.con.execute(stmt.sql(dialect="duckdb"))
         return win.end
 
     def as_of(self, ts: datetime | None) -> set[tuple]:
-        ts_sql = system_ts_literal(ts) if ts is not None else None
-        return set(
-            self.con.execute(reconstruct_as_of_sql(_TARGET, self.spec, _COLS, ts_sql)).fetchall()
-        )
+        at = timestamp_node(ts) if ts is not None else None
+        read = reconstruct_as_of(_TARGET, self.spec, _COLS, at).sql(dialect="duckdb")
+        return set(self.con.execute(read).fetchall())
 
 
 @pytest.mark.parametrize("mode", [MODE_SNAPSHOT, MODE_DELTA])

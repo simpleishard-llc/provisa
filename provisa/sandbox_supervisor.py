@@ -67,7 +67,11 @@ that one process.
 - **Telemetry.** Each child keeps its trace records in a folder of its own, named by its org,
   under the tier's (``PROVISA_TELEMETRY_DIR``): every server compacts its telemetry folder, and
   servers sharing one compacted each other's files. A sandbox's folder goes with its sandbox
-  (``DELETE /children/<org>``); a process stopped idle keeps it.
+  (``DELETE /children/<org>``); a process stopped idle keeps it. Each housekeeping pass removes
+  every child's trace records of the days older than ``sandbox.telemetry_retention_days``, a
+  whole day's folder at a time (:meth:`Supervisor.prune_telemetry`): a template is never
+  discarded, and its records grew the sandbox VM's disk by some 200 MB a day each until it filled
+  (2026-12-05).
 - **Connector servers.** A child's pgwire servers -- a dev-mode code source's sidecar
   (provisa/codesource/pgwire_sidecar.py), a connector's Calcite server
   (provisa/federation/pgwire_replica.py) -- listen on ports of its own block: the deployment's
@@ -113,7 +117,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 
 from provisa.core.org_ids import TEMPLATE_PREFIX, is_org_id, is_sandbox_tier_org, is_template_org
 from provisa.core.sandbox_pg_budget import BUDGET_ENV, CHILD_POOL_ENV, child_pool
@@ -525,6 +529,26 @@ class Supervisor:
             shutil.rmtree(folder)
         return stopped
 
+    def prune_telemetry(self, days: int, today: date) -> list[str]:
+        """Remove each child's trace records of the days more than ``days`` days before
+        ``today``, one whole day's folder at a time; the folders removed. Every org folder under
+        the tier's is pruned, a stopped child's too: its records are kept with it otherwise."""
+        # Here, not at the module's top: the supervisor's process keeps out of the observability
+        # package's imports (pyarrow) until a pass prunes.
+        from provisa.observability.native_traces import prune_days
+
+        before = today - timedelta(days=days)
+        removed: list[str] = []
+        # The tier's folder is made by the first child's start (_spawn): a pass before it has
+        # nothing to prune.
+        if not self._telemetry_root.is_dir():
+            return removed
+        for org in sorted(self._telemetry_root.iterdir()):
+            # A child's traces folder, as native_traces.traces_dir names it under the child's
+            # PROVISA_TELEMETRY_DIR; prune_days passes over one not yet written.
+            removed += prune_days(str(org / "parquet" / "traces"), before)
+        return removed
+
     async def stop_all(self) -> None:
         for org in list(self._children):
             await self.stop(org)
@@ -722,7 +746,8 @@ async def _terminate(process: asyncio.subprocess.Process | None) -> None:
 
 class Housekeeping:
     """The tier's once-only work under process-per-sandbox: each pass stops the sandboxes'
-    processes idle past ``idle_s()``, then has the designated process (:meth:`Supervisor.housekeeper`)
+    processes idle past ``idle_s()``, removes the children's trace records older than
+    ``telemetry_days()`` days (:meth:`Supervisor.prune_telemetry`), then has the designated process (:meth:`Supervisor.housekeeper`)
     reap the sandboxes past their expiry or of an earlier release and suspend the VM when the tier
     is idle, given when any child was last asked for and whether templates are being prepared."""
 
@@ -733,17 +758,28 @@ class Housekeeping:
         idle_s: Callable[[], float],
         busy: Callable[[], bool],
         housekeep: Callable[[int, dict], Awaitable[dict]],
+        telemetry_days: Callable[[], int],
+        today: Callable[[], date] = lambda: datetime.now(UTC).date(),
     ) -> None:
         """``idle_s``: the sandbox idle limit, read at each pass. ``busy``: whether templates are
-        being prepared or wait to be. ``housekeep``: post the pass's body to the process on a port."""
+        being prepared or wait to be. ``housekeep``: post the pass's body to the process on a port.
+        ``telemetry_days``: the trace records' retention in days, read at each pass. ``today``:
+        the UTC date a trace record's day folder is named by (ops_schema.trace_row)."""
         self._supervisor = supervisor
         self._idle_s = idle_s
         self._busy = busy
         self._housekeep = housekeep
+        self._telemetry_days = telemetry_days
+        self._today = today
 
     async def step(self) -> dict | None:
         """One pass; the designated process's answer, None when no process is designated."""
         await self._supervisor.stop_idle(self._idle_s())
+        pruned = await asyncio.to_thread(
+            self._supervisor.prune_telemetry, self._telemetry_days(), self._today()
+        )
+        if pruned:
+            log.warning("removed %d day folders of the sandbox tier's trace records", len(pruned))
         port = self._supervisor.housekeeper()
         if port is None:
             log.warning("no demo template's process is ready; the tier's reaper waits for one")
@@ -914,7 +950,13 @@ def housekeeping(supervisor: Supervisor, order: TemplateOrder) -> Housekeeping:
             "POST", port, HOUSEKEEP_PATH, supervisor.key, body, timeout=HOUSEKEEP_S * 5
         )
 
-    return Housekeeping(supervisor, idle_s=_stored_idle_ttl, busy=order.busy, housekeep=_post)
+    return Housekeeping(
+        supervisor,
+        idle_s=_stored_idle_ttl,
+        busy=order.busy,
+        housekeep=_post,
+        telemetry_days=_stored_telemetry_days,
+    )
 
 
 async def bind_stored_settings(platform_url: str, org_id: str) -> None:
@@ -936,6 +978,14 @@ def _stored_idle_ttl() -> float:
 
     deployment_settings.reload()
     return float(settings_registry.value("sandbox.idle_ttl"))
+
+
+def _stored_telemetry_days() -> int:
+    """``sandbox.telemetry_retention_days`` as stored now: a live setting, read at each pass."""
+    from provisa.core import deployment_settings, settings_registry
+
+    deployment_settings.reload()
+    return int(settings_registry.value("sandbox.telemetry_retention_days"))
 
 
 #: The tier's work beside serving, made at the app's start: the templates' order and the tier's

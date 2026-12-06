@@ -232,7 +232,10 @@ class Session:
             columns = list(rows[0]) if rows else []
             return columns, [[r[c] for c in columns] for r in rows]
 
-        async def send(sql: str, bound: list[Any]) -> tuple[list[str], list[list[Any]], int | None]:
+        async def send(
+            statement: Any, bound: list[Any]
+        ) -> tuple[list[str], list[list[Any]], int | None]:
+            sql = statement.sql(dialect="postgres")
             self.sent.append(sql)
             result = self.duck.execute(sql.replace('"memory".', ""), bound)
             columns = [d[0] for d in result.description or []]

@@ -770,6 +770,10 @@
         "label": "Demo-opslag bewaard na gebruik",
         "help": "Hoelang de databases van een demo actief blijven nadat de laatste sandbox ervan is gesloten. Wordt de demo eerder opnieuw geopend, dan opent hij meteen; daarna worden ze gestopt en wacht de volgende bezoeker tot ze zijn gestart."
       },
+      "telemetry_retention_days": {
+        "label": "Bewaarde traceringsgegevens van demo's",
+        "help": "Hoeveel dagen de traceringsgegevens van elke demo-sandbox en demosjabloon (wat de ops-tabellen ervan rapporteren) worden bewaard. Oudere dagen worden verwijderd, één dag tegelijk."
+      },
       "ai_base_url": {
         "label": "AI-endpoint van de sandbox",
         "help": "Het endpoint met OpenAI-protocol (dat van OpenRouter is https://openrouter.ai/api/v1) dat de AI-functies van elke demosandbox gebruiken. Niet ingesteld: geen AI in sandboxen."

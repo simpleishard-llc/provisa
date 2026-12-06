@@ -29,6 +29,10 @@ a role, and those of every term that is a kind of it.
 * REQ-2281 (amended 2026-12-02): an integer column is an attribute, and an identifier only of a
   named kind the org declares numeric (a classification kind of the numeric family); it is never a
   name. An identifier names its kind, normalized (lowercase, underscores).
+* REQ-2281 (amended 2026-12-04, AN ENTITY OWNS ITS PROPERTIES): a Property term grounded on a
+  column of a table the entity's Class grounds, or of a reference table related to those (by an
+  identity relationship or a shared identifier key space), is a source of the entity without being
+  a kind of it (:func:`owned_groundings`).
 * Grounding a column to an entity's term, and confirming its role, needs the right to create
   relationships in the column's domain (:data:`GROUNDING_RIGHT`), or an ordinary request to that
   domain's stewards (:data:`REQUEST_TYPE`).
@@ -58,7 +62,7 @@ from provisa.core.schema_org import (
     table_columns,
     tag_assignments,
 )
-from provisa.compiler.sql_types import is_integer_type
+from provisa.compiler.sql_types import is_integer_type, is_value_kind_type
 from provisa.core.ir_arrays import ARRAY_SUFFIX, column_array_type
 from provisa.core.glossary import key_role, name_role
 from provisa.core.models import EDGE_KINDS, RelationKind
@@ -129,13 +133,122 @@ async def entity_of_term(conn: "Connection", term_id: int) -> str | None:
 
 async def entities_fed_by_term(conn: "Connection", term_id: int) -> list[str]:
     """The entities in service whose sources a grounding of ``term_id`` is: those whose term is it
-    or a broader one."""
+    or a broader one, and those owning a grounding of it as a property (:func:`owned_groundings`)."""
     rows = (
         await conn.execute_core(
             select(entities.c.name, entities.c.term_id).where(entities.c.retired.is_(False))
         )
     ).fetchall()
-    return sorted([r.name for r in rows if term_id in await kind_of_closure(conn, r.term_id)])
+    return sorted([r.name for r in rows if term_id in await entity_span(conn, r.term_id)])
+
+
+async def _other_entity_terms(conn: "Connection", term_id: int) -> set[int]:
+    """The kind-of closures of every entity in service but the one of ``term_id``."""
+    rows = (
+        await conn.execute_core(
+            select(entities.c.term_id).where(
+                entities.c.retired.is_(False) & (entities.c.term_id != term_id)
+            )
+        )
+    ).fetchall()
+    out: set[int] = set()
+    for r in rows:
+        out |= set(await kind_of_closure(conn, r.term_id))
+    return out
+
+
+async def owned_groundings(conn: "Connection", term_id: int) -> list[dict]:
+    """REQ-2281 (amended 2026-12-04, AN ENTITY OWNS ITS PROPERTIES): the groundings of the entity
+    of ``term_id`` beyond its kind-of closure's, each a :func:`term_groundings` row (``role`` None
+    while unconfirmed). A Property term (one grounding no table, REQ-2141) is not modelled as a
+    kind of the entity; its grounding is the entity's on:
+
+    * a table the entity's Class grounds (a table whose class term is in the closure);
+    * a reference table related to those: one whose class term is no entity's (nor a kind of one),
+      joined to one of them by an identity relationship, or holding a confirmed identifier
+      grounding in a key space an identifier grounding of the entity holds (its closure's or on
+      its own tables). On a reference table its own Class term's groundings (its key, its name)
+      are the entity's too.
+
+    A grounding of a term of another entity's closure is that entity's, never this one's."""
+    closure = set(await kind_of_closure(conn, term_id))
+    others = await _other_entity_terms(conn, term_id) - closure
+    classes = {
+        r.id: r.class_term_id
+        for r in (
+            await conn.execute_core(
+                select(registered_tables.c.id, registered_tables.c.class_term_id)
+            )
+        ).fetchall()
+    }
+    class_terms = {c for c in classes.values() if c is not None}
+    own = {t for t, c in classes.items() if c in closure}
+    refs = (
+        await conn.execute_core(
+            select(
+                glossary_term_refs.c.table_id,
+                glossary_term_refs.c.column_name,
+                glossary_term_refs.c.term_id,
+            )
+        )
+    ).fetchall()
+
+    def owned_ref(table_id: int, ref_term: int) -> bool:
+        if ref_term in closure or ref_term in others:
+            return False
+        if table_id in own:
+            return ref_term not in class_terms
+        return ref_term not in class_terms or ref_term == classes.get(table_id)
+
+    reference = {t for t, c in classes.items() if t not in own and c not in closure | others}
+    pairs = {
+        (r.table_id, r.column_name): r.term_id
+        for r in refs
+        if (r.table_id in own or r.table_id in reference) and owned_ref(r.table_id, r.term_id)
+    }
+    rows = [
+        g
+        for g in await term_groundings(conn, sorted(set(pairs.values())))
+        if (g["table_id"], g["column_name"]) in pairs
+    ]
+    on_own = [g for g in rows if g["table_id"] in own]
+    key_spaces = {
+        g["key_space"]
+        for g in [*await term_groundings(conn, sorted(closure)), *on_own]
+        if g["role"] == "identifier" and g["key_space"]
+    }
+    related = {
+        g["table_id"]
+        for g in rows
+        if g["table_id"] in reference and g["role"] == "identifier" and g["key_space"] in key_spaces
+    }
+    for rel in await _column_relationships(conn, RelationKind.identity):
+        ends = {rel["source_table_id"], rel["target_table_id"]}
+        if ends & own:
+            related |= ends & reference
+    return on_own + [g for g in rows if g["table_id"] in related]
+
+
+async def entity_span(conn: "Connection", term_id: int) -> list[int]:
+    """The terms whose groundings feed the entity of ``term_id``: its kind-of closure, then the
+    terms of its owned groundings (:func:`owned_groundings`)."""
+    out = await kind_of_closure(conn, term_id)
+    for g in await owned_groundings(conn, term_id):
+        if g["term_id"] not in out:
+            out.append(g["term_id"])
+    return out
+
+
+async def entity_groundings_of(conn: "Connection", term_id: int) -> list[dict]:
+    """Every grounding feeding the entity of ``term_id`` (``role`` None while unconfirmed): its
+    kind-of closure's and its owned ones (:func:`owned_groundings`)."""
+    rows = await term_groundings(conn, await kind_of_closure(conn, term_id))
+    held = {(g["table_id"], g["column_name"]) for g in rows}
+    return rows + [
+        g
+        for g in await owned_groundings(conn, term_id)
+        if (g["table_id"], g["column_name"]) not in held
+    ]
 
 
 # -- groundings ------------------------------------------------------------------------------------
@@ -406,6 +519,19 @@ def _attribute(row: dict) -> dict[str, Any]:
     return {"role": "attribute", "key_space": row["column_name"], "survivorship": "most_complete"}
 
 
+def _value_kind_column(column_name: str, data_type: str | None) -> bool:
+    """REQ-2281 (amended 2026-12-05): whether a column is a value kind -- never a name or alias.
+    True when its data type is a date, time, timestamp, interval, numeric, decimal, float, double,
+    real or money type, or when its name reads as a value-kind suffix (*_at, *_on, *_date,
+    *_time, amount, count, quantity, total, price, timestamp) via :func:`name_role`.  Integer
+    columns are excluded: they are handled by the separate integer path."""
+    if is_integer_type(data_type):
+        return False
+    if is_value_kind_type(data_type):
+        return True
+    return name_role(column_name) == "attribute" and data_type is not None and is_text(data_type)
+
+
 def suggest(
     row: dict,
     kind: str | None,
@@ -426,7 +552,11 @@ def suggest(
     classification, then its name speaks (REQ-2281 amended 2026-12-01): a text code is an
     identifier (its kind left for the steward to name), a name, label or title a name, a nickname
     or a description an attribute, and other text a name -- a unique text name included, since
-    uniqueness makes a column no surrogate (there is none, amended 2026-12-02)."""
+    uniqueness makes a column no surrogate (there is none, amended 2026-12-02).  A value-kind
+    column -- one typed as date, time, timestamp, interval, numeric, decimal, float, double, real
+    or money, or whose name reads as a value-kind suffix (*_at, *_on, *_date, *_time, amount,
+    count, quantity, total, price) -- is an attribute, never a name (REQ-2281 amended
+    2026-12-05)."""
     if prose:
         return _attribute(row)
     data_type = row.get("data_type")
@@ -442,6 +572,9 @@ def suggest(
     if by_name == "identifier" and not integer:
         return {"role": "identifier", "key_space": None}
     if by_name == "attribute":
+        return _attribute(row)
+    # REQ-2281 (amended 2026-12-05): a value-kind data type is an attribute, never a name.
+    if is_value_kind_type(data_type):
         return _attribute(row)
     if is_text(data_type):
         return {"role": "name", "key_space": None}
@@ -489,6 +622,8 @@ async def with_suggestions(conn: "Connection", rows: list[dict]) -> list[dict]:
         {
             **r,
             "key": r["column_name"] in keys[r["table_id"]],
+            # REQ-2281 (amended 2026-12-05): value-kind columns never take name or alias.
+            "value_kind": _value_kind_column(r["column_name"], r.get("data_type")),
             "suggested": suggest(
                 r,
                 kind(r),
@@ -586,9 +721,9 @@ async def foreign_keys(conn: "Connection", rows: list[dict]) -> dict[tuple[int, 
 
 
 async def _confirmed(conn: "Connection", term_id: int) -> list[dict]:
-    """The confirmed groundings feeding the entity of ``term_id``: its kind-of closure's, less
-    the foreign keys."""
-    rows = await term_groundings(conn, await kind_of_closure(conn, term_id))
+    """The confirmed groundings feeding the entity of ``term_id``: its kind-of closure's and its
+    owned ones (:func:`entity_groundings_of`), less the foreign keys."""
+    rows = await entity_groundings_of(conn, term_id)
     fks = await foreign_keys(conn, rows)
     return [
         g for g in rows if g["role"] is not None and (g["table_id"], g["column_name"]) not in fks
@@ -601,7 +736,8 @@ async def entity_sources(conn: "Connection", name: str | None = None) -> list[di
     the column that dates its rows, its column and its role, key space (an identifier's kind, an
     attribute's name) and attribute rule, its table's key columns (``key_columns``: what locates
     its rows) and the identity relationships' columns joining its rows to another source's
-    (``locators``, :func:`row_locators`). A foreign key (:func:`foreign_keys`) is no source, and
+    (``locators``, :func:`row_locators`), and whether it grounds a Property the entity owns rather
+    than a term of its kind-of closure (``owned``, :func:`owned_groundings`). A foreign key (:func:`foreign_keys`) is no source, and
     neither is a grounding whose table has no key (:func:`unresolvable_tables`)."""
     stmt = select(entities.c.name, entities.c.term_id).where(entities.c.retired.is_(False))
     if name is not None:
@@ -609,6 +745,7 @@ async def entity_sources(conn: "Connection", name: str | None = None) -> list[di
     out: list[dict] = []
     for e in (await conn.execute_core(stmt.order_by(entities.c.name))).fetchall():
         confirmed = await _confirmed(conn, e.term_id)
+        closure = set(await kind_of_closure(conn, e.term_id))
         keys = await table_keys(conn, sorted({g["table_id"] for g in confirmed}))
         keyed = [g for g in confirmed if keys[g["table_id"]]]
         locators = await row_locators(conn, keyed)
@@ -632,6 +769,8 @@ async def entity_sources(conn: "Connection", name: str | None = None) -> list[di
                     "text_array": g["text_array"],
                     "key_columns": keys[g["table_id"]],
                     "locators": locators.get(g["table_id"], ()),
+                    # REQ-2281 (amended 2026-12-04): a Property the entity owns, not of its closure.
+                    "owned": g["term_id"] not in closure,
                 }
             )
     return out
@@ -874,40 +1013,50 @@ async def _is_table_key(conn: "Connection", table_id: int, column_name: str) -> 
 async def refuse_by_type(
     conn: "Connection", table_id: int, column_name: str, role: str, kind: str | None
 ) -> None:
-    """Refuse, naming the column, a role an integer column does not take (REQ-2281 amended
-    2026-12-02): an integer key column (its table's declared or inferred key) is a grounding only
-    as an authoritative key (amended 2026-12-03, :func:`refuse_key_role`), since otherwise it only
-    locates its table's rows; any other integer column is an attribute, and an identifier only of
-    a declared numeric code kind (:func:`numeric_kinds`); never a name."""
+    """Refuse, naming the column, a role a column does not take by its type.
+    REQ-2281 (amended 2026-12-02): an integer key column is a grounding only as an authoritative
+    key (:func:`refuse_key_role`); any other integer column is an attribute, and an identifier only
+    of a declared numeric code kind (:func:`numeric_kinds`); never a name.
+    REQ-2281 (amended 2026-12-05): a value-kind column (date, time, timestamp, interval, numeric,
+    decimal, float, double, real, money) is an attribute; name and alias are refused for it."""
     if role == KEY_ROLE:
         await refuse_key_role(conn, table_id, column_name)
         return
     data_type = await _data_type(conn, table_id, column_name)
-    if not is_integer_type(data_type):
+    if is_integer_type(data_type):
+        if await _is_table_key(conn, table_id, column_name):
+            raise EntityRefused(
+                f"Column {column_name!r} is an integer key of its table, so it is a grounding "
+                "only as an authoritative key: otherwise it locates its table's rows",
+                "entity.integer_key",
+                column=column_name,
+            )
+        if role not in MATCHED_ROLES:
+            return
+        if role == "name":
+            raise EntityRefused(
+                f"Column {column_name!r} is an integer column, so it cannot be a name grounding; "
+                "it may be an attribute",
+                "entity.integer_name",
+                column=column_name,
+            )
+        if kind not in await numeric_kinds(conn):
+            raise EntityRefused(
+                f"Column {column_name!r} is an integer column, so it is an identifier only of a "
+                f"declared numeric code kind, and {kind!r} is not one",
+                "entity.integer_identifier_kind",
+                column=column_name,
+                kind=kind,
+            )
         return
-    if await _is_table_key(conn, table_id, column_name):
+    # REQ-2281 (amended 2026-12-05): a value-kind type is an attribute; name and alias refused.
+    if is_value_kind_type(data_type) and role in ("name", "alias"):
         raise EntityRefused(
-            f"Column {column_name!r} is an integer key of its table, so it is a grounding only "
-            "as an authoritative key: otherwise it locates its table's rows",
-            "entity.integer_key",
+            f"Column {column_name!r} holds a value type ({data_type}), so it cannot be a "
+            f"{role} grounding; it may be an attribute",
+            "entity.value_kind_name",
             column=column_name,
-        )
-    if role not in MATCHED_ROLES:
-        return
-    if role == "name":
-        raise EntityRefused(
-            f"Column {column_name!r} is an integer column, so it cannot be a name grounding; it "
-            "may be an attribute",
-            "entity.integer_name",
-            column=column_name,
-        )
-    if kind not in await numeric_kinds(conn):
-        raise EntityRefused(
-            f"Column {column_name!r} is an integer column, so it is an identifier only of a "
-            f"declared numeric code kind, and {kind!r} is not one",
-            "entity.integer_identifier_kind",
-            column=column_name,
-            kind=kind,
+            role=role,
         )
 
 
@@ -937,11 +1086,7 @@ async def entity_kind(conn: "Connection", name: str) -> str:
 async def authoritative_keys(conn: "Connection", term_id: int) -> list[dict]:
     """The authoritative key groundings feeding the entity of ``term_id``: those of its kind-of
     closure with the role ``key`` (REQ-2281 amended 2026-12-03)."""
-    return [
-        g
-        for g in await term_groundings(conn, await kind_of_closure(conn, term_id))
-        if g["role"] == KEY_ROLE
-    ]
+    return [g for g in await entity_groundings_of(conn, term_id) if g["role"] == KEY_ROLE]
 
 
 async def _refuse_key_for_entities(
@@ -1041,6 +1186,14 @@ async def _sharing_terms(conn: "Connection", term_id: int) -> list[int]:
     return out
 
 
+async def _entity_term(conn: "Connection", name: str) -> int:
+    term_id = (
+        await conn.execute_core(select(entities.c.term_id).where(entities.c.name == name))
+    ).scalar()
+    assert term_id is not None  # entities_fed_by_term names entities in service
+    return term_id
+
+
 async def refuse_foreign_key(
     conn: "Connection", table_id: int, column_name: str, term_id: int
 ) -> None:
@@ -1048,6 +1201,13 @@ async def refuse_foreign_key(
     2026-12-02: "a foreign-key column is shown as referencing its entity through its relationship
     rather than set as a role")."""
     rows = await term_groundings(conn, await _sharing_terms(conn, term_id))
+    held = {(g["table_id"], g["column_name"]) for g in rows}
+    for name in await entities_fed_by_term(conn, term_id):
+        entity_term = await _entity_term(conn, name)
+        for g in await entity_groundings_of(conn, entity_term):
+            if (g["table_id"], g["column_name"]) not in held:
+                held.add((g["table_id"], g["column_name"]))
+                rows.append(g)
     fk = (await foreign_keys(conn, rows)).get((table_id, column_name))
     if fk is not None:
         raise EntityRefused(

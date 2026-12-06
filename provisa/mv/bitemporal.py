@@ -53,15 +53,13 @@ from datetime import datetime
 
 import sqlglot.expressions as exp
 
-from provisa.transpiler.pg_forms_geometric import around
+from provisa.mv.store_sql import beneath_head
 
 # The two write choices (REQ-1162).
 MODE_SNAPSHOT = "snapshot"
 MODE_DELTA = "delta"
 MODES = frozenset({MODE_SNAPSHOT, MODE_DELTA})
 
-# Dialects whose null-safe equality operator is `<=>` rather than ANSI `IS NOT DISTINCT FROM`.
-_SPACESHIP_DIALECTS = frozenset({"mysql", "mariadb"})
 _OP_UPSERT = "upsert"
 _OP_DELETE = "delete"
 #: REQ-2109: the managed column an inherited view's every appended row carries -- the latest
@@ -73,9 +71,10 @@ WATERMARK_COLUMN = "sys_input_recorded"
 @dataclass(frozen=True)
 class InheritedInput:
     """REQ-2109: the one versioned table a view inherits its versions from: its reference as the
-    view's SQL spells it, and its own valid and recorded time columns."""
+    view's SQL spells it (its name parts, catalog and schema where the SQL gives them), and its
+    own valid and recorded time columns."""
 
-    ref: str
+    ref: tuple[str, ...]
     valid_time: str
     recorded_time: str
 
@@ -145,20 +144,22 @@ class BitemporalSpec:
         return self.source_column or self.system_column
 
 
-def _q(ident: str) -> str:
-    """Double-quote an identifier (ANSI). Doubles embedded quotes."""
-    return '"' + ident.replace('"', '""') + '"'
+# -- the writes to the append log, as trees (REQ-913) --------------------------------------------
+# Each writer builds its statement over the build's physical tree (``view_build_sql``) and the
+# log's table node; the caller writes it once, in the dialect of what runs it. A routines head at
+# the root of the build's tree stays ahead of the SELECT that reads it (``store_sql.beneath_head``).
 
 
-def _null_safe_eq(left: str, right: str, dialect: str) -> str:
-    if dialect in _SPACESHIP_DIALECTS:
-        return f"{left} <=> {right}"
-    return f"{left} IS NOT DISTINCT FROM {right}"
+def _match(cols: list[str], left: str, right: str) -> exp.Expr:
+    """Each of ``cols`` equal, NULL equal to NULL, between the aliases ``left`` and ``right``: the
+    dialect writes its own null-safe equality (``<=>`` in MySQL, ``IS NOT DISTINCT FROM``
+    elsewhere)."""
+    return exp.and_(*(exp.NullSafeEQ(this=_col(c, left), expression=_col(c, right)) for c in cols))
 
 
-def _match(cols: list[str], la: str, ra: str, dialect: str) -> str:
-    lq, rq = _q(la), _q(ra)
-    return " AND ".join(_null_safe_eq(f"{lq}.{_q(c)}", f"{rq}.{_q(c)}", dialect) for c in cols)
+def _relation(query: exp.Expr, alias: str) -> exp.Subquery:
+    """``(query) alias``."""
+    return exp.Subquery(this=query, alias=exp.TableAlias(this=exp.to_identifier(alias)))
 
 
 def system_columns_ddl(spec: BitemporalSpec) -> list[tuple[str, str]]:
@@ -171,164 +172,206 @@ def system_columns_ddl(spec: BitemporalSpec) -> list[tuple[str, str]]:
     return cols
 
 
-def _watermark(spec: BitemporalSpec, watermark_sql: str | None) -> str | None:
-    """The watermark stamp an inherited view's append carries, as SQL; None for any other view.
-    An inherited view's append without one is a defect, refused."""
+def _watermark(spec: BitemporalSpec, watermark: exp.Expr | None) -> exp.Expr | None:
+    """The watermark stamp an inherited view's append carries; None for any other view. An
+    inherited view's append without one is a defect, refused."""
     if spec.watermark_column is None:
         return None
-    if watermark_sql is None:
+    if watermark is None:
         raise ValueError("an inherited bitemporal view's append carries its input's watermark")
-    return f"CAST({watermark_sql} AS TIMESTAMP)"
+    return exp.cast(watermark.copy(), exp.DataType.Type.TIMESTAMP)
 
 
-def create_sql(
-    target: str,
-    select_sql: str,
+def create_tree(
+    target: exp.Table,
+    select: exp.Expr,
     spec: BitemporalSpec,
-    now_ts: str,
-    watermark_sql: str | None = None,
-) -> str:
+    now_ts: exp.Expr,
+    watermark: exp.Expr | None = None,
+) -> exp.Create:
     """First materialization: append the whole fresh dataset as the initial state (both modes).
-    ``watermark_sql`` is an inherited view's watermark stamp (REQ-2109)."""
-    stamp = f"{now_ts} AS {_q(spec.system_column)}"
+    ``watermark`` is an inherited view's watermark stamp (REQ-2109)."""
+    stamp: list[exp.Expr] = [_named(now_ts.copy(), spec.system_column, quoted=True)]
     if spec.is_delta:
-        stamp += f", '{_OP_UPSERT}' AS {_q(spec.op_column)}"
-    wm = _watermark(spec, watermark_sql)
+        stamp.append(_named(exp.Literal.string(_OP_UPSERT), spec.op_column, quoted=True))
+    wm = _watermark(spec, watermark)
     if wm is not None:
-        stamp += f", {wm} AS {_q(WATERMARK_COLUMN)}"
-    return f"CREATE TABLE {target} AS " + around(
-        select_sql, lambda s: f"SELECT _s.*, {stamp} FROM ({s}) _s"
+        stamp.append(_named(wm, WATERMARK_COLUMN, quoted=True))
+    return exp.Create(
+        this=target.copy(),
+        kind="TABLE",
+        expression=beneath_head(
+            select, lambda s: exp.select(_all("_s"), *stamp).from_(_relation(s, "_s"))
+        ),
     )
 
 
-def append_sql(
-    target: str,
-    select_sql: str,
+def append_trees(
+    target: exp.Table,
+    select: exp.Expr,
     spec: BitemporalSpec,
     business_cols: list[str],
-    now_ts: str,
-    dialect: str,
+    now_ts: exp.Expr,
     *,
-    watermark_sql: str | None = None,
-    scope: str | None = None,
-) -> list[str]:
+    watermark: exp.Expr | None = None,
+    scope: exp.Expr | None = None,
+) -> list[exp.Insert]:
     """Ordered APPEND-ONLY statements advancing the versioned table by one refresh.
 
     Snapshot: one INSERT of the whole fresh dataset. Delta: one INSERT of upsert rows (fresh rows
     with no identical currently-effective row — the engine computes this via anti-join) and one
     INSERT of tombstones (currently-effective keys absent from the fresh set). No UPDATE, no DELETE.
 
-    REQ-2109, an inherited view: ``watermark_sql`` stamps its upserts; ``scope`` (a condition on
-    the current state, alias ``c``) confines its tombstones to the valid dates the refresh rebuilt,
+    REQ-2109, an inherited view: ``watermark`` stamps its upserts; ``scope`` (a condition on the
+    current state, alias ``c``) confines its tombstones to the valid dates the refresh rebuilt,
     since the fresh set holds only those.
     """
     if not spec.is_delta:
-        return [_append_snapshot(target, select_sql, spec, business_cols, now_ts)]
-    return _append_delta(
-        target, select_sql, spec, business_cols, now_ts, dialect, watermark_sql, scope
-    )
+        return [_append_snapshot(target, select, spec, business_cols, now_ts)]
+    return _append_delta(target, select, spec, business_cols, now_ts, watermark, scope)
 
 
 def _append_snapshot(
-    target: str, select_sql: str, spec: BitemporalSpec, business_cols: list[str], now_ts: str
-) -> str:
-    cols = ", ".join(_q(c) for c in business_cols)
-    f_cols = ", ".join(f"{_q('f')}.{_q(c)}" for c in business_cols)
-    sys = _q(spec.system_column)
-    return f"INSERT INTO {target} ({cols}, {sys}) " + around(
-        select_sql, lambda s: f"SELECT {f_cols}, {now_ts} FROM ({s}) {_q('f')}"
+    target: exp.Table,
+    select: exp.Expr,
+    spec: BitemporalSpec,
+    business_cols: list[str],
+    now_ts: exp.Expr,
+) -> exp.Insert:
+    return exp.Insert(
+        this=_into(target, [*business_cols, spec.system_column]),
+        expression=beneath_head(
+            select,
+            lambda s: exp.select(*(_col(c, "f") for c in business_cols), now_ts.copy()).from_(
+                _relation(s, "f")
+            ),
+        ),
     )
 
 
+def _into(target: exp.Table, columns: list[str]) -> exp.Schema:
+    """``target (columns)``, each column a quoted identifier."""
+    return exp.Schema(
+        this=target.copy(), expressions=[exp.to_identifier(c, quoted=True) for c in columns]
+    )
+
+
+def _absent(relation: exp.Expr, alias: str, match: exp.Expr) -> exp.Expr:
+    """``NOT EXISTS (SELECT 1 FROM relation alias WHERE match)``."""
+    probe = exp.select(_int(1)).from_(_relation(relation, alias)).where(match)
+    return exp.not_(exp.Exists(this=probe))
+
+
 def _append_delta(
-    target: str,
-    select_sql: str,
+    target: exp.Table,
+    select: exp.Expr,
     spec: BitemporalSpec,
     business_cols: list[str],
-    now_ts: str,
-    dialect: str,
-    watermark_sql: str | None = None,
-    scope: str | None = None,
-) -> list[str]:
-    cols = ", ".join(_q(c) for c in business_cols)
-    sys, op = _q(spec.system_column), _q(spec.op_column)
-    current = current_state_sql(target, spec, business_cols)  # the engine reconstructs "now"
-    wm = _watermark(spec, watermark_sql)
+    now_ts: exp.Expr,
+    watermark: exp.Expr | None = None,
+    scope: exp.Expr | None = None,
+) -> list[exp.Insert]:
+    wm = _watermark(spec, watermark)
     # REQ-2109: an inherited view's watermark is carried by its upserts alone, appended last: a
     # failed upsert leaves the watermark where it was, so the next refresh reads the same changes
     # again; a tombstone carries none (NULL).
-    wm_col = f", {_q(WATERMARK_COLUMN)}" if wm is not None else ""
+    wm_cols = [WATERMARK_COLUMN] if wm is not None else []
 
     # Upserts: fresh rows not identical to any currently-effective row (new keys + changed rows).
-    f_cols = ", ".join(f"{_q('f')}.{_q(c)}" for c in business_cols)
-    upserts = f"INSERT INTO {target} ({cols}, {sys}, {op}{wm_col}) " + around(
-        select_sql,
-        lambda s: (
-            f"SELECT {f_cols}, {now_ts}, '{_OP_UPSERT}'{f', {wm}' if wm is not None else ''} "
-            f"FROM ({s}) {_q('f')} "
-            f"WHERE NOT EXISTS (SELECT 1 FROM ({current}) {_q('c')} "
-            f"WHERE {_match(business_cols, 'c', 'f', dialect)})"
-        ),
+    def _upserts(s: exp.Expr) -> exp.Select:
+        current = current_state(target, spec, business_cols)  # the engine reconstructs "now"
+        return (
+            exp.select(
+                *(_col(c, "f") for c in business_cols),
+                now_ts.copy(),
+                exp.Literal.string(_OP_UPSERT),
+                *([wm.copy()] if wm is not None else []),
+            )
+            .from_(_relation(s, "f"))
+            .where(_absent(current, "c", _match(business_cols, "c", "f")))
+        )
+
+    upserts = exp.Insert(
+        this=_into(target, [*business_cols, spec.system_column, spec.op_column, *wm_cols]),
+        expression=beneath_head(select, _upserts),
     )
 
     # Tombstones: currently-effective keys with no matching fresh row. Key columns carried, the
     # rest NULL (a tombstone records identity, not attributes); op = delete.
     key = list(spec.key)
     non_key = [c for c in business_cols if c not in spec.key]
-    # Bare NULL (not CAST): the INSERT's target column already types it. An explicit cast to a
-    # filler type is rejected by strict engines — Postgres won't assign varchar to an int column.
-    tomb_select = ", ".join(
-        [f"{_q('c')}.{_q(c)}" for c in key] + [f"NULL AS {_q(c)}" for c in non_key]
-    )
-    ordered = ", ".join(_q(c) for c in (key + non_key))
-    scoped = f"({scope}) AND " if scope is not None else ""
-    tombstones = f"INSERT INTO {target} ({ordered}, {sys}, {op}) " + around(
-        select_sql,
-        lambda s: (
-            f"SELECT {tomb_select}, {now_ts}, '{_OP_DELETE}' "
-            f"FROM ({current}) {_q('c')} "
-            f"WHERE {scoped}NOT EXISTS (SELECT 1 FROM ({s}) {_q('f')} "
-            f"WHERE {_match(key, 'c', 'f', dialect)})"
-        ),
+
+    def _tombstones(s: exp.Expr) -> exp.Select:
+        current = current_state(target, spec, business_cols)
+        gone = _absent(s, "f", _match(key, "c", "f"))
+        # Bare NULL (not CAST): the INSERT's target column already types it. An explicit cast to
+        # a filler type is rejected by strict engines — Postgres won't assign varchar to an int
+        # column.
+        return (
+            exp.select(
+                *(_col(c, "c") for c in key),
+                *(_named(exp.Null(), c, quoted=True) for c in non_key),
+                now_ts.copy(),
+                exp.Literal.string(_OP_DELETE),
+            )
+            .from_(_relation(current, "c"))
+            .where(exp.and_(exp.paren(scope.copy()), gone) if scope is not None else gone)
+        )
+
+    tombstones = exp.Insert(
+        this=_into(target, [*key, *non_key, spec.system_column, spec.op_column]),
+        expression=beneath_head(select, _tombstones),
     )
     if wm is not None:
         return [tombstones, upserts]
     return [upserts, tombstones]
 
 
-def current_state_sql(target: str, spec: BitemporalSpec, business_cols: list[str]) -> str:
+def current_state(target: exp.Expr, spec: BitemporalSpec, business_cols: list[str]) -> exp.Select:
     """A SELECT of the business columns as CURRENTLY effective (system-time now), engine-computed.
 
     Snapshot: the rows of the latest appended batch (max system stamp). Delta: the latest version
     per key (window over system stamp), excluding tombstones."""
-    return reconstruct_as_of_sql(target, spec, business_cols, ts_sql=None)
+    return reconstruct_as_of(target, spec, business_cols, None)
 
 
-def reconstruct_as_of_sql(
-    target: str, spec: BitemporalSpec, business_cols: list[str], ts_sql: str | None
-) -> str:
-    """A SELECT of the business columns as effective at system time ``ts_sql`` (None ⇒ now).
+def reconstruct_as_of(
+    target: exp.Expr, spec: BitemporalSpec, business_cols: list[str], ts: exp.Expr | None
+) -> exp.Select:
+    """A SELECT of the business columns as effective at system time ``ts`` (None ⇒ now).
+    ``target`` is the log as a relation: its table node, or a table function reading it.
 
     Reconstruction is READ-ONLY and derives the effective set from the immutable append log — no
     stored ``system_to``, no UPDATE ever having run."""
-    cols = ", ".join(_q(c) for c in business_cols)
-    sys = _q(spec.system_column)
-    upto = f" WHERE {sys} <= {ts_sql}" if ts_sql else ""
+    cols = [_col(c) for c in business_cols]
+    sys = spec.system_column
+
+    def _upto(query: exp.Select) -> exp.Select:
+        return query if ts is None else query.where(exp.LTE(this=_col(sys), expression=ts.copy()))
 
     if not spec.is_delta:
         # Latest whole snapshot at-or-before ts: the batch whose stamp is the max ≤ ts.
-        max_batch = f"SELECT MAX({sys}) FROM {target}{upto}"
-        return f"SELECT {cols} FROM {target} WHERE {sys} = ({max_batch})"
+        max_batch = _upto(exp.select(exp.Max(this=_col(sys))).from_(target.copy()))
+        return (
+            exp.select(*cols)
+            .from_(target.copy())
+            .where(exp.EQ(this=_col(sys), expression=exp.Subquery(this=max_batch)))
+        )
 
     # Delta: newest version per key ≤ ts, dropping tombstones.
-    op = _q(spec.op_column)
-    part = ", ".join(_q(c) for c in spec.key)
-    ranked = (
-        f"SELECT {cols}, {op}, ROW_NUMBER() OVER "
-        f"(PARTITION BY {part} ORDER BY {sys} DESC) AS _rn "
-        f"FROM {target}{upto}"
+    op = spec.op_column
+    rank = _over(exp.RowNumber(), [_col(c) for c in spec.key], [(_col(sys), True)])
+    ranked = _upto(exp.select(*cols, _col(op), _named(rank, "_rn")).from_(target.copy()))
+    return (
+        exp.select(*(_col(c) for c in business_cols))
+        .from_(_relation(ranked, "_v"))
+        .where(
+            exp.and_(
+                exp.EQ(this=_own("_rn", "_v"), expression=_int(1)),
+                exp.NEQ(this=_col(op, "_v"), expression=exp.Literal.string(_OP_DELETE)),
+            )
+        )
     )
-    return f"SELECT {cols} FROM ({ranked}) _v WHERE _v._rn = 1 AND _v.{op} <> '{_OP_DELETE}'"
 
 
 #: REQ-2064: the columns every read of a bitemporal view answers beside its own: the version's

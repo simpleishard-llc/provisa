@@ -950,6 +950,7 @@ async def test_the_engine_residency_step_puts_what_was_read_on_the_plan(monkeypa
         pk_bounds={},
         role_id="r",
         physical_sql="SELECT 1",
+        physical_tree=None,
         exec_params=[],
         sources={"s"},
         table_ids=(1,),
@@ -1126,8 +1127,9 @@ async def test_a_row_level_table_kept_in_another_region_lands_no_row_here(
         replica = replica_table_name("pets-db", "pet_store", "pets")
         landed = await pushdown_row_materialize(
             state,
-            f"SELECT o.id FROM owners o JOIN {replica} p ON p.owner_id = o.id",
-            "postgres",
+            _physical(
+                f'SELECT o.id FROM owners o JOIN "{replica}" p ON p.owner_id = o.id', "postgres"
+            ),
             reader_role=None,
         )
         assert landed == set()
@@ -1267,3 +1269,11 @@ def test_a_never_expiring_replica_is_stale_only_until_it_lands():
     assert stale("pets-db") is False
     never = is_stale_of([src], {"pets-db": [table]}, {node: None}, 10**9, reader_role=None)
     assert never("pets-db") is True
+
+
+def _physical(sql: str, dialect: str):
+    """``sql`` as the engine's physical tree in ``dialect`` (``EngineRuntime.physical_tree``):
+    what the key pushdown probes (REQ-913)."""
+    import sqlglot
+
+    return sqlglot.parse_one(sql, read=dialect)

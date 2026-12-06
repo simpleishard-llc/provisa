@@ -20,12 +20,18 @@ config.yaml, are built by build_entities.py. Then:
 
 * each tour statement, its Cypher and its example query answer rows, and the records answer shows
   the same company more than once;
-* the customer hub holds fewer customers than the CRM holds records: Northwind Traders and
-  Northwind Traders Inc. are one customer, and each billing account is the customer its CRM record
-  is (its customer_id an attribute, one row with its CRM record through the identity relationship
-  IS_CUSTOMER; there is no surrogate role);
+* each billing account is the customer its CRM record is (its customer_id an attribute, one row
+  with its CRM record through the identity relationship IS_CUSTOMER; there is no surrogate role),
+  and that rung-1 match is final (REQ-2281, A HIGHER-CONFIDENCE MATCH IS FINAL): Northwind Traders
+  and Northwind Traders Inc., each resolved with its own account, stay two customers, and so does
+  the Contoso pair; no later name or probabilistic match merges them, so the hub holds as many
+  customers as the CRM holds records;
 * the customers are queried by entity: in SQL through the hub and the CRM's link table, in Cypher by
-  the entity's label, and in GraphQL by the hub's root field.
+  the entity's label, and in GraphQL by the hub's root field;
+* GLEIF's reference data (gleif/, a files source in the reference domain) grounds the LEI as a global
+  identifier: a CRM record carrying an LEI joins GLEIF's record of the company exactly, score 1, though
+  its name differs; a record with none joins GLEIF's record by its name; a record GLEIF does not hold
+  stays the CRM's alone; and GLEIF's parents give the customers a CHILD_OF hierarchy Cypher walks.
 
 Lands on the TEST instance only: the demo's stores on leased ports under a compose project of this
 test's own, and one server over a control plane the harness creates."""
@@ -71,7 +77,21 @@ BY_ENTITY_SQL = (
     "GROUP BY h.hub_key, h.display_name"
 )
 #: The customers by entity, in Cypher: each hub row is a node labelled by its entity.
-BY_ENTITY_CYPHER = "MATCH (c:Customer) RETURN c.display_name AS name ORDER BY name"
+BY_ENTITY_CYPHER = "MATCH (c:Customer) RETURN c.displayName AS name ORDER BY name"
+#: HSBC Bank USA's GLEIF parents, walked up the customers' CHILD_OF hierarchy (gleif/gleif_parents.csv).
+#: The demo names its fields by the default convention, so a hub row's display_name is displayName.
+PARENT_CHAIN_CYPHER = (
+    "MATCH (c:Customer)-[:CHILD_OF*1..6]->(p:Customer) "
+    "WHERE c.displayName = 'HSBC BANK USA, NATIONAL ASSOCIATION' "
+    "RETURN p.displayName AS parent"
+)
+#: HSBC Bank USA's direct and indirect parents in the extract, nearest first.
+HSBC_PARENTS = [
+    "HSBC USA INC.",
+    "HSBC NORTH AMERICA HOLDINGS INC.",
+    "HSBC OVERSEAS HOLDINGS (UK) LIMITED",
+    "HSBC HOLDINGS PLC",
+]
 
 
 class Stores:
@@ -143,7 +163,12 @@ def server(stores, tmp_path_factory):
         control_plane="own",
         materialize_store_url=f"duckdb:///{home / 'store.duckdb'}",
         await_flight=True,
-        env={**stores.env, "PROVISA_DATA_DIR": str(home / "provisa")},
+        # The GLEIF extract is read in place from the demo's own gleif/ (config.yaml's gleif source).
+        env={
+            **stores.env,
+            "PROVISA_DATA_DIR": str(home / "provisa"),
+            "PROVISA_NAMED_DEMO_DIR": str(_DEMO),
+        },
     )
     srv.start(timeout=400)
     try:
@@ -234,11 +259,19 @@ def _hub_of(server, customer_name: str) -> str:
     return row["hub_key"]
 
 
-def test_the_hub_holds_fewer_customers_than_the_crm_holds_records(set_up):
-    hub = _sql(set_up, "SELECT hub_key FROM entities.customer WHERE NOT retired")
-    assert 0 < len(hub) < _CRM_RECORDS, hub
-    assert _hub_of(set_up, "Northwind Traders") == _hub_of(set_up, "Northwind Traders Inc.")
-    assert _hub_of(set_up, "Contoso Ltd") == _hub_of(set_up, "Contoso Limited")
+def test_a_record_resolved_at_rung_one_is_never_merged_by_name(set_up):
+    """REQ-2281 (A HIGHER-CONFIDENCE MATCH IS FINAL): IS_CUSTOMER resolves each CRM record with its
+    billing account at rung 1, so two records resolved apart stay two customers however alike their
+    names: the hub holds as many customers as the CRM holds records."""
+    # The hub also holds GLEIF's entities (reference data); these are the CRM's records' hub rows.
+    hub = _sql(
+        set_up,
+        "SELECT DISTINCT hub_key FROM crm.crm_entity_links "
+        "WHERE source_ref = 'customers.customer_name'",
+    )
+    assert len(hub) == _CRM_RECORDS, hub
+    assert _hub_of(set_up, "Northwind Traders") != _hub_of(set_up, "Northwind Traders Inc.")
+    assert _hub_of(set_up, "Contoso Ltd") != _hub_of(set_up, "Contoso Limited")
 
 
 def test_each_billing_account_is_the_customer_its_crm_record_is(set_up):
@@ -265,7 +298,11 @@ def test_the_customers_are_queried_by_entity_in_sql(set_up):
     rows = _sql(set_up, BY_ENTITY_SQL)
     assert sum(r["crm_records"] for r in rows) == _CRM_RECORDS, rows
     northwind = [r for r in rows if r["hub_key"] == _hub_of(set_up, "Northwind Traders")]
-    assert [(r["crm_records"], r["accounts"], r["open_tickets"]) for r in northwind] == [(2, 2, 1)]
+    assert [(r["crm_records"], r["accounts"], r["open_tickets"]) for r in northwind] == [(1, 1, 0)]
+    northwind_inc = [r for r in rows if r["hub_key"] == _hub_of(set_up, "Northwind Traders Inc.")]
+    assert [(r["crm_records"], r["accounts"], r["open_tickets"]) for r in northwind_inc] == [
+        (1, 1, 1)
+    ]
 
 
 def test_the_customers_are_queried_by_entity_in_cypher(set_up):
@@ -293,3 +330,62 @@ def test_the_customers_are_queried_by_entity_in_graphql(set_up):
 def test_the_documents_are_an_entity_of_their_own(set_up):
     hub = _sql(set_up, "SELECT display_name FROM entities.document")
     assert len(hub) == 6, hub
+
+
+def _gleif_hub(server, lei: str) -> str:
+    (row,) = _sql(
+        server,
+        "SELECT hub_key FROM reference.reference_entity_links "
+        f"WHERE source_ref = 'gleif_entities.lei' AND raw_value = '{lei}'",
+    )
+    return row["hub_key"]
+
+
+def test_the_gleif_extract_is_read_in_place(server):
+    (entities,) = _sql(server, 'SELECT COUNT(*) AS n FROM "reference"."gleif_entities"')
+    (parents,) = _sql(server, 'SELECT COUNT(*) AS n FROM "reference"."gleif_parents"')
+    assert (entities["n"], parents["n"]) == (93, 90)
+
+
+@pytest.mark.parametrize(
+    ("customer_name", "lei"),
+    [("HSBC Bank USA, N.A.", "1IE8VN30JCEQV1H4R804"), ("Nike, Inc.", "787RXPR0UX0O0XUXPZ81")],
+)
+def test_a_record_carrying_an_lei_joins_gleif_exactly(set_up, customer_name, lei):
+    """The global-identifier rung: the CRM's LEI and GLEIF's are one key space, so the record is
+    GLEIF's company, matched exactly with score 1, whatever its name."""
+    assert _hub_of(set_up, customer_name) == _gleif_hub(set_up, lei)
+    (link,) = _sql(
+        set_up,
+        "SELECT match, score FROM crm.crm_entity_links "
+        f"WHERE source_ref = 'customers.lei' AND raw_value = '{lei}'",
+    )
+    assert (link["match"], link["score"]) == ("exact", 1.0)
+
+
+def test_gleifs_legal_name_names_a_customer_it_holds(set_up):
+    """GLEIF's legal name is the entity's first canonical source."""
+    (row,) = _sql(
+        set_up,
+        "SELECT display_name FROM entities.customer "
+        f"WHERE hub_key = '{_hub_of(set_up, 'HSBC Bank USA, N.A.')}'",
+    )
+    assert row["display_name"] == "HSBC BANK USA, NATIONAL ASSOCIATION"
+
+
+def test_a_record_with_no_lei_joins_gleif_by_its_name(set_up):
+    assert _hub_of(set_up, "State Street Corporation") == _gleif_hub(set_up, "549300ZFEEJ2IP5VME73")
+
+
+def test_a_record_gleif_does_not_hold_stays_the_crms_alone(set_up):
+    rows = _sql(
+        set_up,
+        "SELECT hub_key FROM reference.reference_entity_links "
+        f"WHERE hub_key = '{_hub_of(set_up, 'Tailspin Toys')}'",
+    )
+    assert rows == []
+
+
+def test_cypher_walks_the_gleif_parent_chain(set_up):
+    rows = _cypher(set_up, PARENT_CHAIN_CYPHER)
+    assert sorted(r["parent"] for r in rows) == sorted(HSBC_PARENTS), rows

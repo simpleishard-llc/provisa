@@ -99,6 +99,10 @@ class SqlPreflight:  # REQ-1165
         return self.predicate.sql(dialect="postgres")
 
     def count_sql(self) -> str:
+        """:meth:`count_tree` written in PostgreSQL's SQL."""
+        return self.count_tree().sql(dialect="postgres")
+
+    def count_tree(self) -> exp.Select:
         """The probe query whose scalar count decides the verdict (see :func:`verdict_for`).
 
         ``any``: count input rows matching P (violation iff > 0). ``all``: count input rows
@@ -110,7 +114,7 @@ class SqlPreflight:  # REQ-1165
         table = _quoted_from(self.input_node)
         table.set("alias", exp.TableAlias(this=exp.to_identifier("_preflight")))
         count = exp.Count(this=exp.Star())
-        return exp.select(count).from_(table).where(where).sql(dialect="postgres")
+        return exp.select(count).from_(table).where(where)
 
     def verdict_for(self, count: int) -> Verdict:
         """Map the probe's scalar count to the verdict."""

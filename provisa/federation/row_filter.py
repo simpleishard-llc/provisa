@@ -48,6 +48,8 @@ import tempfile
 from datetime import UTC, datetime, timedelta
 from typing import Any, NoReturn
 
+from provisa.transpiler.bind_style import BoundStatement
+
 #: Rows per batch read from the source and written to the spool.
 BATCH_ROWS = 50_000
 
@@ -152,7 +154,9 @@ async def spool_filtered_rows(
         pushed,
         state.source_dialects.get(source.id) or None,
     )
-    reader = DirectTableSource(lambda: open_direct_stream(pools, source.id, sql, []), columns)
+    reader = DirectTableSource(
+        lambda: open_direct_stream(pools, source.id, BoundStatement.native(sql)), columns
+    )
 
     from provisa.core import org_files
 

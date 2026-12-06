@@ -26,6 +26,7 @@ from types import SimpleNamespace
 import pyarrow.flight as flight
 import pytest
 
+from tests.sql_text import entry_statement
 from provisa.api.acting_role import acting_role
 from provisa.api.errors import ApiError
 from provisa.api.flight.server import ProvisaFlightServer
@@ -205,7 +206,7 @@ class TestDerivedRoleRowFilter:
 
         async def _govern(role: str) -> str:
             plan = await pipeline.mod._govern_and_route_compiled(
-                _SQL, role, exec_params=None, cache_hint=NO_CACHE_HINT, sdl_joins=True
+                entry_statement(_SQL), role, cache_hint=NO_CACHE_HINT, sdl_joins=True
             )
             return plan.sql
 

@@ -78,7 +78,7 @@ _READ = 'SELECT "name", "fifa_code" FROM "default"."country_alias"'
 
 
 async def _materialize(state: SimpleNamespace, sql: str) -> list:
-    from provisa.api.data.materialization import _materialize_api_to_engine_cache
+    from tests.sql_text import materialize_api_to_engine_cache as _materialize_api_to_engine_cache
 
     called: list = []
 
@@ -99,7 +99,7 @@ async def test_a_kept_code_table_is_not_run_and_needs_no_parameter():
 
 
 async def test_a_code_table_that_is_not_kept_is_still_refused_for_its_parameter():
-    from provisa.api.data.materialization import _materialize_api_to_engine_cache
+    from tests.sql_text import materialize_api_to_engine_cache as _materialize_api_to_engine_cache
 
     with pytest.raises(ValueError, match=r"requires the parameter\(s\) \['name'\]"):
         await _materialize_api_to_engine_cache(
@@ -125,7 +125,7 @@ def test_each_parameter_filters_the_landed_column_of_its_name():
 
 
 def test_a_condition_on_a_frozen_parameter_filters_its_landed_rows():
-    from provisa.compiler.nf_extractor import extract_nf_args
+    from tests.sql_text import extract_nf_args
 
     sql, params, args = extract_nf_args(
         _READ + " WHERE \"_nf_name\" = 'West Germany'",
@@ -140,7 +140,7 @@ def test_a_condition_on_a_frozen_parameter_filters_its_landed_rows():
 
 
 def test_a_frozen_parameter_with_no_landed_column_is_refused_by_name():
-    from provisa.compiler.nf_extractor import extract_nf_args
+    from tests.sql_text import extract_nf_args
 
     with pytest.raises(ValueError, match="_nf_language.*'language'"):
         extract_nf_args(

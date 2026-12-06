@@ -25,6 +25,8 @@ lands nothing for that node and logs; it never fabricates an empty snapshot).
 
 from __future__ import annotations
 
+from provisa.transpiler.bind_style import BoundStatement
+
 from provisa.security.sandbox_egress import pinned_source
 
 import asyncio
@@ -157,7 +159,9 @@ def make_floored_direct_loader(state: Any, engine: Any) -> AdapterLoader:  # REQ
         # REQ-1965: a natively array/struct/map column is landed as JSON the source produces.
         projection = _projection(table, lambda: dialect)
         sql = f"SELECT {projection} FROM {relation}"
-        result = await engine.execute_native(state.source_pools, source.id, sql, [])
+        result = await engine.execute_native(
+            state.source_pools, source.id, BoundStatement.native(sql)
+        )
         return [dict(zip(result.column_names, row)) for row in result.rows]
 
     return _load
@@ -196,7 +200,9 @@ def make_direct_keyed_loader(state: Any, engine: Any) -> AdapterKeyedLoader:  # 
         if not keys:
             return []
         sql = direct_keyed_sql(table, pk_columns, keys, state.source_dialects[source.id] or None)
-        result = await engine.execute_native(state.source_pools, source.id, sql, [])
+        result = await engine.execute_native(
+            state.source_pools, source.id, BoundStatement.native(sql)
+        )
         return [dict(zip(result.column_names, row)) for row in result.rows]
 
     return _load
@@ -315,7 +321,8 @@ class SourceRowLoader:
                 projection = f"{_projection(table, lambda: dialect)}, {committed_at}"
                 sql = f"SELECT {projection} FROM {relation}{landing_where(table, lambda: dialect)}"
                 return DirectTableSource(
-                    lambda: open_direct_stream(pools, source.id, sql, []), columns
+                    lambda: open_direct_stream(pools, source.id, BoundStatement.native(sql)),
+                    columns,
                 )
         if (
             floor_setting(source) is not None
@@ -333,7 +340,9 @@ class SourceRowLoader:
                 # A copy of the row has no change event to take a commit time from: empty.
                 projection += f", CAST(NULL AS TIMESTAMP) AS {_COMMITTED}"
             sql = f"SELECT {projection} FROM {relation}{landing_where(table, lambda: dialect)}"
-            return DirectTableSource(lambda: open_direct_stream(pools, source.id, sql, []), columns)
+            return DirectTableSource(
+                lambda: open_direct_stream(pools, source.id, BoundStatement.native(sql)), columns
+            )
         loader = (
             self._adapter_loaders.get(stype)
             or _floored_file_loader(source, stype)
@@ -1315,7 +1324,9 @@ def make_clickhouse_loader() -> AdapterLoader:
         )
         try:
             cols = ", ".join(f'"{n}"' for n in names)
-            result = await driver.execute(f'SELECT {cols} FROM "{table.table_name}"')
+            result = await driver.execute(
+                BoundStatement.native(f'SELECT {cols} FROM "{table.table_name}"')
+            )
             return [dict(zip(result.column_names, row)) for row in result.rows]
         finally:
             await driver.close()

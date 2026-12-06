@@ -28,6 +28,7 @@ import sqlglot
 from provisa.core.pg_error import PostgresError
 from provisa.pgwire.catalog import answer, classify
 from provisa.pgwire.server import _sqlstate_of
+from provisa.transpiler.bind_style import DOLLAR
 
 
 def _state():
@@ -326,7 +327,14 @@ def test_metabase_current_catalog_is_the_database_named_current_catalog():
 def test_metabase_select_1_is_named_question_column():
     """Metabase #2: an unaliased constant of a statement reading no table is ?column?, which the
     engine would name 1."""
-    from provisa.compiler.result_shape import pg_named
+    import sqlglot
+
+    from provisa.compiler.result_shape import name_as_postgres
+
+    def pg_named(sql: str) -> str:
+        tree = sqlglot.parse_one(sql, read="postgres")
+        name_as_postgres(tree)
+        return tree.sql(dialect="postgres")
 
     assert pg_named("SELECT 1") == 'SELECT 1 AS "?column?"'
     assert pg_named("select current_catalog") == 'SELECT CURRENT_CATALOG AS "current_catalog"'
@@ -391,12 +399,14 @@ async def test_metabase_select_1_reaches_the_engine_named_question_column():
         source_types={},
         source_dialects={},
         source_dsns={},
-        source_pools=SimpleNamespace(source_ids=set(), has=lambda _: False),
+        source_pools=SimpleNamespace(
+            source_ids=set(), bind_style=lambda _sid: DOLLAR, has=lambda _: False
+        ),
         replica_routes=ReplicaRoutes(),
         tables=[],
     )
-    exec_sql, _decision, _optimized, sources, _labels = await _optimize_and_route(
-        "SELECT 1",
+    exec_tree, _decision, _optimized, sources, _labels = await _optimize_and_route(
+        sqlglot.parse_one("SELECT 1", read="postgres"),
         "SELECT 1",
         gov_ctx,
         ctx,
@@ -406,7 +416,7 @@ async def test_metabase_select_1_reaches_the_engine_named_question_column():
         views_read=(),
     )
     assert not sources
-    assert exec_sql == 'SELECT 1 AS "?column?"'
+    assert exec_tree.sql(dialect="postgres") == 'SELECT 1 AS "?column?"'
 
 
 @pytest.mark.parametrize(

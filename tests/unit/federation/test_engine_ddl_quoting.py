@@ -994,21 +994,11 @@ PENDING: frozenset[tuple[str, str, str]] = frozenset(
         # databricks_runtime.py
         # databricks_store.py
         # delta.py
-        ("delta.py", "apply_sql_delta", "field_list"),
-        ("delta.py", "apply_sql_delta", "src"),
-        ("delta.py", "apply_sql_delta", "wm"),
         ("delta.py", "source_max_watermark", "src"),
         ("delta.py", "source_max_watermark", "wm"),
         # duckdb_extensions.py
         ("duckdb_extensions.py", "load_staged", "extension"),
         ("duckdb_extensions.py", "load_staged", "repository"),
-        # exact_numeric.py
-        ("exact_numeric.py", "_source_select", "_quoted(schema)"),
-        ("exact_numeric.py", "_source_select", "_quoted(table)"),
-        ("exact_numeric.py", "_source_select", "selected"),
-        ("exact_numeric.py", "exact_numeric_reads", "_quoted(table.alias_or_name)"),
-        ("exact_numeric.py", "exact_numeric_reads", "alias"),
-        ("exact_numeric.py", "exact_numeric_reads", "source_sql"),
         # mail_write.py
         ("mail_write.py", "_insert", "table"),
         ("mail_write.py", "holds", "', '.join(('?' for _ in columns))"),

@@ -36,7 +36,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from provisa.compiler.naming import library_table_alias
+from provisa.compiler.naming import domain_to_sql_name, junction_field_name, library_table_alias
 from provisa.compiler.ontology_classes import CLASS_TABLE_ID_FLOOR
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.entities.build import HUB_COLUMNS, LINK_COLUMNS, VALUE_COLUMNS
@@ -294,6 +294,19 @@ def edge_relationship_id(type_name: str, domain_id: str, from_entity: str, to_en
     return f"entity-edge:{type_name}:{from_entity}:{to_entity}:{domain_id}"
 
 
+def edge_field_name(type_name: str, domain_id: str) -> str:
+    """The GraphQL (and gRPC) field a domain's edges of one type are served under on their from
+    hub: the type's field qualified by the domain, as the domain's edge table is
+    (``<domain>_entity_edges``, REQ-2281 amended 2026-12-01), so two domains stating one type
+    between the same entities are two fields of the hub, never one name taken twice. Cypher walks
+    both under the type's one name (REQ-2281 rule 3)."""
+    return junction_field_name(
+        "column",
+        "one-to-many",
+        type_value=f"{domain_to_sql_name(domain_id).lower()}_{type_name}",
+    )
+
+
 def edge_build_rows(
     entities: Iterable[dict],
     declarations: Iterable[dict],
@@ -338,6 +351,7 @@ def edge_build_rows(
                 alias=name,
                 cardinality="one-to-many",
                 via_label_source="column",
+                graphql_alias=edge_field_name(name, domain_id),
             )
             rels.append(
                 rel.as_row(
@@ -462,6 +476,11 @@ def build_rows(
             hub_table_id=hub.id,
             link_table_id=lambda d: served_links[d].id,
             registered=held,
+            owned={
+                (c["table_id"], c["column_name"])
+                for c in columns
+                if c["entity"] == entity["name"] and c["owned"]
+            },
         ):
             rels.append(
                 rel.as_row(

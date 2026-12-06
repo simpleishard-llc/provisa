@@ -14,9 +14,13 @@ and its dialect is the Databricks SQL dialect (transpile target)."""
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, Any
 
-from provisa.federation.native_backend import NativeEngineBackend
+from provisa.federation.native_backend import NativeEngineBackend, runtime_args
+
+if TYPE_CHECKING:
+    import sqlglot.expressions as exp
 
 
 class DatabricksBackend(NativeEngineBackend):
@@ -47,7 +51,11 @@ class DatabricksBackend(NativeEngineBackend):
     result_formats = frozenset({"parquet"})
 
     def ctas_redirect(
-        self, state: Any, physical_sql: str, output_format: str, params: list | None
+        self,
+        state: Any,
+        physical: exp.Expr,
+        output_format: str,
+        values: Sequence[object],  # object-ok: the statement's bound values
     ) -> dict:
         """REQ-1194: Databricks runs the statement and writes its result to the results bucket
         itself (``INSERT OVERWRITE DIRECTORY 's3://...'``); the rows written are counted from the
@@ -60,6 +68,7 @@ class DatabricksBackend(NativeEngineBackend):
         redirect.ensure_results_bucket_sync(config)
         target = result_sink.new_target(config)
         runtime = self._runtime_for(state)
+        physical_sql, params = runtime_args(self.bound_physical(physical, values))
         _ = runtime.run_sync(result_sink.databricks_insert(physical_sql, target), params).rows
         counted = runtime.run_sync(result_sink.databricks_count(target), None).rows
         return {"s3_prefix": target.s3_prefix, "row_count": int(counted[0][0])}

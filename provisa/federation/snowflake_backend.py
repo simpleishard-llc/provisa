@@ -14,9 +14,13 @@ and its dialect is the Snowflake SQL dialect (transpile target)."""
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, Any
 
-from provisa.federation.native_backend import NativeEngineBackend
+from provisa.federation.native_backend import NativeEngineBackend, runtime_args
+
+if TYPE_CHECKING:
+    import sqlglot.expressions as exp
 
 
 class SnowflakeBackend(NativeEngineBackend):
@@ -55,7 +59,11 @@ class SnowflakeBackend(NativeEngineBackend):
         return bool(settings_registry.value("redirect.snowflake_storage_integration"))
 
     def ctas_redirect(
-        self, state: Any, physical_sql: str, output_format: str, params: list | None
+        self,
+        state: Any,
+        physical: exp.Expr,
+        output_format: str,
+        values: Sequence[object],  # object-ok: the statement's bound values
     ) -> dict:
         """REQ-1194: Snowflake runs the statement and unloads its result to the results bucket
         itself (``COPY INTO 's3://...' FROM (query)``); its result row is the rows unloaded."""
@@ -66,6 +74,7 @@ class SnowflakeBackend(NativeEngineBackend):
         config = redirect.RedirectConfig.from_env()
         redirect.ensure_results_bucket_sync(config)
         target = result_sink.new_target(config)
+        physical_sql, params = runtime_args(self.bound_physical(physical, values))
         unloaded = (
             self._runtime_for(state)
             .run_sync(result_sink.snowflake_copy(physical_sql, target, config), params)

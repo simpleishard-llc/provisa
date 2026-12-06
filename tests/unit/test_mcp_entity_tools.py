@@ -727,8 +727,17 @@ async def _ground(grounded_to: int | None, *, reached: bool = True, **kw):
         patch(
             "provisa.entities.groundings._grounded_term", new=AsyncMock(return_value=grounded_to)
         ),
+        # The entity's groundings (its term's, its narrower terms' and its owned properties',
+        # REQ-2281 amended 2026-12-04): the column is one only when grounded to the entity's term.
         patch(
-            "provisa.entities.groundings.kind_of_closure", new=AsyncMock(return_value=[_TERM_LEI])
+            "provisa.entities.groundings.entity_groundings_of",
+            new=AsyncMock(
+                return_value=(
+                    [{"table_id": 3, "column_name": "lei", "term_id": _TERM_LEI}]
+                    if grounded_to == _TERM_LEI
+                    else []
+                )
+            ),
         ),
         patch("provisa.entities.groundings.refuse_last_grounding", new=AsyncMock()) as last,
         patch("provisa.entities.groundings.confirm_role", new=AsyncMock()) as confirm,

@@ -82,6 +82,7 @@ def test_link_echoes_is_fed_by_the_relationship_in_one_statement_run_once():
     relationship's, so the feed gives each search a line's words and sonnet together, and the
     join is no join key binding the words alone under the cap on calls per statement. Every line
     is fed whatever the statement's conditions, so one statement links them all, run once."""
+    import sqlglot
     from types import SimpleNamespace
 
     from provisa.api.data.materialization import fed_join_parameters
@@ -105,7 +106,8 @@ def test_link_echoes_is_fed_by_the_relationship_in_one_statement_run_once():
         ],
     )
     sql = _FUNCTIONS["link_echoes"]["binding"]["sql"]
-    assert fed_join_parameters(state, [line, search], sql) == {"_nf_query"}
+    tree = sqlglot.parse_one(sql, dialect="postgres")
+    assert fed_join_parameters(state, [line, search], tree) == {"_nf_query"}
     steps = yaml.safe_load((_DEMO / "setup.yaml").read_text())["steps"]
     assert [s["command"] for s in steps if "command" in s].count("link_echoes") == 1
     assert not [name for name in _FUNCTIONS if name.startswith("link_echoes_")]

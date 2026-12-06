@@ -76,7 +76,7 @@ async def test_a_blank_ending_with_every_tool_green_states_the_stop_reason(monke
     """The maintainer's turn, scripted: a tool call that succeeds, then a blank final round. The
     user is told the model's stop reason, and the log tells each round, each tool result, the
     stop reason and the vendor and model."""
-    _install_fake_anthropic(monkeypatch, [_call("list_schemas", "t1"), _BLANK])
+    _install_fake_anthropic(monkeypatch, [_call("list_schemas", "t1"), _BLANK, _BLANK])
 
     async def _schemas(*_a, **_k):
         return []
@@ -96,7 +96,9 @@ async def test_a_blank_ending_with_every_tool_green_states_the_stop_reason(monke
         f"Polly round 1: vendor=anthropic model={model} stop_reason=tool_use "
         "tool_calls=['list_schemas']",
         f"Polly round 2: vendor=anthropic model={model} stop_reason=end_turn tool_calls=[]",
-        f"Polly turn: vendor=anthropic model={model} role=analyst rounds=2 stop_reason=end_turn "
+        # the blank round is asked once to reply (chat._ANSWER_NOW), and is blank again
+        f"Polly round 3: vendor=anthropic model={model} stop_reason=end_turn tool_calls=[]",
+        f"Polly turn: vendor=anthropic model={model} role=analyst rounds=3 stop_reason=end_turn "
         "tools=['list_schemas ok'] ending=text: " + repr(text.strip()[:160]),
     ]
 

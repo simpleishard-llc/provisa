@@ -242,7 +242,7 @@ async def _governed_sql(monkeypatch, sql: str, provider) -> tuple[str, Any]:
     governed = await _pipeline.govern_statement(sql, "analyst")
 
     async def _routing(exec_sql, *_args, **_kwargs):
-        raise _Routed(exec_sql)
+        raise _Routed(exec_sql.sql(dialect="postgres"))
 
     with patch.object(_pipeline, "_optimize_and_route", new=AsyncMock(side_effect=_routing)):
         with pytest.raises(_Routed) as routed:

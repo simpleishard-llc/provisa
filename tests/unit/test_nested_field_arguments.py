@@ -121,7 +121,9 @@ def _compiled(meta, query: str):
 def _answer(meta, query: str) -> list[dict]:
     _schema, ctx, con = meta
     root = _compiled(meta, query)
-    tree = sqlglot.parse_one(make_semantic_sql(root.sql, ctx), read="postgres")
+    tree = sqlglot.parse_one(
+        make_semantic_sql(root.statement_tree.copy(), ctx).sql(dialect="postgres"), read="postgres"
+    )
     for agg in list(tree.find_all(exp.JSONArrayAgg)):
         agg.replace(_duckdb(agg))
     sql = tree.sql(dialect="duckdb")

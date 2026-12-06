@@ -34,6 +34,7 @@ from provisa.compiler.rls import RLSContext
 from provisa.compiler.schema_gen import SchemaInput, generate_schema
 from provisa.executor.result import QueryResult
 from provisa.security.masking import MaskingRule, MaskType
+from provisa.transpiler.bind_style import DOLLAR
 
 READER = "reader"
 DEVELOPER = "developer"
@@ -118,9 +119,10 @@ async def client(monkeypatch, source):
     async def _nothing(*args, **kwargs):
         return []
 
-    async def _executed_on_duckdb(pool, source_id, sql, params=None, *args, **kwargs):
-        statement = sqlglot.transpile(sql, read="postgres", write="duckdb")[0]
-        cursor = source.execute(statement, params or [])
+    async def _executed_on_duckdb(pool, source_id, statement, *args, **kwargs):
+        # The statement is written for the stand-in pool's DuckDB binding ($N, a list).
+        text = sqlglot.transpile(statement.text, read="postgres", write="duckdb")[0]
+        cursor = source.execute(text, statement.parameters if statement.values else [])
         return QueryResult(
             rows=[tuple(row) for row in cursor.fetchall()],
             column_names=[column[0] for column in cursor.description],
@@ -178,6 +180,7 @@ async def client(monkeypatch, source):
     # (app._build_and_register_schemas); /data/sql types a registered column by them (REQ-1961).
     state.schema_build_cache = {"column_types": {}}
     state.source_pools = MagicMock()
+    state.source_pools.bind_style = lambda _source_id: DOLLAR
     async with AsyncClient(transport=ASGITransport(app=the_app), base_url="http://test") as c:
         yield c
     for name, value in saved.items():

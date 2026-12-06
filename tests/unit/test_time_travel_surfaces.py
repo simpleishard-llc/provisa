@@ -19,6 +19,7 @@ from unittest.mock import AsyncMock, patch
 import duckdb
 import pytest
 
+from tests.sql_text import entry_statement
 from provisa.compiler.compiled_query_cache import CompiledQueryCache
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.sql_gen import CompilationContext, TableMeta
@@ -216,7 +217,7 @@ async def test_the_compiled_stage_reads_a_versioned_table_as_the_raw_stage_does(
     monkeypatch.setattr(app_mod, "state", state, raising=False)
     travel = _canonical("2026-10-03", "2026-10-04T23:00:00")
     governed = await _pipeline._govern_compiled(
-        _SQL, "analyst", state, {}, sdl_joins=False, as_of=travel
+        entry_statement(_SQL), "analyst", state, {}, sdl_joins=False, as_of=travel
     )
     assert dict(ledger.execute(governed.governed_sql).fetchall()) == {"p1": 100}
 
@@ -242,7 +243,7 @@ async def test_the_compiled_stage_reads_the_versions_for_a_role_that_does_not_se
     monkeypatch.setattr(app_mod, "state", state, raising=False)
     travel = _canonical("2026-10-03", "2026-10-04T23:00:00")
     governed = await _pipeline._govern_compiled(
-        _SQL, "analyst", state, {}, sdl_joins=False, as_of=travel
+        entry_statement(_SQL), "analyst", state, {}, sdl_joins=False, as_of=travel
     )
     assert dict(ledger.execute(governed.governed_sql).fetchall()) == {"p1": 100}
 

@@ -27,10 +27,7 @@ import threading
 from collections.abc import Mapping
 from typing import Any
 
-from provisa.pgwire.catalog_data import (
-    _CATALOG_TABLE_NAMES,
-    _INTERCEPT_SCHEMAS,
-)
+from provisa.pgcatalog_core.statements import CATALOG_NAMES, CATALOG_SCHEMAS, reads_catalog
 from provisa.pgwire.catalog_route import RESOLVED_REGS, CatalogRequest, address, next_txid
 from provisa.pgwire.cast_types import record_text
 from provisa.pgwire.catalog_data import (
@@ -39,7 +36,7 @@ from provisa.pgwire.catalog_data import (
     _TYPEINFO_COLS,
     typeinfo,
 )
-from provisa.pgwire.catalog_pg17 import PROC_NAMES, TYPES
+from provisa.pgcatalog_core.pg17 import PROC_NAMES, TYPES
 from provisa.pgwire.constant_arguments import evaluable_node, is_constant
 from provisa.pgwire.session_zone import SessionZone
 from provisa.pgwire.catalog_server_answers import ANSWERED as _SERVER_ANSWERED
@@ -306,13 +303,8 @@ def classify(sql: str) -> str:  # REQ-127, REQ-128, REQ-363
 
         # REQ-2167: read as the transpiler reads it; ``::cstring[]`` is no subscript (pg_syntax).
         tree = sqlglot.parse_one(stripped, read="postgres")
-        for tbl in tree.find_all(exp.Table):
-            db = tbl.db.lower() if tbl.db else ""
-            tname = tbl.name.lower() if tbl.name else ""
-            if db in _INTERCEPT_SCHEMAS:
-                return "INTERCEPT"
-            if not db and tname in _CATALOG_TABLE_NAMES:
-                return "INTERCEPT"
+        if reads_catalog(tree):
+            return "INTERCEPT"
         for func in tree.find_all(exp.Anonymous):
             fn = func.name.lower()
             if "current_setting" in fn or "set_config" in fn:
@@ -348,10 +340,10 @@ def classify(sql: str) -> str:  # REQ-127, REQ-128, REQ-363
         lower = stripped.lower()
         if _UNPARSED_CALL.search(lower) and " from " not in lower:
             return "INTERCEPT"  # REQ-2167: sqlglot reads it as syntax; the catalog DB as a call
-        for name in _CATALOG_TABLE_NAMES:
+        for name in CATALOG_NAMES:
             if re.search(r"\b" + re.escape(name) + r"\b", lower):
                 return "INTERCEPT"
-        for schema in _INTERCEPT_SCHEMAS:
+        for schema in CATALOG_SCHEMAS:
             if schema in lower:
                 return "INTERCEPT"
     return "PASS_THROUGH"

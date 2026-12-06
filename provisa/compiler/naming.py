@@ -188,6 +188,12 @@ def entity_stage_name(entity_name: str, part: str) -> str:  # REQ-2361
     return f"{entity_name}__{part}"
 
 
+def store_scoped_table(schema: str, table: str) -> str:  # REQ-2361
+    """The name used to store a table in a staging or local-store area: ``schema__table``
+    (e.g. ``public__orders``)."""
+    return f"{schema}__{table}"
+
+
 # Pure string -> string, and asked for every column of every table each role's schema and context
 # name (a schema rebuild and a role's compile): a repeated name is answered from the memo.
 @functools.lru_cache(maxsize=65536)
@@ -411,6 +417,23 @@ def live_view_schema(catalog: str, schema: str) -> str:  # REQ-1730
     (:func:`provisa.compiler.sql_rewrite.fold_catalog_into_schema`), and so the schema the engine
     keeps a source's live view in."""
     return f"{catalog}_{schema}"
+
+
+def fold_catalogs(tree: Any) -> Any:  # REQ-1730, REQ-913
+    """:func:`provisa.compiler.sql_rewrite.fold_catalog_into_schema` on a statement's tree, in
+    place: each table's catalog merged into its schema (:func:`live_view_schema`), for an engine
+    whose SQL names no catalog. A table with no catalog is untouched. Returns ``tree``."""
+    import sqlglot.expressions as exp
+
+    for tbl in tree.find_all(exp.Table):
+        catalog = tbl.args.get("catalog")
+        if catalog is None:
+            continue
+        schema = tbl.args.get("db")
+        merged = live_view_schema(catalog.name, schema.name) if schema is not None else catalog.name
+        tbl.set("catalog", None)
+        tbl.set("db", exp.to_identifier(merged, quoted=True))
+    return tree
 
 
 def org_prefixed_catalog(

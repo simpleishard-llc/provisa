@@ -84,7 +84,7 @@ def _route(sql: str, fresh: list[MVDefinition]):
     """``sql`` -- governed, catalog-physical -- through the optimize stage's view rewrite: the
     view that answers it, or None."""
     from provisa.compiler.sql_types import CompilationContext
-    from provisa.mv.view_reinject import reinject
+    from tests.sql_text import reinject
 
     return reinject(sql, fresh, CompilationContext())
 

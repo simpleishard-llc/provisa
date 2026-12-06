@@ -22,6 +22,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from tests.sql_text import entry_statement
 from provisa.compiler import temp_tables
 from provisa.compiler.directives import NO_CACHE_HINT
 from provisa.transpiler.router import Route
@@ -49,7 +50,11 @@ async def _plan(monkeypatch, sql: str, session: temp_tables.TempSession):
             _pipeline, "_optimize_and_route", new=AsyncMock(side_effect=_decision("DIRECT"))
         ):
             return await _pipeline._govern_and_route_compiled(
-                sql, "analyst", state=state, cache_hint=NO_CACHE_HINT, sdl_joins=True
+                entry_statement(sql),
+                "analyst",
+                state=state,
+                cache_hint=NO_CACHE_HINT,
+                sdl_joins=True,
             )
     finally:
         temp_tables.unbind(token)

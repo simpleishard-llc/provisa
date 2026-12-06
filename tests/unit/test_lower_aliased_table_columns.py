@@ -16,7 +16,7 @@ published as ``billing_country``, and a Cypher node's star read that name on a t
 
 from __future__ import annotations
 
-from provisa.compiler.sql_rewrite import lower_to_catalog_physical
+from tests.sql_text import lower_to_catalog_physical
 from provisa.compiler.sql_types import CompilationContext, TableMeta
 
 

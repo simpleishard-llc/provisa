@@ -15,12 +15,15 @@ never held as the whole table's."""
 # Requirements: REQ-2197
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from provisa.api_source.models import ApiEndpoint
 from provisa.quickbooks.entities import entity
 from provisa.quickbooks.query import narrowed, sql_columns
 from provisa.quickbooks.rows import NORMALIZER
+
+if TYPE_CHECKING:
+    import sqlglot.expressions as exp
 
 #: The query every QuickBooks table is registered with starts so; the entity follows.
 _FROM = "SELECT * FROM "
@@ -34,12 +37,13 @@ def endpoint_entity(endpoint: ApiEndpoint) -> str:
     return query[len(_FROM) :].split(" ", 1)[0]
 
 
-def pushed_arguments(endpoint: ApiEndpoint, sql: str, table: str) -> dict[str, Any]:
-    """The arguments a QuickBooks table's call is sent with to answer the statement ``sql``:
+def pushed_arguments(endpoint: ApiEndpoint, statement: exp.Expr, table: str) -> dict[str, Any]:
+    """The arguments a QuickBooks table's call is sent with to answer the statement tree
+    ``statement``:
     none for any other table, or when nothing is pushed."""
     if endpoint.response_normalizer != NORMALIZER:
         return {}
     read = entity(endpoint_entity(endpoint))
     registered = {c.name for c in endpoint.columns}
     columns = {name: c for name, c in sql_columns(read).items() if c.name in registered}
-    return narrowed(read, sql, table, columns)
+    return narrowed(read, statement, table, columns)

@@ -392,6 +392,9 @@ def _grounding_row(g: dict, entity: str | None, reference: dict | None) -> dict:
         # of a declared numeric code kind; an integer key column takes no role but the
         # authoritative key of a keyed entity (amended 2026-12-03).
         "integer": is_integer_type(g["data_type"]),
+        # REQ-2281 (amended 2026-12-05): a value-kind column (date, time, timestamp, numeric, etc.)
+        # takes no name or alias; Name and Alias are not offered for it in the dialog.
+        "value_kind": g.get("value_kind", False),
         "key": g["key"],
         "role": g["role"],
         "key_space": g["key_space"],
@@ -413,7 +416,7 @@ async def _term_listing(
     entity = await groundings.entity_of_term(conn, term_id)
     rows = await groundings.with_suggestions(
         conn,
-        await groundings.term_groundings(conn, await groundings.kind_of_closure(conn, term_id)),
+        await groundings.entity_groundings_of(conn, term_id),
     )
     fks = await groundings.foreign_keys(conn, rows)
     # The entity a foreign key references: the term's, named after it (store.create_entity).

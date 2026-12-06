@@ -30,7 +30,6 @@ from datetime import date, datetime, time, timezone
 from decimal import Decimal
 from uuid import UUID
 
-import sqlglot
 from sqlglot import exp
 
 from provisa.api.odata.errors import QueryOptionRefused
@@ -294,14 +293,12 @@ def with_filter(compiled: CompiledQuery, entity: EntitySet, tree: Node | None) -
     if tree is None:
         return compiled
     where, bound = filter_condition(entity, tree, len(compiled.params) + 1)
-    statement = sqlglot.parse_one(compiled.sql, read="postgres")
+    # REQ-913: the compiler's tree, never a parse of its text.
+    statement = compiled.statement_copy()
     if not isinstance(statement, exp.Select):
         raise QueryOptionRefused(
             501, "not_implemented", f"$filter on {entity.name} is not served: its read is no SELECT"
         )
     filtered = statement.where(where, copy=False)
-    return replace(
-        compiled,
-        sql=filtered.sql(dialect="postgres"),
-        params=[*compiled.params, *bound],
-    )
+    sql = filtered.sql(dialect="postgres")
+    return replace(compiled, sql=sql, params=[*compiled.params, *bound], built=(sql, filtered))

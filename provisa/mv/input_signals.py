@@ -24,7 +24,7 @@ config DB is the ``provisa_admin`` catalog, the Iceberg store is its own catalog
 so gathering needs no extra plumbing. A source that is neither Iceberg nor watermarked
 contributes nothing. A declared watermark that cannot be read raises: a watermark read that
 silently gave nothing would degrade the input to no signal and rebuild it on every refresh.
-A view input's watermark is read through its definition (``mv.view_read.answer_views``, by
+A view input's watermark is read through its definition (``mv.view_read.answered_views``, by
 way of ``EngineRuntime.engine_physical``), since a view has no engine address (REQ-135).
 ``resolve_input_version`` then picks the strongest signal, or the refresh epoch when there
 are none.

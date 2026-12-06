@@ -16,6 +16,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
+import sqlglot
 
 from provisa.federation.exact_numeric import (
     NotAttached,
@@ -29,27 +30,35 @@ _WIDE = {("src", "public", "t"): WideTable(("id", "amount", "name"), {"amount": 
 _REMOTE = {("src", "public", "t"): ("src_raw", "remote", "t")}.get
 
 
+def _read(sql: str, remote_of=_REMOTE) -> str:
+    """``sql`` (DuckDB's) with :func:`exact_numeric_reads` applied to its tree, written."""
+    return exact_numeric_reads(sqlglot.parse_one(sql, read="duckdb"), _WIDE, remote_of).sql(
+        dialect="duckdb"
+    )
+
+
 def test_only_the_columns_read_are_read_and_the_wide_one_is_cast_at_its_source():
     sql = 'SELECT "t"."amount" FROM "src"."public"."t" AS "t" WHERE "t"."id" = 1'
-    assert exact_numeric_reads(sql, _WIDE, _REMOTE) == (
+    assert _read(sql) == (
         'SELECT "t"."amount" FROM (SELECT * FROM POSTGRES_QUERY(\'src_raw\', \'SELECT "id", '
-        '"amount"::numeric(38,6) AS "amount" FROM "remote"."t"\')) AS "t" WHERE "t"."id" = 1'
+        'CAST("amount" AS DECIMAL(38, 6)) AS "amount" FROM "remote"."t"\')) AS "t" '
+        'WHERE "t"."id" = 1'
     )
 
 
 def test_a_star_reads_every_registered_column():
-    out = exact_numeric_reads('SELECT * FROM "src"."public"."t"', _WIDE, _REMOTE)
-    assert '"id", "amount"::numeric(38,6) AS "amount", "name" FROM "remote"."t"' in out
+    out = _read('SELECT * FROM "src"."public"."t"')
+    assert '"id", CAST("amount" AS DECIMAL(38, 6)) AS "amount", "name" FROM "remote"."t"' in out
 
 
 def test_another_table_is_read_as_it_was():
     sql = 'SELECT "u"."x" FROM "src"."public"."u" AS "u"'
-    assert exact_numeric_reads(sql, _WIDE, _REMOTE) == sql
+    assert _read(sql) == sql
 
 
 def test_a_wide_table_not_attached_is_refused_by_name():
     with pytest.raises(NotAttached, match="src.public.t"):
-        exact_numeric_reads('SELECT * FROM "src"."public"."t"', _WIDE, lambda view: None)
+        _read('SELECT * FROM "src"."public"."t"', lambda view: None)
 
 
 def test_the_wide_tables_are_the_postgres_tables_registration_sized_to_38():
