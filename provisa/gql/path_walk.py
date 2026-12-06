@@ -66,12 +66,27 @@ def _col(name: str, table: str | None = None) -> exp.Column:
     )
 
 
-def _bar(expr: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+def concat(*parts: exp.Expr) -> exp.Expr:  # REQ-913
+    """``parts`` joined by ``||`` as a parse of their text reads the join: left to right, a part
+    that is itself a join spliced in (``a || (b || c)`` is written ``a || b || c``, which a parse
+    reads as ``(a || b) || c``), each ``||`` safe as PostgreSQL's reader takes it. Every engine
+    then writes the built join as it writes the parse (Trino's nested CONCAT)."""
+    operands = [operand for part in parts for operand in _joined(part)]
+    out = operands[0]
+    for operand in operands[1:]:
+        out = exp.DPipe(safe=True, this=out, expression=operand)
+    return out
+
+
+def _joined(expr: exp.Expr) -> list[exp.Expr]:
+    if isinstance(expr, exp.DPipe):
+        return [*_joined(expr.this), *_joined(expr.expression)]
+    return [expr]
+
+
+def _bar(expr: exp.Expr) -> exp.Expr:
     """``|expr|``: one relationship of a trail, delimited so one id never matches inside another."""
-    return exp.DPipe(
-        this=exp.DPipe(this=exp.Literal.string("|"), expression=expr),
-        expression=exp.Literal.string("|"),
-    )
+    return concat(exp.Literal.string("|"), expr, exp.Literal.string("|"))
 
 
 def _hops(
@@ -227,19 +242,25 @@ def _labels_of(nm: NodeMapping) -> exp.Expression:  # pyright: ignore[reportPriv
     if held is not None:
         return held
     return exp.Cast(
-        this=exp.Array(expressions=[exp.Literal.string(nm.label)]), to=_TEXT_LIST.copy()
+        this=exp.Array(value_constructor=False, expressions=[exp.Literal.string(nm.label)]),
+        to=_TEXT_LIST.copy(),
     )
 
 
 def _json_list(items: list[exp.Expression]) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     """A list of JSON values, typed even when it is empty (a recursive CTE's seed)."""
     return exp.Cast(
-        this=exp.Array(expressions=items), to=exp.DataType.build("JSON[]", dialect="postgres")
+        this=exp.Array(value_constructor=False, expressions=items),
+        to=exp.DataType.build("JSON[]", dialect="postgres"),
     )
 
 
 def _appended(trail: exp.Expression, item: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-    return exp.ArrayConcat(this=trail, expressions=[exp.Array(expressions=[item])])
+    return exp.ArrayConcat(
+        null_propagation=False,
+        this=trail,
+        expressions=[exp.Array(value_constructor=False, expressions=[item])],
+    )
 
 
 def _expressions(value: object) -> Iterator[CypherExpr]:
@@ -569,7 +590,9 @@ class SessionWalkMixin:  # REQ-348
                 )
             return exp.ArrayContainsAll(
                 this=_col(LABELS_COLUMN, alias),
-                expression=exp.Array(expressions=[exp.Literal.string(x) for x in labels]),
+                expression=exp.Array(
+                    value_constructor=False, expressions=[exp.Literal.string(x) for x in labels]
+                ),
             )
         if domain:
             named = sorted({self._lm.nodes[t].label for t in self._session_hop_ends(None, domain)})
@@ -866,8 +889,12 @@ class SessionWalkMixin:  # REQ-348
                         exp.Anonymous(this="cardinality", expressions=[hop_nodes.copy()]),
                     ],
                 )
-                path_nodes = exp.ArrayConcat(this=path_nodes, expressions=[rest])
-                path_rels = exp.ArrayConcat(this=path_rels, expressions=[hop_rels.copy()])
+                path_nodes = exp.ArrayConcat(
+                    null_propagation=False, this=path_nodes, expressions=[rest]
+                )
+                path_rels = exp.ArrayConcat(
+                    null_propagation=False, this=path_rels, expressions=[hop_rels.copy()]
+                )
             self._walk_trails[clause.variable] = (path_nodes, path_rels)
             self._path_vars[clause.variable] = (
                 nodes[0].variable or "",
@@ -888,7 +915,7 @@ class SessionWalkMixin:  # REQ-348
             and rel.variable in sources
         )
 
-    def _carried_trail(self, variable: str) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    def _carried_trail(self, variable: str) -> exp.Expr:
         """The trail (``|id|id|``) of the carried list of relationships ``variable``: the walk
         that takes exactly those relationships, in that order, has it."""
         each = exp.Anonymous(
@@ -1023,10 +1050,7 @@ class SessionWalkMixin:  # REQ-348
                 exp.alias_(_col("b", h), "cur_id"),
                 exp.alias_(exp.Add(this=_col("hops", t), expression=exp.Literal.number(1)), "hops"),
                 exp.alias_(
-                    exp.DPipe(
-                        this=exp.DPipe(this=_col("trail", t), expression=_col("rel_id", h)),
-                        expression=exp.Literal.string("|"),
-                    ),
+                    concat(_col("trail", t), _col("rel_id", h), exp.Literal.string("|")),
                     "trail",
                 ),
             )

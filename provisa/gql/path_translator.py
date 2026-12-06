@@ -53,7 +53,7 @@ def _varchar(node: exp.Expression) -> exp.Cast:
 def _concat(*parts: exp.Expression) -> exp.Expression:
     out = parts[0]
     for part in parts[1:]:
-        out = exp.DPipe(this=out, expression=part)
+        out = exp.DPipe(safe=True, this=out, expression=part)
     return out
 
 
@@ -252,7 +252,9 @@ def path_to_recursive_sql(  # REQ-345, REQ-346, REQ-348, REQ-351
         rank = exp.Window(
             this=exp.RowNumber(),
             partition_by=[_bare("_start_id"), _bare("_end_id")],
-            order=exp.Order(expressions=[exp.Ordered(this=_bare("_depth"), desc=False)]),
+            order=exp.Order(
+                expressions=[exp.Ordered(this=_bare("_depth"), desc=False, nulls_first=False)]
+            ),
         )
         ctes.append(
             _cte(

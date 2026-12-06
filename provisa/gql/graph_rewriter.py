@@ -347,10 +347,11 @@ def _build_row_cast(tbl: str, node_meta: NodeMapping) -> exp.Expression:  # pyri
     )
     kv.append(
         exp.JSONKeyValue(
-            this=exp.Literal.string("properties"), expression=exp.JSONObject(expressions=props)
+            this=exp.Literal.string("properties"),
+            expression=exp.JSONObject(return_type=False, encoding=False, expressions=props),
         )
     )
-    json_obj = exp.JSONObject(expressions=kv)
+    json_obj = exp.JSONObject(return_type=False, encoding=False, expressions=kv)
     return exp.Case(
         ifs=[exp.If(this=exp.Is(this=id_col_check, expression=exp.null()), true=exp.null())],
         default=json_obj,
@@ -388,10 +389,11 @@ def _build_domain_json(var: str, props: list[str] | None = None) -> exp.Expressi
     ]
     kv.append(
         exp.JSONKeyValue(
-            this=exp.Literal.string("properties"), expression=exp.JSONObject(expressions=held)
+            this=exp.Literal.string("properties"),
+            expression=exp.JSONObject(return_type=False, encoding=False, expressions=held),
         )
     )
-    return exp.JSONObject(expressions=kv)
+    return exp.JSONObject(return_type=False, encoding=False, expressions=kv)
 
 
 def _extract_domain_props_from_union(sql_ast: exp.Select, var_alias: str) -> list[str]:
