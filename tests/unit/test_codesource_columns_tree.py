@@ -75,8 +75,10 @@ PUSHED_AND_JOINED = (
 def test_a_stage_is_built_on_the_tree_parsing_only_the_statement_where_it_enters(parses):
     """The statement is read once; the condition pushed into the CTE's read and the key read of
     its join are built on nodes (_in_body and stage parse nothing more)."""
-    staged = stage(PUSHED_AND_JOINED, TRANSFORMS, _admit)
+    tree = sqlglot.parse_one(PUSHED_AND_JOINED, read="postgres")
     assert parses.count == 1
+    parses.ban()
+    staged = stage(tree, TRANSFORMS, _admit)
     assert staged is not None
     (step,) = staged.stages
     assert step.body == (
@@ -88,7 +90,8 @@ def test_a_stage_is_built_on_the_tree_parsing_only_the_statement_where_it_enters
 
 
 def test_a_stage_restricted_to_its_keys_is_built_on_the_tree(parses):
-    staged = stage(PUSHED_AND_JOINED, TRANSFORMS, _admit)
+    tree = sqlglot.parse_one(PUSHED_AND_JOINED, read="postgres")
+    staged = stage(tree, TRANSFORMS, _admit)
     assert staged is not None
     (step,) = staged.stages
     parses.ban()
