@@ -67,8 +67,12 @@ async def register_class_tables(conn: "Connection", tables: list[dict]) -> None:
         ).fetchall()
     ]
     rows, refused = class_tables(tables, groundings, terms, refs)
-    for term_id, reason in refused.items():
-        log.error("ontology Class %d is not offered: %s", term_id, reason)
+    if refused:
+        from provisa.core.request_context import require_current_org
+
+        org_id = require_current_org()
+        for term_id, reason in refused.items():
+            log.error("ontology Class %d of org %s is not offered: %s", term_id, org_id, reason)
     tables.extend(rows)
     # Keyed by the Class's ontology-schema name: a table is grounded in a Class named for it
     # (REQ-2141), so the name alone would read the Class in place of that table.

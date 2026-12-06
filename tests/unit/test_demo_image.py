@@ -375,13 +375,18 @@ def test_a_template_that_fails_to_prepare_fails_the_job(tmp_path, monkeypatch, c
     ran: list[list[str]] = []
 
     class _Done:
-        def __init__(self, code: int) -> None:
+        def __init__(self, code: int, stdout: str = "") -> None:
             self.returncode = code
+            self.stdout = stdout
+            self.stderr = ""
 
     def _run(cmd, **kwargs):
         ran.append(list(cmd))
-        # The stores start; the preparing run in the image fails.
-        return _Done(0 if "up-all" in cmd else 1)
+        if cmd[:2] == ["docker", "run"]:
+            return _Done(1)  # the preparing run in the image fails
+        if "logs" in cmd:
+            return _Done(0, "kafka-log-line\n")
+        return _Done(0)  # the stores start; what reports on them answers
 
     monkeypatch.setattr(stager.subprocess, "run", _run)
     monkeypatch.setattr(stager, "_config_vars", lambda bundles, staged, demos: [])
@@ -400,11 +405,19 @@ def test_a_template_that_fails_to_prepare_fails_the_job(tmp_path, monkeypatch, c
         ]
     )
     assert code == 2
-    assert "the templates were not all prepared in provisa/provisa:ci" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "the templates were not all prepared in provisa/provisa:ci" in err
     assert not out.exists()
     image_run = next(cmd for cmd in ran if cmd[:2] == ["docker", "run"])
     assert "provisa.api.demo_template_prepare" in image_run and "prepare" in image_run
     assert image_run[image_run.index("--demos") + 1] == "weblogs"
+    # The stores it read are reported as they were when it failed: the shared Kafka's own log
+    # and the end offsets it answers from inside its container among them.
+    assert "the demo stores when the preparation failed" in err
+    assert "kafka-log-line" in err
+    after = ran[ran.index(image_run) + 1 :]
+    assert any("logs" in cmd and cmd[-1] == "kafka" for cmd in after)
+    assert any("kafka-get-offsets" in cmd for cmd in after)
 
 
 def test_the_templates_prepared_are_those_the_sandbox_tier_serves():

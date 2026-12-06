@@ -120,3 +120,15 @@ jobs:
           --prepared-work "$RUNNER_TEMP/demo-prepare"
           --image provisa/provisa-demo:ci
           --work "$RUNNER_TEMP/demo-open"
+
+      # The tiers' whole logs when a template does not prepare or a demo does not open: the
+      # failure prints only their tails.
+      - name: Keep the preparing and opening tiers' logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: demo-image-tier-logs
+          path: |
+            ${{ runner.temp }}/demo-prepare/prepare.log
+            ${{ runner.temp }}/demo-open/open.log
+          if-no-files-found: ignore
