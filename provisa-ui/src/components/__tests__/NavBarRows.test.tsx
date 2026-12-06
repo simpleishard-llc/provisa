@@ -166,12 +166,12 @@ describe("the top bar's rows", () => {
     const bar = renderBar(1500, 1900);
     expect(bar).not.toHaveClass("navbar-rows");
     const home = within(bar).getByRole("link", { name: "Provisa home" });
-    const sources = within(bar).getByRole("link", { name: "Sources" });
-    const explore = within(bar).getByRole("button", { name: "Explore" });
+    const data = within(bar).getByRole("button", { name: "Data" });
+    const security = within(bar).getByRole("button", { name: "Security" });
     const env = within(bar).getByRole("button", { name: "Env picker" });
     const role = within(bar).getByRole("button", { name: "Role picker" });
-    expect(precedes(home, sources)).toBe(true);
-    expect(precedes(explore, env)).toBe(true);
+    expect(precedes(home, data)).toBe(true);
+    expect(precedes(security, env)).toBe(true);
     expect(precedes(env, role)).toBe(true);
     // The logo, the links and the pickers are the bar's own children: one row.
     expect([...bar.children].map((c) => c.className)).toEqual([
