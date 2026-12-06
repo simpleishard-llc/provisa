@@ -179,3 +179,41 @@ def test_a_json_object_with_odd_key_value_args_still_refuses():
     )
     with _pytest.raises(ValueError, match="has no value"):
         calls_as_read(built.copy())
+
+
+def test_named_path_json_object_reparsed_as_postgresql_text_does_not_fail():
+    # Named paths build JSON_OBJECT('nodes', arr, 'edges', arr). calls_as_read converts this to
+    # JSONObject (key-value form). _pipeline.py writes the exec_tree as PostgreSQL SQL for the
+    # routing key; that text uses ':' syntax: JSON_OBJECT('nodes': ARRAY_CAT(CAST(...), ...)).
+    # redact_sql then calls sqlglot.parse_one(text, read="postgres"). _of_cast_to_array must stop
+    # at the ':' separator, never trigger the array-call branch, and let the parse succeed.
+    # (Match6[14] and Match7[19] fail with 400 on a7dee4b31e without this fix.)
+    nodes_expr = exp.Anonymous(
+        this="ARRAY_CAT",
+        expressions=[
+            exp.Cast(
+                this=exp.Array(expressions=[exp.column("a"), exp.column("b")]),
+                to=exp.DataType(
+                    this=exp.DataType.Type.ARRAY,
+                    expressions=[exp.DataType(this=exp.DataType.Type.JSON)],
+                ),
+            ),
+            exp.column("c"),
+        ],
+    )
+    built = exp.select(
+        exp.Anonymous(
+            this="JSON_OBJECT",
+            expressions=[exp.Literal.string("nodes"), nodes_expr],
+        ).as_("p")
+    )
+    # calls_as_read: first arg is a plain string key, so it must produce JSONObject, not Anonymous.
+    read = calls_as_read(built.copy())
+    assert read.find(exp.JSONObject) is not None, "named-path JSON_OBJECT must be a key-value form"
+    assert read.find(exp.Anonymous) is None, "no Anonymous left after calls_as_read"
+    # Writing as PostgreSQL uses ':' syntax.
+    text = read.sql(dialect="postgres")
+    assert "JSON_OBJECT('nodes':" in text
+    # Re-parsing that text must not raise ParseError (the routing-key path in _pipeline.py).
+    parsed = sqlglot.parse_one(text, read=READ)
+    assert parsed is not None

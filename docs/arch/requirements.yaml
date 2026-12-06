@@ -30247,6 +30247,7 @@
   - tests/unit/test_ast_transforms.py
   - tests/integration/test_ast_transform_e2e.py
   - tests/unit/test_cypher_expr_parser.py
+  - tests/unit/test_compiled_entry_built_json_object.py
   target: 2026-Q4
   competitive_position:
     status: parity

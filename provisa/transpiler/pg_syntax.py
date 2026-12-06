@@ -200,6 +200,9 @@ def _of_cast_to_array(tokens: list[Token], index: int) -> bool:  # REQ-913
             depth -= 1
         elif tt == TokenType.COMMA and depth == 0:
             break  # multi-arg: stop after checking for the first arg's array type
+        elif tt == TokenType.COLON and depth == 0:
+            break  # ':' is a key/value separator in JSON_OBJECT('key': value) syntax; the
+            # first argument is a string key, not an array cast.
         elif tt == TokenType.DCOLON and depth == 0:
             saw_dcolon = True
         elif tt == TokenType.L_BRACKET:
@@ -209,9 +212,11 @@ def _of_cast_to_array(tokens: list[Token], index: int) -> bool:  # REQ-913
             if depth == 0 and saw_dcolon:
                 # ``NULL::text[]``: :: at depth 0 followed by type name then [].
                 return True
-            if depth > 0:
-                # ``CAST(NULL AS TEXT[])``: the [] is inside the CAST parentheses; the next
-                # token after ] is ) closing the CAST (depth drops to the caller's level).
+            if depth == 1:
+                # ``CAST(NULL AS TEXT[])``: the [] is at depth 1 (directly inside the CAST
+                # parentheses); the next token after ] is ) closing the CAST.  depth > 1 means
+                # the [] is nested inside another call (e.g. ARRAY_CAT(CAST(ARRAY[a,b] AS
+                # JSON[]), ...)) and must not trigger.
                 after = tokens[i + 2].token_type if i + 2 < len(tokens) else None
                 if after == TokenType.R_PAREN:
                     return True
