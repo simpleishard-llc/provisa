@@ -109,3 +109,73 @@ def test_a_built_json_object_of_arrays_stays_postgresql_s_call():
     )
     read = calls_as_read(built.copy())
     assert read == sqlglot.parse_one("SELECT json_object(ARRAY['a'], ARRAY['b']) AS p", read=READ)
+
+
+def test_a_built_json_object_of_null_array_cast_is_postgresql_s_call():
+    # json_object(NULL::text[]): one argument that is a cast to an array type is PostgreSQL's plain
+    # call (REQ-913). pg_catalog."json_object"(NULL::text[]) is the catalog probe that failed
+    # ("JSON_OBJECT: the key CAST(NULL AS ARRAY<TEXT>) has no value").
+    null_text_array = exp.Cast(
+        this=exp.Null(),
+        to=exp.DataType(
+            this=exp.DataType.Type.ARRAY,
+            expressions=[exp.DataType(this=exp.DataType.Type.TEXT)],
+        ),
+    )
+    built = exp.select(exp.Anonymous(this="json_object", expressions=[null_text_array]).as_("v"))
+    # Must not raise ValueError and must remain a plain Anonymous call (not JSONObject).
+    read = calls_as_read(built.copy())
+    assert read.find(exp.Anonymous) is not None
+    assert read.find(exp.JSONObject) is None
+    # The built and parsed readings agree: parsing the text the built tree writes gives the same.
+    text = built.sql(dialect="postgres")  # SELECT json_object(CAST(NULL AS TEXT[])) AS v
+    parsed = sqlglot.parse_one(text, read=READ)
+    assert calls_as_read(parsed.copy()).find(exp.JSONObject) is None
+
+
+def test_a_built_json_object_of_two_null_array_casts_is_postgresql_s_call():
+    # json_object(NULL::text[], NULL::text[]): two array-typed args is also PostgreSQL's form.
+    null_text_array = exp.Cast(
+        this=exp.Null(),
+        to=exp.DataType(
+            this=exp.DataType.Type.ARRAY,
+            expressions=[exp.DataType(this=exp.DataType.Type.TEXT)],
+        ),
+    )
+    built = exp.select(
+        exp.Anonymous(this="json_object", expressions=[null_text_array, null_text_array]).as_("v")
+    )
+    read = calls_as_read(built.copy())
+    assert read.find(exp.Anonymous) is not None
+    assert read.find(exp.JSONObject) is None
+
+
+def test_a_json_object_of_key_value_pairs_is_still_sql_s():
+    # Regression: even-argument key/value form remains JSONObject.
+    built = exp.select(
+        exp.Anonymous(
+            this="JSON_OBJECT",
+            expressions=[exp.Literal.string("k"), exp.Literal.number(1)],
+        ).as_("v")
+    )
+    read = calls_as_read(built.copy())
+    assert read.find(exp.JSONObject) is not None
+    assert read.find(exp.Anonymous) is None
+
+
+def test_a_json_object_with_odd_key_value_args_still_refuses():
+    # Odd non-array args: refuses as before.
+    import pytest as _pytest
+
+    built = exp.select(
+        exp.Anonymous(
+            this="JSON_OBJECT",
+            expressions=[
+                exp.Literal.string("a"),
+                exp.Literal.string("b"),
+                exp.Literal.string("c"),
+            ],
+        ).as_("v")
+    )
+    with _pytest.raises(ValueError, match="has no value"):
+        calls_as_read(built.copy())

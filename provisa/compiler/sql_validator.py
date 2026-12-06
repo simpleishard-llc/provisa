@@ -148,14 +148,17 @@ def built_as_read(tree: Any) -> Any:  # REQ-913
 
 def _json_object_as_read(args: list[exp.Expr]) -> exp.Expr:  # REQ-913
     """A built ``JSON_OBJECT(k1, v1, k2, v2, ...)`` as :data:`READ`'s parser reads its text
-    (pg_syntax._pg_json_object): of an array (``'{...}'``, ``ARRAY[...]``) PostgreSQL's plain
-    call; any other SQL's object of key/value pairs, a JSONObject. Its pairs are refused as the
-    parse refuses them: a key with no value."""
+    (pg_syntax._pg_json_object): of an array (``'{...}'``, ``ARRAY[...]``, or a cast to an array
+    type such as ``CAST(NULL AS TEXT[])``) PostgreSQL's plain call; any other SQL's object of
+    key/value pairs, a JSONObject. Its pairs are refused as the parse refuses them: a key with no
+    value."""
     first: exp.Expr | None = args[0] if args else None
     while isinstance(first, exp.Binary):  # the call's first token, as of_array reads it
         first = first.this
-    if isinstance(first, exp.Array) or (
-        isinstance(first, exp.Literal) and first.is_string and first.this.startswith("{")
+    if (
+        isinstance(first, exp.Array)
+        or (isinstance(first, exp.Literal) and first.is_string and first.this.startswith("{"))
+        or (isinstance(first, exp.Cast) and first.to.is_type(exp.DataType.Type.ARRAY))
     ):
         return exp.Anonymous(this="json_object", expressions=args)
     if len(args) % 2:
