@@ -28,6 +28,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
+from sqlglot import exp
+
 from provisa.vector.text_embedding import (
     Companion,
     EmbedCache,
@@ -277,13 +279,22 @@ def names_list(value: str | None) -> frozenset[str] | None:
     return names or None
 
 
-def _quoted(name: str) -> str:
-    return '"' + name.replace('"', '""') + '"'
+def _quoted(name: str) -> exp.Column:
+    """Column ``name`` as the caller's quoted identifier (REQ-913: a node, not text)."""
+    return exp.column(exp.to_identifier(name, quoted=True))
+
+
+def _semantic_table(meta: Any) -> exp.Table:
+    """The registered table ``meta`` as the caller addresses it, ``"domain"."table"``: the node
+    :func:`provisa.compiler.sql_rewrite.semantic_ref` spells."""
+    from provisa.compiler.naming import domain_to_sql_name
+    from provisa.compiler.sql_rewrite import semantic_table_name
+
+    return exp.table_(semantic_table_name(meta), db=domain_to_sql_name(meta.domain_id), quoted=True)
 
 
 def _link_ref(ctx: Any, metas: dict[int, Any], domain_id: str) -> Any:
     """The domain's link table as the caller reads it, or None when the caller reads none of it."""
-    from provisa.compiler.sql_rewrite import semantic_ref
     from provisa.entities.served import link_table_id
     from provisa.vector.text_search import LinkRef
 
@@ -304,7 +315,7 @@ def _link_ref(ctx: Any, metas: dict[int, Any], domain_id: str) -> Any:
         if sql is None:
             return None
         names[col] = _quoted(sql)
-    return LinkRef(ref=semantic_ref(meta), **names)
+    return LinkRef(ref=_semantic_table(meta), **names)
 
 
 @dataclass(frozen=True)
@@ -333,7 +344,7 @@ async def searchable(  # REQ-2282
     from provisa.api.mcp.column_state import column_state
     from provisa.api.catalog_commands import _role_governance
     from provisa.compiler.naming import domain_to_sql_name
-    from provisa.compiler.sql_rewrite import semantic_ref, semantic_table_name
+    from provisa.compiler.sql_rewrite import semantic_table_name
     from provisa.entities.text.scope import load_targets
     from provisa.security.selected_domains import admits, wildcard_admits
     from provisa.vector.text_search import NotSearched, SearchColumn
@@ -386,7 +397,7 @@ async def searchable(  # REQ-2282
                     domain=domain,
                     table=table,
                     column=column,
-                    table_ref=semantic_ref(meta),
+                    table_ref=_semantic_table(meta),
                     column_sql=_quoted(column),
                     key_sql=tuple(_quoted(s) for s in key_sql if s is not None),
                     state="faked" if state_of == "faked" else "plain",
