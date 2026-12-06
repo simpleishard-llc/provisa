@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import contextlib
 import threading
 import time
 from typing import Any
@@ -1221,6 +1222,12 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         """The psycopg2 connection — the backend's cache terminal issues CREATE TABLE/INSERT through
         its ``cursor()`` into the materialization store (this Postgres)."""
         return self._con
+
+    @property
+    def connection_lock(self) -> contextlib.AbstractContextManager[Any]:
+        """The lock the API-result cache terminal (``NativeEngineBackend.isolated_sync``) holds on
+        ``connection`` for its block: none, since run() holds no lock on ``connection`` either."""
+        return contextlib.nullcontext()
 
     # -- execution -------------------------------------------------------------
 

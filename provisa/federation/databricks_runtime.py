@@ -21,6 +21,7 @@ surfaced through the Provisa Arrow Flight server. Conforms to the NativeEngineBa
 
 from __future__ import annotations
 
+import contextlib
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
@@ -348,6 +349,12 @@ class DatabricksFederationRuntime:  # REQ-825, REQ-840, REQ-987
     @property
     def connection(self):
         return self._conn
+
+    @property
+    def connection_lock(self) -> contextlib.AbstractContextManager[Any]:
+        """The lock the API-result cache terminal (``NativeEngineBackend.isolated_sync``) holds on
+        ``connection`` for its block: none, since run() holds no lock on ``connection`` either."""
+        return contextlib.nullcontext()
 
     # -- execution -------------------------------------------------------------
 

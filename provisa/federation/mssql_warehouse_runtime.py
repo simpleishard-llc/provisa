@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import os
 import struct
+import contextlib
 from typing import Any
 
 import sqlglot.expressions as exp
@@ -192,6 +193,12 @@ class MssqlWarehouseRuntime:  # Fabric / Synapse
     @property
     def connection(self):
         return self._conn
+
+    @property
+    def connection_lock(self) -> contextlib.AbstractContextManager[Any]:
+        """The lock the API-result cache terminal (``NativeEngineBackend.isolated_sync``) holds on
+        ``connection`` for its block: none, since run() holds no lock on ``connection`` either."""
+        return contextlib.nullcontext()
 
     def ensure_materialize_attached(self) -> str:
         return self._database

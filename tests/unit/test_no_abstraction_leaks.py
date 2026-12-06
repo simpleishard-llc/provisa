@@ -25,6 +25,7 @@ Two allowlists per tracked library:
 from __future__ import annotations
 
 import ast
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -325,6 +326,8 @@ def test_owner_files_still_exist():
 class _FakeRuntime:
     def __init__(self):
         self.connection = MagicMock(name="raw_driver_connection")
+        # the lock the cache terminal holds on ``connection`` (none for this runtime)
+        self.connection_lock = nullcontext()
 
     def ensure_materialize_attached(self):
         return "materialize"
