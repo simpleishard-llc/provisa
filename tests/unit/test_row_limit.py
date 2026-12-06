@@ -37,6 +37,7 @@ from provisa.core.statement_warnings import collecting
 from provisa.executor.result import QueryResult
 from provisa.pgwire import _pipeline
 from provisa.transpiler.router import Route
+from tests.helpers import RendersTrees
 
 
 @pytest.mark.parametrize(
@@ -371,7 +372,7 @@ def test_the_catalog_says_it_in_every_locale():
             assert said != text and unchecked != english["statement"]["rows_cut_unchecked"]
 
 
-class _SyncEngine:
+class _SyncEngine(RendersTrees):
     """The engine's synchronous terminal, answering the next-row statement with ``rows``."""
 
     dialect = "duckdb"
@@ -380,12 +381,8 @@ class _SyncEngine:
         self._rows = rows
         self.asked: list[str] = []
 
-    @staticmethod
-    def render(tree) -> str:
-        return _render(tree)
-
-    def execute_engine_sync(self, sql, *, session_hints=None, authorization=None):
-        self.asked.append(sql)
+    def execute_engine_sync(self, statement, *, session_hints=None, authorization=None):
+        self.asked.append(self.ran(statement))
         if isinstance(self._rows, Exception):
             raise self._rows
         return SimpleNamespace(rows=lambda: self._rows)
