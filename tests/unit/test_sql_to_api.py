@@ -512,6 +512,86 @@ def test_sparql_from_the_cypher(model):
     assert "FILTER" in sparql and "LIMIT 5" in sparql and "ORDER BY" in sparql
 
 
+@pytest.fixture
+def demo():
+    """The default demo's ``shelter.animal_breeds`` and ``pet_store.pets`` joined by BREED_INFO
+    (config/provisa.yaml), under its naming: ``domain_prefix`` on, so a node's type name is not
+    the label a statement names it by."""
+    _naming.configure()  # the deployment's default convention, as the demo runs
+    tables = [
+        {
+            **_table(1, "animal_breeds", ["id", "name", "species"], False),
+            "domain_id": "shelter",
+            "source_id": "graphql-demo",
+        },
+        {
+            **_table(2, "pets", ["id", "name", "breed_name"], False),
+            "domain_id": "pet_store",
+            "source_id": "petstore-pg",
+        },
+    ]
+    rels = [
+        {
+            "id": "pets-to-shelter-breed",
+            "source_table_id": 2,
+            "target_table_id": 1,
+            "source_column": "breed_name",
+            "target_column": "name",
+            "cardinality": "many-to-one",
+            "alias": "BREED_INFO",
+        },
+        {
+            "id": "shelter-breed-to-pets",
+            "source_table_id": 1,
+            "target_table_id": 2,
+            "source_column": "name",
+            "target_column": "breed_name",
+            "cardinality": "one-to-many",
+            "alias": "PETS_OF_BREED",
+        },
+    ]
+    si = SchemaInput(
+        tables=tables,
+        relationships=rels,
+        column_types={
+            1: [_col("id", "integer"), _col("name", "varchar"), _col("species", "varchar")],
+            2: [_col("id", "integer"), _col("name", "varchar"), _col("breed_name", "varchar")],
+        },
+        naming_rules=[],
+        role={"id": "admin", "capabilities": [], "domain_access": ["*"]},
+        domains=[
+            {"id": "shelter", "description": "Shelter"},
+            {"id": "pet_store", "description": "Pet store"},
+        ],
+        domain_prefix=True,
+    )
+    ctx = build_context(si)
+    return SimpleNamespace(
+        ctx=ctx,
+        path_map=build_table_path_map(si),
+        lm=CypherLabelMap.from_schema(ctx, domain_access=["*"]),
+    )
+
+
+def test_sparql_of_a_join_names_each_node_by_its_class(demo):
+    """The SQL explorer's Convert to API on a join of the demo's two domains: the Cypher names
+    each node by its served label (AnimalBreeds), and the SPARQL types each by its class and joins
+    them by the relationship's predicate."""
+    from provisa.sparql_query.vocabulary import column_types_of
+
+    cypher = _cypher(
+        demo,
+        'SELECT * FROM "shelter"."animal_breeds" AS s JOIN "pet_store"."pets" AS t '
+        "ON s.name = t.breed_name LIMIT 25",
+    )
+    assert cypher is not None
+    assert ":AnimalBreeds" in cypher
+    vocab = build_vocabulary(demo.lm, BASE, column_types_of(demo.lm, demo.ctx), Grounding())
+    sparql = ir_to_sparql(parse_cypher(cypher), vocab, demo.lm)
+    assert f"{BASE}/vocab/shelter/" in sparql and f"{BASE}/vocab/pet_store/" in sparql
+    assert "rel:" in sparql and "LIMIT 25" in sparql
+
+
 # --- POST /data/sql/convert ---------------------------------------------------------------------
 
 
