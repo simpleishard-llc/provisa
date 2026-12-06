@@ -43,7 +43,8 @@ where the demo runs:
 
 ``push BUNDLE``
     publishes it as ``<name>-<version>`` and ``<name>-latest``; a version already published is
-    refused. The publisher's credentials are PROVISA_DEMO_REGISTRY_USER and
+    refused, and so is a bundle whose config.yaml this Provisa refuses (scripts/check_demo.py
+    check_config). The publisher's credentials are PROVISA_DEMO_REGISTRY_USER and
     PROVISA_DEMO_REGISTRY_TOKEN.
 
 ``pull <name>[@<version>] --into DIR``
@@ -1358,9 +1359,26 @@ def _manifest_in(bundle: bytes) -> bundles.BundleManifest:
         return bundles.BundleManifest.read(json.load(member))
 
 
+def refuse_unreadable_config(bundle: bytes, manifest: bundles.BundleManifest) -> None:
+    """Refuse a bundle whose config.yaml this Provisa does not parse as a demo open does
+    (scripts/check_demo.py check_config, REQ-2006): a bundle published with a model the code
+    refuses fails every open of its demo (storefront on cloud-dev, 2026-12-05)."""
+    from scripts.check_demo import check_config
+
+    with tempfile.TemporaryDirectory(prefix="provisa-demo-push-") as scratch:
+        unpacked = Path(scratch) / manifest.demo
+        bundles.unpack(bundle, unpacked)
+        refused = check_config(unpacked)
+    if refused:
+        raise bundles.BundleError(
+            f"demo {manifest.demo} {manifest.version} is not published: {'; '.join(refused)}"
+        )
+
+
 def push(args: argparse.Namespace) -> int:
     bundle = args.bundle.read_bytes()
     manifest = _manifest_in(bundle)
+    refuse_unreadable_config(bundle, manifest)
     user, token = (
         os.environ["PROVISA_DEMO_REGISTRY_USER"],
         os.environ["PROVISA_DEMO_REGISTRY_TOKEN"],
