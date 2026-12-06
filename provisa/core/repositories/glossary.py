@@ -2782,12 +2782,14 @@ _ROLES_EXCLUSIVE = (
 
 
 class TermIsProperty(ValueError):
-    """A table grounding refused: the term owns column refs (it is a Property)."""
+    """A table grounding refused: the term holds columns that do not refer to the table's rows --
+    value columns, not the table's key nor a reference to it (REQ-2141 amended 2026-12-05)."""
 
     def __init__(self, term: str, columns: list[str]) -> None:
         super().__init__(
-            f"term {term!r} owns column refs ({', '.join(columns)}), so it cannot ground a table: "
-            + _ROLES_EXCLUSIVE
+            f"term {term!r} holds columns that are not the table's key or a reference to it "
+            f"({', '.join(columns)}), so it cannot ground the table: those columns make it a "
+            "Property"
         )
         self.term = term
         self.columns = columns
@@ -2896,6 +2898,30 @@ async def refuse_class_on_property(conn: "Connection", term_id: int, table_id: i
     columns = await _non_key_refs(conn, term_id, also_grounding=(table_id,))
     if columns:
         raise TermIsProperty(await term_name(conn, term_id), columns)
+
+
+async def class_tables(conn: "Connection", term_id: int) -> list[dict]:
+    """For each registered table, whether ``term_id`` can be its Class (REQ-2141 amended
+    2026-12-05, "a term with row-reference columns can be grounded in a table"): ``keyed``, the
+    table has a key, declared or inferred; ``blocking``, the columns the term holds that do not
+    refer to the table's rows (:func:`_non_key_refs`), as source.schema.table.column. The term can
+    be the table's Class when it is keyed and nothing blocks."""
+    if not await term_exists(conn, term_id):
+        raise TermNotFound(f"term {term_id} not found")
+    rows = (
+        await conn.execute_core(select(registered_tables.c.id).order_by(*_TABLE_ADDRESS[:3]))
+    ).fetchall()
+    # Grounding a table only ever turns a ref's target into the term, so a ref placed on the term
+    # with no table assumed blocks no table, and a term with no other ref is blocked by none.
+    held = await _non_key_refs(conn, term_id)
+    out = []
+    for r in rows:
+        keyed = bool(await table_key(conn, r.id))
+        blocking = (
+            await _non_key_refs(conn, term_id, also_grounding=(r.id,)) if keyed and held else []
+        )
+        out.append({"table_id": r.id, "keyed": keyed, "blocking": blocking})
+    return out
 
 
 async def refuse_property_on_class(conn: "Connection", term_id: int) -> None:
@@ -3047,22 +3073,16 @@ async def term_tables(conn: "Connection", term_id: int) -> list[dict]:
 
 
 async def _keyed_table(conn: "Connection", table_id: int) -> str:
-    """The address of ``table_id``, refused when it has no primary key -- its rows are then not
-    identifiable instances of a class."""
+    """The address of ``table_id``, refused when it has no key, declared or inferred -- its rows
+    are then not identifiable instances of a class."""
     table = (
         await conn.execute_core(select(*_TABLE_ADDRESS).where(registered_tables.c.id == table_id))
     ).fetchone()
     if table is None:
         raise TableNotFound(f"table {table_id} not found")
     address = f"{table.source_id}.{table.schema_name}.{table.table_name}"
-    keyed = (
-        await conn.execute_core(
-            select(table_columns.c.id).where(
-                (table_columns.c.table_id == table_id) & table_columns.c.is_primary_key
-            )
-        )
-    ).first()
-    if keyed is None:
+    # REQ-2141 (amended 2026-12-02): a table declaring no primary key is keyed by its inferred key.
+    if not await table_key(conn, table_id):
         raise TableHasNoPrimaryKey(address)
     return address
 
