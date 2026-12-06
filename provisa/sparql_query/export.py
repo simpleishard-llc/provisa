@@ -211,16 +211,11 @@ class _Printer:
         """The node type ``labels`` name: a table label naming one type, or a domain and a table
         label (``Ontology:Terms``, as the graph schema names a node) naming one type of the two.
         A label is the served one (``nodes_by_table``), never the type name the label map and the
-        vocabulary key a type by: that name follows the deployment's naming (``domain_prefix``).
-        When ``nodes_by_table`` has no entry for the label, the label is itself the type name
-        (a label map built directly from nodes, as in unit-test fixtures)."""
+        vocabulary key a type by: that name follows the deployment's naming (``domain_prefix``)."""
         if len(labels) == 1:
             types = self.lm.nodes_by_table.get(labels[0], [])
             if len(types) == 1:
                 return types[0]
-            # Plain label: nodes_by_table not populated; the label is the type name directly.
-            if not types and labels[0] in self.lm.nodes:
-                return labels[0]
         if len(labels) == 2:
             for domain, table in (labels, labels[::-1]):
                 if domain in self.lm.domains:

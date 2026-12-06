@@ -74,13 +74,16 @@ def _model() -> CypherLabelMap:
     company = dataclasses.replace(
         _node("Company", "companies"), domain_id="hr", properties={"id": "id", "name": "name"}
     )
+    nodes = {"Person": person, "Company": company}
     return CypherLabelMap(
-        nodes={"Person": person, "Company": company},
+        nodes=nodes,
         relationships={
             "KNOWS": _rel("KNOWS", "Person", "Person", "knows_id"),
             "WORKS_AT": _rel("WORKS_AT", "Person", "Company", "company_id"),
             "PARENT": _rel("PARENT", "Company", "Company", "parent_id"),
         },
+        # As production fills it (label_map._build_node_mappings): served table label -> types.
+        nodes_by_table={nm.table_label: [type_name] for type_name, nm in nodes.items()},
     )
 
 
