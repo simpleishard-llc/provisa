@@ -1749,6 +1749,124 @@ def test_only_this_turns_failures_are_named():
     assert chat_mod._no_answer(convo[:5], "end_turn") == chat_mod._blank_ending("end_turn")
 
 
+def test_answer_now_with_failures_names_them_in_the_message():  # REQ-1838, REQ-2114
+    """When tool calls failed this turn, _answer_now names each in the message it sends the
+    model, so it can either retry with corrected SQL or explain what it could not read and why —
+    not just 'the error is above'."""
+    convo = [
+        {"role": "user", "content": "find dim pet"},
+        {
+            "role": "assistant",
+            "content": [
+                {"type": "tool_use", "id": "a", "name": "run_sql", "input": {}},
+                {"type": "tool_use", "id": "b", "name": "run_sql", "input": {}},
+            ],
+        },
+        {
+            "role": "user",
+            "content": [
+                {
+                    "type": "tool_result",
+                    "tool_use_id": "a",
+                    "content": "[V006] Relation 'ontology._class_terms' is not a registered table",
+                    "is_error": True,
+                },
+                {
+                    "type": "tool_result",
+                    "tool_use_id": "b",
+                    "content": 'Binder Error: Referenced column "related_to" not found',
+                    "is_error": True,
+                },
+            ],
+        },
+    ]
+    msg = chat_mod._answer_now(convo)
+    assert msg["role"] == "user"
+    # The message names the failed calls explicitly.
+    assert "[V006] Relation 'ontology._class_terms' is not a registered table" in msg["content"]
+    assert 'Binder Error: Referenced column "related_to" not found' in msg["content"]
+    # Still starts with the same prefix so _failed_tool_calls can skip it.
+    assert msg["content"].startswith(chat_mod._ANSWER_NOW_PREFIX)
+
+
+def test_answer_now_without_failures_returns_static_message():  # REQ-1838
+    """When no tool call has failed, _answer_now returns the static _ANSWER_NOW."""
+    convo = [{"role": "user", "content": "q"}]
+    assert chat_mod._answer_now(convo) == {"role": "user", "content": chat_mod._ANSWER_NOW}
+
+
+@pytest.mark.asyncio
+async def test_anthropic_blank_after_all_failed_tools_includes_errors_in_nudge(
+    monkeypatch,
+):  # REQ-1838, REQ-2114
+    """When all tool calls fail and the model returns blank, the nudge sent to the model for
+    round 2 explicitly names the failed calls and their errors — not just 'the error is above'."""
+    calls = [
+        _block(
+            type="tool_use",
+            name="run_sql",
+            input={"sql": "SELECT * FROM ontology._class_terms"},
+            id="t1",
+        ),
+        _block(
+            type="tool_use",
+            name="run_sql",
+            input={"sql": "SELECT src_id FROM ontology._term_edges"},
+            id="t2",
+        ),
+    ]
+    holder = _install_fake_anthropic(
+        monkeypatch,
+        [
+            SimpleNamespace(content=calls, stop_reason="tool_use"),
+            SimpleNamespace(content=[_block(type="text", text="")], stop_reason="end_turn"),
+            SimpleNamespace(
+                content=[_block(type="text", text="dim pet has these columns.")],
+                stop_reason="end_turn",
+            ),
+        ],
+    )
+
+    async def fake_run_sql(state, role, sql, **_k):
+        if "_class_terms" in sql:
+            raise ValueError("[V006] Relation 'ontology._class_terms' is not a registered table")
+        raise ValueError('Binder Error: Referenced column "src_id" not found')
+
+    from provisa.api.mcp import tools as mcp_tools_mod
+
+    monkeypatch.setattr(mcp_tools_mod, "run_sql", fake_run_sql)
+    events = [
+        ev
+        async for ev in chat_mod.run_chat(
+            _state(), "analyst", [{"role": "user", "content": "find dim pet"}]
+        )
+    ]
+
+    # The model answered on round 3 — that answer (not _no_answer) is shown.
+    text_events = [e for e in events if e["type"] == "text"]
+    assert len(text_events) == 1
+    assert text_events[0]["text"] == "dim pet has these columns."
+
+    # Round 2 (index 1) returned blank → nudge was appended. Round 3 (index 2) received it as
+    # the last message; check it names the failed calls and their errors.
+    round3_messages = holder["client"].messages.calls[2]["messages"]
+    nudge_content = round3_messages[-1]["content"][-1]["text"]
+    assert "[V006] Relation 'ontology._class_terms' is not a registered table" in nudge_content
+    assert 'Binder Error: Referenced column "src_id" not found' in nudge_content
+
+
+def test_run_sql_description_names_real_term_edge_columns():
+    """The run_sql tool description lists the real ontology._term_edges columns
+    (from_term_id, to_term_id, rel_type) so the model does not guess wrong column names."""
+    run_sql_tool = next(t for t in chat_mod._TOOLS if t["name"] == "run_sql")
+    desc = run_sql_tool["description"]
+    assert "from_term_id" in desc
+    assert "to_term_id" in desc
+    assert "rel_type" in desc
+    # Also that meta.registered_tables is named, not the non-existent meta.tables.
+    assert "meta.registered_tables" in desc
+
+
 @pytest.mark.asyncio
 class TestTheGatewayCachesTheConversation:
     """REQ-2012: an Anthropic or Google model behind OpenRouter caches only where a block says so;
