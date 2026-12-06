@@ -823,7 +823,7 @@
       "not_found": "Geen afgeleide rol van {{name}}"
     },
     "glossary": {
-      "term_is_property": "De term '{{term}}' heeft kolomverwijzingen ({{columns}}) en is dus een Eigenschap; hij kan geen tabel verankeren. Een term is een Klasse, verankerd in tabellen, of een Eigenschap, met kolomverwijzingen, nooit allebei.",
+      "term_is_property": "De term '{{term}}' bevat kolommen die niet de sleutel van de tabel zijn en geen verwijzing ernaar ({{columns}}), dus hij kan de tabel niet verankeren: die kolommen maken hem een Eigenschap.",
       "term_is_class": "De term '{{term}}' verankert tabellen ({{tables}}) en is dus een Klasse; hij kan geen kolomverwijzing hebben. Een term is een Klasse, verankerd in tabellen, of een Eigenschap, met kolomverwijzingen, nooit allebei.",
       "abstract_is_derived": "'Abstract' kan niet worden ingesteld: het volgt uit de verankering. Een term zonder kolomverwijzingen en zonder verankerde tabellen is een Concept.",
       "key_column_derived": "Deze kolom is een sleutel; hij volgt de klasse van zijn tabel. {{table}}.{{column}} blijft bij '{{class}}' en wordt niet met de hand verplaatst.",
