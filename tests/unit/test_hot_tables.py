@@ -643,7 +643,9 @@ def _recording_runtime(engine_key: str, rows=((1, "a"),), columns=("id", "name")
     )
     sent: list[str] = []
 
-    async def _execute_engine(sql, *_a, **_k):
+    async def _execute_engine(statement, *_a, **_k):
+        # What the engine terminal runs: the tree it was handed, written for its driver.
+        sql = runtime._statement(statement).text
         sent.append(sql)
         if "COUNT(*)" in sql:
             return QueryResult(rows=[(len(rows),)], column_names=["_c"])
