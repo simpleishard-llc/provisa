@@ -305,6 +305,14 @@ class _SourcePool:
     def __init__(self, dsn: str) -> None:
         self.dsn = dsn
 
+    def dialect_for(self, source_id: str) -> str:  # REQ-913: catalog_read requires this
+        return "postgres"
+
+    def bind_style(self, source_id: str):  # REQ-913: catalog_read requires this
+        from provisa.transpiler.bind_style import PYFORMAT
+
+        return PYFORMAT
+
     async def execute(
         self, source_id: str, sql: Any, params: list | None = None
     ) -> Any:  # REQ-913: sql is BoundStatement
