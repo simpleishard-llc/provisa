@@ -34,11 +34,11 @@ O Provisa posiciona referências de chave apenas por derivação, sempre que uma
 
 ### A mesma entidade em várias tabelas {: #the-same-entity-in-several-tables }
 
-Instâncias de tabelas diferentes são distintas até que você diga o contrário. Quando `customers` e `crm_contacts` descrevem ambas um mesmo cliente, marque o relacionamento que as une como **mesma entidade**. Ele precisa unir duas tabelas que a mesma classe ancora, um para um, por uma chave de cada uma: a chave primária ou uma restrição de unicidade declarada.
+Instâncias de tabelas diferentes são distintas por padrão. O Provisa deriva automaticamente a mesma entidade para qualquer relacionamento que seja um para um, direto, do tipo identidade, ancorado na mesma classe nas duas pontas e unido por uma chave de cada tabela. Você confirma o tipo; o fato de mesma entidade decorre dele.
 
-Enquanto houver um relacionamento de mesma entidade em uma tabela, a classe dela não pode ser retirada nem substituída. Desmarque o relacionamento primeiro.
+O detalhe de Relacionamentos mostra a mesma entidade como uma propriedade derivada somente leitura. Quando um relacionamento um para um não se qualifica, ele nomeia a condição não atendida: uma classe diferente em uma das pontas, ou um tipo diferente de identidade.
 
-Uma classe ancorada em várias tabelas que os relacionamentos de mesma entidade não unem todas é sinalizada em **Para revisão** como *tabelas não vinculadas*.
+Uma classe ancorada em várias tabelas que os relacionamentos de mesma entidade não conectam todas é sinalizada em **Para revisão** como *tabelas não vinculadas*.
 
 ### Entidades fechadas e fontes canônicas {: #closed-entities-and-canonical-sources }
 
@@ -52,13 +52,53 @@ Um ancoramento assume uma função: nome, identificador, substituto ou atributo.
 
 Uma coluna que é uma chave estrangeira para a própria linha do hub da entidade não assume função. A página da entidade a lista como referência, pelo relacionamento que carrega a chave.
 
-### Relacionamentos de identidade e de associação {: #identity-and-association-relationships }
+### Configurações da entidade {: #entity-settings }
 
-Um relacionamento entre duas tabelas tem um tipo. **Identidade** indica que a coluna de origem nomeia a mesma coisa que a coluna de destino. **Associação** indica que o relacionamento relaciona duas coisas diferentes. O Provisa sugere um tipo para cada relacionamento, e a sugestão permanece não confirmada até você escolher um. Escolher a confirma, e salvar sem escolher mantém a sugestão.
+Uma entidade não é um objeto à parte. É um termo de classe marcado como entidade.
 
-### Tipos de relacionamento entre entidades {: #relationship-types-between-entities }
+As configurações da entidade do termo guardam o tipo da entidade, as funções de ancoramento, a fonte autoritativa, os aliases e aliases negativos, as regras de normalização, os limiares e a opção fechada. Elas são armazenadas e versionadas com o termo, exportadas com ele e o acompanham nos branches de ambiente e nos pacotes de demonstração. No `config.yaml`, ficam sob a chave `entity:` do termo. Retirar ou excluir um termo leva junto as suas configurações da entidade.
 
-Um tipo de relacionamento de entidade nomeia como duas entidades se relacionam. Seu nome é um tipo de relacionamento do Cypher: uma locução verbal em maiúsculas com sublinhados, lida da entidade de origem para a entidade de destino, como `PARENT_OF` ou `EMPLOYS`. Seu inverso nomeia o mesmo relacionamento lido da entidade de destino para a entidade de origem, como `CHILD_OF` ou `EMPLOYED_BY`. Uma consulta Cypher corresponde a qualquer um dos nomes.
+#### Entidades resolvidas e com chave {: #resolved-and-keyed-entities }
+
+Um termo se torna uma entidade assim que tem pelo menos um ancoramento de nome ou de identificador. Essa é uma entidade **resolvida**: o Provisa faz a correspondência de registros entre fontes por esses valores, uma linha do hub para cada coisa distinta do mundo real.
+
+Uma entidade **com chave** não tem identificador. O steward designa uma fonte como autoritativa; a chave primária dela passa a ser a identidade da entidade, uma linha do hub para cada linha da fonte autoritativa, sem etapa de correspondência entre fontes. Outra fonte se junta a uma entidade com chave apenas por um relacionamento com a tabela autoritativa ou por um nome que corresponda a uma das suas linhas. Entidades com chave recebem arestas de entidade a partir das arestas de termo como qualquer entidade resolvida.
+
+A Saúde do contexto conta as entidades com chave separadamente e nunca as sinaliza como não resolvidas nem suspeitas.
+
+### Tipos de relacionamento {: #relationship-kinds }
+
+Todo relacionamento registrado tem um tipo. O Provisa sugere um a partir da cardinalidade do relacionamento. Um steward o confirma ou o altera com o mesmo direito que o próprio relacionamento.
+
+| Tipo | O que indica | Inferência |
+| --- | --- | --- |
+| **Identidade** | A coluna que referencia nomeia a mesma coisa que a coluna referenciada. Uma tabela de correspondência, um mapeamento de igualdade ou uma chave estrangeira em que a linha que referencia _é_ essa entidade. | Equivalência: simétrica e transitiva. Uma cadeia de relacionamentos de identidade nomeia uma única coisa. O planejamento de consultas e a linguagem natural tratam a junção como um único sujeito. |
+| **Referência** | Muitos para um sobre a chave da tabela referenciada; a linha referenciada descreve um valor da linha que referencia. Uma tabela de códigos de status, uma tabela de referência de países. | As colunas da linha referenciada passam a ser atributos da entidade que referencia; a junção nunca multiplica linhas. |
+| **Hierárquico** | O lado um é o pai e o lado muitos é o filho, seja qual for o sentido em que a chave estrangeira é declarada. Hierarquias muitos para muitos se apoiam em uma tabela de junção. Toda hierarquia é transitiva e acíclica; hierarquias muitos para um também têm um único pai. | Ancestrais e descendentes em qualquer profundidade. Um relacionamento um para um não pode ser hierárquico e é recusado pelo nome. |
+| **Relacionado** | Duas coisas diferentes, sem implicação estrutural além da aresta. | Nada além da própria junção. |
+
+A cardinalidade diz ao Provisa qual tipo sugerir. Uma coluna que referencia um para um propõe identidade: as linhas descrevem a mesma coisa em dois lugares. Uma coluna muitos para um, uma autojunção e toda proposta de junção ou de dimensão compartilhada sugerem relacionado ou hierárquico. A descoberta sempre propõe um tipo; todo relacionamento existente sem tipo recebe o tipo sugerido na inicialização, não confirmado.
+
+As verificações de tipo rodam quando você abre a Saúde do contexto e de forma agendada. Elas procuram relacionamentos cujo tipo conflita com os dados: uma chave de referência que se repete ou falta, uma hierarquia com ciclos ou um filho com dois pais em uma hierarquia muitos para um, e relacionamentos de tabela de mesmo nome que divergem no tipo. Cada achado nomeia o relacionamento.
+
+#### Arestas de termo propostas a partir dos tipos de relacionamento {: #term-edges-proposed-from-relationship-kinds }
+
+Um relacionamento de tabela entre duas tabelas ancoradas propõe uma aresta de glossário entre os seus termos. O tipo decide o tipo de aresta:
+
+| Tipo | Aresta proposta |
+| --- | --- |
+| Hierárquico | `PART_OF`: o termo do lado um é o todo |
+| Relacionado | `RELATED_TO` |
+| Referência | `VALID_VALUE_OF` |
+| Identidade | Nenhuma: resolve-se em um único sujeito |
+
+Por mais relacionamentos de tabela que expressem o mesmo par, os dois termos compartilham uma única aresta de cada tipo. Um steward confirma ou rejeita a proposta na lista de arestas do termo; confirmar registra quem decidiu e quando. Um steward nunca escolhe um tipo de aresta de termo para um relacionamento de tabela individual: quem decide é o tipo de relacionamento.
+
+#### Mapa de entidades {: #entity-map }
+
+A página Entidades começa com um mapa dos termos marcados como entidades, unidos pelas arestas `PART_OF` e `RELATED_TO` entre eles. Cada aresta mostra o seu alias quando há um definido. Expandir uma entidade aprofunda nos seus termos ancorados e, depois, nas colunas e tabelas deles.
+
+O mapa é o esquema de entidades. Os registros de entidade abrem a partir do painel de uma linha do hub ou de uma consulta Cypher sob o rótulo `Entity`.
 
 ## Como os termos são derivados {: #how-terms-are-derived }
 
@@ -211,6 +251,14 @@ Termos se relacionam com outros termos por arestas tipadas.
 Os relacionamentos têm direção. A UI mostra tanto as arestas de saída (este termo → outro) quanto as de entrada (outro termo → este termo), rotulando cada direção com sua própria frase em linguagem simples.
 
 As arestas ficam em uma tabela associativa declarada como relacionamento de junção. A coluna de tipo de relacionamento é o discriminador, então cada tipo acima é um tipo de relacionamento Cypher distinto entre dois nós de termo. Nada nisso é específico da ontologia: ela é declarada como você declararia uma junção sobre as suas próprias tabelas, e o mesmo código a lê.
+
+### Alias de aresta de termo {: #term-edge-alias }
+
+Uma aresta de termo pode ter um alias opcional: um nome na convenção do Cypher, lido do seu termo de origem para o seu termo de destino. Por exemplo, uma aresta `RELATED_TO` de `company` para `person` pode ter o alias `EMPLOYS`. As arestas de entidade entre linhas do hub desses dois termos passam então a ser servidas como `EMPLOYS` em vez de `RELATED_TO`.
+
+O significado e a inferência vêm apenas do tipo da aresta. `PART_OF` é hierárquica quer o seu alias diga `SUBSIDIARY_OF` ou qualquer outra coisa. O alias é um nome mostrado a quem escreve consultas; ele não muda nada na forma como o Provisa percorre o grafo.
+
+Um steward adiciona um alias pelo formulário de edição do termo. O mapa de entidades mostra cada aresta pelo seu alias quando há um definido.
 
 ## Construir um glossário que ancore {: #building-a-glossary-that-grounds }
 
@@ -431,7 +479,7 @@ A ontologia é um esquema que você pode consultar, chamado `ontology`, ao lado 
 |---|---|
 | `_terms` | Termo, com seu status, sua ancoragem, sua definição e se é uma classe, uma propriedade ou ambos |
 | `_term_refs` | Vinculação de uma propriedade a uma coluna, com a tabela e o domínio da coluna |
-| `_term_edges` | Relacionamento entre dois termos |
+| `_term_edges` | Relacionamento entre dois termos, com o seu alias quando há um definido |
 | `_domains` | Domínio a que um termo pertence |
 | `_experts` | Especialista ou autor atribuído a um termo |
 | `_axioms` | Declaração da ontologia em RDFS, OWL e SKOS |
@@ -480,6 +528,16 @@ Uma propriedade funciona do mesmo jeito: `?x ?p ?v . ?p rdfs:subPropertyOf* term
 
 As mesmas declarações são linhas de `ontology._axioms` em SQL, e os pares de tipo, fechados em qualquer profundidade, são linhas de `ontology._closure`. GraphQL, Cypher e as outras linguagens de consulta não oferecem essas duas tabelas.
 
+### Filtro de domínio e curingas {: #domain-filter-and-wildcards }
+
+O filtro de domínio, na barra superior de cada superfície de consulta, seleciona os domínios em que uma sessão trabalha. Ele tem dois efeitos distintos, conforme a forma como você faz referência aos objetos.
+
+Um curinga (um padrão de nó ou de relacionamento do Cypher sem rótulo nem tipo, um caminho de comprimento variável (`[*]` ou `[*1..n]`), uma tripla SPARQL com predicado ou classe não vinculados, uma busca, ou uma listagem de esquema ou de catálogo) alcança apenas os objetos dos domínios selecionados (incluindo os domínios do sistema). O que a sua função pode ler em outros domínios fica fora do escopo.
+
+Uma referência explícita (um rótulo, tipo de relacionamento, tabela, coluna, classe ou predicado nomeado) alcança tudo o que a sua função pode ler, independentemente dos domínios selecionados. O filtro nunca amplia o acesso; ele só restringe o que os curingas alcançam.
+
+Uma consulta gerada pelo produto não contém curingas. Quando você abre uma visão como consulta, ou quando a Polly ou a superfície de linguagem natural escreve uma, cada rótulo, tipo de relacionamento, tabela e predicado é expandido a partir da visão ou do filtro no momento da geração. A consulta retorna o mesmo resultado para qualquer pessoa cuja função possa ler esses nomes, seja qual for o seu filtro de domínio.
+
 ## Veja também {: #see-also }
 
 - [Exportação de metadados](metadata-export.md) explica como termos e relacionamentos são publicados em catálogos de dados externos.
@@ -499,7 +557,7 @@ Cinco views expõem o conteúdo do glossário:
 | --- | --- |
 | `_terms` | Todo termo: nome, papel (classe, propriedade, conceito), definição, status e ancoragem. |
 | `_term_refs` | Toda vinculação de termo a coluna: o nome do termo, a fonte, a tabela e a coluna. |
-| `_term_edges` | Toda aresta de relacionamento: termo de origem, tipo de aresta e termo de destino. |
+| `_term_edges` | Toda aresta de relacionamento: termo de origem, tipo de aresta, termo de destino e alias quando há um definido. |
 | `_domains` | Pertencimento a domínios: o nome do termo e cada domínio a que pertence. |
 | `_experts` | Atribuições de especialistas: o nome do termo, o ID de usuário e o papel (`expert` ou `author`). |
 

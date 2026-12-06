@@ -34,11 +34,11 @@ Provisa coloca las referencias de clave solo por derivación, cada vez que una t
 
 ### La misma entidad en varias tablas {: #the-same-entity-in-several-tables }
 
-Las instancias de tablas distintas son distintas hasta que usted diga lo contrario. Cuando `customers` y `crm_contacts` describen ambas a un mismo cliente, marque la relación que las une como **misma entidad**. Debe unir dos tablas que ancla la misma clase, uno a uno, sobre una clave de cada una: la clave primaria o una restricción de unicidad declarada.
+Las instancias de tablas distintas son distintas de forma predeterminada. Provisa deriva automáticamente la misma entidad para cualquier relación que sea uno a uno, directa, de tipo identidad, anclada en la misma clase en ambos extremos y unida sobre una clave de cada tabla. Usted confirma el tipo; el hecho de misma entidad se deriva de él.
 
-Mientras exista una relación de misma entidad sobre una tabla, su clase no puede retirarse ni reemplazarse. Desmarque primero la relación.
+El detalle de Relaciones muestra la misma entidad como una propiedad derivada de solo lectura. Cuando una relación uno a uno no cumple los requisitos, nombra la condición que falta: una clase distinta en un extremo, o un tipo distinto de identidad.
 
-Una clase anclada en varias tablas que las relaciones de misma entidad no unen todas se señala en **Por revisar** como *tablas no vinculadas*.
+Una clase anclada en varias tablas que las relaciones de misma entidad no conectan todas se señala en **Por revisar** como *tablas no vinculadas*.
 
 ### Entidades cerradas y fuentes canónicas {: #closed-entities-and-canonical-sources }
 
@@ -52,13 +52,53 @@ Un anclaje toma un rol: nombre, identificador, subrogado o atributo. Un anclaje 
 
 Una columna que es una clave foránea hacia la propia fila del hub de la entidad no toma ningún rol. La página de la entidad la lista como referencia, a través de la relación que lleva la clave.
 
-### Relaciones de identidad y de asociación {: #identity-and-association-relationships }
+### Configuración de entidad {: #entity-settings }
 
-Una relación entre dos tablas tiene un tipo. **Identidad** indica que la columna de origen nombra lo mismo que la columna de destino. **Asociación** indica que la relación vincula dos cosas distintas. Provisa sugiere un tipo para cada relación, y la sugerencia permanece sin confirmar hasta que usted elige uno. Elegir la confirma, y un guardado sin elección conserva la sugerencia.
+Una entidad no es un objeto aparte. Es un término de clase marcado como entidad.
 
-### Tipos de relación entre entidades {: #relationship-types-between-entities }
+La configuración de entidad del término contiene el tipo de la entidad, los roles de anclaje, la fuente autoritativa, los alias y alias negativos, las reglas de normalización, los umbrales y la opción de cerrada. Se almacena y versiona con el término, se exporta con él y lo acompaña a las ramas de entorno y a los paquetes de demostración. En `config.yaml` está bajo la clave `entity:` del término. Retirar o eliminar un término se lleva consigo su configuración de entidad.
 
-Un tipo de relación de entidad nombra cómo se relacionan dos entidades. Su nombre es un tipo de relación de Cypher: una frase verbal en mayúsculas con guiones bajos, leída desde la entidad de origen hacia la entidad de destino, como `PARENT_OF` o `EMPLOYS`. Su inverso nombra la misma relación leída desde la entidad de destino hacia la de origen, como `CHILD_OF` o `EMPLOYED_BY`. Una consulta de Cypher coincide con cualquiera de los dos nombres.
+#### Entidades resueltas y con clave {: #resolved-and-keyed-entities }
+
+Un término se convierte en entidad en cuanto tiene al menos un anclaje de nombre o de identificador. Esa es una entidad **resuelta**: Provisa empareja registros entre fuentes sobre esos valores, una fila del hub por cada cosa distinta del mundo real.
+
+Una entidad **con clave** no tiene identificador. El steward designa una fuente como autoritativa; su clave primaria pasa a ser la identidad de la entidad, una fila del hub por cada fila de la fuente autoritativa, sin paso de emparejamiento entre fuentes. Otra fuente se une a una entidad con clave solo mediante una relación con la tabla autoritativa o mediante un nombre que coincide con una de sus filas. Las entidades con clave obtienen aristas de entidad a partir de las aristas de término como cualquier entidad resuelta.
+
+Estado del contexto cuenta las entidades con clave por separado y nunca las señala como no resueltas ni sospechosas.
+
+### Tipos de relación {: #relationship-kinds }
+
+Toda relación registrada tiene un tipo. Provisa sugiere uno a partir de la cardinalidad de la relación. Un steward lo confirma o lo cambia con el mismo permiso que la propia relación.
+
+| Tipo | Qué indica | Inferencia |
+| --- | --- | --- |
+| **Identidad** | La columna que referencia nombra lo mismo que la columna referenciada. Una tabla de correspondencia, una asignación de igualdad o una clave foránea donde la fila que referencia _es_ esa entidad. | Equivalencia: simétrica y transitiva. Una cadena de relaciones de identidad nombra una sola cosa. La planificación de consultas y el lenguaje natural tratan la unión como un solo sujeto. |
+| **Referencia** | Muchos a uno sobre la clave de la tabla referenciada; la fila referenciada describe un valor de la fila que referencia. Una tabla de códigos de estado, una tabla de referencia de países. | Las columnas de la fila referenciada pasan a ser atributos de la entidad que referencia; la unión nunca multiplica filas. |
+| **Jerárquica** | El lado uno es el padre y el lado muchos es el hijo, sea cual sea el sentido en que se declara la clave foránea. Las jerarquías muchos a muchos se apoyan en una tabla de unión. Toda jerarquía es transitiva y acíclica; las jerarquías muchos a uno además tienen un solo padre. | Ancestros y descendientes a cualquier profundidad. Una relación uno a uno no puede ser jerárquica y se rechaza por su nombre. |
+| **Relacionada** | Dos cosas distintas, sin implicación estructural más allá de la arista. | Nada más allá de la propia unión. |
+
+La cardinalidad indica a Provisa qué tipo sugerir. Una columna que referencia uno a uno propone identidad: las filas describen lo mismo en dos lugares. Una columna muchos a uno, una autounión y toda propuesta de tabla de unión o de dimensión compartida sugieren relacionada o jerárquica. El descubrimiento siempre propone un tipo; a toda relación existente sin tipo se le asigna su tipo sugerido al arrancar, sin confirmar.
+
+Las comprobaciones de tipo se ejecutan cuando abre Estado del contexto y de forma programada. Buscan relaciones cuyo tipo contradice los datos: una clave de referencia que se repite o falta, una jerarquía con ciclos o un hijo con dos padres en una jerarquía muchos a uno, y relaciones de tabla con el mismo nombre que discrepan en el tipo. Cada hallazgo nombra la relación.
+
+#### Aristas de término propuestas a partir de los tipos de relación {: #term-edges-proposed-from-relationship-kinds }
+
+Una relación de tabla entre dos tablas ancladas propone una arista de glosario entre sus términos. El tipo decide la clase de arista:
+
+| Tipo | Arista propuesta |
+| --- | --- |
+| Jerárquica | `PART_OF`: el término del lado uno es el todo |
+| Relacionada | `RELATED_TO` |
+| Referencia | `VALID_VALUE_OF` |
+| Identidad | Ninguna: se resuelve en un solo sujeto |
+
+Por muchas relaciones de tabla que expresen el mismo par, los dos términos comparten una sola arista de cada tipo. Un steward confirma o rechaza la propuesta en la lista de aristas del término; confirmarla registra quién decidió y cuándo. Un steward nunca elige un tipo de arista de término para una relación de tabla concreta: lo hace el tipo de relación.
+
+#### Mapa de entidades {: #entity-map }
+
+La página Entidades empieza con un mapa de los términos marcados como entidades, unidos por las aristas `PART_OF` y `RELATED_TO` entre ellos. Cada arista muestra su alias cuando lo tiene. Al expandir una entidad se profundiza en sus términos anclados y, después, en sus columnas y tablas.
+
+El mapa es el esquema de entidades. Los registros de entidad se abren desde el panel de una fila del hub o desde una consulta Cypher bajo la etiqueta `Entity`.
 
 ## Cómo se derivan los términos {: #how-terms-are-derived }
 
@@ -211,6 +251,14 @@ Los términos se relacionan con otros términos mediante aristas tipadas.
 Las relaciones tienen dirección. La UI muestra tanto las aristas salientes (este término → otro) como las entrantes (otro término → este término), y etiqueta cada dirección con su propia frase en lenguaje llano.
 
 Las aristas viven en una tabla asociativa declarada como relación de unión. Su columna de tipo de relación es el discriminador, así que cada tipo de arriba es un tipo de relación Cypher distinto entre dos nodos de término. Nada de esto es propio de la ontología: se declara como declararía una unión sobre sus propias tablas, y el mismo código la lee.
+
+### Alias de arista de término {: #term-edge-alias }
+
+Una arista de término puede llevar un alias opcional: un nombre según la convención de Cypher, leído desde su término de origen hacia su término de destino. Por ejemplo, una arista `RELATED_TO` de `company` a `person` podría llevar el alias `EMPLOYS`. Las aristas de entidad entre filas del hub de esos dos términos se sirven entonces como `EMPLOYS` en lugar de `RELATED_TO`.
+
+El significado y la inferencia provienen solo del tipo de la arista. `PART_OF` es jerárquica tanto si su alias dice `SUBSIDIARY_OF` como cualquier otra cosa. El alias es un nombre que se muestra a quienes escriben consultas; no cambia nada en la forma en que Provisa recorre el grafo.
+
+Un steward añade un alias desde el formulario de edición del término. El mapa de entidades muestra cada arista por su alias cuando lo tiene.
 
 ## Construir un glosario que ancle {: #building-a-glossary-that-grounds }
 
@@ -431,7 +479,7 @@ La ontología es un esquema que puede consultar, llamado `ontology`, junto al es
 |---|---|
 | `_terms` | Término, con su estado, su anclaje, su definición y si es una clase, una propiedad o ambas |
 | `_term_refs` | Vinculación de una propiedad a una columna, con la tabla y el dominio de la columna |
-| `_term_edges` | Relación entre dos términos |
+| `_term_edges` | Relación entre dos términos, con su alias cuando lo tiene |
 | `_domains` | Dominio al que pertenece un término |
 | `_experts` | Experto o autor asignado a un término |
 | `_axioms` | Enunciado de la ontología en RDFS, OWL y SKOS |
@@ -480,6 +528,16 @@ Una propiedad funciona igual: `?x ?p ?v . ?p rdfs:subPropertyOf* term:amount` le
 
 Los mismos enunciados son filas de `ontology._axioms` en SQL, y los pares de tipo, cerrados a cualquier profundidad, son filas de `ontology._closure`. GraphQL, Cypher y los demás lenguajes de consulta no ofrecen estas dos tablas.
 
+### Filtro de dominio y comodines {: #domain-filter-and-wildcards }
+
+El filtro de dominio, en la barra superior de cada superficie de consulta, selecciona los dominios en los que trabaja una sesión. Tiene dos efectos distintos según cómo se haga referencia a los objetos.
+
+Un comodín (un patrón de nodo o de relación de Cypher sin etiqueta ni tipo, una ruta de longitud variable (`[*]` o `[*1..n]`), una tripleta SPARQL con un predicado o una clase sin vincular, una búsqueda, o un listado de esquema o de catálogo) alcanza solo los objetos de los dominios seleccionados (incluidos los dominios del sistema). Lo que su rol pueda leer en otros dominios queda fuera de alcance.
+
+Una referencia explícita (una etiqueta, un tipo de relación, una tabla, una columna, una clase o un predicado con nombre) alcanza lo que su rol pueda leer, independientemente de los dominios seleccionados. El filtro nunca amplía el acceso; solo restringe lo que alcanzan los comodines.
+
+Una consulta que genera el producto no contiene comodines. Cuando abre una vista como consulta, o cuando Polly o la superficie de lenguaje natural escribe una, cada etiqueta, tipo de relación, tabla y predicado se expande a partir de la vista o del filtro en el momento de generarla. La consulta devuelve el mismo resultado para cualquier persona cuyo rol pueda leer esos nombres, sea cual sea su filtro de dominio.
+
 ## Véase también {: #see-also }
 
 - [Exportación de metadatos](metadata-export.md) explica cómo se publican los términos y las relaciones en catálogos de datos externos.
@@ -499,7 +557,7 @@ Cinco vistas exponen el contenido del glosario:
 | --- | --- |
 | `_terms` | Cada término: su nombre, rol (clase, propiedad, concepto), definición, estado y anclaje. |
 | `_term_refs` | Cada vinculación de término a columna: el nombre del término, la fuente, la tabla y la columna. |
-| `_term_edges` | Cada arista de relación: término de origen, tipo de arista y término de destino. |
+| `_term_edges` | Cada arista de relación: término de origen, tipo de arista, término de destino y alias cuando lo tiene. |
 | `_domains` | Pertenencia a dominios: el nombre del término y cada dominio al que pertenece. |
 | `_experts` | Asignaciones de expertos: el nombre del término, el ID de usuario y el rol (`expert` o `author`). |
 

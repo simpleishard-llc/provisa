@@ -34,11 +34,11 @@ Provisa place les références de clés par dérivation seule, chaque fois qu'un
 
 ### La même entité dans plusieurs tables {: #the-same-entity-in-several-tables }
 
-Les instances de tables différentes sont distinctes jusqu'à ce que vous disiez le contraire. Quand `customers` et `crm_contacts` décrivent tous deux un même client, marquez la relation qui les joint comme **même entité**. Elle doit joindre deux tables que la même classe ancre, en un-à-un, sur une clé de chacune : la clé primaire ou une contrainte d'unicité déclarée.
+Les instances de tables différentes sont distinctes par défaut. Provisa dérive automatiquement la même entité pour toute relation qui est un-à-un, directe, de type identité, ancrée sur la même classe à ses deux extrémités et jointe sur une clé de chaque table. Vous confirmez le type ; le fait de même entité en découle.
 
-Tant qu'une relation de même entité existe sur une table, sa classe ne peut être ni retirée ni remplacée. Retirez d'abord la marque de la relation.
+Le détail des Relations affiche la même entité comme une propriété dérivée en lecture seule. Quand une relation un-à-un ne remplit pas les conditions, il nomme la condition non satisfaite : une classe différente à une extrémité, ou un type autre qu'identité.
 
-Une classe ancrée dans plusieurs tables que les relations de même entité ne joignent pas toutes est signalée sous **À examiner** comme *tables non reliées*.
+Une classe ancrée dans plusieurs tables que les relations de même entité ne relient pas toutes est signalée sous **À examiner** comme *tables non reliées*.
 
 ### Entités fermées et sources canoniques {: #closed-entities-and-canonical-sources }
 
@@ -52,13 +52,53 @@ Un ancrage prend un rôle : nom, identifiant, substitut ou attribut. Un ancrage 
 
 Une colonne qui est une clé étrangère vers la propre ligne du hub de l'entité ne prend aucun rôle. La page de l'entité la liste comme référence, par la relation qui porte la clé.
 
-### Relations d'identité et d'association {: #identity-and-association-relationships }
+### Paramètres d'entité {: #entity-settings }
 
-Une relation entre deux tables a un type. **Identité** signifie que la colonne source nomme la même chose que la colonne cible. **Association** signifie que la relation relie deux choses différentes. Provisa suggère un type pour chaque relation, et la suggestion reste non confirmée tant que vous n'en choisissez pas un. Le choix la confirme, et un enregistrement sans choix conserve la suggestion.
+Une entité n'est pas un objet distinct. C'est un terme de classe marqué comme entité.
 
-### Types de relation entre entités {: #relationship-types-between-entities }
+Les paramètres d'entité du terme contiennent le type de l'entité, les rôles d'ancrage, la source de référence, les alias et alias négatifs, les règles de normalisation, les seuils et l'option fermée. Ils sont stockés et versionnés avec le terme, exportés avec lui et l'accompagnent dans les branches d'environnement et les paquets de démonstration. Dans `config.yaml`, ils se trouvent sous la clé `entity:` du terme. Retirer ou supprimer un terme emporte ses paramètres d'entité.
 
-Un type de relation d'entité nomme la façon dont deux entités sont liées. Son nom est un type de relation Cypher : une locution verbale en majuscules avec des tirets bas, lue de l'entité d'origine vers l'entité cible, comme `PARENT_OF` ou `EMPLOYS`. Son inverse nomme la même relation lue de l'entité cible vers l'entité d'origine, comme `CHILD_OF` ou `EMPLOYED_BY`. Une requête Cypher correspond à l'un ou l'autre nom.
+#### Entités résolues et à clé {: #resolved-and-keyed-entities }
+
+Un terme devient une entité dès qu'il a au moins un ancrage de nom ou d'identifiant. C'est une entité **résolue** : Provisa apparie les enregistrements entre sources sur ces valeurs, une ligne du hub par chose distincte du monde réel.
+
+Une entité **à clé** n'a pas d'identifiant. L'intendant désigne une source comme source de référence ; sa clé primaire devient l'identité de l'entité, une ligne du hub par ligne de la source de référence, sans étape d'appariement entre sources. Une autre source ne rejoint une entité à clé que par une relation vers la table de référence ou par un nom qui correspond à l'une de ses lignes. Les entités à clé reçoivent des arêtes d'entité à partir des arêtes de terme comme toute entité résolue.
+
+Santé du contexte compte les entités à clé à part et ne les signale jamais comme non résolues ni suspectes.
+
+### Types de relation {: #relationship-kinds }
+
+Chaque relation enregistrée a un type. Provisa en suggère un à partir de la cardinalité de la relation. Un intendant le confirme ou le modifie avec le même droit que la relation elle-même.
+
+| Type | Ce qu'il indique | Inférence |
+| --- | --- | --- |
+| **Identité** | La colonne qui référence nomme la même chose que la colonne référencée. Une table de correspondance, une association d'égalité, ou une clé étrangère où la ligne qui référence _est_ cette entité. | Équivalence : symétrique et transitive. Une chaîne de relations d'identité nomme une seule chose. La planification des requêtes et le langage naturel traitent la jointure comme un seul sujet. |
+| **Référence** | Plusieurs-à-un sur la clé de la table référencée ; la ligne référencée décrit une valeur de la ligne qui référence. Une table de codes de statut, une table de référence des pays. | Les colonnes de la ligne référencée deviennent des attributs de l'entité qui référence ; la jointure ne multiplie jamais les lignes. |
+| **Hiérarchique** | Le côté un est le parent et le côté plusieurs est l'enfant, quel que soit le sens dans lequel la clé étrangère est déclarée. Les hiérarchies plusieurs-à-plusieurs s'appuient sur une table de jonction. Toute hiérarchie est transitive et acyclique ; les hiérarchies plusieurs-à-un ont en outre un seul parent. | Ancêtres et descendants à toute profondeur. Une relation un-à-un ne peut pas être hiérarchique et est refusée nommément. |
+| **Associée** | Deux choses différentes, sans implication structurelle au-delà de l'arête. | Rien au-delà de la jointure elle-même. |
+
+La cardinalité indique à Provisa quel type suggérer. Une colonne qui référence en un-à-un propose identité : les lignes décrivent la même chose à deux endroits. Une colonne plusieurs-à-un, une auto-jointure et toute proposition de jonction ou de dimension partagée suggèrent associée ou hiérarchique. La découverte propose toujours un type ; chaque relation existante sans type reçoit son type suggéré au démarrage, non confirmé.
+
+Les vérifications de type s'exécutent à l'ouverture de Santé du contexte et selon une planification. Elles recherchent les relations dont le type contredit les données : une clé de référence qui se répète ou qui manque, une hiérarchie avec des cycles ou un enfant à deux parents dans une hiérarchie plusieurs-à-un, et des relations de table de même nom qui divergent sur le type. Chaque constat nomme la relation.
+
+#### Arêtes de terme proposées à partir des types de relation {: #term-edges-proposed-from-relationship-kinds }
+
+Une relation de table entre deux tables ancrées propose une arête de glossaire entre leurs termes. Le type décide du type d'arête :
+
+| Type | Arête proposée |
+| --- | --- |
+| Hiérarchique | `PART_OF` : le terme du côté un est le tout |
+| Associée | `RELATED_TO` |
+| Référence | `VALID_VALUE_OF` |
+| Identité | Aucune : elle se résout en un seul sujet |
+
+Quel que soit le nombre de relations de table qui expriment la même paire, les deux termes partagent une seule arête d'un type donné. Un intendant confirme ou rejette la proposition dans la liste des arêtes du terme ; la confirmation enregistre qui a décidé et quand. Un intendant ne choisit jamais un type d'arête de terme pour une relation de table individuelle : c'est le type de relation qui le fait.
+
+#### Carte des entités {: #entity-map }
+
+La page Entités s'ouvre sur une carte des termes marqués comme entités, reliés par les arêtes `PART_OF` et `RELATED_TO` qui les joignent. Chaque arête affiche son alias quand il est défini. Déplier une entité permet de descendre dans ses termes ancrés, puis dans leurs colonnes et leurs tables.
+
+La carte est le schéma des entités. Les enregistrements d'entité s'ouvrent depuis le panneau d'une ligne du hub ou depuis une requête Cypher sous l'étiquette `Entity`.
 
 ## Comment les termes sont dérivés {: #how-terms-are-derived }
 
@@ -211,6 +251,14 @@ Les termes sont reliés à d'autres termes par des arêtes typées.
 Les relations sont orientées. L'UI montre à la fois les arêtes sortantes (ce terme → un autre) et les arêtes entrantes (un autre terme → ce terme), en étiquetant chaque sens de sa propre formule en langage courant.
 
 Les arêtes résident dans une table associative déclarée comme relation de jonction. Sa colonne de type de relation est le discriminant, si bien que chaque type ci-dessus est un type de relation Cypher distinct entre deux nœuds de terme. Rien de tout cela n'est propre à l'ontologie : elle est déclarée comme vous déclareriez une jonction sur vos propres tables, et le même code la lit.
+
+### Alias d'arête de terme {: #term-edge-alias }
+
+Une arête de terme peut porter un alias facultatif : un nom selon la convention Cypher, lu de son terme d'origine vers son terme cible. Par exemple, une arête `RELATED_TO` de `company` vers `person` peut porter l'alias `EMPLOYS`. Les arêtes d'entité entre les lignes du hub de ces deux termes sont alors servies sous `EMPLOYS` plutôt que `RELATED_TO`.
+
+Le sens et l'inférence viennent du seul type de l'arête. `PART_OF` est hiérarchique, que son alias dise `SUBSIDIARY_OF` ou autre chose. L'alias est un nom présenté aux auteurs de requêtes ; il ne change rien à la façon dont Provisa parcourt le graphe.
+
+Un intendant ajoute un alias depuis le formulaire de modification du terme. La carte des entités affiche chaque arête par son alias quand il est défini.
 
 ## Construire un glossaire qui ancre {: #building-a-glossary-that-grounds }
 
@@ -431,7 +479,7 @@ L'ontologie est un schéma que vous pouvez interroger, nommé `ontology`, à cô
 |---|---|
 | `_terms` | Terme, avec son statut, son ancrage, sa définition et s'il est une classe, une propriété ou les deux |
 | `_term_refs` | Liaison d'une propriété à une colonne, avec la table et le domaine de la colonne |
-| `_term_edges` | Relation entre deux termes |
+| `_term_edges` | Relation entre deux termes, avec son alias quand il est défini |
 | `_domains` | Domaine auquel appartient un terme |
 | `_experts` | Expert ou auteur assigné à un terme |
 | `_axioms` | Énoncé de l'ontologie en RDFS, OWL et SKOS |
@@ -480,6 +528,16 @@ Une propriété fonctionne de la même façon : `?x ?p ?v . ?p rdfs:subPropertyO
 
 Les mêmes énoncés sont des lignes de `ontology._axioms` en SQL, et les paires de type, fermées sur toute profondeur, sont des lignes de `ontology._closure`. GraphQL, Cypher et les autres langages de requête ne proposent pas ces deux tables.
 
+### Filtre de domaine et caractères génériques {: #domain-filter-and-wildcards }
+
+Le filtre de domaine, dans la barre supérieure de chaque surface de requête, sélectionne les domaines dans lesquels une session travaille. Il a deux effets distincts selon la façon dont vous faites référence aux objets.
+
+Un caractère générique (un motif de nœud ou de relation Cypher sans étiquette ni type, un chemin de longueur variable (`[*]` ou `[*1..n]`), un triplet SPARQL avec un prédicat ou une classe non liés, une recherche, ou une liste de schéma ou de catalogue) n'atteint que les objets des domaines sélectionnés (domaines système compris). Ce que votre rôle peut lire dans d'autres domaines reste hors de portée.
+
+Une référence explicite (une étiquette, un type de relation, une table, une colonne, une classe ou un prédicat nommés) atteint tout ce que votre rôle peut lire, quels que soient les domaines sélectionnés. Le filtre n'élargit jamais l'accès ; il restreint seulement ce qu'atteignent les caractères génériques.
+
+Une requête générée par le produit ne contient aucun caractère générique. Quand vous ouvrez une vue comme requête, ou quand Polly ou la surface en langage naturel en écrit une, chaque étiquette, type de relation, table et prédicat est développé à partir de la vue ou du filtre au moment de la génération. La requête renvoie le même résultat pour toute personne dont le rôle peut lire ces noms, quel que soit son filtre de domaine.
+
 ## Voir aussi {: #see-also }
 
 - [Export de métadonnées](metadata-export.md) explique comment les termes et les relations sont publiés vers des catalogues de données externes.
@@ -499,7 +557,7 @@ Cinq vues exposent le contenu du glossaire :
 | --- | --- |
 | `_terms` | Chaque terme : son nom, son rôle (classe, propriété, concept), sa définition, son statut et son ancrage. |
 | `_term_refs` | Chaque liaison terme-colonne : le nom du terme, la source, la table et la colonne. |
-| `_term_edges` | Chaque arête de relation : terme source, type d'arête et terme cible. |
+| `_term_edges` | Chaque arête de relation : terme source, type d'arête, terme cible et alias quand il est défini. |
 | `_domains` | Appartenance aux domaines : le nom du terme et chaque domaine auquel il appartient. |
 | `_experts` | Affectations d'experts : le nom du terme, l'identifiant utilisateur et le rôle (`expert` ou `author`). |
 

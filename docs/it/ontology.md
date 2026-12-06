@@ -34,11 +34,11 @@ Provisa colloca i riferimenti di chiave solo per derivazione, ogni volta che una
 
 ### La stessa entità in più tabelle {: #the-same-entity-in-several-tables }
 
-Le istanze di tabelle diverse sono distinte finché non dite altrimenti. Quando `customers` e `crm_contacts` descrivono entrambe uno stesso cliente, marcate la relazione che le unisce come **stessa entità**. Deve unire due tabelle che la stessa classe ancora, uno a uno, su una chiave di ciascuna: la chiave primaria o un vincolo di unicità dichiarato.
+Le istanze di tabelle diverse sono distinte per impostazione predefinita. Provisa deriva automaticamente la stessa entità per qualsiasi relazione che sia uno a uno, diretta, di tipo identità, ancorata alla stessa classe a entrambe le estremità e unita su una chiave di ciascuna tabella. Voi confermate il tipo; il fatto di stessa entità ne consegue.
 
-Finché su una tabella esiste una relazione di stessa entità, la sua classe non può essere ritirata né sostituita. Togliete prima la marcatura alla relazione.
+Il dettaglio delle Relazioni mostra la stessa entità come proprietà derivata di sola lettura. Quando una relazione uno a uno non soddisfa i requisiti, nomina la condizione non rispettata: una classe diversa a un'estremità, o un tipo diverso da identità.
 
-Una classe ancorata in più tabelle che le relazioni di stessa entità non uniscono tutte viene segnalata in **Da rivedere** come *tabelle non collegate*.
+Una classe ancorata in più tabelle che le relazioni di stessa entità non collegano tutte viene segnalata in **Da rivedere** come *tabelle non collegate*.
 
 ### Entità chiuse e fonti canoniche {: #closed-entities-and-canonical-sources }
 
@@ -52,13 +52,53 @@ Un ancoraggio assume un ruolo: nome, identificatore, surrogato o attributo. Un a
 
 Una colonna che è una chiave esterna verso la riga dell'hub della stessa entità non assume alcun ruolo. La pagina dell'entità la elenca come riferimento, tramite la relazione che porta la chiave.
 
-### Relazioni di identità e di associazione {: #identity-and-association-relationships }
+### Impostazioni dell'entità {: #entity-settings }
 
-Una relazione tra due tabelle ha un tipo. **Identità** indica che la colonna di origine nomina la stessa cosa della colonna di destinazione. **Associazione** indica che la relazione collega due cose diverse. Provisa suggerisce un tipo per ogni relazione, e il suggerimento resta non confermato finché non ne sceglie uno. La scelta lo conferma, e un salvataggio senza scelta mantiene il suggerimento.
+Un'entità non è un oggetto separato. È un termine di classe marcato come entità.
 
-### Tipi di relazione tra entità {: #relationship-types-between-entities }
+Le impostazioni dell'entità del termine contengono il tipo dell'entità, i ruoli di ancoraggio, la fonte autorevole, gli alias e gli alias negativi, le regole di normalizzazione, le soglie e l'opzione chiusa. Sono memorizzate e versionate con il termine, esportate con esso e lo accompagnano nei rami di ambiente e nei pacchetti demo. In `config.yaml` si trovano sotto la chiave `entity:` del termine. Ritirare o eliminare un termine porta via con sé le sue impostazioni dell'entità.
 
-Un tipo di relazione tra entità nomina il modo in cui due entità sono in relazione. Il suo nome è un tipo di relazione Cypher: una locuzione verbale in maiuscolo con trattini bassi, letta dall'entità di origine all'entità di destinazione, come `PARENT_OF` o `EMPLOYS`. Il suo inverso nomina la stessa relazione letta dall'entità di destinazione all'entità di origine, come `CHILD_OF` o `EMPLOYED_BY`. Una query Cypher corrisponde a entrambi i nomi.
+#### Entità risolte e con chiave {: #resolved-and-keyed-entities }
+
+Un termine diventa un'entità non appena ha almeno un ancoraggio di nome o di identificatore. Quella è un'entità **risolta**: Provisa abbina i record tra le fonti su quei valori, una riga dell'hub per ogni cosa distinta del mondo reale.
+
+Un'entità **con chiave** non ha identificatore. Lo steward designa una fonte come autorevole; la sua chiave primaria diventa l'identità dell'entità, una riga dell'hub per ogni riga della fonte autorevole, senza alcun passo di abbinamento tra fonti. Un'altra fonte si unisce a un'entità con chiave solo tramite una relazione con la tabella autorevole o tramite un nome che corrisponde a una delle sue righe. Le entità con chiave ottengono archi di entità dagli archi di termine come qualsiasi entità risolta.
+
+Stato del contesto conta le entità con chiave separatamente e non le segnala mai come non risolte o sospette.
+
+### Tipi di relazione {: #relationship-kinds }
+
+Ogni relazione registrata ha un tipo. Provisa ne suggerisce uno in base alla cardinalità della relazione. Uno steward lo conferma o lo modifica con lo stesso diritto della relazione stessa.
+
+| Tipo | Che cosa indica | Inferenza |
+| --- | --- | --- |
+| **Identità** | La colonna che fa riferimento nomina la stessa cosa della colonna referenziata. Una tabella di corrispondenza, una mappatura di uguaglianza o una chiave esterna in cui la riga che fa riferimento _è_ quell'entità. | Equivalenza: simmetrica e transitiva. Una catena di relazioni di identità nomina una sola cosa. La pianificazione delle query e il linguaggio naturale trattano la join come un unico soggetto. |
+| **Riferimento** | Molti a uno sulla chiave della tabella referenziata; la riga referenziata descrive un valore della riga che fa riferimento. Una tabella dei codici di stato, una tabella di riferimento dei paesi. | Le colonne della riga referenziata diventano attributi dell'entità che fa riferimento; la join non moltiplica mai le righe. |
+| **Gerarchica** | Il lato uno è il genitore e il lato molti è il figlio, in qualunque verso sia dichiarata la chiave esterna. Le gerarchie molti a molti si appoggiano a una tabella di giunzione. Ogni gerarchia è transitiva e aciclica; le gerarchie molti a uno hanno inoltre un solo genitore. | Antenati e discendenti a qualsiasi profondità. Una relazione uno a uno non può essere gerarchica e viene rifiutata per nome. |
+| **Correlata** | Due cose diverse, senza implicazioni strutturali oltre all'arco. | Niente oltre alla join stessa. |
+
+La cardinalità indica a Provisa quale tipo suggerire. Una colonna che fa riferimento uno a uno propone identità: le righe descrivono la stessa cosa in due posti. Una colonna molti a uno, una self-join e ogni proposta di giunzione o di dimensione condivisa suggeriscono correlata o gerarchica. La scoperta propone sempre un tipo; a ogni relazione esistente senza tipo viene assegnato all'avvio il suo tipo suggerito, non confermato.
+
+I controlli sul tipo vengono eseguiti quando aprite Stato del contesto e secondo una pianificazione. Cercano relazioni il cui tipo è in conflitto con i dati: una chiave di riferimento che si ripete o manca, una gerarchia con cicli o un figlio con due genitori in una gerarchia molti a uno, e relazioni di tabella con lo stesso nome che non concordano sul tipo. Ogni rilievo nomina la relazione.
+
+#### Archi di termine proposti dai tipi di relazione {: #term-edges-proposed-from-relationship-kinds }
+
+Una relazione di tabella tra due tabelle ancorate propone un arco di glossario tra i loro termini. Il tipo decide il tipo di arco:
+
+| Tipo | Arco proposto |
+| --- | --- |
+| Gerarchica | `PART_OF`: il termine del lato uno è il tutto |
+| Correlata | `RELATED_TO` |
+| Riferimento | `VALID_VALUE_OF` |
+| Identità | Nessuno: si risolve in un unico soggetto |
+
+Per quante relazioni di tabella esprimano la stessa coppia, i due termini condividono un solo arco per tipo. Uno steward conferma o rifiuta la proposta nell'elenco degli archi del termine; la conferma registra chi ha deciso e quando. Uno steward non sceglie mai un tipo di arco di termine per una singola relazione di tabella: lo fa il tipo di relazione.
+
+#### Mappa delle entità {: #entity-map }
+
+La pagina Entità si apre con una mappa dei termini marcati come entità, uniti dagli archi `PART_OF` e `RELATED_TO` tra di essi. Ogni arco mostra il suo alias quando è impostato. Espandendo un'entità si scende nei suoi termini ancorati, poi nelle loro colonne e tabelle.
+
+La mappa è lo schema delle entità. I record di entità si aprono dal pannello di una riga dell'hub o da una query Cypher sotto l'etichetta `Entity`.
 
 ## Come si ricavano i termini {: #how-terms-are-derived }
 
@@ -211,6 +251,14 @@ I termini si collegano ad altri termini tramite archi tipizzati.
 Le relazioni sono orientate. La UI mostra sia gli archi in uscita (questo termine → un altro) sia quelli in entrata (un altro termine → questo termine), ed etichetta ogni direzione con la propria frase in linguaggio semplice.
 
 Gli archi stanno in una tabella associativa dichiarata come relazione di giunzione. La sua colonna del tipo di relazione è il discriminatore, così ogni tipo sopra è un tipo di relazione Cypher distinto tra due nodi termine. Nulla di tutto questo è specifico dell'ontologia: è dichiarata come dichiarereste una giunzione sulle vostre tabelle, e lo stesso codice la legge.
+
+### Alias dell'arco di termine {: #term-edge-alias }
+
+Un arco di termine può avere un alias facoltativo: un nome secondo la convenzione Cypher, letto dal suo termine di origine al suo termine di destinazione. Per esempio, un arco `RELATED_TO` da `company` a `person` potrebbe avere l'alias `EMPLOYS`. Gli archi di entità tra le righe dell'hub di quei due termini vengono allora serviti come `EMPLOYS` invece che come `RELATED_TO`.
+
+Il significato e l'inferenza derivano solo dal tipo dell'arco. `PART_OF` è gerarchico sia che il suo alias dica `SUBSIDIARY_OF` sia qualsiasi altra cosa. L'alias è un nome mostrato a chi scrive le query; non cambia nulla nel modo in cui Provisa percorre il grafo.
+
+Uno steward aggiunge un alias dal modulo di modifica del termine. La mappa delle entità mostra ogni arco con il suo alias quando è impostato.
 
 ## Costruire un glossario che ancora {: #building-a-glossary-that-grounds }
 
@@ -431,7 +479,7 @@ L'ontologia è uno schema che potete interrogare, chiamato `ontology`, accanto a
 |---|---|
 | `_terms` | Termine, con il suo stato, il suo ancoraggio, la sua definizione e se è una classe, una proprietà o entrambe |
 | `_term_refs` | Legame di una proprietà a una colonna, con la tabella e il dominio della colonna |
-| `_term_edges` | Relazione tra due termini |
+| `_term_edges` | Relazione tra due termini, con il suo alias quando è impostato |
 | `_domains` | Dominio a cui appartiene un termine |
 | `_experts` | Esperto o autore assegnato a un termine |
 | `_axioms` | Enunciato dell'ontologia in RDFS, OWL e SKOS |
@@ -480,6 +528,16 @@ Una proprietà funziona allo stesso modo: `?x ?p ?v . ?p rdfs:subPropertyOf* ter
 
 Gli stessi enunciati sono righe di `ontology._axioms` in SQL, e le coppie di tipo, chiuse a ogni profondità, sono righe di `ontology._closure`. GraphQL, Cypher e gli altri linguaggi di query non offrono queste due tabelle.
 
+### Filtro di dominio e caratteri jolly {: #domain-filter-and-wildcards }
+
+Il filtro di dominio, nella barra superiore di ogni superficie di query, seleziona i domini in cui lavora una sessione. Ha due effetti distinti a seconda di come si fa riferimento agli oggetti.
+
+Un carattere jolly (un pattern di nodo o di relazione Cypher senza etichetta né tipo, un percorso a lunghezza variabile (`[*]` o `[*1..n]`), una tripla SPARQL con un predicato o una classe non vincolati, una ricerca, o un elenco di schema o di catalogo) raggiunge solo gli oggetti dei domini selezionati (domini di sistema inclusi). Ciò che il vostro ruolo può leggere in altri domini resta fuori portata.
+
+Un riferimento esplicito (un'etichetta, un tipo di relazione, una tabella, una colonna, una classe o un predicato con nome) raggiunge tutto ciò che il vostro ruolo può leggere, indipendentemente dai domini selezionati. Il filtro non amplia mai l'accesso; restringe soltanto ciò che i caratteri jolly raggiungono.
+
+Una query generata dal prodotto non contiene caratteri jolly. Quando aprite una vista come query, o quando Polly o la superficie in linguaggio naturale ne scrive una, ogni etichetta, tipo di relazione, tabella e predicato viene espanso dalla vista o dal filtro al momento della generazione. La query restituisce lo stesso risultato per chiunque abbia un ruolo in grado di leggere quei nomi, qualunque sia il suo filtro di dominio.
+
 ## Vedi anche {: #see-also }
 
 - [Esportazione dei metadati](metadata-export.md) spiega come termini e relazioni vengono pubblicati in cataloghi di dati esterni.
@@ -499,7 +557,7 @@ Cinque viste espongono il contenuto del glossario:
 | --- | --- |
 | `_terms` | Ogni termine: nome, ruolo (classe, proprietà, concetto), definizione, stato e ancoraggio. |
 | `_term_refs` | Ogni legame termine-colonna: il nome del termine, la sorgente, la tabella e la colonna. |
-| `_term_edges` | Ogni arco di relazione: termine di origine, tipo di arco e termine di destinazione. |
+| `_term_edges` | Ogni arco di relazione: termine di origine, tipo di arco, termine di destinazione e alias quando è impostato. |
 | `_domains` | Appartenenza ai domini: il nome del termine e ogni dominio a cui appartiene. |
 | `_experts` | Assegnazioni di esperti: il nome del termine, l'ID utente e il ruolo (`expert` o `author`). |
 

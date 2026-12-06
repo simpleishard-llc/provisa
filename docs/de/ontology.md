@@ -34,9 +34,9 @@ Provisa platziert Schlüsselreferenzen allein durch Ableitung, sobald eine Tabel
 
 ### Dieselbe Entität in mehreren Tabellen {: #the-same-entity-in-several-tables }
 
-Instanzen aus verschiedenen Tabellen sind verschieden, bis Sie etwas anderes sagen. Beschreiben `customers` und `crm_contacts` beide denselben Kunden, markieren Sie die Beziehung zwischen ihnen als **dieselbe Entität**. Sie muss zwei Tabellen verbinden, die dieselbe Klasse verankert, eins zu eins, über einen Schlüssel jeder Tabelle: den Primärschlüssel oder eine deklarierte Unique-Bedingung.
+Instanzen aus verschiedenen Tabellen sind standardmäßig verschieden. Provisa leitet dieselbe Entität automatisch für jede Beziehung ab, die eins zu eins, direkt und von der Art Identität ist, an beiden Enden in derselben Klasse verankert ist und über einen Schlüssel jeder Tabelle verbindet. Sie bestätigen die Art; die Dieselbe-Entität-Aussage folgt daraus.
 
-Solange auf einer Tabelle eine Dieselbe-Entität-Beziehung besteht, kann ihre Klasse weder entzogen noch ersetzt werden. Heben Sie zuerst die Markierung der Beziehung auf.
+Das Beziehungsdetail zeigt dieselbe Entität als schreibgeschützte abgeleitete Eigenschaft. Erfüllt eine Eins-zu-eins-Beziehung die Voraussetzungen nicht, nennt es die nicht erfüllte Bedingung: eine andere Klasse an einem Ende oder eine andere Art als Identität.
 
 Eine Klasse, die in mehreren Tabellen verankert ist, die nicht alle durch Dieselbe-Entität-Beziehungen verbunden sind, wird unter **Zu prüfen** als *unverbundene Tabellen* gemeldet.
 
@@ -52,13 +52,53 @@ Eine Verankerung übernimmt eine Rolle: Name, Kennung, Surrogat oder Attribut. E
 
 Eine Spalte, die ein Fremdschlüssel auf die eigene Hub-Zeile der Entität ist, erhält keine Rolle. Die Entitätsseite listet sie als Verweis auf, über die Beziehung, die den Schlüssel trägt.
 
-### Identitäts- und Assoziationsbeziehungen {: #identity-and-association-relationships }
+### Entitätseinstellungen {: #entity-settings }
 
-Eine Beziehung zwischen zwei Tabellen hat eine Art. **Identität** besagt, dass die Quellspalte dasselbe benennt wie die Zielspalte. **Assoziation** besagt, dass die Beziehung zwei verschiedene Dinge miteinander in Beziehung setzt. Provisa schlägt für jede Beziehung eine Art vor, und der Vorschlag bleibt unbestätigt, bis Sie eine wählen. Die Auswahl bestätigt ihn, und ein Speichern ohne Auswahl behält den Vorschlag.
+Eine Entität ist kein eigenes Objekt. Sie ist ein Klassenbegriff, der als Entität markiert ist.
 
-### Beziehungstypen zwischen Entitäten {: #relationship-types-between-entities }
+Die Entitätseinstellungen des Begriffs enthalten die Art der Entität, die Verankerungsrollen, die maßgebliche Quelle, Aliasse und negative Aliasse, Normalisierungsregeln, Schwellenwerte und die Einstellung Geschlossen. Sie werden mit dem Begriff gespeichert und versioniert, mit ihm exportiert und mit ihm in Umgebungsbranches und Demo-Bundles übernommen. In `config.yaml` stehen sie unter dem Schlüssel `entity:` des Begriffs. Wird ein Begriff außer Dienst gestellt oder gelöscht, gehen seine Entitätseinstellungen mit.
 
-Ein Entitätsbeziehungstyp benennt, wie zwei Entitäten zueinander in Beziehung stehen. Sein Name ist ein Cypher-Beziehungstyp: eine Verbalphrase in Großbuchstaben mit Unterstrichen, gelesen von der Von-Entität zur Zu-Entität, etwa `PARENT_OF` oder `EMPLOYS`. Sein Inverses benennt dieselbe Beziehung, gelesen von der Zu-Entität zur Von-Entität, etwa `CHILD_OF` oder `EMPLOYED_BY`. Eine Cypher-Abfrage trifft auf beide Namen.
+#### Aufgelöste und verschlüsselte Entitäten {: #resolved-and-keyed-entities }
+
+Ein Begriff wird zur Entität, sobald er mindestens eine Namens- oder Kennungsverankerung hat. Das ist eine **aufgelöste** Entität: Provisa gleicht Datensätze quellenübergreifend über diese Werte ab, eine Hub-Zeile pro eindeutigem realem Ding.
+
+Eine **verschlüsselte** Entität hat keine Kennung. Der Steward erklärt eine Quelle für maßgeblich; ihr Primärschlüssel wird zur Identität der Entität, eine Hub-Zeile pro Zeile der maßgeblichen Quelle, ohne quellenübergreifenden Abgleichschritt. Eine andere Quelle schließt sich einer verschlüsselten Entität nur über eine Beziehung zur maßgeblichen Tabelle oder über einen Namen an, der einer ihrer Zeilen entspricht. Verschlüsselte Entitäten erhalten Entitätskanten aus Begriffskanten wie jede aufgelöste Entität.
+
+Kontextzustand zählt verschlüsselte Entitäten gesondert und meldet sie nie als nicht aufgelöst oder verdächtig.
+
+### Beziehungsarten {: #relationship-kinds }
+
+Jede registrierte Beziehung hat eine Art. Provisa schlägt eine aus der Kardinalität der Beziehung vor. Ein Steward bestätigt oder ändert sie mit demselben Recht wie die Beziehung selbst.
+
+| Art | Was sie besagt | Inferenz |
+| --- | --- | --- |
+| **Identität** | Die verweisende Spalte benennt dasselbe wie die referenzierte Spalte. Eine Zuordnungstabelle, eine Gleichheitszuordnung oder ein Fremdschlüssel, bei dem die verweisende Zeile diese Entität _ist_. | Äquivalenz: symmetrisch und transitiv. Eine Kette von Identitätsbeziehungen benennt ein Ding. Abfrageplanung und natürliche Sprache behandeln den Join als ein Subjekt. |
+| **Lookup** | Viele zu eins auf den Schlüssel der referenzierten Tabelle; die referenzierte Zeile beschreibt einen Wert der verweisenden Zeile. Eine Statuscode-Tabelle, eine Länder-Referenztabelle. | Die Spalten der referenzierten Zeile werden zu Attributen der verweisenden Entität; der Join vervielfacht nie Zeilen. |
+| **Hierarchisch** | Die Eins-Seite ist das Elternteil und die Viele-Seite das Kind, gleich in welcher Richtung der Fremdschlüssel deklariert ist. Viele-zu-viele-Hierarchien stützen sich auf eine Junction. Jede Hierarchie ist transitiv und azyklisch; Viele-zu-eins-Hierarchien haben zudem genau ein Elternteil. | Vorfahren und Nachfahren in beliebiger Tiefe. Eine Eins-zu-eins-Beziehung kann nicht hierarchisch sein und wird namentlich abgelehnt. |
+| **Verwandt** | Zwei verschiedene Dinge, ohne strukturelle Bedeutung über die Kante hinaus. | Nichts über den Join selbst hinaus. |
+
+Die Kardinalität sagt Provisa, welche Art vorzuschlagen ist. Eine eins zu eins verweisende Spalte schlägt Identität vor: Die Zeilen beschreiben dasselbe an zwei Orten. Eine Viele-zu-eins-Spalte, ein Self-Join und jeder Junction- oder Shared-Dimension-Vorschlag schlagen verwandt oder hierarchisch vor. Die Erkennung schlägt immer eine Art vor; jede bestehende Beziehung ohne Art erhält beim Start ihre vorgeschlagene Art, unbestätigt.
+
+Die Artprüfungen laufen, wenn Sie Kontextzustand öffnen, und nach Zeitplan. Sie suchen Beziehungen, deren Art den Daten widerspricht: einen Lookup-Schlüssel, der sich wiederholt oder fehlt, eine Hierarchie mit Zyklen oder ein Kind mit zwei Elternteilen in einer Viele-zu-eins-Hierarchie, und gleichnamige Tabellenbeziehungen, die sich in der Art widersprechen. Jeder Befund nennt die Beziehung.
+
+#### Aus Beziehungsarten vorgeschlagene Begriffskanten {: #term-edges-proposed-from-relationship-kinds }
+
+Eine Tabellenbeziehung zwischen zwei verankerten Tabellen schlägt eine Glossarkante zwischen ihren Begriffen vor. Die Art bestimmt den Typ:
+
+| Art | Vorgeschlagene Kante |
+| --- | --- |
+| Hierarchisch | `PART_OF`: Der Begriff der Eins-Seite ist das Ganze |
+| Verwandt | `RELATED_TO` |
+| Lookup | `VALID_VALUE_OF` |
+| Identität | Keine: Sie löst sich zu einem Subjekt auf |
+
+Wie viele Tabellenbeziehungen dieselbe Paarung auch ausdrücken, die beiden Begriffe teilen sich eine Kante je Typ. Ein Steward bestätigt oder verwirft den Vorschlag in der Kantenliste des Begriffs; die Bestätigung hält fest, wer wann entschieden hat. Ein Steward wählt nie einen Begriffskantentyp für eine einzelne Tabellenbeziehung: Das übernimmt die Art.
+
+#### Entitätskarte {: #entity-map }
+
+Die Seite Entitäten beginnt mit einer Karte der als Entitäten markierten Begriffe, verbunden durch die `PART_OF`- und `RELATED_TO`-Kanten zwischen ihnen. Jede Kante zeigt ihren Alias, wenn einer gesetzt ist. Das Aufklappen einer Entität führt zu ihren verankerten Begriffen, dann zu deren Spalten und Tabellen.
+
+Die Karte ist das Entitätsschema. Entitätsdatensätze öffnen sich aus dem Panel einer Hub-Zeile oder aus einer Cypher-Abfrage unter dem Label `Entity`.
 
 ## Wie Begriffe abgeleitet werden {: #how-terms-are-derived }
 
@@ -211,6 +251,14 @@ Begriffe beziehen sich über typisierte Kanten auf andere Begriffe.
 Beziehungen sind gerichtet. Die UI zeigt sowohl ausgehende Kanten (dieser Begriff → ein anderer) als auch eingehende Kanten (ein anderer Begriff → dieser Begriff) und beschriftet jede Richtung mit ihrer eigenen Formulierung in Alltagssprache.
 
 Die Kanten liegen in einer assoziativen Tabelle, die als Junction-Beziehung deklariert ist. Ihre Spalte für den Beziehungstyp ist der Diskriminator, sodass jeder Typ oben ein eigener Cypher-Beziehungstyp zwischen zwei Begriffsknoten ist. Nichts daran ist ontologiespezifisch: Sie wird so deklariert, wie Sie eine Junction über Ihren eigenen Tabellen deklarieren würden, und derselbe Code liest sie.
+
+### Alias einer Begriffskante {: #term-edge-alias }
+
+Eine Begriffskante kann einen optionalen Alias tragen: einen Namen nach Cypher-Konvention, gelesen von ihrem Von-Begriff zu ihrem Zu-Begriff. Eine `RELATED_TO`-Kante von `company` zu `person` könnte zum Beispiel den Alias `EMPLOYS` tragen. Entitätskanten zwischen Hub-Zeilen dieser beiden Begriffe werden dann unter `EMPLOYS` statt unter `RELATED_TO` bereitgestellt.
+
+Bedeutung und Inferenz ergeben sich allein aus dem Typ der Kante. `PART_OF` ist hierarchisch, ob sein Alias `SUBSIDIARY_OF` lautet oder anders. Der Alias ist ein Name, den Sie Abfrageautoren zeigen; er ändert nichts daran, wie Provisa den Graphen durchläuft.
+
+Ein Steward fügt einen Alias im Bearbeitungsformular des Begriffs hinzu. Die Entitätskarte zeigt jede Kante mit ihrem Alias, wenn einer gesetzt ist.
 
 ## Ein Glossar aufbauen, das verankert {: #building-a-glossary-that-grounds }
 
@@ -431,7 +479,7 @@ Die Ontologie ist ein Schema, das Sie abfragen können, namens `ontology`, neben
 |---|---|
 | `_terms` | Begriff, mit seinem Status, seiner Verankerung, seiner Definition und ob er eine Klasse, eine Eigenschaft oder beides ist |
 | `_term_refs` | Bindung einer Eigenschaft an eine Spalte, mit der Tabelle und Domäne der Spalte |
-| `_term_edges` | Beziehung zwischen zwei Begriffen |
+| `_term_edges` | Beziehung zwischen zwei Begriffen, mit ihrem Alias, wenn einer gesetzt ist |
 | `_domains` | Domäne, zu der ein Begriff gehört |
 | `_experts` | Einem Begriff zugewiesener Experte oder Autor |
 | `_axioms` | Aussage der Ontologie in RDFS, OWL und SKOS |
@@ -480,6 +528,16 @@ Eine Eigenschaft funktioniert ebenso: `?x ?p ?v . ?p rdfs:subPropertyOf* term:am
 
 Dieselben Aussagen sind Zeilen von `ontology._axioms` in SQL, und die Art-von-Paare, über jede Tiefe geschlossen, sind Zeilen von `ontology._closure`. GraphQL, Cypher und die anderen Abfragesprachen bieten diese beiden Tabellen nicht an.
 
+### Domänenfilter und Platzhalter {: #domain-filter-and-wildcards }
+
+Der Domänenfilter in der oberen Leiste jeder Abfrageoberfläche wählt die Domänen, in denen eine Sitzung arbeitet. Er hat zwei verschiedene Wirkungen, je nachdem, wie Sie auf Objekte verweisen.
+
+Ein Platzhalter (ein Cypher-Knoten- oder -Beziehungsmuster ohne Label oder Typ, ein Pfad variabler Länge (`[*]` oder `[*1..n]`), ein SPARQL-Tripel mit ungebundenem Prädikat oder ungebundener Klasse, eine Suche oder eine Schema- oder Katalogauflistung) erreicht nur die Objekte in Ihren ausgewählten Domänen (Systemdomänen eingeschlossen). Was Ihre Rolle in anderen Domänen lesen darf, bleibt außerhalb des Bereichs.
+
+Ein expliziter Verweis (ein benanntes Label, ein Beziehungstyp, eine Tabelle, eine Spalte, eine Klasse oder ein Prädikat) erreicht alles, was Ihre Rolle lesen darf, unabhängig davon, welche Domänen ausgewählt sind. Der Filter erweitert den Zugriff nie; er schränkt nur ein, was Platzhalter erreichen.
+
+Eine vom Produkt erzeugte Abfrage enthält keine Platzhalter. Wenn Sie eine Ansicht als Abfrage öffnen oder wenn Polly oder die Oberfläche für natürliche Sprache eine schreibt, wird jedes Label, jeder Beziehungstyp, jede Tabelle und jedes Prädikat zum Zeitpunkt der Erzeugung aus der Ansicht oder dem Filter expandiert. Die Abfrage liefert jedem, dessen Rolle diese Namen lesen darf, dasselbe Ergebnis, unabhängig von seinem Domänenfilter.
+
 ## Siehe auch {: #see-also }
 
 - [Metadaten-Export](metadata-export.md) behandelt, wie Begriffe und Beziehungen in externe Datenkataloge veröffentlicht werden.
@@ -499,7 +557,7 @@ Fünf Views legen den Inhalt des Glossars offen:
 | --- | --- |
 | `_terms` | Jeder Begriff: sein Name, seine Rolle (Klasse, Eigenschaft, Konzept), Definition, Status und Verankerung. |
 | `_term_refs` | Jede Bindung von Begriff an Spalte: der Begriffsname, die Quelle, die Tabelle und die Spalte. |
-| `_term_edges` | Jede Beziehungskante: Quellbegriff, Kantentyp und Zielbegriff. |
+| `_term_edges` | Jede Beziehungskante: Quellbegriff, Kantentyp, Zielbegriff und Alias, wenn einer gesetzt ist. |
 | `_domains` | Domänenzugehörigkeit: der Begriffsname und jede Domäne, zu der er gehört. |
 | `_experts` | Expertenzuweisungen: der Begriffsname, die Benutzer-ID und die Rolle (`expert` oder `author`). |
 
