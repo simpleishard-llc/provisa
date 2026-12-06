@@ -237,12 +237,12 @@ def _resolve_sql(entity: str, normalized: str, kind: str | None, min_score: floa
             .sql(dialect="postgres")
         )
     # The similarity an entity's fuzzy candidates are scored by (entities.weights).
-    from provisa.entities.weights import similarity_sql
+    from provisa.entities.weights import similarity_expr
 
-    sim = similarity_sql("v.value", value.sql(dialect="postgres"))
+    sim = similarity_expr(exp.column("value", table="v"), value)
     scored = joined.select(
         *cols,
-        exp.alias_(sqlglot.parse_one(sim, dialect="postgres"), "score"),
+        exp.alias_(sim, "score"),
         exp.column("value", table="v"),
     ).where(exp.and_(_live("h"), held))
     # Each hub row's best is ranked by its computed score, never by the similarity expression:
@@ -397,16 +397,13 @@ def _mention_sql(entity: str, domain_id: str, hub_key: str) -> str:
     )
 
 
-def _quote(value: str) -> str:
-    return "'" + value.replace("'", "''") + "'"
-
-
 async def _hidden_links(state: Any, entity: str, hub_key: str, domains: list[str]) -> int:
     """How many of ``hub_key``'s references (its links and its text mentions) stand in the link
     tables of ``domains``, read as the system: only the count leaves here."""
     from provisa.api._entity_tables import entity_store
-    from provisa.entities.references import REFERENCE_LINKS
+    from provisa.entities.references import reference_links
     from provisa.entities.served import link_table
+    from provisa.entities.sql_tree import and_all, col, count, eq, lit, or_all, paren, select
 
     writer = entity_store(state, f"references of {entity}")
     hidden = 0
@@ -414,12 +411,18 @@ async def _hidden_links(state: Any, entity: str, hub_key: str, domains: list[str
         table = link_table(domain_id)
         if not await writer.exists(table):
             continue
-        [(count,)] = await writer.read(
-            f"SELECT COUNT(*) FROM {writer.ref(table)} WHERE hub_key = {_quote(hub_key)} AND "
-            f"((entity = {_quote(entity)} AND {REFERENCE_LINKS}) "
-            f"OR entity = {_quote(_mention_kind(entity))})"
+        of_entity = paren(and_all([eq(col("entity"), lit(entity)), reference_links()]))
+        mention = eq(col("entity"), lit(_mention_kind(entity)))
+        [(found,)] = await writer.read(
+            select(
+                [count()],
+                writer.table(table.schema_name, table.table_name),
+                where=and_all(
+                    [eq(col("hub_key"), lit(hub_key)), paren(or_all([of_entity, mention]))]
+                ),
+            )
         )
-        hidden += int(count)
+        hidden += int(found)
     return hidden
 
 
@@ -580,18 +583,27 @@ async def _hidden_edges(
     how many there are leaves the walk."""
     from provisa.api._entity_tables import entity_store
     from provisa.entities.served import edge_table
+    from provisa.entities.sql_tree import and_all, col, in_values, lit, or_all, paren, select
 
     writer = entity_store(state, "entity graph walk")
     out: set[tuple[str, str, str, str]] = set()
-    listed = ", ".join(_quote(k) for k in keys)
-    names = ", ".join(_quote(n) for n in type_names)
+
+    def listed(values: list[str]) -> list[exp.Expr]:
+        return [lit(v) for v in values]
+
     for domain_id in domains:
         table = edge_table(domain_id)
         if not await writer.exists(table):
             continue
+        touching = or_all(
+            [in_values(col("from_key"), listed(keys)), in_values(col("to_key"), listed(keys))]
+        )
         rows = await writer.read(
-            f"SELECT from_key, type, to_key FROM {writer.ref(table)} "
-            f"WHERE (from_key IN ({listed}) OR to_key IN ({listed})) AND type IN ({names})"
+            select(
+                [col("from_key"), col("type"), col("to_key")],
+                writer.table(table.schema_name, table.table_name),
+                where=and_all([paren(touching), in_values(col("type"), listed(type_names))]),
+            )
         )
         out.update((domain_id, str(f), str(t), str(k)) for f, t, k in rows)
     return out

@@ -64,7 +64,6 @@
 ["provisa/mv/aggregate_catalog.py", "derive_shape", "parse-text", 1, "ast-pipeline-builders"],
 ["provisa/mv/bitemporal_inherit.py", "_identity_output", "parse-text", 1, "ast-pipeline-builders"],
 ["provisa/mv/change_refresh.py", "code_call", "parse-text", 1, "ast-pipeline-builders"],
-["provisa/mv/input_signals.py", "_table_watermark", "fstring", 1, "ast-pipeline-builders"],
 ["provisa/mv/time_travel.py", "Travel.cache_sql", "fstring", 1, "ast-pipeline-builders"],
 ["provisa/mv/time_travel.py", "bind_travel_params", "parse-text", 1, "ast-pipeline-builders"],
 ["provisa/mv/transform_view_rules.py", "_parse", "parse-text", 1, "ast-pipeline-builders"],
@@ -131,5 +130,17 @@
 ["provisa/pgwire/temp_exec.py", "landed_type", "fstring", 1, "ast-pipeline-builders"],
 ["provisa/transpiler/pg_ranges.py", "_Rewrite._subdiff", "concat", 3, "ast-forms-templates"],
 ["provisa/transpiler/pg_ranges.py", "_Writer.any", "concat", 1, "ast-forms-templates"],
-["provisa/transpiler/polyfill/ported.py", "duckdb_form", "parse-text", 1, "ast-forms-templates"]
+["provisa/transpiler/polyfill/ported.py", "duckdb_form", "parse-text", 1, "ast-forms-templates"],
+["provisa/vector/embed_fn.py", "fold", "parse-text", 1, "ast-vector-trees"],
+["provisa/vector/similarity.py", "_lowered", "fstring", 1, "ast-vector-trees"],
+["provisa/vector/similarity.py", "_lowered", "reparse", 1, "ast-vector-trees"],
+["provisa/vector/similarity.py", "_lowered_distance", "fstring", 1, "ast-vector-trees"],
+["provisa/vector/similarity.py", "bind_query_vectors", "parse-text", 1, "ast-vector-trees"],
+["provisa/vector/similarity.py", "embed_text_queries", "parse-text", 1, "ast-vector-trees"],
+["provisa/vector/text_search.py", "_attach_mentions", "fstring", 1, "ast-vector-trees"],
+["provisa/vector/text_search.py", "_column_hits", "concat", 1, "ast-vector-trees"],
+["provisa/vector/text_search.py", "_column_hits", "fstring", 3, "ast-vector-trees"],
+["provisa/vector/text_search.py", "_keys_condition", "concat", 2, "ast-vector-trees"],
+["provisa/vector/text_search.py", "_keys_condition", "fstring", 2, "ast-vector-trees"],
+["provisa/vector/text_search.py", "_select", "fstring", 1, "ast-vector-trees"]
 ]

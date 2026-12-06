@@ -62,6 +62,7 @@ FOLLOW_UP_JOBS = {
     "ast913-jdbc-qmark",
     "ast913-materialization-join-keys",
     "ast913-materialization-fed-arguments",
+    "ast-vector-trees",
 }
 KINDS = {
     "regex-edit",
@@ -210,7 +211,7 @@ def test_a_removed_listed_site_fails_the_guard(found):
 
 def test_every_non_sql_scope_names_its_language_and_why():
     for entry in scan.NON_SQL:
-        assert entry.language in {"SPARQL", "Cypher", "Mermaid", "pgwire", "JSON"}, entry
+        assert entry.language in {"SPARQL", "Cypher", "Mermaid", "XPath", "pgwire", "JSON"}, entry
         assert len(entry.why.split()) >= 5, entry
         assert entry.kinds is None or entry.kinds <= KINDS, entry
 

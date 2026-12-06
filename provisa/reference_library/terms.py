@@ -36,6 +36,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import and_, delete, or_, select, text, update
+from sqlglot import exp
 
 from provisa.core import pgvector
 from provisa.core.schema_org import glossary_term_drafts as drafts_t
@@ -144,21 +145,50 @@ async def refresh(conn: Connection, terms: Mapping[int, Term], embedder: Embedde
     return len(stale)
 
 
-def nearest_terms_sql(
-    query: Sequence[float], term_ids: Collection[int], k: int
-) -> tuple[str, dict[str, object]]:
-    """The indexed cosine search for the ``k`` terms of ``term_ids`` nearest ``query``, and its
-    parameters; the dimension is written into the SQL, as a passage search's is (store.py)."""
+def nearest_terms_tree(query: Sequence[float], term_ids: Collection[int], k: int) -> exp.Select:
+    """The indexed cosine search for the ``k`` terms of ``term_ids`` nearest ``query``, as a tree
+    (REQ-913): the dimension, the question's vector, the ids and ``k`` are literal nodes, as a
+    passage search's dimension is written into its statement (store.py)."""
     n = int(len(query))
-    kind = store.vector_type(n)
-    sql = (
-        "SELECT term_id, 1 - distance AS score FROM ("
-        f"SELECT term_id, (vector::{kind}) OPERATOR({_V}.<=>) CAST(:query AS {kind}) AS distance "
-        f"FROM glossary_term_vectors WHERE {_V}.vector_dims(vector) = {n} "
-        "AND term_id = ANY(:ids) ORDER BY distance LIMIT :k"
-        ") nearest ORDER BY distance, term_id"
+    vector = exp.Cast(this=exp.column("vector"), to=store.vector_type(n))
+    distance = exp.Operator(
+        this=exp.Paren(this=vector),
+        operator=f"{_V}.<=>",
+        expression=exp.Cast(
+            this=exp.Literal.string(pgvector.literal(query)), to=store.vector_type(n)
+        ),
     )
-    return sql, {"query": pgvector.literal(query), "ids": sorted(term_ids), "k": k}
+    ids = exp.Array(expressions=[exp.Literal.number(int(i)) for i in sorted(term_ids)])
+    conditions = exp.and_(
+        exp.EQ(this=store.vector_dims(exp.column("vector")), expression=exp.Literal.number(n)),
+        exp.EQ(this=exp.column("term_id"), expression=exp.Any(this=exp.Paren(this=ids))),
+    )
+    nearest = exp.Select(
+        expressions=[
+            exp.column("term_id"),
+            exp.Alias(this=distance, alias=exp.to_identifier("distance")),
+        ],
+        from_=exp.From(this=exp.table_(vectors_t.name)),
+        where=exp.Where(this=conditions),
+        order=exp.Order(expressions=[exp.Ordered(this=exp.column("distance"))]),
+        limit=exp.Limit(expression=exp.Literal.number(int(k))),
+    )
+    score = exp.Sub(this=exp.Literal.number(1), expression=exp.column("distance"))
+    return exp.Select(
+        expressions=[
+            exp.column("term_id"),
+            exp.Alias(this=score, alias=exp.to_identifier("score")),
+        ],
+        from_=exp.From(
+            this=exp.Subquery(this=nearest, alias=exp.TableAlias(this=exp.to_identifier("nearest")))
+        ),
+        order=exp.Order(
+            expressions=[
+                exp.Ordered(this=exp.column("distance")),
+                exp.Ordered(this=exp.column("term_id")),
+            ]
+        ),
+    )
 
 
 async def nearest_terms(
@@ -168,11 +198,11 @@ async def nearest_terms(
     with its similarity, found through the index of the question's dimension."""
     if not term_ids:
         return []
-    sql, params = nearest_terms_sql(query, term_ids, k)
+    statement = store.control_plane_statement(nearest_terms_tree(query, term_ids, k))
     async with conn.transaction():
         # As a passage search (store._search): iterative scanning goes on until k are found.
         await conn.execute_core(text("SET LOCAL hnsw.iterative_scan = strict_order"))
-        rows = (await conn.execute_core(text(sql).bindparams(**params))).fetchall()
+        rows = (await conn.execute_core(statement)).fetchall()
     return [(int(r[0]), float(r[1])) for r in rows]
 
 

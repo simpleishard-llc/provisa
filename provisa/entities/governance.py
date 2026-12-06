@@ -34,7 +34,6 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-import sqlglot
 from sqlglot import exp
 
 from provisa.compiler.rls import all_of, any_of
@@ -99,9 +98,9 @@ class EdgeInput:
 
     def row_expr(self) -> exp.Expr:
         from provisa.compiler.naming import apply_sql_name
-        from provisa.entities.graph import row_sql
+        from provisa.entities.graph import row_expr
 
-        return sqlglot.parse_one(row_sql(self.columns, apply_sql_name), read="postgres")
+        return row_expr(self.columns, apply_sql_name)
 
     def masked_read(self, rule: MaskingRule) -> MaskingRule:
         del rule  # the source row joins several columns: any mask on one hides it whole
