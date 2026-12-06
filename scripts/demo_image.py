@@ -299,7 +299,9 @@ def _in_image(
     # the tier cannot install a code source's bundle into it (worldcup's Python source:
     # PermissionError on .../code-bundles). A node mounts a cache it can write there; this run
     # mounts its own code-bundles directory over that one subdirectory, leaving the staged
-    # connector bundles and extensions as the image holds them.
+    # connector bundles and extensions as the image holds them. The code runtimes a host runs with
+    # (<cache>/code: pyarrow, node, apache-arrow, typescript) are not mounted over: the image's build
+    # stages them (provisa.runtime_deps.stage_code_runtimes), and the shipped image runs with them.
     code_bundles = work / "code-bundles"
     code_bundles.mkdir(exist_ok=True)
     return subprocess.run(
