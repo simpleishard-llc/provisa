@@ -32,7 +32,9 @@ from provisa.executor.formats.arrow import rows_to_arrow_table  # noqa: E402
 from provisa.executor.result import QueryResult  # noqa: E402
 from provisa.pgwire import _pipeline  # noqa: E402
 from provisa.transpiler.router import Route  # noqa: E402
-from tests.bound_statements import authored  # noqa: E402
+import sqlglot  # noqa: E402
+
+from tests.bound_statements import authored, physical_bound  # noqa: E402
 
 # asyncio_mode = "auto" (pyproject.toml) already collects the async def tests below;
 # an explicit pytestmark here would double-mark the sync test classes too.
@@ -274,7 +276,10 @@ class TestFlightSqlDispatchHopCount:
             scratch=(),  # as _Plan: no scratch tables (REQ-1986)
             route=Route.ENGINE,
             physical_sql="SELECT 1",
-            physical_tree=None,  # REQ-913: no row-level table for the key pushdown to read
+            # REQ-913: the tree the engine statement is written from; no row-level table for the
+            # key pushdown to read.
+            physical_tree=sqlglot.parse_one("SELECT 1"),
+            engine_explain=None,  # as _Plan: the statement is not explained
             sources=["src1"],
             pk_bounds=[],
             exec_params=None,
@@ -303,6 +308,7 @@ class TestFlightSqlDispatchHopCount:
         empty_gen = iter(())
         srv._state.federation_engine = SimpleNamespace(
             execute_engine_stream=MagicMock(return_value=(pa.schema([]), empty_gen)),
+            bound=lambda tree, values, wrap=None: physical_bound(tree, values, "trino"),
         )
 
         stream = srv._do_get_sql_governed({"query": "SELECT id FROM t", "role": "org_admin"})

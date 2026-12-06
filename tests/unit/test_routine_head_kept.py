@@ -39,6 +39,7 @@ from provisa.mv.store_shape import output_columns, shape_probe
 from provisa.transpiler import pg_forms_geometric as geometric
 from provisa.transpiler.pg_forms_geometric import RoutinesHead, around, routines_apart
 from provisa.transpiler.transpile import transpile, transpile_to_trino, trino_lowered, written
+from tests.helpers import RendersTrees
 
 _CLOSE_SB = "SELECT close_sb('[(1,2),(3,4)]'::lseg, '(5,5),(0,0)'::box) AS v"
 _SQL = transpile(_CLOSE_SB, "trino", generated=False)
@@ -115,18 +116,21 @@ def test_a_zero_row_probe_keeps_the_head():
     assert _tree_kept(probe) == f"SELECT * FROM ({_TREE_STATEMENT}) AS _shape LIMIT 0"
 
 
-class _Engine:
+class _Engine(RendersTrees):
     """An engine that records what it is asked to run, each tree written once in Trino's SQL."""
 
+    dialect = "trino"
+
     def __init__(self) -> None:
-        self.ran: list[str] = []
+        self.runs: list[str] = []
         self.engine = SimpleNamespace(dialect="trino")
 
     def render(self, tree) -> str:
         return written(tree, "trino")
 
-    async def execute_engine(self, sql: str, authorization=None):
-        self.ran.append(sql)
+    async def execute_engine(self, statement, authorization=None):
+        sql = self.ran(statement)
+        self.runs.append(sql)
         return SimpleNamespace(rows=[[2]], column_names=["v"], column_types=["varchar"])
 
 
@@ -134,14 +138,14 @@ class _Engine:
 async def test_the_count_probe_keeps_the_head():
     engine = _Engine()
     assert await _probe_source_count(engine, _TREE) == 2
-    assert _tree_kept(engine.ran[0]) == f"SELECT COUNT(*) FROM ({_TREE_STATEMENT}) AS _probe"
+    assert _tree_kept(engine.runs[0]) == f"SELECT COUNT(*) FROM ({_TREE_STATEMENT}) AS _probe"
 
 
 @pytest.mark.asyncio
 async def test_the_store_shape_probe_keeps_the_head():
     engine = _Engine()
     await output_columns(engine, _TREE, authorization=None)
-    assert _tree_kept(engine.ran[0]) == f"SELECT * FROM ({_TREE_STATEMENT}) AS _mv_probe LIMIT 0"
+    assert _tree_kept(engine.runs[0]) == f"SELECT * FROM ({_TREE_STATEMENT}) AS _mv_probe LIMIT 0"
 
 
 def test_a_bitemporal_create_keeps_the_head_after_as():

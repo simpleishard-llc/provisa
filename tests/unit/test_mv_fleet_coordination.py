@@ -247,7 +247,8 @@ class _FakeEngine(RendersTrees):
             dialect="postgres"
         )  # this stand-in reads every table where the statement names it
 
-    async def execute_engine(self, sql, *a, **k):
+    async def execute_engine(self, statement, *a, **k):
+        sql = self.ran(statement)
         self.sqls.append(sql)
         if "COUNT(*)" in sql:
             return QueryResult(rows=[(self.count,)], column_names=[])

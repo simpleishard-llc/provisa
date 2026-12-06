@@ -57,6 +57,11 @@ HUB_VALUES_FORMER: dict[str, list[str]] = json.loads(HUB_VALUES_FIXTURE.read_tex
 NOW = "2026-12-05 12:00:00"
 
 
+def _physical_text(runtime: Any, tree: Any) -> str:
+    """The physical statement ``runtime.engine_physical`` lowers ``tree`` to, written once."""
+    return runtime.render(runtime.engine_physical(tree))
+
+
 def _t(name: str, db: str | None = None) -> exp.Table:
     return exp.table_(name, db=db, quoted=True)
 
@@ -284,9 +289,9 @@ def test_each_resolution_statement_renders_as_its_former_text(key):
     for text, built in zip(EVERY_FORMER[key], EVERY_BUILT[key], strict=True):
         for name, runtime in runtimes.items():
             was = _answer(
-                lambda r=runtime: r.engine_physical(sqlglot.parse_one(text, read="postgres"))
+                lambda r=runtime: _physical_text(r, sqlglot.parse_one(text, read="postgres"))
             )
-            assert _answer(lambda r=runtime: r.engine_physical(built.copy())) == was, (name, text)
+            assert _answer(lambda r=runtime: _physical_text(r, built.copy())) == was, (name, text)
         was = transpile(text, "duckdb", generated=False)
         assert transpile(built.copy(), "duckdb", generated=False) == was, text
 
@@ -304,7 +309,7 @@ def test_the_name_weights_divide_by_the_logarithm_of_a_double():
     [weights] = [s for s in BUILT["plain/setup"] if "AS weight" in s.sql(dialect="postgres")]
     assert "/ LN(CAST(2.0 AS DOUBLE PRECISION))" in weights.sql(dialect="postgres")
     for name in ENGINES:
-        assert "refused" not in _answer(lambda n=name: _runtime(n).engine_physical(weights.copy()))
+        assert "refused" not in _answer(lambda n=name: _physical_text(_runtime(n), weights.copy()))
 
 
 # -- the runner's resolution reads no text --------------------------------------------------------
@@ -318,7 +323,8 @@ def _counted(statement: str) -> list[tuple]:
 def _seam(runtime: EngineRuntime, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     sent: list[str] = []
 
-    async def execute_engine(statement: str, **_kw: object) -> Any:
+    async def execute_engine(statement: Any, **_kw: object) -> Any:
+        statement = runtime._statement(statement).text
         sent.append(statement)
         return SimpleNamespace(rows=_counted(statement))
 
@@ -373,7 +379,7 @@ def _case_statements(name: str, *, until_refused: str | None = None) -> int:
         refused = [
             i
             for i, s in enumerate(finish)
-            if _answer(lambda s=s: runtime.engine_physical(s.copy())).startswith("refused")
+            if _answer(lambda s=s: _physical_text(runtime, s.copy())).startswith("refused")
         ]
         finish = finish[: refused[0]]
     return staged + rounds + len(finish)

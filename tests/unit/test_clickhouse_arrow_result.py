@@ -163,7 +163,8 @@ def test_a_statement_with_no_result_set_is_run_as_a_command():
         _driver(client).execute(authored("CREATE TABLE t (id Int64) ENGINE = Memory", "clickhouse"))
     )
     assert not is_arrow(result)
-    assert client.calls[0][:2] == ("query", "CREATE TABLE t (id Int64) ENGINE = Memory")
+    # The statement as written from its tree.
+    assert client.calls[0][:2] == ("query", "CREATE TABLE t (id Int64) ENGINE=Memory")
 
 
 # -- Each value as the row read gives it ---------------------------------------------------------
@@ -346,7 +347,7 @@ def test_a_streamed_read_gives_what_a_whole_read_gives():
     assert streamed.equals(whole.table)
     # The schema was resolved once, before the first batch: one DESCRIBE.
     assert [kind for kind, *_ in stream_client.calls] == ["stream", "query"]
-    assert stream_client.calls[1][1] == f"DESCRIBE ({_AMBIGUOUS})"
+    assert stream_client.calls[1][1] == f"DESCRIBE ({authored(_AMBIGUOUS, 'clickhouse').text})"
 
     # The row face of the stream gives the whole read's rows, typed alike.
     async def stream_rows() -> list[tuple]:

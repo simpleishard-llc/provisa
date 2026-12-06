@@ -74,13 +74,14 @@ class DuckEngine(RendersTrees):
     def __init__(self, con):
         self.con = con
 
-    def engine_physical(self, tree) -> str:
-        return tree.sql(dialect="postgres")
+    def engine_physical(self, tree):
+        return tree
 
     def address_replicas(self, sql):
         return sql  # this stand-in's tables are all read where the statement names them
 
-    async def execute_engine(self, sql, *_a, **_k):
+    async def execute_engine(self, statement, *_a, **_k):
+        sql = self.ran(statement)
         cur = self.con.execute(sql)
         desc = cur.description
         if desc is None:

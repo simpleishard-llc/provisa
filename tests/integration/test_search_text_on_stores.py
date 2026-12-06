@@ -348,12 +348,14 @@ async def test_each_tagged_column_builds_its_companion_table(built):
     ]
     for column in ("body", "memo"):
         rows = built.engine.run(
-            built.runtime.engine_physical(
-                sqlglot.parse_one(
-                    "SELECT row_key, text_hash, model FROM "
-                    f"{built.engine.engine_ref(DOMAIN, companion_name('notes', column))} "
-                    "ORDER BY row_key",
-                    read="postgres",
+            built.runtime.ran(
+                built.runtime.engine_physical(
+                    sqlglot.parse_one(
+                        "SELECT row_key, text_hash, model FROM "
+                        f"{built.engine.engine_ref(DOMAIN, companion_name('notes', column))} "
+                        "ORDER BY row_key",
+                        read="postgres",
+                    )
                 )
             )
         )

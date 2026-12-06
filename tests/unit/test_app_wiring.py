@@ -15,7 +15,7 @@ import pytest
 
 from provisa.events.app_wiring import wire_event_loop
 from provisa.federation.engine import build_duckdb_engine
-from tests.helpers import build_through_a_stand_in_pipeline
+from tests.helpers import build_through_a_stand_in_pipeline, ran
 from tests.role_state import RoleState
 
 _LOG = logging.getLogger("test")
@@ -264,7 +264,8 @@ def _state_with_mv(*, column_types, probed: list | None = None):
     each statement the engine is asked."""
     from provisa.executor.result import QueryResult
 
-    async def _execute_engine(sql, *a, **k):
+    async def _execute_engine(statement, *a, **k):
+        sql = ran(statement, "duckdb")
         if probed is not None:
             probed.append(sql)
         return QueryResult(rows=[], column_names=["d", "n"], column_types=column_types)
@@ -490,7 +491,8 @@ def _state_with_a_view_over_a_view(built: set[str], probed: list[str]):
     from provisa.core.models import DERIVED_SOURCE_ID
     from provisa.executor.result import QueryResult
 
-    async def _execute_engine(sql, *a, **k):
+    async def _execute_engine(statement, *a, **k):
+        sql = ran(statement, "duckdb")
         probed.append(sql)
         if "close" in sql and "margins" not in built:
             raise RuntimeError("schema org_x_mv_cache does not exist")
@@ -688,7 +690,8 @@ async def test_a_view_over_a_replica_not_yet_landed_is_wired_and_built_once_it_l
     landed: set[str] = set()
     state, _margins = _state_with_a_view_over_a_view(set(), [])
 
-    async def _execute_engine(sql, *a, **k):
+    async def _execute_engine(statement, *a, **k):
+        ran(statement, "duckdb")  # the terminal refuses a str
         if "orders" not in landed:
             raise RuntimeError("eu-shop.public.orders has not landed yet")
         return QueryResult(rows=[], column_names=["d", "n"], column_types=["date", "bigint"])
@@ -734,7 +737,8 @@ async def test_two_inputs_landing_before_the_rewire_runs_each_give_their_views_a
     built: set[str] = set()
     state, _margins = _state_with_a_view_over_a_view(built, [])
 
-    async def _execute_engine(sql, *a, **k):
+    async def _execute_engine(statement, *a, **k):
+        sql = ran(statement, "duckdb")
         if "orders" not in landed or ("close" in sql and "margins" not in built):
             raise RuntimeError("an input has not landed yet")
         return QueryResult(rows=[], column_names=["d", "n"], column_types=["date", "bigint"])

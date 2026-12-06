@@ -112,16 +112,22 @@ class RendersTrees:
         return Lowered(physical, self.dialect).bound(DIALECT, values, wrap=wrap)
 
     def ran(self, statement) -> str:
-        """The text an engine terminal runs for ``statement`` (``EngineRuntime._statement``): a
-        statement written from its tree as given, a physical tree written with no values; a str
-        is refused, as the terminal refuses it."""
-        from provisa.transpiler.bind_style import BoundStatement
+        """The text an engine terminal runs for ``statement`` (:func:`ran`)."""
+        return ran(statement, self.dialect)
 
-        if isinstance(statement, str):
-            raise TypeError("an engine terminal was handed a str")
-        if isinstance(statement, BoundStatement):
-            return statement.text
-        return self.bound(statement, ()).text
+
+def ran(statement, dialect: str) -> str:
+    """The text an engine of ``dialect`` runs for ``statement`` (``EngineRuntime._statement``): a
+    statement written from its tree as given, a physical tree written for a native engine's
+    driver with no values; a str is refused, as the terminal refuses it."""
+    from provisa.transpiler.bind_style import DIALECT, BoundStatement
+    from provisa.transpiler.transpile import Lowered
+
+    if isinstance(statement, str):
+        raise TypeError("an engine terminal was handed a str")
+    if isinstance(statement, BoundStatement):
+        return statement.text
+    return Lowered(statement, dialect).bound(DIALECT, ()).text
 
 
 class RegisteredNames(RendersTrees):

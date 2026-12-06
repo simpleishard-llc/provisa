@@ -41,6 +41,9 @@ from provisa.executor.result import QueryResult
 from provisa.pgwire import _pipeline
 from provisa.pgwire._pipeline import _Plan, _mint_stamp, require_governed_plan, stamp_is_valid
 from provisa.transpiler.router import Route
+import sqlglot
+from provisa.transpiler.bind_style import BoundStatement
+from tests.helpers import RendersTrees
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _PROVISA = _REPO_ROOT / "provisa"
@@ -86,12 +89,13 @@ async def test_execute_plan_accepts_pipeline_minted_plan():
     """The round-trip: a plan carrying a stamp the pipeline itself minted passes the gate
     and executes. Proves the stamp is not merely a tripwire — the legitimate path works."""
 
-    class _FakeEngine:
+    class _FakeEngine(RendersTrees):
         dialect = "trino"
 
         async def execute_engine(
-            self, sql, params=None, session_hints=None, span_attrs=None, authorization=None
+            self, statement, params=None, session_hints=None, span_attrs=None, authorization=None
         ):
+            sql = self.ran(statement)
             # REQ-1760: the engine call carries the plan's own authorization, its stamp.
             from provisa.federation.execution_auth import verify_execution_authorization
 
@@ -109,6 +113,7 @@ async def test_execute_plan_accepts_pipeline_minted_plan():
         source_id="pg",
         dialect="trino",
         physical_sql="SELECT 1",
+        physical_tree=sqlglot.parse_one("SELECT 1"),
         stamp=_mint_stamp(),
     )
     result = await _pipeline._execute_plan(plan, state=_FakeState())
@@ -247,4 +252,6 @@ def test_the_stream_terminal_verifies_a_supplied_system_authorization():
     rt._backend = SimpleNamespace(execute_stream=lambda *_a: pytest.fail("engine must not run"))  # type: ignore[attr-defined]
     rt._state = None  # type: ignore[attr-defined]
     with pytest.raises(PermissionError, match="system authorization token"):
-        rt.execute_engine_stream("SELECT 1", authorization=SystemAuth("forged", reason="t"))
+        rt.execute_engine_stream(
+            BoundStatement("SELECT 1", (), None), authorization=SystemAuth("forged", reason="t")
+        )

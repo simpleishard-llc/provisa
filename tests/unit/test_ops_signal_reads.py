@@ -38,6 +38,7 @@ from provisa.core.request_context import (
 )
 from provisa.pgwire._pipeline import resolve_settings
 from provisa.scheduler.jobs import _TRACE_EXTRA_COLS, _build_row, _insert_otel_iceberg
+from tests.helpers import RendersTrees
 from tests.rules import rule_of, rules_of
 
 pytestmark = pytest.mark.unit
@@ -224,7 +225,7 @@ def test_otlp2sql_keeps_a_metric_points_and_a_log_records_org():
     assert log_row["tenant_id"] == "acme"
 
 
-class _CompactingEngine:
+class _CompactingEngine(RendersTrees):
     """The Trino side of compaction: the signal table's columns, and every statement run."""
 
     dialect = "trino"
@@ -233,9 +234,10 @@ class _CompactingEngine:
         self._cols = cols
         self.sql: list[str] = []
 
-    def execute_engine_sync(self, sql, params=None, authorization=None):
+    def execute_engine_sync(self, statement, params=None, authorization=None):
         from provisa.executor.result import QueryResult
 
+        sql = self.ran(statement)
         self.sql.append(sql)
         rows = list(self._cols.items()) if "SHOW COLUMNS" in sql else []
         return QueryResult(rows=rows, column_names=[])

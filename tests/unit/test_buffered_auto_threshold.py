@@ -22,6 +22,7 @@ import sqlglot
 from tests.sql_text import entry_statement
 from provisa.executor.redirect import Delivery, RedirectConfig, auto_delivery_for_buffered
 from provisa.transpiler.bind_style import DOLLAR
+from tests.helpers import RendersTrees
 
 
 def _config(threshold: int) -> RedirectConfig:
@@ -69,7 +70,7 @@ class _FakeStream:
             self._closed[0] = True
 
 
-class _FakeEngine:
+class _FakeEngine(RendersTrees):
     dialect = "trino"
 
     def __init__(self, rows: list[tuple], closed_flag: list[bool]) -> None:
@@ -77,7 +78,10 @@ class _FakeEngine:
         self._closed = closed_flag
         self.calls: list[str] = []
 
-    def execute_engine_sync(self, sql, params=None, *, session_hints=None, authorization=None):
+    def execute_engine_sync(
+        self, statement, params=None, *, session_hints=None, authorization=None
+    ):
+        sql = self.ran(statement)
         self.calls.append(sql)
         return _FakeStream(self._rows, self._closed)
 
@@ -161,7 +165,7 @@ async def test_terminal_materializes_above_threshold(monkeypatch):
 # result that does not fit is landed by the engine.
 
 
-class _Source:
+class _Source(RendersTrees):
     """The DIRECT terminal and the engine's transpile, as the pipeline reads them."""
 
     dialect = "duckdb"
@@ -180,7 +184,10 @@ class _Source:
         self.statements.append((source_id, sql, params))
         return QueryResult(rows=self._rows_for(sql, params), column_names=["id"])
 
-    def execute_engine_sync(self, sql, params=None, *, session_hints=None, authorization=None):
+    def execute_engine_sync(
+        self, statement, params=None, *, session_hints=None, authorization=None
+    ):
+        sql = self.ran(statement)
         self.engine_statements.append(sql)
         raise AssertionError("a single-source buffered read reached the engine")
 
