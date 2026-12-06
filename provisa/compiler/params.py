@@ -172,7 +172,7 @@ def params_of(tree: Any) -> list:  # noqa: ANN401 -- a sqlglot statement
 
 
 @dataclass(frozen=True)
-class BoundStatement:  # REQ-913, REQ-1877
+class EntryStatement:  # REQ-913, REQ-1877
     """A statement as the compiled pipeline entry takes it.
 
     ``tree``: the statement as its surface built it, shared with every request the surface keeps
@@ -192,11 +192,11 @@ class BoundStatement:  # REQ-913, REQ-1877
         return list(self.params) or None
 
 
-def bound_statement(tree: Any, params: Sequence[object] | None) -> BoundStatement:  # noqa: ANN401
-    """``tree`` with ``params`` as the compiled pipeline entry takes it (:class:`BoundStatement`),
+def entry_statement(tree: Any, params: Sequence[object] | None) -> EntryStatement:  # noqa: ANN401
+    """``tree`` with ``params`` as the compiled pipeline entry takes it (:class:`EntryStatement`),
     for a tree built for this request: rendered here, once. A surface that keeps its tree keeps
-    its rendering with it and builds the :class:`BoundStatement` from both."""
-    return BoundStatement(tree, tree.sql(dialect="postgres"), tuple(params or ()))
+    its rendering with it and builds the :class:`EntryStatement` from both."""
+    return EntryStatement(tree, tree.sql(dialect="postgres"), tuple(params or ()))
 
 
 def render_with_params(tree: Any, dialect: str = "postgres") -> str:  # noqa: ANN401

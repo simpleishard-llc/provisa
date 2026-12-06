@@ -72,13 +72,13 @@ class MutationResult:
     row_type: str = ""
     response_type: str = ""
 
-    def pipeline_statement(self) -> Any:  # noqa: ANN401 -- a BoundStatement
+    def pipeline_statement(self) -> Any:  # noqa: ANN401 -- an EntryStatement
         """The statement the query pipeline takes (REQ-913): :attr:`statement` with this
-        mutation's bound values (``compiler.params.BoundStatement``). Not copied: the pipeline
+        mutation's bound values (``compiler.params.EntryStatement``). Not copied: the pipeline
         never changes it, and governance works on its own copy."""
-        from provisa.compiler.params import bound_statement
+        from provisa.compiler.params import entry_statement
 
-        return bound_statement(self.statement, list(self.params))
+        return entry_statement(self.statement, list(self.params))
 
 
 #: REQ-194: a Hasura-preset table's mutation root fields: (operation, form, prefix, suffix).

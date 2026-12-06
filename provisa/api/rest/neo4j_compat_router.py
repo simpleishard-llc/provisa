@@ -143,11 +143,11 @@ async def neo4j_query_v2(  # REQ-345, REQ-346, REQ-347, REQ-349, REQ-350, REQ-35
 
     sql_ast = apply_graph_rewrites(sql_ast, graph_vars, label_map)
 
-    from provisa.compiler.params import bound_statement
+    from provisa.compiler.params import entry_statement
 
     # REQ-913: the semantic statement stays the translator's tree, carrying its values; the
     # pipeline governs it as it is.
-    statement = bound_statement(
+    statement = entry_statement(
         make_semantic_sql(sql_ast, ctx), [body.parameters.get(name) for name in ordered_params]
     )
 

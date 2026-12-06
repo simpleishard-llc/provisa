@@ -157,14 +157,14 @@ class CypherTranslation:
         per kept translation, never per request."""
         return self.semantic.sql(dialect="postgres")
 
-    def statement(self, values: list[Any]) -> Any:  # noqa: ANN401 -- a BoundStatement
+    def statement(self, values: list[Any]) -> Any:  # noqa: ANN401 -- an EntryStatement
         """This request's statement as the pipeline takes it (REQ-913,
-        ``compiler.params.BoundStatement``): the shared semantic tree and its rendering, with
+        ``compiler.params.EntryStatement``): the shared semantic tree and its rendering, with
         ``values`` (from :meth:`bind`) beside them. Neither copied nor rendered per request: the
         pipeline never changes the tree and copies it only to govern it (REQ-1877)."""
-        from provisa.compiler.params import BoundStatement
+        from provisa.compiler.params import EntryStatement
 
-        return BoundStatement(self.semantic, self.text, tuple(values))
+        return EntryStatement(self.semantic, self.text, tuple(values))
 
 
 def parameter_shape(params: dict[str, Any]) -> list[tuple[str, ...]]:

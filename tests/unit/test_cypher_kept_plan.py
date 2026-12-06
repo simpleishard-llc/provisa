@@ -398,14 +398,14 @@ async def test_a_repeated_http_statement_is_translated_once(monkeypatch, builds)
 
 def _handed_trees(pipe: _Pipeline, values: list[list]) -> None:
     """REQ-913: each request handed the pipeline the translator's tree, never the statement
-    rendered as text, with its own values beside it (``BoundStatement``), never on the tree -- so
+    rendered as text, with its own values beside it (``EntryStatement``), never on the tree -- so
     one request's values never ride on another's statement. REQ-1877: the kept translation's one
     tree and its one rendering, neither copied nor written again per request."""
     import sqlglot.expressions as exp
 
-    from provisa.compiler.params import BoundStatement
+    from provisa.compiler.params import EntryStatement
 
-    assert all(isinstance(s, BoundStatement) for s in pipe.statements), pipe.statements
+    assert all(isinstance(s, EntryStatement) for s in pipe.statements), pipe.statements
     assert all(isinstance(s.tree, exp.Expr) for s in pipe.statements), pipe.statements
     assert [list(s.params) for s in pipe.statements] == values
     assert len({id(s.tree) for s in pipe.statements}) == 1, "the kept tree was copied"

@@ -276,17 +276,17 @@ _KEPT: dict[str, tuple[exp.Expr, str]] = {}
 
 def entry_statement(sql: str, params: list | None = None) -> Any:
     """``sql`` as the compiled pipeline entry takes a statement (REQ-913,
-    ``compiler.params.BoundStatement``): its tree, its rendering and ``params``. Read once per
+    ``compiler.params.EntryStatement``): its tree, its rendering and ``params``. Read once per
     text and the tree shared by every call, as a surface keeps its translated statement and hands
     each request the same tree, so a test counting the pipeline's parses counts none of its own
     after the first."""
-    from provisa.compiler.params import BoundStatement
+    from provisa.compiler.params import EntryStatement
 
     if sql not in _KEPT:
         tree = _read(sql)
         _KEPT[sql] = (tree, _written(tree))
     tree, text = _KEPT[sql]
-    return BoundStatement(tree, text, tuple(params or ()))
+    return EntryStatement(tree, text, tuple(params or ()))
 
 
 def entry_parts(statement: Any) -> tuple[str, list | None]:

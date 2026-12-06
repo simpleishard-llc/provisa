@@ -536,13 +536,13 @@ class CompiledQuery:
             )
         return tree.copy()
 
-    def bound_statement(self, params: list) -> Any:  # noqa: ANN401 -- a BoundStatement
+    def entry_statement(self, params: list) -> Any:  # noqa: ANN401 -- an EntryStatement
         """This query's statement as the compiled pipeline entry takes it (REQ-913,
-        ``compiler.params.BoundStatement``): the compiler's own tree and the rendering written
+        ``compiler.params.EntryStatement``): the compiler's own tree and the rendering written
         when it was built (``built``), with ``params`` beside them. Neither copied nor rendered:
         the pipeline never changes the tree, and copies it only to govern it, so the compiled
         query keeps its tree as it was for the next request it is kept for (REQ-1877)."""
-        from provisa.compiler.params import BoundStatement
+        from provisa.compiler.params import EntryStatement
 
         tree = self.statement_tree
         if tree is None:
@@ -551,25 +551,25 @@ class CompiledQuery:
             raise RuntimeError(
                 f"compiled statement for {self.root_field!r} carries no tree of its SQL"  # REQ-913
             )
-        return BoundStatement(tree, self.sql, tuple(params))
+        return EntryStatement(tree, self.sql, tuple(params))
 
-    def pipeline_statement(self) -> Any:  # noqa: ANN401 -- a BoundStatement
-        """The statement the query pipeline takes (REQ-913): :meth:`bound_statement` with this
+    def pipeline_statement(self) -> Any:  # noqa: ANN401 -- an EntryStatement
+        """The statement the query pipeline takes (REQ-913): :meth:`entry_statement` with this
         query's bound values."""
-        return self.bound_statement(list(self.params))
+        return self.entry_statement(list(self.params))
 
-    def count_statement(self) -> Any:  # noqa: ANN401 -- a BoundStatement
+    def count_statement(self) -> Any:  # noqa: ANN401 -- an EntryStatement
         """``SELECT COUNT(*) AS total FROM (<this statement>) AS _provisa_count`` as the pipeline
         takes it (:meth:`pipeline_statement`): the rows the statement reads counted on its engine,
         so only the count crosses the wire (REQ-028, REQ-1197)."""
         import sqlglot.expressions as exp
 
-        from provisa.compiler.params import bound_statement
+        from provisa.compiler.params import entry_statement
 
         count = exp.select(exp.alias_(exp.Count(this=exp.Star()), "total")).from_(
             self.statement_copy().subquery("_provisa_count")
         )
-        return bound_statement(count, list(self.params))
+        return entry_statement(count, list(self.params))
 
     def with_sql(self, new_sql: str) -> "CompiledQuery":
         """Return a copy of this CompiledQuery with sql replaced."""
