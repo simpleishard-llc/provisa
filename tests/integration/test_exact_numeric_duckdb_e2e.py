@@ -63,7 +63,7 @@ async def test_an_unsized_numeric_reads_back_exactly_on_duckdb(pg, tmp_path):
     class _Pool:
         async def execute(self, source_id, sql, params=None):
             with pg.conn.cursor() as cur:
-                cur.execute(sql)
+                cur.execute(sql.text)
                 return SimpleNamespace(rows=cur.fetchall())
 
     # Registration: the column's scale is read from its values.
