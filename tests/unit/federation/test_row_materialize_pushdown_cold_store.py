@@ -56,6 +56,9 @@ class _DuckEngine:
 
     def __init__(self) -> None:
         self.engine = build_duckdb_engine()
+        #: The dialect the probe is written in for the driver: Trino's physical tree is headed by
+        #: its routines' writer node, which only Trino's generator writes.
+        self.write_dialect = "duckdb"
         self.con = duckdb.connect()
         self.con.execute("CREATE SCHEMA s")
         self.con.execute("CREATE TABLE s.customers (id INTEGER)")
@@ -64,10 +67,9 @@ class _DuckEngine:
     def address_replicas(self, sql):
         return sql
 
-    @staticmethod
-    def bound(tree, values):
+    def bound(self, tree, values):
         # REQ-913: the probe written from its tree for the engine's driver.
-        return tree.sql(dialect="duckdb")
+        return tree.sql(dialect=self.write_dialect)
 
     async def execute_engine(self, sql, *_a, **_k):
         cur = self.con.execute(sql)
@@ -157,6 +159,35 @@ def test_a_statement_s_own_left_join_is_probed_as_one_left_join(cold_store):
     )
     assert landed == {_EDGE}
     assert cold_store.fetched_keys == [[(7,), (8,)]]
+
+
+def test_a_trino_physical_tree_headed_by_its_routines_is_probed(cold_store):
+    """REQ-913/REQ-1865: Trino's physical tree is its statement under the writer node that writes
+    the routines it calls (``RoutinesHead``), not a bare SELECT. The pushdown reads the statement
+    under the head and probes with the head kept; it used to see no SELECT and return without
+    creating the replica, and Trino then refused the statement's own read of it (mini bench
+    2026-12-06, cypher_cross_engine: Table ... bench_placed_edge does not exist)."""
+    from provisa.transpiler.pg_forms_geometric import RoutinesHead
+
+    cold_store.engine.write_dialect = "trino"
+    probed: list = []
+    bound = cold_store.engine.bound
+
+    def _bound(tree, values):
+        probed.append(tree)
+        return bound(tree, values)
+
+    cold_store.engine.bound = _bound
+    state = SimpleNamespace(federation_engine=cold_store.engine, org_id="acme")
+    physical = RoutinesHead(this=_physical(_sql(cold_store.engine), "trino"))
+    before = physical.sql(dialect="trino")
+    landed = asyncio.run(qr.pushdown_row_materialize(state, physical, reader_role=None))
+    assert landed == {_EDGE}
+    assert cold_store.fetched_keys == [[(7,), (8,)]]
+    # The probe kept the head; the statement's own tree is not changed.
+    assert [type(t) for t in probed] == [RoutinesHead]
+    assert physical.sql(dialect="trino") == before
+    asyncio.run(cold_store.engine.execute_engine(_sql(cold_store.engine)))
 
 
 def test_without_the_replica_the_probe_is_refused_by_the_engine(cold_store):
