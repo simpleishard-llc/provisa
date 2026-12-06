@@ -32,7 +32,7 @@ import functools
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from typing import Any, ClassVar
+from typing import Any
 
 import sqlglot.expressions as exp
 from sqlglot.dialects.dialect import Dialect
@@ -47,6 +47,15 @@ from sqlglot.generators.athena import (  # pyright: ignore[reportPrivateUsage]
 )
 
 from provisa.compiler.params import ParametersDoNotFit
+from provisa.transpiler.sqlglot_nodes import (  # noqa: F401 -- REQ-2242
+    BareIdentifier,
+    ExecuteImmediate,
+    Explained,
+    FactoredAlias,
+    Form,
+    ResultProperty,
+    Statement,
+)
 
 
 @dataclass(frozen=True)
@@ -236,51 +245,8 @@ class BoundStatement:
 # -- writer nodes -------------------------------------------------------------------------------
 
 
-class Statement(exp.Expression):
-    """A whole statement inside a wrapper, written as it is written at the root (its own
-    preprocessing, and on Trino its routine definitions ahead of it)."""
-
-    arg_types: ClassVar[dict[str, bool]] = {"this": True}
-
-
-class Form(exp.Expression):
-    """A column read through a form authored over ``{col}`` (a driver's in-database cast,
-    ``ir_types.landing_form``): ``form`` is the text, ``this`` the column node it is written
-    around."""
-
-    arg_types: ClassVar[dict[str, bool]] = {"this": True, "form": True}
-
-
-class FactoredAlias(exp.TableAlias):
-    """A subquery factoring's name and column list, written ``name (c0, c1)`` as the drivers'
-    factored selects write it."""
-
-
-class BareIdentifier(exp.Identifier):
-    """A name a driver's wrapper writes as it is, never quoted (the factored selects' relation
-    and column names), whatever the statement's own identifiers are written as."""
-
-
 def _bare_column(name: str) -> exp.Column:
     return exp.Column(this=BareIdentifier(this=name))
-
-
-class ResultProperty(exp.Property):
-    """A Trino table property written ``name = value``, as the CTAS redirect writes it."""
-
-
-class ExecuteImmediate(exp.Expression):
-    """Trino's ``EXECUTE IMMEDIATE '<statement>' USING <values>``: ``this`` is the statement
-    (:class:`Statement`), its parameters written ``?`` and its values as literals."""
-
-    arg_types: ClassVar[dict[str, bool]] = {"this": True}
-
-
-class Explained(exp.Expression):
-    """A statement run as the engine's EXPLAIN of it: ``prefix`` is the dialect's EXPLAIN text
-    (``explain.explain_prefix``), ``this`` the statement (:class:`Statement`)."""
-
-    arg_types: ClassVar[dict[str, bool]] = {"this": True, "prefix": True}
 
 
 # -- wrappers -----------------------------------------------------------------------------------

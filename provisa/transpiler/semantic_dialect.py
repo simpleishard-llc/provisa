@@ -45,6 +45,11 @@ from sqlglot.generator import Generator
 
 from provisa.core.pg_error import raising
 from provisa.transpiler.pg_literals import duckdb_year_of_era
+from provisa.transpiler.sqlglot_nodes import (  # noqa: F401 -- REQ-2242
+    ContainedByOrEqual,
+    ContainsOrEqual,
+    DialectForm,
+)
 
 
 Postgres.Generator.TRANSFORMS[exp.TryCast] = Generator.trycast_sql
@@ -318,14 +323,6 @@ _root_read_back("JSON_EXTRACT_PATH_TEXT")
 Postgres.Generator.TRANSFORMS[exp.ArrayFilter] = lambda self, e: self.func(
     "FILTER", e.this, e.expression
 )
-
-
-class ContainedByOrEqual(exp.Expression, exp.Binary, exp.Predicate):  # REQ-2171
-    """PostgreSQL's ``a <<= b``: an address within or equal to a network."""
-
-
-class ContainsOrEqual(exp.Expression, exp.Binary, exp.Predicate):  # REQ-2171
-    """PostgreSQL's ``a >>= b``: a network containing or equal to an address."""
 
 
 def containment_read(parser: Any, operand: Callable[[], exp.Expr | None]) -> exp.Expr | None:
@@ -682,15 +679,6 @@ def _duckdb_regexp_count(self: DuckDB.Generator, expression: exp.RegexpCount) ->
 
 
 DuckDB.Generator.TRANSFORMS[exp.RegexpCount] = _duckdb_regexp_count
-
-
-class DialectForm(exp.Expression):
-    """A dialect's own form SQLGlot cannot write (a JSON_TABLE, a regex pick, a stored value's
-    arithmetic): its text with ``{name}`` holes, each an argument node held under its alias, and
-    the dialect (and whether it quotes every identifier) its arguments are written in. The text is
-    written once, at emission (REQ-913: writer)."""
-
-    arg_types = {"this": True, "expressions": True, "dialect": True, "identify": True}
 
 
 def _dialect_form_sql(self: Generator, e: DialectForm) -> str:

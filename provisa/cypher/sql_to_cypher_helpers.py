@@ -22,6 +22,7 @@ from sqlglot.dialects.postgres import Postgres
 
 from provisa.gql.label_map import RelationshipMapping
 from provisa.transpiler import dialects
+from provisa.transpiler.sqlglot_nodes import CypherText  # noqa: F401 -- REQ-2242
 
 
 class UntranslatableSubquery(Exception):
@@ -141,13 +142,6 @@ def _src_alias_from_on(
 
 #: A regex's metacharacters: each written escaped, so a LIKE pattern's character is itself.
 _REGEX_META = frozenset("\\.^$|?*+()[]{}")
-
-
-class CypherText(exp.Expression):
-    """Cypher already written for one part of an expression (a pattern predicate, a list, a
-    junction's property): set in the tree in that part's place, and written as it is."""
-
-    arg_types = {"this": True}
 
 
 def _cypher_string(value: str) -> str:

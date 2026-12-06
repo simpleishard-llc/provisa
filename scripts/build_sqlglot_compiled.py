@@ -1,3 +1,13 @@
+# Copyright (c) 2026 SimpleIsHard LLC
+# Canary: 7328dce2-3911-414f-b26d-8e56a6a1df1d
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
 """Build sqlglot's compiled modules with Provisa's parsers compiled in (REQ-2242).
 
 sqlglot's compiled build (sqlglot[c], mypyc) refuses an interpreted subclass of a compiled class
@@ -40,7 +50,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 #: Provisa's modules compiled with sqlglot's, as paths under the build root.
-PROVISA_COMPILED = ["provisa/transpiler/sqlglot_ext.py"]
+PROVISA_COMPILED = ["provisa/transpiler/sqlglot_nodes.py", "provisa/transpiler/sqlglot_ext.py"]
 _GENERATOR_CLASS = re.compile(r"^(class \w*Generator\b[^\n]*:)$", re.MULTILINE)
 _DECORATOR = "@mypyc_attr(allow_interpreted_subclasses=True)\n"
 _IMPORT = "from sqlglot.helper import mypyc_attr  # Provisa build: generators allow subclasses\n"

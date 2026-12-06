@@ -28,11 +28,12 @@ Neither holds a form to lower, so the one render writes it as built (:data:`UNLO
 
 from __future__ import annotations
 
-from typing import Any, ClassVar
+from typing import Any
 
 import sqlglot.expressions as exp
 from sqlglot.dialects.hive import Hive
 from sqlglot.dialects.snowflake import Snowflake
+from provisa.transpiler.sqlglot_nodes import ObjectOperation  # noqa: F401 -- REQ-2242
 
 #: The listings Hive's SHOW is written for.
 _LISTED = frozenset({"SCHEMAS", "TABLES"})
@@ -60,13 +61,6 @@ OBJECT_OPERATIONS: dict[str, tuple[str, str]] = {
     "suspend_task": ("ALTER TASK", "SUSPEND"),
     "resume_task": ("ALTER TASK", "RESUME"),
 }
-
-
-class ObjectOperation(exp.Expression):
-    """A Snowflake operation (``verb``, a key of :data:`OBJECT_OPERATIONS`) on one object
-    (``this``, its table node)."""
-
-    arg_types: ClassVar[dict[str, bool]] = {"this": True, "verb": True}
 
 
 def _object_operation_sql(self: Any, node: ObjectOperation) -> str:  # noqa: ANN401

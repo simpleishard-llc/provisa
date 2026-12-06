@@ -47,15 +47,12 @@ from sqlglot.tokens import Token, TokenType
 from sqlglot.trie import new_trie
 
 from provisa.transpiler import interval_input
+from provisa.transpiler.sqlglot_nodes import NegativeInnerProduct  # noqa: F401 -- REQ-2242
 
 #: The routine pg_proc names for overlaps: what a call of it reads as (function_macros' form).
 OVERLAPS = "overlaps_timestamp"
 #: The array types sqlglot reads ``[]`` after as a subscript, and the name of each.
 _ARRAYED = (exp.PseudoType, exp.ObjectIdentifier)
-
-
-class NegativeInnerProduct(exp.Expression, exp.Binary):  # REQ-423
-    """pgvector's ``a <#> b``."""
 
 
 def _varbit(parser: Any) -> exp.DataType:

@@ -59,6 +59,7 @@ from sqlglot.tokens import TokenType
 
 from provisa.core.pg_error import MARK
 from provisa.transpiler.pg_forms_types import REFUSED
+from provisa.transpiler.sqlglot_nodes import RoutinesHead  # noqa: F401 -- REQ-2242
 
 _FUZZ = "1e-06"  # geo_decls.h's EPSILON
 _NUMBER = r"[-+]?(?:[0-9]+[.]?[0-9]*|[.][0-9]+)(?:[eE][-+]?[0-9]+)?"
@@ -2504,14 +2505,6 @@ def routines_head(tree: exp.Expr) -> str:
     # REQ-913: writer -- a Trino routine definition, which SQLGlot cannot parse or write, is
     # written once at emission ahead of the statement.
     return "WITH " + ", ".join(ROUTINES[name][0] for name in order) + " "
-
-
-class RoutinesHead(exp.Expression):
-    """A Trino statement (``this``) written after the routine definitions it calls (WITH FUNCTION
-    ...): the writer node at the root of an engine's physical tree. Its head is computed from its
-    own subtree when it is written, so a step that changes the statement changes its head."""
-
-    arg_types = {"this": True}
 
 
 def _routines_head_sql(self: Any, node: RoutinesHead) -> str:  # noqa: ANN401 -- the generator
