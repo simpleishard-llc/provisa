@@ -796,6 +796,14 @@ async def ensure_demo_templates(pool) -> dict[str, str]:
     them after the tier's containers (REQ-2006, amended 2026-12-05), and a template is built from
     its stores. One served as built is served so; any other is built ahead (:func:`build_ahead`),
     which waits for every demo's stores at once, served as built or not."""
+    if from_image():
+        # REQ-2006 (HOW THE DEMO IMAGE IS PREPARED): the demo image carries every template
+        # prepared; each is imported, never landed, profiled or scanned here.
+        imported = {}
+        for demo in own_demos().values():
+            imported[demo.name] = await import_prepared(pool, demo)
+        _startup_queued.set()
+        return imported
     outcome = {}
     for demo in own_demos().values():
         if demo.stores_ready:
@@ -824,7 +832,12 @@ def start_building_ahead(pool) -> bool:
     which lands every template itself; whether it started."""
     from provisa.core.connection_loop import spawn_background
 
-    if seeding_release() or not bundled_demos() or not _ahead_running.acquire(blocking=False):
+    if (
+        seeding_release()
+        or from_image()
+        or not bundled_demos()
+        or not _ahead_running.acquire(blocking=False)
+    ):
         return False
 
     async def _run() -> None:
@@ -954,7 +967,8 @@ async def queue_late_templates(pool) -> list[str]:
     published_demos) -- as ensure_demo_templates queued the others at startup. Run by the tier's
     scheduler, never on a visitor's request; nothing before the startup has queued its own. The
     demos queued."""
-    if not _startup_queued.is_set():
+    if not _startup_queued.is_set() or from_image():
+        # The demo image's templates were imported at the start; none is built here.
         return []
     retire_templates_without_stores()
     queued = []
@@ -1611,6 +1625,10 @@ async def serve_ready(name: str) -> None:
 
     if name not in bundled_demos():
         return
+    if from_image():
+        # Imported at the start from the demo image, or refused by name: nothing is built here.
+        refuse_not_prepared(name)
+        return
     ready = image_version(name)
     if ready is None or not stores_up(name):
         raise ApiError(
@@ -1640,6 +1658,103 @@ async def serve_ready(name: str) -> None:
         # _queue_template replaces a template built from another version.
         await _queue_template(_admin_pool(), published_demo(name))
         _start_builds()
+
+
+def prepared_templates() -> Path | None:
+    """Where the demo image holds its prepared templates (``PROVISA_DEMO_TEMPLATES``,
+    provisa.core.demo_image.TEMPLATES in the image): one export per demo
+    (provisa.core.template_export). None where the tier prepares its templates itself: the build
+    job that prepares them, a bundle build's seeding run, a source checkout."""
+    from provisa.core.demo_image import prepared_templates as root
+
+    return root()
+
+
+def from_image() -> bool:
+    """Whether this tier imports its templates from the demo image instead of preparing them: the
+    image holds them (:func:`prepared_templates`), and this is not a regions tier, whose templates
+    are its regions' seeds (demo_region_seed) and never served as built."""
+    from provisa.api.demo_region_seed import regional
+
+    return prepared_templates() is not None and not regional()
+
+
+#: Why each demo this process serves from the demo image was not imported, by name.
+_not_imported: dict[str, str] = {}
+
+
+def refuse_not_prepared(name: str) -> None:
+    """Refuse demo ``name`` by name when the demo image's template of it was not imported here:
+    absent from the image, or refused at its import (REQ-2006). A tier running a demo image builds
+    no template, so a visitor waiting on one would wait on nothing."""
+    why = _not_imported.get(name)
+    if why is None:
+        return
+    raise ApiError(
+        503,
+        "sandbox.demo_not_prepared",
+        f"The {name} demo is not prepared in this demo image: {why}",
+        demo=name,
+    )
+
+
+async def import_prepared(pool, demo: PublishedDemo) -> str:
+    """Import ``demo``'s template from the demo image (REQ-2006): a file copy and a row insert,
+    no landing, profiling or scanning. One served as built already (imported at an earlier start of
+    this image) is served so. One the image does not hold, or whose import is refused, is refused
+    by name to its visitors (:func:`refuse_not_prepared`). What its template did."""
+    import logging
+
+    from provisa.api.admin.orgs_router import _admin_pool, _pool, _refresh_root_registry_view
+    from provisa.core import org_files, settings_registry
+    from provisa.core.demo_secrets import seed as seed_secrets
+    from provisa.core.org_provisioning import provision_redis_acl
+    from provisa.core.redis_location import redis_url
+    from provisa.core.template_export import MANIFEST, TemplateExportError, import_template
+
+    log = logging.getLogger(__name__)
+    _not_imported.pop(demo.name, None)
+    if await _served_as_built(pool, demo):
+        return "ready (as built)"
+    root = prepared_templates()
+    if root is None:
+        raise RuntimeError("import_prepared runs only on a tier running a demo image")
+    src = root / demo.name
+    if not (src / MANIFEST).is_file():
+        _not_imported[demo.name] = f"the image holds no prepared template of it ({src})"
+        template_builds.record(demo.name, False)
+        log.error("demo template %s: %s", demo.name, _not_imported[demo.name])
+        return "absent from the demo image"
+    # Another version's, release's or shape's template, or one left half made, goes first.
+    await _retire_template(demo.name)
+    org_id = demo.template_org
+    try:
+        await import_template(
+            _admin_pool(),
+            _pool(),
+            org_id,
+            src,
+            org_files.folder(org_id),
+            version=readiness_version(demo),
+        )
+    except TemplateExportError as refused:
+        _not_imported[demo.name] = str(refused)
+        template_builds.record(demo.name, False)
+        log.error("demo template %s: not imported: %s", demo.name, refused)
+        return "not imported"
+    # What an export does not carry: the org's cache user and its vault, both the deployment's.
+    password = settings_registry.value("cache.redis_org_password")
+    if (url := redis_url()) and password:
+        await provision_redis_acl(url, org_id, password)
+    await seed_secrets(_admin_pool(), org_id, demo.directory)
+    await _refresh_root_registry_view()
+    if not await _served_as_built(pool, demo):
+        _not_imported[demo.name] = "imported, but its store does not hold the rows recorded ready"
+        template_builds.record(demo.name, False)
+        log.error("demo template %s: %s", demo.name, _not_imported[demo.name])
+        return "not imported"
+    log.info("demo template %s: imported from the demo image", demo.name)
+    return "ready (imported)"
 
 
 async def _retire_template(name: str) -> None:
