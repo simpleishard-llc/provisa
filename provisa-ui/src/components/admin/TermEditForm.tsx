@@ -13,8 +13,9 @@
 // or claimed from another term), the tables it is grounded in, its relationships and its experts.
 // Save makes the changes (termDraft.ts) and Cancel drops them. What follows from the term's columns,
 // tables and relationships is shown with why it cannot be set here. A class (tables) holds its tables'
-// keys, shown and not claimed; a property (columns) claims attribute columns, the keys and its
-// tables offered disabled; a concept may do either.
+// keys, shown and not claimed; a property (columns) claims attribute columns, the keys offered
+// disabled; a concept may do either. A table is offered as the term's Class when every column the
+// term holds is that table's key or a reference to it (REQ-2141), each other table saying why not.
 
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -37,8 +38,10 @@ import { Trash2 } from "lucide-react";
 import {
   ALIASED_EDGE_TYPES,
   generateGlossaryDefinition,
+  listClassTables,
   listTermTables,
   TagLossRefused,
+  type ClassTable,
   type ColumnTagChange,
   type GlossaryEdge,
   type TagLossResolution,
@@ -113,6 +116,8 @@ export function TermEditForm({
   const [read, setRead] = useState<{ termId: number; tables: number[] } | null>(null);
   const [draft, setDraft] = useState<TermDraft | null>(null);
   const [owners, setOwners] = useState<Map<string, ColumnTerm> | null>(null);
+  // REQ-2141 (amended 2026-12-05): for each table, whether the term can be its Class, as served.
+  const [classTables, setClassTables] = useState<Map<number, ClassTable> | null>(null);
   // REQ-1387: the bound tables the last draft read no samples from.
   const [unsampled, setUnsampled] = useState<string[]>([]);
   const [refused, setRefused] = useState<{ field: Change["field"]; message: string } | null>(null);
@@ -141,6 +146,17 @@ export function TermEditForm({
         // The draft is made once; read again after a refused Save, it keeps what was typed.
         setDraft((d) => d ?? draftOf(term, ids));
       },
+      (e: Error) => live && setRefused({ field: "tables", message: e.message }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [term]);
+
+  useEffect(() => {
+    let live = true;
+    listClassTables(term.id).then(
+      (rows) => live && setClassTables(new Map(rows.map((r) => [r.table_id, r]))),
       (e: Error) => live && setRefused({ field: "tables", message: e.message }),
     );
     return () => {
@@ -209,7 +225,7 @@ export function TermEditForm({
     [tables],
   );
 
-  if (draft === null || read === null)
+  if (draft === null || read === null || classTables === null)
     return (
       <Text size="sm" c="dimmed">
         {t("common.loading")}
@@ -235,6 +251,59 @@ export function TermEditForm({
     draft.claims.length > 0 ||
     draft.commandColumns.length > 0; // REQ-1159: a command's output column is a column too
   const role = draft.tables.length > 0 ? "class" : keepsColumns ? "property" : "concept";
+  // REQ-2141 (amended 2026-12-05): the term can be a table's Class when the table is keyed and
+  // every column the term holds is the table's key or a reference to it, as the server answers.
+  // A column the draft moves away no longer blocks; a claimed or command column is one more.
+  const refLabels = new Map(
+    term.refs.map((r) => [
+      columnKey(r.table_id, r.column_name),
+      `${r.domain_id}.${r.alias || r.table_name}.${r.column_name}`,
+    ]),
+  );
+  const claimLabels = new Map(claimOptions.map((o) => [o.value, o.label]));
+  const added = [
+    ...draft.claims.map((c) => claimLabels.get(columnKey(c.table_id, c.column_name)) as string),
+    ...draft.commandColumns.map((key) => {
+      const ref = commandColumnOf(key);
+      return `${ref.command_name}.${ref.column_name}`;
+    }),
+  ];
+  const groundOf = (tableId: number) => {
+    const found = classTables.get(tableId);
+    if (found === undefined) return null; // a table the server answers nothing of is not offered
+    const blocking = [
+      ...found.blocking
+        .map((c) => columnKey(c.table_id, c.column_name))
+        .filter((key) => draft.moves[key] === undefined)
+        .map((key) => refLabels.get(key) as string),
+      ...added,
+    ];
+    return {
+      keyed: found.keyed,
+      unread: found.unread,
+      blocking,
+      offered: found.keyed && found.unread === 0 && blocking.length === 0,
+    };
+  };
+  type Ground = NonNullable<ReturnType<typeof groundOf>>;
+  const whyNot = (g: Ground) =>
+    !g.keyed
+      ? t("glossaryTab.groundNoKey")
+      : g.blocking.length > 0
+        ? t("glossaryTab.groundBlocked", { columns: g.blocking.join(", ") })
+        : t("glossaryTab.groundBlockedUnread");
+  const grounds = new Map(tableOptions.map((o) => [o.value, groundOf(Number(o.value))]));
+  const groundBlocked =
+    draft.tables.length === 0 && ![...grounds.values()].some((g) => g !== null && g.offered);
+  // Blocked everywhere: say what blocks the table nearest to being its Class.
+  const nearest = [...grounds.values()]
+    .filter((g): g is Ground => g !== null && g.keyed)
+    .sort((a, b) => a.blocking.length + a.unread - (b.blocking.length + b.unread))[0];
+  const groundHint = !groundBlocked
+    ? undefined
+    : nearest === undefined
+      ? t("glossaryTab.groundNoKeyedTable")
+      : whyNot(nearest);
   const said = (field: Change["field"]) =>
     refused?.field === field ? (
       <Alert color="red" data-testid={`glossary-edit-refused-${field}`}>
@@ -573,16 +642,32 @@ export function TermEditForm({
 
       <Title order={5}>{t("glossaryTab.groundedTablesTitle")}</Title>
       <FormLayout>
-        <FormField
-          size="long"
-          hint={role === "property" ? t("glossaryTab.groundDisabled") : undefined}
-        >
+        <FormField size="long" hint={groundHint}>
           <MultiSelect
             aria-label={t("glossaryTab.groundedTablesTitle")}
-            data={tableOptions}
+            data={tableOptions.map((o) => {
+              const g = grounds.get(o.value);
+              return {
+                ...o,
+                disabled: !draft.tables.includes(Number(o.value)) && !(g && g.offered),
+              };
+            })}
             value={draft.tables.map(String)}
             onChange={(ids) => set({ tables: ids.map(Number) })}
-            disabled={role === "property"}
+            disabled={groundBlocked}
+            renderOption={({ option }) => {
+              const g = grounds.get(option.value);
+              return (
+                <Stack gap={0}>
+                  <Text size="sm">{option.label}</Text>
+                  {g && !g.offered && !draft.tables.includes(Number(option.value)) && (
+                    <Text size="xs" c="dimmed">
+                      {whyNot(g)}
+                    </Text>
+                  )}
+                </Stack>
+              );
+            }}
             searchable
             clearable
             placeholder={t("glossaryTab.groundedTablesPlaceholder")}

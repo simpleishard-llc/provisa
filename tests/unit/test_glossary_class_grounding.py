@@ -1222,6 +1222,7 @@ async def test_a_term_holding_a_value_column_is_refused_as_a_class_naming_it(
             "keyed": True,
             "groundable": False,
             "blocking": [{"table_id": await _id_of("owners"), "column_name": "pet"}],
+            "unread": 0,
         }
         # REQ-2152: a caller not served owners.pet is told pets is blocked, and by no column
         owners = await _id_of("owners")
@@ -1237,7 +1238,7 @@ async def test_a_term_holding_a_value_column_is_refused_as_a_class_naming_it(
                 for t in await glossary_router.list_class_tables(_request(), pet)
                 if t["table_id"] == pets
             ]
-        assert (row["groundable"], row["blocking"]) == (False, [])
+        assert (row["groundable"], row["blocking"], row["unread"]) == (False, [], 1)
         with pytest.raises(ApiError) as err:
             await _ground(pet, pets)
         assert (err.value.status_code, err.value.code) == (409, "glossary.term_is_property")
@@ -1265,7 +1266,13 @@ async def test_a_term_whose_columns_all_refer_to_a_tables_rows_is_grounded_in_it
         listed = {
             t["table_id"]: t for t in await glossary_router.list_class_tables(_request(), pet)
         }
-        assert listed[pets] == {"table_id": pets, "keyed": True, "groundable": True, "blocking": []}
+        assert listed[pets] == {
+            "table_id": pets,
+            "keyed": True,
+            "groundable": True,
+            "blocking": [],
+            "unread": 0,
+        }
         # none of them refers to a visit's row
         assert listed[visits]["groundable"] is False
         assert [await _address_of(c) for c in listed[visits]["blocking"]] == _PET_ROWS
