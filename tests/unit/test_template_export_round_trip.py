@@ -32,6 +32,7 @@ from provisa.core import template_export
 from provisa.core.database import Database
 from provisa.core.env_store import ensure_prod
 from provisa.core.environments import org_schema
+from provisa.core.org_files import NODES
 from provisa.core.org_provisioning import provision_org
 from provisa.core.schema_admin import demo_template_readiness, environments, orgs
 from provisa.core.schema_org import metadata as org_metadata
@@ -88,6 +89,12 @@ async def _prepared(platform: Database, tenant: Database, folder: Path) -> None:
     store.execute("CREATE TABLE orders AS SELECT * FROM range(3) t(id)")
     store.close()
     (folder / "demo-note.txt").write_text("prepared at build time")
+    # A node's pgwire run directory, its bin linked to this machine's bundle cache: never exported.
+    bundle_bin = folder.parent / "bundle-cache" / "bin"
+    bundle_bin.mkdir(parents=True)
+    state = folder / NODES / "build-host" / "pgwire" / "engine-v1" / "shop"
+    state.mkdir(parents=True)
+    (state / "bin").symlink_to(bundle_bin.resolve())
 
 
 @pytest.fixture
@@ -181,6 +188,7 @@ def test_an_exported_template_imports_whole_on_another_control_plane(
     finally:
         store.close()
     assert (target / "demo-note.txt").read_text() == "prepared at build time"
+    assert not (target / NODES).exists()
 
 
 def test_an_import_of_another_readiness_version_is_refused_by_name(
