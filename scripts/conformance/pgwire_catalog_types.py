@@ -323,7 +323,7 @@ class _SourcePool:
 
         with psycopg.connect(self.dsn, autocommit=True) as conn:
             if sql.values:
-                cursor = conn.execute(sql.text, sql.parameters())
+                cursor = conn.execute(sql.text, sql.parameters)
             else:
                 cursor = conn.execute(sql.text)
             return SimpleNamespace(rows=cursor.fetchall())
