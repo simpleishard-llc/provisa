@@ -60,20 +60,25 @@ class PrepareError(Exception):
 
 def _control_plane(work: Path, init_sql: Path) -> tuple[str, str, str]:
     """A throwaway embedded control plane under ``work``: its host, port and URL."""
-    out = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "provisa.core.control_plane_pg",
-            "start",
-            str(work / "cp"),
-            "--init-sql",
-            str(init_sql),
-        ],
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout
+    try:
+        out = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "provisa.core.control_plane_pg",
+                "start",
+                str(work / "cp"),
+                "--init-sql",
+                str(init_sql),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+    except subprocess.CalledProcessError as e:
+        raise PrepareError(
+            f"control_plane_pg start exited {e.returncode}: {e.stderr.strip() or '(no stderr)'}"
+        ) from e
     found = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
     url = (
         f"postgresql+psycopg://provisa:{found['PG_PASSWORD']}@/provisa"

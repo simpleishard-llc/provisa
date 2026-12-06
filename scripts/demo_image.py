@@ -241,6 +241,10 @@ def _in_image(
 ) -> int:
     """Run ``provisa.api.demo_template_prepare <command>`` in ``image`` on this host's network,
     ``work`` mounted as /work, handing on the variables ``passed``; its exit code."""
+    # Mount the host's /etc/passwd and /etc/group so the current uid resolves to a name inside
+    # the container.  PostgreSQL's initdb calls getpwuid(geteuid()) and exits non-zero when the
+    # uid has no entry; on a Linux CI runner the container's slim image has no entry for the
+    # runner's uid (typically 1001), causing the control-plane start to fail silently.
     return subprocess.run(
         [
             "docker",
@@ -253,6 +257,10 @@ def _in_image(
             "-e",
             "HOME=/work/home",
             *(arg for name in passed for arg in ("-e", name)),
+            "-v",
+            "/etc/passwd:/etc/passwd:ro",
+            "-v",
+            "/etc/group:/etc/group:ro",
             "-v",
             f"{work.resolve()}:/work",
             "-v",
