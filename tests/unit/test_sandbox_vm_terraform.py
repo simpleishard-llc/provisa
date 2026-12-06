@@ -214,7 +214,10 @@ def test_a_patch_rewrites_the_vm_sync_settings_when_they_differ_and_runs_the_syn
     deploy = _DEPLOY.read_text()
     body = deploy[deploy.index("deploy_sandbox_vm() {") :]
     body = body[: body.index("\n}\n")]
-    assert "push_demo_stores; push_demo_stores_env; push_compose; push_overlay" in body
+    assert (
+        "push_demo_stores; push_demo_stores_env; push_compose; push_askamerica_env; push_overlay"
+        in body
+    )
     push = _function("push_demo_stores_env")
     assert 'demo_stores_env > "$STAGE/demo-stores.env"' in push
     assert '[ "$want" = "$have" ]' in push  # rewritten only when it differs

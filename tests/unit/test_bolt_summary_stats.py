@@ -132,7 +132,7 @@ async def test_bolts_governed_write_counts_the_rows_the_source_reports():
     sent: list[str] = []
 
     async def govern(statement, *_args, **_kwargs):
-        sent.append(statement.sql(dialect="postgres"))
+        sent.append(statement.text)
         return object()
 
     async def execute(_plan, _state):

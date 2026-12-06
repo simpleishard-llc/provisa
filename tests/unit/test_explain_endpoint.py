@@ -23,7 +23,7 @@ import pytest
 import sqlglot
 from httpx import ASGITransport, AsyncClient
 
-from tests.sql_text import compiled_query, entry_parts, entry_statement
+from tests.sql_text import compiled_query, entry_parts
 from provisa.compiler.sql_validator import GovernanceRefused, ValidationViolation
 from provisa.executor.result import QueryResult
 from provisa.pgwire import _pipeline
@@ -220,7 +220,10 @@ class TestEachLanguage:
         )
         monkeypatch.setattr(
             "provisa.api.rest.sparql_router.semantic_statement",
-            MagicMock(return_value=(entry_statement("SELECT id FROM sales.orders"), {})),
+            # semantic_statement answers the lowered tree and its graph variables (REQ-913).
+            MagicMock(
+                return_value=(sqlglot.parse_one("SELECT id FROM sales.orders", read="postgres"), {})
+            ),
         )
         response = await _explain(door, "sparql", "SELECT ?s WHERE { ?s ?p ?o }")
         _assert_explained(response, "sparql")
