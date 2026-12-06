@@ -23928,9 +23928,9 @@ provisa.dev has a live demos page with one card for each published named demo: i
 
 **Use case:** A visitor to provisa.dev picks a scenario close to their own (a web shop's logs, say) and is querying it in Provisa a few seconds later, without an account.
 
-**Code:** `scripts/gen-site-demos.mjs`, `site/demos.html`, `provisa/api/sandbox_tier.py`, `provisa/api/demo_templates.py`, `provisa/api/demo_sandbox.py`, `provisa/api/demo_sandbox_router.py`, `provisa/security/sandbox_egress.py`, `provisa/core/sandbox_limits.py`, `provisa/core/settings_catalog_sandbox.py`, `provisa-ui/src/pages/demos/DemoOpenPage.tsx`, `provisa-ui/src/lib/sandboxSession.ts`, `provisa-ui/src/components/JoinNotice.tsx`, `docs/hosted-sandbox.md`
+**Code:** `scripts/gen-site-demos.mjs`, `scripts/demo_walk.py`, `site/demos.html`, `provisa/api/sandbox_tier.py`, `provisa/api/demo_templates.py`, `provisa/api/demo_sandbox.py`, `provisa/api/demo_sandbox_router.py`, `provisa/security/sandbox_egress.py`, `provisa/core/sandbox_limits.py`, `provisa/core/settings_catalog_sandbox.py`, `provisa-ui/src/pages/demos/DemoOpenPage.tsx`, `provisa-ui/src/lib/sandboxSession.ts`, `provisa-ui/src/components/JoinNotice.tsx`, `docs/hosted-sandbox.md`
 
-**Tests:** `tests/integration/test_sandbox_visitor_walk.py`, `tests/unit/test_sandbox_visitor_walk_state.py`, `tests/unit/test_sandbox_tier.py`, `tests/integration/test_demo_sandboxes_e2e.py`, `tests/unit/test_sandbox_egress.py`, `tests/unit/test_held_egress_load_and_pin.py`, `tests/unit/test_sandbox_ai.py`, `tests/unit/test_demo_template_build_queue.py`, `tests/unit/test_sandbox_wake.py`, `tests/unit/federation/test_engine_memory_limit.py`, `tests/integration/test_affirmation_demo.py`
+**Tests:** `tests/integration/test_sandbox_visitor_walk.py`, `tests/unit/test_sandbox_visitor_walk_state.py`, `tests/unit/test_sandbox_tier.py`, `tests/integration/test_demo_sandboxes_e2e.py`, `tests/unit/test_sandbox_egress.py`, `tests/unit/test_held_egress_load_and_pin.py`, `tests/unit/test_sandbox_ai.py`, `tests/unit/test_demo_template_build_queue.py`, `tests/unit/test_sandbox_wake.py`, `tests/unit/federation/test_engine_memory_limit.py`, `tests/integration/test_affirmation_demo.py`, `tests/unit/test_deploy_cloud_verify_demos.py`, `tests/unit/test_demo_walk_timeout.py`
 
 ## 4. Source Connectors
 
