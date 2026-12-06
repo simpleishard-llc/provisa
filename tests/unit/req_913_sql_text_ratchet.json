@@ -1,20 +1,7 @@
 [
-["provisa/api/data/materialization.py", "_fed_argument_sets", "fstring", 2, "ast913-materialization-fed-arguments"],
-["provisa/api/data/materialization.py", "_join_keys", "parse-text", 2, "ast913-materialization-join-keys"],
-["provisa/codehost/pgcatalog.py", "build", "fstring", 1, "ast913-codehost-pgcatalog"],
-["provisa/codehost/pgcatalog.py", "_insert", "fstring", 1, "ast913-codehost-pgcatalog"],
-["provisa/codehost/pgcatalog.py", "parse", "parse-text", 1, "ast913-codehost-pgcatalog"],
-["provisa/codehost/pgcatalog.py", "rewrite._catalog", "rendered-read", 1, "ast913-codehost-pgcatalog"],
-["provisa/codehost/residual.py", "configure", "fstring", 3, "ast913-codehost-residual-configure"],
-["provisa/codesource/columns_fold.py", "called", "parse-text", 1, "ast913-codesource-columns-fold"],
 ["provisa/codesource/columns_fold.py", "fold", "parse-text", 1, "ast913-codesource-columns-fold"],
-["provisa/codesource/columns_stage.py", "holds", "parse-text", 1, "ast913-codesource-columns-stage"],
 ["provisa/codesource/columns_stage.py", "own_params", "parse-text", 1, "ast913-codesource-columns-stage"],
-["provisa/codesource/columns_stage.py", "stage", "parse-text", 1, "ast913-codesource-columns-stage"],
 ["provisa/codesource/columns_stage.py", "stage_columns", "parse-text", 1, "ast913-codesource-columns-stage"],
-["provisa/codesource/mutations.py", "parse", "parse-text", 1, "ast913-codesource-mutations-parse"],
-["provisa/codesource/resolver.py", "called", "parse-text", 1, "ast913-codesource-resolver-called"],
-["provisa/compiler/row_limit.py", "next_row_sql", "parse-text", 1, "ast-one-expression"],
 ["provisa/compiler/sql_rewrite.py", "fold_catalog_into_schema", "parse-text", 1, "ast-one-expression"],
 ["provisa/compiler/view_expand.py", "parse_marked", "parse-text", 2, "ast-one-expression"],
 ["provisa/executor/direct.py", "execute_direct", "regex-read", 1, "ast-text-decisions"],
@@ -128,6 +115,5 @@
 ["provisa/transpiler/pg_ranges.py", "_Writer.any", "concat", 1, "ast-forms-templates"],
 ["provisa/transpiler/polyfill/ported.py", "duckdb_form", "parse-text", 1, "ast-forms-templates"],
 ["provisa/vector/embed_fn.py", "fold", "parse-text", 1, "ast-vector-trees"],
-["provisa/vector/similarity.py", "bind_query_vectors", "parse-text", 1, "ast-vector-trees"],
-["provisa/vector/similarity.py", "embed_text_queries", "parse-text", 1, "ast-vector-trees"]
+["provisa/vector/similarity.py", "bind_query_vectors", "parse-text", 1, "ast-vector-trees"]
 ]
