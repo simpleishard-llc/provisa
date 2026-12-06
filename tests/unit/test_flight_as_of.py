@@ -27,6 +27,7 @@ import pytest
 pa = pytest.importorskip("pyarrow")
 flight = pytest.importorskip("pyarrow.flight")
 
+from tests.sql_text import compiled_query  # noqa: E402
 from provisa.api.flight import server as flight_server  # noqa: E402
 from provisa.api.flight.server import ProvisaFlightServer, _ticket_as_of  # noqa: E402
 from provisa.pgwire import _pipeline  # noqa: E402
@@ -83,7 +84,7 @@ def test_a_sql_ticket_hands_its_as_of_to_the_pipeline(monkeypatch):
 def test_a_graphql_ticket_hands_its_as_of_to_the_pipeline(monkeypatch):
     seen = _asked(monkeypatch, "_govern_and_route_compiled")
     srv = _server()
-    compiled = SimpleNamespace(sql="SELECT 1", params=[])
+    compiled = compiled_query("SELECT 1", params=[])
     monkeypatch.setattr(
         srv, "_compile_query", lambda _ticket: (None, None, None, None, compiled, None, None)
     )

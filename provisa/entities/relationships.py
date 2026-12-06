@@ -30,7 +30,7 @@ one of its grounded columns.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -72,6 +72,9 @@ class GeneratedRelationship:
     cardinality: str = "many-to-one"
     via_label_source: str | None = "fixed"
     generated: bool = True
+    # A field pinned for the relationship, as a steward pins a registered one's: served in place of
+    # the derived field (``compiler.naming.relationship_field_name``). None derives it.
+    graphql_alias: str | None = None
 
     def as_row(
         self, *, target_table_name: str, via_table_name: str | None, naming_rules: list[dict]
@@ -94,7 +97,7 @@ class GeneratedRelationship:
             via_type_value=self.via_type_value,
             via_table_name=via_table_name,
         )
-        field = derive_graphql_alias(
+        field = self.graphql_alias or derive_graphql_alias(
             target_field_name(
                 target_table_name, None, naming_rules, None, schema_name=ENTITY_SCHEMA
             ),
@@ -163,10 +166,17 @@ def generated_relationships(
     hub_table_id: int,
     link_table_id: Callable[[str], int],
     registered: Iterable[dict],
+    owned: Collection[tuple[int, str]],
 ) -> list[GeneratedRelationship]:
     """The relationships ``entity_name``'s grounded columns generate: one per table, through its
     most decisive grounded column (:data:`JOIN_ROLE_ORDER`), except for a table a ``registered``
-    relationship already joins to the hub on one of its grounded columns."""
+    relationship already joins to the hub on one of its grounded columns.
+
+    ``owned``: the (table id, column) pairs grounding a Property the entity owns rather than a term
+    of its kind-of closure (``groundings.owned_groundings``, REQ-2281 amended 2026-12-04). A table
+    relates through a grounding of the closure before an owned one: the closure's grounding is
+    every row's (the table's Class), where an owned Property, such as an identifier recorded on
+    some rows only, would leave the rows without it unreached from the hub."""
     held = list(registered)
     by_table: dict[int, list[Tagged]] = {}
     for s in tagged:
@@ -180,7 +190,14 @@ def generated_relationships(
             for c in columns
         ):
             continue
-        s = min(columns, key=lambda c: (JOIN_ROLE_ORDER.index(c.role), c.column_name))
+        s = min(
+            columns,
+            key=lambda c: (
+                (c.table_id, c.column_name) in owned,
+                JOIN_ROLE_ORDER.index(c.role),
+                c.column_name,
+            ),
+        )
         out.append(
             GeneratedRelationship(
                 id=relationship_id(entity_name, s.table_name),

@@ -35,7 +35,7 @@ from provisa.gql.expr_ast import Binary, CypherExpr, ListLiteral, Paren, Propert
 from provisa.gql.expr_ast import Literal as CypherLiteral
 from provisa.gql.expr_ast import walk as expr_nodes
 from provisa.gql.ir import MatchClause, NodePattern, PathFunction, RelPattern, WhereClause
-from provisa.gql.path_walk import UNLABELLED_ENDS, _json_list
+from provisa.gql.path_walk import UNLABELLED_ENDS, _json_list, concat
 from provisa.gql.translator_helpers import _make_junction_joins  # REQ-1586
 
 # Requirements: REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-2376
@@ -402,21 +402,14 @@ def _edge_key(rel: RelationshipMapping, from_key: Any, to_key: Any, backward: bo
     in the relationship's own direction. A hop walked backward (``backward``) names its ends the
     other way round, so walking an edge back is walking the same edge."""
     first, last = (to_key, from_key) if backward else (from_key, to_key)
-    return exp.DPipe(
-        this=exp.DPipe(
-            this=exp.DPipe(this=exp.Literal.string(f"{rel.rel_type}:"), expression=_text(first)),
-            expression=exp.Literal.string(">"),
-        ),
-        expression=_text(last),
+    return concat(
+        exp.Literal.string(f"{rel.rel_type}:"), _text(first), exp.Literal.string(">"), _text(last)
     )
 
 
 def _bar(expr: Any) -> Any:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     """``|expr|``: one edge of a trail, delimited so one edge's name never matches inside another."""
-    return exp.DPipe(
-        this=exp.DPipe(this=exp.Literal.string("|"), expression=expr),
-        expression=exp.Literal.string("|"),
-    )
+    return concat(exp.Literal.string("|"), expr, exp.Literal.string("|"))
 
 
 def _untaken(trail: Any, edge: Any) -> Any:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
@@ -440,10 +433,10 @@ def _trail_of(items: list[Any], trail: Trail) -> Any:  # pyright: ignore[reportP
 
 def _trail_with(before: Any, item: Any, trail: Trail) -> Any:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     """The trail ``before`` with the hop's ``item`` taken: after it, or before it (``prepend``)."""
-    one = exp.Array(expressions=[item])
+    one = exp.Array(value_constructor=False, expressions=[item])
     if trail == "prepend":
-        return exp.ArrayConcat(this=one, expressions=[before])
-    return exp.ArrayConcat(this=before, expressions=[one])
+        return exp.ArrayConcat(null_propagation=False, this=one, expressions=[before])
+    return exp.ArrayConcat(null_propagation=False, this=before, expressions=[one])
 
 
 def _hop_objects(
@@ -834,7 +827,8 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             ],
         )
         return exp.DPipe(
-            this=exp.DPipe(this=label, expression=exp.Literal.string("|")),
+            safe=True,
+            this=exp.DPipe(safe=True, this=label, expression=exp.Literal.string("|")),
             expression=exp.Column(
                 this=exp.Identifier(this="cur_id"), table=exp.Identifier(this=walk)
             ),
@@ -1453,10 +1447,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             hops = hop if hops is None else exp.Union(this=hops, expression=hop, distinct=False)
         assert hops is not None  # called with more than one branch built from these rels
         taken = exp.alias_(
-            exp.DPipe(
-                this=exp.DPipe(this=col("trail", "t"), expression=col("edge", "_hop")),
-                expression=exp.Literal.string("|"),
-            ),
+            concat(col("trail", "t"), col("edge", "_hop"), exp.Literal.string("|")),
             alias="trail",
         )
         step = (
@@ -1469,9 +1460,9 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
                 ),
                 taken,
             )
-            .from_(exp.alias_(exp.Table(this=exp.Identifier(this=cte_name)), alias="t"))
+            .from_(exp.alias_(exp.Table(this=exp.Identifier(this=cte_name)), alias="t", table=True))
             .join(
-                exp.alias_(exp.Subquery(this=hops), alias="_hop"),
+                exp.alias_(exp.Subquery(this=hops), alias="_hop", table=True),
                 on=exp.And(
                     this=exp.EQ(this=col("from_type", "_hop"), expression=col("cur_type", "t")),
                     expression=exp.EQ(this=col("from_id", "_hop"), expression=col("cur_id", "t")),
@@ -1670,15 +1661,12 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
                         alias="hops",
                     ),
                     exp.alias_(
-                        exp.DPipe(
-                            this=exp.DPipe(
-                                this=exp.Column(
-                                    this=exp.Identifier(this="trail"),
-                                    table=exp.Identifier(this="t"),
-                                ),
-                                expression=edge,
+                        concat(
+                            exp.Column(
+                                this=exp.Identifier(this="trail"), table=exp.Identifier(this="t")
                             ),
-                            expression=exp.Literal.string("|"),
+                            edge,
+                            exp.Literal.string("|"),
                         ),
                         alias="trail",
                     ),

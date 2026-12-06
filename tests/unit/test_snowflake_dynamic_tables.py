@@ -53,6 +53,14 @@ class _Pool:
     def has(self, source_id: str) -> bool:
         return source_id == SF
 
+    def bind_style(self, _source_id: str):
+        from provisa.transpiler.bind_style import PYFORMAT
+
+        return PYFORMAT  # the Snowflake connector's (SnowflakeDriver.bind_style)
+
+    def dialect_for(self, _source_id: str) -> str:
+        return "snowflake"
+
     @staticmethod
     def _rows(found: list[dict]) -> QueryResult:
         names = ["created_on", "name", "comment", "text"]

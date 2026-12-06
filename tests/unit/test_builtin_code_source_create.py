@@ -27,6 +27,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from provisa.compiler.naming import apply_sql_name
 from provisa.codesource import source as code_source
 from provisa.codesource import table as code_table
 from provisa.codesource import worker as w
@@ -122,7 +123,7 @@ async def test_an_openapi_source_saved_is_a_builtin_code_source_with_its_declare
     # The runtime serves it: prepared from the code its save wrote.
     ready = await code_source.prepare("pets-src", "openapi", mapping, saving.ctx)
     assert ready.content_hash == mapping["content_hash"]
-    assert ready.manifest.export("listPets") is not None
+    assert ready.manifest.export("list_pets") is not None
 
 
 async def test_a_graphql_remote_source_saved_is_a_builtin_code_source_with_its_declared_secret(
@@ -177,7 +178,7 @@ async def test_a_builtin_source_whose_code_was_changed_is_refused_by_both_hashes
 
 
 @pytest.mark.parametrize(
-    "table, inputs",
+    "operation, inputs",
     [
         ("listPets", {}),
         ("listPets", {"status": "sold"}),
@@ -190,16 +191,17 @@ async def test_an_openapi_sources_table_reads_the_rows_the_in_process_source_rea
     spec_file,
     api,  # noqa: F811 -- the imported fixture
     monkeypatch,
-    table,
+    operation,
     inputs,
 ):
+    table = apply_sql_name(operation)  # the name its table is registered under (REQ-2267)
     mapping: dict = {}
     assert await _save("pets-src", "openapi", mapping, str(spec_file)) is None
     _registered(monkeypatch, "pets-src", "openapi", mapping)
     ready = await code_source.prepare("pets-src", "openapi", mapping, saving.ctx)
     read = await code_table.read(None, _table(ready.manifest, table), inputs)
     columns = [f.name for f in ready.manifest.types[f"{table}Row"].fields]
-    existing = await _existing_rows(api.url, table, table, inputs)
+    existing = await _existing_rows(api.url, operation, table, inputs)
     assert existing, "the fixture answers rows"
     assert _project(read.rows, columns) == _project(existing, columns)
 

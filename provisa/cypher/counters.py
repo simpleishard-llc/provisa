@@ -147,9 +147,9 @@ def relationship_unread_warning(statement: str, reason: str) -> ServerWarning:
     )
 
 
-#: The surface's own governed write of one SQL statement: its columns, rows and the source's
-#: row count (None when the source reports none).
-SqlWrite = Callable[[str, list[Any]], Awaitable[tuple[list[str], list[list[Any]], int | None]]]
+#: The surface's own governed write of one statement (its tree, REQ-913, and its bound values):
+#: its columns, rows and the source's row count (None when the source reports none).
+SqlWrite = Callable[[Any, list[Any]], Awaitable[tuple[list[str], list[list[Any]], int | None]]]
 
 
 async def written_rows(
@@ -157,8 +157,8 @@ async def written_rows(
 ) -> tuple[list[str], list[list[Any]]]:
     """Run ``statement`` (a write's tree) through ``write`` and count ``per_row`` once per row
     it wrote: the source's row count, or the rows its RETURNING gave. A statement neither counts
-    is unknown. The tree is written as PostgreSQL SQL here, once, where it is sent (REQ-913)."""
-    columns, rows, rowcount = await write(statement.sql(dialect="postgres"), bound)
+    is unknown. The tree is what is sent (REQ-913): the pipeline governs it as it is."""
+    columns, rows, rowcount = await write(statement, bound)
     if rowcount is not None:
         n: int | None = rowcount
     elif statement.args.get("returning") is not None:

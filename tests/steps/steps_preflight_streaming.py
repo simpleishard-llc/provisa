@@ -29,6 +29,7 @@ from pytest_bdd import given, scenarios, then, when
 from provisa.federation.runtime import EngineCapability, UnsupportedCapabilityError
 from provisa.mv.preflight import CONTINUE, Decision, Verdict
 from provisa.mv.preflight_eval import evaluate_streams
+from tests.helpers import RendersTrees
 
 scenarios("../features/REQ-1165-preflight-streaming.feature")
 
@@ -47,7 +48,9 @@ class _Ctx(SimpleNamespace):
         return Verdict(Decision.QUARANTINE, reason)
 
 
-class _DuckEngine:
+class _DuckEngine(RendersTrees):
+    """A real DuckDB engine; its physical tree and rendering are :class:`RendersTrees` (REQ-913)."""
+
     dialect = "duckdb"
 
     def __init__(self, con, caps=frozenset({EngineCapability.ARROW_STREAM})):

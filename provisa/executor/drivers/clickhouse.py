@@ -293,29 +293,32 @@ class ClickHouseDriver(DirectDriver):  # REQ-986
             to_rows=lambda batch: opened[0].to_rows(batch),
         )
 
-    async def execute_arrow(self, sql: str, params: dict[str, Any] | None = None) -> Any:
-        """Run ``sql`` and return the result as a ``pyarrow.Table`` from ClickHouse's native Arrow
-        format -- no per-row Python objects (REQ-1865: a keyed row-materialize fetch lands
-        millions of rows columnar), converted as ``execute`` converts a result (REQ-2194): each
-        column holds what the row read gives of its ClickHouse type, a String whose bytes are not
-        UTF-8 as binary. ``params`` fill the statement's ``%(name)s`` placeholders through the
-        driver's own binding, which escapes each value for ClickHouse."""
+    async def execute_arrow(self, statement: BoundStatement) -> Any:
+        """Run ``statement`` (written for this driver, REQ-913) and return the result as a
+        ``pyarrow.Table`` from ClickHouse's native Arrow format -- no per-row Python objects
+        (REQ-1865: a keyed row-materialize fetch lands millions of rows columnar), converted as
+        ``execute`` converts a result (REQ-2194): each column holds what the row read gives of its
+        ClickHouse type, a String whose bytes are not UTF-8 as binary. Its values fill its
+        ``%(pN)s`` placeholders through the driver's own binding, which escapes each value for
+        ClickHouse."""
+        sql, params = _client_args(statement, self.bind_style)
         query_id = uuid.uuid4().hex
         with self._require_pool().connection(is_broken=_is_broken) as client:
             with request_deadline.cancel_on_deadline(lambda: self._kill_query(query_id)):
                 table, types, zone_of = _read_arrow(client, sql, params, query_id)
         return _converted(table, types, zone_of)
 
-    def iter_arrow_batches(self, sql: str) -> Iterator[Any]:
-        """Run fully formed ``sql`` and yield its result as Arrow record batches while the
-        server streams them (REQ-1915): one block is held at a time, each converted as
-        ``open_stream`` converts it (REQ-2194). The pooled client is kept for the life of the
-        iteration and returned when it ends or is closed."""
+    def iter_arrow_batches(self, statement: BoundStatement) -> Iterator[Any]:
+        """Run ``statement`` (written for this driver, REQ-913) and yield its result as Arrow
+        record batches while the server streams them (REQ-1915): one block is held at a time,
+        each converted as ``open_stream`` converts it (REQ-2194). The pooled client is kept for
+        the life of the iteration and returned when it ends or is closed."""
+        sql, params = _client_args(statement, self.bind_style)
         query_id = uuid.uuid4().hex
         with self._require_pool().connection(is_broken=_is_broken) as client:
             cursor = _ArrowStreamCursor(client)
             try:
-                cursor.execute(sql, None, query_id)
+                cursor.execute(sql, params, query_id)
                 while (batch := cursor.fetch_batch()) is not None:
                     yield batch
             finally:

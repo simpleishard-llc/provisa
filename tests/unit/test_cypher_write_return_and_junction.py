@@ -110,8 +110,9 @@ class _Surface:
         self.read_calls.append((cypher, params))
         return self.reads.pop(0)
 
-    async def write(self, sql: str, bound: list):
-        self.write_calls.append((sql, bound))
+    async def write(self, statement, bound: list):
+        # REQ-913: each write arrives as its tree, written here to compare with its SQL.
+        self.write_calls.append((statement.sql(dialect="postgres"), bound))
         return (*self.wrote, None)
 
 
@@ -268,8 +269,9 @@ class _Keys(_Surface):
         super().__init__(reads, ([], []))
         self.answers = list(wrote)
 
-    async def write(self, sql: str, bound: list):
-        self.write_calls.append((sql, bound))
+    async def write(self, statement, bound: list):
+        # REQ-913: each write arrives as its tree, written here to compare with its SQL.
+        self.write_calls.append((statement.sql(dialect="postgres"), bound))
         return (*self.answers.pop(0), None)
 
 

@@ -31,11 +31,12 @@ from provisa.executor.result import QueryResult
 from provisa.federation.runtime import EngineCapability, UnsupportedCapabilityError
 from provisa.mv.preflight import Decision
 from provisa.mv.preflight_eval import evaluate_streams, make_rows_evaluator, make_streams_evaluator
+from tests.helpers import RendersTrees
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 
-class _DuckEngine:
+class _DuckEngine(RendersTrees):
     """A real DuckDB engine shim: ``execute_engine`` runs the count probe; ``execute_engine_stream``
     hands back DuckDB's native lazy Arrow reader (``fetch_record_batch``) so nothing is materialized;
     ``supports`` / ``require`` advertise the declared capabilities."""

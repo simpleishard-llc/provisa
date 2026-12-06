@@ -1,0 +1,57 @@
+// Copyright (c) 2026 SimpleIsHard LLC
+// Canary: 9351bc1e-d37f-4ab3-bd87-2b421c240fd1
+//
+// This source code is licensed under the Business Source License 1.1
+// found in the LICENSE file in the root directory of this source tree.
+//
+// NOTICE: Use of this software for training artificial intelligence or
+// machine learning models is strictly prohibited without explicit written
+// permission from the copyright holder.
+
+// REQ-1319 (amended 2026-12-04): the Metrics page takes the navbar's Domains filter, and a metric's
+// detail states its domains, derived from the tables it reads; the page lays out at 1280 and 1900
+// wide, with nothing pushing it wider than the window.
+
+import type { Route } from "@playwright/test";
+import { test, expect } from "./coverage";
+
+test.describe.configure({ timeout: 180_000 });
+
+const METRIC = {
+  __typename: "MetricType",
+  name: "collected_across_domains",
+  expression: "SUM(orders.amount) - SUM(invoices.amount)",
+  datatype: "numeric",
+  description: "Booked revenue net of invoiced amounts",
+  aiContext: null,
+  visibleTo: null,
+  fromFact: null,
+  term: null,
+  dimensions: ["customers.region"],
+  domains: ["finance", "sales"],
+};
+
+for (const width of [1280, 1900]) {
+  test(`the Metrics page lays out at ${width}px`, async ({ page }, testInfo) => {
+    await page.route("**/admin/graphql", async (route: Route) => {
+      const op = (route.request().postDataJSON() as { operationName?: string } | null)
+        ?.operationName;
+      if (op === "MetricsQuery") return route.fulfill({ json: { data: { metrics: [METRIC] } } });
+      return route.continue();
+    });
+    await page.setViewportSize({ width, height: 1100 });
+    await page.goto(`/metrics?metric=${METRIC.name}`);
+    await expect(page.getByTestId("navbar-domain-trigger")).toBeVisible({ timeout: 90_000 });
+    await expect(page.getByTestId(`metric-domains-${METRIC.name}`)).toHaveText("finance, sales", {
+      timeout: 90_000,
+    });
+    await testInfo.attach(`metrics-domains-${width}.png`, {
+      body: await page.screenshot({ fullPage: true }),
+      contentType: "image/png",
+    });
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    expect(overflow, "page wider than the window").toBeLessThanOrEqual(0);
+  });
+}

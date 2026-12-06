@@ -505,6 +505,12 @@ def main(argv: list[str]) -> int:
     # REQ-2106: Provisa's services module, always present where the code runs, so code that
     # imports it is read as it runs (services/ beside this reader, readable in its sandbox).
     sys.path.insert(1, os.path.join(os.path.dirname(os.path.abspath(__file__)), "services"))
+    # REQ-2267: a built-in's code imports Provisa; its reader is named where the running provisa
+    # package is (provisa/codesource/builtin.py), ahead of site-packages so it is that provisa.
+    # A user's code source names none: nothing of Provisa's is on its path.
+    root = os.environ.get("PROVISA_PACKAGE_ROOT")
+    if root is not None:
+        sys.path.insert(2, root)
     # What the code prints while it is imported goes to stderr; the document is stdout's alone.
     out = os.dup(1)
     os.dup2(2, 1)

@@ -60,7 +60,7 @@ from provisa.entities.graph import (
 )
 from provisa.entities.sql_tree import and_all, col, delete, eq, in_list, lit, ordered, select
 from provisa.entities.plans import DeclaredEdges, EdgePlan, EntityPlan, GroundedColumn
-from provisa.entities.references import Link, reference_links
+from provisa.entities.references import Link, link_of, reference_links
 from provisa.entities.weights import NameWeight
 from provisa.entities.served import (
     ALIASES_TABLE,
@@ -658,12 +658,20 @@ async def read_links(store: EntityStore, entity_name: str, domains: list[str]) -
             _store_read(
                 store,
                 table,
-                ("source_table", "source_column", "raw_value", "hub_key", "score"),
+                (
+                    "source_table",
+                    "source_column",
+                    "raw_value",
+                    "hub_key",
+                    "score",
+                    "rung",
+                    "rung_key_space",
+                ),
                 and_all([_of_entity(entity_name), reference_links()]),
                 ("source_table", "raw_value"),
             )
         )
-        out.extend(Link(domain_id, t, c, raw, key, float(score)) for t, c, raw, key, score in rows)
+        out.extend(link_of(domain_id, row) for row in rows)
     return out
 
 

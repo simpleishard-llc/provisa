@@ -41,8 +41,11 @@ def visible_metrics(state: Any, role: str) -> list[Any]:
     acting = acting_roles(state, role)
     visible = [m for m in state.metrics.values() if any(r in m.visible_to for r in acting)]
     scope = current()
-    # REQ-2253: an AI-assisted call sees only the metrics whose every table is in the selection.
-    return visible if scope is None else metrics_within(visible, state.contexts[role], scope)
+    # REQ-2253: an AI-assisted call sees only the metrics whose every table is in the selection;
+    # a reference resolves in the whole registry, so one to a metric the role cannot see scopes.
+    if scope is None:
+        return visible
+    return metrics_within(visible, state.contexts[role], scope, state.metrics)
 
 
 def metric_sql(metric: str, dimensions: list[str], filters: str | None) -> str:

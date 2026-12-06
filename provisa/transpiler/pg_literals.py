@@ -35,6 +35,7 @@ import decimal
 import re
 
 import sqlglot.expressions as exp
+from provisa.pgcatalog_core.array_text import NotAnArrayLiteral, array_elements
 from provisa.transpiler.form_templates import decimal as decimal_type
 from provisa.transpiler.form_templates import fill
 
@@ -48,83 +49,6 @@ ROOM = _ROOM
 #: at a smaller scale (DECIMAL(38, 21) + DECIMAL(20, 1) at scale 19), where its own decimal
 #: arithmetic widens a literal's type of its digits alone to the type its answer needs.
 TIGHT = 0
-
-
-class _NotAnArrayLiteral(ValueError):
-    """The string is not array_in's text form of an array."""
-
-
-def array_elements(text: str) -> list:
-    """The elements of an array's text form (array_in), nested lists for its dimensions: each
-    element its own text, or None for an unquoted NULL."""
-    elements, end = _array(text, _skip_space(text, 0))
-    if _skip_space(text, end) != len(text):
-        raise _NotAnArrayLiteral(f"junk after the array in {text!r}")
-    return elements
-
-
-def _skip_space(text: str, i: int) -> int:
-    while i < len(text) and text[i].isspace():
-        i += 1
-    return i
-
-
-def _array(text: str, i: int) -> tuple[list, int]:
-    if i >= len(text) or text[i] != "{":
-        raise _NotAnArrayLiteral(f"no '{{' at {i} in {text!r}")
-    out: list = []
-    i = _skip_space(text, i + 1)
-    if i < len(text) and text[i] == "}":
-        return out, i + 1
-    while True:
-        i = _skip_space(text, i)
-        if i < len(text) and text[i] == "{":
-            element, i = _array(text, i)
-        else:
-            element, i = _element(text, i)
-        out.append(element)
-        i = _skip_space(text, i)
-        if i >= len(text):
-            raise _NotAnArrayLiteral(f"unterminated array in {text!r}")
-        if text[i] == "}":
-            return out, i + 1
-        if text[i] != ",":
-            raise _NotAnArrayLiteral(f"no ',' at {i} in {text!r}")
-        i += 1
-
-
-def _element(text: str, i: int) -> tuple[str | None, int]:
-    if i < len(text) and text[i] == '"':
-        chars: list[str] = []
-        i += 1
-        while i < len(text) and text[i] != '"':
-            if text[i] == "\\":
-                i += 1
-            if i >= len(text):
-                break
-            chars.append(text[i])
-            i += 1
-        if i >= len(text):
-            raise _NotAnArrayLiteral(f"unterminated quoted element in {text!r}")
-        return "".join(chars), i + 1
-    chars = []
-    escaped = False
-    while i < len(text) and text[i] not in ",}{":
-        if text[i] == "\\":
-            escaped = True
-            i += 1
-            if i >= len(text):
-                break
-        if text[i] == '"':
-            raise _NotAnArrayLiteral(f"a quote inside an unquoted element in {text!r}")
-        chars.append(text[i])
-        i += 1
-    element = "".join(chars).rstrip()
-    if not element:
-        raise _NotAnArrayLiteral(f"an empty element in {text!r}")
-    if not escaped and element.upper() == "NULL":
-        return None, i
-    return element, i
 
 
 def _as_array(elements: list) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]
@@ -259,7 +183,7 @@ def array_input(node: exp.Expression) -> exp.Expression:  # pyright: ignore[repo
         return node
     try:
         elements = array_elements(literal.this)
-    except _NotAnArrayLiteral:
+    except NotAnArrayLiteral:
         return node  # not an array's text form: the engine's cast reports it
     return exp.Cast(this=_as_array(elements), to=_of_depth(to, _depth(elements)))
 

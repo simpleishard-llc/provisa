@@ -30,7 +30,7 @@
       "contextHealth": "Zie in één oogopslag de gezondheid van de contextlaag en keur de termen goed die op beoordeling wachten.",
       "glossary": "Lees de goedgekeurde glossariumtermen, van A tot Z of per domein.",
       "ontology": "Bewerk de ontologie: de klassen, eigenschappen en concepten, en hoe ze op tabellen worden afgebeeld.",
-      "contextMetrics": "Lees de metrics die op het model zijn gedefinieerd. Metrics worden bewerkt onder Afgeleid.",
+      "contextMetrics": "Lees de metrics die op het model zijn gedefinieerd. Metrics worden bewerkt onder Data.",
       "contextTags": "Lees de tags en de objecten waarop elke tag is toegepast. Tags worden bewerkt onder Beheer.",
       "contextClassification": "Zie welke soorten data de profiler classificeert en waar elke soort is gevonden.",
       "contextSync": "Houd externe catalogi en systemen in de pas met Provisa, en zie wanneer elk ervan voor het laatst is bijgewerkt.",

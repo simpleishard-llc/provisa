@@ -127,6 +127,7 @@ def _state(*, streams=False):
     return SimpleNamespace(
         source_pools=SimpleNamespace(
             bind_style=lambda _sid: DOLLAR,
+            dialect_for=lambda _sid: "postgres",
             has=lambda _id: True,
             supports_stream=lambda _id: streams,
         ),

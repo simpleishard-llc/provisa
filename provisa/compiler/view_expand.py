@@ -471,9 +471,13 @@ class _Expansion:
         return tree
 
 
-def _statement(sql: str | exp.Expr, read: DialectType) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
+def statement_tree(
+    sql: str | exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    read: DialectType = "postgres",
+) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]  # REQ-913
     """The statement a caller hands over as text, read once here (:func:`parse_marked`); an
-    expression is taken as it is."""
+    expression is taken as it is. The one place a view stage reads a statement given as text: a
+    stage handed a tree reads none."""
     return sql if isinstance(sql, exp.Expr) else parse_marked(sql, read=read)
 
 
@@ -489,7 +493,7 @@ def read_views(
     :func:`expand_view_refs` replaces. ``views``, ``names`` and ``view_catalog`` as there."""
     every = view_sql_map if views is None else views
     resolver = _Resolver.of(view_sql_map, every, names, view_catalog)
-    return frozenset(view for _tbl, view in resolver.reads(_statement(sql, "postgres")))
+    return frozenset(view for _tbl, view in resolver.reads(statement_tree(sql)))
 
 
 def reads_view(  # REQ-135
@@ -511,7 +515,7 @@ def reads_view(  # REQ-135
         _unquoted_names((key,), names),
         view_catalog,
     )
-    return any(True for _ in resolver.reads(_statement(sql, "postgres")))
+    return any(True for _ in resolver.reads(statement_tree(sql)))
 
 
 def expand_view_tree(  # REQ-135
@@ -590,13 +594,38 @@ def expand_view_refs(  # REQ-135
         read: DialectType = READ
     else:
         read = "postgres"
-    tree = _statement(sql, read)
+    expanded = expanded_statement(
+        statement_tree(sql, read),
+        view_sql_map,
+        mark=mark,
+        views=views,
+        names=names,
+        view_catalog=view_catalog,
+    )
+    # A statement that reads no view is handed back as it came.
+    return sql if expanded is None else expanded.sql(dialect="postgres")
+
+
+def expanded_statement(  # REQ-135, REQ-913
+    tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    view_sql_map: Mapping[str, str | exp.Expr],  # pyright: ignore[reportPrivateImportUsage]
+    *,
+    mark: bool = False,
+    views: Collection[str] | None = None,
+    names: ViewNames | None = None,
+    view_catalog: str = VIEW_CATALOG,
+) -> exp.Expr | None:  # pyright: ignore[reportPrivateImportUsage]
+    """:func:`expand_view_refs` of a statement already read: ``tree`` changed in place and the
+    statement returned (a statement that is a view's reference alone is replaced), or None when
+    it reads no view of ``view_sql_map``. A statement expanded ``mark`` is read as the validator
+    reads it (``sql_validator.READ``), as :func:`expand_view_refs` reads its text."""
+    if not view_sql_map:
+        return None
     every = view_sql_map if views is None else views
     resolver = _Resolver.of(view_sql_map, every, names, view_catalog)
     expansion = _Expansion(view_sql_map, resolver, mark=mark)
     expanded = expansion.expand(tree, len(view_sql_map))
-    # A statement that reads no view is handed back as it came.
-    return expanded.sql(dialect="postgres") if expansion.reads else sql
+    return expanded if expansion.reads else None
 
 
 def expand_views(  # REQ-133, REQ-134, REQ-135, REQ-136

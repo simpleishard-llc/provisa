@@ -23,14 +23,15 @@ A mention is a link-table row in the table's columns (``build.LINK_COLUMNS``):
 * ``raw_value`` -- the text the mention is in: a row rule on the text's table admits the mention
   only where it admits that text, and a mask on the text's column masks it;
 * ``norm_value`` -- the words that matched, lowercased; ``score`` -- the mention's score;
-* ``role`` and ``match`` -- :data:`MENTION`, so no resolution reads it as an observation and no
+* ``role``, ``match`` and ``rung`` -- :data:`MENTION`, so no resolution reads it as an observation and no
   generated relationship joins it (REQ-2281 relates a table through its groundings' roles alone);
-  ``key_space`` and ``row_key`` are NULL: a mention is of a text, not of a resolved source row.
+  ``key_space``, ``row_key`` and ``rung_key_space`` are NULL: a mention is of a text, not of a
+  resolved source row, so no resolution rung (REQ-2281 amended 2026-12-04) resolved it.
 
 An item's mentions are replaced whole when it is scanned again.
 """
 
-# Requirements: REQ-2282
+# Requirements: REQ-2281, REQ-2282
 
 from __future__ import annotations
 
@@ -39,12 +40,11 @@ from dataclasses import dataclass
 
 from sqlglot import exp
 
-from provisa.entities.build import LINK_COLUMNS
+from provisa.entities.build import LINK_COLUMNS, link_table_statements
 from provisa.entities.sql_tree import (
     and_all,
     cast,
     col,
-    create_table,
     delete,
     eq,
     insert_values,
@@ -112,6 +112,8 @@ def link_rows(
                 None,
                 float(m.score),
                 MENTION,
+                MENTION,
+                None,
                 now,
             )
     return [seen[k] for k in sorted(seen)]
@@ -131,9 +133,9 @@ def store_statements(
 ) -> list[exp.Expr]:
     """Replace ``target``'s mentions in link table ``link_table`` with ``rows``, as PostgreSQL
     trees lowered to the store's dialect where they run (REQ-913). The table is created when it
-    does not stand."""
+    does not stand, and a standing one gains the columns it lacks (``link_table_statements``)."""
     out: list[exp.Expr] = [
-        create_table(link_table.copy(), LINK_COLUMNS),
+        *link_table_statements(link_table),
         delete(
             link_table.copy(),
             and_all(

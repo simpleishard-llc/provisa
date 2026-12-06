@@ -362,6 +362,12 @@ def create_table(table: exp.Table, columns: Iterable[tuple[str, str]]) -> exp.Cr
     return exp.Create(this=exp.Schema(this=table, expressions=defs), kind="TABLE", exists=True)
 
 
+def add_column(table: exp.Table, name: str, kind: str) -> exp.Alter:
+    """``ALTER TABLE table ADD COLUMN IF NOT EXISTS name TYPE``."""
+    added = exp.ColumnDef(this=exp.to_identifier(name), kind=typed(kind), exists=True)
+    return exp.Alter(this=table, kind="TABLE", actions=[added])
+
+
 def delete(table: exp.Table, where: exp.Expr | None = None) -> exp.Delete:
     statement = exp.Delete(this=table)
     if where is not None:

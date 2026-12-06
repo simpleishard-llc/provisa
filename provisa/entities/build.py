@@ -79,7 +79,13 @@ row, or a row alone in its hub row), ``name`` (reached through an equal normaliz
 the best name weight it shares), ``candidate`` (a name too common to merge, a scored candidate of
 another hub row holding it), ``fuzzy`` (a scored candidate of another hub row by Levenshtein
 similarity band) or ``unmatched``; a candidate never merges. A link an active exclusion names, and
-every link of an excluded hub row, is never written, so no refresh recreates them.
+every link of an excluded hub row, is never written, so no refresh recreates them. Beside its
+score each link records the rung that resolved its row (amended 2026-12-04, THE RUNG IS RECORDED):
+``locator`` (an identity relationship or a crosswalk, with its space), ``identifier`` (with its
+kind), ``key`` (an authoritative key, with its table) or ``name``, recorded by the stage that first
+resolved the row in the final pass; ``probabilistic`` for a scored candidate; ``unresolved`` for a
+row no rung resolved (alone in its hub row, or unmatched with no candidate). So an exact identifier
+match is told from an exact name match.
 
 COLUMN ALIASES (amended 2026-12-03). A column grounded as an alias holds aliases of the name in
 the same row: one per value of a text column, one per element of an array column, or the text split
@@ -128,6 +134,7 @@ from provisa.entities.blocking import effective_keys
 from provisa.entities.model import KEY_ROLE, Entity, EntityRefused
 from provisa.entities.normalize import effective_rules, normalize_expr
 from provisa.entities.sql_tree import (
+    add_column,
     aliased,
     and_all,
     asc,
@@ -282,8 +289,16 @@ LINK_COLUMNS: tuple[tuple[str, str], ...] = (
     ("row_key", "TEXT"),
     ("score", "DOUBLE PRECISION"),
     ("match", "TEXT"),
+    # REQ-2281 (amended 2026-12-04, THE RUNG IS RECORDED): the rung that resolved the row
+    # (:data:`RUNGS`), and the key space it resolved in: an identifier's kind, a row locator's
+    # space or an authoritative key's table; NULL for a name, probabilistic or unresolved rung.
+    ("rung", "TEXT"),
+    ("rung_key_space", "TEXT"),
     ("seen_at", "TIMESTAMP"),
 )
+#: REQ-2281 (amended 2026-12-04): the columns a link table gained after it was first built, each
+#: added where a standing table lacks it (V1: no migrations; an idempotent ADD COLUMN IF NOT EXISTS).
+LINK_ADDED_COLUMNS: tuple[tuple[str, str], ...] = (("rung", "TEXT"), ("rung_key_space", "TEXT"))
 HUB_COLUMNS: tuple[tuple[str, str], ...] = (
     ("hub_key", "TEXT"),
     ("display_name", "TEXT"),
@@ -376,11 +391,50 @@ ALIAS_COLUMNS: tuple[tuple[str, str], ...] = (
 RUNG_LOCATOR, RUNG_IDENTIFIER, RUNG_KEY, RUNG_NAME = 1, 3, 4, 5
 #: The rungs resolution climbs in order, each its own propagation (:class:`Resolution`).
 LADDER: tuple[int, ...] = (RUNG_LOCATOR, RUNG_IDENTIFIER, RUNG_NAME)
+#: REQ-2281 (amended 2026-12-04, THE RUNG IS RECORDED): a link's ``rung``, by the rung number.
+RUNGS: dict[int, str] = {
+    RUNG_LOCATOR: "locator",
+    RUNG_IDENTIFIER: "identifier",
+    RUNG_KEY: "key",
+    RUNG_NAME: "name",
+}
+#: A link's ``rung`` when a scored candidate put it there (rung 6: a fuzzy candidate, a name too
+#: common to merge, an unmatched row's best candidate), never a merge.
+RUNG_PROBABILISTIC = "probabilistic"
+#: A link's ``rung`` when no rung resolved its row: a row alone in its hub row, or a closed
+#: entity's unmatched row with no candidate ("A record alone in its group is unresolved").
+RUNG_UNRESOLVED = "unresolved"
 
+
+def _rung_name(rung: exp.Expr) -> exp.Expr:
+    """The ``rung`` (:data:`RUNGS`) of the rung number ``rung``."""
+    return case([(num(n), lit(name)) for n, name in sorted(RUNGS.items())], this=rung)
+
+
+#: REQ-2281 (amended 2026-12-04): the prefix of a hub row's label once a rung resolved it. It sorts
+#: after an authoritative key's or a vetoed row's pin ("0") and before every unresolved row's label
+#: ("1"), so a later rung only adds unresolved rows to a resolved hub row, never the reverse, and an
+#: unresolved row reaching two resolved hub rows on one rung joins the one with the least label.
+LADDER_PIN = "0~"
+#: The columns of a resolution's recorded rungs (``rr``): a row, its rung and its key space.
+_RUNG_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("row_key", "TEXT"),
+    ("rung", "TEXT"),
+    ("key_space", "TEXT"),
+)
 
 #: The most label-propagation rounds a resolution runs: a component whose labels still move after
 #: this many is refused by the entity's name, never left half-resolved.
 MAX_ROUNDS = 200
+
+
+def link_table_statements(table: exp.Table) -> list[exp.Expr]:
+    """Link table ``table`` created where it does not stand, and given every column it gained
+    since (:data:`LINK_ADDED_COLUMNS`) where it does."""
+    return [
+        create_table(table.copy(), LINK_COLUMNS),
+        *(add_column(table.copy(), n, k) for n, k in LINK_ADDED_COLUMNS),
+    ]
 
 
 def _transpile(sql: str | exp.Expr, dialect: str) -> str:
@@ -862,6 +916,7 @@ class Resolution:
         "nw",
         "rn",
         "pin",
+        "rr",
         "rk",
         "lab",
         "lab2",
@@ -959,8 +1014,10 @@ class Resolution:
             ],
             _node("o"),
         )
+        # Each node's key space (a name's is NULL): what a row's recorded rung names.
+        space = case([(_is("o.role", "name"), null_of("TEXT"))], c("o.key_space"))
         nodes = query(
-            [c("o.row_key"), _as(node, "node")],
+            [c("o.row_key"), _as(node, "node"), _as(space, "key_space")],
             self._t("obs", "o"),
             joins=[
                 join(
@@ -976,26 +1033,81 @@ class Resolution:
             create_as(
                 self._t("rn"),
                 query(
-                    [c("row_key"), c("node"), _as(_rung(c("node")), "rung")], derived(nodes, "n")
+                    [c("row_key"), c("node"), c("key_space"), _as(_rung(c("node")), "rung")],
+                    derived(nodes, "n"),
                 ),
             )
         )
         out.append(create_as(self._t("pin"), self._key_pins()))
+        out.extend(self._start_rungs())
         out.extend(self._start_rung())
         return out
 
+    def _start_rungs(self) -> list[exp.Expr]:
+        """REQ-2281 (amended 2026-12-04, THE RUNG IS RECORDED): the rows' recorded rungs (``rr``:
+        row, rung, key space) at a pass's start: each authoritative row, resolved by its key alone
+        (rung 4, its table the key space); every other row is recorded by the stage that first
+        resolves it (:meth:`_record_rungs`)."""
+        return [
+            drop(self._t("rr")),
+            create_as(
+                self._t("rr"),
+                query(
+                    [
+                        c("row_key"),
+                        _as(cast(lit(RUNGS[RUNG_KEY]), "TEXT"), "rung"),
+                        _as(func("min", c("key_space")), "key_space"),
+                    ],
+                    self._t("rn"),
+                    where=like(c("node"), "a|%"),
+                    group=[c("row_key")],
+                ),
+            ),
+        ]
+
+    def _record_rungs(self) -> list[exp.Expr]:
+        """After a stage's labels settle, before its rows are pinned: each row the stage resolves
+        and no earlier stage did, recorded with the stage's rung and the least key space of a node
+        it shares with another row of its label (a name's is NULL)."""
+        recorded = exists(
+            query([num(1)], self._t("rr", "x"), where=_by(("x.row_key", "l.row_key")))
+        )
+        newly = query(
+            [
+                c("l.row_key"),
+                lit(RUNGS[LADDER[self._stage]]),
+                func("min", c("r.key_space")),
+            ],
+            self._t("lab", "l"),
+            joins=[
+                join(self._t("rk", "r"), _by(("r.row_key", "l.row_key"))),
+                join(
+                    self._t("rk", "r2"),
+                    and_all([eq(c("r2.node"), c("r.node")), neq(c("r2.row_key"), c("r.row_key"))]),
+                ),
+                join(
+                    self._t("lab", "l2"), _by(("l2.row_key", "r2.row_key"), ("l2.label", "l.label"))
+                ),
+            ],
+            where=not_(recorded),
+            group=[c("l.row_key")],
+        )
+        return [insert(self._t("rr"), _RUNG_COLUMNS, newly)]
+
     def _start_rung(self) -> list[exp.Expr]:
         """The current stage's nodes (``rk``: the rows' nodes of its rung) and starting labels. A
-        label is "1" and a node, or "0" and a pinned row's values: a pin sorts before every node,
-        and a resolved row keeps its label. A hub key hashes the final label without that first
-        character (:meth:`_final_labels`)."""
+        label is "1" and a node, "0" and a pinned row's values (an authoritative key or a vetoed
+        row's identifiers), or ``LADDER_PIN`` and the label a rung resolved its hub row under: a
+        pin sorts before every node, so a row a later rung reaches a resolved hub row through joins
+        it, and a resolved row keeps its label. A hub key hashes the final label without that
+        first character (:meth:`_final_labels`)."""
         label = func("coalesce", c("p.label"), concat([lit("1"), func("min", c("r.node"))]))
         return [
             drop(self._t("rk")),
             create_as(
                 self._t("rk"),
                 query(
-                    _cs("row_key", "node"),
+                    _cs("row_key", "node", "key_space"),
                     self._t("rn"),
                     where=eq(c("rung"), num(LADDER[self._stage])),
                 ),
@@ -1018,12 +1130,18 @@ class Resolution:
         that label, so no later rung offers it to another hub row."""
         pinned = exists(query([num(1)], self._t("pin", "p"), where=_by(("p.row_key", "l.row_key"))))
         shared = query([c("label")], self._t("lab"), group=[c("label")], having=gt(count(), num(1)))
+        # REQ-2281 (amended 2026-12-04): a hub row a rung resolved is pinned under ``LADDER_PIN``.
+        resolved = case(
+            [(like(c("l.label"), "1%"), concat([lit(LADDER_PIN), _tail(c("l.label"))]))],
+            c("l.label"),
+        )
         newly = query(
-            _cs("l.row_key", "l.label"),
+            [c("l.row_key"), _as(resolved, "label")],
             self._t("lab", "l"),
             where=and_all([not_(pinned), in_query(c("l.label"), shared)]),
         )
         return [
+            *self._record_rungs(),
             drop(self._t("lab2")),
             create_as(
                 self._t("lab2"),
@@ -1047,13 +1165,21 @@ class Resolution:
             joins=[join(self._t("rn", "r"), _by(("r.row_key", "p.row_key")))],
             group=[c("p.label")],
         )
-        resolved = over(count(case([(like(c("grp"), "1%"), num(1))])), [c("least")])
+        pinned = LADDER_PIN + "%"
+        resolved = over(count(case([(like(c("grp"), pinned), num(1))])), [c("least")])
         label = case(
             [
-                (like(c("grp"), "0%"), c("grp")),
+                (like(c("grp"), pinned, negate=True), c("grp")),
                 (
                     gt(resolved, num(1)),
-                    concat([lit("1"), c("least"), lit("␟"), _tail(c("grp"))]),
+                    concat(
+                        [
+                            lit("1"),
+                            c("least"),
+                            lit("␟"),
+                            func("substring", c("grp"), num(len(LADDER_PIN) + 1)),
+                        ]
+                    ),
                 ),
             ],
             concat([lit("1"), c("least")]),
@@ -1392,6 +1518,7 @@ class Resolution:
             create_as(self._t("pair"), scored),
             drop(self._t("pin"), if_exists=False),
             create_as(self._t("pin"), pins),
+            *self._start_rungs(),
             *self._start_rung(),
         ]
 
@@ -1506,6 +1633,15 @@ class Resolution:
             [(or_all([gt(c("z.size"), num(1)), eq(c("s.authoritative"), num(1))]), boolean(True))],
             boolean(False),
         )
+        # REQ-2281 (amended 2026-12-04, THE RUNG IS RECORDED): a resolved row's rung is the one its
+        # stage recorded (``rr``); a row no rung resolved is unresolved. A resolved row with no
+        # recorded rung keeps a NULL rung, never a default: the build's tests refuse one.
+        rung = case(
+            [
+                (is_not_null(c("rr.rung")), c("rr.rung")),
+                (not_(paren(resolved.copy())), lit(RUNG_UNRESOLVED)),
+            ]
+        )
         minted = query(
             [
                 c("l.row_key"),
@@ -1513,11 +1649,14 @@ class Resolution:
                 _as(cast(score, "DOUBLE PRECISION"), "score"),
                 _as(match, "match"),
                 _as(resolved, "resolved"),
+                _as(rung, "rung"),
+                _as(c("rr.key_space"), "rung_key_space"),
             ],
             self._t("lab", "l"),
             joins=[
                 join(derived(strength, "s"), _by(("s.row_key", "l.row_key"))),
                 join(derived(sizes, "z"), _by(("z.label", "l.label"))),
+                join(self._t("rr", "rr"), _by(("rr.row_key", "l.row_key")), side="LEFT"),
             ],
             where=like(c("l.label"), "1r|%", negate=True),
         )
@@ -1538,6 +1677,10 @@ class Resolution:
                 _as(case([(like(c("nl.node"), "n|%"), num(0))], num(1)), "strong"),
                 _as(_rung(c("nl.node")), "rung"),
                 _as(c("w.score"), "name_score"),
+                _as(
+                    case([(_is("o.role", "name"), null_of("TEXT"))], c("o.key_space")),
+                    "rung_key_space",
+                ),
             ],
             self._t("obs", "o"),
             joins=[
@@ -1562,10 +1705,16 @@ class Resolution:
         )
         ranked = query(
             [
-                *_cs("row_key", "label", "strong", "name_score"),
+                *_cs("row_key", "label", "strong", "name_score", "rung", "rung_key_space"),
                 _as(
                     row_number(
-                        [c("row_key")], [asc(c("rung")), desc(c("name_score")), asc(c("label"))]
+                        [c("row_key")],
+                        [
+                            asc(c("rung")),
+                            desc(c("name_score")),
+                            asc(c("label")),
+                            asc(c("rung_key_space")),
+                        ],
                     ),
                     "rn",
                 ),
@@ -1583,6 +1732,8 @@ class Resolution:
                 ),
                 _as(case([(strong_one.copy(), lit("exact"))], lit("name")), "match"),
                 _as(boolean(True), "resolved"),
+                _as(_rung_name(c("rung")), "rung"),
+                c("rung_key_space"),
             ],
             derived(ranked, "b"),
             where=eq(c("rn"), num(1)),
@@ -1644,6 +1795,8 @@ class Resolution:
                 "o.row_key",
                 "r.score",
                 "r.match",
+                "r.rung",
+                "r.rung_key_space",
                 "o.seen_at",
                 "o.domain_id",
                 "o.canon_rank",
@@ -1659,7 +1812,7 @@ class Resolution:
         out.append(create_as(self._t("link"), linked))
         for d in self.domains:
             table = self.targets.link_table(d)
-            out.append(create_table(table.copy(), LINK_COLUMNS))
+            out.extend(link_table_statements(table))
             out.append(delete(table.copy(), _is("entity", e.name)))
             rows = query(names(LINK_COLUMNS), self._t("link"), where=_is("domain_id", d))
             out.append(insert(table.copy(), LINK_COLUMNS, rows))
@@ -1861,7 +2014,8 @@ class Resolution:
 
     def _candidate_link(self, hub: str, score: exp.Expr, match: str) -> list[exp.Expr]:
         """A link row's columns from link ``l``, with hub row ``hub``'s key, ``score`` and
-        ``match``."""
+        ``match``: a scored candidate, so its rung is probabilistic (REQ-2281 amended
+        2026-12-04)."""
         return [
             c("l.entity"),
             c(f"{hub}.hub_key"),
@@ -1877,6 +2031,8 @@ class Resolution:
             ),
             _as(cast(score, "DOUBLE PRECISION"), "score"),
             _as(lit(match), "match"),
+            _as(lit(RUNG_PROBABILISTIC), "rung"),
+            _as(null_of("TEXT"), "rung_key_space"),
             *_cs("l.seen_at", "l.domain_id"),
         ]
 
@@ -1984,6 +2140,14 @@ class Resolution:
                 ),
                 _as(cast(c("b.score"), "DOUBLE PRECISION"), "score"),
                 _as(lit("unmatched"), "match"),
+                _as(
+                    case(
+                        [(is_null(c("b.hub_key")), lit(RUNG_UNRESOLVED))],
+                        lit(RUNG_PROBABILISTIC),
+                    ),
+                    "rung",
+                ),
+                _as(null_of("TEXT"), "rung_key_space"),
                 *_cs("u.seen_at", "u.domain_id"),
             ],
             derived(rows(), "u"),

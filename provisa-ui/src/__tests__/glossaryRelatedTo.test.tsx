@@ -37,6 +37,7 @@ vi.mock("../api/glossary", async (importOriginal) => ({
   createGlossaryTerm: vi.fn(),
   addGlossaryEdge: vi.fn(),
   listTermTables: vi.fn(async () => []),
+  listClassTables: vi.fn(async () => []),
   fetchGlossaryFindings: vi.fn(async () => []),
 }));
 vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({

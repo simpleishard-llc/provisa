@@ -210,6 +210,38 @@ def test_an_engine_scan_streams_the_engines_own_reader(airport, main_loop):
     assert len(list(batches)) == 1
 
 
+def test_an_engine_scan_binds_the_plans_values(airport, main_loop, monkeypatch):
+    """REQ-913: an engine scan whose governed statement carries values runs the plan's physical
+    tree written for the engine's driver with them, never its text without them."""
+    import sqlglot
+
+    from provisa.transpiler.bind_style import BoundStatement
+
+    tree = sqlglot.parse_one("SELECT id FROM orders WHERE id > $1", read="postgres")
+    airport.plan = _plan(
+        airport.route.ENGINE,
+        physical_sql="SELECT id FROM orders WHERE id > $1",
+        engine_explain=None,
+    )
+    airport.plan.exec_params = [5]
+    airport.plan.physical_tree = tree
+    seen: list = []
+    bound = BoundStatement("SELECT id FROM orders WHERE id > ?", (5,), None)
+    airport.state.federation_engine.bound = lambda physical, values, wrap=None: (
+        seen.append((physical, list(values))) or bound
+    )
+    ran: list = []
+    reader = airport.reader
+    airport.state.federation_engine.execute_engine_stream = lambda statement: (
+        ran.append(statement) or (airport.engine_schema, reader)
+    )
+
+    governed_table_scan_stream(airport.state, "SELECT id FROM orders", "analyst")
+
+    assert seen == [(tree, [5])]
+    assert ran == [bound]
+
+
 def test_a_direct_scan_streams_through_the_sources_cursor(airport, main_loop):
     airport.plan = _plan(airport.route.DIRECT)
 

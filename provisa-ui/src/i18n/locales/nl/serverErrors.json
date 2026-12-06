@@ -112,7 +112,6 @@
       "missing_role_id": "role_id ontbreekt",
       "missing_x_provisa_role_header": "X-Provisa-Role-header ontbreekt",
       "missing_x_role_header": "X-Role-header ontbreekt",
-      "mixed_action_and_table_queries": "Actievelden kunnen niet worden gecombineerd met tabelquery's",
       "mixed_action_table_mutation": "Actievelden kunnen niet worden gecombineerd met tabelmutaties",
       "no_accessible_schema_for_role": "Geen toegankelijk schema voor rol",
       "no_api_endpoint_for_table": "Geen API-endpoint geregistreerd voor tabel '{{table}}'",
@@ -137,7 +136,7 @@
       "schema_cache_not_ready": "Schema-buildcache nog niet gereed",
       "sql_generation_failed": "Kon na 3 pogingen geen geldige SQL genereren: {{error}}",
       "table_not_found": "Tabel '{{table}}' niet gevonden",
-      "unknown_action_field": "Onbekend actieveld: '{{field}}'",
+      "unknown_command_field": "Onbekend opdrachtveld: '{{field}}'",
       "unknown_command": "Onbekende opdracht '{{name}}'",
       "write_not_admitted": "De rol '{{role}}' mag deze schrijfbewerking niet uitvoeren: een schrijfbewerking vereist het schrijfrecht, schrijftoegang tot elke kolom die wordt geschreven en rijen die het rijfilter van de rol toelaat.",
       "write_not_supported": "'{{table}}' accepteert geen {{operation}}: de bron kan het niet uitvoeren",
@@ -824,7 +823,7 @@
       "not_found": "Geen afgeleide rol van {{name}}"
     },
     "glossary": {
-      "term_is_property": "De term '{{term}}' heeft kolomverwijzingen ({{columns}}) en is dus een Eigenschap; hij kan geen tabel verankeren. Een term is een Klasse, verankerd in tabellen, of een Eigenschap, met kolomverwijzingen, nooit allebei.",
+      "term_is_property": "De term '{{term}}' bevat kolommen die niet de sleutel van de tabel zijn en geen verwijzing ernaar ({{columns}}), dus hij kan de tabel niet verankeren: die kolommen maken hem een Eigenschap.",
       "term_is_class": "De term '{{term}}' verankert tabellen ({{tables}}) en is dus een Klasse; hij kan geen kolomverwijzing hebben. Een term is een Klasse, verankerd in tabellen, of een Eigenschap, met kolomverwijzingen, nooit allebei.",
       "abstract_is_derived": "'Abstract' kan niet worden ingesteld: het volgt uit de verankering. Een term zonder kolomverwijzingen en zonder verankerde tabellen is een Concept.",
       "key_column_derived": "Deze kolom is een sleutel; hij volgt de klasse van zijn tabel. {{table}}.{{column}} blijft bij '{{class}}' en wordt niet met de hand verplaatst.",

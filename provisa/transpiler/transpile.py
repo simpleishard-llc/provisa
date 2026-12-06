@@ -25,6 +25,7 @@ from sqlglot.dialects.postgres import Postgres
 
 from provisa.core.pg_error import MARK, raising
 from provisa.transpiler import (
+    clickhouse_case_fold,
     function_macros,
     opengauss_bytea_like,
     opengauss_regexp,
@@ -38,6 +39,7 @@ from provisa.transpiler import (
     zoned_instants,
 )
 from provisa.transpiler.bind_style import BindStyle, BoundStatement, bound_text
+from provisa.transpiler import catalog_writers  # noqa: F401 -- the driver statements' writers
 from provisa.transpiler.metadata_server_forms import SERVER_FORM_RAISE
 from provisa.transpiler.native_json import resolve_native_json
 from provisa.transpiler.native_subtype import resolve_reads
@@ -2414,10 +2416,21 @@ class Lowered:  # REQ-913
     tree: exp.Expr
     dialect: str
     quote_identifiers: bool = False
+    #: A read of the engine's own catalog (its data dictionary: ``all_tables``, Snowflake's
+    #: ``information_schema``), whose names are written as their author wrote them: unquoted,
+    #: folded by the engine as its dictionary's names are, unless quoted. A dialect that quotes
+    #: every identifier (:func:`identifies`) would write ``"all_tables"``, which names no
+    #: dictionary view on an engine folding to upper case.
+    dictionary: bool = False
+
+    @property
+    def identify(self) -> bool:
+        """Whether every identifier is written quoted."""
+        return not self.dictionary and identifies(self.dialect, self.quote_identifiers)
 
     def text(self) -> str:
         """The statement written in its dialect, its parameters as the dialect writes them."""
-        return written(self.tree.copy(), self.dialect, quote_identifiers=self.quote_identifiers)
+        return _written(self.tree.copy(), self.dialect, self.identify)
 
     def bound(
         self,
@@ -2427,12 +2440,13 @@ class Lowered:  # REQ-913
         wrap: Callable[[exp.Expr], exp.Expr] | None = None,
     ) -> BoundStatement:
         """The statement written for a driver of ``style`` with ``values`` (``$1`` first),
-        ``wrap`` (a :mod:`bind_style` tree wrapper) applied first."""
+        ``wrap`` (a :mod:`bind_style` tree wrapper) applied first. For a ``TREE`` style it also
+        carries its own copy of the written tree (:attr:`BoundStatement.tree`), independent of
+        :attr:`tree`; the text is still written once, for the trace and the span."""
         tree = self.tree.copy()
         if wrap is not None:
             tree = wrap(tree)
-        identify = identifies(self.dialect, self.quote_identifiers)
-        bound = bound_text(tree, self.dialect, identify, style, values)
+        bound = bound_text(tree, self.dialect, self.identify, style, values)
         _traced(self.dialect, bound.text)
 
         def rerender(outer: Callable[[exp.Expr], exp.Expr]) -> BoundStatement:
@@ -2460,9 +2474,11 @@ def lowered_statement(
     generated: bool,
     engine_kind: str | None = None,
     json_build_object: bool = False,
+    dictionary: bool = False,
 ) -> Lowered:  # REQ-913
     """:func:`lowered` kept with what renders it (:class:`Lowered`). A tree ``pg_sql`` is this
-    call's and is changed in place."""
+    call's and is changed in place. ``dictionary``: a read of the engine's own catalog, its names
+    written as authored (:attr:`Lowered.dictionary`)."""
     tree = lowered(
         pg_sql,
         target_dialect,
@@ -2473,7 +2489,7 @@ def lowered_statement(
         engine_kind=engine_kind,
         json_build_object=json_build_object,
     )
-    return Lowered(tree, target_dialect, quote_identifiers)
+    return Lowered(tree, target_dialect, quote_identifiers, dictionary)
 
 
 def transpile_bound(
@@ -2717,6 +2733,10 @@ def _lowered(
     if target_dialect == "postgres":
         tree = pg_syntax.overlaps_restored(tree)
     tree = ported.restored(tree)
+    if target_dialect == "clickhouse":
+        # REQ-2236: last, so a lower() or upper() any step wrote folds every letter as PostgreSQL's
+        # does, in the form the ClickHouse product (engine_kind) runs.
+        tree = clickhouse_case_fold.folded(tree, engine_kind)
     if json_build_object:
         if target_dialect != "postgres":
             raise ValueError(f"json_build_object is PostgreSQL's; the target is {target_dialect}")

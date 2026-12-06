@@ -30,7 +30,7 @@
       "contextHealth": "Sehen Sie den Zustand der Kontextschicht auf einen Blick und genehmigen Sie die Begriffe, die auf Prüfung warten.",
       "glossary": "Lesen Sie die genehmigten Glossarbegriffe, von A bis Z oder nach Domäne.",
       "ontology": "Bearbeiten Sie die Ontologie: ihre Klassen, Eigenschaften und Konzepte und wie sie auf Tabellen abgebildet werden.",
-      "contextMetrics": "Lesen Sie die im Modell definierten Metriken. Metriken werden unter Abgeleitet bearbeitet.",
+      "contextMetrics": "Lesen Sie die im Modell definierten Metriken. Metriken werden unter Daten bearbeitet.",
       "contextTags": "Lesen Sie die Tags und die Objekte, denen jeder zugewiesen ist. Tags werden unter Admin bearbeitet.",
       "contextClassification": "Sehen Sie die Datenarten, die der Profiler klassifiziert, und wo jede Art erkannt wurde.",
       "contextSync": "Halten Sie externe Kataloge und Systeme mit Provisa synchron und sehen Sie, wann jedes zuletzt aktualisiert wurde.",

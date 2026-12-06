@@ -106,6 +106,7 @@ const METRICS: Metric[] = Array.from({ length: COUNT }, (_, i) => ({
   fromFact: "orders",
   term: null,
   dimensions: [],
+  domains: ["sales"],
 }));
 
 const TABLES: RegisteredTable[] = [
@@ -117,7 +118,9 @@ const TABLES: RegisteredTable[] = [
   }),
 ];
 
-vi.mock("../../context/AuthContext", () => ({ useAuth: () => ({ role: { id: "analyst" } }) }));
+vi.mock("../../context/AuthContext", () => ({
+  useAuth: () => ({ role: { id: "analyst" }, domainAccess: ["*"] }),
+}));
 
 vi.mock("../../hooks/useAdminQueries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../hooks/useAdminQueries")>()),

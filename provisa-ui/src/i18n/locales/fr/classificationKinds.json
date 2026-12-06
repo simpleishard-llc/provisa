@@ -69,7 +69,14 @@
       "country_code": "Code pays (ISO 3166)",
       "currency_code": "Code devise (ISO 4217)",
       "language_code": "Code langue (ISO 639)",
-      "city": "Ville du monde"
+      "city": "Ville du monde",
+      "guid": "GUID / UUID",
+      "street_name": "Nom de rue",
+      "street_address": "Adresse (numéro et rue)",
+      "postal_address": "Adresse postale",
+      "first_name": "Prénom",
+      "last_name": "Nom de famille",
+      "full_name": "Nom complet"
     },
     "test": {
       "us_ssn": "Neuf chiffres, écrits 123-45-6789 ou à la suite : la zone n'est jamais 000, 666 ni 900 à 999, le groupe jamais 00, le numéro de série jamais 0000.",
@@ -100,7 +107,14 @@
       "country_code": "Un code pays ISO 3166 de deux ou trois lettres.",
       "currency_code": "Un code devise ISO 4217 de trois lettres.",
       "language_code": "Un code langue ISO 639 de deux ou trois lettres.",
-      "city": "Le nom d'une ville de 15 000 habitants ou plus, de la liste fournie."
+      "city": "Le nom d'une ville de 15 000 habitants ou plus, de la liste fournie.",
+      "guid": "32 chiffres hexadécimaux en groupes 8-4-4-4-12 reliés par des tirets, en majuscules ou minuscules, accolades autour permises.",
+      "street_name": "Des mots nommant une rue sans numéro : un type de voie de la liste fournie (suffixes USPS et formes européennes courantes) à la fin, un mot de voie comme Rue ou Calle au début, ou un composé comme Hauptstraße.",
+      "street_address": "Un numéro avant ou après un nom de rue de la liste de types de voie fournie (12 Rue de Rivoli, Hauptstraße 5), un appartement, une suite ou une unité permis après.",
+      "postal_address": "Une adresse complète en une seule valeur : un numéro et une rue, puis après une virgule ou un saut de ligne un code postal (ZIP américain, formes britannique, canadienne, néerlandaise et de 4 à 6 chiffres) ou une ville de la liste fournie.",
+      "first_name": "Un prénom de la liste fournie, tiré de Wikidata dans toutes les langues qu'il recense.",
+      "last_name": "Un nom de famille de la liste fournie, tiré de Wikidata dans toutes les langues qu'il recense et des noms de famille du recensement américain de 2010.",
+      "full_name": "De deux à quatre mots de lettres, un prénom connu en premier et un nom de famille connu en dernier (ou le nom de famille en premier, suivi d'une virgule) ; un mot d'entreprise comme Inc, Ltd ou Bank, ou une valeur qui nomme aussi une rue, ne passe pas."
     },
     "noun": {
       "us_ssn": "un numéro de sécurité sociale américain",
@@ -131,7 +145,14 @@
       "country_code": "un code pays ISO 3166",
       "currency_code": "un code devise ISO 4217",
       "language_code": "un code langue ISO 639",
-      "city": "une ville du monde"
+      "city": "une ville du monde",
+      "guid": "un GUID",
+      "street_name": "un nom de rue",
+      "street_address": "une adresse (numéro et rue)",
+      "postal_address": "une adresse postale",
+      "first_name": "un prénom",
+      "last_name": "un nom de famille",
+      "full_name": "un nom complet"
     }
   }
 }

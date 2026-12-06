@@ -65,6 +65,8 @@ class BindStyle:
     written into the statement as a literal node of the dialect, and none is sent. ``own`` is set
     for an engine runtime that binds a parameter as its dialect writes it (``$1`` in DuckDB and
     PostgreSQL): each parameter is written by the dialect's own generator, the values a list.
+    ``tree`` is set for a driver that reads the statement as a tree (``TREE``): the statement it
+    gets carries a copy of the written tree (:attr:`BoundStatement.tree`) beside its values.
 
     The escapes are written only into a statement written with values: a driver runs a statement
     with none as its text, unformatted (:meth:`BoundStatement.args`)."""
@@ -79,6 +81,7 @@ class BindStyle:
     key: Callable[[int], str] = field(default=lambda n: f"p{n}", compare=False)
     inline: bool = False
     own: bool = False
+    tree: bool = False
 
 
 def _pyformat(n: int, _value: object) -> str:  # object-ok: any bound value
@@ -140,6 +143,10 @@ INLINE = BindStyle("inline", positional=False, placeholder=_dollar, inline=True)
 #: A native engine runtime (``NativeEngineBackend``): each parameter as the engine's dialect
 #: writes it, the values a list (``$1`` the first).
 DIALECT = BindStyle("dialect", positional=False, placeholder=_dollar, as_list=True, own=True)
+#: A driver that reads the statement as a tree (Qdrant): the statement's tree, each parameter a
+#: ``$N`` node, the values a list (``$1`` the first). Its text is the PostgreSQL ``$N`` render,
+#: for the trace and the span.
+TREE = BindStyle("tree", positional=False, placeholder=_dollar, as_list=True, tree=True)
 
 
 @functools.cache
@@ -176,6 +183,10 @@ class BoundStatement:
     rerender: Callable[[Callable[[exp.Expr], exp.Expr]], BoundStatement] | None = field(
         default=None, compare=False, repr=False
     )
+    #: For a ``TREE`` style: a copy of the statement's tree as written, each parameter an
+    #: ``exp.Parameter`` ``$N`` node whose value is ``values[N-1]``. The copy is this statement's
+    #: own, shared with no plan; None for every other style.
+    tree: exp.Expr | None = field(default=None, compare=False, repr=False)
 
     def wrapped(self, wrap: Callable[[exp.Expr], exp.Expr]) -> BoundStatement:
         """The statement written again from its tree inside ``wrap`` (a tree wrapper of this
@@ -201,7 +212,7 @@ class BoundStatement:
         the placeholders are put where the author left them."""
         if len(pieces) != len(values) + 1:
             raise ValueError(f"{len(values)} value(s) need {len(values) + 1} pieces of text")
-        if style.inline:
+        if style.inline or style.tree:
             raise TypeError(
                 f"a {style.name} driver is written for at the one render, from a statement's tree"
             )
@@ -235,6 +246,17 @@ class BoundStatement:
         if style.positional or style.as_list:
             return list(self.values)
         return {style.key(n): value for n, value in enumerate(self.values, start=1)}
+
+    def read_tree(self, style: BindStyle) -> tuple[exp.Expr, list[object] | None]:
+        """What a driver of a ``TREE`` style reads: the statement's tree and its values as a list
+        (None when it has none). A statement written in another style has no tree and is
+        refused."""
+        if self.tree is None or (self.values and self.style != style):
+            raise TypeError(
+                f"a statement written for {self.style.name if self.style else 'no'} binding "
+                f"was sent to a {style.name} driver"
+            )
+        return self.tree, (list(self.values) if self.values else None)
 
     def args(self, style: BindStyle) -> tuple[str] | tuple[str, list[object] | dict[str, object]]:
         """The arguments a driver of ``style`` runs the statement with: its text alone when it
@@ -637,6 +659,8 @@ def bound_text(
     """``tree`` written in ``dialect`` with its parameters in ``style``: the one render's bound
     form (``transpile._written``). The tree is the caller's and is written in place unless it
     still has a parent."""
+    # A tree-reading driver's copy, taken before the render writes the tree in place.
+    copy = tree.copy() if style.tree else None
     binding = _Binding(style, values, dialect)
     holder = _generator(binding, identify, tree)
     text = _statement_text(holder, tree, copy=tree.parent is not None)
@@ -651,4 +675,23 @@ def bound_text(
         return BoundStatement(text, tuple(ordered), style if ordered else None)
     if style.inline:
         return BoundStatement(text, (), None)  # the values are written into the text
-    return BoundStatement(text, binding.values, style if binding.values else None)
+    kept = None if copy is None else _parameter_nodes(copy)
+    return BoundStatement(text, binding.values, style if binding.values else None, tree=kept)
+
+
+def _parameter_nodes(tree: exp.Expr) -> exp.Expr:
+    """``tree`` (a copy, changed in place) with each numbered placeholder ``:N`` written as the
+    ``$N`` parameter node of its value. The render of the same statement (:class:`_Binding`) has
+    already refused a placeholder with no number or no value. A bare ``?`` is numbered by where the
+    render writes it, which the tree's own order does not give, so it is refused."""
+    for node in list(tree.find_all(exp.Placeholder)):
+        name = node.this
+        if not (isinstance(name, str) and name):
+            raise ParametersDoNotFit(
+                "a tree-reading driver takes numbered parameters; the statement holds a bare ?"
+            )
+        replacement = exp.Parameter(this=exp.Literal.number(int(name)))
+        if node is tree:
+            return replacement
+        node.replace(replacement)
+    return tree

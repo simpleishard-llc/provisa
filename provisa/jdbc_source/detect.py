@@ -27,11 +27,9 @@ Changing the dialect means pressing Detect again.
 
 from __future__ import annotations
 
-from provisa.transpiler.bind_style import BoundStatement
-
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from provisa.jdbc_source.settings import (
     AGGREGATE,
@@ -41,6 +39,9 @@ from provisa.jdbc_source.settings import (
     PREDICATE,
     backend,
 )
+
+if TYPE_CHECKING:
+    from provisa.transpiler.transpile import Lowered
 
 #: Each pushdown check: the statement, in PostgreSQL, and the rows it means.
 _CHECKS: dict[str, tuple[str, list[tuple]]] = {
@@ -83,23 +84,27 @@ class Check:
 
 def statement(capability: str, sql_dialect: str) -> str:
     """The check for capability, as the source's dialect writes it."""
-    return _written(_CHECKS[capability][0], sql_dialect)
+    return _lowered(_CHECKS[capability][0], sql_dialect).text()
 
 
-def _written(sql: str, sql_dialect: str) -> str:
-    """``sql``, a PostgreSQL statement, as the source's dialect writes it."""
+def _lowered(sql: str, sql_dialect: str) -> Lowered:
+    """``sql``, a PostgreSQL statement, lowered for the source's dialect through the one render
+    (REQ-913), the rows it makes read FROM the table a dialect requires (Oracle's dual)."""
     import sqlglot
     from sqlglot import exp
 
     import provisa.jdbc_source.dialect  # noqa: F401 -- registers "ansi"
+    from provisa.transpiler.transpile import lowered_statement
 
+    # REQ-913: the check as authored, read once where it is authored.
     tree = sqlglot.parse_one(sql, read="postgres")
     table = _FROM_REQUIRED.get(sql_dialect)
     if table is not None:
         for select in tree.find_all(exp.Select):
             if select.args.get("from_") is None:
                 select.from_(table, copy=False)
-    return tree.sql(dialect=sql_dialect)
+    # ``dual`` is a dictionary name, written as authored.
+    return lowered_statement(tree, sql_dialect, generated=False, dictionary=True)
 
 
 def _plain(value: Any) -> Any:
@@ -156,7 +161,7 @@ async def detect(hints: dict[str, str], user: str, password: str, engine: Any) -
         if not failure:
             try:
                 await driver.execute(
-                    BoundStatement.native(_written(_ANSWERS, settings.sql_dialect))
+                    _lowered(_ANSWERS, settings.sql_dialect).bound(driver.bind_style, ())
                 )
             except Exception as exc:  # noqa: BLE001 -- the source's own error is the reason
                 attach_failure = _reason(exc)
@@ -166,8 +171,8 @@ async def detect(hints: dict[str, str], user: str, password: str, engine: Any) -
             reason = failure
             if not failure:
                 try:
-                    sql = statement(capability, settings.sql_dialect)
-                    rows = (await driver.execute(BoundStatement.native(sql))).rows
+                    lowered = _lowered(_CHECKS[capability][0], settings.sql_dialect)
+                    rows = (await driver.execute(lowered.bound(driver.bind_style, ()))).rows
                 except Exception as exc:  # noqa: BLE001 -- the source's own error is the reason
                     reason = _reason(exc)
             checks.append(_check_rows(capability, rows, reason))

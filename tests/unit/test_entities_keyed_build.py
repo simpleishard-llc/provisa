@@ -185,3 +185,13 @@ def test_rung_4_authoritative_rows_are_never_fuzzy_candidates_and_link_by_the_ea
     assert [r[3:] for r in _links(con, "support", entity="inquiry")] == [
         (_key(con, "2"), 1.0, "exact")
     ]
+
+
+def test_an_authoritative_row_records_the_key_rung_naming_its_table(con):
+    # REQ-2281 (amended 2026-12-04): an authoritative record is resolved by its key alone, even
+    # where another authoritative row shares its name.
+    _refresh(con, [KEY, SUBJECT], entity=INQUIRY)
+    rungs = con.execute(
+        "SELECT DISTINCT rung, rung_key_space FROM \"links_store\" WHERE entity = 'inquiry'"
+    ).fetchall()
+    assert rungs == [("key", "inquiries")]

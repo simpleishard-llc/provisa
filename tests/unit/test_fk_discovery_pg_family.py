@@ -27,6 +27,7 @@ import pytest
 
 from provisa.discovery import fk_introspect as fk
 from provisa.transpiler.bind_style import DOLLAR, BoundStatement
+from provisa.transpiler.catalog_read import catalog_statement
 
 
 class _DuckDriver:
@@ -46,8 +47,9 @@ class _DuckDriver:
         self.closed = True
 
 
-def _keys_of(pieces: tuple[str, ...], schema: str, table: str) -> BoundStatement:
-    return BoundStatement.authored(pieces, (schema, table), DOLLAR)
+def _keys_of(sql: str, schema: str, table: str) -> BoundStatement:
+    # REQ-913: authored in PostgreSQL SQL and written for DuckDB's client, as the driver seam is.
+    return catalog_statement(sql, "duckdb", DOLLAR, (schema, table))
 
 
 @pytest.fixture

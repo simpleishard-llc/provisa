@@ -111,6 +111,9 @@ class Binds:
     def bind_style(self, _source_id: str) -> BindStyle:
         return self._binds_style
 
+    def dialect_for(self, _source_id: str) -> str:
+        return self._binds_dialect
+
     def lowered(self, _source_id: str, pg_sql: Any) -> Any:  # noqa: ANN401 -- a Lowered
         return lowered_statement(pg_sql, self._binds_dialect, generated=False)
 

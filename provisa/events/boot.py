@@ -23,6 +23,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from provisa.core.change_signal import is_poll, is_push
@@ -340,7 +341,8 @@ def specs_from_config(
     subscribers_of: Callable[[str, str], list[str]] | None = None,
     calendar_registry: Any | None = None,
     freshness_of: Callable[[str], Any] | None = None,
-    mv_bitemporal_append: Callable[[Any], Callable[[str | None], Any]] | None = None,
+    mv_bitemporal_append: Callable[[Any], Callable[[datetime | None], Awaitable[Any]]]
+    | None = None,
     replica_build: Callable[[tuple[str, str, str]], Any] | None = None,
     write_lock: Callable[[tuple[str, str, str]], Any] | None = None,
     expected_events_of: Callable[[Any], list[str]] | None = None,

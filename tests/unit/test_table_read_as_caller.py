@@ -27,6 +27,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from tests.sql_text import entry_parts
 from provisa.api.admin import table_read
 from provisa.api.errors import ApiError
 from provisa.api.role_surface import role_surface
@@ -589,7 +590,8 @@ async def test_a_withdrawn_view_is_expanded_for_its_stewards_read_alone(
 
     seen: list = []
 
-    async def _govern(sql, role_id, **kw):
+    async def _govern(statement, role_id, **kw):
+        sql, _ = entry_parts(statement)
         seen.append((sql, kw["state"]))
         return "the plan"
 

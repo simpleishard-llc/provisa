@@ -9,11 +9,13 @@
 # permission from the copyright holder.
 
 """The realcustomers demo's setup client (setup.yaml; scripts/run_demo_setup.py runs it against the
-server the setup is run on): builds the customer and document entities.
+server the setup is run on): builds the customer and document entities, then the entity graph's
+edges (the GLEIF parents' CHILD_OF hierarchy between customers).
 
 Each entity is the entity block of its term in config.yaml (REQ-2281, amended 2026-12-03: an entity
 is a property of its term), written into the store as the config loads; this client asks the server
-to build each one and checks it built.
+to build each one and checks it built. An entity's own refresh builds its hub and links; the edges
+between hub rows are the entity graph's, refreshed once every entity is built.
 
 Environment: PROVISA_URL (the server, from run_demo_setup.py).
 """
@@ -51,10 +53,18 @@ def build(client: httpx.Client, entity: str) -> None:
     print(f"entity {entity}: built", flush=True)
 
 
+def build_edges(client: httpx.Client) -> None:
+    built = _ok(client.post("/admin/entity-graph/refresh"), "refresh the entity graph")
+    if built["scan"]["state"] != "built":
+        raise SystemExit(f"refresh the entity graph: {built}")
+    print(f"entity edges: built in {', '.join(built['scan']['domains'])}", flush=True)
+
+
 def main() -> int:
     with httpx.Client(base_url=URL, headers=ADMIN, timeout=600) as client:
         for entity in entities():
             build(client, entity)
+        build_edges(client)
     return 0
 
 

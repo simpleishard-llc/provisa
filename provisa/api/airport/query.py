@@ -333,8 +333,11 @@ def _declared_engine_stream(state: AppState, plan) -> tuple[pa.Schema, Iterator[
     it (REQ-1961, ``runtime_support.declared_arrow_stream``) — the one both the scan and its
     schema-only probe open, so what is advertised is what is streamed."""
     from provisa.federation.runtime_support import declared_arrow_stream
+    from provisa.pgwire._pipeline import engine_statement
 
-    schema, batch_gen = state.federation_engine.execute_engine_stream(plan.physical_sql)
+    # REQ-913: the plan's statement written for the engine's driver with the plan's values.
+    engine = state.federation_engine
+    schema, batch_gen = engine.execute_engine_stream(engine_statement(plan, engine))
     kept = plan.result_shape
     return declared_arrow_stream(schema, batch_gen, None if kept is None else kept.now())
 

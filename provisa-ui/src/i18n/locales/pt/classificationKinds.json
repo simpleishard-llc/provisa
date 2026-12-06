@@ -69,7 +69,14 @@
       "country_code": "Código de país (ISO 3166)",
       "currency_code": "Código de moeda (ISO 4217)",
       "language_code": "Código de idioma (ISO 639)",
-      "city": "Cidade do mundo"
+      "city": "Cidade do mundo",
+      "guid": "GUID / UUID",
+      "street_name": "Nome de rua",
+      "street_address": "Endereço (rua e número)",
+      "postal_address": "Endereço postal",
+      "first_name": "Nome próprio",
+      "last_name": "Sobrenome",
+      "full_name": "Nome completo"
     },
     "test": {
       "us_ssn": "Nove dígitos, escritos 123-45-6789 ou seguidos: a área nunca é 000, 666 ou 900 a 999, o grupo nunca 00, o número de série nunca 0000.",
@@ -100,7 +107,14 @@
       "country_code": "Um código de país ISO 3166 de duas ou três letras.",
       "currency_code": "Um código de moeda ISO 4217 de três letras.",
       "language_code": "Um código de idioma ISO 639 de duas ou três letras.",
-      "city": "O nome de uma cidade com 15.000 habitantes ou mais, da lista incluída."
+      "city": "O nome de uma cidade com 15.000 habitantes ou mais, da lista incluída.",
+      "guid": "32 dígitos hexadecimais em grupos 8-4-4-4-12 unidos por hífens, em maiúsculas ou minúsculas, com chaves opcionais ao redor.",
+      "street_name": "Palavras que nomeiam uma rua sem número: um tipo de logradouro da lista incluída (sufixos do USPS e as formas europeias comuns) no fim, uma palavra de logradouro como Rue ou Calle no início, ou um composto como Hauptstraße.",
+      "street_address": "Um número antes ou depois de um nome de rua da lista de tipos de logradouro incluída (12 Rue de Rivoli, Hauptstraße 5), com apartamento, sala ou unidade opcional depois.",
+      "postal_address": "Um endereço completo em um só valor: rua e número e, após uma vírgula ou quebra de linha, um código postal (ZIP dos EUA, formas britânica, canadense, holandesa e de 4 a 6 dígitos) ou uma cidade da lista incluída.",
+      "first_name": "Um nome próprio da lista incluída, extraído do Wikidata em todos os idiomas que ele registra.",
+      "last_name": "Um sobrenome da lista incluída, extraído do Wikidata em todos os idiomas que ele registra e dos sobrenomes do censo dos EUA de 2010.",
+      "full_name": "De duas a quatro palavras de letras, um nome próprio conhecido primeiro e um sobrenome conhecido por último (ou o sobrenome primeiro, seguido de uma vírgula); uma palavra de empresa como Inc, Ltd ou Bank, ou um valor que também nomeia uma rua, não passa."
     },
     "noun": {
       "us_ssn": "um número de seguro social dos EUA",
@@ -131,7 +145,14 @@
       "country_code": "um código de país ISO 3166",
       "currency_code": "um código de moeda ISO 4217",
       "language_code": "um código de idioma ISO 639",
-      "city": "uma cidade do mundo"
+      "city": "uma cidade do mundo",
+      "guid": "um GUID",
+      "street_name": "um nome de rua",
+      "street_address": "um endereço com rua e número",
+      "postal_address": "um endereço postal",
+      "first_name": "um nome próprio",
+      "last_name": "um sobrenome",
+      "full_name": "um nome completo"
     }
   }
 }

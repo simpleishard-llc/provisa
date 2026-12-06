@@ -27,6 +27,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from tests.helpers import RendersTrees
+from tests.sql_text import entry_statement
 from tests.unit.test_governed_sql_engine_internals import _state as gov_state
 
 pytestmark = pytest.mark.asyncio
@@ -96,7 +97,7 @@ async def test_a_role_without_meta_reading_a_source_with_no_connection_never_rea
     # The statement Cypher's translator produces for MATCH (o:Orders) RETURN o.id, governed as
     # the Cypher router governs it: with no connection to its source here, the engine reads it.
     plan = await _govern_and_route_compiled(
-        'SELECT "o"."id" FROM "sales"."orders" AS "o"',
+        entry_statement('SELECT "o"."id" FROM "sales"."orders" AS "o"'),
         "analyst",
         state=state,
         cache_hint=NO_CACHE_HINT,

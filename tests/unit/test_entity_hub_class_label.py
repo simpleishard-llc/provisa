@@ -49,6 +49,7 @@ _DECLARED = [
         "data_type": "varchar",
         "role": "name",
         "key_space": None,
+        "owned": False,
     }
 ]
 
@@ -179,3 +180,18 @@ def test_a_walk_to_the_hub_returns_the_hubs_columns(label_map, class_first):
     assert "_source_table" not in sql, sql
     assert "'Entities:Customer'" in sql, sql
     assert "'Ontology:Customer'" not in sql, sql
+
+
+def test_the_link_table_serves_the_rung_on_graphql_and_cypher(label_map):
+    # REQ-2281 (amended 2026-12-04, THE RUNG IS RECORDED): each link's rung and the key space it
+    # resolved in are columns of its domain's link table: a GraphQL type's fields, and properties
+    # of the Cypher relationship that walks through it.
+    import provisa.api.app as appmod
+    from provisa.api.role_surface import role_surface
+
+    (walk,) = [r for k, r in label_map.relationships.items() if k.startswith("IS_CUSTOMER::")]
+    assert walk.via is not None
+    assert {"rung": "rung", "rungKeySpace": "rung_key_space"}.items() <= walk.via.attributes.items()
+    schema = role_surface(appmod.state, _ROLE).schema
+    (links,) = [t for name, t in schema.type_map.items() if name.endswith("SalesEntityLinks")]
+    assert {"rung", "rungKeySpace"} <= set(links.fields)

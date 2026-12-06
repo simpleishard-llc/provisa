@@ -35,7 +35,7 @@ import sqlglot
 from provisa.cache.values_cte import InlineRows, build_values_ctes_sql
 from provisa.compiler.compiled_query_cache import CompiledQueryCache
 from provisa.compiler.nf_extractor import read_base
-from tests.sql_text import bind_parameters
+from tests.sql_text import entry_statement, bind_parameters
 from provisa.compiler.sql_gen import CompilationContext
 from provisa.compiler.sql_types import TableMeta
 from provisa.core.parameter_binding import (
@@ -573,7 +573,7 @@ async def _compiled(sql: str, state) -> None:
     from provisa.pgwire import _pipeline
 
     await _pipeline._govern_and_route_compiled(
-        sql, "analyst", state=state, cache_hint=NO_CACHE_HINT, sdl_joins=True
+        entry_statement(sql), "analyst", state=state, cache_hint=NO_CACHE_HINT, sdl_joins=True
     )
 
 

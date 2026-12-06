@@ -1,0 +1,8 @@
+{
+  "sqlConvert": {
+    "title": "Convertir en API",
+    "converting": "Conversion de l’instruction…",
+    "open": "Ouvrir dans {{surface}}",
+    "noEquivalent": "Aucun équivalent en {{surface}}. Cette partie de l’instruction n’en a pas :"
+  }
+}

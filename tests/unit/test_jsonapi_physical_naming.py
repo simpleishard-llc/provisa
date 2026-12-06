@@ -177,13 +177,12 @@ def client(monkeypatch):
     state.source_dialects = {"pet-store-sqlite": "sqlite"}
 
     async def _fake_govern(
-        sql,
+        statement,
         role_id,
-        exec_params=None,
+        *,
         state=None,
         deliver=None,
         buffered=False,
-        *,
         cache_hint,
         serve_cached,
         sdl_joins,
@@ -191,7 +190,7 @@ def client(monkeypatch):
         # JSON:API compiles a generated GraphQL document: its joins are the SDL's.
         assert sdl_joins is True
         assert serve_cached is True  # REQ-544: an opted-in read is served from the cache
-        return SimpleNamespace(_is_count="COUNT(*)" in sql)
+        return SimpleNamespace(_is_count="COUNT(*)" in statement.text)
 
     async def _fake_execute(plan, state):
         result = MagicMock()

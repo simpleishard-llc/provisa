@@ -31,8 +31,6 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
-from provisa.transpiler.bind_style import BoundStatement
-
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
@@ -220,10 +218,14 @@ async def source_max_watermark(state: Any, engine: Any, source: Any, table: Any)
     wm = table.watermark_column
     if not wm:
         raise ValueError(f"table {table.table_name!r}: delta needs watermark_column")
-    src = f'"{table.schema_name}"."{table.table_name}"'
-    result = await engine.execute_native(
-        state.source_pools, source.id, BoundStatement.native(f'SELECT MAX("{wm}") FROM {src}')
+    import sqlglot.expressions as exp
+
+    # REQ-913: built as a tree, lowered for the source and written for its driver (no values).
+    select = exp.select(exp.Max(this=exp.column(wm, quoted=True))).from_(
+        exp.table_(table.table_name, db=table.schema_name, quoted=True)
     )
+    pools = state.source_pools
+    result = await engine.execute_native(pools, source.id, pools.bound(source.id, select, []))
     if not result.rows or result.rows[0][0] is None:
         return None
     return result.rows[0][0]

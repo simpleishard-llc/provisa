@@ -166,7 +166,7 @@ PAGES: dict[str, PollyPage] = {
         "source_registration), with the Sources page's checks; a credential is never given as a "
         "value: their secrets argument is a JSON object giving each secret field of the type as "
         "a secret reference, ${secret:NAME} (an organization secret) or ${env:NAME} "
-        '({"password": "${secret:PG_PASSWORD}"}), and a secret field given in settings is '
+        '({"password": "${secret:NAME}"}), and a secret field given in settings is '
         "refused; "
         "provisa.register_table, provisa.update_table and provisa.remove_table register, change "
         "and remove a table as the caller (who needs table_registration), with the Register "
@@ -280,7 +280,9 @@ PAGES: dict[str, PollyPage] = {
         "entities-intro, entities-filter, entities-split): the list entities-table, one row "
         "entity-row-<name> per entity with its definition, owner, feeding domains and tables and "
         "its last scan entity-scan-<name>; a row opens its panel entity-detail-<name>, on four "
-        "tabs. Overview (entity-tab-overview) "
+        "tabs (an entity the store refuses shows its refusal in entity-detail-error-<name> in "
+        "place of the panel, and a failed action in the panel shows entity-problem-<name>). "
+        "Overview (entity-tab-overview) "
         "shows entity-read-<name> (its term entity-term-<name>, linking to the term, disclosure, "
         "survivorship, closed, owner). Sources (entity-tab-sources): entity-groundings, "
         "each grounding entity-grounding-<table id>.<column> with its role (name, identifier, "
@@ -294,6 +296,8 @@ PAGES: dict[str, PollyPage] = {
         "limit); entity-exclusions-section (entity-exclusions, entity-reverse-<id> opening "
         "entity-reverse-form, whose reason is required, and entity-reverse-submit). References "
         "(entity-tab-references): entity-references, by domain entity-references-<domain>, "
+        "each column's link count and the resolution rungs its links were made on "
+        "entity-reference-rungs-<domain>.<table>.<column>, "
         "with entity-hidden-references; and "
         "entity-edges, the entity's edges, read only: entity-edge-<id> each with "
         "entity-edge-relationship-<id> linking to the relationship that states it (none: "
@@ -398,6 +402,40 @@ TAG_CONTROLS = (
     "edit is a proposal the user confirms before it is written: through the form (its Save waits "
     "for their yes) or with assign_tag, unassign_tag, cite_tag_assignment, "
     "uncite_tag_assignment, cite_tag_definition or uncite_tag_definition."
+)
+
+
+# How Polly reads the catalog and the ontology: through the provisa.* catalog commands' tools and
+# the meta and ontology system schemas, never information_schema, which run_sql refuses (V006: not
+# a registered table) -- a maintainer's "tag the technical terms' columns" turn read it and ended.
+CATALOG_READS = (
+    "READING THE CATALOG AND THE ONTOLOGY: there is no information_schema, and run_sql refuses it "
+    "as an unregistered relation. Schemas, tables and columns are read with list_schemas, "
+    "list_tables and describe_table (the provisa.list_schemas, provisa.list_tables and "
+    "provisa.describe_table catalog commands), and found with search_catalog. Glossary terms are "
+    "read with list_glossary_terms (id, name, status, grounding, ref_count). A term's grounded "
+    "columns are read with run_sql over the ontology system schema: "
+    "SELECT term_id, table_id, column_name, schema_name, table_name FROM ontology._term_refs "
+    "(add WHERE term_id IN (...)), ontology._terms has each term's id and name, and "
+    "meta.effective_column_tags lists the tags each column already carries (table_id, "
+    "column_name, tag_id, via). A column's tag key is column:<table_id>:<column_name>, built from "
+    "those rows."
+)
+
+# REQ-1387 (THE TECHNICAL TAG EXCLUDES): tagging columns technical on the terms Polly judges
+# technical -- a judgment the person confirms before any tag edit is proposed.
+TECHNICAL_TAGS = (
+    "TAGGING TECHNICAL COLUMNS: the technical tag (tag id technical, columns only) marks a column "
+    "as plumbing with no business meaning; it excludes the column from the ontology, so the "
+    "column's term ref is dropped. Asked to tag the columns of the terms you judge technical: "
+    "read the terms (list_glossary_terms) and their grounded columns (ontology._term_refs, "
+    "above), skip columns meta.effective_column_tags shows already tagged technical, then list "
+    "the terms you judge technical with each one's columns and ask the user to confirm the list "
+    "(present_choice, mode='yes_no', the list in its question). On their yes, call assign_tag "
+    "once per column with object_kind 'column', object_key column:<table_id>:<column_name> and "
+    "tag_id 'technical' -- each is a proposal the user confirms, so ask nothing more -- and "
+    "report each column tagged, and each refused with its reason. On their no, tag nothing and "
+    "ask which terms they mean."
 )
 
 

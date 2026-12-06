@@ -1134,9 +1134,8 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
 
             try:
                 agg_plan = await _govern_and_route_compiled(
-                    agg_compiled.sql,
+                    agg_compiled.pipeline_statement(),
                     role_id,
-                    exec_params=agg_compiled.params or None,
                     state=state,
                     cache_hint=cache_hint,
                     serve_cached=True,
@@ -1263,9 +1262,8 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
 
         try:
             plan = await _govern_and_route_compiled(
-                compiled.sql,
+                compiled.pipeline_statement(),
                 role_id,
-                exec_params=compiled.params or None,
                 state=state,
                 deliver=delivery,
                 buffered=True,  # REQ-1224: buffered transport — terminal auto-thresholds inline vs CTAS
@@ -1317,12 +1315,10 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
                 return _jsonapi_error_response(400, "Bad Request", str(e))
             if not count_compiled:
                 return _jsonapi_error_response(400, "Bad Request", "Count compilation failed")
-            count_sql = f"SELECT COUNT(*) AS total FROM ({count_compiled[0].sql}) AS _provisa_count"
             try:
                 count_plan = await _govern_and_route_compiled(
-                    count_sql,
+                    count_compiled[0].count_statement(),
                     role_id,
-                    exec_params=count_compiled[0].params or None,
                     state=state,
                     cache_hint=cache_hint,
                     serve_cached=True,

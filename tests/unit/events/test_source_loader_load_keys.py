@@ -13,11 +13,18 @@ import types
 
 import pytest
 
+from provisa.transpiler.bind_style import CLICKHOUSE_CONNECT
 from provisa.events.source_loader import (
     SourceRowLoader,
     UnsupportedSourceFetch,
-    _pk_in_clause,
+    _pk_in,
 )
+
+
+def _pk_in_clause(pk_columns, keys, dialect):
+    """The key match as the dialect of the one render writes it (REQ-913: a tree, its keys
+    literal nodes)."""
+    return _pk_in(pk_columns, keys).sql(dialect=dialect)
 
 
 def test_pk_in_clause_writes_each_value_by_the_engines_literal_rule():
@@ -76,8 +83,13 @@ async def test_load_keys_runs_bounded_select_through_engine_terminal():
         def address_replicas(self, sql):
             return sql  # this stand-in's tables are all read where the statement names them
 
-        async def execute_engine(self, sql, authorization=None):
-            calls.append(sql)
+        def bound(self, physical, values, wrap=None):
+            from tests.bound_statements import physical_bound
+
+            return physical_bound(physical, values, self.dialect)
+
+        async def execute_engine(self, statement, authorization=None):
+            calls.append(statement.text)
             return _FakeResult()
 
     loader = SourceRowLoader(engine=_FakeEngine())
@@ -90,11 +102,31 @@ async def test_load_keys_runs_bounded_select_through_engine_terminal():
     assert "public" in calls[0] and "orders" in calls[0]
 
 
-def _bound(clause: tuple[str, dict]) -> str:
+def _sent(statement) -> str:
+    """A statement written for the ClickHouse driver as clickhouse-connect sends it."""
+    from clickhouse_connect.driver.binding import bind_query
+
+    if not statement.values:
+        return statement.text
+    text, server_params = bind_query(statement.text, statement.parameters)
+    assert not server_params
+    return str(text)
+
+
+def _written(clause) -> tuple[str, dict]:
+    """A clause written for the ClickHouse driver at the one render: its text and values."""
+    from provisa.transpiler.bind_style import CLICKHOUSE_CONNECT
+    from provisa.transpiler.transpile import Lowered
+
+    statement = Lowered(clause[0], "clickhouse").bound(CLICKHOUSE_CONNECT, clause[1])
+    return statement.text, (statement.parameters if statement.values else {})
+
+
+def _bound(clause) -> str:
     """A clause as the ClickHouse driver sends it: its values bound by clickhouse-connect."""
     from clickhouse_connect.driver.binding import bind_query
 
-    text, server_params = bind_query(clause[0], clause[1])
+    text, server_params = bind_query(*_written(clause))
     assert not server_params
     return str(text)
 
@@ -114,9 +146,8 @@ def test_pk_in_clauses_within_never_writes_a_key_value_into_the_text():
     from provisa.events.source_loader import _pk_in_clauses_within
 
     hostile = "x\\') OR 1=1 --"
-    ((clause, bound),) = _pk_in_clauses_within(["id"], [(hostile,)], 200_000)
-    assert clause == '"id" IN (%(k1)s)'
-    assert bound == {"k1": hostile}
+    (clause,) = _pk_in_clauses_within(["id"], [(hostile,)], 200_000)
+    assert _written(clause) == ('"id" IN (%(p1)s)', {"p1": hostile})
 
 
 def test_pk_in_clauses_within_names_a_consecutive_integer_run_as_one_between():
@@ -170,8 +201,10 @@ async def test_clickhouse_keyed_loader_stays_under_max_query_size(monkeypatch):
         async def close(self):
             pass
 
-        async def execute_arrow(self, sql, params=None):
-            sql = _bound((sql, params or {})) if params else sql
+        bind_style = CLICKHOUSE_CONNECT
+
+        async def execute_arrow(self, statement):
+            sql = _sent(statement)
             import pyarrow as pa
 
             assert len(sql) <= 262_144, "exceeds ClickHouse max_query_size"
@@ -224,8 +257,10 @@ async def test_clickhouse_keyed_arrow_loader_returns_one_columnar_table(monkeypa
         async def close(self):
             pass
 
-        async def execute_arrow(self, sql, params=None):
-            sql = _bound((sql, params or {})) if params else sql
+        bind_style = CLICKHOUSE_CONNECT
+
+        async def execute_arrow(self, statement):
+            sql = _sent(statement)
             assert '"order_id", "event_type"' in sql
             n = 3 if "BETWEEN" in sql else 1
             return pa.table({"order_id": list(range(n)), "event_type": ["x"] * n})

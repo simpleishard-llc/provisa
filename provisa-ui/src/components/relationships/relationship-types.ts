@@ -167,6 +167,7 @@ export function relationshipRowTexts(
     `${r.sourceTableName}.${r.sourceColumn}`,
     relationshipTargetLabel(r, tableDomainById, domainsEnabled),
     SHAPE_CODE[r.shape],
+    kindReading(t, r),
     r.graphqlAlias ?? "",
     (r.viaTableName ? r.cypherType : (r.alias ?? r.computedCypherAlias)) ?? "",
     r.cardinality,

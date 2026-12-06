@@ -61,6 +61,8 @@ ROWS = [
         None,
         0.75,
         "mention",
+        "mention",
+        None,
         "2026-12-05 12:00:00",
     ),
     (
@@ -76,6 +78,8 @@ ROWS = [
         None,
         1.0,
         "mention",
+        "mention",
+        None,
         "2026-12-05 12:00:00",
     ),
 ]

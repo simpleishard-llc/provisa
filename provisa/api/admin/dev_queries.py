@@ -119,8 +119,14 @@ async def _apply_pipeline_transforms(  # REQ-040, REQ-041, REQ-134, REQ-198, REQ
     from provisa.mv.view_reinject import reinject
     from provisa.pgwire._pipeline import _govern_compiled
 
+    # REQ-913: the compiler's own tree, never a parse of its text (sql_gen.compiled_statement).
+    # Governed with no bound values: the SQL shown is the statement's, its values beside it.
     governed = await _govern_compiled(
-        compiled.sql, role_id, state, current_session_vars.get(), sdl_joins=True
+        compiled.bound_statement([]),
+        role_id,
+        state,
+        current_session_vars.get(),
+        sdl_joins=True,
     )
     compiled.sql = governed.governed_sql
     # REQ-913: the governed statement's tree beside its text, so what reads it next (the semantic
@@ -152,6 +158,7 @@ def _decide_transpile(  # REQ-066, REQ-067, REQ-068, REQ-152, REQ-229, REQ-030
     from provisa.fakes.read_sql import reads_fakes
     from provisa.transpiler.router import Route, decide_route
     from provisa.transpiler.transpile import transpile
+    from provisa.federation.typed_transpile import direct_engine_kind
 
     has_json_extract = "->>" in compiled.sql
     decision = decide_route(
@@ -175,7 +182,12 @@ def _decide_transpile(  # REQ-066, REQ-067, REQ-068, REQ-152, REQ-229, REQ-030
         else None
     )
     direct_sql = (
-        transpile(compiled.sql, decision.dialect, generated=True)
+        transpile(
+            compiled.sql,
+            decision.dialect,
+            generated=True,
+            engine_kind=direct_engine_kind(decision.dialect),  # REQ-2236
+        )
         if decision.route == Route.DIRECT and decision.dialect
         else None
     )

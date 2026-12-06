@@ -2068,7 +2068,7 @@
       },
       "realcustomersRecap": {
         "title": "Wat u zag",
-        "description": "Drie bronnen ingelezen en live gelezen; relaties met hun soort; termen voor wat de tabellen betekenen, zonder de laadtijdstempels. Hierna worden de records tot klanten herleid: de entiteiten customer en document."
+        "description": "Drie bronnen en de referentiegegevens van GLEIF ingelezen en live gelezen; relaties met hun soort; termen voor wat de tabellen betekenen, zonder de laadtijdstempels; de klanten eerst via identiteit, dan via LEI, dan via naam opgelost, een match met hogere zekerheid definitief, elk met zijn moedermaatschappij in GLEIF."
       },
       "realcustomersIngest": {
         "title": "Drie bronnen, live gelezen",
@@ -2116,7 +2116,7 @@
       },
       "realcustomersRecordsAnswer": {
         "title": "De vraag, gesteld aan de records",
-        "description": "Eén rij per CRM-record met rekening, onbetaalde facturen en open tickets. Northwind, Contoso, Adventure Works, Wide World en Fourth Coffee komen elk meer dan eens voor: de records zijn nog niet de klanten."
+        "description": "Eén rij per CRM-record met rekening, onbetaalde facturen en open tickets. Northwind, Contoso, Adventure Works, Wide World en Fourth Coffee komen elk meer dan eens voor, elk record met een eigen factuurrekening."
       },
       "realcustomersGraphql": {
         "title": "Wat elke rekening gefactureerd krijgt",
@@ -2132,11 +2132,83 @@
       },
       "realcustomersByEntity": {
         "title": "De vraag, per entiteit gesteld",
-        "description": "Dezelfde vraag, één rij per klant: elk CRM-record gekoppeld aan de klant waartoe de naam is herleid. Northwind Traders en Northwind Traders Inc. zijn nu één klant met twee records."
+        "description": "Dezelfde vraag, één rij per klant: elk CRM-record gekoppeld aan de klant waartoe het is herleid. IS_CUSTOMER herleidde elk record eerst met zijn eigen factuurrekening, en een match met hogere zekerheid is definitief: Northwind Traders en Northwind Traders Inc. blijven twee klanten, en geen naammatch voegt ze samen."
       },
       "realcustomersEntityGraph": {
         "title": "Van records naar klanten",
-        "description": "Elk CRM-record en de klant waartoe het wordt herleid, als graaf: twee records van één bedrijf komen samen in één klantknooppunt."
+        "description": "Elk CRM-record en de klant waartoe het wordt herleid, als graaf: elk record komt uit bij zijn eigen klantknooppunt, dat het deelt met zijn factuurrekening."
+      },
+      "realcustomersReference": {
+        "title": "Referentiegegevens: GLEIF",
+        "description": "<strong>gleif</strong> bevat referentiegegevens van buiten het bedrijf: een klein uittreksel van de juridische entiteiten van GLEIF en hun directe moedermaatschappijen, als bestanden met de demo meegeleverd en geregistreerd in het domein <strong>reference</strong>. Elke entiteit wordt geïdentificeerd door haar LEI, de Legal Entity Identifier."
+      },
+      "realcustomersGleifHierarchy": {
+        "title": "De moedermaatschappijen volgens GLEIF",
+        "description": "<strong>CONSOLIDATED_BY</strong> koppelt elke GLEIF-entiteit aan de entiteit die haar direct consolideert, van de LEI van de dochter naar de LEI van de moeder. De soort is hiërarchie: HSBC Bank USA loopt via HSBC USA Inc. en twee holdings op naar HSBC Holdings plc."
+      },
+      "realcustomersGlobalId": {
+        "title": "De LEI, een globale identificatie",
+        "description": "De <strong>lei</strong> in de CRM en die van GLEIF zijn één identificatie: een record met een LEI wordt exact gekoppeld aan het GLEIF-record van het bedrijf, voordat er een naam wordt vergeleken. De juridische naam bij GLEIF is de gezaghebbende naam, en de moedermaatschappijen van GLEIF geven de klanten een hiërarchie, <strong>CHILD_OF</strong>."
+      },
+      "realcustomersLeiAnswer": {
+        "title": "Gekoppeld via LEI of via naam",
+        "description": "Elk CRM-record met de klant waarin het is opgelost. HSBC Bank USA, N.A. en Nike hebben een LEI en worden dus elk exact aan het GLEIF-record gekoppeld, score 1, ook al verschillen de namen van HSBC. State Street Corporation heeft er geen: zij wordt via haar naam aan het GLEIF-record gekoppeld. Tailspin Toys staat in geen enkel GLEIF-uittreksel en blijft alleen een record van de CRM."
+      },
+      "gleifScenario": {
+        "title": "Wie bezit wie",
+        "description": "GLEIF, het wereldwijde systeem van Legal Entity Identifiers, geeft elke juridische entiteit een LEI en legt vast welke entiteit welke consolideert. Deze demo leest alles live uit de overheidsdata van AskAmerica: er wordt niets naar Provisa gekopieerd."
+      },
+      "gleifEntities": {
+        "title": "Eén knoop per LEI",
+        "description": "Elke juridische entiteit die GLEIF registreert, zo'n drieënhalf miljoen, is hier een rij en een knoop in de graaf."
+      },
+      "gleifParents": {
+        "title": "De eigendomsrelaties",
+        "description": "Elke rij is een dochter en haar moeder: haar directe moeder, of de uiteindelijke moeder aan de top van haar groep."
+      },
+      "gleifParentOf": {
+        "title": "Het eigendom volgen",
+        "description": "Deze relatie volgt de directe-moederverbindingen van moeder naar dochter, zodat Cypher een keten van holdings tot elke diepte kan volgen."
+      },
+      "gleifPollyCount": {
+        "title": "Hoe groot is GLEIF?",
+        "description": "Polly telt de juridische entiteiten en de concerns, de uiteindelijke moeders met entiteiten onder zich, en toont de uitgevoerde SQL. Het antwoord is gemaakt toen de demo werd gebouwd en is erbij opgeslagen."
+      },
+      "gleifPollyLargest": {
+        "title": "De grootste concerns",
+        "description": "Daarna: welke uiteindelijke moeders hebben de meeste dochters? De grote banken staan bovenaan."
+      },
+      "gleifPollyTree": {
+        "title": "De boom van één concern",
+        "description": "Polly tekent de eigendomsboom van HSBC Holdings plc, van de holding via elke tussenholding tot de dochters."
+      },
+      "gleifPollyShared": {
+        "title": "Zussen onder één moeder",
+        "description": "Welke entiteiten dezelfde uiteindelijke moeder hebben als HSBC Bank USA: elke entiteit van het HSBC-concern, hoe ver ook onderaan de keten."
+      },
+      "gleifFamilyGraph": {
+        "title": "Het concern als graaf",
+        "description": "De hele graaf kan niet getekend worden, dus deze Cypher-query volgt PARENT_OF vanaf HSBC Holdings plc: een paar honderd entiteiten, tot zeven niveaus diep, live gelezen."
+      },
+      "gleifFamiliesSql": {
+        "title": "Alle concerns in SQL",
+        "description": "Dezelfde concerns in SQL: elke uiteindelijke moeder en hoeveel entiteiten haar als top van hun groep opgeven."
+      },
+      "gleifAliases": {
+        "title": "Elke schrijfwijze van de bronnen",
+        "description": "Elke rij is een organisatienaam zoals SEC-, FEC-, octrooi-, gezondheids-, milieu-, energie-, vervoers- of fiscale gegevens die schrijven, met de GLEIF-LEI waarmee hij overeenkomt en een score. GLEIF is de canonieke bron en deze schrijfwijzen zijn haar aliassen; een score onder 0,85 is geen betrouwbare overeenkomst."
+      },
+      "gleifRollup": {
+        "title": "Eén moeder in de overheidsgegevens",
+        "description": "De familie van Alphabet Inc. zoals SEC-, octrooi- en FEC-records die noemen: elke alias gekoppeld aan zijn LEI en daarna opgeteld tot de uiteindelijke moeder, zodat Google LLC en Verily onder Alphabet tellen. Live gelezen."
+      },
+      "gleifExample": {
+        "title": "Het antwoord in GraphQL",
+        "description": "Nogmaals de grootste concerns, als GraphQL-query op de view van de concerns."
+      },
+      "gleifRecap": {
+        "title": "Wat u hebt gezien",
+        "description": "Een openbaar register van miljoenen entiteiten, als graaf aangeboden zonder het te kopiëren: één bron live gelezen, één relatie om eigendom te volgen, en antwoorden in Polly, Cypher, SQL en GraphQL."
       }
     },
     "status": {
@@ -2282,6 +2354,10 @@
       "realcustomers": {
         "title": "Echte klanten",
         "summary": "CRM, facturatie en support houden elk hun eigen records van een klant bij; relaties, termen en entiteiten herleiden ze tot de klanten die u echt hebt."
+      },
+      "gleif": {
+        "title": "Wie bezit wie in GLEIF",
+        "summary": "Wie bezit wie onder de juridische entiteiten van de wereld? Heel GLEIF, live gelezen uit overheidsdata, als Cypher-graaf: de grootste concerns en de eigendomsboom van één concern, gevraagd aan Polly."
       }
     }
   }

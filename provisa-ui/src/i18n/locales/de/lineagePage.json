@@ -15,6 +15,6 @@
     "cycleFeedback": "(zulässig: überschreitet eine Materialisierungsgrenze)",
     "cycleError": "(keine Materialisierungsgrenze: wahrscheinlich ein Entwurfsfehler)",
     "emptyTitle": "Nichts anzuzeigen",
-    "emptyBody": "Keine Lineage gefunden. Die vollständige Lineage umfasst Ihre registrierten Sichten, und bisher ist keine definiert. Registrieren Sie eine Sicht (Abgeleitet → Sichten) oder analysieren Sie oben eine Abfrage, um ihre Lineage zu sehen."
+    "emptyBody": "Keine Lineage gefunden. Die vollständige Lineage umfasst Ihre registrierten Sichten, und bisher ist keine definiert. Registrieren Sie eine Sicht (Daten → Sichten) oder analysieren Sie oben eine Abfrage, um ihre Lineage zu sehen."
   }
 }

@@ -122,6 +122,15 @@
     "linkCount_one": "{{count}} Verknüpfung",
     "linkCount_other": "{{count}} Verknüpfungen",
     "hiddenReferences": "Verweise in Domänen, die Sie nicht lesen können: {{count}}",
+    "rungCount": "{{rung}}: {{count}}",
+    "rung": {
+      "locator": "Zeilenlokator {{space}}",
+      "identifier": "Bezeichner {{space}}",
+      "key": "Autoritativer Schlüssel {{space}}",
+      "name": "Namensabgleich",
+      "probabilistic": "Probabilistischer Abgleich",
+      "unresolved": "Nicht aufgelöst"
+    },
     "edgesTitle": "Kanten",
     "edgesIntro": "Die registrierten Beziehungen, die die Kanten dieser Entität angeben. Kanten ergeben sich aus Beziehungsarten; ändern Sie sie auf der Seite Beziehungen.",
     "noEdges": "Keine Beziehung gibt eine Kante dieser Entität an.",

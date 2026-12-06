@@ -486,7 +486,13 @@ async def entity_references(state: Any, role: str, request: Any, entity: str, hu
         "entity": entity,
         "hub_key": hub_key,
         "references": _grouped(
-            seen.grouped, lambda lk: {"raw_value": lk.raw_value, "score": lk.score}
+            seen.grouped,
+            lambda lk: {
+                "raw_value": lk.raw_value,
+                "score": lk.score,
+                "rung": lk.rung,
+                "rung_key_space": lk.rung_key_space,
+            },
         ),
         "mentions": mentions,
         "hidden_count": hidden,
@@ -846,7 +852,11 @@ async def request_entity_grounding(
                     tableId=table_id,
                     column=column,
                 )
-            if term_id not in await groundings.kind_of_closure(c, found["term_id"]):
+            spanned = {
+                (g["table_id"], g["column_name"])
+                for g in await groundings.entity_groundings_of(c, found["term_id"])
+            }
+            if (int(table_id), column) not in spanned:
                 await groundings.refuse_last_grounding(c, table_id, column)
                 payload["to_term_id"] = found["term_id"]
             elif grounding_role is None:

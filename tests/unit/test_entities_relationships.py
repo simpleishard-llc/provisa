@@ -55,6 +55,7 @@ def _gen(registered=()):
         hub_table_id=HUB,
         link_table_id=LINKS.__getitem__,
         registered=list(registered),
+        owned=frozenset(),
     )
 
 
@@ -121,7 +122,12 @@ def test_a_generated_relationship_is_a_relationship_row_the_schema_build_reads()
 def test_no_grounded_column_generates_nothing():
     assert (
         generated_relationships(
-            "party", [], hub_table_id=HUB, link_table_id=LINKS.__getitem__, registered=[]
+            "party",
+            [],
+            hub_table_id=HUB,
+            link_table_id=LINKS.__getitem__,
+            registered=[],
+            owned=frozenset(),
         )
         == []
     )
@@ -136,6 +142,7 @@ def test_a_table_with_several_grounded_columns_relates_to_the_hub_once():
         hub_table_id=HUB,
         link_table_id=LINKS.__getitem__,
         registered=[],
+        owned=frozenset(),
     )
     assert [(r.id, r.source_column, r.via_type_value) for r in rels] == [
         ("entity:lei:gleif", "lei", "gleif.lei")
@@ -152,6 +159,7 @@ def test_an_identifier_joins_before_a_name_whatever_the_column_order():
         hub_table_id=HUB,
         link_table_id=LINKS.__getitem__,
         registered=[],
+        owned=frozenset(),
     )
     assert [r.source_column for r in rels] == ["code"]
 
@@ -171,6 +179,7 @@ def test_a_registered_relationship_on_any_grounded_column_suppresses_the_tables_
             hub_table_id=HUB,
             link_table_id=LINKS.__getitem__,
             registered=[registered],
+            owned=frozenset(),
         )
         == []
     )
@@ -185,6 +194,7 @@ def test_the_generated_relationships_of_one_table_take_one_graphql_field():
             hub_table_id=HUB,
             link_table_id=LINKS.__getitem__,
             registered=[],
+            owned=frozenset(),
         )
     ]
     assert len({(r["source_table_id"], r["graphql_field"]) for r in rows}) == len(rows) == 1
@@ -208,6 +218,7 @@ def test_a_keyed_entitys_authoritative_table_joins_its_hub_through_its_key():
         hub_table_id=HUB,
         link_table_id=LINKS.__getitem__,
         registered=[],
+        owned=frozenset(),
     )
     assert (rel.source_table_id, rel.source_column, rel.target_table_id) == (21, "id", HUB)
     assert (rel.via_table_id, rel.via_source_column, rel.via_target_column) == (
@@ -216,3 +227,24 @@ def test_a_keyed_entitys_authoritative_table_joins_its_hub_through_its_key():
         "hub_key",
     )
     assert (rel.via_type_column, rel.via_type_value) == ("source_ref", "inquiries.id")
+
+
+def test_a_table_relates_through_its_class_grounding_before_an_owned_property():
+    # REQ-2281 (amended 2026-12-04, AN ENTITY OWNS ITS PROPERTIES): the CRM's customer_name grounds
+    # the customer term itself, its lei a Property the customer owns, recorded on some rows only.
+    # Through the lei the hub would reach only the rows carrying one, so the table relates through
+    # its name.
+    def crm(column: str, role: str) -> GroundedColumn:
+        return GroundedColumn(
+            7, "pg", "public", Grounding("crm", "customers", '"customers"', column, role, None)
+        )
+
+    [rel] = generated_relationships(
+        "customer",
+        [crm("customer_name", "name"), crm("lei", "identifier")],
+        hub_table_id=HUB,
+        link_table_id=LINKS.__getitem__,
+        registered=[],
+        owned={(7, "lei")},
+    )
+    assert (rel.source_column, rel.via_type_value) == ("customer_name", "customers.customer_name")

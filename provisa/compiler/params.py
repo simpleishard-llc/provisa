@@ -14,6 +14,7 @@
 
 import functools
 import math
+from dataclasses import dataclass
 import re as _re
 from collections.abc import Sequence
 from typing import Any
@@ -168,6 +169,34 @@ def params_of(tree: Any) -> list:  # noqa: ANN401 -- a sqlglot statement
     """The provisa-params values ``tree`` carries. A tree given none carries no directive: an
     empty list, as :func:`extract_params_comment` answers a statement with no comment."""
     return list(tree.meta.get(PARAMS_META, ()))
+
+
+@dataclass(frozen=True)
+class BoundStatement:  # REQ-913, REQ-1877
+    """A statement as the compiled pipeline entry takes it.
+
+    ``tree``: the statement as its surface built it, shared with every request the surface keeps
+    it for (a kept compiled query, a kept Cypher translation). The pipeline never changes it:
+    governance copies it, and only when no governed plan is kept for ``text`` -- a kept-plan hit
+    copies nothing. ``text``: its PostgreSQL rendering, written once where the tree was built, the
+    statement's key (kept plans, the pre-key, the audit record); a hit renders nothing.
+    ``params``: this request's bound values, carried beside the shared tree, never on it."""
+
+    tree: Any
+    text: str
+    params: tuple
+
+    @property
+    def exec_params(self) -> list | None:
+        """The bound values as the pipeline's stages take them: a list, None for none."""
+        return list(self.params) or None
+
+
+def bound_statement(tree: Any, params: Sequence[object] | None) -> BoundStatement:  # noqa: ANN401
+    """``tree`` with ``params`` as the compiled pipeline entry takes it (:class:`BoundStatement`),
+    for a tree built for this request: rendered here, once. A surface that keeps its tree keeps
+    its rendering with it and builds the :class:`BoundStatement` from both."""
+    return BoundStatement(tree, tree.sql(dialect="postgres"), tuple(params or ()))
 
 
 def render_with_params(tree: Any, dialect: str = "postgres") -> str:  # noqa: ANN401

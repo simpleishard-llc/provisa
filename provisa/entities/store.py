@@ -30,7 +30,8 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, literal_column, select, update
+from sqlglot import exp
 
 from provisa.core.schema_org import (
     entities,
@@ -53,6 +54,7 @@ from provisa.entities.model import (
 from provisa.entities.normalize import (
     NAME_RULES,
     effective_rules,
+    normalize_expr,
     normalized_select,
     validate_rules,
 )
@@ -411,68 +413,189 @@ def _name_rules(entity: dict) -> list[str]:
     return list(entity["normalization"].get("name", NAME_RULES))
 
 
+async def _write_alias(
+    conn: "Connection", name: str, rules: list[str], alias: str, values: dict[str, Any]
+) -> None:
+    """Write ``alias`` of entity ``name`` as written, keyed by its fold under ``rules``.
+
+    REQ-2281 (amended 2026-12-04, AN ALIAS KEEPS ITS OWN TEXT): an alias already written that the
+    entity's current rules fold the same is this alias and is replaced, so a change to the fold or
+    the rules leaves no row behind under the old fold."""
+    folded = await _normalized(conn, rules, alias)
+    async with conn.transaction():
+        await conn.execute_core(
+            delete(entity_aliases).where(
+                (entity_aliases.c.entity == name)
+                & entity_aliases.c.alias_text.is_not(None)
+                & (_fold("alias_text", rules) == folded)
+            )
+        )
+        await conn.upsert(
+            entity_aliases,
+            {"entity": name, "alias": folded, "alias_text": alias, **values, "created_at": _now()},
+            index_elements=["entity", "alias"],
+            update_columns=[
+                "alias_text",
+                "canonical",
+                "canonical_text",
+                "negative",
+                "reason",
+                "created_by",
+                "created_at",
+            ],
+        )
+
+
+def _fold(column: str, rules: list[str] | tuple[str, ...]) -> Any:
+    """``column`` of entity_aliases folded by ``rules``, as a SQL expression: the rules' tree
+    rendered once in PostgreSQL, the control plane's dialect (REQ-2014, REQ-913)."""
+    folded = normalize_expr(exp.column(column), rules)
+    return literal_column(folded.sql(dialect="postgres"))
+
+
 async def add_alias(
     conn: "Connection", name: str, alias: str, *, canonical: str, by: str | None
 ) -> None:
-    """Name ``alias`` matches as name ``canonical`` does; both are stored normalized by the
-    entity's name rules."""
+    """Name ``alias`` matches as name ``canonical`` does. Both are stored as written and folded by
+    the entity's name rules each time they are read (REQ-2281, amended 2026-12-04)."""
     entity = await _require(conn, name)
     rules = _name_rules(entity)
-    await conn.upsert(
-        entity_aliases,
+    await _write_alias(
+        conn,
+        name,
+        rules,
+        alias,
         {
-            "entity": name,
-            "alias": await _normalized(conn, rules, alias),
             "canonical": await _normalized(conn, rules, canonical),
+            "canonical_text": canonical,
             "negative": False,
             "reason": None,
             "created_by": by,
-            "created_at": _now(),
         },
-        index_elements=["entity", "alias"],
-        update_columns=["canonical", "negative", "reason", "created_by", "created_at"],
     )
 
 
 async def add_negative_alias(
     conn: "Connection", name: str, alias: str, *, reason: str, by: str | None
 ) -> None:
-    """``alias`` never matches entity ``name`` anywhere."""
+    """``alias`` never matches entity ``name`` anywhere. Stored as written, folded on read."""
     entity = await _require(conn, name)
-    await conn.upsert(
-        entity_aliases,
+    await _write_alias(
+        conn,
+        name,
+        _name_rules(entity),
+        alias,
         {
-            "entity": name,
-            "alias": await _normalized(conn, _name_rules(entity), alias),
             "canonical": None,
+            "canonical_text": None,
             "negative": True,
             "reason": _reason(reason),
             "created_by": by,
-            "created_at": _now(),
         },
-        index_elements=["entity", "alias"],
-        update_columns=["canonical", "negative", "reason", "created_by", "created_at"],
     )
 
 
 async def remove_alias(conn: "Connection", name: str, alias: str) -> bool:
+    """Remove the alias of entity ``name`` written ``alias``. A row stored before aliases kept
+    their own text is named by its stored text, the name its refusal gives it."""
     result = await conn.execute_core(
         delete(entity_aliases).where(
-            (entity_aliases.c.entity == name) & (entity_aliases.c.alias == alias)
+            (entity_aliases.c.entity == name)
+            & (
+                (entity_aliases.c.alias_text == alias)
+                | (entity_aliases.c.alias_text.is_(None) & (entity_aliases.c.alias == alias))
+            )
         )
     )
     return (result.rowcount or 0) > 0
 
 
+def _without_text_refused(name: str, rows: list[Any]) -> None:
+    """REQ-2281 (amended 2026-12-04): a row stored before aliases kept their own text has nothing
+    to fold; it is refused by name, never matched by a fold of a fold."""
+    stale = sorted(r.alias for r in rows if r.alias_text is None)
+    if stale:
+        raise EntityRefused(
+            f"Entity {name!r} has aliases stored before aliases kept their own text: "
+            f"{', '.join(repr(a) for a in stale)}; remove them and add them again, or reset the store",
+            "entity.alias_without_text",
+            entity=name,
+            aliases=", ".join(stale),
+        )
+
+
 async def aliases(conn: "Connection", name: str) -> list[dict]:
+    """Entity ``name``'s aliases and negative aliases as written."""
     rows = (
         await conn.execute_core(
             select(entity_aliases)
             .where(entity_aliases.c.entity == name)
-            .order_by(entity_aliases.c.alias)
+            .order_by(entity_aliases.c.alias_text)
         )
     ).fetchall()
-    return [dict(r._mapping) for r in rows]
+    _without_text_refused(name, rows)
+    return [
+        {
+            **{k: v for k, v in r._mapping.items() if k not in ("alias_text", "canonical_text")},
+            "alias": r.alias_text,
+            "canonical": r.canonical_text,
+        }
+        for r in rows
+    ]
+
+
+def folded_aliases(name: str, rows: list[Any]) -> tuple[dict[str, str], frozenset[str]]:
+    """Entity ``name``'s aliases (fold -> canonical fold) and negative aliases (folds), from rows
+    carrying ``alias_text``, ``negative``, ``alias_fold`` and ``canonical_fold``.
+
+    Two aliases written apart that the current rules fold together are one alias: they agree, or
+    the entity is refused naming both."""
+    _without_text_refused(name, rows)
+    held: dict[str, tuple[str | None, str]] = {}
+    for r in rows:
+        if r.alias_fold is None or (not r.negative and r.canonical_fold is None):
+            raise EntityRefused(
+                f"Alias {r.alias_text!r} of entity {name!r} folds to nothing under its name rules",
+                "entity.empty_value",
+                entity=name,
+                alias=r.alias_text,
+            )
+        meaning = None if r.negative else r.canonical_fold
+        if r.alias_fold in held and held[r.alias_fold][0] != meaning:
+            raise EntityRefused(
+                f"Aliases {held[r.alias_fold][1]!r} and {r.alias_text!r} of entity {name!r} fold "
+                f"together under its name rules but mean different things; remove one",
+                "entity.aliases_fold_together",
+                entity=name,
+                alias=r.alias_text,
+                other=held[r.alias_fold][1],
+            )
+        held[r.alias_fold] = (meaning, r.alias_text)
+    return (
+        {fold: meaning for fold, (meaning, _) in held.items() if meaning is not None},
+        frozenset(fold for fold, (meaning, _) in held.items() if meaning is None),
+    )
+
+
+async def _aliases_for_build(
+    conn: "Connection", name: str, rules: list[str]
+) -> tuple[dict[str, str], frozenset[str]]:
+    """Entity ``name``'s aliases folded by its current name ``rules`` (REQ-2281, amended
+    2026-12-04, AN ALIAS KEEPS ITS OWN TEXT)."""
+    rows = (
+        await conn.execute_core(
+            select(
+                entity_aliases.c.alias,
+                entity_aliases.c.alias_text,
+                entity_aliases.c.negative,
+                _fold("alias_text", rules).label("alias_fold"),
+                _fold("canonical_text", rules).label("canonical_fold"),
+            )
+            .where(entity_aliases.c.entity == name)
+            .order_by(entity_aliases.c.alias_text)
+        )
+    ).fetchall()
+    return folded_aliases(name, rows)
 
 
 def _reason(reason: str | None) -> str:
@@ -585,16 +708,17 @@ async def canonical_refs(conn: "Connection", canonical: list[dict]) -> tuple[str
 async def entity_for_build(conn: "Connection", name: str) -> Entity:
     """Entity ``name`` as a build reads it."""
     entity = await _require(conn, name)
-    listed = await aliases(conn, name)
+    rules = _name_rules(entity)
+    folded, negative = await _aliases_for_build(conn, name, rules)
     normalization = entity["normalization"]
     return Entity(
         name=name,
-        name_rules=tuple(_name_rules(entity)),
+        name_rules=tuple(rules),
         identifier_rules={
             kind: tuple(rules) for kind, rules in (normalization.get("identifier") or {}).items()
         },
-        aliases={a["alias"]: a["canonical"] for a in listed if not a["negative"]},
-        negative_aliases=frozenset(a["alias"] for a in listed if a["negative"]),
+        aliases=folded,
+        negative_aliases=negative,
         disclosure=entity["disclosure"],
         survivorship=entity["survivorship"],
         fuzzy_threshold=entity["fuzzy_threshold"],
