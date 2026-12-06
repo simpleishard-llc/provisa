@@ -8,12 +8,14 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""No shipped configuration relates a glossary term to itself.
+"""No shipped configuration relates a glossary term to itself except by PART_OF.
 
 The config load adds each declared term's edges (config_loader), and the glossary refuses an edge
-from a term to itself (repositories.glossary.add_edge: "a term cannot relate to itself"); a refused
-edge fails the server's start. A term and an edge's target are the same term when their names are,
-trimmed and lowercased, as the load looks them up. The opioids demo shipped one."""
+from a term to itself unless it is PART_OF, a hierarchy among the term's own members (REQ-2281
+rule 3, amended 2026-12-06; repositories.glossary.add_edge: "a term cannot relate to itself"); a
+refused edge fails the server's start. A term and an edge's target are the same term when their
+names are, trimmed and lowercased, as the load looks them up. The opioids demo shipped a refused
+one; realcustomers ships customer PART_OF customer (CHILD_OF)."""
 
 from __future__ import annotations
 
@@ -21,6 +23,8 @@ from pathlib import Path
 
 import pytest
 import yaml
+
+from provisa.core.repositories.glossary import SELF_EDGE_TYPE
 
 _REPO = Path(__file__).resolve().parents[2]
 _CONFIGS = sorted(
@@ -41,15 +45,22 @@ def test_there_are_shipped_configs_with_glossary_terms():
 
 
 @pytest.mark.parametrize("path", _CONFIGS, ids=lambda p: str(p.relative_to(_REPO)))
-def test_no_glossary_term_relates_to_itself(path):
+def test_no_glossary_term_relates_to_itself_but_by_part_of(path):
     config = yaml.safe_load(path.read_text()) or {}
     selves = [
-        term["name"]
+        (term["name"], edge["rel_type"])
         for term in config.get("glossary_terms") or []
         for edge in term.get("edges") or []
-        if _name(edge["to"]) == _name(term["name"])
+        if _name(edge["to"]) == _name(term["name"]) and edge["rel_type"] != SELF_EDGE_TYPE
     ]
-    assert selves == [], f"{path.name}: terms with an edge to themselves: {selves}"
+    assert selves == [], f"{path.name}: terms with a refused edge to themselves: {selves}"
+
+
+def test_realcustomers_states_the_customer_hierarchy_on_customer():
+    # REQ-2281 (amended 2026-12-06): GLEIF's parents walk customer CHILD_OF customer.
+    config = yaml.safe_load((_REPO / "demo/named/realcustomers/config.yaml").read_text())
+    [customer] = [t for t in config["glossary_terms"] if _name(t["name"]) == "customer"]
+    assert {"to": "customer", "rel_type": "PART_OF", "alias": "CHILD_OF"} in customer["edges"]
 
 
 # REQ-1387 (A CONCEPT'S PROPERTIES ARE ITS PARTS): the shipped seed links a concept to the property

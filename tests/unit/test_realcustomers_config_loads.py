@@ -27,6 +27,7 @@ import duckdb
 import pytest
 import yaml
 from sqlalchemy import insert
+from sqlglot import exp
 
 from provisa.core import secrets_store
 from provisa.core.config_loader import apply_config, parse_config_dict, read_config_with_includes
@@ -156,8 +157,9 @@ async def test_gleifs_parents_walk_hsbc_bank_usa_up_its_chain(monkeypatch, contr
     _apply_env(monkeypatch)
     con = _demo_sources()
 
-    async def table_ref(row: dict) -> str:
-        return f'"src"."{row["table_name"]}"'
+    async def table_ref(row: dict) -> exp.Table:
+        # REQ-913: the serving engine names a source table as a node (runtime.read_table).
+        return exp.table_(row["table_name"], db="src")
 
     async with control_plane.org().acquire() as conn:
         await conn.execute_core(insert(sources).values(id=DERIVED_SOURCE_ID, type="trino"))
@@ -170,12 +172,17 @@ async def test_gleifs_parents_walk_hsbc_bank_usa_up_its_chain(monkeypatch, contr
         await refresh_plan(plan, store, book=book, now="2026-12-05 10:00:00", signals=Signals())
     await refresh_edges(edge_plan, store, book=book, now="2026-12-05 11:00:00", signals=Signals())
     [customer] = [p for p in plans if p.entity.name == "customer"]
-    hub = store.ref(hub_table("customer", customer.term_id))
+
+    def stored(served) -> str:
+        # REQ-913: the store names its table as a node; DuckDB reads it as its text.
+        return store.table(served.schema_name, served.table_name).sql("duckdb")
+
+    hub = stored(hub_table("customer", customer.term_id))
     name = dict(con.execute(f"SELECT hub_key, display_name FROM {hub}").fetchall())
     parent = {
         a: b
         for a, t, b in con.execute(
-            f"SELECT from_key, type, to_key FROM {store.ref(edge_table('reference'))}"
+            f"SELECT from_key, type, to_key FROM {stored(edge_table('reference'))}"
         ).fetchall()
         if t == "CHILD_OF"
     }

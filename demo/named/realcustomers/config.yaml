@@ -298,13 +298,17 @@ relationships:
 # relationship IS_CUSTOMER. An LEI is a global identifier: the CRM's lei, GLEIF's lei and the child
 # LEI of GLEIF's parents ground it in one key space, so a CRM record carrying one joins GLEIF's record
 # of the company exactly, and GLEIF's legal name, the authoritative name, names the customer. GLEIF's
-# parents state the hierarchy through the gleif-parent table relationship (CONSOLIDATED_BY). A
-# billing address and a shipping address are two kinds of address, two meanings between the same concepts.
+# parents state the hierarchy: the confirmed PART_OF edge from customer to itself, CHILD_OF (the one
+# term self-edge allowed, REQ-2281 amended 2026-12-06), reads each child to its direct parent through
+# the gleif-parent relationship. A billing address and a shipping address are two kinds of address, two
+# meanings between the same concepts.
 glossary_terms:
 - name: customer
   approve: true
   definition: A company we sell to, however many records the CRM, billing and support keep for it.
   domains: [crm, billing, support, reference]
+  edges:
+  - {to: customer, rel_type: PART_OF, alias: CHILD_OF}
   entity:
     groundings:
     - {table: customers, column: customer_name, role: name}
