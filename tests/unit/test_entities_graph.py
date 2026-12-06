@@ -26,8 +26,9 @@ import re
 import duckdb
 import pytest
 import sqlglot
+from sqlglot import exp
 
-from provisa.entities.build import Exclusion, Grounding, hub_key_sql
+from provisa.entities.build import Exclusion, Grounding, hub_key_expr
 from provisa.entities.graph import (
     KEY_END,
     ROW_SEPARATOR,
@@ -53,6 +54,7 @@ from provisa.entities.served import (
     hub_table,
 )
 from provisa.security.masking import MaskingRule, MaskType
+from tests.helpers import store_ref
 
 PARENT = EdgeType("PARENT_OF", "lei", "lei", hierarchical=True)
 EMPLOYS = EdgeType("EMPLOYS", "company", "person")
@@ -129,8 +131,13 @@ class FakeRuntime:
         self.con = con
         self.executed: list[str] = []
 
-    def engine_physical(self, pg_sql: str) -> str:
-        return _duck(pg_sql)
+    def statement(self, pg_sql: str):
+        import sqlglot
+
+        return sqlglot.parse_one(pg_sql, read="postgres")
+
+    def engine_physical(self, tree) -> str:
+        return _duck(tree)
 
     async def execute_engine(self, sql, params=None, *, authorization=None):
         assert authorization is not None
@@ -160,7 +167,7 @@ class Signals:
         return self.by_domain.get(domain_id)
 
 
-def _duck(sql: str) -> str:
+def _duck(sql) -> str:
     from provisa.transpiler.transpile import transpile
 
     return transpile(sql, "duckdb", generated=False)
@@ -199,7 +206,7 @@ def _grounded(table: str, column: str, role: str, key_space: str | None, domain=
         Grounding(
             domain,
             table,
-            f'"src"."{table}"',
+            exp.table_(table, db="src", quoted=True),
             column,
             role,
             key_space,
@@ -223,7 +230,7 @@ def _gleif(decl_id: int = 4, domain: str = "gleif") -> EdgeSource:
         id=decl_id,
         domain_id=domain,
         table_name="level2",
-        table_ref='"src"."level2"',
+        table_ref=exp.table_("level2", db="src", quoted=True),
         fk_column="parent",
         end=EdgeEnd("level1", "lei", "identifier", "lei"),
         kind_column="kind",
@@ -281,13 +288,14 @@ def _refresh(plan, store, book=None, signals=None):
 def _table_edges(con, store, domain="gleif"):
     return set(
         con.execute(
-            f"SELECT from_key, type, to_key FROM {store.ref(edge_table(domain))}"
+            f"SELECT from_key, type, to_key FROM {store_ref(store, edge_table(domain))}"
         ).fetchall()
     )
 
 
 def _key(con, lei: str) -> str:
-    return con.execute(_duck(f"SELECT {hub_key_sql('lei', repr('i|lei|' + lei))}")).fetchone()[0]
+    key = hub_key_expr("lei", exp.Literal.string("i|lei|" + lei))
+    return con.execute(_duck(exp.select(key))).fetchone()[0]
 
 
 @pytest.fixture
@@ -314,7 +322,7 @@ def test_an_edge_carries_its_origin_source_and_row(con, built):
     _refresh(_plan([_gleif()]), built)
     rows = con.execute(
         "SELECT score, origin, source_domain, source_table, source_ref, source_row "
-        f"FROM {built.ref(edge_table('gleif'))} WHERE source_row LIKE 'C3%'"
+        f"FROM {store_ref(built, edge_table('gleif'))} WHERE source_row LIKE 'C3%'"
     ).fetchall()
     assert sorted(rows) == [
         (
@@ -376,7 +384,7 @@ def test_a_foreign_key_to_a_tables_key_resolves_through_the_row_it_locates(con):
         id=7,
         domain_id="crm",
         table_name="customers",
-        table_ref='"src"."customers"',
+        table_ref=exp.table_("customers", db="src", quoted=True),
         fk_column="sub",
         end=EdgeEnd("customers", "id", KEY_END),
         row_columns=("id",),
@@ -395,11 +403,11 @@ def test_a_foreign_key_to_a_tables_key_resolves_through_the_row_it_locates(con):
     _refresh(plan, store)
     hub = dict(
         con.execute(
-            f"SELECT display_name, hub_key FROM {store.ref(hub_table('company', 5))}"
+            f"SELECT display_name, hub_key FROM {store_ref(store, hub_table('company', 5))}"
         ).fetchall()
     )
     rows = con.execute(
-        f"SELECT from_key, type, to_key, score FROM {store.ref(edge_table('crm'))}"
+        f"SELECT from_key, type, to_key, score FROM {store_ref(store, edge_table('crm'))}"
     ).fetchall()
     assert rows == [(hub["Google LLC"], "SUBSIDIARY_OF", hub["Alphabet Inc."], 1.0)]
 

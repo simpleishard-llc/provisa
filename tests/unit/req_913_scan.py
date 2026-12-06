@@ -40,8 +40,8 @@ heuristics:
   statement's keywords (``CAST(x AS decimal(...))``), over SQL text or a value
   (``array({inner_sql})``, ``array({col})``), or a call to any other function stays flagged.
 - **Text in another language is not SQL.** Each scope of :data:`NON_SQL` writes or reads text in
-  another query or diagram language (SPARQL, Cypher, Mermaid) whose words overlap SQL's keywords;
-  its sites are not flagged. Each entry names the language and why the text is not SQL.
+  another query or diagram language (SPARQL, Cypher, Mermaid, XPath) whose words overlap SQL's
+  keywords; its sites are not flagged. Each entry names the language and why the text is not SQL.
 
 Kinds of site:
 
@@ -102,6 +102,11 @@ PIPELINE_PACKAGES = (
     "provisa/cypher",
     "provisa/gql",
     "provisa/sparql",
+    # REQ-913 (amended 2026-12-05, 7423922394): the entity builders, the vector search and the
+    # reference library build their engine statements as trees too.
+    "provisa/entities",
+    "provisa/vector",
+    "provisa/reference_library",
 )
 
 # Source-native query text (Cypher for a graph source, SPARQL for an endpoint, a source's own SQL
@@ -146,6 +151,13 @@ class NonSql:
 
 
 NON_SQL: tuple[NonSql, ...] = (
+    NonSql(
+        "provisa/reference_library/extract.py",
+        "_read_html",
+        "XPath",
+        "writes the XPath predicate (self::script or self::style ...) selecting the HTML elements a "
+        "document drops before its text is read; no engine reads it",
+    ),
     NonSql(
         "provisa/sparql/pushdown.py",
         "_filter",

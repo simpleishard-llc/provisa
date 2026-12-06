@@ -19,8 +19,9 @@ from __future__ import annotations
 import hashlib
 
 import duckdb
+from sqlglot import exp
 
-from provisa.entities.build import hub_key_sql, node_sql
+from provisa.entities.build import hub_key_expr, node_expr, transpiled
 from provisa.entities.text import patterns as pl
 from provisa.entities.text.matcher import PhraseMatcher
 
@@ -76,12 +77,9 @@ def test_an_alias_of_a_value_with_no_hub_row_is_keyed_as_the_build_mints_it():
 
 def test_the_scanner_mints_a_name_hub_key_as_the_build_does():
     # REQ-2281: the hub key is the entity and the hub row's least node, here the name node.
-    node = node_sql("name", None, "'widget pro'")
-    [(built,)] = (
-        duckdb.connect()
-        .execute(f"SELECT {hub_key_sql('product', node, dialect='duckdb')}")
-        .fetchall()
-    )
+    node = node_expr("name", None, exp.Literal.string("widget pro"))
+    [sql] = transpiled([exp.select(hub_key_expr("product", node))], "duckdb")
+    [(built,)] = duckdb.connect().execute(sql).fetchall()
     assert pl.hub_key("product", "widget pro") == built
 
 

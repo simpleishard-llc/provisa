@@ -36,6 +36,7 @@ from typing import Any
 
 import psycopg
 import pytest
+import sqlglot
 
 from provisa.transpiler.transpile import transpile
 
@@ -130,11 +131,19 @@ class Runtime:
     def replica_address(self, *, source_id: str, schema_name: str, table_name: str) -> Any:
         return SimpleNamespace(schema=schema_name, table=table_name)
 
-    def engine_physical(self, pg_sql: str) -> str:
-        return transpile(pg_sql, self.e.dialect, generated=False)
+    def engine_physical(self, tree: Any) -> str:
+        return transpile(tree, self.e.dialect, generated=False)
 
-    async def read_ref(self, identity: Any) -> str:
-        return self.e.engine_ref(identity.schema_name, identity.table_name)
+    async def read_table(self, identity: Any) -> Any:
+        if self.e.kind == "duckdb":
+            catalog: str | None = "mat_store"
+        elif self.e.kind == "trino":
+            catalog = CATALOG
+        else:
+            catalog = None
+        return sqlglot.exp.table_(
+            identity.table_name, db=identity.schema_name, catalog=catalog, quoted=True
+        )
 
     async def execute_engine(self, sql: str, *, authorization: Any = None) -> Any:
         return SimpleNamespace(rows=await asyncio.to_thread(self.e.run, sql))
@@ -275,7 +284,9 @@ def built(request, tmp_path_factory):
         assert buffered
         schema = {"analyst": SOURCE_SCHEMA, "restricted": ROLE_SCHEMA}[role]
         read = sql.replace(f'"{DOMAIN}"."notes"', engine.engine_ref(schema, "notes"))
-        result = await runtime.execute_engine(runtime.engine_physical(read))
+        result = await runtime.execute_engine(
+            runtime.engine_physical(sqlglot.parse_one(read, read="postgres"))
+        )
         return SimpleNamespace(rows=result.rows)
 
     def state_of(gov, _table_id, column):
@@ -336,8 +347,12 @@ async def test_each_tagged_column_builds_its_companion_table(built):
     for column in ("body", "memo"):
         rows = built.engine.run(
             built.runtime.engine_physical(
-                "SELECT row_key, text_hash, model FROM "
-                f"{built.engine.engine_ref(DOMAIN, companion_name('notes', column))} ORDER BY row_key"
+                sqlglot.parse_one(
+                    "SELECT row_key, text_hash, model FROM "
+                    f"{built.engine.engine_ref(DOMAIN, companion_name('notes', column))} "
+                    "ORDER BY row_key",
+                    read="postgres",
+                )
             )
         )
         assert [r[0] for r in rows] == ["1", "2", "3"]

@@ -283,13 +283,18 @@ class EngineRuntime:  # REQ-825, REQ-840
             return (lowered_view_catalog(self._state), table.schema_name, table.table_name)
         return self.read_address(*await self.registered_key(table))
 
-    async def read_ref(self, table: "TableIdentity") -> str:
-        """:meth:`read_key` as a quoted SQL reference."""
-        return quoted_name(await self.read_key(table))
+    async def read_table(self, table: "TableIdentity") -> exp.Table:
+        """:meth:`read_key` as a quoted table node, for a statement built as a tree for
+        :meth:`engine_physical` (REQ-913)."""
+        from sqlglot import exp as sg
 
-    def engine_physical(self, pg_sql: str) -> str:
-        """Catalog-physical (``"catalog"."schema"."table"``) PostgreSQL-dialect SQL as the bound
-        engine executes it: tables in the engine's own addressing, then its dialect.
+        catalog, schema, name = await self.read_key(table)
+        return sg.table_(name, db=schema, catalog=catalog, quoted=True)
+
+    def engine_physical(self, tree: exp.Expr) -> str:
+        """The catalog-physical (``"catalog"."schema"."table"``) PostgreSQL-dialect statement
+        ``tree`` as the bound engine executes it: tables in the engine's own addressing, then its
+        dialect. ``tree`` is this call's and is changed in place; no text is read here.
 
         REQ-1730: an engine whose SQL cannot express a catalog-qualified reference (``pg`` —
         PostgreSQL has no cross-database queries, ``catalog_qualified=False``) addresses a
@@ -298,22 +303,15 @@ class EngineRuntime:  # REQ-825, REQ-840
         rather than through a compiled plan.
 
         REQ-135: each view the statement names (under the org's derived catalog, as
-        :meth:`read_ref` names one) is first answered as the query pipeline answers it
+        :meth:`read_table` names one) is first answered as the query pipeline answers it
         (``mv.view_read.answered_views``): a view has no address on any engine.
 
-        REQ-913: both are steps of the statement's tree, read once (the backend's
-        :meth:`statement`) where one applies, and rendered once with the physical tree."""
-        from provisa.mv.view_read import answered_views, lowered_view_catalog
+        REQ-913: both are steps of the statement's tree, rendered once with the physical tree.
+        REQ-2236: a statement built from registered tables, not compiled from a graph IR."""
+        from provisa.mv.view_read import answered_views
 
         view_map = self._state.view_sql_map
-        # REQ-913: walk-test -- a lowered statement names a view only under the derived catalog,
-        # quoted (quoted_name): a statement that does not name it reads no view.
-        names_views = bool(view_map) and f'"{lowered_view_catalog(self._state)}".' in pg_sql
-        if not names_views and self.engine.catalog_qualified:
-            # REQ-2236: a statement built from registered tables, not compiled from a graph IR.
-            return self.transpile_physical(pg_sql, generated=False)
-        tree = self._backend.statement(pg_sql)
-        if names_views:
+        if view_map:
             tree = answered_views(tree, view_map, self._state)
         if not self.engine.catalog_qualified:
             from provisa.compiler.naming import fold_catalogs

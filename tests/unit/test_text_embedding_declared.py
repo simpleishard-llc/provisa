@@ -26,6 +26,7 @@ import duckdb
 import pytest
 
 from provisa.transpiler.transpile import transpile
+from sqlglot import exp
 from provisa.vector.scheduled_refresh import RefreshMode
 from provisa.vector.text_embedding import (
     Companion,
@@ -53,18 +54,19 @@ class DuckStore:
         self.db = duckdb.connect()
         self.statements: list[str] = []
 
-    def ref(self, schema_name: str, table_name: str) -> str:
-        return f'"{schema_name}"."{table_name}"'
+    def table(self, schema_name: str, table_name: str) -> exp.Table:
+        return exp.table_(table_name, db=schema_name, quoted=True)
 
-    def schema_ref(self, schema_name: str) -> str:
-        return f'"{schema_name}"'
+    def schema(self, schema_name: str) -> exp.Table:
+        return exp.Table(db=exp.to_identifier(schema_name, quoted=True))
 
-    async def run(self, pg_sql: str) -> None:
-        self.statements.append(pg_sql)
-        self.db.execute(transpile(pg_sql, "duckdb", generated=False))
+    async def run(self, statement: exp.Expr) -> None:
+        duck = transpile(statement, "duckdb", generated=False)
+        self.statements.append(duck)
+        self.db.execute(duck)
 
-    async def read(self, pg_sql: str) -> list[tuple]:
-        return self.db.execute(transpile(pg_sql, "duckdb", generated=False)).fetchall()
+    async def read(self, statement: exp.Expr) -> list[tuple]:
+        return self.db.execute(transpile(statement, "duckdb", generated=False)).fetchall()
 
     def tables(self) -> set[tuple[str, str]]:
         rows = self.db.execute(

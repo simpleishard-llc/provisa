@@ -12,7 +12,7 @@
 
 A view has no engine address: the query pipeline answers a reference to it with its definition
 (``mv.view_read.unnarrowed_view_bodies``). An entity build names its grounded tables itself
-(``EngineRuntime.read_ref``) and lowers its statements through ``EngineRuntime.engine_physical``;
+(``EngineRuntime.read_table``) and lowers its statements through ``EngineRuntime.engine_physical``;
 that lowering answers a view the same way, so the build reads the view's inputs instead of a
 ``__derived__`` catalog no engine holds (DuckDB: "Catalog Error: Table with name ... does not
 exist because schema "__derived__..." does not exist").
@@ -28,6 +28,7 @@ from typing import Any
 
 import duckdb
 import pytest
+from sqlglot import exp
 
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.entities.build import Grounding
@@ -39,6 +40,7 @@ from provisa.federation.engine import build_engine
 from provisa.federation.replica_address import ReplicaAddress
 from provisa.federation.runtime import EngineRuntime
 from provisa.mv.models import TableIdentity
+from tests.helpers import store_ref
 
 pytestmark = pytest.mark.unit
 
@@ -118,7 +120,7 @@ def test_an_entity_grounded_on_a_derived_view_builds_from_the_views_rows(monkeyp
     grounding = Grounding(
         "pet_store",
         "neighborhood",
-        asyncio.run(runtime.read_ref(_NEIGHBORHOOD)),
+        asyncio.run(runtime.read_table(_NEIGHBORHOOD)),
         "name",
         "name",
         key_columns=("id",),
@@ -139,9 +141,13 @@ def test_an_entity_grounded_on_a_derived_view_builds_from_the_views_rows(monkeyp
 
     status = book.status("neighborhood")
     assert status.state == "built", status.error
-    hub = con.execute(f"SELECT hub_key FROM {store.ref(hub_table('neighborhood', 5))}").fetchall()
+    hub = con.execute(
+        f"SELECT hub_key FROM {store_ref(store, hub_table('neighborhood', 5))}"
+    ).fetchall()
     assert len(hub) == 2
-    links = con.execute(f"SELECT entity FROM {store.ref(link_table('pet_store'))}").fetchall()
+    links = con.execute(
+        f"SELECT entity FROM {store_ref(store, link_table('pet_store'))}"
+    ).fetchall()
     assert links == [("neighborhood",), ("neighborhood",)]
     # The view was read by its definition: no statement named the derived catalog (the store's
     # tables are named for the derived source, ``__derived__``-prefixed, in schema ``store``).
@@ -153,7 +159,7 @@ def test_on_a_pg_engine_a_derived_view_is_read_by_its_definition_folded(monkeypa
     """PostgreSQL has no catalogs: a view is named by its three-part lowered name, answered by
     its definition, and only then is every catalog folded into its schema."""
     runtime = EngineRuntime(build_engine("pg"), _state(monkeypatch))
-    ref = asyncio.run(runtime.read_ref(_NEIGHBORHOOD))
-    lowered = runtime.engine_physical(f"SELECT name FROM {ref}")
+    table = asyncio.run(runtime.read_table(_NEIGHBORHOOD))
+    lowered = runtime.engine_physical(exp.select("name").from_(table))
     assert DERIVED_SOURCE_ID not in lowered
     assert '"petstore_main"."neighborhoods"' in lowered
