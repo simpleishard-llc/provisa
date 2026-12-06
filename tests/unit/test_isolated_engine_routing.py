@@ -190,7 +190,7 @@ def test_kwargs_only_terminal_passes_the_execute_guard(iso_org, monkeypatch):
     token = set_current_org(org_id)
     try:
         rt.federation_engine.bind_terminal()
-        result = rt.federation_engine.execute_engine_sync("SELECT 1")
+        result = rt.federation_engine.execute_engine_sync(rt.federation_engine.authored("SELECT 1"))
         port = rt.engine_conn_kwargs["port"]
     finally:
         reset_current_org(token)
