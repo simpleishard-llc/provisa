@@ -1798,12 +1798,53 @@ async def import_prepared(pool, demo: PublishedDemo) -> str:
     await seed_secrets(_admin_pool(), org_id, demo.directory)
     await _refresh_root_registry_view()
     if not await _served_as_built(pool, demo):
-        _not_imported[demo.name] = "imported, but its store does not hold the rows recorded ready"
+        _not_imported[demo.name] = await _not_served_why(pool, demo)
         template_builds.record(demo.name, False)
         log.error("demo template %s: %s", demo.name, _not_imported[demo.name])
         return "not imported"
     log.info("demo template %s: imported from the demo image", demo.name)
     return "ready (imported)"
+
+
+def store_drift(recorded: dict[str, dict[str, int]], held: dict[str, dict[str, int]]) -> list[str]:
+    """Each table whose rows ``held`` (store_counts) differ from ``recorded`` (its readiness
+    record), ``kind.table: recorded N, held M``; a table on one side only reads as none on the
+    other."""
+    out = []
+    for kind in ("replicas", "views"):
+        was, now = recorded.get(kind, {}), held.get(kind, {})
+        for table in sorted(set(was) | set(now)):
+            if was.get(table) != now.get(table):
+                out.append(
+                    f"{kind}.{table}: recorded {was.get(table, 'none')}, "
+                    f"held {now.get(table, 'none')}"
+                )
+    return out
+
+
+async def _not_served_why(pool, demo: PublishedDemo) -> str:
+    """Why ``demo``'s template, just imported, is not served as built (warm_ready): the tables
+    its store holds other rows of than its record says, by name, else the warnings above."""
+    from sqlalchemy import select
+
+    from provisa.api.demo_replicas import store_counts
+    from provisa.core.schema_admin import demo_template_readiness
+
+    async with pool.acquire() as conn:
+        record = (
+            await conn.execute_core(
+                select(demo_template_readiness.c.replicas, demo_template_readiness.c.views).where(
+                    demo_template_readiness.c.template_org == demo.template_org
+                )
+            )
+        ).fetchone()
+    if record is None:
+        return "imported, but it holds no readiness record"
+    held = await asyncio.to_thread(store_counts, demo.template_org)
+    drift = store_drift({"replicas": dict(record.replicas), "views": dict(record.views)}, held)
+    if drift:
+        return "imported, but its store does not hold the rows recorded ready: " + "; ".join(drift)
+    return "imported, but not served as built (the warnings above say why)"
 
 
 async def _retire_template(name: str) -> None:
