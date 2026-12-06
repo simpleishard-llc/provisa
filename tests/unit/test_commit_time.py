@@ -26,6 +26,7 @@ import pytest
 
 from provisa.federation import commit_time
 from provisa.federation.commit_time import SOURCE_COMMITTED_AT, carries, with_column
+from tests.bound_statements import Binds
 
 
 @pytest.fixture(autouse=True)
@@ -113,7 +114,12 @@ def _table(*names):
     )
 
 
-class _Pools:
+class _Pools(Binds):
+    """A PostgreSQL source's pool: the read written for psycopg."""
+
+    def __init__(self):
+        super().__init__("postgresql")
+
     def has(self, _sid):
         return True
 
@@ -129,7 +135,8 @@ def _reads(monkeypatch, table, *, keeps: bool) -> str:
     monkeypatch.setattr(commit_time, "tracks_commit_time", lambda _s: keeps)
     seen: list[str] = []
     monkeypatch.setattr(
-        "provisa.executor.direct.open_direct_stream", lambda _p, _sid, sql, _a: seen.append(sql)
+        "provisa.executor.direct.open_direct_stream",
+        lambda _p, _sid, statement: seen.append(statement.text),
     )
     state = SimpleNamespace(source_pools=_Pools(), source_dialects={"pg": "postgres"})
     engine = SimpleNamespace(dialect="duckdb")
@@ -142,7 +149,8 @@ def _reads(monkeypatch, table, *, keeps: bool) -> str:
 
 def test_a_build_reads_postgresqls_commit_time_through_the_sources_own_driver(monkeypatch):
     sql = _reads(monkeypatch, _table("id", SOURCE_COMMITTED_AT), keeps=True)
-    assert f"pg_xact_commit_timestamp(xmin) AS {SOURCE_COMMITTED_AT}" in sql
+    # REQ-913: written at the one render, which writes a function's name in upper case.
+    assert f"PG_XACT_COMMIT_TIMESTAMP(xmin) AS {SOURCE_COMMITTED_AT}" in sql
     assert sql.startswith("SELECT *, ")
 
 

@@ -327,17 +327,21 @@ async def _insert_rows(
             exp.Parameter(this=exp.Literal.number(i)) for i in range(1, len(col_names) + 1)
         ]
     )
-    sql = exp.insert(
+    insert = exp.insert(
         exp.Values(expressions=[placeholders]),
         exp.table_(table, db=schema, quoted=True),
         columns=[exp.to_identifier(c, quoted=True) for c in col_names],
-    ).sql(dialect="postgres")
+    )
+    # REQ-913: lowered once for the source; each row's values bound at its own render.
+    pools = _state.source_pools  # type: ignore[union-attr]
+    lowered = pools.lowered(source_id, insert)
+    style = pools.bind_style(source_id)
 
     inserted = 0
     for row in rows:
         values = list(row[: len(col_names)])
         values.extend([None] * (len(col_names) - len(values)))  # a short CSV row: NULL columns
-        await execute_direct(_state.source_pools, source_id, sql, values)  # type: ignore[union-attr]
+        await execute_direct(pools, source_id, lowered.bound(style, values))
         inserted += 1
     return inserted
 
@@ -463,7 +467,7 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
     def _exec_engine_flight(self, plan: _Plan, fmt: str) -> tuple[list[bytes], int]:
         from provisa.api.app import state
         from provisa.federation.query_residency import ensure_resident, put_on_plan
-        from provisa.pgwire._pipeline import require_governed_plan
+        from provisa.pgwire._pipeline import engine_statement, require_governed_plan
 
         if plan.physical_sql is None:
             raise RuntimeError("the engine plan missing transpiled SQL")
@@ -486,7 +490,8 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
         )
         # Arrow Flight is an advertised, engine-specific transport (REQ-825): route through the
         # bound engine, which fails closed if the engine lacks ARROW or the proxy is unconfigured.
-        table = state.federation_engine.execute_engine_arrow(plan.physical_sql, plan.exec_params)
+        engine = state.federation_engine
+        table = engine.execute_engine_arrow(engine_statement(plan, engine))
         names = table.column_names
         rows = [[row.get(n) for n in names] for row in table.to_pylist()]
         tags = [_arrow_binary_tag(f.type) for f in table.schema]

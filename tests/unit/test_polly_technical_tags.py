@@ -168,7 +168,10 @@ async def test_a_refused_call_is_followed_by_a_reply(monkeypatch, ran_sql):
     assert refused["is_error"] is True
     assert _REFUSAL in refused["content"]
     asked = messages.calls[2]["messages"][-1]
-    assert asked["role"] == "user" and asked["content"][-1]["text"] == chat._ANSWER_NOW
+    # REQ-1838/2114: when tool calls failed the nudge names them; it still starts with the prefix.
+    assert asked["role"] == "user"
+    nudge_text = asked["content"][-1]["text"]
+    assert nudge_text.startswith(chat._ANSWER_NOW_PREFIX)
     assert [e["text"] for e in events if e["type"] == "text"] == [
         "I could not read information_schema: run_sql refuses it (V006)."
     ]

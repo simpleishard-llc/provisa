@@ -112,7 +112,6 @@
       "missing_role_id": "role_id fehlt",
       "missing_x_provisa_role_header": "Header X-Provisa-Role fehlt",
       "missing_x_role_header": "Header X-Role fehlt",
-      "mixed_action_and_table_queries": "Aktionsfelder können nicht mit Tabellenabfragen kombiniert werden",
       "mixed_action_table_mutation": "Aktionsfelder können nicht mit Tabellenmutationen kombiniert werden",
       "no_accessible_schema_for_role": "Kein zugängliches Schema für diese Rolle",
       "no_api_endpoint_for_table": "Kein API-Endpunkt für Tabelle '{{table}}' registriert",
@@ -137,7 +136,7 @@
       "schema_cache_not_ready": "Schema-Build-Cache noch nicht bereit",
       "sql_generation_failed": "Nach 3 Versuchen konnte kein gültiges SQL erzeugt werden: {{error}}",
       "table_not_found": "Tabelle '{{table}}' nicht gefunden",
-      "unknown_action_field": "Unbekanntes Aktionsfeld: '{{field}}'",
+      "unknown_command_field": "Unbekanntes Befehlsfeld: '{{field}}'",
       "unknown_command": "Unbekannter Befehl '{{name}}'",
       "write_not_admitted": "Die Rolle '{{role}}' darf diesen Schreibvorgang nicht ausführen: Ein Schreibvorgang erfordert das Schreibrecht, Schreibzugriff auf jede geschriebene Spalte und Zeilen, die der Zeilenfilter der Rolle zulässt.",
       "write_not_supported": "'{{table}}' nimmt kein {{operation}} an: seine Quelle kann es nicht ausführen",
@@ -824,7 +823,7 @@
       "not_found": "Keine abgeleitete Rolle aus {{name}}"
     },
     "glossary": {
-      "term_is_property": "Der Begriff '{{term}}' hat Spaltenverweise ({{columns}}) und ist damit eine Eigenschaft; er kann keine Tabelle verankern. Ein Begriff ist entweder eine Klasse, in Tabellen verankert, oder eine Eigenschaft mit Spaltenverweisen, nie beides.",
+      "term_is_property": "Der Begriff '{{term}}' enthält Spalten, die weder der Schlüssel der Tabelle noch ein Verweis darauf sind ({{columns}}), daher kann er die Tabelle nicht verankern: Diese Spalten machen ihn zu einer Eigenschaft.",
       "term_is_class": "Der Begriff '{{term}}' verankert Tabellen ({{tables}}) und ist damit eine Klasse; er kann keinen Spaltenverweis haben. Ein Begriff ist entweder eine Klasse, in Tabellen verankert, oder eine Eigenschaft mit Spaltenverweisen, nie beides.",
       "abstract_is_derived": "„Abstrakt“ lässt sich nicht setzen: Es ergibt sich aus der Verankerung. Ein Begriff ohne Spaltenverweise und ohne verankerte Tabellen ist ein Konzept.",
       "key_column_derived": "Diese Spalte ist ein Schlüssel; sie folgt der Klasse ihrer Tabelle. {{table}}.{{column}} bleibt bei '{{class}}' und wird nicht von Hand verschoben.",

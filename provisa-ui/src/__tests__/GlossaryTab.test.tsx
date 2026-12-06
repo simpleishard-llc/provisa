@@ -46,6 +46,10 @@ vi.mock("../api/glossary", async (importOriginal) => ({
   generateAllGlossaryDefinitions: vi.fn(),
   generateGlossaryRelationships: vi.fn(),
   listTermTables: vi.fn(async () => []),
+  // REQ-2141: Revenue's value column blocks every table; a concept can be events' Class.
+  listClassTables: vi.fn(async (id: number) => [
+    { table_id: 11, keyed: true, groundable: id !== 1, blocking: [], unread: id === 1 ? 1 : 0 },
+  ]),
   groundTermTable: vi.fn(),
   ungroundTermTable: vi.fn(),
   fetchGlossaryFindings: vi.fn(async () => []),
@@ -912,11 +916,11 @@ describe("GlossaryTab", () => {
 
   it("lets a property claim attribute columns, a concept do either, a class claim none", async () => {
     render(<GlossaryTab />);
-    // Revenue names a column (a property): no tables, and no key column to claim.
+    // Revenue names a value column (a property): no table (termEditClassGrounding.test.tsx says
+    // why), and no key column to claim.
     fireEvent.click(await screen.findByTestId("glossary-item-1"));
     await edit();
     expect(screen.getByTestId("glossary-grounded-tables-select")).toBeDisabled();
-    expect(screen.getByText(t("glossaryTab.groundDisabled"))).toBeInTheDocument();
     const listbox = await openSelect("glossary-claim-columns");
     const option = (label: string) =>
       within(listbox).getByText(label).closest('[role="option"]') as HTMLElement;

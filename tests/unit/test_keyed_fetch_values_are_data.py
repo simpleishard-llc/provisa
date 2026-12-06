@@ -18,6 +18,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from provisa.transpiler.bind_style import CLICKHOUSE_CONNECT
+
 HOSTILE = "x\\') OR 1=1 --"
 ROWS = [("a", "1"), ("b", "2"), ("it's", "3"), ("back\\slash", "4")]
 
@@ -28,6 +30,7 @@ class _ChdbDriver:
     table."""
 
     session = None
+    bind_style = CLICKHOUSE_CONNECT
 
     def configure(self, hints):
         del hints
@@ -35,14 +38,15 @@ class _ChdbDriver:
     async def connect(self, *args, **kwargs):
         del args, kwargs
 
-    async def execute_arrow(self, sql, params=None):
+    async def execute_arrow(self, statement):
         import io
 
         import pyarrow as pa
         from clickhouse_connect.driver.binding import bind_query
 
         # The driver's own binding, as clickhouse-connect applies it before sending.
-        sql, server_params = bind_query(sql, params)
+        params = statement.parameters if statement.values else None
+        sql, server_params = bind_query(statement.text, params)
         raw = self.session.query(sql, "ArrowStream", params=server_params or None).bytes()
         return pa.ipc.open_stream(io.BytesIO(raw)).read_all()
 

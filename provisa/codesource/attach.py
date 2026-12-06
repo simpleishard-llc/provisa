@@ -221,6 +221,7 @@ async def _prepare_dev(state: Any) -> None:
     the admin path lacks ``code: {kind: builtin}``; it is written here before it is prepared,
     the same path the admin save uses (:func:`seed_config_declared_builtin`)."""
     from provisa.codesource import pgwire_sidecar
+    from provisa.codesource.builtin import is_builtin, written
     from provisa.codesource.languages import BUILTIN_TYPES
     from provisa.codesource.remote_sources import BUILT, mode_of
     from provisa.codesource.source import context_for
@@ -249,9 +250,15 @@ async def _prepare_dev(state: Any) -> None:
         named: dict[str, DevSource] = {}
         for sid in schemas:  # a source with no registered table has nothing to attach
             mapping = mine[sid]["mapping"]
-            if source_type in BUILTIN_TYPES and not (mapping.get("code") or {}).get("kind"):
-                # REQ-2267: config-declared built-in source not yet saved through the admin path;
-                # write its code the same way an admin save does, then persist to the model store.
+            if source_type in BUILTIN_TYPES and (
+                not (mapping.get("code") or {}).get("kind")
+                or (is_builtin(source_type, mapping) and not written(org_id, sid))
+            ):
+                # REQ-2267: config-declared built-in source not yet saved through the admin path,
+                # or a built-in whose recorded code is not in its org's folder (REQ-2006: a demo
+                # template or sandbox booting on a fresh folder, before any rebuild); write its
+                # code the same way an admin save does, then persist to the model store. Code that
+                # is present and differs from its record is not written: prepare refuses it.
                 from provisa.codesource.bundle import BundleRefused
 
                 try:

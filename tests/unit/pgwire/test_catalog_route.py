@@ -22,6 +22,7 @@ import sqlglot.expressions as exp
 from provisa.pgwire.catalog import classify
 from provisa.pgcatalog_core.pg17 import RELATIONS
 from provisa.pgwire.catalog_route import CatalogRequest, addressed_statement
+from provisa.transpiler.bind_style import DOLLAR
 from provisa.transpiler.metadata_facts import catalog_facts
 from provisa.transpiler.metadata_functions import MetadataFunctionRefused
 from provisa.transpiler.metadata_settings import CatalogViewRefused
@@ -329,7 +330,11 @@ def _two_stores():
         source_types={"provisa-admin": "postgresql", "sales": "postgresql"},
         source_dialects={"provisa-admin": "postgres", "sales": "postgres"},
         source_dsns={},
-        source_pools=SimpleNamespace(source_ids={"provisa-admin", "sales"}, has=lambda _: True),
+        source_pools=SimpleNamespace(
+            source_ids={"provisa-admin", "sales"},
+            bind_style=lambda _sid: DOLLAR,
+            has=lambda _: True,
+        ),
         replica_routes=ReplicaRoutes(),
         federation_engine=SimpleNamespace(engine=None),
         tables=[],

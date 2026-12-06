@@ -349,8 +349,13 @@ _TOOLS: list[Any] = [
             "result is then also delivered as a file the user downloads in the chat, and you "
             "still get its first rows. A result with more rows than the cap, asked for without a "
             "limit, is also delivered as a CSV file the user can download, alongside the first "
-            "rows. It reads registered tables and the meta and ontology system schemas (a "
-            "term's grounded columns are ontology._term_refs); there is no information_schema "
+            "rows. It reads registered tables and the meta and ontology system schemas. "
+            "Ontology tables: ontology._terms (id, name, definition, is_class, is_property, "
+            "retired), ontology._term_refs (term_id, table_id, column_name, schema_name, "
+            "table_name), ontology._term_edges (from_term_id, to_term_id, rel_type, from_term, "
+            "to_term). A table's class term is meta.registered_tables.class_term_id; there is "
+            "no ontology._class_terms or meta.tables. "
+            "there is no information_schema "
             "-- list schemas, tables and columns with list_schemas, list_tables and "
             "describe_table."
         ),
@@ -1726,7 +1731,7 @@ _SYSTEM = (
     "`(o:Shop:Orders)-[:PLACED_BY]->(c:Shop:Customers)`. Write a pattern as one path, e.g. "
     "`(o:Shop:Orders)<-[:ON_ORDER]-(i:Shop:OrderItems)-[:OF_PRODUCT]->(p:Shop:Products)`, or one "
     "MATCH per path: comma-separated patterns do not parse here, and a join on columns in WHERE "
-    "draws no relationship. Name every reference (REQ-2376): every node its label and every "
+    "draws no relationship. Name every reference: every node its label and every "  # REQ-2376
     "relationship its type, a variable-length path its types and an upper bound, e.g. "
     "`-[:KNOWS*1..3]-` -- never `(n)`, `()`, `--`, `-[r]-` or `-[*]-`, which reach only what the "
     "user's domain filter selects; a node may be written bare only as a variable a labelled node "
@@ -2712,8 +2717,15 @@ def _result_text(content: Any) -> str:
 # V006) the model ended its turn blank with seven rounds unused, and the user saw only "The model
 # returned no answer". Told this, it tries another tool or says what failed and why. A second
 # blank round ends the turn with _no_answer.
+#
+# REQ-1838/2114: when tool calls failed this turn, the nudge names each one and its error
+# explicitly so the model can retry with corrected SQL or explain what it could not read.
+#: First phrase common to both the static and dynamic answer-now messages; _failed_tool_calls
+#: skips messages that start with it so they are not counted as the user's question.
+_ANSWER_NOW_PREFIX = "Your last reply was empty."
+
 _ANSWER_NOW = (
-    "Your last reply was empty. Reply now. If a tool call failed, its error is above: call "
+    _ANSWER_NOW_PREFIX + " Reply now. If a tool call failed, its error is above: call "
     "another tool that can do what was asked (the catalog is read with list_schemas, "
     "list_tables, describe_table, search_catalog and list_glossary_terms, and run_sql reads the "
     "meta and ontology system schemas; there is no information_schema). If no tool can, say "
@@ -2721,9 +2733,31 @@ _ANSWER_NOW = (
 )
 
 
-def _answer_now() -> dict:
-    """The user turn that asks a blank round's model to reply (see _ANSWER_NOW)."""
-    return {"role": "user", "content": _ANSWER_NOW}
+def _answer_now(convo: list[Any]) -> dict:
+    """The user turn that asks a blank round's model to reply.
+
+    When tool calls failed this turn, names each one and its error explicitly so the model can
+    either retry with corrected SQL or explain what it could not read and why — not just 'the
+    error is above'. When no call failed, returns the static _ANSWER_NOW message.
+    """  # REQ-1838, REQ-2114
+    failed = _failed_tool_calls(convo)
+    if not failed:
+        return {"role": "user", "content": _ANSWER_NOW}
+    lines = [
+        f"- {name}: {error}" + (f" ({times} times)" if times > 1 else "")
+        for name, error, times in failed
+    ]
+    return {
+        "role": "user",
+        "content": (
+            f"{_ANSWER_NOW_PREFIX} These tool calls failed:\n" + "\n".join(lines) + "\n\n"
+            "Reply now. Call a different tool that can answer the question (the catalog is read "
+            "with list_schemas, list_tables, describe_table, search_catalog and "
+            "list_glossary_terms; run_sql reads the meta and ontology system schemas; there is no "
+            "information_schema). If no tool can answer, say in plain text what you tried, what "
+            "failed and why."
+        ),
+    }
 
 
 def _failed_tool_calls(convo: list[Any]) -> list[tuple[str, str, int]]:
@@ -2735,7 +2769,7 @@ def _failed_tool_calls(convo: list[Any]) -> list[tuple[str, str, int]]:
         message = convo[i]
         role = message["role"] if isinstance(message, dict) else message.role
         content = message["content"] if isinstance(message, dict) else message.content
-        if content == _ANSWER_NOW:
+        if isinstance(content, str) and content.startswith(_ANSWER_NOW_PREFIX):
             continue
         if role == "user" and (
             isinstance(content, str)
@@ -3026,8 +3060,9 @@ async def _run_chat_anthropic(
 
         if ask_to_answer:
             asked_to_answer = True
-            convo.append(_answer_now())
-            prior_messages.append(_answer_now())  # REQ-1850: the resumed convo keeps it
+            nudge = _answer_now(convo)  # REQ-1838/2114: names failed calls when present
+            convo.append(nudge)
+            prior_messages.append(nudge)  # REQ-1850: the resumed convo keeps it
             continue
         if resp.stop_reason == "max_tokens":
             # REQ-1838: never end the turn silently on this — the user sees exactly the same
@@ -3373,8 +3408,9 @@ async def _run_chat_aisuite(
                     yield {"type": "reasoning", "text": reasoning}
                 if not last_round and not asked_to_answer:
                     asked_to_answer = True
-                    convo.append(_answer_now())
-                    prior_messages.append(_answer_now())  # REQ-1850: the resumed convo keeps it
+                    nudge = _answer_now(convo)  # REQ-1838/2114: names failed calls when present
+                    convo.append(nudge)
+                    prior_messages.append(nudge)  # REQ-1850: the resumed convo keeps it
                     continue
                 yield _no_answer(convo, str(resp.choices[0].finish_reason))
             break

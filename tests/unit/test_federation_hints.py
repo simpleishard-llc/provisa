@@ -15,6 +15,7 @@ from __future__ import annotations
 import logging
 
 from provisa.compiler.hints import extract_hints
+from provisa.transpiler.bind_style import BoundStatement
 
 
 class TestExtractHints:
@@ -87,7 +88,9 @@ class TestExecuteTrinoSessionHints:
 
         proxy = ProxyConnection()
         trino_backend().execute_sync(
-            backend_state(proxy), "SELECT id FROM orders", session_hints=session_hints
+            backend_state(proxy),
+            BoundStatement.native("SELECT id FROM orders"),
+            session_hints=session_hints,
         ).rows
         return proxy
 
@@ -205,7 +208,9 @@ class _Trino:
         hints = _engine_session_hints(self, sources, None, "SELECT 1", writes=False)
         self.proxy.sessions.clear()
         self.proxy.statements.clear()
-        trino_backend().execute_sync(self, "SELECT 1", session_hints=hints).rows
+        trino_backend().execute_sync(
+            self, BoundStatement.native("SELECT 1"), session_hints=hints
+        ).rows
         (session,) = self.proxy.sessions
         return session["properties"]
 

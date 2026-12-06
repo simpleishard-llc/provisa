@@ -72,6 +72,7 @@ from provisa.federation.runtime_support import (
     run_async_materialized,
     stream_rows_from_arrow,
 )
+from provisa.transpiler.bind_style import clickhouse_typed
 from provisa.transpiler.transpile import transpile
 
 
@@ -104,20 +105,10 @@ def _parameter_type(value: Any) -> str:
     raise TypeError(f"ClickHouse cannot bind a value of type {type(value).__name__!r}")
 
 
-def bind_parameters(sql: str, params: list | None) -> tuple[str, dict[str, Any]]:
-    """``sql`` with each ``@N``/``$N`` placeholder replaced by a typed ClickHouse server-side
-    parameter (``{pN:Type}``), and the values by name. A value is never written into the SQL
-    text: ClickHouse receives it as data, whatever it holds (REQ-1194). A repeated placeholder
-    names its one value each time."""
-    from provisa.compiler.params import substitute_positional_placeholders
-
-    if not params:
-        return sql, {}
-    values = list(params)
-    bound = substitute_positional_placeholders(
-        sql, values, lambda i: f"{{p{i}:{_parameter_type(values[i - 1])}}}"
-    )
-    return bound, {f"p{i}": value for i, value in enumerate(values, start=1)}
+#: How the engine takes a statement's values (REQ-913, REQ-1194): each parameter a typed
+#: ClickHouse server-side parameter (``{pN:Type}``), written at the one render, its value sent by
+#: name as data, never written into the text; a repeated parameter names its one value each time.
+TYPED_PARAMETERS = clickhouse_typed(_parameter_type)
 
 
 def _server_text(params: dict | None) -> dict[str, str] | None:
@@ -134,7 +125,7 @@ class _CHBackend(Protocol):
 
     def command(self, sql: str, params: dict | None = None) -> None:
         """Run a statement for its effect (DDL/INSERT); no result is returned. ``params`` are
-        its server-side parameters by name (``bind_parameters``)."""
+        its server-side parameters by name (:data:`TYPED_PARAMETERS`)."""
         ...
 
     def query(self, sql: str, params: dict | None = None) -> tuple[list[tuple], list[str]]:
@@ -221,7 +212,7 @@ class _ServerBackend:
         finally:
             killer.close()
 
-    # Values travel as the server's typed query parameters ({pN:Type}, bind_parameters):
+    # Values travel as the server's typed query parameters ({pN:Type}, TYPED_PARAMETERS):
     # clickhouse-connect sends them as param_pN, never in the SQL text.
     def command(self, sql: str, params: dict | None = None) -> None:
         self._client.command(sql, parameters=params or None)
@@ -690,8 +681,12 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         else:  # file engine — ClickHouse infers the columns
             # REQ-913: writer, the connector's table ENGINE clause (bind_table) is written as given.
             self._backend.command(f"CREATE TABLE IF NOT EXISTS {staged} ENGINE = {clause}")
-        self._made_for(source.id, ("table", (self._staging, f"{schema}__{source.table_name}")))
-        staged_node = table_node(self._staging, f"{schema}__{source.table_name}")
+        from provisa.compiler.naming import store_scoped_table
+
+        self._made_for(
+            source.id, ("table", (self._staging, store_scoped_table(schema, source.table_name)))
+        )
+        staged_node = table_node(self._staging, store_scoped_table(schema, source.table_name))
         self._backend.command(_create_view(schema, source.table_name, staged_node))
         self._made_for(source.id, ("view", (schema, source.table_name)))
 
@@ -848,7 +843,7 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
 
     # -- NativeEngineBackend runtime protocol ----------------------------------
 
-    def run_sync(self, sql: str, params: list | None = None) -> ResultStream:
+    def run_sync(self, sql: str, params: dict[str, object] | None = None) -> ResultStream:
         """Execute SQL ALREADY in the ClickHouse dialect (transpiled by the backend seam) and STREAM it.
 
         Built on the lazy ``query_arrow_stream`` terminal (``run_arrow_stream``) so the pgwire ENGINE
@@ -856,22 +851,22 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         schema, batches = self.run_arrow_stream(sql, params)
         return stream_rows_from_arrow(schema, (bytes_where_not_text(b) for b in batches))
 
-    async def run(self, sql: str, params: list | None = None) -> QueryResult:
+    async def run(self, sql: str, params: dict[str, object] | None = None) -> QueryResult:
         return await run_async_materialized(self.run_sync, sql, params)
 
-    def run_arrow(self, sql: str, params: list | None = None) -> pa.Table:
+    def run_arrow(self, sql: str, params: dict[str, object] | None = None) -> pa.Table:
         """Execute ClickHouse-dialect SQL and return a native Arrow table — the ENGINE ARROW terminal
-        the Flight server calls (REQ-986). Mirrors run_sync but keeps results columnar end-to-end."""
-        bound, named = bind_parameters(sql, params)
-        return self._backend.query_arrow(bound, named)
+        the Flight server calls (REQ-986). Mirrors run_sync but keeps results columnar end-to-end.
+        ``params``: the typed server-side parameters the statement was written with
+        (:data:`TYPED_PARAMETERS`), by name."""
+        return self._backend.query_arrow(sql, params)
 
     def run_arrow_stream(
-        self, sql: str, params: list | None = None
+        self, sql: str, params: dict[str, object] | None = None
     ) -> tuple[pa.Schema, Iterator[pa.RecordBatch]]:
         """Execute ClickHouse-dialect SQL and return ``(schema, lazy RecordBatch iterator)`` — the
         ENGINE ARROW_STREAM terminal for the Flight server (REQ-986)."""
-        bound, named = bind_parameters(sql, params)
-        return self._backend.query_arrow_stream(bound, named)
+        return self._backend.query_arrow_stream(sql, params)
 
     @property
     def connection(self):

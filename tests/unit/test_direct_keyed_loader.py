@@ -15,6 +15,7 @@ import asyncio
 from types import SimpleNamespace
 
 from provisa.events.source_loader import SourceRowLoader, make_direct_keyed_loader
+from tests.bound_statements import Binds
 
 
 class _Engine:
@@ -24,8 +25,8 @@ class _Engine:
         self.native: list[tuple[str, str]] = []
         self.engine_sql: list[str] = []
 
-    async def execute_native(self, pools, source_id, sql, params):
-        self.native.append((source_id, sql))
+    async def execute_native(self, pools, source_id, statement):
+        self.native.append((source_id, statement.text))
         return SimpleNamespace(column_names=["id", "status"], rows=[(1, "a"), (2, "b")])
 
     async def execute_engine(self, sql, authorization=None):  # pragma: no cover - the failure
@@ -38,7 +39,8 @@ _TABLE = SimpleNamespace(table_name="orders", schema_name="sales")
 
 def test_a_keyed_read_goes_through_the_source_s_own_pool_in_its_dialect():
     engine = _Engine()
-    state = SimpleNamespace(source_pools=object(), source_dialects={"ms": "tsql"})
+    # A SQL Server source's pool: the read written in T-SQL for pyodbc.
+    state = SimpleNamespace(source_pools=Binds("sqlserver"), source_dialects={"ms": "tsql"})
     loader = SourceRowLoader(
         engine, keyed_adapter_loaders={"sqlserver": make_direct_keyed_loader(state, engine)}
     )

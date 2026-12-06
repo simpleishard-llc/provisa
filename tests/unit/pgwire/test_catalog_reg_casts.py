@@ -28,6 +28,7 @@ import sqlglot
 from provisa.core.pg_error import PostgresError
 from provisa.pgwire.catalog import answer, classify
 from provisa.pgwire.server import _sqlstate_of
+from provisa.transpiler.bind_style import DOLLAR
 
 
 def _state():
@@ -398,7 +399,9 @@ async def test_metabase_select_1_reaches_the_engine_named_question_column():
         source_types={},
         source_dialects={},
         source_dsns={},
-        source_pools=SimpleNamespace(source_ids=set(), has=lambda _: False),
+        source_pools=SimpleNamespace(
+            source_ids=set(), bind_style=lambda _sid: DOLLAR, has=lambda _: False
+        ),
         replica_routes=ReplicaRoutes(),
         tables=[],
     )

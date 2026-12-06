@@ -87,14 +87,20 @@ def syntax_for(dialect: str) -> ExplainSyntax:
     return syn
 
 
-def wrap_explain(sql: str, dialect: str, *, analyze: bool) -> str:
-    """``sql`` prefixed with the dialect's EXPLAIN. Raises when the dialect cannot answer."""
+def explain_prefix(dialect: str, *, analyze: bool) -> str:
+    """The dialect's EXPLAIN (or EXPLAIN ANALYZE) written ahead of a statement. Raises when the
+    dialect cannot answer."""
     syn = syntax_for(dialect)
     if analyze:
         if syn.analyze_prefix is None:
             raise ExplainUnsupported(f"dialect {dialect!r} cannot EXPLAIN ANALYZE a statement")
-        return syn.analyze_prefix + sql
-    return syn.prefix + sql
+        return syn.analyze_prefix
+    return syn.prefix
+
+
+def wrap_explain(sql: str, dialect: str, *, analyze: bool) -> str:
+    """``sql`` prefixed with the dialect's EXPLAIN (:func:`explain_prefix`)."""
+    return explain_prefix(dialect, analyze=analyze) + sql
 
 
 # --------------------------------------------------------------------------- #

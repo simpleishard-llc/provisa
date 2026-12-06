@@ -28,6 +28,7 @@ from provisa.executor.drivers.base import DirectResultStream
 from provisa.executor.drivers.sqlalchemy_driver import SQLAlchemyDriver
 from provisa.executor.result import QueryResult
 from provisa.jdbc_source.settings import JdbcSourceSettings, parse
+from provisa.transpiler.bind_style import QMARK, BoundStatement
 
 
 class JdbcSourceDriver(SQLAlchemyDriver):  # REQ-2191
@@ -83,6 +84,8 @@ class JdbcSourceDriver(SQLAlchemyDriver):  # REQ-2191
             jar, cls = jdbc.driver_settings(self._hints)
             jdbc.refuse_where_not_allowed()  # before Provisa's JVM is started for it
             jdbc.start_jvm()
+            # REQ-913: JDBC's ``?`` by occurrence (jpype.dbapi2's paramstyle).
+            self.bind_style = QMARK
             self._shown = self.settings.url
             self._jdbc = await loop.run_in_executor(
                 None, jdbc.connect, self.settings.url, jar, cls, user, password
@@ -96,14 +99,12 @@ class JdbcSourceDriver(SQLAlchemyDriver):  # REQ-2191
 
     # -- a jdbc: URL ------------------------------------------------------------------------------
 
-    def _jdbc_run(self, sql: str, params: list | None) -> QueryResult:
-        from provisa.jdbc_source.jdbc import qmark
-
-        text, values = qmark(sql, params)
+    def _jdbc_run(self, statement: BoundStatement) -> QueryResult:
+        args = statement.args(self.bind_style)
         with self._jdbc_lock:
             cursor = self._jdbc.cursor()
             try:
-                cursor.execute(text, values)
+                cursor.execute(*args)
                 if cursor.description is None:
                     rowcount = cursor.rowcount
                     return QueryResult(
@@ -114,19 +115,16 @@ class JdbcSourceDriver(SQLAlchemyDriver):  # REQ-2191
             finally:
                 cursor.close()
 
-    async def execute(self, sql: str, params: list | None = None) -> QueryResult:
+    async def execute(self, statement: BoundStatement) -> QueryResult:
         if self._jdbc is not None:
             loop = asyncio.get_running_loop()
-            return await loop.run_in_executor(None, self._jdbc_run, sql, params)
-        return await super().execute(sql, params)
+            return await loop.run_in_executor(None, self._jdbc_run, statement)
+        return await super().execute(statement)
 
-    async def open_stream(self, sql: str, params: list | None = None) -> DirectResultStream:
+    async def open_stream(self, statement: BoundStatement) -> DirectResultStream:
         if self._jdbc is not None:
-            from provisa.jdbc_source.jdbc import qmark
-
-            text, values = qmark(sql, params)
-            return JdbcResultStream(self._jdbc, self._jdbc_lock, text, values)
-        return await super().open_stream(sql, params)
+            return JdbcResultStream(self._jdbc, self._jdbc_lock, statement.args(self.bind_style))
+        return await super().open_stream(statement)
 
     async def close(self) -> None:
         if self._jdbc is not None:
@@ -246,13 +244,13 @@ class JdbcResultStream(DirectResultStream):  # REQ-2191, REQ-1190
     """One statement's result read a batch at a time from the JDBC cursor; the connection is held
     for the statement until the stream is read to its end or closed."""
 
-    def __init__(self, conn: Any, lock: threading.Lock, sql: str, values: list) -> None:
+    def __init__(self, conn: Any, lock: threading.Lock, args: tuple) -> None:
         self.column_types = None
         lock.acquire()
         self._lock: threading.Lock | None = lock
         self._cursor: Any = conn.cursor()
         try:
-            self._cursor.execute(sql, values)
+            self._cursor.execute(*args)
             description = self._cursor.description
             self.column_names = [d[0] for d in description] if description else []
             if description is None:

@@ -13,7 +13,7 @@
 The runs are relations of the template org's schema of their own, not model tables, so the model
 copy (clone_model) does not move them: they are copied beside it, each under its own name."""
 
-# Requirements: REQ-2052
+# Requirements: REQ-2006, REQ-2052
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from sqlalchemy import insert, select, text
 from sqlalchemy.schema import CreateTable
 
 from provisa.core.database import Database
-from provisa.core.env_copy import copy_profile_results
+from provisa.core.env_copy import base_table_names, copy_profile_results
 from provisa.profiler.schema import result_sa_table
 
 
@@ -64,3 +64,49 @@ async def test_a_profile_run_is_carried_whole_and_nothing_else_is(control_plane)
         assert [r[0] for r in held] == ["customers_1_profile_columns"]
         await conn.execute_core(text('DROP SCHEMA "tmpl_src" CASCADE'))
         await conn.execute_core(text('DROP SCHEMA "sbx_dst" CASCADE'))
+
+
+async def test_base_table_names_are_information_schemas_base_tables(control_plane):
+    """REQ-2006: the schema's relations are read from pg_class, not information_schema.tables (a
+    view over every schema of the catalog), and they are the same set: ordinary and partitioned
+    tables, never a view, materialized view, sequence, index, composite type or another
+    schema's table."""
+    engine = control_plane.engine()
+    db = Database(engine, "model", search_path="rel_src", holds="model")
+    async with db.acquire() as conn, conn.transaction():
+        for schema in ("rel_src", "rel_other"):
+            await conn.execute_core(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
+            await conn.execute_core(text(f'CREATE SCHEMA "{schema}"'))
+        for ddl in (
+            'CREATE TABLE "rel_src"."b_plain" (id int PRIMARY KEY)',
+            'CREATE TABLE "rel_src"."a_parted" (id int) PARTITION BY RANGE (id)',
+            'CREATE TABLE "rel_src"."a_parted_1" PARTITION OF "rel_src"."a_parted" '
+            "FOR VALUES FROM (0) TO (10)",
+            'CREATE UNLOGGED TABLE "rel_src"."c_unlogged" (id int)',
+            'CREATE VIEW "rel_src"."d_view" AS SELECT 1 AS x',
+            'CREATE MATERIALIZED VIEW "rel_src"."e_matview" AS SELECT 1 AS x',
+            'CREATE SEQUENCE "rel_src"."f_seq"',
+            'CREATE INDEX "g_index" ON "rel_src"."b_plain" (id)',
+            'CREATE TYPE "rel_src"."h_type" AS (x int)',
+            'CREATE TABLE "rel_other"."b_plain" (id int)',
+        ):
+            await conn.execute_core(text(ddl))
+
+        names = await base_table_names(conn, "rel_src")
+
+        expected = [
+            r[0]
+            for r in (
+                await conn.execute_core(
+                    text(
+                        "SELECT table_name FROM information_schema.tables "
+                        "WHERE table_schema = 'rel_src' AND table_type = 'BASE TABLE' "
+                        "ORDER BY table_name"
+                    )
+                )
+            ).fetchall()
+        ]
+        assert names == expected
+        assert names == ["a_parted", "a_parted_1", "b_plain", "c_unlogged"]
+        await conn.execute_core(text('DROP SCHEMA "rel_src" CASCADE'))
+        await conn.execute_core(text('DROP SCHEMA "rel_other" CASCADE'))

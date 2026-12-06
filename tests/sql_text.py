@@ -194,6 +194,23 @@ def read_logs(sql: str, *args: Any) -> str:
     return _in_place(sql, bitemporal_capture.read_logs, *args)
 
 
+def lift(sql: str, *args: Any, **kwargs: Any) -> tuple[str, Any]:
+    """``time_travel.lift`` of a statement given as text: ``(sql, travel)``, the statement handed
+    back as written when no reference carried arguments."""
+    from provisa.mv import time_travel
+
+    tree = _read(sql)
+    travel = time_travel.lift(tree, *args, **kwargs)
+    return (_written(tree) if travel.by_alias else sql), travel
+
+
+def read_versions(sql: str, *args: Any) -> str:
+    from provisa.mv import bitemporal_tables
+
+    tree = _read(sql)
+    return _written(tree) if bitemporal_tables.read_versions(tree, *args) else sql
+
+
 def read_snapshots(sql: str, *args: Any) -> str:
     from provisa.mv import time_travel
 
@@ -252,3 +269,43 @@ async def materialize_api_to_engine_cache(sql: str, *args: Any, **kwargs: Any) -
     from provisa.api.data import materialization
 
     return await materialization._materialize_api_to_engine_cache(_read(sql), *args, **kwargs)
+
+
+_KEPT: dict[str, tuple[exp.Expr, str]] = {}
+
+
+def entry_statement(sql: str, params: list | None = None) -> Any:
+    """``sql`` as the compiled pipeline entry takes a statement (REQ-913,
+    ``compiler.params.BoundStatement``): its tree, its rendering and ``params``. Read once per
+    text and the tree shared by every call, as a surface keeps its translated statement and hands
+    each request the same tree, so a test counting the pipeline's parses counts none of its own
+    after the first."""
+    from provisa.compiler.params import BoundStatement
+
+    if sql not in _KEPT:
+        tree = _read(sql)
+        _KEPT[sql] = (tree, _written(tree))
+    tree, text = _KEPT[sql]
+    return BoundStatement(tree, text, tuple(params or ()))
+
+
+def entry_parts(statement: Any) -> tuple[str, list | None]:
+    """``(sql, exec_params)`` of a statement the compiled pipeline entry was given: its text and
+    its bound values (None for none), as a stand-in for the entry records them."""
+    return statement.text, statement.exec_params
+
+
+def compiled_query(sql: str, **fields: Any) -> Any:
+    """A ``CompiledQuery`` of ``sql`` carrying its tree, as the compiler builds one
+    (``sql_gen.compiled_statement``, REQ-913), for a test that states its statement as text. A
+    field the test does not state is empty (no values, no columns, no sources)."""
+    from provisa.compiler.sql_types import CompiledQuery
+
+    stated: dict[str, Any] = {
+        "params": [],
+        "root_field": "",
+        "columns": [],
+        "sources": set(),
+        **fields,
+    }
+    return CompiledQuery(sql=sql, built=(sql, _read(sql)), **stated)

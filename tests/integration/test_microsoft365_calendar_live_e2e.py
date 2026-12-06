@@ -63,6 +63,8 @@ from urllib.parse import quote
 import httpx
 import pytest
 
+from provisa.transpiler.bind_style import TREE
+from tests.bound_statements import bound
 from tests.env_creds import unset
 
 pytestmark = [
@@ -125,7 +127,7 @@ def _driver(token, send_updates: bool) -> MailWriteDriver:
 
 
 def _run(token, sql: str, params: list | None = None, *, send_updates: bool = False) -> int:
-    result = asyncio.run(_driver(token, send_updates).execute(sql, params))
+    result = asyncio.run(_driver(token, send_updates).execute(bound(sql, params or [], style=TREE)))
     assert result.rowcount is not None
     return result.rowcount
 

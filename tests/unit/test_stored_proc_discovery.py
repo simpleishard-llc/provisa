@@ -22,11 +22,14 @@ from provisa.api.admin.introspect import (
     native_routines,
 )
 from provisa.executor.result import QueryResult
+from provisa.transpiler.bind_style import PYFORMAT
 
 
 def _pool(rows):
     pool = MagicMock()
     pool.has.return_value = True
+    pool.bind_style.return_value = PYFORMAT  # a PostgreSQL source's driver (psycopg)
+    pool.dialect_for.return_value = "postgres"
     pool.execute = AsyncMock(return_value=QueryResult(rows=rows, column_names=[]))
     return pool
 
@@ -134,8 +137,7 @@ async def test_native_routines_no_driver_returns_none():
 
 @pytest.mark.asyncio
 async def test_native_routines_error_propagates():
-    pool = MagicMock()
-    pool.has.return_value = True
+    pool = _pool([])
     pool.execute = AsyncMock(side_effect=RuntimeError("boom"))
     with pytest.raises(RuntimeError, match="boom"):
         await native_routines("src1", "postgresql", "public", pool)

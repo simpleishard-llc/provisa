@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import pytest
 
+from tests.sql_text import compiled_query
 from provisa.api.admin.dev_queries import _apply_pipeline_transforms
 from provisa.compiler.compiled_query_cache import CompiledQueryCache
 from provisa.compiler.rls import RLSContext
@@ -94,7 +95,7 @@ def _state():
 
 
 def _compiled() -> CompiledQuery:
-    return CompiledQuery(sql=_SQL, params=[], root_field="orders", columns=[], sources={"pg"})
+    return compiled_query(_SQL, root_field="orders", sources={"pg"})
 
 
 async def _shown(monkeypatch) -> str:

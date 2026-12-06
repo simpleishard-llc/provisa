@@ -31,6 +31,7 @@ from pyathena.error import OperationalError
 
 from provisa.executor.drivers import athena as driver_mod
 from provisa.executor.result import ArrowResult, is_arrow
+from tests.bound_statements import native
 
 #: The result file Athena writes for a SELECT: a quoted header and values, a null unquoted empty.
 _CSV = (
@@ -133,7 +134,7 @@ def test_athena_hands_the_executor_arrow_with_the_values_its_rows_had(result_fil
         cursors.append(_Cursor(result_file, kwargs["converter"]))
         return cursors[-1]
 
-    result = asyncio.run(_driver(SimpleNamespace(cursor=cursor)).execute("SELECT * FROM t"))
+    result = asyncio.run(_driver(SimpleNamespace(cursor=cursor)).execute(native("SELECT * FROM t")))
 
     assert is_arrow(result)
     assert isinstance(result, ArrowResult)
@@ -164,14 +165,16 @@ def test_a_statement_with_no_result_set_reports_its_count():
     cur = SimpleNamespace(
         execute=lambda s, b=None: None, description=None, rowcount=3, close=lambda: None
     )
-    result = asyncio.run(_driver(SimpleNamespace(cursor=lambda cls, **k: cur)).execute("INSERT"))
+    result = asyncio.run(
+        _driver(SimpleNamespace(cursor=lambda cls, **k: cur)).execute(native("INSERT"))
+    )
     assert result.rows == [] and result.rowcount == 3
 
 
 def test_an_empty_listing_keeps_its_columns(tmp_path):
     listing = [("tab_name", "string", None, None, 0, 0, "UNKNOWN")]
     conn = _file_cursor(tmp_path, "q.txt", "", listing)
-    result = asyncio.run(_driver(conn).execute("SHOW TABLES"))
+    result = asyncio.run(_driver(conn).execute(native("SHOW TABLES")))
     assert is_arrow(result)
     assert result.rows == [] and result.column_names == ["tab_name"]
     assert result.table.schema.field("tab_name").type == pa.string()
@@ -306,7 +309,7 @@ def test_a_statement_with_no_result_set_reads_no_result_file(tmp_path):
     # Athena writes an Iceberg DROP TABLE's result file as one empty line, with no column in its
     # result metadata: Arrow's CSV reader cannot read it, and the statement has no result to read.
     conn = _file_cursor(tmp_path, "q.txt", "\n", [])
-    result = asyncio.run(_driver(conn).execute("DROP TABLE IF EXISTS db.notes"))
+    result = asyncio.run(_driver(conn).execute(native("DROP TABLE IF EXISTS db.notes")))
     assert not is_arrow(result)
     assert result.rows == [] and result.column_names == []
 
@@ -338,7 +341,7 @@ _EMPTY_TYPES = [
 )
 def test_an_empty_result_is_an_empty_arrow_table_of_its_typed_columns(tmp_path, name, text):
     conn = _file_cursor(tmp_path, name, text, _EMPTY_DESCRIPTION)
-    result = asyncio.run(_driver(conn).execute("SELECT id, name FROM t WHERE false"))
+    result = asyncio.run(_driver(conn).execute(native("SELECT id, name FROM t WHERE false")))
     assert is_arrow(result)
     assert result.table.num_rows == 0
     assert result.table.schema.names == [d[0] for d in _EMPTY_DESCRIPTION]

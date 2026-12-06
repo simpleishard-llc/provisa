@@ -112,7 +112,6 @@
       "missing_role_id": "缺少 role_id",
       "missing_x_provisa_role_header": "缺少 X-Provisa-Role 请求头",
       "missing_x_role_header": "缺少 X-Role 请求头",
-      "mixed_action_and_table_queries": "不能将操作字段与表查询混用",
       "mixed_action_table_mutation": "不能将操作字段与表变更混用",
       "no_accessible_schema_for_role": "该角色没有可访问的架构",
       "no_api_endpoint_for_table": "表 '{{table}}' 没有已注册的 API 终结点",
@@ -137,7 +136,7 @@
       "schema_cache_not_ready": "架构构建缓存尚未就绪",
       "sql_generation_failed": "尝试 3 次后仍无法生成有效的 SQL：{{error}}",
       "table_not_found": "未找到表 '{{table}}'",
-      "unknown_action_field": "未知操作字段：'{{field}}'",
+      "unknown_command_field": "未知命令字段：'{{field}}'",
       "unknown_command": "未知命令 '{{name}}'",
       "write_not_admitted": "角色 '{{role}}' 不能执行此写入：写入需要写入权限、对所写每一列的写入权限，以及该角色的行过滤器允许的行。",
       "write_not_supported": "'{{table}}' 不接受 {{operation}}：其数据源无法执行",
@@ -824,7 +823,7 @@
       "not_found": "没有从 {{name}} 派生的角色"
     },
     "glossary": {
-      "term_is_property": "术语“{{term}}”拥有列引用（{{columns}}），因此是属性，不能关联到表。术语要么是关联到表的类，要么是拥有列引用的属性，绝不会同时是两者。",
+      "term_is_property": "术语“{{term}}”包含既不是该表的键、也不是对它的引用的列（{{columns}}），因此不能关联到该表：这些列使其成为属性。",
       "term_is_class": "术语“{{term}}”关联到表（{{tables}}），因此是类，不能拥有列引用。术语要么是关联到表的类，要么是拥有列引用的属性，绝不会同时是两者。",
       "abstract_is_derived": "“抽象”不能设置：它由关联情况推导而来。没有列引用、也没有关联表的术语是概念。",
       "key_column_derived": "此列是键；它跟随其表的类。{{table}}.{{column}} 保留在“{{class}}”上，不能手动移动。",
