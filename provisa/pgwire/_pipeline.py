@@ -53,7 +53,7 @@ if TYPE_CHECKING:
     from provisa.compiler.params import BoundStatement
     from provisa.compiler.pk_bounds import FilterBound, PkBound
     from provisa.executor.redirect import Delivery
-    from provisa.transpiler.bind_style import BoundStatement
+    from provisa.transpiler.bind_style import BoundStatement as DriverStatement
     from provisa.transpiler.router import Route
 
 log = logging.getLogger(__name__)
@@ -340,7 +340,7 @@ class _Plan:
 
     def bound_statement(
         self, pools: Any, values: list | None = None
-    ) -> "BoundStatement":  # REQ-913
+    ) -> "DriverStatement":  # REQ-913
         """The DIRECT statement written for its source's driver with the plan's values (or
         ``values``): the one render of :attr:`direct` in the driver's bind style
         (``SourcePool.bind_style``)."""
@@ -370,7 +370,7 @@ class _Plan:
 
 def engine_statement(
     plan: Any, engine: Any, values: list | None = None
-) -> "str | BoundStatement":  # REQ-913
+) -> "str | DriverStatement":  # REQ-913
     """``plan``'s ENGINE statement as the bound engine runs it with the plan's values (or
     ``values``): written from ``physical_tree`` for the engine's driver at execute time
     (``EngineRuntime.bound``), inside its EXPLAIN when the plan explains; ``physical_sql``, the
@@ -613,11 +613,7 @@ async def _optimize_and_route(
         forced=()
         if is_mutation
         else _forced_engine(routed, _view, _rewrites, ctx, state, table_ids),
-        **(
-            {}
-            if is_mutation
-            else await _proxy_plan(routed, governed_sql, governed_tree, ctx, state, table_ids)
-        ),
+        **({} if is_mutation else await _proxy_plan(routed, governed_tree, ctx, state, table_ids)),
     )
     if routed == {"provisa-admin"} and current_catalog_request.get() is not None:
         # REQ-2190: a catalog statement reads the meta domain, and the store that holds meta answers
@@ -753,14 +749,14 @@ def _forced_engine(
 
 async def _proxy_plan(
     routed: set[str],
-    governed_sql: str,
     governed_tree: Any,
     ctx: Any,
     state: Any,
     table_ids: tuple[int, ...],
 ) -> dict[str, Any]:
     """The trusted_to_answer gate's input (REQ-863, REQ-1756): whether the one source's proxy
-    plans the statement's read as its complete dataset, and if not, why."""
+    plans the statement's read as its complete dataset, and if not, why. The proxy reads the
+    governed statement's tree (REQ-913, connector_contract.Read) and never changes it."""
     if len(routed) != 1:
         return {}
     (sid,) = routed
@@ -791,7 +787,7 @@ async def _proxy_plan(
         Read(
             table=tables[0],
             name=tables[0]["table_name"],
-            statement=governed_sql,
+            statement=governed_tree,
             source_id=sid,
         ),
         ctx,

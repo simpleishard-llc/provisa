@@ -543,11 +543,12 @@ async def _mat_pipeline_table(
     cache_rewrites: dict,
     values_cte_entries: dict,
     nf_args: dict | None,
-    statement: str,
+    statement: exp.Expr,
 ) -> None:
     """Run a pipeline table with the statement's arguments and land its rows for the engine,
     kept under those arguments for the table's TTL (REQ-1980): two argument sets are two
-    answers, never one."""
+    answers, never one. ``statement`` is the caller's tree (REQ-913,
+    ``connector_contract.Read``), read and never changed."""
     source_type = state.source_types[table["source_id"]]
     from provisa.codesource.languages import CODE_SOURCE_TYPES
 
@@ -662,9 +663,7 @@ async def land_direct_reads(
             cache_rewrites,
             values_cte_entries,
             given or None,
-            # REQ-913: the connector contract takes the statement as PostgreSQL text
-            # (connector_contract.Read.statement), written once for it.
-            exec_tree.sql(dialect="postgres"),
+            exec_tree,  # REQ-913: the statement's tree (connector_contract.Read.statement)
         )
     exec_tree = with_values_ctes(exec_tree, values_cte_entries)
     rewrite_all_from_cache(exec_tree, cache_rewrites)
@@ -686,7 +685,8 @@ async def mat_live_part(
         state,
         cache_rewrites,
         values_cte_entries,
-        {"part": part.sql},
+        # The landing's key, the part as PostgreSQL text: a name for its rows, never read as SQL.
+        {"part": part.tree.sql(dialect="postgres")},
         lambda: read(state, part),
     )
 
@@ -2170,9 +2170,7 @@ async def _materialize_api_to_engine_cache(
                 cache_rewrites,
                 values_cte_entries,
                 nf_args,
-                # REQ-913: the connector contract takes the statement as PostgreSQL text
-                # (connector_contract.Read.statement), written once for it.
-                exec_tree.sql(dialect="postgres"),
+                exec_tree,  # REQ-913: the statement's tree (connector_contract.Read.statement)
             )
             continue
         # Hot cache: inline rows as VALUES CTE — avoids cross-catalog JOIN entirely

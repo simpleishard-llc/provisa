@@ -30,7 +30,7 @@ from provisa.compiler.row_limit import (
     RowLimit,
     binds_tree,
     cut_warning,
-    next_row_sql,
+    next_row_tree,
 )
 from provisa.compiler.stage2 import GovernanceContext, apply_governance
 from provisa.core.statement_warnings import collecting
@@ -92,6 +92,13 @@ def engine():
     con.execute("CREATE TABLE t AS SELECT range::INTEGER AS id FROM range(11)")
     con.execute("CREATE TABLE exact AS SELECT range::INTEGER AS id FROM range(10)")
     return con
+
+
+def next_row_sql(sql: str, limit: int, dialect: str) -> str | None:
+    """The test's statement, written by hand as a client would, asked for the row after ``limit``
+    (:func:`next_row_tree` on its parse), written in ``dialect``; None when it is not bounded there."""
+    tree = next_row_tree(sqlglot.parse_one(sql, read=dialect), limit)
+    return None if tree is None else tree.sql(dialect=dialect)
 
 
 def test_the_next_row_exists_exactly_when_rows_were_left_out(engine):

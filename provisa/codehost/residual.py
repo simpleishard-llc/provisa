@@ -38,6 +38,11 @@ at the cap's size -- is refused naming ``codesource.duckdb_spill_cap_mb`` (:clas
 A statement past what DuckDB can spill from at all is refused naming
 ``codesource.duckdb_memory_mb`` and ``codesource.duckdb_threads`` (:class:`MemoryCapped`).
 
+A TREE (REQ-913). Every function here takes the statement as a SQLGlot tree, never text. Text
+is parsed once where it enters a process: a built image's front end parses the frame's statement
+(front.py) and the pgwire sidecar the engine's (pgfront.py). A dev-mode read hands Provisa's own
+tree (codesource.direct), so nothing is parsed.
+
 This module is carried, as it is, by the front end of every built image and used by Provisa for a
 dev-mode source; it imports nothing of Provisa's but duckdb_sql and engine_memory, carried beside
 it: the standard library, sqlglot, DuckDB and Arrow.
@@ -55,7 +60,6 @@ from typing import Any
 
 import duckdb
 import pyarrow as pa
-import sqlglot
 from sqlglot import exp
 
 # Beside this program in the image, where its modules are top-level; Provisa's, in its package.
@@ -248,6 +252,14 @@ def _value(node: exp.Expr) -> Any:
         if kind in (exp.DataType.Type.TIMESTAMP, exp.DataType.Type.TIMESTAMPTZ):
             return datetime.datetime.fromisoformat(node.this.this)
         return node.this.this
+    if isinstance(node, (exp.DateStrToDate, exp.TimeStrToTime)) and (
+        isinstance(node.this, exp.Literal) and node.this.is_string
+    ):
+        # A date or timestamp value written into the statement as its literal node
+        # (sqlglot's ``exp.convert``, codesource.direct): read as the CAST it is written as.
+        if isinstance(node, exp.DateStrToDate):
+            return datetime.date.fromisoformat(node.this.this)
+        return datetime.datetime.fromisoformat(node.this.this)
     raise _NotLiteral
 
 
@@ -320,8 +332,9 @@ def _aggregates(select: exp.Select) -> bool:
     return any(node.find(exp.AggFunc, exp.Window) is not None for node in select.expressions)
 
 
-def read_context(sql: str, dialect: str, table: str, columns: list[str]) -> dict[str, Any]:
-    """REQ-2100: what the statement ``sql`` asks of ``table``'s rows (its declared ``columns``),
+def read_context(tree: exp.Expr, table: str, columns: list[str]) -> dict[str, Any]:
+    """REQ-2100: what the statement ``tree`` (read, never changed: REQ-913) asks of ``table``'s
+    rows (its declared ``columns``),
     as a code function's read context is given it: every part a hint, the statement applied to the
     rows the function returns in any case.
 
@@ -338,7 +351,6 @@ def read_context(sql: str, dialect: str, table: str, columns: list[str]) -> dict
     A table the statement reads more than once has an empty context but its columns."""
     declared = list(columns)
     names_declared = set(declared)
-    tree = sqlglot.parse_one(sql, read=dialect)
     reads = _reading(tree, table)
     empty: dict[str, Any] = {"filters": [], "order_by": [], "limit": None, "columns": declared}
     if len(reads) != 1:
@@ -445,13 +457,12 @@ def _passes(select: exp.Select, name: str) -> bool:
     return any(p.is_star or p.alias_or_name.lower() == name.lower() for p in select.expressions)
 
 
-def nf_given(sql: str, dialect: str, table: str) -> dict[str, Any]:
-    """The values a statement's ``_nf_{name} = literal`` conjuncts give the parameters of ``table``,
-    by name: what an engine that attached the host hands it. A conjunct is the top-level one of the
+def nf_given(tree: exp.Expr, table: str) -> dict[str, Any]:
+    """The values the statement ``tree``'s (read, never changed: REQ-913) ``_nf_{name} = literal``
+    conjuncts give the parameters of ``table``, by name: what an engine that attached the host hands it. A conjunct is the top-level one of the
     SELECT reading the table, or of one reading it through a derived table that passes the column
     up (a governed relation, whose statement's WHERE stands outside it, REQ-039); a column qualified
     by another relation's name is that relation's."""
-    tree = sqlglot.parse_one(sql, read=dialect)
     given: dict[str, Any] = {}
     for read in _reading(tree, table):
         for select, names, below in _argument_levels(read):
@@ -583,20 +594,21 @@ class _Kept:
 
 
 def answer(
-    sql: str, dialect: str, table: str, rows: pa.RecordBatchReader | pa.Table
+    tree: exp.Expr, table: str, rows: pa.RecordBatchReader | pa.Table
 ) -> pa.RecordBatchReader:
-    """``sql`` over ``rows``, the function's output as the statement's ``table``: every reference
-    to the table reads them, under the name the statement gives it."""
-    return answer_reads(sql, dialect, {table: rows})
+    """The statement ``tree`` over ``rows``, the function's output as the statement's ``table``:
+    every reference to the table reads them, under the name the statement gives it."""
+    return answer_reads(tree, {table: rows})
 
 
 def answer_reads(
-    sql: str, dialect: str, rows: Mapping[str, pa.RecordBatchReader | pa.Table]
+    statement: exp.Expr, rows: Mapping[str, pa.RecordBatchReader | pa.Table]
 ) -> pa.RecordBatchReader:
-    """``sql`` over each table's rows (``rows``, by the statement's table names): every reference
-    to a table reads its rows, under the name the statement gives it. The answer, a batch at a
-    time as DuckDB makes it."""
-    tree = sqlglot.parse_one(sql, read=dialect)
+    """The statement tree ``statement`` over each table's rows (``rows``, by the statement's
+    table names): every reference to a table reads its rows, under the name the statement gives
+    it. The answer, a batch at a time as DuckDB makes it. ``statement`` is the caller's and is
+    never changed: its tables are renamed on a copy (REQ-913)."""
+    tree = statement.copy()
     relations: dict[str, pa.Table | object] = {}  # a table, or a reader's Arrow C stream
     failed: list[BaseException] = []
     kept: list[_Kept] = []
@@ -618,7 +630,8 @@ def answer_reads(
         )
         for read in reads:
             alias = read.alias_or_name
-            read.replace(exp.alias_(exp.to_table(relation), alias, table=True))
+            relation_node = exp.Table(this=exp.to_identifier(relation))
+            read.replace(exp.alias_(relation_node, alias, table=True))
     for column in tree.find_all(exp.Column):
         # A column the statement qualifies by its table's schema or catalog is the table's.
         column.set("db", None)

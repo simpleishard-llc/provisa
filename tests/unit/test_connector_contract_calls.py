@@ -42,7 +42,9 @@ from provisa.source_adapters.grpc_remote_contract import call_method
     ],
 )
 async def test_every_non_sql_connector_plans_no_complete_dataset(source_type):
-    read = Read(table={"table_name": "t", "source_id": "s"}, name="t", statement="", source_id="s")
+    read = Read(
+        table={"table_name": "t", "source_id": "s"}, name="t", statement=None, source_id="s"
+    )
     contract = contract_for(source_type)
     assert contract is not None
     plan = await contract.plan(None, read)

@@ -148,7 +148,7 @@ def airport(monkeypatch, main_loop):
     )
     monkeypatch.setattr(
         "provisa.api.airport.query._plan_for_scan",
-        lambda state, sql, role_id: holder.plan,
+        lambda state, sql, role_id, *_values: holder.plan,
     )
     return holder
 

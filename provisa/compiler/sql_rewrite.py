@@ -1135,18 +1135,11 @@ def catalog_folded_into_schema(tree: exp.Expr) -> exp.Expr:  # REQ-1730, REQ-913
     redundant, not disambiguating); this is for the ENGINE route on a catalog-INCAPABLE engine,
     where the information must be preserved, just relocated to the one addressable dimension left.
     A table ref with no catalog (already source-less, e.g. a VALUES-CTE relation) is untouched.
-    Changes the statement ``tree`` in place; the statement returned is ``tree``."""
-    from provisa.compiler.naming import live_view_schema
+    Changes the statement ``tree`` in place; the statement returned is ``tree``
+    (:func:`provisa.compiler.naming.fold_catalogs`, the one fold)."""
+    from provisa.compiler.naming import fold_catalogs
 
-    for tbl in tree.find_all(exp.Table):
-        catalog = tbl.args.get("catalog")
-        if catalog is None:
-            continue
-        schema = tbl.args.get("db")
-        merged = live_view_schema(catalog.name, schema.name) if schema is not None else catalog.name
-        tbl.set("catalog", None)
-        tbl.set("db", exp.to_identifier(merged, quoted=True))
-    return tree
+    return fold_catalogs(tree)
 
 
 def fold_catalog_into_schema(sql: str) -> str:  # REQ-1730
@@ -1156,8 +1149,10 @@ def fold_catalog_into_schema(sql: str) -> str:  # REQ-1730
     until those callers build their statements as expressions (REQ-913, ast-pipeline-builders)."""
     import sqlglot
 
+    from provisa.compiler.naming import fold_catalogs
+
     tree = sqlglot.parse_one(sql, read="postgres")
-    return catalog_folded_into_schema(tree).sql(dialect="postgres")
+    return fold_catalogs(tree).sql(dialect="postgres")
 
 
 # Source types with no real schema namespace: the DIRECT connection is already scoped to one

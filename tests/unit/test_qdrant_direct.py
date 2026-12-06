@@ -34,6 +34,11 @@ def _qdrant(sql: str, values: list):
     return bound(sql, values, style=TREE, dialect="qdrant")
 
 
+def _tree(sql: str):
+    """The governed statement as the route check reads it: a tree (REQ-913)."""
+    return sqlglot.parse_one(sql, read="postgres")
+
+
 def _unbound(sql: str):
     """``sql`` with no values, written for the Qdrant driver as the DIRECT terminal writes it."""
     return _qdrant(sql, [])
@@ -324,8 +329,8 @@ async def test_a_write_whose_condition_has_no_filter_form_is_refused(qdrant):
 
 async def test_the_route_check_names_why_a_read_is_the_engines(qdrant):
     driver, _ = qdrant
-    assert await driver.reason('SELECT "id" FROM "default"."docs" LIMIT 2', _TABLE) is None
-    said = await driver.reason('SELECT COUNT(*) FROM "default"."docs"', _TABLE)
+    assert await driver.reason(_tree('SELECT "id" FROM "default"."docs" LIMIT 2'), _TABLE) is None
+    said = await driver.reason(_tree('SELECT COUNT(*) FROM "default"."docs"'), _TABLE)
     assert said == "the statement aggregates"
 
 
@@ -347,7 +352,7 @@ def _part(sql: str) -> str:
 
     from provisa.federation.live_only import cut
 
-    return cut(sqlglot.parse_one(sql, read="postgres"), _TABLE).sql
+    return cut(sqlglot.parse_one(sql, read="postgres"), _TABLE).tree.sql(dialect="postgres")
 
 
 _COLUMNS = '"id", "title", "lang", "pages", "score", "body_vec"'
@@ -590,7 +595,7 @@ async def test_a_search_table_is_the_engines_without_asking_qdrant(qdrant):
     asked: list[str] = []
     real = driver.distance_of
     driver.distance_of = lambda collection: asked.append(collection) or real(collection)
-    said = await driver.reason('SELECT "id" FROM "default"."docs_search"', search)
+    said = await driver.reason(_tree('SELECT "id" FROM "default"."docs_search"'), search)
     assert said == "a search table is read under its arguments"
     assert asked == []
 
@@ -641,7 +646,7 @@ def test_a_governed_read_naming_a_hidden_column_is_still_the_engines():
 async def test_a_governed_read_runs_in_qdrant_and_returns_the_rows_its_row_rule_admits(qdrant):
     driver, _ = qdrant
     sql = f'SELECT d."id", d."title" FROM {_governed(rule=_ENGLISH)} WHERE d."pages" >= 1'
-    assert await driver.reason(sql, _TABLE) is None
+    assert await driver.reason(_tree(sql), _TABLE) is None
     result = await driver.execute(_unbound(sql))
     assert result.column_names == ["id", "title"]
     assert result.rows == [(1, "a")]
@@ -689,3 +694,40 @@ async def test_a_live_read_leaves_its_parts_tree_unchanged(qdrant):
     answer = await read(_state(driver), part)
     assert sorted(r["id"] for r in answer.rows) == [2, 3]
     assert part.tree == before
+
+
+async def test_a_live_part_is_judged_and_read_from_its_tree_parsing_nothing(qdrant, monkeypatch):
+    """REQ-913: a live part's route check and its read take the part's tree; neither parses."""
+    import sqlglot.parser
+
+    from provisa.federation.live_only import cut, read
+
+    driver, _ = qdrant
+    part = cut(
+        sqlglot.parse_one(
+            'SELECT d."id" FROM (SELECT d."id" FROM "default"."docs" AS d '
+            'WHERE d."pages" >= 3) AS d',
+            read="postgres",
+        ),
+        _TABLE,
+    )
+    kept = part.tree.copy()
+
+    def refused(*_args, **_kwargs):
+        raise AssertionError("a live part was parsed")
+
+    monkeypatch.setattr(sqlglot, "parse_one", refused)
+    monkeypatch.setattr(sqlglot, "parse", refused)
+    monkeypatch.setattr(sqlglot.parser.Parser, "parse", refused)
+    assert await driver.reason(part.tree, _TABLE) is None
+    answer = await read(_state(driver), part)
+    assert sorted(r["id"] for r in answer.rows) == [2, 3]
+    assert part.tree == kept
+
+
+async def test_the_route_check_leaves_the_callers_tree_unchanged(qdrant):
+    driver, _ = qdrant
+    tree = _tree(f'SELECT d."id", d."title" FROM {_governed(rule=_ENGLISH)} WHERE d."pages" >= 1')
+    kept = tree.copy()
+    assert await driver.reason(tree, _TABLE) is None
+    assert tree == kept

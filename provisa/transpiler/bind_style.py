@@ -199,38 +199,6 @@ class BoundStatement:
         return self.rerender(wrap)
 
     @classmethod
-    def authored(
-        cls,
-        pieces: Sequence[str],
-        values: Sequence[object],  # object-ok: the statement's bound values
-        style: BindStyle,
-    ) -> BoundStatement:
-        """A statement its author wrote in the driver's own SQL around its values: ``pieces`` is
-        the text before the first value, between each two and after the last, each written as
-        the author wrote it (its ``%`` doubled for a style whose driver formats the statement);
-        the k-th value is written in ``style`` between pieces k-1 and k. No text is rewritten:
-        the placeholders are put where the author left them."""
-        if len(pieces) != len(values) + 1:
-            raise ValueError(f"{len(values)} value(s) need {len(values) + 1} pieces of text")
-        if style.inline or style.tree:
-            raise TypeError(
-                f"a {style.name} driver is written for at the one render, from a statement's tree"
-            )
-        if style.colons_escaped and any(":" in piece for piece in pieces):
-            # SQLAlchemy text() reads any :name as a bind, quotes included.
-            raise ValueError(
-                "an authored statement for a named-bind driver holds a colon; it is written for "
-                "the driver at the one render instead (transpile.Lowered.bound)"
-            )
-        if not values:
-            return cls.native(pieces[0])
-        written = [pieces[0].replace("%", "%%") if style.percent_escaped else pieces[0]]
-        for k, (value, piece) in enumerate(zip(values, pieces[1:]), start=1):
-            written.append(style.placeholder(k, value))
-            written.append(piece.replace("%", "%%") if style.percent_escaped else piece)
-        return cls("".join(written), tuple(values), style)
-
-    @classmethod
     def native(cls, text: str) -> BoundStatement:
         """A statement with no parameters, written by its author in the driver's own SQL (a
         catalog listing, SHOW, PRAGMA): run as its text, nothing bound."""
