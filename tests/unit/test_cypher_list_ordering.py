@@ -22,7 +22,7 @@ import pytest
 
 from provisa.compiler.sql_rewrite import make_semantic_sql
 from tests.sql_text import lower_to_catalog_physical
-from provisa.compiler.view_expand import expand_view_refs
+from tests.sql_text import expand_view_refs
 from provisa.cypher.parser import parse_cypher
 from provisa.gql.graph_rewriter import apply_graph_rewrites
 from provisa.gql.translator import cypher_to_sql

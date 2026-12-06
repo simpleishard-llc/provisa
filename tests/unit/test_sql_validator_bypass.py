@@ -27,7 +27,7 @@ from __future__ import annotations
 
 
 from provisa.compiler.sql_gen import CompilationContext, JoinMeta, TableMeta
-from provisa.compiler.sql_validator import validate_sql
+from tests.sql_text import validate_sql
 from provisa.compiler.stage2 import GovernanceContext
 from provisa.gql.label_map import CypherLabelMap, NodeMapping, RelationshipMapping
 from provisa.cypher.sql_to_cypher import semantic_sql_to_cypher

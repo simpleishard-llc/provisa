@@ -17,7 +17,7 @@ no longer parsed (HTTP 500 on a REST read of any view)."""
 
 from __future__ import annotations
 
-from provisa.compiler.view_expand import expand_view_refs
+from tests.sql_text import expand_view_refs
 
 _VIEWS = {"city.view_x": "SELECT 1 AS a"}
 

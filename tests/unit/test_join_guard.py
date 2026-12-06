@@ -22,7 +22,7 @@ from pathlib import Path
 import pytest
 
 from provisa.compiler.sql_gen import CompilationContext, JoinMeta, TableMeta
-from provisa.compiler.sql_validator import validate_sql
+from tests.sql_text import validate_sql
 from provisa.compiler.stage2 import GovernanceContext
 from tests.unit.join_side_trees import side as join_side
 

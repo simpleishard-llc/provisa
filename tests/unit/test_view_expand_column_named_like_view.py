@@ -21,7 +21,7 @@ view's SQL, it became a scalar subquery returning every neighborhood, and the re
 
 from __future__ import annotations
 
-from provisa.compiler.view_expand import expand_view_refs
+from tests.sql_text import expand_view_refs
 
 _VIEWS = {"city_files.neighborhood": "SELECT n FROM d"}
 

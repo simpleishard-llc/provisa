@@ -1170,8 +1170,9 @@ async def _run_sql_generation_loop(
                 last_error = checked_error
                 continue
         else:
-            normalized = lowered_to_physical(tree.copy(), ctx).sql(dialect="postgres")
-            violations = validate_sql(normalized, ctx, gov_ctx, role_obj, raw_tables)
+            # REQ-913: the statement's tree, lowered, is judged; it is never written back to text.
+            physical = lowered_to_physical(tree.copy(), ctx)
+            violations = validate_sql(physical, ctx, gov_ctx, role_obj, raw_tables)
             if violations:
                 last_error = "; ".join(f"[{v.code}] {v.message}" for v in violations)
                 continue

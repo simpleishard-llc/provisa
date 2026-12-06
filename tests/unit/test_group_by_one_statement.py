@@ -26,7 +26,7 @@ from graphql import parse, validate
 
 from provisa.compiler.sql_gen import compile_query
 from provisa.compiler.sql_rewrite import make_semantic_sql
-from provisa.compiler.sql_validator import validate_sql
+from tests.sql_text import validate_sql
 from provisa.compiler.stage2 import GovernanceContext
 from provisa.cypher.parser import parse_cypher
 from provisa.cypher.printer import print_cypher

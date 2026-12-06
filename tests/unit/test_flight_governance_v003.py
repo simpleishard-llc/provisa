@@ -26,7 +26,7 @@ from __future__ import annotations
 
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.sql_gen import CompilationContext, TableMeta
-from provisa.compiler.sql_validator import validate_sql
+from tests.sql_text import validate_sql
 from provisa.compiler.stage2 import build_governance_context
 
 # ---------------------------------------------------------------------------

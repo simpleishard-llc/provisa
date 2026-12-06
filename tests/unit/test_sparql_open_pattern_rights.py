@@ -31,7 +31,8 @@ from provisa.compiler.schema_gen import SchemaInput, generate_schema
 from provisa.compiler.sql_rewrite import make_semantic_sql
 from tests.sql_text import lower_to_catalog_physical
 from provisa.api.rest.cypher_router import access_violations
-from provisa.compiler.sql_validator import ValidationViolation, validate_sql
+from provisa.compiler.sql_validator import ValidationViolation
+from tests.sql_text import validate_sql
 from provisa.compiler.stage2 import apply_governance, build_governance_context
 from provisa.gql.assembler import assemble_rows, take_cut
 from provisa.gql.graph_rewriter import apply_graph_rewrites
