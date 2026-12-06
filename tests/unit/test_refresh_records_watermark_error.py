@@ -51,9 +51,6 @@ class _Engine(RendersTrees):
     def engine_physical(self, sql):
         return sql
 
-    def address_replicas(self, sql):
-        return sql
-
     async def execute_engine(self, sql, *a, **k):
         self.sqls.append(sql)
         raise AssertionError(f"nothing is built: {sql}")

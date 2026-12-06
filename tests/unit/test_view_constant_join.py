@@ -164,7 +164,7 @@ def test_the_statement_governance_validates_reads_each_view_as_itself():
     from types import SimpleNamespace
 
     from provisa.mv.registry import MVRegistry
-    from provisa.mv.view_read import semantic_statement
+    from tests.helpers import semantic_statement_sql as semantic_statement
 
     line, theme, evokes = _meta(1, "line"), _meta(2, "theme"), _meta(3, "evokes")
     time_view = _meta(4, "theme_time")

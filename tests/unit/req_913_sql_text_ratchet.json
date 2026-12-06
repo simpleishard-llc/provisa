@@ -1,5 +1,4 @@
 [
-["provisa/compiler/row_limit.py", "next_row_sql", "parse-text", 1, "ast-one-expression"],
 ["provisa/compiler/sql_rewrite.py", "fold_catalog_into_schema", "parse-text", 1, "ast-one-expression"],
 ["provisa/compiler/view_expand.py", "parse_marked", "parse-text", 2, "ast-one-expression"],
 ["provisa/executor/direct.py", "execute_direct", "regex-read", 1, "ast-text-decisions"],
@@ -59,7 +58,6 @@
 ["provisa/pgwire/_pipeline.py", "_carried_merge", "parse-text", 1, "ast-one-expression"],
 ["provisa/pgwire/_pipeline.py", "_carry_by_source", "fstring", 5, "ast-pipeline-builders"],
 ["provisa/pgwire/_pipeline.py", "_carry_by_source", "reparse", 4, "ast-one-expression"],
-["provisa/pgwire/_pipeline.py", "_entitlement_statement", "parse-text", 1, "ast-one-expression"],
 ["provisa/pgwire/_pipeline.py", "_govern_compiled", "parse-text", 3, "ast-one-expression"],
 ["provisa/pgwire/_pipeline.py", "_merged_rows", "fstring", 6, "ast-pipeline-builders"],
 ["provisa/pgwire/_pipeline.py", "_merged_rows", "reparse", 1, "ast-one-expression"],

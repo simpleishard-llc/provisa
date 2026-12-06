@@ -1824,13 +1824,14 @@ def _judge_view_selects(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # 
                     col.replace(null)
 
 
-def unmark_views(sql: str) -> str:  # REQ-039
-    """``sql`` -- a statement whose views were expanded marked (``view_read.semantic_statement``)
-    -- without the marks: the text every use other than governance reads, so the mark is never
-    logged, audited or keyed on."""
-    from provisa.compiler.view_expand import parse_marked
-
-    return _unmark_views(parse_marked(sql)).sql(dialect="postgres")
+def unmark_views(
+    tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]  # REQ-039, REQ-913
+    """The statement ``tree`` -- whose views were expanded marked
+    (``view_read.semantic_statement``), left as it is -- without the marks, as a tree of its own:
+    the statement every use other than governance reads, so the mark is never logged, audited or
+    keyed on."""
+    return _unmark_views(tree.copy())
 
 
 def _unmark_views(tree: exp.Expr) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
@@ -2940,27 +2941,16 @@ def apply_governance(
     """
     from provisa.observability.stage_trace import trace_stage
 
-    governed = governed_tree(sql, gov_ctx, session_vars, params).sql(dialect="postgres")
-    trace_stage("govern.out", governed)
-    return governed
-
-
-def governed_tree(
-    sql: str,
-    gov_ctx: GovernanceContext,
-    session_vars: dict[str, str] | None = None,
-    params: list | None = None,
-) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]  # REQ-039, REQ-913
-    """:func:`apply_governance` of a statement given as text -- one whose views are expanded in
-    it, marked (REQ-039) -- as a tree: the governed statement the pipeline carries on."""
-    from provisa.observability.stage_trace import trace_stage
-
     trace_stage("govern.in", sql)
-    # REQ-913: the statement as the client (or a compiler stage) wrote it, read once here.
+    # REQ-913: the statement as its caller wrote it, read once here; the pipeline governs its own
+    # tree (:func:`govern`) and never comes through this text form.
     from provisa.compiler.view_expand import marks_withheld, parse_marked
 
     with marks_withheld():  # REQ-039: an error governing a marked statement names no mark
-        return govern(parse_marked(sql), gov_ctx, session_vars, params)
+        tree = govern(parse_marked(sql), gov_ctx, session_vars, params)
+    governed = tree.sql(dialect="postgres")
+    trace_stage("govern.out", governed)
+    return governed
 
 
 def govern(

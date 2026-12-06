@@ -340,24 +340,24 @@ def view_names(
 
 
 def views_read(
-    sql: str, view_sql_map: dict[str, str], names: ViewNames | None = None
+    sql: exp.Expr, view_sql_map: dict[str, str], names: ViewNames | None = None
 ) -> dict[str, str]:
-    """Every view ``sql`` reads, directly or through another view, with its SQL; ``names``, each
+    """Every view the statement ``sql`` (its tree, read and never changed) reads, directly or through another view, with its SQL; ``names``, each
     view's other qualified names (:func:`view_names`). A column named like a view (a shared
     dimension is named for its column, REQ-413) is not a read of it."""
     return _views_read_here(sql, view_sql_map, set(), names)
 
 
 def _views_read_here(
-    sql: str, view_sql_map: dict[str, str], home_copies: set[str], names: ViewNames | None
+    sql: exp.Expr, view_sql_map: dict[str, str], home_copies: set[str], names: ViewNames | None
 ) -> dict[str, str]:
     """``views_read`` stopping at a view in ``home_copies`` (another region keeps it): what its
     SQL reads is read there."""
-    from provisa.compiler.view_expand import parse_marked, parsed_view, read_views  # noqa: PLC0415
+    from provisa.compiler.view_expand import parsed_view, read_views  # noqa: PLC0415
 
     read: dict[str, str] = {}
     # A tree is read as it is, never changed here (REQ-913).
-    pending = [sql if not isinstance(sql, str) else parse_marked(sql)]
+    pending = [sql]
     while pending:
         tree = pending.pop()
         for view in sorted(read_views(tree, view_sql_map, names=names) - read.keys()):
@@ -368,12 +368,14 @@ def _views_read_here(
 
 
 def semantic_statement(
-    sql: str,
+    sql: exp.Expr,
     view_sql_map: dict[str, str],
     state: Any,
     gov: "GovernanceContext",
-) -> tuple[str, str]:
-    """``sql`` as ONE semantic statement for governance: ``(governed, validated)``.
+) -> tuple[exp.Expr, exp.Expr]:
+    """The statement ``sql`` -- its tree, left as it is -- as ONE semantic statement for
+    governance: ``(governed, validated)``, each a tree of its own, or ``sql`` itself (the same
+    object) where it expands no view (REQ-913).
 
     ``governed`` has every view it reads, directly or through another view, replaced by its SQL
     with the view table's own rules on top -- except a view answered after governance, which stays
@@ -383,7 +385,7 @@ def semantic_statement(
     own log, which is no relation a reader could name. A view another region keeps is not: it is
     read from its copy there, its inputs are not read here, and its own rules are what a reader
     is held to (REQ-1921) -- it stays the registered table it is in both."""
-    from provisa.compiler.view_expand import expand_view_refs  # noqa: PLC0415
+    from provisa.compiler.view_expand import views_expanded  # noqa: PLC0415
 
     names = view_names(view_sql_map, gov.table_map)
     definitions = _class_bodies(sql, _definitions(view_sql_map, state), state, gov)
@@ -405,26 +407,25 @@ def semantic_statement(
     # governance reads a marked body as the administrator's (REQ-039: its select lists are judged
     # against the reader, its other clauses may read what the reader is not served) and removes
     # the marks; the guard reads each as the view it is (provisa.compiler.join_guard).
-    marked = expand_view_refs(sql, bodies, mark=True, views=definitions, names=names)
+    marked = views_expanded(sql, bodies, mark=True, views=definitions, names=names)
     judged = {view: body for view, body in definitions.items() if view not in home_copies}
-    return marked, expand_view_refs(marked, judged, mark=True, views=definitions, names=names)
+    return marked, views_expanded(marked, judged, mark=True, views=definitions, names=names)
 
 
-def expanded_views(marked_sql: str, table_map: Mapping[str, int]) -> tuple[int, ...]:
-    """The registered tables of the views ``marked_sql`` -- a statement :func:`semantic_statement`
-    governs -- reads through their expansion, a view nested in another's body among them: each is
-    read, though the statement no longer names it (REQ-2099: a relationship whose source is one
-    feeds the code table the statement joins). ``table_map``: the reader's, by which governance
+def expanded_views(marked: exp.Expr, table_map: Mapping[str, int]) -> tuple[int, ...]:
+    """The registered tables of the views ``marked`` -- the tree of a statement
+    :func:`semantic_statement` governs, read and never changed -- reads through their expansion,
+    a view nested in another's body among them: each is read, though the statement no longer
+    names it (REQ-2099: a relationship whose source is one feeds the code table the statement
+    joins). ``table_map``: the reader's, by which governance
     reads the view's registered table. A view no registered table is stored under for the reader
     is no table a relationship names, and is not among them."""
-    from provisa.compiler.view_expand import VIEW_MARK, marked_view, parse_marked  # noqa: PLC0415
+    from sqlglot import exp  # noqa: PLC0415
 
-    if VIEW_MARK not in marked_sql:
-        return ()
-    import sqlglot.expressions as exp  # noqa: PLC0415
+    from provisa.compiler.view_expand import marked_view  # noqa: PLC0415
 
     ids: list[int] = []
-    for sub in parse_marked(marked_sql).find_all(exp.Subquery):
+    for sub in marked.find_all(exp.Subquery):
         view = marked_view(sub.alias)
         table_id = None if view is None else table_map.get(view)
         if table_id is not None and table_id not in ids:
@@ -433,13 +434,14 @@ def expanded_views(marked_sql: str, table_map: Mapping[str, int]) -> tuple[int, 
 
 
 def statement_as_read(
-    sql: str, view_sql_map: dict[str, str], state: Any, gov: "GovernanceContext"
-) -> str:
-    """``sql`` with every view it reads replaced by its definition, whoever reads it: all a
+    sql: exp.Expr, view_sql_map: dict[str, str], state: Any, gov: "GovernanceContext"
+) -> exp.Expr:
+    """The statement ``sql`` -- its tree, left as it is -- with every view it reads replaced by
+    its definition (a copy; ``sql`` itself when it reads none), whoever reads it: all a
     statement touches, read before anything judges a view for its reader (REQ-2219). A view
     another region keeps stays: its inputs are not read here. ``gov``: the reader's context, whose
     names for each view are read as the view (:func:`view_names`)."""
-    from provisa.compiler.view_expand import expand_view_refs  # noqa: PLC0415
+    from provisa.compiler.view_expand import views_expanded  # noqa: PLC0415
 
     names = view_names(view_sql_map, gov.table_map)
     definitions = _definitions(view_sql_map, state)
@@ -450,7 +452,7 @@ def statement_as_read(
         for view in views_read(sql, definitions, names)
         if _home_copy(view, state) or view in owned
     }
-    return expand_view_refs(
+    return views_expanded(
         sql,
         {view: body for view, body in definitions.items() if view not in home_copies},
         views=definitions,
@@ -459,7 +461,7 @@ def statement_as_read(
 
 
 def _class_bodies(
-    sql: str, definitions: dict[str, str], state: Any, gov: "GovernanceContext"
+    sql: exp.Expr, definitions: dict[str, str], state: Any, gov: "GovernanceContext"
 ) -> dict[str, str]:
     """``definitions`` with each Class table ``sql`` reads given the body made for this reader
     (REQ-2163): a branch for each of its tables the reader is served a column of, each column it

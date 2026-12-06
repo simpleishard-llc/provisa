@@ -242,9 +242,8 @@ def test_both_governing_stages_of_the_pipeline_call_the_guard():
         assert "_guard_complexity(" in source, stage.__name__
         # Before the statement is governed.
         # The call may be wrapped across lines: ``_off_loop(\n    govern, ...)``. REQ-913: a stage
-        # governs the statement's tree (stage2.govern), or its marked text read as one
-        # (stage2.governed_tree).
-        governs = re.search(r"_off_loop\(\s*(?:govern|governed_tree)\b", source)
+        # governs the statement's tree (stage2.govern), marked where its views are expanded.
+        governs = re.search(r"_off_loop\(\s*govern\b", source)
         assert governs is not None, stage.__name__
         assert source.index("_guard_complexity(") < governs.start(), stage.__name__
 

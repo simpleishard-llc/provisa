@@ -591,12 +591,33 @@ def expand_view_refs(  # REQ-135
     else:
         read = "postgres"
     tree = _statement(sql, read)
+    expanded = views_expanded(
+        tree, view_sql_map, mark=mark, views=views, names=names, view_catalog=view_catalog
+    )
+    # A statement that reads no view is handed back as it came.
+    return sql if expanded is tree else expanded.sql(dialect="postgres")
+
+
+def views_expanded(  # REQ-135, REQ-913
+    tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    view_sql_map: Mapping[str, str | exp.Expr],  # pyright: ignore[reportPrivateImportUsage]
+    *,
+    mark: bool = False,
+    views: Collection[str] | None = None,
+    names: ViewNames | None = None,
+    view_catalog: str = VIEW_CATALOG,
+) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
+    """:func:`expand_view_refs` of a statement already read, which is left as it is: a copy of
+    ``tree`` with every view it reads among ``view_sql_map`` expanded, or ``tree`` itself -- the
+    same object -- when it reads none of them. ``mark``, ``views``, ``names`` and
+    ``view_catalog`` as there."""
+    if not view_sql_map:
+        return tree
     every = view_sql_map if views is None else views
     resolver = _Resolver.of(view_sql_map, every, names, view_catalog)
-    expansion = _Expansion(view_sql_map, resolver, mark=mark)
-    expanded = expansion.expand(tree, len(view_sql_map))
-    # A statement that reads no view is handed back as it came.
-    return expanded.sql(dialect="postgres") if expansion.reads else sql
+    if not any(True for _ in resolver.reads(tree)):
+        return tree
+    return _Expansion(view_sql_map, resolver, mark=mark).expand(tree.copy(), len(view_sql_map))
 
 
 def expand_views(  # REQ-133, REQ-134, REQ-135, REQ-136
