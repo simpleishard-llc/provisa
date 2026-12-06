@@ -208,6 +208,10 @@ ENV PROVISA_RUNTIME_DEPS_CACHE=/opt/provisa/runtime-deps
 # Neither source holding a wheel stops the build by name (stage_duckdb_extensions.pip_download).
 RUN --mount=type=bind,from=duckdb-ext-wheels,target=/duckdb-ext-wheels \
     PIP_FIND_LINKS=/duckdb-ext-wheels python -m provisa.runtime_deps.stage_assets
+# REQ-2006: the runtimes a Python or Node code source's host runs with (pyarrow; node, apache-arrow,
+# typescript), in the image's cache: the demo templates are prepared by this image under the build
+# runner's uid, which cannot write this root-owned cache, and a demo node fetches nothing at run time.
+RUN python -m provisa.runtime_deps.stage_code_runtimes
 # REQ-2194: the wheel itself, kept for the code images this server builds: their PostgreSQL
 # front end writes its rows with the encoders the wheel carries (codesource/image_build.py takes
 # them from the wheel for the image's architecture, and refuses a build it has no wheel for).
