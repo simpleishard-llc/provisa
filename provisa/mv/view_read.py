@@ -288,10 +288,17 @@ def lands_stored_read(
     runs when it is built, never when it is read, and it is secured as the table it is; the
     V-rules judge its definition for each reader, the command's table arguments as its inputs
     (``sql_validator.view_command``)."""
-    from provisa.codesource.columns_fold import called  # noqa: PLC0415
+    import sqlglot  # noqa: PLC0415
+
+    from provisa.codesource.columns_fold import called, mentions  # noqa: PLC0415
     from provisa.mv.view_inputs import calls_command  # noqa: PLC0415
 
-    return bool(called(semantic_sql, transforms)) or calls_command(semantic_sql, code_commands)
+    if mentions(semantic_sql, transforms):
+        # REQ-913: admin-rule -- the view's definition as its administrator wrote it, read once.
+        tree = sqlglot.parse_one(semantic_sql, read="postgres")
+        if called(tree, transforms):
+            return True
+    return calls_command(semantic_sql, code_commands)
 
 
 def _answered_after_governance(

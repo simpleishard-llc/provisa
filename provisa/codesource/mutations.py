@@ -40,7 +40,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-import sqlglot
 from sqlglot import exp
 
 from provisa.codesource.manifest import (
@@ -287,7 +286,3 @@ def keys_of(rows: list[tuple], key: list[str], bare: bool) -> list[Any]:
     if bare:
         return [r[0] for r in rows]
     return [dict(zip(key, r[: len(key)], strict=True)) for r in rows]
-
-
-def parse(sql: str, dialect: str = "postgres") -> exp.Expr:
-    return sqlglot.parse_one(sql, read=dialect)
