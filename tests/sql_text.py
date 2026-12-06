@@ -347,3 +347,18 @@ def read_stored_views(sql: str, state: Any, gov: Any) -> Any:
 
 def fold_catalog_into_schema(sql: str) -> str:
     return _written(sql_rewrite.catalog_folded_into_schema(_read(sql)))
+
+
+def semantic_statement(sql: str, view_sql_map: Any, state: Any, gov: Any) -> tuple[str, str]:
+    """``view_read.semantic_trees`` of ``sql`` read once, as the validator reads it
+    (``sql_validator.READ``), written as ``(governed, validated)``; a statement that reads no view
+    is handed back as it came, both."""
+    from provisa.compiler.sql_validator import READ
+    from provisa.compiler.view_expand import statement_tree
+    from provisa.mv import view_read
+
+    trees = view_read.semantic_trees(statement_tree(sql, READ), view_sql_map, state, gov)
+    if trees is None:
+        return sql, sql
+    marked, validated = trees
+    return _written(marked), _written(validated)

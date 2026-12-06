@@ -380,9 +380,8 @@ async def compile_query(  # REQ-001, REQ-002, REQ-007, REQ-009, REQ-038, REQ-039
         statement = compiled.statement_tree
         # REQ-603: the statement shown carries its values as the provisa-params directive, written
         # from the tree's metadata where the statement leaves as text.
-        raw_semantic_sql = render_with_params(
-            make_semantic_sql(with_params(statement.copy(), compiled.params), ctx)
-        )
+        semantic_tree = make_semantic_sql(with_params(statement.copy(), compiled.params), ctx)
+        raw_semantic_sql = render_with_params(semantic_tree)
         semantic_sql_str = sql_comment_prefix + raw_semantic_sql
 
         compiled_cypher, cypher_error = _compile_cypher_for_result(
@@ -403,6 +402,9 @@ async def compile_query(  # REQ-001, REQ-002, REQ-007, REQ-009, REQ-038, REQ-039
             {
                 "sql": compiled.sql,
                 "semantic_sql": semantic_sql_str,
+                # REQ-913: the tree semantic_sql is written from, for in-process checks (the NL
+                # loop's group-by check); never serialized, the client is given semantic_sql.
+                "semantic_tree": semantic_tree,
                 "engine_sql": engine_sql,
                 "direct_sql": direct_sql,
                 "route": decision.route.value,

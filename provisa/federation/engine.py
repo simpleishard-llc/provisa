@@ -1092,7 +1092,7 @@ def build_clickhouse_engine() -> FederationEngine:  # REQ-909 OLAP partial feder
         # 3-part reference is a SYNTAX_ERROR (position after the second dot) — same limitation as
         # real PostgreSQL's own "no cross-database queries", which is why pg carries this identical
         # trait. A statement's catalog is folded into the schema half instead
-        # (fold_catalog_into_schema).
+        # (catalog_folded_into_schema).
         catalog_qualified=False,
         backend_factory=ClickHouseBackend,  # in-process terminal driving ClickHouseFederationRuntime
         # REQ-1730/REQ-1633: ClickHouse is its own warehouse — a MATERIALIZED source must land INTO
@@ -1994,7 +1994,7 @@ def configured_engine_url() -> str | None:
 # 2026-09-21) — `"pg"` sat in this set for as long as `fixed_catalog_for` has existed, so pg was
 # never actually treated as per-source-catalog by that function; it fell through to the generic
 # `make_url(url).database` branch instead, dormant only because pg's own `catalog_qualified=False`
-# + `fold_catalog_into_schema` compiler-side fold overrides whatever catalog that branch produced.
+# + `catalog_folded_into_schema` compiler-side fold overrides whatever catalog that branch produced.
 _PER_SOURCE_CATALOG_ENGINES = frozenset({"duckdb", "motherduck", "trino", "postgres", "clickhouse"})
 
 

@@ -389,7 +389,7 @@ def engine_table_keys(
     """A registered table as a lowered statement names it on ``engine``: its three-part
     catalog-physical name, and — on an engine whose SQL has no catalog (``catalog_qualified``
     False) — also the catalog folded into the schema, exactly as
-    ``sql_rewrite.fold_catalog_into_schema`` folds it. A statement reaches the address pass in
+    ``sql_rewrite.catalog_folded_into_schema`` folds it. A statement reaches the address pass in
     either form there: folded by the query pipeline, three-part from a stored view body."""
     physical: TableKey = (catalog, schema_name, table_name)
     if engine.catalog_qualified:

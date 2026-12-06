@@ -75,7 +75,7 @@ def reader(monkeypatch):
 
 
 def test_the_semantic_stage_reads_a_statement_given_as_text_once(reader):
-    from provisa.mv.view_read import semantic_statement
+    from tests.sql_text import semantic_statement
 
     state, gov = reader
     semantic_statement(_READ_THE_VIEW, state.view_sql_map, state, gov)  # view bodies read
@@ -89,7 +89,8 @@ def test_the_semantic_stage_reads_a_statement_given_as_text_once(reader):
 def test_the_view_stages_parse_no_statement_handed_over_as_a_tree(reader):
     from provisa.compiler.sql_validator import READ
     from provisa.compiler.stage2 import governed_tree, unmark_views
-    from provisa.mv.view_read import expanded_views, semantic_statement, semantic_trees
+    from provisa.mv.view_read import expanded_views, semantic_trees
+    from tests.sql_text import semantic_statement
 
     state, gov = reader
     as_text = semantic_statement(_READ_THE_VIEW, state.view_sql_map, state, gov)
@@ -115,7 +116,8 @@ def test_the_view_stages_parse_no_statement_handed_over_as_a_tree(reader):
 
 def test_a_statement_that_reads_no_view_is_handed_back(reader):
     from provisa.compiler.sql_validator import READ
-    from provisa.mv.view_read import semantic_statement, semantic_trees
+    from provisa.mv.view_read import semantic_trees
+    from tests.sql_text import semantic_statement
 
     state, gov = reader
     plain = 'SELECT id FROM "sales"."orders" LIMIT 5'
