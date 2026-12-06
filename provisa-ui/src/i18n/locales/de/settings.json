@@ -770,6 +770,10 @@
         "label": "Demo-Speicher nach Gebrauch behalten",
         "help": "Wie lange die Datenbanken einer Demo laufen, nachdem ihre letzte Sandbox geschlossen wurde. Wird sie vorher wieder geöffnet, öffnet sie sofort; danach werden sie gestoppt, und der nächste Besucher wartet, während sie starten."
       },
+      "telemetry_retention_days": {
+        "label": "Aufbewahrte Trace-Datensätze der Demos",
+        "help": "Wie viele Tage die Trace-Datensätze jeder Demo-Sandbox und jeder Demo-Vorlage (was ihre Ops-Tabellen melden) aufbewahrt werden. Ältere Tage werden entfernt, jeweils ein Tag auf einmal."
+      },
       "ai_base_url": {
         "label": "KI-Endpunkt der Sandbox",
         "help": "Der Endpunkt im OpenAI-Protokoll (bei OpenRouter https://openrouter.ai/api/v1), den die KI-Funktionen jeder Demo-Sandbox nutzen. Nicht gesetzt: keine KI in Sandboxen."

@@ -8707,6 +8707,8 @@
   "hi/settings.json::settings.sandbox.max_concurrent.label": "Demo sandboxes open at once",
   "hi/settings.json::settings.sandbox.memory_limit.help": "The most memory one demo sandbox's engine may use. A query that needs more is refused.",
   "hi/settings.json::settings.sandbox.memory_limit.label": "Memory per demo sandbox",
+  "hi/settings.json::settings.sandbox.telemetry_retention_days.help": "How many days the trace records of each demo sandbox and demo template (what its ops tables report) are kept. Older days are removed, one day at a time.",
+  "hi/settings.json::settings.sandbox.telemetry_retention_days.label": "Demo trace records kept",
   "hi/settings.json::settings.sandbox.template_builds_at_once.help": "How many demo templates the sandbox tier builds together after it starts; the rest wait their turn, and a demo a visitor opens is built next. More finish sooner on a larger machine; on a small one, building them all at once leaves it too busy to serve visitors. Takes effect at the next start.",
   "hi/settings.json::settings.sandbox.template_builds_at_once.label": "Demo templates built at once",
   "hi/settings.json::settings.security.mode.help": "Standard, or high security, where data endpoints refuse any client that cannot decrypt results itself and the pgwire, Bolt and MCP listeners are not started. Restart required because it decides which listeners start; guarded because it cuts off ordinary clients.",
