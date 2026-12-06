@@ -56,6 +56,11 @@ def test_the_demo_databases_linger_is_the_settings_default():
     assert minutes * 60 == _defaults()["sandbox.demo_stores_linger"]
 
 
+def test_the_usage_records_retention_is_the_settings_default():
+    days = int(re.search(r"kept for (\d+) days", _row("sandbox.telemetry_retention_days")).group(1))  # type: ignore[union-attr]
+    assert days == _defaults()["sandbox.telemetry_retention_days"]
+
+
 def test_every_sandbox_setting_is_on_the_page():
     for setting in DECLARED:
         _row(setting.key)

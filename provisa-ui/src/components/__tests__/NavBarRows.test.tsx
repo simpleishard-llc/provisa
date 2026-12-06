@@ -166,12 +166,12 @@ describe("the top bar's rows", () => {
     const bar = renderBar(1500, 1900);
     expect(bar).not.toHaveClass("navbar-rows");
     const home = within(bar).getByRole("link", { name: "Provisa home" });
-    const sources = within(bar).getByRole("link", { name: "Sources" });
-    const explore = within(bar).getByRole("button", { name: "Explore" });
+    const data = within(bar).getByRole("button", { name: "Data" });
+    const security = within(bar).getByRole("button", { name: "Security" });
     const env = within(bar).getByRole("button", { name: "Env picker" });
     const role = within(bar).getByRole("button", { name: "Role picker" });
-    expect(precedes(home, sources)).toBe(true);
-    expect(precedes(explore, env)).toBe(true);
+    expect(precedes(home, data)).toBe(true);
+    expect(precedes(security, env)).toBe(true);
     expect(precedes(env, role)).toBe(true);
     // The logo, the links and the pickers are the bar's own children: one row.
     expect([...bar.children].map((c) => c.className)).toEqual([
@@ -200,18 +200,15 @@ describe("the top bar's rows", () => {
     // Row 2: every page link, and nothing else.
     expect(links).toHaveClass("navbar-links");
     const row2 = within(links as HTMLElement);
-    expect(row2.getAllByRole("link").map((a) => a.textContent)).toEqual([
-      "Sources",
-      "Tables",
-      "Relationships",
-      "Products",
-    ]);
+    expect(row2.getAllByRole("link").map((a) => a.textContent)).toEqual(["Products"]);
+    // REQ-2259 (amended 2026-12-05): Data, Context, Products, Explore, then Security set apart.
     expect(row2.getAllByRole("button").map((b) => b.textContent)).toEqual([
-      "Derived",
+      "Data",
       "Context",
-      "Security",
       "Explore",
+      "Security",
     ]);
+    expect(row2.getByTestId("nav-apart-security")).toBeInTheDocument();
     expect(row2.queryByRole("button", { name: "Env picker" })).toBeNull();
   });
 

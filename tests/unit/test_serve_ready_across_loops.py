@@ -11,7 +11,7 @@
 """Two visitors opening one demo while its template is replaced (REQ-2049, REQ-1882).
 
 Every request runs on a thread and event loop of its own, and opening a sandbox first serves the
-demo's ready version (``follow_latest``), replacing its template when a newer one was published.
+demo's ready version (``serve_ready``), replacing its template when it was built from another one.
 The per-demo lock that keeps two openers from replacing it at once was an ``asyncio.Lock``, bound
 to the first loop that waited on it: the second opener, on another loop, failed. Both wait their
 turn; the template is replaced (queued to be built) once and the second finds it replaced."""
@@ -48,7 +48,6 @@ def test_two_openers_on_their_own_loops_replace_the_template_once(monkeypatch):
 
     monkeypatch.setattr(demo_templates, "_following", {})
     monkeypatch.setattr(demo_templates, "bundled_demos", lambda: {"alpha": object()})
-    monkeypatch.setattr(demo_templates, "latest_published", lambda _name: "v2")
     monkeypatch.setattr("provisa.core.demo_bundles.ready_version", lambda _name: "v2")
     monkeypatch.setattr("provisa.core.demo_bundles.request", lambda _name: None)
 
@@ -75,7 +74,7 @@ def test_two_openers_on_their_own_loops_replace_the_template_once(monkeypatch):
             assert replacing.wait(10)
             time.sleep(0.05)
         try:
-            asyncio.run(demo_templates.follow_latest("alpha"))  # a request's own loop
+            asyncio.run(demo_templates.serve_ready("alpha"))  # a request's own loop
         except BaseException as exc:  # noqa: BLE001 -- the outcome is what this test reports
             failures.append(exc)
 
@@ -91,3 +90,42 @@ def test_two_openers_on_their_own_loops_replace_the_template_once(monkeypatch):
     assert [o.is_alive() for o in openers] == [False, False], "an opener is still waiting"
     assert failures == []
     assert replaced == ["alpha"]
+
+
+def test_an_open_asks_no_registry_for_a_newer_version(monkeypatch):
+    """REQ-2006 (amended 2026-12-05): the tier never fetches or looks up a bundle at run time. An
+    open of a demo whose ready version its template was built from asks the node for nothing and
+    queues nothing; the tier has no registry lookup left to make."""
+    import httpx
+
+    def _no_network(*_args, **_kwargs):
+        raise AssertionError("the tier reached for the network")
+
+    monkeypatch.setattr(httpx.Client, "request", _no_network)
+    monkeypatch.setattr(demo_templates, "_following", {})
+    monkeypatch.setattr(demo_templates, "bundled_demos", lambda: ("alpha",))
+    monkeypatch.setattr("provisa.core.demo_bundles.ready_version", lambda _name: "v1")
+    asked: list[str] = []
+    monkeypatch.setattr("provisa.core.demo_bundles.request", asked.append)
+    monkeypatch.setattr("provisa.core.demo_bundles.hold", lambda _name: None)
+
+    async def _templated(_pool, _name):
+        return "v1"
+
+    async def _queue_template(_pool, demo):
+        raise AssertionError(f"{demo.name} was queued again")
+
+    monkeypatch.setattr(demo_templates, "_templated", _templated)
+    monkeypatch.setattr(demo_templates, "_queue_template", _queue_template)
+    monkeypatch.setattr(
+        demo_templates,
+        "template_builds",
+        SimpleNamespace(state_of=lambda _name: "ready", waits=lambda _name: False),
+    )
+    monkeypatch.setattr("provisa.api.admin.orgs_router._admin_pool", lambda: object())
+
+    asyncio.run(demo_templates.serve_ready("alpha"))
+
+    assert asked == []
+    assert not hasattr(demo_templates, "latest_published")
+    assert not hasattr(demo_templates, "follow_latest")

@@ -17,7 +17,10 @@
  * the one source of what each role holds. The bar is the rendered NavBar, not a copy of its gates.
  *
  * - REQ-1634: Data Products is shown to every holder of data_product_read, whether or not the
- *   Model group is drawn.
+ *   Data group is drawn.
+ * - REQ-2259 (amended 2026-12-05): the bar reads Data, Context, Products, Explore, with Security set
+ *   apart at the far right. Sources, Tables and Relationships are Data's sub-tabs with the pages
+ *   Derived held, so the bar shows Data to a holder of any of them.
  * - REQ-1327 (amended 2026-11-14): `/` opens the first navigation page the acting role holds the
  *   right for, as the Admin entry chooses; no role lands on a refusal. Requests and My Secrets
  *   open to every member, so every role with an org membership is offered Admin.
@@ -103,26 +106,25 @@ vi.mock("../components/RoleSelector", () => ({ RoleSelector: () => null }));
 vi.mock("../components/DataAddressSwitcher", () => ({ DataAddressSwitcher: () => null }));
 
 import { NavBar } from "../components/NavBar";
+import { NAV_GROUPS } from "../components/navGroups";
+import { meetsRequirement } from "../lib/capabilities";
 import { HomeEntry } from "../App";
 
-// The bar's labels, in English.
-const SOURCES = "Sources";
-const TABLES = "Tables";
-const RELATIONSHIPS = "Relationships";
-// REQ-2259: the Context group stands where the Ontology and Library links stood; the bar follows
-// build order (amended 2026-11-22), Derived before Context.
+// The bar's labels, in English. REQ-2259 (amended 2026-12-05): Data, Context, Products, Explore,
+// then Security set apart.
+const DATA = "Data";
 const CONTEXT = "Context";
-const MODEL = "Derived";
 const PRODUCTS = "Products";
 const SECURITY = "Security";
 const EXPLORE = "Explore";
 
-const EVERY_ENTRY = [SOURCES, TABLES, RELATIONSHIPS, MODEL, CONTEXT, PRODUCTS, SECURITY, EXPLORE];
+const EVERY_ENTRY = [DATA, CONTEXT, PRODUCTS, EXPLORE, SECURITY];
 const READER = [CONTEXT, PRODUCTS];
-// REQ-1327 (amended 2026-11-14): a holder of command_execution or create_view is shown Derived.
-const COMMAND_READER = [MODEL, CONTEXT, PRODUCTS, EXPLORE];
-const BUILDER = [RELATIONSHIPS, MODEL, CONTEXT, PRODUCTS, EXPLORE];
-const GOVERNOR = [TABLES, MODEL, CONTEXT, PRODUCTS, SECURITY];
+// REQ-1327 (amended 2026-11-14): a holder of command_execution or create_view is shown the
+// derived pages, now Data's sub-tabs.
+const COMMAND_READER = [DATA, CONTEXT, PRODUCTS, EXPLORE];
+const BUILDER = [DATA, CONTEXT, PRODUCTS, EXPLORE];
+const GOVERNOR = [DATA, CONTEXT, PRODUCTS, SECURITY];
 
 // role → [the bar's entries in order, whether the user menu offers Admin, the landing page]
 const EXPECTED: Record<string, [string[], boolean, string]> = {
@@ -133,13 +135,9 @@ const EXPECTED: Record<string, [string[], boolean, string]> = {
   modeler: [BUILDER, true, "/relationships"],
   data_product_owner: [READER, true, "/context/health"],
   security_admin: [GOVERNOR, true, "/tables"],
-  data_steward: [
-    [TABLES, RELATIONSHIPS, MODEL, CONTEXT, PRODUCTS, SECURITY, EXPLORE],
-    true,
-    "/tables",
-  ],
+  data_steward: [EVERY_ENTRY, true, "/tables"],
   dq_steward: [READER, true, "/context/health"],
-  source_admin: [[SOURCES, TABLES, MODEL, CONTEXT, PRODUCTS], true, "/sources"],
+  source_admin: [[DATA, CONTEXT, PRODUCTS], true, "/sources"],
   member_admin: [[CONTEXT, PRODUCTS, SECURITY], true, "/context/health"],
   org_operator: [READER, true, "/context/health"],
   org_admin: [EVERY_ENTRY, true, "/sources"],
@@ -211,18 +209,20 @@ describe("the standard roles' navigation", () => {
       await waitFor(() => expect(screen.getByTestId("landed")).toHaveTextContent(landing));
     });
 
-    it("lands on Sources when the bar shows it, else on the first entry the bar shows it", () => {
+    it("lands on Sources when the bar shows it, else on the first page the bar shows it", () => {
       // REQ-1327 (amended 2026-11-29): the landing page is Sources for a role that has it, else the
-      // bar's first entry, or Admin's first page where the bar has none.
-      const bar: Record<string, string> = {
-        [SOURCES]: "/sources",
-        [TABLES]: "/tables",
-        [RELATIONSHIPS]: "/relationships",
-        [MODEL]: "/commands",
-        [CONTEXT]: "/context/health",
+      // bar's first page, or Admin's first page where the bar has none.
+      const caps = effective(role);
+      const firstPage = (groupId: string) =>
+        NAV_GROUPS.find((g) => g.id === groupId)!.items.find((i) => meetsRequirement(caps, i))!.to;
+      const bar: Record<string, () => string> = {
+        [DATA]: () => firstPage("data"),
+        [CONTEXT]: () => firstPage("context"),
       };
-      if (entries.includes(SOURCES)) expect(landing).toBe("/sources");
-      else if (entries.length > 0) expect(landing).toBe(bar[entries[0]]);
+      const sources = NAV_GROUPS.find((g) => g.id === "data")!.items[0];
+      expect(sources.to).toBe("/sources");
+      if (meetsRequirement(caps, sources)) expect(landing).toBe("/sources");
+      else if (entries.length > 0) expect(landing).toBe(bar[entries[0]]());
       else expect(admin).toBe(true);
     });
   });

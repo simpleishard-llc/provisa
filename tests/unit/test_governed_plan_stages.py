@@ -266,6 +266,92 @@ async def test_the_compiled_stage_governs_a_repeated_statement_once(pipeline):
     assert pipeline.calls == {"context": 1, "govern": 1}, "a repeat was governed again"
 
 
+@pytest.fixture
+def tree_work(monkeypatch):
+    """Counts each copy and each rendering of the trees named in ``trees``: the work a request
+    does on a surface's kept statement."""
+    import sqlglot.expressions as exp
+
+    counted = SimpleNamespace(trees=[], copies=0, renders=0)
+    # The class a statement's nodes take both from (sqlglot's Expression, under the Expr base).
+    real_copy, real_sql = exp.Expression.copy, exp.Expression.sql
+
+    def _copy(self, *args, **kwargs):
+        if any(self is tree for tree in counted.trees):
+            counted.copies += 1
+        return real_copy(self, *args, **kwargs)
+
+    def _sql(self, *args, **kwargs):
+        if any(self is tree for tree in counted.trees):
+            counted.renders += 1
+        return real_sql(self, *args, **kwargs)
+
+    monkeypatch.setattr(exp.Expression, "copy", _copy)
+    monkeypatch.setattr(exp.Expression, "sql", _sql)
+    return counted
+
+
+def _built(sql: str, params: list):
+    """A compiled query of ``sql`` as the compiler hands one on (``sql_gen.compiled_statement``):
+    its tree and the rendering written when it was built."""
+    import sqlglot
+
+    from provisa.compiler.sql_gen import compiled_statement
+
+    tree = sqlglot.parse_one(sql, read="postgres")
+    return compiled_statement(tree, params=params, root_field="", columns=[], sources=set())
+
+
+async def test_a_kept_plan_hit_neither_copies_nor_renders_the_compiled_statement(
+    pipeline, tree_work
+):
+    """REQ-913, REQ-1877: the compiled query's tree is shared by every request it is kept for; a
+    request whose governed plan is kept does no work on it -- no copy, no rendering. Only a miss
+    copies it, once, for governance to rewrite; its key is the rendering written when the
+    compiler built it."""
+    compiled = _built(_SQL + " WHERE o.id = $1", [1])
+    tree = compiled.statement_tree
+    tree_work.trees.append(tree)
+
+    async def _run(value):
+        statement = compiled.bound_statement([value])
+        assert statement.tree is tree and statement.text == compiled.sql
+        return await pipeline.mod._govern_and_route_compiled(
+            statement, "analyst", cache_hint=NO_CACHE_HINT, sdl_joins=True
+        )
+
+    first = await _run(1)
+    assert pipeline.calls["govern"] == 1
+    assert (tree_work.copies, tree_work.renders) == (1, 0), "a miss: governance's one copy"
+    for value in (2, 3, 4):
+        again = await _run(value)
+        assert again.sql == first.sql and again.exec_params == [value]
+    assert pipeline.calls["govern"] == 1, "a repeat was governed again"
+    assert (tree_work.copies, tree_work.renders) == (1, 0), "a kept-plan hit worked on the tree"
+    # The compiled query's own tree is as it was: the next request it is kept for reads it.
+    assert tree.sql(dialect="postgres") == compiled.sql
+
+
+async def test_the_kept_plan_key_is_the_statement_s_rendering(pipeline):
+    """The key a compiled statement's governed plan is kept by is its PostgreSQL rendering, as
+    when the entry wrote it per request: the same statement is one plan whatever its values, and
+    statements that render differently are never served each other's plan."""
+    first = _built(_SQL + " WHERE o.id = $1", [1])
+    same = _built(_SQL + " WHERE o.id = $1", [2])
+    other = _built(_SQL + " WHERE o.id > $1", [1])
+    assert first.pipeline_statement().text == first.statement_tree.sql(dialect="postgres")
+    for compiled in (first, same):
+        await pipeline.mod._govern_and_route_compiled(
+            compiled.pipeline_statement(), "analyst", cache_hint=NO_CACHE_HINT, sdl_joins=True
+        )
+    assert pipeline.calls["govern"] == 1
+    plan = await pipeline.mod._govern_and_route_compiled(
+        other.pipeline_statement(), "analyst", cache_hint=NO_CACHE_HINT, sdl_joins=True
+    )
+    assert pipeline.calls["govern"] == 2, "a different statement was served a kept plan"
+    assert ">" in plan.sql
+
+
 async def test_the_compiled_stage_regoverns_after_a_schema_change(pipeline):
     await _compiled(pipeline)
     pipeline.state.schema_version += 1

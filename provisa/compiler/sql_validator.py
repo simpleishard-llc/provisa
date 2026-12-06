@@ -133,16 +133,46 @@ def lambdas_as_read(tree: exp.Expr) -> None:  # REQ-913
         node.set("this", parser._replace_lambda(node.this, node.expressions))
 
 
+def _keyword_alias(ident: exp.Identifier) -> bool:  # REQ-913
+    """Whether ``ident`` is a result column's name (``expr AS name``) that :data:`READ`'s parser
+    reads as quoted: a keyword it takes only after AS (``AS on``, ``AS from``), which PostgreSQL
+    writes bare and every other engine must quote."""
+    parent = ident.parent
+    if not isinstance(parent, exp.Alias) or ident.arg_key != "alias":
+        return False
+    keyword = Postgres.Tokenizer.KEYWORDS.get(ident.name.upper())
+    return keyword is not None and keyword not in READ.Parser.ALIAS_TOKENS
+
+
+def names_as_read(tree: exp.Expr) -> None:  # REQ-913
+    """Each name in ``tree`` held as a parse of its PostgreSQL text holds it, in place. Its text
+    decides what a builder cannot know: an identifier is quoted where PostgreSQL's writer quotes
+    it (a reserved word, ``AS "on"``) and not quoted elsewhere (False, never unset), and an
+    unqualified call of no typed node (an Anonymous) is named as that writer names it (upper
+    case). Every engine then writes the built tree as it writes the parse: ``[on]`` on SQL
+    Server, the call's name as the parse spells it on BigQuery."""
+    generator = Postgres().generator()
+    for ident in tree.find_all(exp.Identifier):
+        written_quoted = generator.identifier_sql(ident).startswith(Postgres.IDENTIFIER_START)
+        ident.set("quoted", written_quoted or _keyword_alias(ident))
+    for call in tree.find_all(exp.Anonymous):
+        parent = call.parent
+        qualified = isinstance(parent, exp.Dot) and call is parent.expression
+        if isinstance(call.this, str) and not qualified:
+            call.set("this", generator.normalize_func(call.this))
+
+
 def built_as_read(tree: Any) -> Any:  # REQ-913
     """A built tree (a surface's own, never parsed from text) held as a parse of its text holds
     it, in place: its relation aliases (:func:`relation_aliases_as_read`), its calls
-    (:func:`calls_as_read`) and its lambdas (:func:`lambdas_as_read`). Every check of a built
-    tree -- the entry's access check (:func:`validate_sql`) and the pipeline's governance --
-    reads it through this one reading. The statement returned is ``tree``, or the call built
-    where the statement is one."""
+    (:func:`calls_as_read`), its lambdas (:func:`lambdas_as_read`) and its names
+    (:func:`names_as_read`). Every check of a built tree -- the entry's access check
+    (:func:`validate_sql`) and the pipeline's governance -- reads it through this one reading.
+    The statement returned is ``tree``, or the call built where the statement is one."""
     relation_aliases_as_read(tree)
     tree = calls_as_read(tree)
     lambdas_as_read(tree)
+    names_as_read(tree)
     return tree
 
 

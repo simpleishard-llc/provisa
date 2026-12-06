@@ -241,6 +241,26 @@ def _name_suffix(tokens: "list[str]") -> int:
 # description" term is derived. Post-expansion (desc arrives as description).
 _DESCRIPTION_SUFFIXES = frozenset({"description", "notes", "comment", "comments", "summary"})
 
+# REQ-2281 (amended 2026-12-05): value-kind name suffixes -- a column whose last token (after
+# abbreviation expansion) is one of these is a value, never a name: *_at (created_at, ts →
+# timestamp), *_on (created_on), *_date (start_date), *_time (start_time), bare amount/count/
+# quantity/total/price, etc. Post-expansion: qty → quantity, tot → total, dt → date, ts →
+# timestamp, cnt → count, amt → amount.
+_VALUE_SUFFIXES = frozenset(
+    {
+        "at",
+        "on",
+        "date",
+        "time",
+        "timestamp",
+        "amount",
+        "count",
+        "quantity",
+        "total",
+        "price",
+    }
+)
+
 
 def _shed(tokens: "list[str]") -> "list[str]":
     """``tokens`` without their trailing proxy tokens, name-kind and description-kind suffixes,
@@ -259,13 +279,17 @@ def _shed(tokens: "list[str]") -> "list[str]":
 def name_role(physical_name: str) -> str | None:
     """The grounding role a column's NAME suggests (REQ-2281 amended 2026-12-01): ``identifier``
     for a code, ``name`` for a name-kind suffix, ``attribute`` for a nickname (a person's first
-    name, not the thing's) or a description-kind suffix (REQ-1387 amended 2026-12-02); None when
-    the name says nothing. An id, key, index or reference names no role: there is no surrogate
-    role (REQ-2281 amended 2026-12-02), a row being located by its table's key."""
+    name, not the thing's), a description-kind suffix (REQ-1387 amended 2026-12-02), or a
+    value-kind suffix (REQ-2281 amended 2026-12-05: *_at, *_on, *_date, *_time, amount, count,
+    quantity, total, price, timestamp); None when the name says nothing. An id, key, index or
+    reference names no role: there is no surrogate role (REQ-2281 amended 2026-12-02), a row
+    being located by its table's key."""
     tokens = _phrase(physical_name, shed=False).split(" ")
     if tokens[-1] in ("nickname",) or tokens[-2:] == ["nick", "name"]:
         return "attribute"
     if tokens[-1] in _DESCRIPTION_SUFFIXES:
+        return "attribute"
+    if tokens[-1] in _VALUE_SUFFIXES:
         return "attribute"
     if _name_suffix(tokens):
         return "name"

@@ -131,7 +131,7 @@ def _served_set(surface: RoleSurface, name: str) -> EntitySet:
 
 
 async def _run(state: Any, role_id: str, statement: Any, request: Request) -> Any:  # noqa: ANN401
-    """``statement`` (a tree carrying its bound values, REQ-913) through the one governed
+    """``statement`` (its tree with its bound values, REQ-913) through the one governed
     pipeline. Unbuffered: a page is bounded, and a landed result has no form in an OData
     response."""
     from provisa.pgwire._pipeline import _execute_plan, _govern_and_route_compiled

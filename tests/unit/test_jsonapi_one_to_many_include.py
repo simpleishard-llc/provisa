@@ -143,18 +143,17 @@ def _client(monkeypatch, item_pk: list[str]) -> httpx.AsyncClient:
     state.source_dialects = {"shop-sqlite": "sqlite"}
 
     async def _fake_govern(
-        sql,
+        statement,
         role_id,
-        exec_params=None,
+        *,
         state=None,
         deliver=None,
         buffered=False,
-        *,
         cache_hint,
         serve_cached,
         sdl_joins,
     ):
-        return SimpleNamespace(_is_count="COUNT(*)" in sql)
+        return SimpleNamespace(_is_count="COUNT(*)" in statement.text)
 
     async def _fake_execute(plan, state):
         result = MagicMock()

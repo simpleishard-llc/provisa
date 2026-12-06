@@ -189,7 +189,7 @@ def test_the_guard_sits_at_both_parse_points_of_the_one_pipeline_before_governan
     assert front.index("refuse_definition(parsed_input)") < front.index("_shape_digest_from_tree")
 
     compiled = inspect.getsource(_pipeline._govern_compiled)
-    assert compiled.index("_compiled_tree = statement.copy()") < compiled.index(
+    assert compiled.index("_compiled_tree = statement.tree.copy()") < compiled.index(
         "refuse_definition(_compiled_tree)"
     )
     assert compiled.index("refuse_definition(_compiled_tree)") < compiled.index(

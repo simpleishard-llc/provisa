@@ -191,7 +191,9 @@ class _EveryRelMixin:  # mixin for _Translator
         identity = parts[0]
         for part in parts[1:]:
             identity = exp.DPipe(
-                this=exp.DPipe(this=identity, expression=exp.Literal.string("|")), expression=part
+                safe=True,
+                this=exp.DPipe(safe=True, this=identity, expression=exp.Literal.string("|")),
+                expression=part,
             )
         return identity
 

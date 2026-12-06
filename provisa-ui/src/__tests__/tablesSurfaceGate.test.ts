@@ -23,7 +23,7 @@ import {
   meetsRequirement,
 } from "../lib/capabilities";
 import type { Capability } from "../types/auth";
-import { NAV_BAR } from "../components/navGroups";
+import { NAV_GROUPS } from "../components/navGroups";
 
 describe("the Tables surface gate (REQ-1944)", () => {
   it.each([
@@ -92,9 +92,9 @@ describe("the /tables route and its nav link carry the surface gate (REQ-1944)",
     expect(gate).toContain("anyOf={HIDING_RIGHTS}");
   });
 
-  it("the nav link is gated the same way", () => {
-    // The bar's links are the NAV_BAR list NavBar renders.
-    const link = NAV_BAR.find((e) => e.kind === "link" && e.to === "/tables");
-    expect(link).toMatchObject({ capability: "table_registration", anyOf: HIDING_RIGHTS });
+  it("the nav entry is gated the same way", () => {
+    // REQ-2259 (amended 2026-12-05): Tables is a sub-tab of the Data group NavBar renders.
+    const item = NAV_GROUPS.find((g) => g.id === "data")?.items.find((i) => i.to === "/tables");
+    expect(item).toMatchObject({ capability: "table_registration", anyOf: HIDING_RIGHTS });
   });
 });

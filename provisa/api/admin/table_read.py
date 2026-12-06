@@ -335,14 +335,14 @@ async def plan_previewing(
     import sqlglot
 
     from provisa.compiler.directives import NO_CACHE_HINT
-    from provisa.compiler.params import with_params
+    from provisa.compiler.params import bound_statement
     from provisa.compiler.sql_validator import READ
     from provisa.pgwire._pipeline import _govern_and_route_compiled
 
     seen = await previewing(state, role_id, withdrawn)
     # REQ-913: the preview's statement is written as text from the table's registration
     # (_statement), read once here, as written, into the tree the pipeline takes.
-    statement = with_params(sqlglot.parse_one(sql, read=READ), exec_params or [])
+    statement = bound_statement(sqlglot.parse_one(sql, read=READ), exec_params)
     plan = await _govern_and_route_compiled(
         statement,
         role_id,
