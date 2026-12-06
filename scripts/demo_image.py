@@ -155,6 +155,9 @@ def stage(names: list[str], commit: str, out: Path, registry: bundles.Registry) 
 #: The sandbox tier's list: the demos whose templates the demo image carries prepared. The
 #: regions tier's templates are its regions' seeds, prepared on the tier (demo_templates.from_image).
 SANDBOX_TIER_LIST = TIER_LISTS[0]
+#: Where the app image's tier installs a code source's bundle: ``code-bundles`` under the image's
+#: runtime-deps cache (Dockerfile ENV PROVISA_RUNTIME_DEPS_CACHE; codesource.install.install_root).
+IMAGE_CODE_BUNDLES = "/opt/provisa/runtime-deps/code-bundles"
 #: The shared demo stores' compose file, as the node runs it.
 _SHARED = _REPO / "packaging" / "linux" / "demo-stores" / "docker-compose.shared.yml"
 #: A variable a demo's config.yaml reads: ${env:NAME} or ${env:NAME:-default}.
@@ -252,7 +255,14 @@ def stores_report(stores_env: dict[str, str]) -> str:
         ["docker", "ps", "-a", "--format", "{{.Names}}\t{{.Status}}"],
         ["free", "-m"],
         ["docker", "stats", "--no-stream", "--format", "{{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}"],
-        [*shared, "logs", "--no-color", "--tail", _KAFKA_LOG_TAIL, "kafka"],
+        # By its container's name: compose would interpolate every service's variables first.
+        [
+            "docker",
+            "logs",
+            "--tail",
+            _KAFKA_LOG_TAIL,
+            f"{stores_env['DEMO_STORES_PROJECT']}-kafka-1",
+        ],
         [
             *shared,
             "exec",
@@ -285,6 +295,13 @@ def _in_image(
     # the container.  PostgreSQL's initdb calls getpwuid(geteuid()) and exits non-zero when the
     # uid has no entry; on a Linux CI runner the container's slim image has no entry for the
     # runner's uid (typically 1001), causing the control-plane start to fail silently.
+    # The image's runtime-deps cache is root's, staged at build time (Dockerfile); run as this uid,
+    # the tier cannot install a code source's bundle into it (worldcup's Python source:
+    # PermissionError on .../code-bundles). A node mounts a cache it can write there; this run
+    # mounts its own code-bundles directory over that one subdirectory, leaving the staged
+    # connector bundles and extensions as the image holds them.
+    code_bundles = work / "code-bundles"
+    code_bundles.mkdir(exist_ok=True)
     return subprocess.run(
         [
             "docker",
@@ -305,6 +322,8 @@ def _in_image(
             f"{work.resolve()}:/work",
             "-v",
             f"{(_REPO / 'db' / 'init.sql').resolve()}:/init.sql:ro",
+            "-v",
+            f"{code_bundles.resolve()}:{IMAGE_CODE_BUNDLES}",
             image,
             "python",
             "-m",
