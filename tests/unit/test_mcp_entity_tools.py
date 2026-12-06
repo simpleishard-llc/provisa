@@ -91,9 +91,15 @@ class _SystemStore:
         return self.ref(table) in self.rows_by_ref
 
     def ref(self, table) -> str:
-        return f'"{table.schema_name}"."{table.table_name}"'
+        return self.table(table.schema_name, table.table_name).sql(dialect="postgres")
 
-    async def read(self, sql: str) -> list[tuple]:
+    def table(self, schema_name: str, table_name: str):
+        from sqlglot import exp
+
+        return exp.table_(table_name, db=schema_name, quoted=True)
+
+    async def read(self, statement) -> list[tuple]:
+        sql = statement.sql(dialect="postgres")
         self.reads.append(sql)
         [ref] = [r for r in self.rows_by_ref if r in sql]
         rows = self.rows_by_ref[ref]
@@ -317,11 +323,12 @@ class _LinkStore(_SystemStore):
     """A system read of link tables holding :func:`_link_row` rows: a count answers the rows of the
     hub key named, as the statement's own predicate selects them."""
 
-    async def read(self, sql: str) -> list[tuple]:
+    async def read(self, statement) -> list[tuple]:
         import duckdb
 
         from provisa.entities.build import LINK_COLUMNS
 
+        sql = statement.sql(dialect="postgres")
         self.reads.append(sql)
         [ref] = [r for r in self.rows_by_ref if r in sql]
         db = duckdb.connect()

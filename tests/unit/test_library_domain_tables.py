@@ -27,6 +27,7 @@ import duckdb
 import pytest
 from fastapi import Request
 from sqlalchemy import insert, select
+from sqlglot import exp
 
 from provisa.api import _meta_views
 from provisa.api.admin import reference_library_router as router
@@ -35,8 +36,10 @@ from provisa.api.errors import ApiError
 from provisa.compiler.stage2 import GovernanceContext
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.core.schema_org import domains, registered_tables, sources
+from provisa.compiler.view_expand import statement_tree
 from provisa.mv.view_read import semantic_statement, statement_as_read
 from provisa.reference_library import domain_tables, library
+from provisa.transpiler.transpile import transpile
 
 SCHEMA = "org_default"
 VOCABULARY = ("client", "account", "bank", "party", "payment", "settle")
@@ -212,12 +215,15 @@ class _Store:
         self.db.execute(
             f"CREATE TABLE {name} ({', '.join(f'{c} {types_[t]}' for c, t in columns)})"
         )
-        return types.SimpleNamespace(stored_ref=lambda: name)
+        return types.SimpleNamespace(
+            stored_table=lambda: exp.table_(f"{kind}_{domain}", quoted=True)
+        )
 
     async def built(self, mv: Any) -> bool:
         return True
 
-    async def run(self, sql: str) -> None:
+    async def run(self, statement: exp.Expr) -> None:
+        sql = transpile(statement, "duckdb", generated=False)
         self.run_sql.append(sql)
         self.db.execute(sql)
 
@@ -471,9 +477,12 @@ def test_an_owned_table_is_read_as_the_domains_table_with_nothing_of_meta_judged
     )
     assert "meta." not in governed and "meta." not in validated
     touched = statement_as_read(
-        "SELECT body FROM library_sections__a", stored, _state(owned=True), _reader()
+        statement_tree("SELECT body FROM library_sections__a"),
+        stored,
+        _state(owned=True),
+        _reader(),
     )
-    assert "meta." not in touched
+    assert "meta." not in touched.sql(dialect="postgres")
 
 
 def test_a_stored_view_not_owned_is_judged_on_what_it_reads():

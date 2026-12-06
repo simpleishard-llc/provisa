@@ -266,6 +266,7 @@ exclude_docs: |
   arch/array-types-design.md
   arch/chonk-concerns.md
   arch/code-sources.md
+  arch/connector-read-tree.md
   arch/cosmosdb-nosql.md
   arch/dataset-handling-standards.md
   arch/deployment.md

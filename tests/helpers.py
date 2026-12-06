@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 from types import SimpleNamespace
+from typing import Any
 
 from sqlalchemy import text
 
@@ -110,8 +111,8 @@ class RegisteredNames(RendersTrees):
     #: The engine it stands for names a catalog in its SQL (REQ-1730).
     engine = SimpleNamespace(catalog_qualified=True)
 
-    def engine_physical(self, sql: str) -> str:
-        return sql
+    def engine_physical(self, tree) -> str:
+        return tree.sql(dialect="postgres")
 
     def read_address(self, catalog, schema: str, table: str):
         return (catalog, schema, table)
@@ -119,8 +120,12 @@ class RegisteredNames(RendersTrees):
     async def registered_key(self, table):
         return (table.source_id, table.schema_name, table.table_name)
 
-    async def read_ref(self, table) -> str:
-        return f'"{table.source_id}"."{table.schema_name}"."{table.table_name}"'
+    async def read_table(self, table):
+        from sqlglot import exp
+
+        return exp.table_(
+            table.table_name, db=table.schema_name, catalog=table.source_id, quoted=True
+        )
 
 
 def src_table(name: str):
@@ -650,3 +655,9 @@ def addressed_sql(pg_sql: str, routes) -> str:
         return pg_sql
     tree = sqlglot.parse_one(pg_sql, read="postgres")
     return tree.sql(dialect="postgres") if addressed_replicas(tree, routes) else pg_sql
+
+
+def store_ref(store: Any, table: Any) -> str:
+    """Entity store table ``table`` (a ``ServedTable``) as DuckDB SQL names it, for a test's own
+    read of the store: the store hands the engine trees (``EntityStore.table``), never text."""
+    return store.table(table.schema_name, table.table_name).sql(dialect="duckdb")

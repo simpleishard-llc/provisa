@@ -8,7 +8,7 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-1319 (amended 2026-12-04): a metric's query on each surface that serves it, its grand total,
+// REQ-1319 (amended 2026-12-05): a metric's query on each surface that serves it, its grand total,
 // opened at once with no arguments dialog. The examples are the ones the server compiles through each surface's translator
 // (tests/fixtures/metric_query_examples.json, tests/unit/test_metric_query_examples.py).
 
@@ -64,9 +64,9 @@ const reader: MetaReader = {
 describe("a metric's query on each surface", () => {
   it("is the grand-total example the server compiles", () => {
     const built = Object.fromEntries(
-      metricSurfaces(EXAMPLES.served, reader, null).map((s) => [
+      metricSurfaces(EXAMPLES.served, reader).map((s) => [
         s,
-        metricQueryLink(s, METRIC, [], EXAMPLES.served, reader, ASK, null),
+        metricQueryLink(s, METRIC, [], EXAMPLES.served, reader, ASK),
       ]),
     );
     expect(built).toEqual(EXAMPLES.links);
@@ -74,9 +74,9 @@ describe("a metric's query on each surface", () => {
 
   it("is the grouped example the server compiles when a grain is picked (REQ-1319)", () => {
     const built = Object.fromEntries(
-      metricSurfaces(EXAMPLES.served, reader, null).map((s) => [
+      metricSurfaces(EXAMPLES.served, reader).map((s) => [
         s,
-        metricQueryLink(s, METRIC, EXAMPLES.grouped.dimensions, EXAMPLES.served, reader, ASK, null),
+        metricQueryLink(s, METRIC, EXAMPLES.grouped.dimensions, EXAMPLES.served, reader, ASK),
       ]),
     );
     expect(built).toEqual(EXAMPLES.grouped.links);
@@ -93,24 +93,10 @@ describe("a metric's query on each surface", () => {
     );
   });
 
-  it("is not offered on GraphQL where its SQL has no GraphQL equivalent (REQ-2377)", () => {
-    // A metric's GraphQL query is its SQL converted to GraphQL, not the command call: though
-    // provisa.query_metric is served on GraphQL, a metric whose SQL does not convert has no link.
-    expect(reader.schema.rootType(EXAMPLES.served.graphql_field ?? "")).not.toBeNull();
-    expect(metricSurfaces(EXAMPLES.served, reader, null)).toEqual([
-      "cypher",
-      "sql",
-      "rest",
-      "grpc",
-      "jsonapi",
-      "mcp",
-    ]);
-    expect(EXAMPLES.links).not.toHaveProperty("graphql");
-  });
-
-  it("is offered on GraphQL as its SQL converted to GraphQL where that exists (REQ-2377)", () => {
-    const converted = "{ orders_aggregate { aggregate { sum { amount } } } }";
-    expect(metricSurfaces(EXAMPLES.served, reader, converted)).toEqual([
+  it("is offered on GraphQL wherever provisa.query_metric's GraphQL field is served (REQ-1319)", () => {
+    // Amended 2026-12-05: the binding its REST, gRPC and JSON:API links use, so none of them is
+    // offered while GraphQL is not.
+    expect(metricSurfaces(EXAMPLES.served, reader)).toEqual([
       "cypher",
       "sql",
       "graphql",
@@ -119,16 +105,27 @@ describe("a metric's query on each surface", () => {
       "jsonapi",
       "mcp",
     ]);
-    expect(metricQueryLink("graphql", METRIC, [], EXAMPLES.served, reader, ASK, converted)).toEqual(
-      { to: "/query", state: { query: converted, autoRun: true } },
-    );
-    expect(() =>
-      metricQueryLink("graphql", METRIC, [], EXAMPLES.served, reader, ASK, null),
-    ).toThrow(/no GraphQL equivalent/);
+    expect(metricQueryLink("graphql", METRIC, [], EXAMPLES.served, reader, ASK)).toEqual({
+      to: "/query",
+      state: {
+        query:
+          'query { m__provisaQueryMetric(metric: "fact_pet_inquiries_id_count", dimensions: "") }',
+        autoRun: true,
+      },
+    });
+  });
+
+  it("asks the MCP chat to run the metric's SQL with run_sql", () => {
+    expect(metricQueryLink("mcp", METRIC, [], EXAMPLES.served, reader, ASK)).toEqual({
+      to: "/explore",
+      state: {
+        mcpQuestion: ASK("run_sql", JSON.stringify({ sql: `SELECT value FROM metrics.${METRIC}` })),
+      },
+    });
   });
 
   it("is offered on SQL and MCP alone while the role is not served provisa.query_metric", () => {
-    expect(metricSurfaces(null, reader, null)).toEqual(["sql", "mcp"]);
+    expect(metricSurfaces(null, reader)).toEqual(["sql", "mcp"]);
   });
 
   it("is not offered on GraphQL, gRPC, REST or JSON:API where its command has no field", () => {
@@ -138,7 +135,7 @@ describe("a metric's query on each surface", () => {
       graphql_field: null,
       names: { ...EXAMPLES.served.names, rest: null, grpc: null },
     };
-    expect(metricSurfaces(noField, reader, null)).toEqual(["cypher", "sql", "mcp"]);
+    expect(metricSurfaces(noField, reader)).toEqual(["cypher", "sql", "mcp"]);
   });
 
   it("calls provisa.query_metric on gRPC by the gRPC name it is served", () => {
@@ -146,7 +143,7 @@ describe("a metric's query on each surface", () => {
       ...EXAMPLES.served,
       names: { ...EXAMPLES.served.names, grpc: "served_grpc_name" },
     };
-    const link = metricQueryLink("grpc", METRIC, [], renamed, reader, ASK, null);
+    const link = metricQueryLink("grpc", METRIC, [], renamed, reader, ASK);
     expect(link.state).toMatchObject({
       grpcCommand: "served_grpc_name",
       grpcBody: { name: "served_grpc_name" },

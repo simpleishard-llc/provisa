@@ -28,6 +28,8 @@ from provisa.entities.model import Entity
 from provisa.entities.text.found import approved_values
 
 if TYPE_CHECKING:
+    from sqlglot import exp
+
     from provisa.core.database import Connection
 
 
@@ -79,7 +81,9 @@ class EntityPlan:
         return {g.domain_id for g in self.grounded}
 
 
-def _grounding(row: dict, table_ref: str, rules: dict[tuple[str, str], list[str]]) -> Grounding:
+def _grounding(
+    row: dict, table_ref: "exp.Table", rules: dict[tuple[str, str], list[str]]
+) -> Grounding:
     return Grounding(
         domain_id=row["domain_id"],
         table_name=row["table_name"],
@@ -98,11 +102,11 @@ def _grounding(row: dict, table_ref: str, rules: dict[tuple[str, str], list[str]
 
 
 async def load_plans(
-    conn: "Connection", table_ref: Callable[[dict], Awaitable[str]]
+    conn: "Connection", table_node: Callable[[dict], Awaitable["exp.Table"]]
 ) -> list[EntityPlan]:
     """Every entity in service, and each built-in text entity holding a name
-    (:func:`builtin_plans`), as a build reads it. ``table_ref(row)`` is the SQL reference that
-    reads the row's table on the serving engine (its source, schema and table)."""
+    (:func:`builtin_plans`), as a build reads it. ``table_node(row)`` is the table node the
+    serving engine reads the row's table by (its source, schema and table; REQ-913)."""
     from provisa.entities.groundings import entity_sources, kind_of_closure
 
     rules = await store.column_rules(conn)
@@ -117,7 +121,7 @@ async def load_plans(
                 table_id=c["table_id"],
                 source_id=c["source_id"],
                 schema_name=c["schema_name"],
-                grounding=_grounding(c, await table_ref(c), rules),
+                grounding=_grounding(c, await table_node(c), rules),
             )
             for c in sources
             if c["entity"] == name
@@ -208,11 +212,12 @@ class EdgePlan:
 
 
 async def load_edge_plan(
-    conn: "Connection", table_ref: Callable[[dict], Awaitable[str]]
+    conn: "Connection", table_node: Callable[[dict], Awaitable["exp.Table"]]
 ) -> EdgePlan:
     """The entity graph as a refresh reads it: every relationship stating edges under a confirmed
     PART_OF or RELATED_TO term edge between its ends' entities (REQ-2281 rule 3,
-    :mod:`provisa.entities.edge_derivation`), each of one type."""
+    :mod:`provisa.entities.edge_derivation`), each of one type. ``table_node(row)`` is the table
+    node the serving engine reads a relationship's source table by (REQ-913)."""
     from provisa.entities import graph_store
     from provisa.entities.edge_derivation import (
         derived_relationships,
@@ -249,7 +254,7 @@ async def load_edge_plan(
                     id=d.id,
                     domain_id=rel["domain_id"],
                     table_name=rel["table_name"],
-                    table_ref=await table_ref(dict(rel)),
+                    table_ref=await table_node(dict(rel)),
                     fk_column=rel["source_column"],
                     end=end,
                     typings=typed,

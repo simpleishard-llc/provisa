@@ -12,17 +12,22 @@
 // Explore hand-off opened at once with no arguments dialog: the metric's grand total. The reader
 // adds dimensions and a filter in the explorer. SQL reads it from the reserved metrics schema
 // (REQ-1317: compiler/metric_expand.py metric_semantic_sql, the one builder the server's own
-// surfaces share). Cypher, REST, gRPC and JSON:API call the system command
+// surfaces share). Cypher, GraphQL, REST, gRPC and JSON:API call the system command
 // provisa.query_metric(metric, dimensions) with no dimensions (REQ-1008:
 // core/system_commands.yaml), each as that surface calls a command (commandQueries.ts); gRPC names
-// it by its served gRPC name, its GraphQL binding (grpc/server.py CallCommand). The Explore MCP chat has no metric tool,
-// so MCP asks it to run the SQL read with run_sql (api/mcp/chat.py). GraphQL is the metric's SQL
-// converted to GraphQL (REQ-2377: POST /data/sql/convert, the one converter the SQL explorer's
-// Convert to API uses), not the command call: offered where that conversion exists -- the fact
-// serves its aggregates (and group-by, for a grain) on GraphQL -- and not otherwise. SPARQL is
-// not offered: the
-// command is excluded from it and its vocabulary holds no metric. OData is not offered: it serves
-// no aggregate ($apply is refused, api/odata/query.py).
+// it by its served gRPC name, its GraphQL binding (grpc/server.py CallCommand). The Explore MCP
+// chat has no metric tool, so MCP asks it to run the SQL read with run_sql (api/mcp/chat.py), as
+// every Query it row's MCP link does (relationshipQueries.ts sqlMcpLink). SPARQL is not offered:
+// the command is excluded from it and its vocabulary holds no metric. OData is not offered: it
+// serves no aggregate ($apply is refused, api/odata/query.py).
+//
+// GraphQL has one rule (REQ-1319, amended 2026-12-05, which supersedes the 2026-12-04 amendments
+// making it the metric's SQL converted to GraphQL by REQ-2377's POST /data/sql/convert): it is the
+// call of provisa.query_metric's served GraphQL field, offered wherever the role is served that
+// field -- the binding its REST, gRPC and JSON:API links are built on, so none of them is offered
+// while GraphQL is not. The REQ-2377 conversion is not consulted: offering the link by the field
+// while taking its query from the conversion would leave a metric the conversion cannot express
+// with a link and no query, a second path this module does not take.
 //
 // Beside the grand total, an optional grain (REQ-1319, amended 2026-12-04): the same query grouped
 // by dimensions the reader picks from the metric's dimensions as the server states them
@@ -43,18 +48,15 @@ import {
   type McpAsk,
   type ServedCommand,
 } from "../../components/commands/commandQueries";
-import type { QueryLink } from "../../components/relationships/relationshipQueries";
+import { sqlMcpLink, type QueryLink } from "../../components/relationships/relationshipQueries";
 import { explorerHandoff } from "../../lib/explorerHandoff";
 
 /** The system command a metric is evaluated by (core/system_commands.yaml). */
 export const QUERY_METRIC = "provisa.query_metric";
-/** The Explore MCP chat's tool that runs a SQL read (api/mcp/chat.py _TOOLS). */
-export const RUN_SQL_TOOL = "run_sql";
 /** The reserved schema a metric is read from in SQL (compiler/metric_expand.py METRICS_SCHEMA). */
 export const METRICS_SCHEMA = "metrics";
 
-/** The surfaces a metric is offered on: a command's, GraphQL among them only as the metric's SQL
- *  converted to GraphQL (REQ-2377). */
+/** The surfaces a metric is offered on: a command's. */
 export type MetricSurface = CommandSurface;
 
 /** provisa.query_metric as its call is written (core/system_commands.yaml): the metric and its
@@ -89,25 +91,19 @@ export function metricSql(metric: string, dimensions: readonly string[]): string
 }
 
 /** The surfaces the metric is offered on, in the order a command's are drawn: SQL and MCP
- *  wherever the role reads the metric (every metric the list shows it), GraphQL where its SQL
- *  converts to GraphQL (``graphql``, the converted query; null where it has none), the others
- *  where the role is served provisa.query_metric on them (commandSurfaces). */
+ *  wherever the role reads the metric (every metric the list shows it), the others, GraphQL
+ *  among them, where the role is served provisa.query_metric on them (commandSurfaces). */
 export function metricSurfaces(
   served: ServedCommand | null,
   reader: MetaReader | null,
-  graphql: string | null,
 ): MetricSurface[] {
   const command = new Set<CommandSurface>(commandSurfaces(served, reader));
-  return COMMAND_SURFACES.filter((s) =>
-    s === "graphql" ? graphql !== null : s === "sql" || s === "mcp" || command.has(s),
-  );
+  return COMMAND_SURFACES.filter((s) => s === "sql" || s === "mcp" || command.has(s));
 }
 
 /** ``metric`` on ``surface`` grouped by ``dimensions`` (none: its grand total), as an Explore
  *  hand-off run at once. ``served`` is provisa.query_metric as the role is served it, needed on
- *  every surface but SQL, MCP and GraphQL; ``mcpAsk`` words the MCP chat's request; ``graphql``
- *  is the metric's SQL (metricSql of the same dimensions) converted to GraphQL, needed on
- *  GraphQL. */
+ *  every surface but SQL and MCP; ``mcpAsk`` words the MCP chat's request. */
 export function metricQueryLink(
   surface: MetricSurface,
   metric: string,
@@ -115,22 +111,14 @@ export function metricQueryLink(
   served: ServedCommand | null,
   reader: MetaReader | null,
   mcpAsk: McpAsk,
-  graphql: string | null,
 ): QueryLink {
-  if (surface === "graphql") {
-    if (graphql === null) throw new Error(`${metric} has no GraphQL equivalent`);
-    return { to: "/query", state: explorerHandoff("/query", { query: graphql }, null) };
-  }
   if (surface === "sql") {
     return {
       to: "/sql",
       state: explorerHandoff("/sql", { sql: metricSql(metric, dimensions) }, null),
     };
   }
-  if (surface === "mcp") {
-    const ask = mcpAsk(RUN_SQL_TOOL, JSON.stringify({ sql: metricSql(metric, dimensions) }));
-    return { to: "/explore", state: { mcpQuestion: ask } };
-  }
+  if (surface === "mcp") return sqlMcpLink(metricSql(metric, dimensions), mcpAsk, null);
   if (served === null) throw new Error(`${QUERY_METRIC} is not served on ${surface}`);
   return commandQueryLink(
     surface,

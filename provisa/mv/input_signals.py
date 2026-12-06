@@ -114,10 +114,13 @@ async def _table_watermark(engine, table: "TableIdentity", column: str) -> str |
 
     ``table`` is a registered table, read where the engine reads it (REQ-1912): the view
     built from it reads that same address, so this is the version of what the view will read.
-    A view input is named by :meth:`EngineRuntime.read_ref` under the derived catalog and
+    A view input is named by :meth:`EngineRuntime.read_table` under the derived catalog and
     answered by its definition in :meth:`EngineRuntime.engine_physical` (REQ-135). A read that
     fails raises :class:`WatermarkReadError` naming the table and column."""
-    sql = engine.engine_physical(f'SELECT MAX("{column}") FROM {await engine.read_ref(table)}')
+    read = exp.select(exp.Max(this=exp.column(column, quoted=True))).from_(
+        await engine.read_table(table)
+    )
+    sql = engine.engine_physical(read)
     try:
         rows = (
             await engine.execute_engine(sql, authorization=system_auth("view input signal"))

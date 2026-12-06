@@ -23,6 +23,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+import sqlglot
 
 from provisa.core.statement_declaration import (
     StatementCommandRefused,
@@ -281,7 +282,7 @@ async def test_each_run_leaves_a_record_proving_what_produced_its_rows(pipeline,
 
     calls, _ = pipeline
     used = ({"id": "mini", "provider": "ollama", "dimensions": 3, "version": "sha256:9f"},)
-    calls["embedded"] = Folded("x", audit=used)
+    calls["embedded"] = Folded(sqlglot.parse_one("SELECT 1"), audit=used)
     recorded: list = []
     monkeypatch.setattr(
         "provisa.audit.pipeline.enqueue_audit",

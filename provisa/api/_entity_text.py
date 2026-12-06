@@ -102,6 +102,16 @@ async def _hub_rows(
     they hold (hub key, normalized name: each name observation of its values table)."""
     from provisa.api._entity_tables import entity_store
     from provisa.entities.served import hub_table, values_table
+    from provisa.entities.sql_tree import (
+        and_all,
+        boolean,
+        c,
+        eq,
+        is_not_null,
+        lit,
+        select,
+        table_as,
+    )
 
     writer = entity_store(state, f"text patterns of {name}")
     hub = hub_table(name, term_id)
@@ -109,9 +119,13 @@ async def _hub_rows(
         return (), ()
     # A hub row's normalized name and display name (REQ-2281, amended 2026-12-01); a row with no
     # name grounding linked to it has none and is no pattern.
+    hub_node = writer.table(hub.schema_name, hub.table_name)
     rows = await writer.read(
-        "SELECT hub_key, norm_name, display_name "
-        f"FROM {writer.ref(hub)} WHERE retired = FALSE AND excluded = FALSE"
+        select(
+            [c("hub_key"), c("norm_name"), c("display_name")],
+            hub_node.copy(),
+            where=and_all([eq(c("retired"), boolean(False)), eq(c("excluded"), boolean(False))]),
+        )
     )
     listed = tuple((str(k), str(c), str(d)) for k, c, d in rows if c is not None)
     # REQ-2282 (amended 2026-12-01): every name a hub row holds is a pattern, not only its
@@ -119,10 +133,19 @@ async def _hub_rows(
     # build writes it in the same step as the hub (build.Resolution: _hub, then _values).
     values = values_table(name, term_id)
     names = await writer.read(
-        f"SELECT v.hub_key, v.value FROM {writer.ref(values)} v "
-        f"JOIN {writer.ref(hub)} h ON h.hub_key = v.hub_key "
-        "WHERE v.role = 'name' AND v.value IS NOT NULL "
-        "AND h.retired = FALSE AND h.excluded = FALSE"
+        select(
+            [c("v.hub_key"), c("v.value")],
+            table_as(writer.table(values.schema_name, values.table_name), "v"),
+            joins=[(table_as(hub_node, "h"), eq(c("h.hub_key"), c("v.hub_key")))],
+            where=and_all(
+                [
+                    eq(c("v.role"), lit("name")),
+                    is_not_null(c("v.value")),
+                    eq(c("h.retired"), boolean(False)),
+                    eq(c("h.excluded"), boolean(False)),
+                ]
+            ),
+        )
     )
     return listed, tuple((str(k), str(v)) for k, v in names)
 
@@ -272,13 +295,19 @@ class EngineTextSource:
             return await self._sections(target)
         from provisa.mv.models import TableIdentity
 
-        ref = await self._runtime.read_ref(
+        from sqlglot import exp
+
+        table = await self._runtime.read_table(
             TableIdentity(target.source_id, target.schema_name, target.table_name)
         )
-        text = _quote(target.column_name)
-        sql = f"SELECT {text} FROM {ref} WHERE {text} IS NOT NULL"
+        text = exp.column(target.column_name, quoted=True)
+        read = (
+            exp.select(text)
+            .from_(table)
+            .where(exp.Not(this=exp.Is(this=text.copy(), expression=exp.Null())))
+        )
         result = await self._runtime.execute_engine(
-            self._runtime.engine_physical(sql), authorization=self._auth
+            self._runtime.engine_physical(read), authorization=self._auth
         )
         return [TextRow(str(r[0]), content_key(str(r[0]))) for r in result.rows]
 
@@ -305,7 +334,7 @@ class EngineTextSource:
         return [TextRow(str(r[1]), str(r[2]), str(r[0])) for r in rows]
 
     async def settle(self, proposals: list[Proposal]) -> list[Mention]:
-        from provisa.entities.normalize import normalize_sql
+        from provisa.entities.store import normalize_value
         from provisa.entities.text.builtin import BY_ENTITY
         from provisa.entities.text.found import record_proposals
         from provisa.entities.text.ner import added_mentions
@@ -318,9 +347,7 @@ class EngineTextSource:
                 # REQ-2282 (amended 2026-12-02): a found name is normalized by its type's
                 # standard name rules (builtin.BuiltinType.name_rules).
                 rules = BY_ENTITY[p.entity].name_rules
-                normalized[(p.entity, p.surface)] = await conn.fetchval(
-                    f"SELECT {normalize_sql('CAST($1 AS TEXT)', rules)}", p.surface
-                )
+                normalized[(p.entity, p.surface)] = await normalize_value(conn, rules, p.surface)
             recorded = await record_proposals(conn, proposals, normalized)
         self.added |= recorded.added
         return added_mentions(proposals, normalized, recorded.rejected)
@@ -351,8 +378,11 @@ class EngineTextSource:
         rows = without_excluded(rows, target.domain_id, excluded)
         writer = entity_store(self._state, f"text mentions of {target.source_ref}")
         await writer.prepare()
-        for sql in store_statements(writer.ref(link_table(target.domain_id)), target, rows):
-            await writer.run(sql)
+        link = link_table(target.domain_id)
+        for statement in store_statements(
+            writer.table(link.schema_name, link.table_name), target, rows
+        ):
+            await writer.run(statement)
         async with self._state.model_db.acquire() as conn:
             await store_edges(conn, target, aggregate(target, found))
 

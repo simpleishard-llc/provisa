@@ -394,30 +394,23 @@ def _holding(tree: exp.Expr, by_name: Mapping[str, str]) -> dict[str, list[exp.A
     }
 
 
-def holds(sql: str, transforms: Collection[str]) -> bool:
-    """Whether a CTE of ``sql`` holds one of ``transforms`` (their names) as an item of its select
-    list: the statement is run staged (:func:`stage`)."""
-    from provisa.codesource.columns_fold import mentions
-
-    if not mentions(sql, transforms):
-        return False
+def holds(tree: exp.Expr, transforms: Collection[str]) -> bool:  # REQ-913
+    """Whether a CTE of the statement ``tree`` holds one of ``transforms`` (their names) as an
+    item of its select list: the statement is run staged (:func:`stage`). ``tree`` is read, never
+    changed."""
     by_name = {name.lower(): name for name in transforms}
-    return bool(_holding(sqlglot.parse_one(sql, read="postgres"), by_name))
+    return bool(_holding(tree, by_name))
 
 
 def stage(
-    sql: str,
+    tree: exp.Expr,
     transforms: Mapping[str, dict],
     admit: Callable[[dict, str], None],
-) -> Staged | None:
-    """The staged form of the governed statement ``sql`` when a CTE of it holds a registered column
-    transform (``transforms``, by name) as an item of its select list, else None: the statement
-    runs as it is. ``admit(command, name)`` refuses a call the role may not make."""
-    from provisa.codesource.columns_fold import mentions
-
-    if not mentions(sql, transforms):
-        return None
-    tree = sqlglot.parse_one(sql, read="postgres")
+) -> Staged | None:  # REQ-913
+    """The staged form of the governed statement ``tree`` when a CTE of it holds a registered
+    column transform (``transforms``, by name) as an item of its select list, else None: the
+    statement runs as it is. ``admit(command, name)`` refuses a call the role may not make.
+    ``tree`` is read, never changed."""
     by_name = {name.lower(): name for name in transforms}
     holding = _holding(tree, by_name)
     if not holding:

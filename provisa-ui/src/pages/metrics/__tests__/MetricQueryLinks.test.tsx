@@ -8,7 +8,7 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-1319 (amended 2026-12-04): a metric's detail draws a Query it line, one link per surface the
+// REQ-1319 (amended 2026-12-05): a metric's detail draws a Query it line, one link per surface the
 // metric is served on to the acting role. Choosing one opens that surface's Explore tab with the
 // metric's grand total filled in and run, with no arguments dialog
 // (tests/fixtures/metric_query_examples.json, the examples the server compiles).
@@ -112,16 +112,26 @@ describe("a metric's Query it line", () => {
 
   it("links every surface that serves the metric to the role, none on SPARQL or OData", () => {
     surfaces.commands = [QUERY_METRIC];
+    surfaces.reader = READER;
     routed(<MetricQueryLinks metric={METRIC} dimensions={DIMENSIONS} actingRole="analyst" />);
-    expect(links()).toEqual(["cypher", "sql", "rest", "grpc", "jsonapi", "mcp"]);
+    expect(links()).toEqual(["cypher", "sql", "graphql", "rest", "grpc", "jsonapi", "mcp"]);
   });
 
-  it("links no GraphQL query though the role's schema serves the command (REQ-2377)", () => {
-    // A metric's GraphQL query is its SQL converted to GraphQL, which no conversion builds yet.
+  it("links GraphQL wherever the role is served provisa.query_metric's GraphQL field (REQ-1319)", () => {
+    // Amended 2026-12-05: the field REST, gRPC and JSON:API are built on; a grand-total metric
+    // like this one, whose SQL the REQ-2377 conversion answers no GraphQL for, keeps its link.
     surfaces.commands = [QUERY_METRIC];
     surfaces.reader = READER;
     routed(<MetricQueryLinks metric={METRIC} dimensions={DIMENSIONS} actingRole="analyst" />);
-    expect(links()).toEqual(["cypher", "sql", "rest", "grpc", "jsonapi", "mcp"]);
+    expect(links()).toContain("graphql");
+    expect(screen.queryByTestId("metric-graphql-error")).toBeNull();
+  });
+
+  it("links no GraphQL to a role served provisa.query_metric with no GraphQL field", () => {
+    surfaces.commands = [{ ...QUERY_METRIC, graphql_root: null, graphql_field: null }];
+    surfaces.reader = READER;
+    routed(<MetricQueryLinks metric={METRIC} dimensions={DIMENSIONS} actingRole="analyst" />);
+    expect(links()).not.toContain("graphql");
   });
 
   it("links SQL and MCP alone to a role not served provisa.query_metric", () => {
@@ -136,7 +146,7 @@ describe("a metric's Query it line", () => {
     expect(screen.queryByTestId("metric-query-links")).toBeNull();
   });
 
-  it.each(["cypher", "sql", "rest", "grpc", "jsonapi", "mcp"])(
+  it.each(["cypher", "sql", "graphql", "rest", "grpc", "jsonapi", "mcp"])(
     "opens %s with the metric's grand total at once, asking nothing",
     async (surface) => {
       surfaces.commands = [QUERY_METRIC];
@@ -206,7 +216,7 @@ describe("a metric's Query it line", () => {
     expect(opened()).toEqual(EXAMPLES.links.sql);
   });
 
-  it.each(["cypher", "sql", "rest", "grpc", "jsonapi", "mcp"])(
+  it.each(["cypher", "sql", "graphql", "rest", "grpc", "jsonapi", "mcp"])(
     "opens %s grouped by the dimensions picked",
     async (surface) => {
       surfaces.commands = [QUERY_METRIC];
