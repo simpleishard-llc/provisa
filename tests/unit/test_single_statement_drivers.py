@@ -38,7 +38,7 @@ from provisa.executor.drivers.databricks import DatabricksDriver
 from provisa.executor.drivers.exasol import ExasolDriver
 from provisa.executor.drivers.hive import HiveDriver
 from provisa.executor.drivers.mssql_warehouse import MssqlWarehouseDriver
-from tests.bound_statements import native
+from tests.bound_statements import authored, malformed
 
 
 class _Library:
@@ -204,7 +204,7 @@ def test_concurrent_requests_each_get_their_own_connection(connected):
     lib, driver = connected
 
     def _request(i: int):
-        return asyncio.run(driver.execute(native(f"SELECT {i}"))).rows
+        return asyncio.run(driver.execute(authored(f"SELECT {i}"))).rows
 
     with ThreadPoolExecutor(max_workers=8) as requests:
         answers = list(requests.map(_request, range(16)))
@@ -215,7 +215,7 @@ def test_concurrent_requests_each_get_their_own_connection(connected):
 
 def test_the_statement_runs_on_the_request_thread(connected):
     lib, driver = connected
-    asyncio.run(driver.execute(native("SELECT 1")))
+    asyncio.run(driver.execute(authored("SELECT 1")))
     assert lib.threads == {threading.get_ident()}
 
 
@@ -225,14 +225,14 @@ def test_the_request_deadline_cancels_the_statement(connected):
 
     async def _request():
         with request_deadline.within(0.2):
-            return await driver.execute(native("SELECT pg_sleep(60)"))
+            return await driver.execute(authored("SELECT pg_sleep(60)"))
 
     started = time.monotonic()
     with pytest.raises(TimeoutError):
         asyncio.run(_request())
     assert time.monotonic() - started < 1.5 and lib.cancelled == 1
     lib.block = False  # the connection it ran on is still good: reused
-    assert asyncio.run(driver.execute(native("SELECT 2"))).rows == [("SELECT 2",)]
+    assert asyncio.run(driver.execute(authored("SELECT 2"))).rows == [("SELECT 2",)]
     assert len(lib.connections) == 1
 
 
@@ -240,10 +240,10 @@ def test_a_broken_connection_is_closed_not_pooled(connected):
     lib, driver = connected
     lib.fail_with = lib.broken
     with pytest.raises(type(lib.broken)):
-        asyncio.run(driver.execute(native("SELECT 1")))
+        asyncio.run(driver.execute(authored("SELECT 1")))
     assert lib.connections[0].closed
     lib.fail_with = None
-    assert asyncio.run(driver.execute(native("SELECT 2"))).rows == [("SELECT 2",)]
+    assert asyncio.run(driver.execute(authored("SELECT 2"))).rows == [("SELECT 2",)]
     assert len(lib.connections) == 2 and not lib.connections[1].closed
 
 
@@ -251,14 +251,14 @@ def test_a_failed_statement_keeps_its_connection(connected):
     lib, driver = connected
     lib.fail_with = ValueError("syntax error")
     with pytest.raises(ValueError):
-        asyncio.run(driver.execute(native("SELEC 1")))
+        asyncio.run(driver.execute(malformed("SELEC 1")))
     lib.fail_with = None
-    asyncio.run(driver.execute(native("SELECT 2")))
+    asyncio.run(driver.execute(authored("SELECT 2")))
     assert len(lib.connections) == 1 and not lib.connections[0].closed
 
 
 def test_close_closes_every_pooled_connection(connected):
     lib, driver = connected
-    asyncio.run(driver.execute(native("SELECT 1")))
+    asyncio.run(driver.execute(authored("SELECT 1")))
     asyncio.run(driver.close())
     assert not driver.is_connected and all(c.closed for c in lib.connections)

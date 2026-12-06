@@ -22,7 +22,7 @@ from provisa.core.source_type_descriptor import dialects
 from provisa.executor.drivers import athena as driver_mod
 from provisa.executor.drivers.registry import create_driver, has_driver
 from provisa.federation import athena
-from tests.bound_statements import bound, native
+from tests.bound_statements import authored, bound
 
 # -- type, dialect and driver -----------------------------------------------------------------
 
@@ -47,7 +47,7 @@ def test_parameters_are_written_as_pyathenas_named_ones():
     sql, bind = statement.args(style)
     assert sql == "SELECT a FROM t WHERE b = %(p1)s AND c LIKE 'x%%' AND d = %(p10)s"
     assert isinstance(bind, dict) and bind["p1"] == 1 and bind["p10"] == 10
-    assert native("SELECT 'x%'").args(style) == ("SELECT 'x%'",)
+    assert authored("SELECT 'x%'", "athena").args(style) == ("SELECT 'x%'",)
 
 
 @pytest.fixture

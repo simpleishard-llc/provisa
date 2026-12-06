@@ -81,6 +81,11 @@ async def _embed(texts: list[str]) -> list[list[float]]:
     return [[1.0, 2.5] for _ in texts]
 
 
+def _physical_text(runtime: Any, tree: Any) -> str:
+    """The physical statement ``runtime.engine_physical`` lowers ``tree`` to, written once."""
+    return runtime.render(runtime.engine_physical(tree))
+
+
 class _Recorded:
     """A companion store naming its tables under catalog ``cat``, recording every statement; a
     read of the companion answers ``held``."""
@@ -134,8 +139,8 @@ def _same_sql(texts: list[str], trees: list[exp.Expr]) -> None:
     for engine_name in ENGINES:
         runtime = _runtime(engine_name)
         for text, tree in zip(texts, trees, strict=True):
-            was = runtime.engine_physical(sqlglot.parse_one(text, read="postgres"))
-            assert runtime.engine_physical(tree.copy()) == was, (engine_name, text)
+            was = _physical_text(runtime, sqlglot.parse_one(text, read="postgres"))
+            assert _physical_text(runtime, tree.copy()) == was, (engine_name, text)
     for text, tree in zip(texts, trees, strict=True):
         was = transpile(text, "duckdb", generated=False)
         assert transpile(tree.copy(), "duckdb", generated=False) == was, text
@@ -153,7 +158,8 @@ def _seam(runtime: EngineRuntime, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     table's own name and the engine writes its store as SQL."""
     sent: list[str] = []
 
-    async def execute_engine(statement: str, **_kw: object) -> Any:
+    async def execute_engine(statement: Any, **_kw: object) -> Any:
+        statement = runtime._statement(statement).text
         sent.append(statement)
         return SimpleNamespace(rows=[])
 
@@ -230,8 +236,9 @@ def test_the_entity_store_prepares_its_schema_with_no_text_read(monkeypatch, eng
     asyncio.run(store.prepare())
     target = '"entities"' if catalog is None else '"cat"."entities"'
     monkeypatch.undo()
-    assert sent[1] == _runtime(engine_name).engine_physical(
-        sqlglot.parse_one(f"CREATE SCHEMA IF NOT EXISTS {target}", read="postgres")
+    assert sent[1] == _physical_text(
+        _runtime(engine_name),
+        sqlglot.parse_one(f"CREATE SCHEMA IF NOT EXISTS {target}", read="postgres"),
     )
 
 

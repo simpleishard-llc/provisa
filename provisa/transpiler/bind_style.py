@@ -172,14 +172,14 @@ def trino_execute_immediate(literal: Callable[[object], str]) -> BindStyle:
 class BoundStatement:
     """A statement written for a driver: its text, and its values in the order the driver binds
     them (by occurrence for a positional style; ``p1`` to ``pN`` for a named one). ``style`` is
-    None for a statement with no values (:meth:`native`)."""
+    None for a statement with no values."""
 
     text: str
     values: tuple[object, ...]
     style: BindStyle | None
     #: Writes the statement again from its tree with a tree wrapper applied first (the Oracle
     #: Arrow cast select, which a driver chooses only once it has described the statement); None
-    #: for a statement with no tree (:meth:`native`).
+    #: for a statement a driver composes itself (its own catalog read, with its values).
     rerender: Callable[[Callable[[exp.Expr], exp.Expr]], BoundStatement] | None = field(
         default=None, compare=False, repr=False
     )
@@ -193,16 +193,9 @@ class BoundStatement:
         module), its values bound as before."""
         if self.rerender is None:
             raise TypeError(
-                "a statement written by its author as text has no tree to wrap; it is run as "
-                "written"
+                "a statement a driver composed itself has no tree to wrap; it is run as written"
             )
         return self.rerender(wrap)
-
-    @classmethod
-    def native(cls, text: str) -> BoundStatement:
-        """A statement with no parameters, written by its author in the driver's own SQL (a
-        catalog listing, SHOW, PRAGMA): run as its text, nothing bound."""
-        return cls(text, (), None)
 
     @property
     def parameters(self) -> list[object] | dict[str, object]:

@@ -55,10 +55,13 @@ def _system_rows(state: Any, pg_sql: str, label: str) -> tuple[list[str], list[t
     from provisa.federation.execution_auth import SystemAuth, mint_system_token
 
     engine_rt = state.federation_engine
-    sql = engine_rt.transpile_physical(pg_sql, generated=False)  # REQ-2236: a client's values
+    # REQ-2236: a client's values. REQ-913: written for the engine's driver from its tree.
+    statement = engine_rt.bound(engine_rt.physical_tree(pg_sql, generated=False), ())
     schema, stream = engine_rt.execute_engine_stream(
-        sql,
-        authorization=SystemAuth(mint_system_token(), reason=f"temp:{label}", expected_sql=sql),
+        statement,
+        authorization=SystemAuth(
+            mint_system_token(), reason=f"temp:{label}", expected_sql=statement.text
+        ),
     )
     try:
         rows = [tuple(r.values()) for b in stream for r in b.to_pylist()]

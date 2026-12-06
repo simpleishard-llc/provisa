@@ -36,6 +36,7 @@ from provisa.federation.clickhouse_runtime import _parameter_type
 from provisa.transpiler import bind_style
 from provisa.transpiler.bind_style import BindStyle, BoundStatement
 from provisa.transpiler.transpile import transpile, transpile_bound
+from tests.bound_statements import authored
 
 #: A WITH clause the generator writes after the body it heads, a ``$N`` used twice and out of
 #: order, a literal ``%`` and a modulo (a formatting driver's escape), a colon in a string
@@ -490,6 +491,6 @@ def test_a_tree_statement_with_a_parameter_with_no_value_is_refused():
 def test_only_a_tree_style_statement_has_a_tree():
     assert _tree_lowered(STATEMENT).bound(bind_style.DOLLAR, VALUES).tree is None
     with pytest.raises(TypeError, match="no binding was sent to a tree driver"):
-        BoundStatement.native("SELECT 1").read_tree(bind_style.TREE)
+        authored("SELECT 1").read_tree(bind_style.TREE)
     with pytest.raises(TypeError, match="dollar binding was sent to a tree driver"):
         _tree_lowered(STATEMENT).bound(bind_style.DOLLAR, VALUES).read_tree(bind_style.TREE)

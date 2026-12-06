@@ -37,7 +37,7 @@ from provisa.federation.engine import (
 )
 from provisa.transpiler.bind_style import DOLLAR, PYFORMAT
 from provisa.transpiler.router import Route, decide_route
-from tests.bound_statements import Binds, native
+from tests.bound_statements import Binds, authored
 from tests.write_governance import grants_over
 
 _aio = pytest.mark.asyncio(loop_scope="session")
@@ -376,7 +376,7 @@ async def test_the_direct_terminal_opens_the_pool_for_a_write(monkeypatch):
             exec_params=None,
             span_attrs=None,
             # REQ-913: the DIRECT statement written for the source's driver at the terminal.
-            bound_statement=lambda pools, values=None: native("DELETE FROM t"),
+            bound_statement=lambda pools, values=None: authored("DELETE FROM t"),
         )
 
     assert await _pipeline._run_plan_terminal(_plan(False), state) == (  # pyright: ignore[reportArgumentType]
@@ -551,7 +551,7 @@ async def test_the_write_driver_refuses_a_server_side_cursor():
     from provisa.executor.drivers.pgwire_server import PgwireServerDriver
 
     with pytest.raises(NotImplementedError, match="transaction"):
-        await PgwireServerDriver().open_stream(native("SELECT 1"))
+        await PgwireServerDriver().open_stream(authored("SELECT 1"))
 
 
 @_aio

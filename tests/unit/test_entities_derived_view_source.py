@@ -87,8 +87,9 @@ class _DuckRuntime(EngineRuntime):
         self.con = con
         self.executed: list[str] = []
 
-    async def execute_engine(self, sql: str, *args: Any, **kwargs: Any) -> Any:
+    async def execute_engine(self, statement: Any, *args: Any, **kwargs: Any) -> Any:
         del args, kwargs
+        sql = self._statement(statement).text
         self.executed.append(sql)
         cur = self.con.execute(sql)
         return _Result(cur.fetchall() if cur.description else [])
@@ -160,6 +161,6 @@ def test_on_a_pg_engine_a_derived_view_is_read_by_its_definition_folded(monkeypa
     its definition, and only then is every catalog folded into its schema."""
     runtime = EngineRuntime(build_engine("pg"), _state(monkeypatch))
     table = asyncio.run(runtime.read_table(_NEIGHBORHOOD))
-    lowered = runtime.engine_physical(exp.select("name").from_(table))
+    lowered = runtime.render(runtime.engine_physical(exp.select("name").from_(table)))
     assert DERIVED_SOURCE_ID not in lowered
     assert '"petstore_main"."neighborhoods"' in lowered

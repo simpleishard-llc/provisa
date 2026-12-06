@@ -61,17 +61,19 @@ class _DuckEngine(RendersTrees):
     # The engine it stands for names a catalog in its SQL (REQ-1730).
     engine = SimpleNamespace(catalog_qualified=True)
 
-    def engine_physical(self, tree) -> str:
-        return tree.sql(dialect="postgres")
+    def engine_physical(self, tree):
+        return tree
 
-    async def execute_engine(self, sql, *a, **k):
+    async def execute_engine(self, statement, *a, **k):
+        sql = self.ran(statement)
         from provisa.executor.result import QueryResult
 
         cur = self.con.execute(sql)
         cols = [d[0] for d in cur.description] if cur.description else []
         return QueryResult(rows=[tuple(r) for r in cur.fetchall()], column_names=cols)
 
-    def execute_engine_stream(self, sql, *a, **k):
+    def execute_engine_stream(self, statement, *a, **k):
+        sql = self.ran(statement)
         self.stream_calls.append(sql)
         reader = self.con.execute(sql).to_arrow_reader(1)
         return reader.schema, reader

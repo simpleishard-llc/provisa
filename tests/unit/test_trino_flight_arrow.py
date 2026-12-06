@@ -35,7 +35,7 @@ import pyarrow as pa
 import pyarrow.flight as fl
 import pytest
 
-from tests.bound_statements import native
+from tests.bound_statements import authored, malformed
 import provisa.executor.trino as trino_policy
 import provisa.executor.trino_flight as trf
 from provisa.executor.errors import FederationError, SystemCatalogUnavailable
@@ -433,7 +433,7 @@ class TestValuesAreTheTrinoClients:
 
     def test_read_through_the_driver(self, zaychik):
         server, conn = zaychik
-        result = trf.execute_trino_flight(conn, native("SELECT *"), context=_CONTEXT)
+        result = trf.execute_trino_flight(conn, authored("SELECT *", "trino"), context=_CONTEXT)
         assert isinstance(result, ArrowResult)
         assert result.column_types == [c[0] for c in _CORPUS]
         assert _same(result.rows, trf.trino_rows(_corpus_table()))
@@ -441,7 +441,9 @@ class TestValuesAreTheTrinoClients:
 
     def test_streamed_read_through_the_driver(self, zaychik):
         server, conn = zaychik
-        result = trf.execute_trino_flight_sync(conn, native("SELECT *"), context=_CONTEXT)
+        result = trf.execute_trino_flight_sync(
+            conn, authored("SELECT *", "trino"), context=_CONTEXT
+        )
         assert isinstance(result, ArrowStreamResult)
         assert result.column_types == [c[0] for c in _CORPUS]
         assert _same(result.rows, trf.trino_rows(_corpus_table()))
@@ -462,7 +464,7 @@ class TestSessionReachesTrino:
 
     def test_the_proxy_receives_the_context_with_the_statement(self, zaychik):
         server, conn = zaychik
-        trf.execute_trino_flight(conn, native("SELECT *"), context=_CONTEXT)
+        trf.execute_trino_flight(conn, authored("SELECT *", "trino"), context=_CONTEXT)
         assert server.calls.contexts == [json.loads(base64.b64decode(_CONTEXT.header()))]
 
     def test_backend_session_merges_fte_hints_caller_hints_and_the_timeout(self, monkeypatch):
@@ -507,7 +509,7 @@ class TestErrorsAreTrinos:
             _trino_error("SYNTAX_ERROR", "USER_ERROR", "line 1:8: mismatched input 'FROMM'")
         )
         with pytest.raises(FederationError) as raised:
-            trf.execute_trino_flight(conn, native("SELECT x FROMM t"), context=_CONTEXT)
+            trf.execute_trino_flight(conn, malformed("SELECT x FROMM t", "trino"), context=_CONTEXT)
         err = raised.value
         assert (err.error_name, err.error_type) == ("SYNTAX_ERROR", "USER_ERROR")
         assert err.message == "line 1:8: mismatched input 'FROMM'"
@@ -523,7 +525,7 @@ class TestErrorsAreTrinos:
             )
         )
         with pytest.raises(SystemCatalogUnavailable):
-            trf.execute_trino_flight(conn, native("SELECT 1"), context=_CONTEXT)
+            trf.execute_trino_flight(conn, authored("SELECT 1", "trino"), context=_CONTEXT)
 
     def test_coordinator_loss_is_retried(self, zaychik, no_wait):
         server, conn = zaychik
@@ -533,7 +535,7 @@ class TestErrorsAreTrinos:
             )
         )
         server.failures.append("unavailable")
-        result = trf.execute_trino_flight(conn, native("SELECT *"), context=_CONTEXT)
+        result = trf.execute_trino_flight(conn, authored("SELECT *", "trino"), context=_CONTEXT)
         assert server.statements == 3
         assert _same(result.rows, trf.trino_rows(_corpus_table()))
 
@@ -547,7 +549,7 @@ class TestErrorsAreTrinos:
             )
         )
         with pytest.raises(MemoryError, match="Query exceeded Trino memory limit"):
-            trf.execute_trino_flight(conn, native("SELECT *"), context=_CONTEXT)
+            trf.execute_trino_flight(conn, authored("SELECT *", "trino"), context=_CONTEXT)
         assert server.statements == 1
 
     def test_an_unreachable_coordinator_is_a_connection_error(self, zaychik, monkeypatch):
@@ -555,7 +557,7 @@ class TestErrorsAreTrinos:
         server, conn = zaychik
         server.failures.append("unavailable")
         with pytest.raises(trf.EngineUnreachable) as raised:
-            trf.execute_trino_flight(conn, native("SELECT *"), context=_CONTEXT)
+            trf.execute_trino_flight(conn, authored("SELECT *", "trino"), context=_CONTEXT)
         from provisa.federation import trino_lifecycle
 
         assert trino_lifecycle.classify_error(raised.value) == "connection"
@@ -570,7 +572,7 @@ class TestErrorsAreTrinos:
         )
         context = trf.TrinoContext(source="provisa/org-1", server="http://169.254.169.254:80")
         with pytest.raises(trf.CoordinatorRefused, match="not one this proxy is declared"):
-            trf.execute_trino_flight(conn, native("SELECT 1"), context=context)
+            trf.execute_trino_flight(conn, authored("SELECT 1", "trino"), context=context)
         assert server.statements == 1  # never retried
         assert server.calls.contexts[-1]["server"] == "http://169.254.169.254:80"
 
@@ -579,7 +581,7 @@ class TestErrorsAreTrinos:
         server, conn = zaychik
         server.shutdown()  # the proxy goes away under a connection made while it was up
         with pytest.raises(trf.EngineUnreachable):
-            trf.execute_trino_flight(conn, native("SELECT 1"), context=_CONTEXT)
+            trf.execute_trino_flight(conn, authored("SELECT 1", "trino"), context=_CONTEXT)
 
 
 # -- gap 6: parameters ---------------------------------------------------------------------------
@@ -723,14 +725,18 @@ class TestBackendReadsThroughTheProxy:
     def test_an_unbound_terminal_is_refused(self):
         backend = self._backend()
         with pytest.raises(RuntimeError, match="connection not available"):
-            backend.execute_sync(self._state(engine_conn_kwargs=None), native("SELECT 1"))
+            backend.execute_sync(
+                self._state(engine_conn_kwargs=None), authored("SELECT 1", "trino")
+            )
 
     @pytest.mark.asyncio
     async def test_execute_reads_through_the_proxy(self, zaychik, monkeypatch):
         monkeypatch.setattr(trino_policy, "_trino_query_timeout", lambda: 120)
         server, conn = zaychik
         backend = self._backend()
-        result = await backend.execute(self._state(flight_client=conn), native("SELECT *"))
+        result = await backend.execute(
+            self._state(flight_client=conn), authored("SELECT *", "trino")
+        )
         assert isinstance(result, ArrowResult)
         assert _same(result.rows, trf.trino_rows(_corpus_table()))
         (context,) = server.calls.contexts

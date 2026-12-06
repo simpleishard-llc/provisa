@@ -66,7 +66,8 @@ async def _watermark_columns(engine) -> dict[tuple[str, str, str], str]:
     try:
         rows = (
             await engine.execute_engine(
-                _WATERMARK_LOOKUP_SQL, authorization=system_auth("view input signal")
+                engine.authored(_WATERMARK_LOOKUP_SQL),
+                authorization=system_auth("view input signal"),
             )
         ).rows
         return {(row[0], row[1], row[2]): row[3] for row in rows if row[2] and row[3]}
@@ -93,7 +94,7 @@ async def _iceberg_snapshot(engine, table: "TableIdentity") -> str | None:
         )
         rows = (
             await engine.execute_engine(
-                latest.sql(dialect=engine.dialect),
+                latest,
                 authorization=system_auth("view input signal"),
             )
         ).rows
@@ -120,10 +121,10 @@ async def _table_watermark(engine, table: "TableIdentity", column: str) -> str |
     read = exp.select(exp.Max(this=exp.column(column, quoted=True))).from_(
         await engine.read_table(table)
     )
-    sql = engine.engine_physical(read)
+    physical = engine.engine_physical(read)
     try:
         rows = (
-            await engine.execute_engine(sql, authorization=system_auth("view input signal"))
+            await engine.execute_engine(physical, authorization=system_auth("view input signal"))
         ).rows
     except Exception as exc:
         raise WatermarkReadError(

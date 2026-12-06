@@ -48,10 +48,11 @@ class _Engine(RendersTrees):
     def __init__(self) -> None:
         self.sqls: list[str] = []
 
-    def engine_physical(self, tree) -> str:
-        return tree.sql(dialect="postgres")
+    def engine_physical(self, tree):
+        return tree
 
-    async def execute_engine(self, sql, *a, **k):
+    async def execute_engine(self, statement, *a, **k):
+        sql = self.ran(statement)
         self.sqls.append(sql)
         raise AssertionError(f"nothing is built: {sql}")
 

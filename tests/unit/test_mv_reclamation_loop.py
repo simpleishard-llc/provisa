@@ -31,10 +31,11 @@ class _RecordingEngine(RendersTrees):
         self._tables = list(tables)
         self.executed = []
 
-    def engine_physical(self, tree) -> str:
-        return tree.sql(dialect="postgres")
+    def engine_physical(self, tree):
+        return tree
 
-    async def execute_engine(self, sql, *, authorization=None):
+    async def execute_engine(self, statement, *, authorization=None):
+        sql = self.ran(statement)
         del authorization  # REQ-1760: execute_engine's caller-accountability param; this fake
         # only records the SQL, verify_execution_authorization has its own unit tests.
         self.executed.append(sql)
@@ -124,7 +125,8 @@ class _BrokerBackedEngine(RendersTrees):
     def mv_store_broker(self):
         return self._broker
 
-    async def execute_engine(self, sql, *, authorization=None):
+    async def execute_engine(self, statement, *, authorization=None):
+        sql = self.ran(statement)
         raise AssertionError(f"the store is the broker's to read, not the engine's: {sql}")
 
 

@@ -74,6 +74,8 @@ def _code(root: Path) -> Path:
 
 def direct(rows: int, root: Path) -> dict[str, Any]:
     """The direct path's figure."""
+    import sqlglot
+
     from provisa.codehost import residual
     from provisa.codesource import worker as w
     from provisa.codesource.arrow_rows import schema_text
@@ -92,6 +94,8 @@ def direct(rows: int, root: Path) -> dict[str, Any]:
     # The process's one DuckDB spills where a dev-mode read's does.
     residual.configure(**BOUNDS, spill_dir=str(data_dir() / "code-spill"))
     schema = pa.schema([("n", pa.int64()), ("s", pa.utf8())])
+    # The statement enters here as text: parsed once, the code read takes the tree (REQ-913).
+    tree = sqlglot.parse_one(STATEMENT, read="duckdb")
     started = time.perf_counter()
     answered = 0
     try:
@@ -105,7 +109,7 @@ def direct(rows: int, root: Path) -> dict[str, Any]:
             context=EMPTY,
         )
         reader = pa.RecordBatchReader.from_batches(schema, residual.batches(w.pulled(ipcs)))
-        for batch in residual.answer(STATEMENT, "duckdb", "many", reader):
+        for batch in residual.answer(tree, "many", reader):
             answered += batch.num_rows
     finally:
         worker.stop()

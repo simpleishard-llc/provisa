@@ -108,7 +108,8 @@ class _FakeEngine(RegisteredNames):
         self.snapshot = snapshot
         self.queries: list[str] = []
 
-    async def execute_engine(self, sql, *a, **k):
+    async def execute_engine(self, statement, *a, **k):
+        sql = self.ran(statement)
         from provisa.executor.result import QueryResult
 
         self.queries.append(sql)

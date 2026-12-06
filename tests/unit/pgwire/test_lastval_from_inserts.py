@@ -34,7 +34,7 @@ from provisa.pgwire.generated_keys import (
     returning_rewrite,
 )
 from provisa.transpiler.bind_style import FORMAT
-from tests.bound_statements import bound, native
+from tests.bound_statements import authored, bound
 
 ID = (GeneratedColumn("id", 1),)
 
@@ -439,14 +439,14 @@ async def test_mysql_reports_last_insert_id_from_the_writes_own_connection():
 @pytest.mark.asyncio
 async def test_a_mysql_write_that_generated_nothing_reports_nothing_not_an_earlier_value():
     driver, _ = _mysql(generates=0)
-    result = await driver.execute_reporting_generated(native("INSERT INTO t (id) VALUES (5)"))
+    result = await driver.execute_reporting_generated(authored("INSERT INTO t (id) VALUES (5)"))
     assert result.generated_key is None
 
 
 @pytest.mark.asyncio
 async def test_a_mysql_write_reports_how_many_rows_it_changed():
     driver, _ = _mysql(generates=0)
-    result = await driver.execute(native("UPDATE t SET x = 1"))
+    result = await driver.execute(authored("UPDATE t SET x = 1"))
     assert result.rowcount == 2
 
 

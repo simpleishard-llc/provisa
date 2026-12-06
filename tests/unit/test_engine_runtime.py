@@ -15,6 +15,7 @@ from __future__ import annotations
 import types
 
 import pytest
+import sqlglot.expressions as exp
 
 from provisa.executor.result import QueryResult
 from provisa.federation.engine import (
@@ -165,4 +166,59 @@ async def test_direct_route_falls_to_engine_when_source_absent(monkeypatch):
 def test_arrow_transport_fails_closed_when_proxy_unconfigured():
     rt = EngineRuntime(build_trino_engine(), _state(flight_client=None))
     with pytest.raises(RuntimeError, match="Arrow Flight transport is not configured"):
-        rt.execute_engine_arrow("SELECT 1")
+        rt.execute_engine_arrow(exp.select(exp.Literal.number(1)))
+
+
+# ---- what an engine terminal runs (REQ-913) ---------------------------------
+
+
+@pytest.mark.parametrize(
+    "terminal",
+    [
+        "execute_engine_sync",
+        "execute_engine_arrow",
+        "execute_engine_stream",
+        "describe_engine_sync",
+    ],
+)
+def test_an_engine_terminal_refuses_a_str_by_name(terminal):
+    rt = EngineRuntime(build_duckdb_engine(), _state())
+    with pytest.raises(TypeError, match="an engine terminal was handed a str"):
+        getattr(rt, terminal)("SELECT 1")
+
+
+@pytest.mark.asyncio
+async def test_the_async_engine_terminal_refuses_a_str_by_name():
+    rt = EngineRuntime(build_duckdb_engine(), _state())
+    with pytest.raises(TypeError, match="an engine terminal was handed a str"):
+        await rt.execute_engine("SELECT 1")
+
+
+def test_a_tree_is_written_for_the_engine_driver_with_no_values(monkeypatch):
+    seen = {}
+
+    def _execute_sync(state, statement, **kwargs):
+        seen["statement"] = statement
+        return "stream"
+
+    rt = EngineRuntime(build_duckdb_engine(), _state())
+    monkeypatch.setattr(rt._backend, "execute_sync", _execute_sync)
+
+    assert rt.execute_engine_sync(exp.select(exp.column("n")).from_("t")) == "stream"
+    assert (seen["statement"].text, seen["statement"].values) == ("SELECT n FROM t", ())
+
+
+def test_a_bound_statement_is_run_as_written(monkeypatch):
+    seen = {}
+
+    def _execute_sync(state, statement, **kwargs):
+        seen["statement"] = statement
+        return "stream"
+
+    rt = EngineRuntime(build_duckdb_engine(), _state())
+    monkeypatch.setattr(rt._backend, "execute_sync", _execute_sync)
+    statement = rt.bound(exp.select(exp.Parameter(this=exp.Literal.number(1))), [7])
+
+    rt.execute_engine_sync(statement)
+
+    assert seen["statement"] is statement

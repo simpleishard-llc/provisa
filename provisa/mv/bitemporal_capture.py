@@ -210,7 +210,7 @@ async def capture_build(
     scoped = scoped_definition(mv, exp.GT(this=recorded, expression=literal_expr(since)))
     select = await view_build_sql(governed_copy(mv, scoped), engine)
     shape = await engine.execute_engine(
-        engine.render(shape_probe(select)),
+        shape_probe(select),
         authorization=authorization,
     )
     managed = {c for c, _ in system_columns_ddl(spec)}

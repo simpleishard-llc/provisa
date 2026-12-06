@@ -874,7 +874,7 @@ async def wire_event_loop(scheduler: Any, *, state: Any, log: Any, seed: bool = 
             async def _scalar(sql: str) -> Any:
                 with bound_to(wiring):
                     result = await engine.execute_engine(
-                        sql, authorization=system_auth("event signal")
+                        engine.authored(sql), authorization=system_auth("event signal")
                     )
                 return result.rows[0][0] if result.rows else None
 
@@ -1119,7 +1119,7 @@ async def wire_new_poll_jobs(*, state: Any, log: Any) -> int:
             async def _scalar(sql: str) -> Any:
                 with bound_to(wiring):
                     result = await engine.execute_engine(
-                        sql, authorization=system_auth("event signal")
+                        engine.authored(sql), authorization=system_auth("event signal")
                     )
                 return result.rows[0][0] if result.rows else None
 

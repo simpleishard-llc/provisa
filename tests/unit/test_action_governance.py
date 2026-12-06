@@ -16,7 +16,6 @@ from types import SimpleNamespace
 
 import duckdb
 import pytest
-import sqlglot
 
 from provisa.api.data.action_governance import (
     contract_columns,
@@ -27,22 +26,23 @@ from provisa.api.errors import ApiError
 from provisa.compiler.rls import RLSContext
 from provisa.security.inheritance import materialize_rls, parent_map
 from tests.role_state import RoleState
+from tests.helpers import RendersTrees
 from tests.rules import rules_of
 
 
-class _Engine:
+class _Engine(RendersTrees):
     """The federation engine as the governance step sees it: DuckDB in process."""
+
+    dialect = "duckdb"
 
     def __init__(self) -> None:
         self.sql: list[str] = []
 
-    def transpile_physical(self, pg_sql: str, *, generated: bool = False) -> str:
-        return sqlglot.transpile(pg_sql, read="postgres", write="duckdb")[0]
-
     def address_replicas(self, sql):
         return sql  # this stand-in's tables are all read where the statement names them
 
-    async def execute_engine(self, sql: str, params=None, **_):
+    async def execute_engine(self, statement, params=None, **_):
+        sql = self.ran(statement)
         self.sql.append(sql)
         cur = duckdb.connect().execute(sql)
         # A QueryResult's shape: its columns, the engine's type for each, its rows.

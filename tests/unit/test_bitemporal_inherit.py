@@ -164,13 +164,14 @@ class DuckEngine(RendersTrees):
         self.con = con
         self.fail_upserts = False
 
-    def engine_physical(self, tree) -> str:
-        return tree.sql(dialect="postgres")
+    def engine_physical(self, tree):
+        return tree
 
     def address_replicas(self, sql):
         return sql
 
-    async def execute_engine(self, sql: str, *_a, **_k) -> QueryResult:
+    async def execute_engine(self, statement, *_a, **_k) -> QueryResult:
+        sql = self.ran(statement)
         if self.fail_upserts and sql.startswith("INSERT") and WATERMARK_COLUMN in sql:
             raise RuntimeError("the store refused the append")
         cur = self.con.execute(sql)

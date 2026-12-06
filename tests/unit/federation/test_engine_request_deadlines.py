@@ -23,7 +23,7 @@ from typing import Any
 
 import pytest
 
-from tests.bound_statements import native
+from tests.bound_statements import authored
 from provisa.core import request_deadline
 
 _BUDGET = 0.3
@@ -486,8 +486,10 @@ def test_trino_execute_cancels_its_cursor() -> None:
             pass
 
     conn = type("_Conn", (), {"cursor": lambda self: _Cur()})()
-    execute_trino_flight(conn, native("SELECT warm"))  # first call pays module imports
-    _expect_deadline_cancel(lambda: execute_trino_flight(conn, native("SELECT x FROM t")), b)
+    execute_trino_flight(conn, authored("SELECT warm", "trino"))  # first call pays module imports
+    _expect_deadline_cancel(
+        lambda: execute_trino_flight(conn, authored("SELECT x FROM t", "trino")), b
+    )
 
 
 def test_trino_flight_arrow_cancels_its_adbc_cursor() -> None:
@@ -506,4 +508,6 @@ def test_trino_flight_arrow_cancels_its_adbc_cursor() -> None:
             pass
 
     conn = type("_Conn", (), {"cursor": lambda self: _Cur()})()
-    _expect_deadline_cancel(lambda: execute_trino_flight_arrow(conn, native("SELECT 1")), b)
+    _expect_deadline_cancel(
+        lambda: execute_trino_flight_arrow(conn, authored("SELECT 1", "trino")), b
+    )

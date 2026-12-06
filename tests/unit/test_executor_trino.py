@@ -31,6 +31,7 @@ from provisa.executor.trino_write import (
     _iceberg_format,
     is_engine_native_format,
 )
+from tests.bound_statements import authored
 
 
 def _bound(sql: str, params: list | None = None) -> BoundStatement:
@@ -143,7 +144,7 @@ class TestExecuteTrinoParameterSubstitution:
 
     def test_no_params_passed_as_is(self):
         conn = _FakeConnection(rows=[("42",)], cols=["n"])
-        result = execute_trino_flight(conn, BoundStatement.native("SELECT 42 AS n"))
+        result = execute_trino_flight(conn, authored("SELECT 42 AS n", "trino"))
         assert result.rows == [("42",)]
         assert result.column_names == ["n"]
         # No params → original SQL used as-is
@@ -172,7 +173,7 @@ class TestExecuteTrinoParameterSubstitution:
 
     def test_returns_query_result(self):
         conn = _FakeConnection(rows=[("1",), ("2",)], cols=["id"])
-        result = execute_trino_flight(conn, BoundStatement.native("SELECT id FROM t"))
+        result = execute_trino_flight(conn, authored("SELECT id FROM t", "trino"))
         assert isinstance(result, QueryResult)
         assert result.rows == [("1",), ("2",)]
         assert result.column_names == ["id"]
@@ -181,7 +182,7 @@ class TestExecuteTrinoParameterSubstitution:
 
     def test_empty_description_gives_empty_columns(self):
         conn = _FakeConnection(rows=[], cols=[])
-        result = execute_trino_flight(conn, BoundStatement.native("SELECT 1"))
+        result = execute_trino_flight(conn, authored("SELECT 1", "trino"))
         assert result.column_names == []
 
     def test_session_hints_ride_the_call_header(self):
@@ -190,7 +191,7 @@ class TestExecuteTrinoParameterSubstitution:
         conn = _FakeConnection(rows=[("1",)], cols=["n"])
         execute_trino_flight(
             conn,
-            BoundStatement.native("SELECT 1 AS n"),
+            authored("SELECT 1 AS n", "trino"),
             context=TrinoContext(
                 source="provisa/org-1",
                 properties={"join_distribution_type": "BROADCAST"},
