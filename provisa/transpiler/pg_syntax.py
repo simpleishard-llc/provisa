@@ -183,10 +183,51 @@ def of_array(current: Token | None, following: Token | None) -> bool:
     )
 
 
+def _of_cast_to_array(tokens: list[Token], index: int) -> bool:  # REQ-913
+    """Whether json_object's first argument is a cast to an array type (``NULL::text[]`` or
+    ``CAST(NULL AS TEXT[])``): a scan of the upcoming tokens finds ``L_BRACKET R_BRACKET`` at
+    depth 0 after a ``DCOLON`` (the ``::`` cast operator), or inside the first argument's parentheses
+    — indicating the argument's type ends with ``[]``."""
+    depth = 0
+    saw_dcolon = False
+    for i in range(index, len(tokens)):
+        tt = tokens[i].token_type
+        if tt == TokenType.L_PAREN:
+            depth += 1
+        elif tt == TokenType.R_PAREN:
+            if depth == 0:
+                break  # end of json_object's argument list
+            depth -= 1
+        elif tt == TokenType.COMMA and depth == 0:
+            break  # multi-arg: stop after checking for the first arg's array type
+        elif tt == TokenType.COLON and depth == 0:
+            break  # ':' is a key/value separator in JSON_OBJECT('key': value) syntax; the
+            # first argument is a string key, not an array cast.
+        elif tt == TokenType.DCOLON and depth == 0:
+            saw_dcolon = True
+        elif tt == TokenType.L_BRACKET:
+            nxt = tokens[i + 1].token_type if i + 1 < len(tokens) else None
+            if nxt != TokenType.R_BRACKET:
+                continue
+            if depth == 0 and saw_dcolon:
+                # ``NULL::text[]``: :: at depth 0 followed by type name then [].
+                return True
+            if depth == 1:
+                # ``CAST(NULL AS TEXT[])``: the [] is at depth 1 (directly inside the CAST
+                # parentheses); the next token after ] is ) closing the CAST.  depth > 1 means
+                # the [] is nested inside another call (e.g. ARRAY_CAT(CAST(ARRAY[a,b] AS
+                # JSON[]), ...)) and must not trigger.
+                after = tokens[i + 2].token_type if i + 2 < len(tokens) else None
+                if after == TokenType.R_PAREN:
+                    return True
+    return False
+
+
 def _pg_json_object(self: Any) -> exp.Expr:
-    """json_object of an array (``'{...}'``, ``ARRAY[...]``) as PostgreSQL's call; any other as
-    sqlglot reads SQL's."""
-    if of_array(self._curr, self._next):
+    """json_object of an array (``'{...}'``, ``ARRAY[...]``, or a cast to an array type such as
+    ``NULL::text[]`` or ``CAST(NULL AS TEXT[])``): PostgreSQL's call; any other as sqlglot reads
+    SQL's."""
+    if of_array(self._curr, self._next) or _of_cast_to_array(self._tokens, self._index):
         return exp.Anonymous(
             this="json_object", expressions=self._parse_csv(self._parse_assignment)
         )

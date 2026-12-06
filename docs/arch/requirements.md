@@ -9474,7 +9474,7 @@ Every query transform — governance (RLS, masking, visibility, row-cap), correl
 
 **Code:** `provisa/compiler/stage2.py`, `provisa/compiler/rls.py`, `provisa/transpiler/transpile.py`, `provisa/gql/translator.py`, `provisa/cypher/expr_parser.py`
 
-**Tests:** `tests/unit/test_ast_transform_invariants.py`, `tests/unit/test_ast_transforms.py`, `tests/integration/test_ast_transform_e2e.py`, `tests/unit/test_cypher_expr_parser.py`
+**Tests:** `tests/unit/test_ast_transform_invariants.py`, `tests/unit/test_ast_transforms.py`, `tests/integration/test_ast_transform_e2e.py`, `tests/unit/test_cypher_expr_parser.py`, `tests/unit/test_compiled_entry_built_json_object.py`
 
 **Docs:** [cypher.md](../cypher.md)
 
