@@ -11,10 +11,9 @@
 """A file replaced whole, by any number of writers at once (REQ-2006, amended 2026-11-30).
 
 Under process per sandbox a template's process and its sandboxes' processes, and the threads of
-each, write the same marker and handoff files (a demo's ``requested`` marker, an org's declared
-files). A writer stages its bytes in a file of its own beside the target -- named by its process
-and a fresh id, never a name another writer also uses -- and renames it over the target in one
-step. Every writer's rename succeeds; a reader sees one whole version, the last renamed."""
+each, write the same handoff files (an org's declared files). A writer stages its bytes in a file
+of its own beside the target -- named by its process and a fresh id, never a name another writer
+also uses -- and renames it over the target in one step. Every writer's rename succeeds; a reader sees one whole version, the last renamed."""
 
 # Requirements: REQ-2006
 from __future__ import annotations

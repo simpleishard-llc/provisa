@@ -48,8 +48,8 @@ def test_two_openers_on_their_own_loops_replace_the_template_once(monkeypatch):
 
     monkeypatch.setattr(demo_templates, "_following", {})
     monkeypatch.setattr(demo_templates, "bundled_demos", lambda: {"alpha": object()})
-    monkeypatch.setattr("provisa.core.demo_bundles.ready_version", lambda _name: "v2")
-    monkeypatch.setattr("provisa.core.demo_bundles.request", lambda _name: None)
+    monkeypatch.setattr("provisa.core.demo_bundles.image_version", lambda _name: "v2")
+    monkeypatch.setattr("provisa.core.demo_bundles.stores_up", lambda _name: True)
 
     async def _templated(_pool, name):
         return templated[name]
@@ -94,8 +94,8 @@ def test_two_openers_on_their_own_loops_replace_the_template_once(monkeypatch):
 
 def test_an_open_asks_no_registry_for_a_newer_version(monkeypatch):
     """REQ-2006 (amended 2026-12-05): the tier never fetches or looks up a bundle at run time. An
-    open of a demo whose ready version its template was built from asks the node for nothing and
-    queues nothing; the tier has no registry lookup left to make."""
+    open of a demo whose image version its template was built from asks the node for nothing and
+    queues nothing; the tier has no registry lookup left to make, and no handshake with the node."""
     import httpx
 
     def _no_network(*_args, **_kwargs):
@@ -104,10 +104,8 @@ def test_an_open_asks_no_registry_for_a_newer_version(monkeypatch):
     monkeypatch.setattr(httpx.Client, "request", _no_network)
     monkeypatch.setattr(demo_templates, "_following", {})
     monkeypatch.setattr(demo_templates, "bundled_demos", lambda: ("alpha",))
-    monkeypatch.setattr("provisa.core.demo_bundles.ready_version", lambda _name: "v1")
-    asked: list[str] = []
-    monkeypatch.setattr("provisa.core.demo_bundles.request", asked.append)
-    monkeypatch.setattr("provisa.core.demo_bundles.hold", lambda _name: None)
+    monkeypatch.setattr("provisa.core.demo_bundles.image_version", lambda _name: "v1")
+    monkeypatch.setattr("provisa.core.demo_bundles.stores_up", lambda _name: True)
 
     async def _templated(_pool, _name):
         return "v1"
@@ -126,6 +124,26 @@ def test_an_open_asks_no_registry_for_a_newer_version(monkeypatch):
 
     asyncio.run(demo_templates.serve_ready("alpha"))
 
-    assert asked == []
+    from provisa.core import demo_bundles
+
+    assert not hasattr(demo_bundles, "request")
     assert not hasattr(demo_templates, "latest_published")
     assert not hasattr(demo_templates, "follow_latest")
+
+
+def test_an_open_before_the_node_has_started_the_stores_is_told_the_demo_is_being_prepared(
+    monkeypatch,
+):
+    """The node starts every demo's stores once, at its start, from the image's bundles: an open
+    before they are up asks for nothing and is told to try again shortly."""
+    from provisa.api.errors import ApiError
+
+    monkeypatch.setattr(demo_templates, "bundled_demos", lambda: ("alpha",))
+    monkeypatch.setattr("provisa.core.demo_bundles.image_version", lambda _name: "v1")
+    monkeypatch.setattr("provisa.core.demo_bundles.stores_up", lambda _name: False)
+    try:
+        asyncio.run(demo_templates.serve_ready("alpha"))
+    except ApiError as refused:
+        assert refused.code == "sandbox.demo_not_ready"
+    else:
+        raise AssertionError("an open before the stores were up was served")

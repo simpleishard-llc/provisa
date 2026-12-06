@@ -82,20 +82,6 @@ DECLARED: list[Setting] = [
         unit="seconds",
     ),
     Setting(
-        key="sandbox.demo_stores_linger",
-        card="limits",
-        type="int",
-        effect="live",  # read when a demo's last sandbox closes
-        # REQ-2049: a demo's stores start at its first open and are taken down this long after
-        # its last sandbox closes, unless it is opened again first; the node cannot hold every
-        # demo's stores at once.
-        req="REQ-2049",
-        env="PROVISA_SANDBOX_DEMO_STORES_LINGER",
-        default=1800,
-        min=0,
-        unit="seconds",
-    ),
-    Setting(
         key="sandbox.telemetry_retention_days",
         card="limits",
         type="int",

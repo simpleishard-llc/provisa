@@ -206,10 +206,10 @@ async def _open_count(conn: Any) -> int:
 
 
 def _refuse_failed_stores(demo: PublishedDemo) -> None:
-    """A demo whose stores the node could not bring up since it was last asked for is refused,
-    not left starting: the visitor waiting on it is told, and trying again (an open) asks the node
-    again. Why is the operator's (logged, and in the node's own log): docker's own words name
-    networks and containers no visitor needs."""
+    """A demo whose stores the node could not start at its last start (scripts/demo_stores.py
+    up-all) is refused, not left starting: the visitor waiting on it is told. Why is the
+    operator's (logged, and in the node's own log): docker's own words name networks and
+    containers no visitor needs."""
     if demo.stores_ready:  # up, or a demo served from its directory, which runs its own
         return
     from provisa.core.demo_bundles import stores_failed
@@ -455,7 +455,6 @@ async def _open(name: str, org_id: str, *, kind: str, user_id: str | None) -> Op
         await reap(org_id)
         raise
     log.info("demo sandbox %s of %s opened (%s)", org_id, demo.name, kind)
-    await note_in_use(demo.name)
     return OpenedSandbox(org_id=org_id, demo=demo.name, user_id=person, token=token)
 
 
@@ -852,47 +851,6 @@ async def demo_directory_of(org_id: str) -> Path | None:
     return own_demo_directory(org_id)
 
 
-async def note_in_use(name: str) -> None:
-    """Tell the node which versions of bundled demo ``name`` are still read: the ready one (its
-    template's) and each its open sandboxes were opened from (REQ-2049). With none open, its stores
-    linger ``sandbox.demo_stores_linger`` seconds before the node takes them down; with one open,
-    they stay up."""
-    import time
-
-    from provisa.api.admin.orgs_router import _admin_pool
-    from provisa.core.demo_bundles import (
-        bundled_demos,
-        hold,
-        linger,
-        own_demo_directory,
-        ready_version,
-        record_in_use,
-    )
-
-    if name not in bundled_demos():
-        return
-    async with _admin_pool().acquire() as conn:
-        orgs_open = [
-            row[0]
-            for row in (
-                await conn.execute_core(
-                    select(demo_sandboxes.c.org_id).where(demo_sandboxes.c.demo == name)
-                )
-            ).fetchall()
-        ]
-    versions = {ready_version(name)} - {None}
-    for org_id in orgs_open:
-        directory = own_demo_directory(org_id)
-        if directory is not None:
-            versions.add(directory.name)
-    await asyncio.to_thread(record_in_use, name, versions)  # type: ignore[arg-type]
-    if orgs_open:
-        await asyncio.to_thread(hold, name)
-    else:
-        until = time.time() + int(settings_registry.value("sandbox.demo_stores_linger"))
-        await asyncio.to_thread(linger, name, until)
-
-
 _touched: dict[str, float] = {}
 _TOUCH_EVERY_S = 60.0
 #: REQ-2065: "a couple of minutes" -- how long a sandbox whose tab said it was closing waits for a
@@ -1050,8 +1008,6 @@ async def reap(org_id: str) -> None:
     if folder.exists():
         await asyncio.to_thread(shutil.rmtree, folder)
     log.info("demo sandbox %s reaped", org_id)
-    if row is not None:
-        await note_in_use(row[2])
 
 
 def sandbox_shape() -> str:

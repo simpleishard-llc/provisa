@@ -146,14 +146,6 @@ def kept_sessions() -> list:  # REQ-2006
     ]
 
 
-def resume_signals() -> list:  # REQ-2006
-    """What this process tells of a resume: the node's demo stores, which it checks and restarts
-    what the suspend left unhealthy (provisa.core.demo_bundles.signal_resumed)."""
-    from provisa.core.demo_bundles import signal_resumed
-
-    return [signal_resumed]
-
-
 def _scheduler_holders(state: Any) -> "Holders":  # REQ-1900, REQ-1922
     """This process's claims on the scheduled and shared background work — the deployment's and
     its region's (``provisa.scheduler.holder.Holders``) — created on first use and closed at
@@ -258,12 +250,11 @@ async def _start_background_tasks(_log: logging.Logger) -> None:
 
     # REQ-2006: the cloud's idle VMs are suspended, not stopped. Every worker sees its VM resume
     # and drops its pools of server connections and the sessions it keeps open then, so no
-    # request or listener waits on a connection that died while the VM slept; and signals the
-    # node's demo stores check (resume_signals).
+    # request or listener waits on a connection that died while the VM slept.
     from provisa import vm_resume
 
     state._resume_watch_task = spawn_long_lived(
-        vm_resume.watch(vm_resume.Reconnect(resume_engines, kept_sessions, resume_signals)),
+        vm_resume.watch(vm_resume.Reconnect(resume_engines, kept_sessions)),
         name="resume-watch",
     )
 
