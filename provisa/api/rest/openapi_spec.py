@@ -209,7 +209,9 @@ def _command_read_parameters(cf: CommandField) -> list[dict[str, Any]]:
             {
                 "name": name,
                 "in": "query",
-                "required": isinstance(arg.type, GraphQLNonNull),
+                # REQ-2168: an argument that declares no default is required (the binder,
+                # action_exec.bind_named_args, refuses a call that leaves it out).
+                "required": arg.default_value is Undefined,
                 "schema": _argument_schema(arg),
             }
         )
