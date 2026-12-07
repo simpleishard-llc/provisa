@@ -385,3 +385,83 @@ async def test_the_run_tests_only_the_columns_of_the_enabled_kinds_families(monk
         [],
     )
     assert len(seen) == 1  # no kinds, no statement
+
+
+# REQ-2147 (amended 2026-12-07): a free-text name kind never passes on a column its profile shows as
+# a category. east, west and north are given and family names; gold, silver and bronze family names.
+_LOW_CARDINALITY_MAX = 50
+_FIRST_NAMES = [
+    "Olivia", "Liam", "Noah", "Emma", "Sophia", "James",
+    "Ava", "Mia", "Lucas", "Henry", "Amelia", "Oliver",
+]  # fmt: skip
+
+
+def _profiled(columns: dict[str, list[str]]) -> tuple[list[run.ColumnClasses], Any]:
+    """Each column judged against the catalogue, and its profile's distinct and non-null counts."""
+    from provisa.profiler import classify
+    from provisa.profiler.statement import ColumnAggregates
+
+    judged = [
+        run.ColumnClasses(name, name, classify.judge("text", values, catalogue()))
+        for name, values in columns.items()
+    ]
+    agg = types.SimpleNamespace(
+        columns=[
+            ColumnAggregates(
+                ColumnSpec(name, "varchar", "text", name),
+                non_null=len(values),
+                distinct=len(set(values)),
+            )
+            for name, values in columns.items()
+        ]
+    )
+    return judged, agg
+
+
+def _kinds(judged: list[run.ColumnClasses]) -> dict[str, set[str]]:
+    return {j.column: {m.kind.id for m in j.matches} for j in judged}
+
+
+def test_a_name_kind_does_not_pass_on_a_column_the_profile_shows_as_a_category():
+    judged, agg = _profiled(
+        {
+            "region": ["east", "west", "north"] * 20,
+            "tier": ["gold", "silver", "bronze"] * 20,
+            "first_name": _FIRST_NAMES,
+        }
+    )
+    before = _kinds(judged)
+    # The values alone pass the name kinds: what the profile says of the column must decide.
+    assert "first_name" in before["region"] and "last_name" in before["tier"]
+    after = _kinds(run.name_kinds_off_categories(judged, cast(Any, agg), _LOW_CARDINALITY_MAX))
+    assert after["region"] == after["tier"] == set()
+    assert "first_name" in after["first_name"]
+
+
+def test_a_category_keeps_the_plausible_type_its_name_gives_it():
+    judged, agg = _profiled(
+        {
+            "region": ["east", "west", "north"] * 20,
+            "tier": ["gold", "silver", "bronze"] * 20,
+            "first_name": _FIRST_NAMES,
+        }
+    )
+    key = {"run_id": "r", "run_time": datetime.now(UTC)}
+    results = {
+        "plausible_type": [
+            {**key, "column_name": c, "plausible_type": t, "confidence": 0.7, "evidence": "x"}
+            for c, t in (
+                ("region", "address_region"),
+                ("tier", "category"),
+                ("first_name", "person_name_first"),
+            )
+        ]
+    }
+    gated = run.name_kinds_off_categories(judged, cast(Any, agg), _LOW_CARDINALITY_MAX)
+    run.classified_plausible_types(results, run.suggestions_of(gated), "customers", catalogue())
+    types_of = {r["column_name"]: r["plausible_type"] for r in results["plausible_type"]}
+    assert types_of == {
+        "region": "address_region",
+        "tier": "category",
+        "first_name": "first_name",
+    }

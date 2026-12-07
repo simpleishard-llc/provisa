@@ -81,6 +81,16 @@ def _shape_share(agg: ColumnAggregates, test) -> float:
     )
 
 
+def is_category(agg: ColumnAggregates, low_cardinality_max: int) -> bool:
+    """Whether the profile shows the column as a category: no more distinct values than the run's
+    ``low_cardinality_max``, and fewer than half as many as its non-null rows, so they repeat."""
+    return (
+        agg.non_null > 0
+        and agg.distinct <= low_cardinality_max
+        and agg.distinct / agg.non_null < 0.5
+    )
+
+
 def infer(agg: ColumnAggregates, tags: set[str], low_cardinality_max: int) -> PlausibleType:
     """``low_cardinality_max`` is the profiler's run default: a text column with no more distinct
     values, few against its rows, is a category."""
@@ -170,7 +180,7 @@ def infer(agg: ColumnAggregates, tags: set[str], low_cardinality_max: int) -> Pl
             f"{distinct_ratio:.0%} distinct, {top_shape[1] / agg.non_null:.0%} shaped "
             f"{top_shape[0]}{tag_note}",
         )
-    if agg.distinct <= low_cardinality_max and distinct_ratio < 0.5:
+    if is_category(agg, low_cardinality_max):
         return PlausibleType(
             "category", 0.8, f"{agg.distinct} distinct values over {agg.non_null} rows{tag_note}"
         )
