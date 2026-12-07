@@ -34,6 +34,7 @@ import {
 } from "../../api/metaGraph";
 import { COLUMN_FACTS, columnFacts, facts, type ColumnFacts } from "./columnFacts";
 import { ownersFact, PRODUCT_NAMED, type OwnerRow } from "./productFacts";
+import { PARAMETERS, parameterized, type Parameters } from "./tableParameters";
 import { focusProducts, seedWhere, within } from "./ontologyFocus";
 import type { ProductInput, ProductLineage } from "../../api/lineage";
 import { catalogTableName, relationName } from "../../naming";
@@ -131,6 +132,7 @@ const RELATIONSHIP: Selection = {
       sel: {
         fields: ["id", "table_name", "domain_id"],
         rels: {
+          ...PARAMETERS,
           dataProductTables: {
             sel: {
               fields: [],
@@ -302,7 +304,7 @@ function termSelection(s: QueryScope): Selection {
       // A class term's table has no columns drawn: its product is read only to be named.
       sel: {
         fields: ["id", "table_name", "domain_id"],
-        ...(productsNamed(s) ? { rels: productOf(s) } : {}),
+        rels: { ...PARAMETERS, ...(productsNamed(s) ? productOf(s) : {}) },
       },
       where: inDomains(s.domains),
     };
@@ -333,6 +335,7 @@ function termSelection(s: QueryScope): Selection {
               fields: ["id", ...TABLE_FACTS.fields],
               rels: {
                 ...TABLE_FACTS.rels,
+                ...PARAMETERS,
                 ...(s.products ? TAGS : {}),
                 ...productOf(s),
                 ...relationships(s),
@@ -606,18 +609,21 @@ type Memberships = { dataProduct?: ProductRef }[] | null;
 const productsOf = (rows: Memberships | undefined): NonNullable<ProductRef>[] =>
   (rows ?? []).flatMap((m) => (m.dataProduct ? [m.dataProduct] : []));
 
+/** A table a term or a relationship reaches, named, with its products and its parameters. */
+type ReachedTable = Parameters & {
+  id: number;
+  tableName: string;
+  domainId: string;
+  dataProductTables?: Memberships;
+};
+
 interface RelationshipRow {
   id: string;
   // Every relationship has its served type stored (relationship_names.store_effective_names).
   cypherType: string;
   targetTableId: number | null;
   // Absent where the role cannot read the table it reaches.
-  targetTable?: {
-    id: number;
-    tableName: string;
-    domainId: string;
-    dataProductTables?: Memberships;
-  } | null;
+  targetTable?: ReachedTable | null;
 }
 
 export interface TermRow {
@@ -646,8 +652,7 @@ export interface TermRow {
   edgesOut?: (TermEdgeRow & { targetTerm?: TermEnd | null })[] | null;
   edgesIn?: (TermEdgeRow & { sourceTerm?: TermEnd | null })[] | null;
   // REQ-2130 (class grounding): the tables whose rows the term names.
-  tables?:
-    { id: number; tableName: string; domainId: string; dataProductTables?: Memberships }[] | null;
+  tables?: ReachedTable[] | null;
   refs?:
     | {
         columnKey: string;
@@ -658,7 +663,8 @@ export interface TermRow {
         column?: (ColumnFacts & Tagged & { sensitivity?: { tags: string }[] | null }) | null;
         registeredTable?:
           | (TableFacts &
-              Tagged & {
+              Tagged &
+              Parameters & {
                 id: number;
                 dataProductTables?: Memberships;
                 // Under the Product map's Tables (with Columns).
@@ -752,6 +758,7 @@ function builder() {
     else {
       widen(seen, n.layers);
       if (n.inProduct) seen.inProduct = true;
+      if (n.parameterized) seen.parameterized = true;
       // Met first where its facts were not read (a class term's table): they are read here.
       if (n.info && !seen.info) seen.info = n.info;
       if (n.columns !== undefined && seen.columns === undefined) seen.columns = n.columns;
@@ -886,6 +893,7 @@ export function glossaryGraph(terms: TermRow[], edges: TermEdgeRow[]): GraphData
         domains: [g.domainId],
         stored: true,
         layers: ["ontology"],
+        ...parameterized(g),
       });
       b.edge(id, tid, "term_binding", "IS", ["ontology"]);
       for (const p of productsOf(g.dataProductTables)) productOf(tid, p);
@@ -904,6 +912,7 @@ export function glossaryGraph(terms: TermRow[], edges: TermEdgeRow[]): GraphData
         layers: [],
         ...(r.registeredTable ? facts(tableFacts(r.registeredTable)) : {}),
         ...columnCount(r.registeredTable?.tableColumns),
+        ...parameterized(r.registeredTable),
       });
       // Its sensitivity: its row in sensitive_coverage when sensitive; absent when not read.
       const sensitivity = r.column ? rowsOf(r.column.sensitivity) : undefined;
@@ -971,7 +980,7 @@ export function productMapGraph(
     domain: string,
     name: string,
     dataset: boolean,
-    row: (TableFacts & Tagged) | null | undefined,
+    row: (TableFacts & Tagged & Parameters) | null | undefined,
   ) =>
     node({
       id: `t:${id}`,
@@ -981,6 +990,7 @@ export function productMapGraph(
       stored: true,
       layers: dataset ? ["data"] : [],
       ...(row ? { tags: tagIds(row), ...facts(tableFacts(row)) } : {}),
+      ...parameterized(row),
     });
   // A product is in its domain, as on the data product graph: drawn beside the domain's terms
   // even when none of its tables' columns is drawn.
@@ -1012,6 +1022,7 @@ export function productMapGraph(
         domains: [g.domainId],
         stored: true,
         layers: ["ontology"],
+        ...parameterized(g),
       });
       edge(id, `t:${g.id}`, "term_binding", "IS", ["ontology"]);
     }
@@ -1152,6 +1163,7 @@ export function productMapGraph(
       domains: [to.domainId],
       stored: true,
       layers: [],
+      ...parameterized(to),
     });
     edge(`t:${from}`, tid, "relationship", r.cypherType, ["related"]);
     for (const p of productsOf(to.dataProductTables)) {

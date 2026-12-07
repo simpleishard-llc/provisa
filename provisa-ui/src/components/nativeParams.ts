@@ -225,6 +225,12 @@ export function parameterName(c: { columnName: string }): string {
   return c.columnName.startsWith("_nf_") ? c.columnName.slice(4) : c.columnName;
 }
 
+/** REQ-1986: whether the table is parameterized -- it has a parameter column -- as the Tables
+ * list marks it (ParameterizedBadge). */
+export function isParameterized(table: Pick<ListedTable, "columns">): boolean {
+  return table.columns.some((c) => c.nativeFilterType);
+}
+
 /** The table's parameter columns: required ones first. */
 export function paramColumns(table: ListedTable): ListedColumn[] {
   return [...requiredParamColumns(table), ...optionalParamColumns(table)];
