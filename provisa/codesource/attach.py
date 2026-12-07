@@ -178,15 +178,20 @@ async def seed_config_declared_builtin(
     path: str | None,
     ctx: Any,
     graphql_remote_config: Any,
+    *,
+    base_url: str | None,
 ) -> None:
     """REQ-2267: a config-declared built-in source (openapi, graphql_remote, odata) that was
     not saved through the admin path lacks ``code: {kind: builtin}``; write its code and record
     it in ``mapping`` (in place) — the same path an admin save uses, so there is one path for
     both admin saves and startup seeds.  ``ctx`` is a :class:`~provisa.codesource.source.Context`;
-    ``graphql_remote_config`` is the deployment's graphql_remote limits."""
+    ``graphql_remote_config`` is the deployment's graphql_remote limits; ``base_url`` the
+    source's own address (its row's), None where it was given none."""
     from provisa.codesource import builtin
 
-    await builtin.write(source_id, source_type, mapping, path, ctx, graphql_remote_config)
+    await builtin.write(
+        source_id, source_type, mapping, path, ctx, graphql_remote_config, base_url=base_url
+    )
 
 
 async def prepare(state: Any) -> None:
@@ -263,7 +268,13 @@ async def _prepare_dev(state: Any) -> None:
 
                 try:
                     await seed_config_declared_builtin(
-                        sid, source_type, mapping, mine[sid].get("path"), ctx, graphql_remote_config
+                        sid,
+                        source_type,
+                        mapping,
+                        mine[sid].get("path"),
+                        ctx,
+                        graphql_remote_config,
+                        base_url=mine[sid]["base_url"],
                     )
                 except BundleRefused as exc:
                     # REQ-2267: an unreachable built-in source at startup must not stop the server.

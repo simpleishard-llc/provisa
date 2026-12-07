@@ -319,10 +319,10 @@ async def test_saving_a_code_source_records_the_content_hash_of_its_code(monkeyp
     monkeypatch.setattr(code_source, "prepare", _prepare)
     monkeypatch.setattr(code_source, "context_for", _context)
     mapping = {"code": {"kind": "upload", "upload": "u1"}, "content_hash": "stale"}
-    assert await registration.record_code("orders-src", "python", mapping) is None
+    assert await registration.record_code("orders-src", "python", mapping, base_url=None) is None
     assert "content_hash" not in seen["mapping"]  # pinned afresh, not checked against the old
     assert mapping["content_hash"] == "fresh-hash"
-    assert await registration.record_code("pg", "postgresql", {}) is None
+    assert await registration.record_code("pg", "postgresql", {}, base_url=None) is None
 
 
 class _Model:
@@ -474,7 +474,7 @@ async def test_code_that_cannot_be_used_refuses_the_save_by_name(monkeypatch):
     monkeypatch.setattr(code_source, "prepare", _prepare)
     monkeypatch.setattr(code_source, "context_for", _context)
     refused = await registration.record_code(
-        "orders-src", "python", {"code": {"kind": "upload", "upload": "u"}}
+        "orders-src", "python", {"code": {"kind": "upload", "upload": "u"}}, base_url=None
     )
     assert refused is not None and not refused.success
     assert refused.code == "codesource.no_lockfile"

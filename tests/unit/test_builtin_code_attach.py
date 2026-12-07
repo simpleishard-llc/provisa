@@ -148,7 +148,9 @@ def _state(source_type, connector, *, floored=False, kept=False, source_ttl=None
         )
     return SimpleNamespace(
         source_types={"api-src": source_type},
-        runtime_sources={"api-src": {"type": source_type, "mapping": dict(_BUILTIN_MAPPING)}},
+        runtime_sources={
+            "api-src": {"type": source_type, "mapping": dict(_BUILTIN_MAPPING), "base_url": None}
+        },
         federation_engine=SimpleNamespace(
             engine=SimpleNamespace(
                 scan_connectors={} if connector is None else {source_type: connector}

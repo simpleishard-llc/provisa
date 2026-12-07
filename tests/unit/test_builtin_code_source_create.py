@@ -84,7 +84,7 @@ def spec_file(tmp_path, api):  # noqa: F811 -- the imported fixture
 async def _save(source_id: str, source_type: str, mapping: dict, path: str):
     from provisa.api.admin._code_source_registration import record_code
 
-    return await record_code(source_id, source_type, mapping, path)
+    return await record_code(source_id, source_type, mapping, path, base_url=None)
 
 
 def _registered(monkeypatch, source_id: str, source_type: str, mapping: dict) -> None:

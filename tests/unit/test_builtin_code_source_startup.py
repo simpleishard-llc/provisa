@@ -77,6 +77,7 @@ async def test_startup_seed_writes_config_declared_graphql_remote_before_prepare
         remote.url,
         saving.ctx,
         GraphQLRemoteConfig(),
+        base_url=None,
     )
     assert mapping["code"] == {"kind": "builtin"}
     assert "content_hash" in mapping
@@ -97,6 +98,7 @@ async def test_startup_seed_idempotent_when_code_already_written(saving, remote)
         remote.url,
         saving.ctx,
         GraphQLRemoteConfig(),
+        base_url=None,
     )
     first_hash = mapping["content_hash"]
 
@@ -109,6 +111,7 @@ async def test_startup_seed_idempotent_when_code_already_written(saving, remote)
         remote.url,
         saving.ctx,
         GraphQLRemoteConfig(),
+        base_url=None,
     )
     # The mapping still has code: builtin and the same hash (code didn't change).
     assert mapping["code"] == {"kind": "builtin"}
@@ -133,6 +136,7 @@ def _dev_state(saving, monkeypatch):  # noqa: F811
                 "type": "graphql_remote",
                 "mapping": {},
                 "path": "http://graphql-demo:4000/graphql",
+                "base_url": None,
             }
         },
         federation_engine=SimpleNamespace(
@@ -154,7 +158,7 @@ def _dev_state(saving, monkeypatch):  # noqa: F811
     return SimpleNamespace(state=state, connector=connector)
 
 
-async def _fail_seed(source_id, source_type, mapping, path, ctx, limits):
+async def _fail_seed(source_id, source_type, mapping, path, ctx, limits, *, base_url):
     raise BundleRefused(
         "introspect_failed",
         f"source {source_id}: its built-in code could not be written: "
@@ -186,6 +190,7 @@ async def test_seed_raises_bundle_refused_when_introspection_fails(saving, monke
             "http://graphql-demo:4000/graphql",
             saving.ctx,
             GraphQLRemoteConfig(),
+            base_url=None,
         )
 
 
@@ -218,12 +223,14 @@ async def test_prepare_dev_serves_source_on_retry_when_remote_answers(
 
     call_count = [0]
 
-    async def _seed_on_retry(source_id, source_type, mapping, path, ctx, limits):
+    async def _seed_on_retry(source_id, source_type, mapping, path, ctx, limits, *, base_url):
         call_count[0] += 1
         if call_count[0] == 1:
             raise BundleRefused("introspect_failed", "DNS failed", source=source_id)
         # Second call: seed succeeds — write builtin code from the real remote fixture.
-        await _real_seed(source_id, source_type, mapping, remote.url, ctx, limits)
+        await _real_seed(
+            source_id, source_type, mapping, remote.url, ctx, limits, base_url=base_url
+        )
 
     monkeypatch.setattr(attach, "seed_config_declared_builtin", _seed_on_retry)
     state = _dev_state.state

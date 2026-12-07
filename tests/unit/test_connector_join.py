@@ -454,7 +454,7 @@ async def test_a_connector_source_repins_only_to_the_code_its_block_names(built_
 async def test_a_join_outside_create_is_refused():
     from provisa.api.admin._code_source_registration import record_code
 
-    refused = await record_code("crm_prod", "python", {"connector_join": {}})
+    refused = await record_code("crm_prod", "python", {"connector_join": {}}, base_url=None)
     assert refused is not None and refused.code == "codesource.connector_join_on_create"
 
 
@@ -483,6 +483,7 @@ async def test_an_edited_spark_cluster_is_held_to_what_a_join_holds_it_to():
             "org_defaults": {"cluster": "spark_cluster"},
             "settings": {"cluster": "spark.acme.test:15002"},
         },
+        base_url=None,
     )
     assert refused is not None and refused.code == "codesource.spark_cluster_address"
     assert "cluster: 'spark.acme.test:15002' is not a Spark Connect address" in refused.message
