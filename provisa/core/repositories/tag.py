@@ -297,12 +297,19 @@ async def _follow_exclusion(
     conn: "Connection", tag_id: str, object_type: str, table_id: int | None
 ) -> None:
     """REQ-1387 (THE TECHNICAL TAG EXCLUDES): tagging a column technical, or removing the tag,
-    moves its ontology refs now: the tag is the exclusion, so nothing else records it."""
-    if table_id is None or not excludes(tag_id, object_type):
+    moves its ontology refs now: the tag is the exclusion, so nothing else records it. So does
+    the identifier tag (REQ-2141 amended 2026-12-07): the tag is the soft identifier."""
+    if table_id is None:
         return
+    from provisa.core.class_identifiers import moves_identifiers
     from provisa.core.repositories import glossary as glossary_repo
 
-    await glossary_repo.resync_table_refs(conn, table_id)
+    if excludes(tag_id, object_type):
+        await glossary_repo.resync_table_refs(conn, table_id)
+    # REQ-2141 (amended 2026-12-07): an identifier-tagged column follows its table's Class, and
+    # an untagged one leaves it, at once.
+    elif moves_identifiers(tag_id, object_type):
+        await glossary_repo.rehome_keys(conn, {table_id})
 
 
 async def _stamped_why(conn: "Connection", assignment: TagAssignment) -> dict:
@@ -373,7 +380,9 @@ async def unassign(
     model_change.name("unassign", model_change.uri(model_uri.tag_uri, tag_id))  # REQ-1524
     held_in = _held_in(object_type or "")
     held_table = None
-    if excludes(tag_id, object_type or ""):
+    from provisa.core.class_identifiers import moves_identifiers
+
+    if excludes(tag_id, object_type or "") or moves_identifiers(tag_id, object_type or ""):
         held_table = (
             await conn.execute_core(
                 select(held_in.c.table_id).where(
