@@ -25,19 +25,20 @@ An override keeps the type sqlglot declares for the method it overrides: a compi
 any other (``_parse_interval_span`` returns sqlglot's Interval, and the reading PostgreSQL gives
 the text is swapped in by ``_parse_column_ops``, pg_syntax.INTERVAL_READ_AS)."""
 
-# Requirements: REQ-2242, REQ-2167, REQ-2171, REQ-2204, REQ-423
+# Requirements: REQ-2242, REQ-2167, REQ-2171, REQ-2204, REQ-423, REQ-2050
 
 from __future__ import annotations
 
 from sqlglot import exp
 from sqlglot.parsers.duckdb import DuckDBParser
 from sqlglot.parsers.materialize import MaterializeParser
+from sqlglot.parsers.oracle import OracleParser
 from sqlglot.parsers.postgres import PostgresParser
 from sqlglot.parsers.redshift import RedshiftParser
 from sqlglot.parsers.risingwave import RisingWaveParser
 from sqlglot.tokens import TokenType
 
-from provisa.transpiler import pg_syntax
+from provisa.transpiler import oracle_dialect, pg_syntax
 from provisa.transpiler.semantic_dialect import containment_read
 
 #: describe(...) and overlaps(...) are calls, as PostgreSQL reads them: sqlglot takes DESCRIBE for
@@ -222,6 +223,16 @@ class ProvisaDuckDBParser(DuckDBParser):
 
     def _parse_bitwise_operand(self) -> exp.Expr | None:
         return super()._parse_bitwise()
+
+
+class ProvisaOracleParser(OracleParser):
+    """Oracle's parser, a TIMESTAMP literal with a zone read as a zoned timestamp (REQ-2050,
+    oracle_dialect.timestamp_literal)."""
+
+    TYPE_LITERAL_PARSERS = {
+        **OracleParser.TYPE_LITERAL_PARSERS,
+        exp.DType.TIMESTAMP: oracle_dialect.timestamp_literal,
+    }
 
 
 # The parsers of Provisa's PostgreSQL variants, each differing only in its FUNCTIONS table, which
