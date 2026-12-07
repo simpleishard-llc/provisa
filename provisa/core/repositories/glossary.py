@@ -336,7 +336,11 @@ async def _primary_keys(conn: "Connection", table_id: int) -> set[str]:
 async def _references(conn: "Connection", table_id: int) -> dict[str, int]:
     """Each foreign-key column of ``table_id`` -- every part of a composite one -- with the table
     it refers to, as declared relationships say: the many side of a many-to-one (its source
-    column) or a one-to-many (its target column), and a junction's two keys."""
+    column) or a one-to-many (its target column), the source side of a one-to-one to another
+    table, and a junction's two keys. REQ-2141 (amended 2026-12-07): a class's grounded columns
+    include every foreign key elsewhere that refers to its instances, and a one-to-one's source
+    column (billing.accounts.customer_id, unique, IS_CUSTOMER to crm.customers) refers to the
+    target's rows as a many-to-one's does, though it is also a key of its own table."""
     rows = (
         await conn.execute_core(
             select(relationships).where(
@@ -358,6 +362,12 @@ async def _references(conn: "Connection", table_id: int) -> dict[str, int]:
         if r.target_table_id is None:
             continue
         if r.cardinality == Cardinality.many_to_one.value and r.source_table_id == table_id:
+            out.update({c: r.target_table_id for c in key_list(r.source_column)})
+        elif (
+            r.cardinality == Cardinality.one_to_one.value
+            and r.source_table_id == table_id
+            and r.target_table_id != table_id
+        ):
             out.update({c: r.target_table_id for c in key_list(r.source_column)})
         elif r.cardinality == Cardinality.one_to_many.value and r.target_table_id == table_id:
             out.update({c: r.source_table_id for c in key_list(r.target_column or "")})

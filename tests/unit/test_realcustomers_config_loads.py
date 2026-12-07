@@ -197,3 +197,89 @@ async def test_gleifs_parents_walk_hsbc_bank_usa_up_its_chain(monkeypatch, contr
         "HSBC OVERSEAS HOLDINGS (UK) LIMITED",
         "HSBC HOLDINGS PLC",
     ]
+
+
+async def _first_start(conn, con: duckdb.DuckDBPyConnection) -> None:
+    """The demo's config as a server's first start leaves it (provisa.api.app): applied, then
+    each table's keys as its source declares them recorded (startup_seed._resolve_pk_from_sources:
+    accounts.customer_id is UNIQUE in db/20-billing.sql, an alternate key), then the seed's
+    relationships saved again."""
+    from sqlalchemy import select, update
+
+    from provisa.core.repositories import relationship as relationship_repo
+    from provisa.core.schema_org import registered_tables, table_columns
+
+    config = parse_config_dict(read_config_with_includes(CONFIG))
+    await conn.execute_core(insert(sources).values(id=DERIVED_SOURCE_ID, type="trino"))
+    await apply_config(config, conn)
+    declared = con.execute(
+        "SELECT table_name, constraint_type, constraint_column_names FROM duckdb_constraints() "
+        "WHERE schema_name = 'src' AND constraint_type IN ('PRIMARY KEY', 'UNIQUE')"
+    ).fetchall()
+    for table_name, kind, columns in declared:
+        table_id = (
+            await conn.execute_core(
+                select(registered_tables.c.id).where(registered_tables.c.table_name == table_name)
+            )
+        ).scalar_one()
+        mark = "is_primary_key" if kind == "PRIMARY KEY" else "is_alternate_key"
+        await conn.execute_core(
+            update(table_columns)
+            .where(table_columns.c.table_id == table_id, table_columns.c.column_name.in_(columns))
+            .values({mark: True})
+        )
+    for rel in config.relationships:
+        await relationship_repo.upsert(conn, rel)
+
+
+async def test_each_crm_record_stays_its_own_customer_after_a_first_start(
+    monkeypatch, control_plane
+):
+    """REQ-2281 (A HIGHER-CONFIDENCE MATCH IS FINAL) after the first start's order: billing's
+    customer_id, an alternate key of accounts and the source of IS_CUSTOMER, is a ref to the
+    customer class (REQ-2141 amended 2026-12-07), so it still feeds the customer entity; each CRM
+    record resolves with its account at rung 1, and Northwind Traders and Northwind Traders Inc.
+    stay two customers. The integration test (tests/integration/test_realcustomers_demo.py) asks
+    the same of a real server."""
+    from provisa.entities.plans import load_plans
+    from provisa.entities.runner import EngineStore, ScanBook, refresh_plan
+    from provisa.entities.served import link_table
+    from tests.unit.test_entities_runner import FakeRuntime, Signals
+
+    _apply_env(monkeypatch)
+    con = _demo_sources()
+
+    async def table_ref(row: dict) -> exp.Table:
+        return exp.table_(row["table_name"], db="src")
+
+    async with control_plane.org().acquire() as conn:
+        await _first_start(conn, con)
+        held = await groundings.entity_sources(conn, "customer")
+        plans = await load_plans(conn, table_ref)
+    assert ("accounts", "customer_id", "attribute") in {
+        (g["table_name"], g["column_name"], g["role"]) for g in held
+    }
+    store = EngineStore(FakeRuntime(con), catalog=None, reason="test")
+    book = ScanBook()
+    for plan in plans:
+        await refresh_plan(plan, store, book=book, now="2026-12-05 10:00:00", signals=Signals())
+
+    def links(domain: str, source_ref: str) -> dict[str, str]:
+        served = link_table(domain)
+        table = store.table(served.schema_name, served.table_name).sql("duckdb")
+        return dict(
+            con.execute(
+                f"SELECT raw_value, hub_key FROM {table} WHERE source_ref = '{source_ref}'"
+            ).fetchall()
+        )
+
+    by_name = links("crm", "customers.customer_name")
+    assert len(set(by_name.values())) == 16
+    assert by_name["Northwind Traders"] != by_name["Northwind Traders Inc."]
+    assert by_name["Contoso Ltd"] != by_name["Contoso Limited"]
+    record = dict(
+        con.execute("SELECT customer_id::VARCHAR, customer_name FROM src.customers").fetchall()
+    )
+    assert links("billing", "accounts.customer_id") == {
+        cid: by_name[name] for cid, name in record.items()
+    }

@@ -994,6 +994,40 @@ async def test_a_primary_key_that_is_a_foreign_key_is_on_the_parents_class(
 
 
 @pytest.mark.asyncio
+async def test_a_unique_column_on_a_one_to_one_is_on_the_targets_class(control_plane, monkeypatch):
+    """REQ-2141 (amended 2026-12-07): a class's grounded columns include every foreign key
+    elsewhere that refers to its instances. The realcustomers case: billing.accounts.customer_id is
+    unique (an alternate key of accounts) and the source of a one-to-one to the CRM's customers, so
+    it is a ref to the customer class, never its own table's class, however often the
+    relationships are saved again (a server's first start saves its seed's relationships after the
+    sources' declared keys are read)."""
+    from provisa.core.models import Cardinality, Relationship
+    from provisa.core.repositories import relationship as relationship_repo
+
+    async with _model(control_plane, monkeypatch) as db:
+        async with db.acquire() as conn:
+            wallets = _keyed("wallets", "id", "buyer_ref", "balance")
+            next(c for c in wallets.columns if c.name == "buyer_ref").is_alternate_key = True
+            await table_repo.upsert(conn, wallets)
+            assert await _class_of(conn, "wallets") == "wallet"
+            assert await _term_of(conn, "wallets", "buyer_ref") == "wallet"
+            is_buyer = Relationship(
+                id="wallet-is-buyer",
+                source_table_id="wallets",
+                target_table_id="buyers",
+                source_column="buyer_ref",
+                target_column="id",
+                cardinality=Cardinality.one_to_one,
+            )
+            for _ in range(2):
+                await relationship_repo.upsert(conn, is_buyer)
+                assert await _term_of(conn, "wallets", "buyer_ref") == "buyer"
+            assert await _term_of(conn, "wallets", "id") == "wallet"
+            # the target side of the one-to-one stays its own table's key
+            assert await _term_of(conn, "buyers", "id") == "buyer"
+
+
+@pytest.mark.asyncio
 async def test_sync_never_re_points_a_curated_class(control_plane, monkeypatch):
     async with _model(control_plane, monkeypatch) as db:
         async with db.acquire() as conn:
