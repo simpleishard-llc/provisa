@@ -28563,3 +28563,13 @@ Maintainer 2026-12-07. A graph result opens already laid out with few edge cross
 **Code:** —
 
 **Tests:** —
+
+### REQ-2382 · Admin UI {#REQ-2382}
+
+**Status:** 💡 proposed · **Priority:** MUST · **Type:** behavioral
+
+Maintainer 2026-12-07. When a term is edited on the Ontology or Glossary page, its column and table pickers (claim columns, grounded tables, key columns) offer only the tables and columns of non-system domains. The tables Provisa keeps for itself in the system domains (meta, ops, ontology, entities) are never offered there, so a business term cannot be grounded in a system table such as meta.library_documents.
+
+**Code:** —
+
+**Tests:** —

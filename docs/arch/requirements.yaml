@@ -100862,3 +100862,13 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   type: behavioral
   description: 'Maintainer 2026-12-07. A graph result opens already laid out with few edge crossings. Before a graph is first displayed, its layout is computed off screen several times from different seeds, each candidate is scored by the number of edges that cross, and the one with the fewest crossings is the one shown; the user never sees a layout being redrawn. The search is bounded by a time budget so a large graph still opens promptly; when the budget is spent the best layout found so far is shown. A layout with no crossings is shown as soon as it is found. It applies to the first layout of a result on the graph work surfaces (Cypher, SPARQL graph and ontology views); a later layout the user asks for keeps the user''s own choice of layout mode.'
   scenario: 'Given a Cypher result of 25 nodes and 32 relationships; When the graph is first displayed; Then the layout shown has no more edge crossings than any other candidate computed for it; And no intermediate layout was painted; And the graph appeared within the time budget.'
+- id: REQ-2382
+  status: proposed
+  target: "2026-Q4"
+  group: 10. UI & Admin Surfaces
+  category: Admin UI
+  feature: admin-console-design
+  priority: MUST
+  type: behavioral
+  description: 'Maintainer 2026-12-07. When a term is edited on the Ontology or Glossary page, its column and table pickers (claim columns, grounded tables, key columns) offer only the tables and columns of non-system domains. The tables Provisa keeps for itself in the system domains (meta, ops, ontology, entities) are never offered there, so a business term cannot be grounded in a system table such as meta.library_documents.'
+  scenario: 'Given a term being edited on the Ontology page; When the user opens the Claim columns picker; Then no column of a table in meta, ops, ontology or entities is offered; And the columns of the registered business tables are offered.'
