@@ -478,7 +478,8 @@ def _deploy_sandbox_vm(tmp_path: Path, target: str, staged: tuple[str, ...]) -> 
             *(f'{name}() {{ echo "{name}" >> "$LOG"; }}' for name in names),
             "sandbox_on_own_vm() { return 0; }",
             'sandbox_tier_digest() { wc -l < "$LOG"; echo "sandbox_tier_digest" >> "$LOG"; }',
-            'ssh_node() { case "$1" in *State.Status*) echo running ;; *) : ;; esac; }',
+            'ssh_node() { case "$1" in *State.Status*) echo running ;; *Config.Image*) echo img ;;'
+            " *) : ;; esac; }",
             _function("deploy_sandbox_vm"),
             "deploy_sandbox_vm",
         ]
@@ -494,26 +495,31 @@ def _deploy_sandbox_vm(tmp_path: Path, target: str, staged: tuple[str, ...]) -> 
     return log.read_text().splitlines()
 
 
-def test_the_sandbox_vm_installs_the_set_with_the_package_before_its_restart(tmp_path):
+def test_the_sandbox_vm_runs_the_package_on_its_commits_demo_image_before_its_restart(tmp_path):
+    """REQ-2006: the sandbox VM's tiers run the deployed commit's demo image, that commit's own
+    build and dependency set (push_demo_image verifies the set on it); no layer is added."""
     calls = _deploy_sandbox_vm(tmp_path, "patch", ("api.tgz",))
-    assert calls.index("push_api") < calls.index("push_deps") < calls.index("restart"), calls
+    assert calls.index("push_api") < calls.index("push_demo_image") < calls.index("restart"), calls
+    assert "push_deps" not in calls, calls
     # REQ-2006: a deploy of code never resets the sandbox tier.
     assert "reset_sandbox_state" not in calls, calls
 
 
-def test_the_sandbox_vm_installs_the_set_with_the_package_before_a_reset(tmp_path):
+def test_the_sandbox_vm_takes_the_demo_image_with_the_package_before_a_reset(tmp_path):
     calls = _deploy_sandbox_vm(tmp_path, "sandbox-reset", ("api.tgz",))
     assert (
         calls.index("push_api")
-        < calls.index("push_deps")
+        < calls.index("push_demo_image")
         < calls.index("reset_sandbox_state")
         < calls.index("restart")
     ), calls
+    assert "push_deps" not in calls, calls
 
 
-def test_the_sandbox_vm_installs_no_set_without_the_package(tmp_path):
+def test_the_sandbox_vm_takes_no_demo_image_without_the_package(tmp_path):
     calls = _deploy_sandbox_vm(tmp_path, "cfg", ("cfg.tgz",))
-    assert "push_api" not in calls and "push_deps" not in calls, calls
+    assert "push_api" not in calls and "push_demo_image" not in calls, calls
+    assert "push_deps" not in calls, calls
     assert calls.index("push_cfg") < calls.index("restart"), calls
 
 
@@ -569,6 +575,7 @@ def _run_push_deps(
             "}",
             _function("request_recreate"),
             _function("verify_deps"),
+            _function("stage_deps_on_node"),
             _function("push_deps"),
             "push_deps",
             'echo "RECREATE=$RECREATE"',
