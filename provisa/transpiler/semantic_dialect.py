@@ -30,7 +30,6 @@ writes. A PostgreSQL target writes its own (``transpile.postgres_array_filters``
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from typing import Any
 
 from sqlglot import exp
@@ -325,21 +324,20 @@ Postgres.Generator.TRANSFORMS[exp.ArrayFilter] = lambda self, e: self.func(
 )
 
 
-def containment_read(parser: Any, operand: Callable[[], exp.Expr | None]) -> exp.Expr | None:
+def containment_after(parser: Any) -> type[exp.Binary] | None:
     """REQ-2171: ``<<=`` and ``>>=`` read as their own operators (they tokenize as ``<`` ``<=``
     and ``>`` ``>=``, which sqlglot refused). ``<<`` and ``>>`` read as sqlglot reads them.
-    ``operand`` reads one side, as sqlglot's ``_parse_bitwise``: Provisa's PostgreSQL and DuckDB
-    parsers' override (provisa.transpiler.sqlglot_ext)."""
+    The operator at the parser's position, consumed, or None. Provisa's PostgreSQL and DuckDB
+    parsers' ``_parse_bitwise`` (provisa.transpiler.sqlglot_ext) loops on it in its own frame:
+    a reading of each operand through a helper's frames costs Python's recursion limit a frame
+    per nesting level, and the deepest macro forms are read near it."""
     from sqlglot.tokens import TokenType
 
-    this = operand()
-    while True:
-        if parser._match_pair(TokenType.LT, TokenType.LTE):
-            this = parser.expression(ContainedByOrEqual(this=this, expression=operand()))
-        elif parser._match_pair(TokenType.GT, TokenType.GTE):
-            this = parser.expression(ContainsOrEqual(this=this, expression=operand()))
-        else:
-            return this
+    if parser._match_pair(TokenType.LT, TokenType.LTE):
+        return ContainedByOrEqual
+    if parser._match_pair(TokenType.GT, TokenType.GTE):
+        return ContainsOrEqual
+    return None
 
 
 Postgres.Generator.TRANSFORMS[ContainedByOrEqual] = lambda self, e: self.binary(e, "<<=")
