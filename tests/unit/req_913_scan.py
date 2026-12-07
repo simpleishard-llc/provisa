@@ -168,6 +168,13 @@ NON_SQL: tuple[NonSql, ...] = (
         "document drops before its text is read; no engine reads it",
     ),
     NonSql(
+        "provisa/federation/duckdb_pg_xml.py",
+        "_with_document_node",
+        "XPath",
+        "writes the XPath count(path) of a node set for lxml to evaluate over an xml value's "
+        "document; no engine reads it",
+    ),
+    NonSql(
         "provisa/sparql/pushdown.py",
         "_filter",
         "SPARQL",

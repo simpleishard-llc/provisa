@@ -58,6 +58,7 @@ from sqlglot.dialects.trino import Trino
 from sqlglot.tokens import TokenType
 
 from provisa.core.pg_error import MARK
+from provisa.transpiler import bind_style
 from provisa.transpiler.pg_forms_types import REFUSED
 
 _FUZZ = "1e-06"  # geo_decls.h's EPSILON
@@ -2521,7 +2522,7 @@ def _routines_head_sql(self: Any, node: RoutinesHead) -> str:  # noqa: ANN401 --
     return routines_head(statement) + self.sql(node, "this")
 
 
-Trino.Generator.TRANSFORMS[RoutinesHead] = _routines_head_sql
+bind_style.register_writer(Trino, RoutinesHead, _routines_head_sql)
 
 
 #: What begins the statement after its routine definitions: nothing a routine's RETURN writes

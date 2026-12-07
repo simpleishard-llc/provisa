@@ -414,7 +414,7 @@ def test_the_bundle_job_carries_the_keys_a_demo_s_build_uses():
     Salesforce table landed at the build (the hasuramigration demo's Account)."""
     workflow = yaml.safe_load((_REPO / ".github" / "workflows" / "demo-bundles.yml").read_text())
     assert workflow["jobs"]["bundle"]["env"] == {
-        "ASKAMERICA_API_KEY": "${{ secrets.ASKAMERICA_API_KEY }}",
+        "ASKAMERICA_API_KEY": "${{ secrets.FREE_ASKAMERICA_KEY }}",
         "OPENROUTER_API_KEY": "${{ secrets.OPENROUTER_API_KEY }}",
         "SF_LOGIN_URL": "${{ secrets.SF_LOGIN_URL }}",
         "SF_CONSUMER_KEY": "${{ secrets.SF_CONSUMER_KEY }}",

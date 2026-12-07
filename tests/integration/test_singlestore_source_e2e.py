@@ -26,6 +26,7 @@ import aiomysql  # pyright: ignore[reportMissingImports]
 import pytest
 
 from provisa.executor.pool import SourcePool
+from tests.bound_statements import authored
 
 pytestmark = [pytest.mark.integration, pytest.mark.requires_warehouse, pytest.mark.asyncio]
 
@@ -97,6 +98,10 @@ async def test_singlestore_source_reads_through_pool(pool, table):
     assert (
         pool.dialect_for(_SID) == "singlestore"
     )  # SQLGlot's own SingleStore dialect (REQ-1755 amendment)
-    result = await pool.execute(_SID, f"SELECT id, name FROM {table} ORDER BY id")
+    # The test's own SingleStore SQL, written from its tree for the driver (REQ-913).
+    statement = authored(
+        f"SELECT id, name FROM {table} ORDER BY id", "singlestore", pool.bind_style(_SID)
+    )
+    result = await pool.execute(_SID, statement)
     assert result.column_names == ["id", "name"]
     assert result.rows == [(1, "a"), (2, "b"), (3, "c")]

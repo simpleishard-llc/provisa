@@ -3344,6 +3344,16 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
         simple and the extended protocol alike; anything else as the base class sends it."""
         from provisa.compiler.definitions import definition_refusal
 
+        deadline = self._deadline
+        if deadline is not None and deadline.fired and not deadline.ended_early:
+            # REQ-1905: a statement failing once its request timeout has passed failed by it --
+            # its source's cancel (57014 "canceling statement due to user request") is how the
+            # deadline ended it. Reported as the timeout, naming the transport and the setting,
+            # as a request's own deadline scope reports any failure after its expiry.
+            self._send_request_timeout(deadline.expired_error())
+            if ctx:
+                ctx.mark_error()
+            return
         answered = from_engine(exception)  # REQ-2167: PostgreSQL's own error, from the engine
         if answered is not None:
             self._send_pg_error("ERROR", answered.sqlstate, str(answered))

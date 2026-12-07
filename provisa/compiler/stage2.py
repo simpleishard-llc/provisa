@@ -3012,8 +3012,19 @@ def _govern_returning(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # py
 def govern_fragment(tree: exp.Expr, gov_ctx: GovernanceContext) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
     """``tree`` — a read that becomes part of a larger statement (a view's body) — with the
     role's row filters, masks and column visibility applied. No row cap and no sampling: those
-    bound the statement the fragment is put into."""
-    return _govern_selects(tree, gov_ctx)
+    bound the statement the fragment is put into.
+
+    The fragment is returned without governance's marks, as its text would read: what is put
+    into it (a view's body, in place of the view's table) is the administrator's, and the
+    statement it becomes part of is governed again, every table of that body under the reader's
+    rules. Left marked, everything inside the view's governed relation -- the body put in
+    included -- would read as governance's own and be passed over, its tables read with no
+    row rule."""
+    governed = _govern_selects(tree, gov_ctx)
+    for node in governed.walk():
+        node.meta.pop(_GOVERNED, None)
+        node.meta.pop(_RELATION, None)
+    return governed
 
 
 def apply_governance(

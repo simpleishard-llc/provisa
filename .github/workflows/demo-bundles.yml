@@ -131,7 +131,7 @@ jobs:
     # REQ-2012: a demo whose tour asks Polly a question has it answered at its build, through
     # OpenRouter; the bundle carries the answers, never the key.
     env:
-      ASKAMERICA_API_KEY: ${{ secrets.ASKAMERICA_API_KEY }}
+      ASKAMERICA_API_KEY: ${{ secrets.FREE_ASKAMERICA_KEY }}
       OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
       # The hasuramigration demo lands its Salesforce Account table from the sales org at build.
       SF_LOGIN_URL: ${{ secrets.SF_LOGIN_URL }}

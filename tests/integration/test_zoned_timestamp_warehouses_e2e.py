@@ -22,6 +22,7 @@ from datetime import datetime, timezone
 
 import pytest
 
+from tests.bound_statements import authored
 from tests.env_creds import unset
 
 pytestmark = [pytest.mark.integration, pytest.mark.requires_warehouse, pytest.mark.asyncio]
@@ -67,8 +68,13 @@ async def test_snowflake_timestamp_tz_and_ltz(snowflake_warehouse_left_as_found)
         rows = (
             await pool.execute(
                 "sf-zoned",
-                "SELECT '2024-01-02 03:04:05 +02:00'::TIMESTAMP_TZ, "
-                "'2024-01-02 03:04:05 +02:00'::TIMESTAMP_TZ::TIMESTAMP_LTZ",
+                # The test's own Snowflake SQL, written from its tree for the driver (REQ-913).
+                authored(
+                    "SELECT '2024-01-02 03:04:05 +02:00'::TIMESTAMP_TZ, "
+                    "'2024-01-02 03:04:05 +02:00'::TIMESTAMP_TZ::TIMESTAMP_LTZ",
+                    "snowflake",
+                    pool.bind_style("sf-zoned"),
+                ),
             )
         ).rows
     finally:
@@ -97,7 +103,15 @@ async def test_bigquery_timestamp():
     )
     try:
         rows = (
-            await pool.execute("bq-zoned", "SELECT TIMESTAMP '2024-01-02 03:04:05+02:00' AS ts")
+            await pool.execute(
+                "bq-zoned",
+                # The test's own BigQuery SQL, written from its tree for the driver (REQ-913).
+                authored(
+                    "SELECT TIMESTAMP '2024-01-02 03:04:05+02:00' AS ts",
+                    "bigquery",
+                    pool.bind_style("bq-zoned"),
+                ),
+            )
         ).rows
     finally:
         await pool.close_all()

@@ -224,7 +224,7 @@ def _spool_rows(state, source=None):
             state,
             source or _source(),
             _TABLE,
-            '"amount" > 100',
+            sqlglot.parse_one('"amount" > 100', read="postgres"),
             _COLUMNS,
             fetched_at=datetime(2026, 10, 5, 12, tzinfo=UTC),
             reap=3600,
@@ -325,7 +325,9 @@ def test_a_fetch_the_deadline_cuts_leaves_no_spool(monkeypatch, tmp_path):
 def test_a_fresh_filter_is_served_from_the_replica_and_a_stale_one_is_fetched_once(monkeypatch):
     from contextlib import asynccontextmanager
 
-    bound = FilterBound("pg", "sales", "orders", ("id",), '"amount" > 100')
+    bound = FilterBound(
+        "pg", "sales", "orders", ("id",), sqlglot.parse_one('"amount" > 100', read="postgres")
+    )
     table = SimpleNamespace(
         table_name="orders", schema_name="sales", source_id="pg", row_materialize=True
     )
