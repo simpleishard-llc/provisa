@@ -32,21 +32,27 @@ There is no secret to configure. ``MssqlWarehouseRuntime`` authenticates with
 without an explicit DATA_SOURCE reads storage as the *calling* AAD identity, which is why the
 signed-in principal is granted Storage Blob Data Contributor on the account it creates.
 
-A workspace created by a USER admits that user; one created by a service principal never admits it.
-The endpoint's own login for its creator is keyed by the creator's object id, which is how a
-user's token is matched, but an application's token is matched by its application (client) id. The
-workspace's Azure AD admin setting did not admit anyone at the serverless endpoint (provisa-ci by
-either id, nor a user), and a SQL login cannot create an Azure AD login FROM EXTERNAL PROVIDER
-(error 33159: that form looks the name up in Microsoft Graph).
+Admission
+---------
+A workspace created by a USER admits that user, so a developer's run connects as itself. One created
+by a service principal never admits it: setting the service principal itself as the workspace's
+Microsoft Entra admin did not admit it at the serverless endpoint (18456; commit 1d6ddcba32), and
+Synapse's CREATE LOGIN grammar has no form by which the workspace's SQL admin login can admit a
+service principal (https://learn.microsoft.com/en-us/sql/t-sql/statements/create-login-transact-sql?view=azure-sqldw-latest).
 
-So a workspace the CI principal creates admits it the way the one-time setup of the standing
-workspace CI used to pin did (``CREATE LOGIN [provisa-ci] FROM EXTERNAL PROVIDER``, a user in
-``provisa_syn``, ``db_owner``), but made by the workspace's own SQL admin login and with the
-login's SID given rather than looked up: ``CREATE LOGIN [<name>] WITH SID = <id>, TYPE = E``, the
-SID being the application (client) id an application's token is matched by
-(``_admit_service_principal``). The standing workspace is gone (maintainer 2026-11-10, "Paid cloud
-resources": no test relies on a standing paid resource); every run creates its own, tagged with the
-run (tests/integration/cloud_run_tag.py), and deletes it.
+So every run sets a standing Entra security group, of which the CI service principal provisa-ci is a
+member, as the new workspace's Entra admin (``_set_entra_admin``). An Entra admin may be a group,
+and every member of that group is then admitted as an administrator of the workspace's SQL pools
+(https://learn.microsoft.com/en-us/azure/synapse-analytics/sql/active-directory-authentication,
+https://learn.microsoft.com/en-us/cli/azure/synapse/sql/ad-admin).
+The service principal then connects with its own token and creates the database
+(``_create_database``). The group is named by ``SYNAPSE_CI_ADMIN_GROUP_ID`` (its object id) and
+``SYNAPSE_CI_ADMIN_GROUP_NAME``, both required (maintainer 2026-12-07). A security group bills
+nothing, so it may stand between runs; the lane never deletes it.
+
+The standing workspace is gone (maintainer 2026-11-10, "Paid cloud resources": no test relies on a
+standing paid resource); every run creates its own, tagged with the run
+(tests/integration/cloud_run_tag.py), and deletes it, each resource read back gone.
 """
 
 from __future__ import annotations
@@ -230,14 +236,14 @@ def _wait_for_openrowset(server: str, adls_url: str) -> None:
 
 
 def _who_is_refused(
-    workspace: str, resource_group: str, assigned_oid: str, sql_server: str, sql_password: str
+    workspace: str, resource_group: str, group_id: str, sql_server: str, sql_password: str
 ) -> str:
-    """Why a login the lane has just made the workspace's Azure AD admin may still be refused:
-    the admin the workspace records (login, sid, tenant) beside the identifying claims of the
-    token the runtime presents (object id, application id, tenant, audience, identity type).
+    """Why a member of the group the lane has just made the workspace's Entra admin may still be
+    refused: the admin the workspace records (login, sid, tenant) beside the identifying claims of
+    the token the runtime presents (object id, application id, tenant, audience, identity type).
     These are identifiers, not credentials. The lane's runner masks the ones that are also its
     secrets, so whether they match is said in so many words; and the endpoint is asked, as the
-    workspace's SQL admin, which Azure AD principals it admits."""
+    workspace's SQL admin, which Entra principals it admits."""
     import base64
 
     import pyodbc
@@ -254,8 +260,7 @@ def _who_is_refused(
     shown = {k: claims.get(k) for k in ("oid", "appid", "azp", "tid", "aud", "idtyp", "sub")}
     recorded = json.loads(admin)
     matches = {
-        "recorded sid is the token's appid": recorded["sid"] == claims.get("appid"),
-        "recorded sid is the token's oid": recorded["sid"] == claims.get("oid"),
+        "recorded sid is SYNAPSE_CI_ADMIN_GROUP_ID": recorded["sid"] == group_id,
         "recorded tenant is the token's tid": recorded["tenantId"] == claims.get("tid"),
     }
     driver = os.environ.get("PROVISA_MSSQL_ODBC_DRIVER", "ODBC Driver 18 for SQL Server")
@@ -284,8 +289,8 @@ def _who_is_refused(
             f"the SQL admin login is admitted; Azure AD principals: {[tuple(r) for r in rows]}"
         )
     return (
-        "the workspace's Azure AD admin was still refused at the serverless endpoint after the "
-        f"bound (18456).\n  admin the lane assigned (SQL admin id): {assigned_oid}\n"
+        "a member of the workspace's Entra admin group was still refused at the serverless "
+        f"endpoint after the bound (18456).\n  group the lane assigned: {group_id}\n"
         f"  admin the workspace records: {admin}\n  token presented: {json.dumps(shown)}\n"
         f"  {json.dumps(matches)}\n  {endpoint}"
     )
@@ -308,7 +313,7 @@ def _create_database(server: str) -> None:
     # past the bound, fails the lane.
     #
     # Error 18456 ("Login failed for user '<token-identified principal>'") on the FIRST connection
-    # is the same freshness: the workspace's Azure AD admin was assigned a moment ago (_provision)
+    # is the same freshness: the workspace's Entra admin was assigned a moment ago (_provision)
     # and the serverless endpoint does not admit that login until the assignment has reached it
     # (warehouse run 37777052154 failed here, on its first connect). The login is retried under the
     # same bound; one still refused when the bound passes fails the lane with that error.
@@ -319,7 +324,7 @@ def _create_database(server: str) -> None:
         except pyodbc.InterfaceError as exc:
             if "(18456)" not in str(exc) or time.monotonic() >= deadline:
                 raise
-            print(f"the workspace's AD admin is not admitted yet; retrying: {exc}", flush=True)
+            print(f"the workspace's Entra admin is not admitted yet; retrying: {exc}", flush=True)
             time.sleep(15)
             continue
         try:
@@ -337,73 +342,6 @@ def _create_database(server: str) -> None:
             time.sleep(15)
         finally:
             rt.close()
-
-
-def _sql_admin(server: str, database: str, password: str):
-    """A connection to ``database`` as the workspace's SQL admin login, autocommit (CREATE
-    DATABASE and CREATE LOGIN run outside a transaction). A new workspace's endpoint refuses the
-    login for a while (18456) and a firewall rule takes a while to reach it (40615): both are
-    waited out, bounded; any other refusal is raised."""
-    import pyodbc
-
-    driver = os.environ.get("PROVISA_MSSQL_ODBC_DRIVER", "ODBC Driver 18 for SQL Server")
-    driver_clause = driver if driver.startswith("/") else f"{{{driver}}}"
-    deadline = time.monotonic() + 300
-    while True:
-        try:
-            con = pyodbc.connect(
-                f"DRIVER={driver_clause};SERVER={server};DATABASE={database};UID=provisaadmin;"
-                f"PWD={password};Encrypt=yes;TrustServerCertificate=no;",
-                timeout=120,
-                autocommit=True,
-            )
-            return con
-        except pyodbc.Error as exc:
-            if not any(code in str(exc) for code in ("(18456)", "(40615)")):
-                raise
-            if time.monotonic() >= deadline:
-                raise
-            time.sleep(15)
-
-
-def _quoted(name: str) -> str:
-    return "[" + name.replace("]", "]]") + "]"
-
-
-def _admit_service_principal(server: str, password: str, login: str, app_id: str) -> None:
-    """Admit the CI service principal at the new workspace's serverless endpoint, as the standing
-    workspace's one-time setup did, but by the workspace's SQL admin login: a login for the
-    application with its SID given (the application id, which its token is matched by; ``TYPE =
-    E``, an external principal, so nothing is looked up in Graph), the ``provisa_syn`` database,
-    and the application's user there, a member of ``db_owner``."""
-    import uuid
-
-    import pyodbc
-
-    sid = "0x" + uuid.UUID(app_id).bytes_le.hex().upper()
-    con = _sql_admin(server, "master", password)
-    try:
-        cur = con.cursor()
-        cur.execute(f"CREATE LOGIN {_quoted(login)} WITH SID = {sid}, TYPE = E")
-        deadline = time.monotonic() + 300
-        while True:
-            try:
-                cur.execute(f"CREATE DATABASE [{_DATABASE}]")
-                break
-            except pyodbc.ProgrammingError as exc:
-                # 1807: `model` still locked by the freshly provisioned pool (_create_database).
-                if "(1807)" not in str(exc) or time.monotonic() >= deadline:
-                    raise
-                time.sleep(15)
-    finally:
-        con.close()
-    con = _sql_admin(server, _DATABASE, password)
-    try:
-        cur = con.cursor()
-        cur.execute(f"CREATE USER {_quoted(login)} FROM LOGIN {_quoted(login)}")
-        cur.execute(f"ALTER ROLE db_owner ADD MEMBER {_quoted(login)}")
-    finally:
-        con.close()
 
 
 def _wait_gone(workspace: str, group: str) -> None:
@@ -478,26 +416,45 @@ def _storage_gone(storage: str, group: str) -> None:
     raise RuntimeError(f"storage account {storage} still exists after its delete")
 
 
-def _signed_in_principal() -> tuple[str, str, str, str]:
-    """The object id, role-assignment principal type, display name and SQL admin id of whoever the
-    Azure CLI is logged in as: a developer (``az login``) or the CI lane's service principal (``az
-    login --service-principal``), for which ``az ad signed-in-user show`` is refused (it is a
-    delegated-flow call). The SQL endpoint identifies an application's token by its application
-    (client) id, so that is a service principal's admin id; a user's is its object id. Made the
-    admin by its object id, the CI principal was refused 18456 with a token whose oid matched."""
+def _signed_in_principal() -> tuple[str, str]:
+    """The object id and role-assignment principal type of whoever the Azure CLI is logged in as:
+    a developer (``az login``) or the CI lane's service principal (``az login
+    --service-principal``), for which ``az ad signed-in-user show`` is refused (it is a
+    delegated-flow call)."""
     kind = _az("account", "show", "--query", "user.type", "-o", "tsv")
     if kind == "servicePrincipal":
         app_id = _az("account", "show", "--query", "user.name", "-o", "tsv")
-        oid, name = _az(
-            "ad", "sp", "show", "--id", app_id, "--query", "[id, displayName]", "-o", "tsv",
-            timeout=120,
-        ).split()  # fmt: skip
-        return oid, "ServicePrincipal", name, app_id
-    oid, name = _az(
-        "ad", "signed-in-user", "show", "--query", "[id, userPrincipalName]", "-o", "tsv",
-        timeout=120,
-    ).split()  # fmt: skip
-    return oid, "User", name, oid
+        oid = _az("ad", "sp", "show", "--id", app_id, "--query", "id", "-o", "tsv", timeout=120)
+        return oid, "ServicePrincipal"
+    oid = _az("ad", "signed-in-user", "show", "--query", "id", "-o", "tsv", timeout=120)
+    return oid, "User"
+
+
+def _admin_group() -> tuple[str, str]:
+    """The object id and display name of the standing Entra security group made each workspace's
+    Entra admin (module doc, "Admission"). Both are required: a run without them cannot admit the
+    CI principal, so a missing one fails the lane by name."""
+    missing = [
+        name
+        for name in ("SYNAPSE_CI_ADMIN_GROUP_ID", "SYNAPSE_CI_ADMIN_GROUP_NAME")
+        if not os.environ.get(name)
+    ]
+    if missing:
+        raise RuntimeError(
+            f"the Synapse lane needs {' and '.join(missing)} (the Entra group made each "
+            "workspace's Entra admin; GitHub Actions repository variables of the same names)"
+        )
+    return os.environ["SYNAPSE_CI_ADMIN_GROUP_ID"], os.environ["SYNAPSE_CI_ADMIN_GROUP_NAME"]
+
+
+def _set_entra_admin(workspace: str, resource_group: str, group_id: str, group_name: str) -> None:
+    """Make the group the workspace's Entra admin, admitting its members, provisa-ci among them,
+    at the serverless SQL endpoint."""
+    _az(
+        "synapse", "sql", "ad-admin", "create",
+        "--workspace-name", workspace, "-g", resource_group,
+        "--object-id", group_id, "--display-name", group_name, "-o", "none",
+    )  # fmt: skip
 
 
 def _provision() -> tuple[dict[str, str], str, str, str]:
@@ -515,7 +472,8 @@ def _provision() -> tuple[dict[str, str], str, str, str]:
 
     _register_provider()
     location = _resolve_location()
-    user_oid, principal_type, principal_name, sql_admin_id = _signed_in_principal()
+    group_id, group_name = _admin_group()
+    user_oid, principal_type = _signed_in_principal()
     sql_password = _sql_password()
 
     lane = {"resource_group": resource_group, "workspace": workspace, "storage": storage}
@@ -651,25 +609,10 @@ def _provision() -> tuple[dict[str, str], str, str, str]:
             "-o",
             "none",
         )
-        # The serverless SQL endpoint admits Azure AD logins only for its AD admin and the logins
-        # that admin creates; a service principal that created the workspace is not made its admin
-        # ("Login failed for user '<token-identified principal>'"), so it is set explicitly.
-        _az(
-            "synapse",
-            "sql",
-            "ad-admin",
-            "create",
-            "--workspace-name",
-            workspace,
-            "-g",
-            resource_group,
-            "--display-name",
-            principal_name,
-            "--object-id",
-            sql_admin_id,
-            "-o",
-            "none",
-        )
+        # The serverless SQL endpoint admits Entra logins only for its Entra admin and the logins
+        # that admin creates; a service principal that created the workspace is not admitted, so
+        # the CI group it is a member of is made the admin.
+        _set_entra_admin(workspace, resource_group, group_id, group_name)
         msi = _az(
             "synapse",
             "workspace",
@@ -703,10 +646,7 @@ def _provision() -> tuple[dict[str, str], str, str, str]:
         sql_server = f"{workspace}-ondemand.sql.azuresynapse.net"
         adls_url = f"https://{storage}.dfs.core.windows.net/{_FILESYSTEM}/{_PARQUET_PATH}"
         try:
-            if principal_type == "ServicePrincipal":
-                _admit_service_principal(sql_server, sql_password, principal_name, sql_admin_id)
-            else:
-                _create_database(sql_server)
+            _create_database(sql_server)
         except Exception as exc:
             if "(18456)" not in str(exc):
                 raise
@@ -714,7 +654,7 @@ def _provision() -> tuple[dict[str, str], str, str, str]:
             # reaching the endpoint (warehouse run 37806460400: twenty refusals over 300 s). Say
             # who the workspace's admin is recorded as and who the token says is logging in.
             raise AssertionError(
-                _who_is_refused(workspace, resource_group, sql_admin_id, sql_server, sql_password)
+                _who_is_refused(workspace, resource_group, group_id, sql_server, sql_password)
             ) from exc
         _wait_for_openrowset(sql_server, adls_url)
         print(f"== synapse lane ready: {sql_server} ==", flush=True)
