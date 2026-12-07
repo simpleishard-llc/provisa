@@ -3335,6 +3335,16 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
 
     _rt = state._active_runtime()
 
+    # REQ-1914: the ``model`` and ``build`` stamps this copy is loaded at are the env's own, read
+    # from its schema BEFORE its model, as a full build reads them (_rebuild_schemas_impl): each
+    # schema keeps its own stamps (config_stamp), so PROD's are not the env's. Recorded with
+    # PROD's model stamp and no build stamp, the config watcher found every cloned env behind its
+    # stored stamps and rebuilt it in full a moment after the sandbox opened (REQ-2006).
+    from provisa.core import config_stamp as _config_stamp
+
+    assert state.model_db is not None
+    _stamps = await _config_stamp.read(state.model_db)
+
     # --- Read env-specific source data from this env's model DB ---
     # runtime_sources is NOT safe to copy from PROD: for test_synthetic envs the source row
     # carries an env-specific synthetic store path that differs from PROD's SQLite path.
@@ -3469,8 +3479,9 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     )
     _rt.source_binding_env = env_source_binding_env
     _rt.runtime_sources = env_runtime_sources
-    # REQ-1914: carry the same model stamp as PROD (same model).
-    _rt.model_stamp = prod_rt.model_stamp
+    # REQ-1914: the env's own stamps, read above before its model.
+    _rt.model_stamp = _stamps[_config_stamp.MODEL]
+    _rt.build_stamp = _stamps[_config_stamp.BUILD]
 
     # --- Schema versioning ---
     with _schema_version_guard:
