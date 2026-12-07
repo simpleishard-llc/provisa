@@ -22,6 +22,7 @@ import {
   findOperation,
   hasParam,
   parseCall,
+  revealOperation,
   setParam,
   shownOperation,
   typeInto,
@@ -162,8 +163,13 @@ export function OpenApiPage() {
         const doc = iframeRef.current?.contentDocument;
         if (!doc) return;
 
-        await waitFor(() => !!findOperation(doc, method, path), DOCS_WAIT_MS);
-        const block = findOperation(doc, method, path);
+        // The document is rendered once its tags are (each collapsed until opened), or once the
+        // operation itself is.
+        await waitFor(
+          () => !!doc.querySelector(".opblock-tag[data-tag]") || !!findOperation(doc, method, path),
+          DOCS_WAIT_MS,
+        );
+        const block = await revealOperation(doc, method, path, waitFor);
         if (!block) {
           setDriveError(`the docs have no operation ${named}`);
           return;

@@ -97,4 +97,46 @@ describe("persisted Apollo cache (IndexedDB)", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("a write sent marks the snapshot stale at once, and the mark outlives the page (#98)", async () => {
+    const { CACHE_VERSION, client } = await loadClientModule();
+    await idbSet(CACHE_KEY, { version: CACHE_VERSION, data: SNAPSHOT });
+    let answer: (r: Response) => void = () => {};
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => new Promise<Response>((resolve) => (answer = resolve))),
+    );
+    try {
+      const save = gql`
+        mutation Save {
+          save
+        }
+      `;
+      const sent = lastValueFrom(ApolloLink.execute(client.link, { query: save }, { client }));
+      // Before the answer: a navigation now must not restore the model from before the write.
+      await vi.waitFor(() => expect(localStorage.getItem("apollo-cache-stale")).toBe("1"));
+      await vi.waitFor(async () => expect(await idbGet(CACHE_KEY)).toBeUndefined());
+      answer(
+        new Response(JSON.stringify({ data: { save: true } }), {
+          headers: { "content-type": "application/json" },
+        }),
+      );
+      await sent;
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("a snapshot saved before a write's refetch landed is not restored", async () => {
+    const { CACHE_VERSION } = await import("../apolloClient");
+    await idbSet(CACHE_KEY, { version: CACHE_VERSION, data: SNAPSHOT });
+    localStorage.setItem("apollo-cache-stale", "1");
+
+    const { cacheRestored, client } = await loadClientModule();
+    await cacheRestored;
+
+    expect(client.cache.extract()).toEqual({});
+    expect(await idbGet(CACHE_KEY)).toBeUndefined();
+    expect(localStorage.getItem("apollo-cache-stale")).toBeNull();
+  });
 });

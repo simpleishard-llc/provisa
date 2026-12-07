@@ -9,12 +9,17 @@ import { test, expect, BACKEND_URL } from "./coverage";
 import { scopedStorageKey } from "./storageScope";
 
 type CyBox = { x1: number; y1: number; x2: number; y2: number };
-type CyNode = { id: () => string; length: number; renderedBoundingBox: () => CyBox };
+type CyBoxOptions = { includeLabels: boolean; includeOverlays: boolean };
+type CyNode = {
+  id: () => string;
+  length: number;
+  renderedBoundingBox: (options: CyBoxOptions) => CyBox;
+};
 type CyInstance = {
   nodes: () => CyNode[];
   $id: (id: string) => {
     renderedPosition: () => { x: number; y: number };
-    renderedBoundingBox: () => CyBox;
+    renderedBoundingBox: (options: CyBoxOptions) => CyBox;
     length: number;
   };
 };
@@ -95,21 +100,31 @@ test("show children for two nodes keeps both visible", async ({ page }) => {
             const cy = (window as unknown as Record<string, unknown>).__cy as CyInstance;
             const node = cy.$id(id);
             if (node.length === 0) return null;
-            const own = node.renderedBoundingBox();
+            // The node's body, not its label: a label takes no clicks.
+            const body = { includeLabels: false, includeOverlays: false };
+            const own = node.renderedBoundingBox(body);
             const others = cy
               .nodes()
               .filter((n) => n.id() !== id)
-              .map((n) => n.renderedBoundingBox());
-            const steps = 8;
-            for (let i = 1; i < steps; i += 1) {
-              for (let j = 1; j < steps; j += 1) {
-                const x = own.x1 + ((own.x2 - own.x1) * i) / steps;
-                const y = own.y1 + ((own.y2 - own.y1) * j) / steps;
-                const covered = others.some(
-                  (b) => x >= b.x1 && x <= b.x2 && y >= b.y1 && y <= b.y2,
-                );
-                if (!covered) return { x, y };
+              .map((n) => n.renderedBoundingBox(body));
+            const cx = (own.x1 + own.x2) / 2;
+            const cy0 = (own.y1 + own.y2) / 2;
+            const rx = (own.x2 - own.x1) / 2;
+            const ry = (own.y2 - own.y1) / 2;
+            // Points of the body (the ellipse inside its box, which a round node fills), the
+            // centre first, then rings outward.
+            const points = [{ x: cx, y: cy0 }];
+            for (const r of [0.25, 0.5, 0.7]) {
+              for (let k = 0; k < 12; k += 1) {
+                const a = (k * Math.PI) / 6;
+                points.push({ x: cx + r * rx * Math.cos(a), y: cy0 + r * ry * Math.sin(a) });
               }
+            }
+            for (const p of points) {
+              const covered = others.some(
+                (b) => p.x >= b.x1 && p.x <= b.x2 && p.y >= b.y1 && p.y <= b.y2,
+              );
+              if (!covered) return p;
             }
             return null;
           }, nodeId);
