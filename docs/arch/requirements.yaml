@@ -97786,7 +97786,15 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     is written in RDF as the Provisa predicate https://provisa.dev/ns#calculationMethod on the term, and
     in an Ossie document as a calculation_methods list in its ai_context, as kept statements are carried.
     An import maps that predicate and that list onto the method; annotations of other vocabularies are not
-    read as a method.'
+    read as a method. (Amended 2026-12-07, maintainer, THE MEASURE ROLE; extends REQ-2141 roles:) A term
+    grounded by a metric is a Measure, the fourth role beside Class (tables), Property (columns) and Concept
+    (nothing): a fact about a set of instances, not about one. Its links are derived, never stored: measures,
+    to the classes of the tables the metric''s expression reads (metric_reference_tables), and by, to the
+    classes of its dimensions. A draft Measure term is provisional coverage; a metric naming no term is
+    uncovered in Context Health''s metrics count. On ontology export a Measure is a skos:Concept with its
+    calculation method and its measures and by links as Provisa predicates (provisa:measures, provisa:by),
+    never an OWL property, since OWL cannot state an aggregate. The role badge, the term editor and the
+    ontology graph show Measure as they show the other roles.'
   scenario: |
     Given a glossary term "net revenue" with a calculation method
     And a computed column grounded in that term whose formula reads a masked column
