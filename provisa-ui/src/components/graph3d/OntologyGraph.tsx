@@ -243,6 +243,9 @@ export function OntologySnippet({
   const { t } = useTranslation();
   const { ref, seen } = useInView<HTMLDivElement>();
   const { read, drawn, query } = useOntology(preset, seen);
+  // REQ-1723, REQ-2143 (amended 2026-12-07): the navbar's checked domains bound a term's graph
+  // expanded, the rest of the model included, as they do the Ontology page's.
+  const within = useViewDomains();
   const [open, setOpen] = useState(false);
   // Each snippet remembers its own 2D/3D choice, apart from the whole ontology's settings.
   const settingsKey = useMemo(
@@ -295,6 +298,7 @@ export function OntologySnippet({
           : {
               preset: WHOLE,
               home: termGraph(preset),
+              within,
               layers: snippetLayers(preset),
               settingsKey: TERM_GRAPH_SETTINGS,
             })}
