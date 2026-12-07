@@ -14,7 +14,9 @@
 // exclusions; references, edges) at 1280 and 1900 wide, with
 // nothing pushing the page wider than the window. The entity, its references and the entity graph
 // are the routes' answers, so the panel shows every section whatever the backend holds. REQ-2372: the
-// edit form's common-name threshold sits beside the fuzzy-match threshold at both widths.
+// edit form's common-name threshold sits beside the fuzzy-match threshold at both widths. REQ-2281
+// (amended 2026-12-07): the Sources tab lists the attributes from the term, and the edit form
+// holds each attribute's survivorship rule.
 
 import { test, expect } from "./coverage";
 
@@ -69,6 +71,18 @@ const grounding = (s: ReturnType<typeof source>) => ({
 const DETAIL = {
   ...PARTY,
   can_edit: true,
+  // REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): the attributes its term's Classes
+  // give it, each with its rule.
+  attributes: [
+    {
+      attribute: "tier",
+      survivorship: "most_complete",
+      columns: [
+        { domain_id: "crm", table_id: 1, table_name: "customers", column_name: "tier", term_id: 7 },
+      ],
+      hidden_columns: 0,
+    },
+  ],
   groundings: PARTY.sources.map(grounding),
   hidden_groundings: 1,
   aliases: [
@@ -166,7 +180,7 @@ for (const width of [1280, 1900]) {
     // Each tab holds its own sections; each is laid out at this width.
     const TABS: [string, number, string][] = [
       ["overview", 1, "entity-read-party"],
-      ["sources", 2, "entity-grounding-1.email"],
+      ["sources", 3, "entity-attribute-tier"],
       ["matching", 3, "entity-alias-form"],
       ["references", 2, "entity-edge-rel-9"],
     ];
@@ -187,6 +201,7 @@ for (const width of [1280, 1900]) {
     await expect(page.getByTestId("entity-canonical-list")).toContainText(
       "crm.customers.full_name",
     );
+    await expect(page.getByTestId("entity-grounding-1.email")).toBeVisible();
     await panel.getByTestId("entity-tab-references").click();
     await expect(page.getByTestId("entity-references-crm")).toBeVisible();
     await expect(page.getByTestId("entity-edge-rel-9")).toContainText("EMPLOYS");
@@ -197,6 +212,7 @@ for (const width of [1280, 1900]) {
     await expect(threshold).toBeVisible();
     await expect(threshold).toHaveValue("0.02");
     await expect(page.getByTestId("entity-fuzzy-threshold")).toBeVisible();
+    await expect(page.getByTestId("entity-edit-attribute-survivorship-tier")).toBeVisible();
     await testInfo.attach(`entities-edit-form-${width}.png`, {
       body: await page.screenshot({ fullPage: false }),
       contentType: "image/png",

@@ -112,9 +112,8 @@ async def test_an_integer_key_takes_no_other_role(control_plane):
                 conn,
                 table_id,
                 "id",
-                role="attribute",
-                key_space="id",
-                survivorship="most_complete",
+                role="identifier",
+                key_space="inquiry_number",
                 by="steward",
             )
         assert refused.value.code == "entity.integer_key"
@@ -122,7 +121,7 @@ async def test_an_integer_key_takes_no_other_role(control_plane):
 
 async def test_an_authoritative_key_has_no_key_space(control_plane):
     with pytest.raises(EntityRefused) as refused:
-        groundings.check_role(KEY_ROLE, "inquiry", None)
+        groundings.check_role(KEY_ROLE, "inquiry")
     assert refused.value.code == "entity.bad_key_space"
 
 

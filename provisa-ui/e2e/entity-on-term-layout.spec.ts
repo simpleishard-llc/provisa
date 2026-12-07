@@ -44,6 +44,8 @@ const PARTY = {
 const DETAIL = {
   ...PARTY,
   can_edit: true,
+  // REQ-2281 (amended 2026-12-07): a term grounding no table gives its entity no attributes.
+  attributes: [],
   groundings: [],
   hidden_groundings: 0,
   kinds: [],

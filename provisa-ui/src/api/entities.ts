@@ -63,14 +63,16 @@ export const GROUNDING_ROLES = ["name", "identifier", "alias", "key"] as const;
 export type GroundingRole = (typeof GROUNDING_ROLES)[number];
 
 /** A source feeding an entity, in a domain the caller reaches: a confirmed grounding, or
- * (REQ-2281 amended 2026-12-07) an attribute derived from its term, role ``attribute``. */
+ * (REQ-2281 amended 2026-12-07) an attribute derived from its term, role ``attribute``, or a
+ * table an identity relationship joins to its sources by a foreign identifier of its Class, role
+ * ``locator``. */
 export interface EntitySource {
   domain_id: string;
   table_id: number;
   table_name: string;
   column_name: string;
   term_id: number;
-  role: GroundingRole | "attribute";
+  role: GroundingRole | "attribute" | "locator";
   /** An identifier's kind, an attribute's name. */
   key_space: string | null;
   /** An attribute's survivorship rule; null for a grounding. */

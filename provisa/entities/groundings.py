@@ -76,6 +76,7 @@ from provisa.core.repositories.glossary import inferred_key, table_key
 from provisa.entities.model import (
     ATTRIBUTE_ROLE,
     KEY_ROLE,
+    LOCATOR_ROLE,
     MATCHED_ROLES,
     RETIRED_ROLE,
     ROLES,
@@ -811,10 +812,86 @@ async def _attribute_sources(
     ]
 
 
+async def _identity_sources(conn: "Connection", closure: set[int], held: set[int]) -> list[dict]:
+    """REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): each table outside ``held`` (an
+    entity's source tables, and each table this adds) whose column an identity relationship joins
+    to a column of one of them, where that column holds a ref to a term of the entity's kind-of
+    ``closure``: a foreign identifier of its Class, as billing's customer_id is the customer's,
+    reached through IS_CUSTOMER. As a source row: role :data:`LOCATOR_ROLE`, the term its column
+    holds, its table's registration. Its rows are located by the relationship alone
+    (:func:`row_locators`) and observe no value of their own."""
+    rels = await _column_relationships(conn, RelationKind.identity)
+    held = set(held)
+    joined: dict[tuple[int, str], int] = {}
+    grew = True
+    while grew:
+        grew = False
+        for rel in rels:
+            for (t, col), other in (
+                ((rel["source_table_id"], rel["source_column"]), rel["target_table_id"]),
+                ((rel["target_table_id"], rel["target_column"]), rel["source_table_id"]),
+            ):
+                if other not in held or t in held:
+                    continue
+                term = await _grounded_term(conn, t, col)
+                if term is None or term not in closure:
+                    continue
+                joined[(t, col)] = term
+                held.add(t)
+                grew = True
+    if not joined:
+        return []
+    tables = {
+        r.id: r
+        for r in (
+            await conn.execute_core(
+                select(
+                    registered_tables.c.id,
+                    registered_tables.c.table_name,
+                    registered_tables.c.domain_id,
+                    registered_tables.c.source_id,
+                    registered_tables.c.schema_name,
+                    registered_tables.c.watermark_column,
+                ).where(registered_tables.c.id.in_({t for t, _ in joined}))
+            )
+        ).fetchall()
+    }
+    out: list[dict] = []
+    for (t, col), term in sorted(joined.items()):
+        data_type = (
+            await conn.execute_core(
+                select(table_columns.c.data_type).where(
+                    (table_columns.c.table_id == t) & (table_columns.c.column_name == col)
+                )
+            )
+        ).scalar_one()
+        out.append(
+            {
+                "term_id": term,
+                "table_id": t,
+                "table_name": tables[t].table_name,
+                "domain_id": tables[t].domain_id,
+                "source_id": tables[t].source_id,
+                "schema_name": tables[t].schema_name,
+                "watermark_column": tables[t].watermark_column,
+                "column_name": col,
+                "data_type": data_type,
+                "role": LOCATOR_ROLE,
+                "key_space": None,
+                "survivorship": None,
+                "separator": None,
+                "text_array": False,
+            }
+        )
+    return out
+
+
 async def entity_sources(conn: "Connection", name: str | None = None) -> list[dict]:
     """Every source feeding an entity in service (entity ``name``, or every one): each confirmed
     grounding and (REQ-2281 amended 2026-12-07, ATTRIBUTES FROM THE TERM) each attribute
-    (:func:`entity_attributes`, role ``attribute``). Each with its entity, the term it grounds (an
+    (:func:`entity_attributes`, role ``attribute``), and each table an identity relationship joins
+    to them by a foreign identifier of its Class (:func:`_identity_sources`, role ``locator``).
+    Each with its entity, the term it grounds (an
     attribute: the term naming it), its table's id, registered name, source, schema and domain,
     the column that dates its rows, its column and its role, key space (an identifier's kind, an
     attribute's name) and an attribute's survivorship rule, its table's key columns
@@ -834,8 +911,10 @@ async def entity_sources(conn: "Connection", name: str | None = None) -> list[di
         confirmed = await _confirmed(conn, e.term_id)
         attributes = await _attribute_sources(conn, e.term_id, e.attribute_survivorship)
         closure = set(await kind_of_closure(conn, e.term_id))
-        keys = await table_keys(conn, sorted({g["table_id"] for g in [*confirmed, *attributes]}))
-        keyed = [g for g in [*confirmed, *attributes] if keys[g["table_id"]]]
+        held = [*confirmed, *attributes]
+        held += await _identity_sources(conn, closure, {g["table_id"] for g in held})
+        keys = await table_keys(conn, sorted({g["table_id"] for g in held}))
+        keyed = [g for g in held if keys[g["table_id"]]]
         locators = await row_locators(conn, keyed)
         for g in keyed:
             out.append(
@@ -858,7 +937,8 @@ async def entity_sources(conn: "Connection", name: str | None = None) -> list[di
                     "key_columns": keys[g["table_id"]],
                     "locators": locators.get(g["table_id"], ()),
                     # REQ-2281 (amended 2026-12-04): a Property the entity owns, not of its closure.
-                    "owned": g["role"] != ATTRIBUTE_ROLE and g["term_id"] not in closure,
+                    "owned": g["role"] not in (ATTRIBUTE_ROLE, LOCATOR_ROLE)
+                    and g["term_id"] not in closure,
                 }
             )
     return out

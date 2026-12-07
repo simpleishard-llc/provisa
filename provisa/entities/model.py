@@ -48,6 +48,7 @@ from provisa.entities.normalize import IDENTIFIER_KIND_RULES, NAME_RULES
 
 __all__ = [
     "ATTRIBUTE_ROLE",
+    "LOCATOR_ROLE",
     "DEFAULT_BLOCK_SIZE_LIMIT",
     "DISCLOSURES",
     "ENTITIES_DOMAIN_ID",
@@ -99,6 +100,14 @@ RETIRED_ROLE = "surrogate"
 #: The roles a grounding stored before an amendment may hold that no grounding takes now: the
 #: surrogate (amended 2026-12-02) and the attribute (amended 2026-12-07). V1 rewrites no stored row.
 SUPERSEDED_ROLES: frozenset[str] = frozenset({RETIRED_ROLE, ATTRIBUTE_ROLE})
+
+#: REQ-2281 (amended 2026-12-02): the observation role of a row locator -- a value of a column
+#: through which an identity relationship joins its rows to another source's. No grounding role:
+#: it joins rows and is never an entity value, a link or a hub row's value. A source of this role
+#: (amended 2026-12-07, ATTRIBUTES FROM THE TERM) is a table an identity relationship joins to the
+#: entity's sources by a foreign identifier of its Class, such as billing's customer_id reached
+#: through IS_CUSTOMER: its rows are located by that relationship alone.
+LOCATOR_ROLE = "locator"
 #: The roles whose values are the entity's own: a term becomes an entity only with a grounding in
 #: one of them whose column is text (amended 2026-12-02).
 MATCHED_ROLES: frozenset[str] = frozenset({"name", "identifier"})

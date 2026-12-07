@@ -131,7 +131,7 @@ from sqlglot import exp
 
 from provisa.compiler.naming import entity_stage_name
 from provisa.entities.blocking import effective_keys
-from provisa.entities.model import KEY_ROLE, Entity, EntityRefused
+from provisa.entities.model import KEY_ROLE, LOCATOR_ROLE, Entity, EntityRefused
 from provisa.entities.normalize import effective_rules, normalize_expr
 from provisa.entities.sql_tree import (
     add_column,
@@ -353,10 +353,8 @@ WEIGHT_COLUMNS: tuple[tuple[str, str], ...] = (
     ("merges", "BOOLEAN"),
 )
 
-#: REQ-2281 (amended 2026-12-02): the observation role of a row locator -- a value of a column
-#: through which an identity relationship joins its rows to another source's. No grounding role:
-#: it joins rows and is never an entity value, a link or a hub row's value.
-LOCATOR = "locator"
+#: REQ-2281 (amended 2026-12-02): the observation role of a row locator (:data:`LOCATOR_ROLE`).
+LOCATOR = LOCATOR_ROLE
 
 #: REQ-2374: a block of an entity's rows past its block size limit, never compared: its key as
 #: declared, its value, how many rows it holds and the limit it passed.
@@ -617,6 +615,8 @@ def _table_observations(entity: Entity, groundings: list[Grounding]) -> exp.Sele
             _negative(entity, g, col("raw_value")),
         )
         for g in sorted(groundings, key=lambda g: (g.column_name, g.role))
+        # A locator source's column is observed as its locator, below.
+        if g.role != LOCATOR
     ]
     # A row locator's value is compared as its text alone: equal values in one space are one row.
     parts.extend(
@@ -1783,6 +1783,11 @@ class Resolution:
             *self._final_labels(),
             create_as(self._t("row"), self._rows()),
         ]
+        # REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): a locator source's row is
+        # linked by its foreign identifier, the one value it observes (billing's customer_id).
+        located = [
+            lit(f"{g.table_name}.{g.column_name}") for g in self.groundings if g.role == LOCATOR
+        ]
         linked: exp.Query = query(
             _cs(
                 "o.entity",
@@ -1806,7 +1811,12 @@ class Resolution:
             ),
             self._t("obs", "o"),
             joins=[join(self._t("row", "r"), _by(("r.row_key", "o.row_key")))],
-            where=neq(c("o.role"), lit(LOCATOR)),
+            where=or_all(
+                [
+                    neq(c("o.role"), lit(LOCATOR)),
+                    *([in_values(c("o.source_ref"), located)] if located else []),
+                ]
+            ),
         )
         withheld = _not_withheld(self.exclusions)
         if withheld:

@@ -77,16 +77,16 @@ def test_a_text_alias_column_is_read_one_alias_per_value(dialect):
 
 
 def test_the_alias_role_takes_no_key_space_and_a_separator_only_for_itself():
-    check_role("alias", None, None, ";")
-    check_role("alias", None, None, None)
+    check_role("alias", None, ";")
+    check_role("alias", None, None)
     with pytest.raises(EntityRefused) as refused:
-        check_role("alias", "lei", None, None)
+        check_role("alias", "lei", None)
     assert refused.value.code == "entity.bad_key_space"
     with pytest.raises(EntityRefused) as refused:
-        check_role("name", None, None, ";")
+        check_role("name", None, ";")
     assert refused.value.code == "entity.separator_without_alias"
     with pytest.raises(EntityRefused) as refused:
-        check_role("alias", None, None, "")
+        check_role("alias", None, "")
     assert refused.value.code == "entity.empty_separator"
 
 

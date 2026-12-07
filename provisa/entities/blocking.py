@@ -51,6 +51,8 @@ ROLE_DEFAULTS: dict[str, tuple[str, ...]] = {
     "alias": (),
     # REQ-2281 (amended 2026-12-03): an authoritative key is never compared, so it blocks nothing.
     "key": (),
+    # REQ-2281 (amended 2026-12-07): a locator source's rows join by their relationship alone.
+    "locator": (),
 }
 
 _NAME_KEYS: frozenset[str] = frozenset({"phonetic", "first_token", "last_token"})
