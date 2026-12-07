@@ -424,9 +424,6 @@ expected:
   tests.pool.test_pool_null_async::test_configure[asyncio]: assertionerror-assert-2
   tests.pool.test_pool_null_async::test_intrans_rollback[asyncio]: psycopg-errors-featurenotsupported-create-table
   tests.pq.test_async::test_send_describe_portal: assertionerror-b-error-portal-does-not-exist
-  tests.pq.test_async::test_send_prepared_binary_in: assertionerror-assert-n-execstatus-tuples-ok-n
-  tests.pq.test_async::test_send_prepared_binary_out[0-\x666f6f00626172]: assertionerror-assert-n-execstatus-tuples-ok-n
-  tests.pq.test_async::test_send_prepared_binary_out[1-foo\x00bar]: assertionerror-assert-n-execstatus-tuples-ok-n
   tests.pq.test_async::test_send_query: assertionerror-assert-n-execstatus-tuples-ok-n
   tests.pq.test_async::test_send_query_compact_test: assert-n-n-2
   tests.pq.test_async::test_send_query_params: assertionerror-assert-n-execstatus-tuples-ok-n
@@ -438,12 +435,6 @@ expected:
   tests.pq.test_escaping::test_escape_string_1char[off]: assertionerror-assert-b-b
   tests.pq.test_exec::test_describe_portal: assertionerror-b-error-portal-does-not-exist
   tests.pq.test_exec::test_exec_params: assertionerror-assert-n-execstatus-tuples-ok-n
-  tests.pq.test_exec::test_exec_params_binary_in: assertionerror-assert-n-execstatus-tuples-ok-n
-  tests.pq.test_exec::test_exec_params_binary_out[0-\x666f6f00626172]: assertionerror-assert-n-execstatus-tuples-ok-n
-  tests.pq.test_exec::test_exec_params_binary_out[1-foo\x00bar]: assertionerror-assert-n-execstatus-tuples-ok-n
-  tests.pq.test_exec::test_exec_prepared_binary_in: assertionerror-assert-n-execstatus-tuples-ok-n
-  tests.pq.test_exec::test_exec_prepared_binary_out[0-\x666f6f00626172]: assertionerror-assert-n-execstatus-tuples-ok-n
-  tests.pq.test_exec::test_exec_prepared_binary_out[1-foo\x00bar]: assertionerror-assert-n-execstatus-tuples-ok-n
   tests.pq.test_misc::test_error_message_encoding: assert-in
   tests.pq.test_pgconn::test_cancel_conn_blocking: failed-timeout-n-0s
   tests.pq.test_pgconn::test_cancel_conn_nonblocking: failed-timeout-n-0s
@@ -1276,8 +1267,6 @@ expected:
   tests.test_cursor_server::test_description[asyncio-ServerCursor]: psycopg-errors-invalidcursorname-portal-does-not
   tests.test_cursor_server::test_execute_binary[asyncio-RawServerCursor]: psycopg-errors-invalidcursorname-portal-does-not
   tests.test_cursor_server::test_execute_binary[asyncio-ServerCursor]: psycopg-errors-invalidcursorname-portal-does-not
-  tests.test_cursor_server::test_execute_error[asyncio-RawServerCursor-]: psycopg-errors-internalerror-invalid-expression
-  tests.test_cursor_server::test_execute_error[asyncio-ServerCursor-]: psycopg-errors-internalerror-invalid-expression
   tests.test_cursor_server::test_execute_reuse[asyncio-RawServerCursor]: psycopg-errors-syntaxerror-invalid-input-error-v
   tests.test_cursor_server::test_execute_reuse[asyncio-ServerCursor]: psycopg-errors-syntaxerror-invalid-input-error-v
   tests.test_cursor_server::test_fetchall[asyncio-RawServerCursor]: psycopg-errors-syntaxerror-invalid-input-error-v
@@ -1356,8 +1345,6 @@ expected:
   tests.test_cursor_server_async::test_description[asyncio-AsyncServerCursor]: psycopg-errors-invalidcursorname-portal-does-not
   tests.test_cursor_server_async::test_execute_binary[asyncio-AsyncRawServerCursor]: psycopg-errors-invalidcursorname-portal-does-not
   tests.test_cursor_server_async::test_execute_binary[asyncio-AsyncServerCursor]: psycopg-errors-invalidcursorname-portal-does-not
-  tests.test_cursor_server_async::test_execute_error[asyncio-AsyncRawServerCursor-]: psycopg-errors-internalerror-invalid-expression
-  tests.test_cursor_server_async::test_execute_error[asyncio-AsyncServerCursor-]: psycopg-errors-internalerror-invalid-expression
   tests.test_cursor_server_async::test_execute_reuse[asyncio-AsyncRawServerCursor]: psycopg-errors-syntaxerror-invalid-input-error-v
   tests.test_cursor_server_async::test_execute_reuse[asyncio-AsyncServerCursor]: psycopg-errors-syntaxerror-invalid-input-error-v
   tests.test_cursor_server_async::test_fetchall[asyncio-AsyncRawServerCursor]: psycopg-errors-syntaxerror-invalid-input-error-v
