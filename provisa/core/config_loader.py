@@ -1605,11 +1605,14 @@ async def _declared_term_id(conn: "Connection", term: GlossaryTermConfig) -> int
 
 
 async def _declare_class_terms(conn: "Connection", config: ProvisaConfig) -> None:
-    declared = [t for t in config.tables if t.class_term is not None]
-    if not declared:
-        return
-    for table in declared:
-        assert table.class_term is not None
+    """The class terms the config declares, settled together (REQ-2141 amended 2026-12-07): a
+    term is checked against every table the config grounds in it, whatever their order in the
+    file (glossary_repo.declare_class_terms)."""
+    groundings: dict[int, int] = {}
+    declaring: dict[str, list[str]] = {}  # each class term's name -> the tables declaring it
+    for table in config.tables:
+        if table.class_term is None:
+            continue
         address = f"{table.source_id}.{table.schema_name}.{table.table_name}"
         # REQ-1844: every term name in the catalog is lowercase. REQ-1591: the class term is
         # found from the table's domain, since a name is unique only within a domain.
@@ -1630,14 +1633,17 @@ async def _declare_class_terms(conn: "Connection", config: ProvisaConfig) -> Non
             )
         ).fetchone()
         assert row is not None, f"table {address} was upserted by this load"
-        try:
-            await glossary_repo.declare_class_term(conn, row.id, class_term_id)
-        except (
-            glossary_repo.TableHasNoPrimaryKey,
-            glossary_repo.TermIsProperty,
-            TableInIdentity,
-        ) as exc:
-            raise ValueError(f"table {address} cannot have a class term: {exc}") from exc
+        groundings[row.id] = class_term_id
+        declaring.setdefault(name, []).append(address)
+    if not groundings:
+        return
+    try:
+        await glossary_repo.declare_class_terms(conn, groundings)
+    except glossary_repo.TermIsProperty as exc:
+        tables = ", ".join(declaring[exc.term])
+        raise ValueError(f"table {tables} cannot have a class term: {exc}") from exc
+    except (glossary_repo.TableHasNoPrimaryKey, TableInIdentity) as exc:
+        raise ValueError(f"table {exc.table} cannot have a class term: {exc}") from exc
 
 
 async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-1266, REQ-1919
