@@ -194,7 +194,7 @@ export function GroundingRolesFields({
               />
             )}
             {choice !== null && choice.role === "alias" && g.text_array && (
-              <FormField size="medium" help={t("groundingRoles.aliasListHelp")}>
+              <FormField size="medium" help={t("groundingRoles.aliasListHelp")} docs="ontology/#alias-columns">
                 <TextInput
                   label={t("groundingRoles.aliasReadAs")}
                   value={t("groundingRoles.aliasList")}
@@ -205,7 +205,7 @@ export function GroundingRolesFields({
               </FormField>
             )}
             {choice !== null && choice.role === "alias" && !g.text_array && (
-              <FormField size="short" help={t("groundingRoles.separatorHelp")}>
+              <FormField size="short" help={t("groundingRoles.separatorHelp")} docs="ontology/#alias-columns">
                 <TextInput
                   label={t("groundingRoles.separatorLabel")}
                   placeholder={t("groundingRoles.separatorPlaceholder")}
