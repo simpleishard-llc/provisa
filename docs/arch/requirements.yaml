@@ -90625,8 +90625,10 @@ Then each unrestricted column appears as a ridge with its quantile marks and nul
     identifier tag (a soft identifier). A one-to-many relationship marks its target column the foreign key and its source
     column the key. A composite primary key is the primary key assigned to several columns; a primary key and an
     alternate key are two keys, not a composite. A relationship never adds a column to a table''s existing
-    primary key: pets.name, referenced while pets.id is the primary key, is an alternate key and pets.id the
-    primary key.' email columns
+    primary key. These keys are what registration derives; the operator may change any of them, and a key
+    or tag the operator or the config sets is kept over the derived one. A pet''s name is not unique: it
+    identifies a pet without being a unique identifier, so the demo declares pets.name with the identifier
+    tag, not an alternate key, and pets.id stays the primary key.' email columns
     When the curator opens the Ontology page
     Then Customer shows the Class badge, Email the Property badge and Party the Concept badge
     When Customer also grounds billing.accounts and no relationship between the two is marked same entity
