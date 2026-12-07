@@ -2,7 +2,6 @@
 ["provisa/compiler/view_expand.py", "parse_marked", "parse-text", 2, "ast-one-expression"],
 ["provisa/executor/direct.py", "execute_direct", "regex-read", 1, "ast-text-decisions"],
 ["provisa/executor/drivers/sqlalchemy_driver.py", "_writes", "parse-text", 1, "ast-pipeline-builders"],
-["provisa/executor/function_dispatch.py", "_exec_source_procedure", "fstring", 1, "ast-pipeline-builders"],
 ["provisa/executor/trino_flight.py", "render_param", "format", 2, "ast-pipeline-builders"],
 ["provisa/federation/backend.py", "TrinoBackend.prepare_region_ops", "fstring", 1, "ast-pipeline-builders"],
 ["provisa/federation/bigquery_connectors.py", "external_table_ddl", "concat", 1, "ast-pipeline-builders"],

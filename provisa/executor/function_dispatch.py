@@ -31,6 +31,7 @@ import re
 from typing import TYPE_CHECKING
 
 import grpc
+from sqlglot import exp
 from fastapi import HTTPException
 
 from provisa.api.errors import ApiError
@@ -569,6 +570,17 @@ def _reject_rowwise_external(fn: dict) -> None:
     )
 
 
+def source_procedure_call(fn: dict, arity: int) -> exp.Select:  # REQ-913
+    """``SELECT * FROM "<schema>"."<function>"($1, ..., $<arity>)`` as a PostgreSQL tree: the
+    statement a source procedure is called with, one parameter per value the call binds."""
+    call = exp.Anonymous(
+        this=exp.to_identifier(fn["function_name"], quoted=True),
+        expressions=[exp.Parameter(this=exp.Literal.number(i + 1)) for i in range(arity)],
+    )
+    table = exp.Table(this=call, db=exp.to_identifier(fn["schema_name"], quoted=True))
+    return exp.select(exp.Star()).from_(table)
+
+
 async def _exec_source_procedure(fn: dict, args: dict, state, _payload, _session) -> list[dict]:
     src_id = fn["source_id"]
     if not state.source_pools.has(src_id):
@@ -579,9 +591,10 @@ async def _exec_source_procedure(fn: dict, args: dict, state, _payload, _session
             source_id=src_id,
         )
     params = list(args.values())
-    placeholders = ", ".join(f"${i + 1}" for i in range(len(params)))
-    sql = f'SELECT * FROM "{fn["schema_name"]}"."{fn["function_name"]}"({placeholders})'
-    result = await state.source_pools.execute(src_id, sql, params)
+    pool = state.source_pools
+    # REQ-913: the call is a tree, written for the source's driver with its values.
+    statement = pool.bound(src_id, source_procedure_call(fn, len(params)), params)
+    result = await pool.execute(src_id, statement)
     from provisa.executor.serialize import result_records
 
     return result_records(result)

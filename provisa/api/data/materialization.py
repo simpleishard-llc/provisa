@@ -645,6 +645,16 @@ async def _mat_pipeline_table(
     )
 
 
+def tables_landed_direct(state, table_ids: Iterable[int], exec_tree: exp.Expr) -> list[dict]:
+    """REQ-2100: the tables of ``exec_tree`` (read, never changed: REQ-913) that
+    :func:`land_direct_reads` lands -- read DIRECT from their code, not attached by the engine.
+    Empty: it leaves the statement as it is."""
+    from provisa.codesource.attach import attached
+    from provisa.codesource.direct import direct_tables
+
+    return [t for t in direct_tables(state, table_ids, exec_tree) if not attached(state, t)]
+
+
 async def land_direct_reads(
     exec_tree: exp.Expr, params: list | None, state, table_ids: Iterable[int]
 ) -> tuple[exp.Expr, list | None]:
@@ -654,12 +664,10 @@ async def land_direct_reads(
     as a landed read's are, in place (REQ-913); and its parameters, renumbered with them."""
     from provisa.api_source.engine_cache import rewrite_all_from_cache
     from provisa.cache.values_cte import with_values_ctes
-    from provisa.codesource.attach import attached
-    from provisa.codesource.direct import direct_tables
     from provisa.compiler.nf_extractor import extract_nf_args, find_api_table_names
     from provisa.core.parameters import is_parameter
 
-    tables = [t for t in direct_tables(state, table_ids, exec_tree) if not attached(state, t)]
+    tables = tables_landed_direct(state, table_ids, exec_tree)
     if not tables:
         return exec_tree, params
     names = {c["column_name"] for t in tables for c in t["columns"] if is_parameter(c)}
