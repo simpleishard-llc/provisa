@@ -45,6 +45,10 @@ FAMILIES = ("text", "numeric")
 # The fewest non-null values a column must have had sampled for a share to suggest anything: a
 # share over a handful of values says nothing of the column.
 MIN_TESTED = 10
+# The free-text name kinds (REQ-2147, amended 2026-12-07): a person's name never repeats as a
+# category's values do, so none of them passes on a column its profile shows as a category
+# (provisa.profiler.run.name_kinds_off_categories).
+NAME_KINDS = frozenset({"first_name", "last_name", "full_name"})
 
 
 @dataclass(frozen=True)

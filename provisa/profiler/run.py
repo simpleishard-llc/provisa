@@ -679,6 +679,22 @@ async def read_classifications(
     return judged, [] if attempt is None else [attempt]
 
 
+def name_kinds_off_categories(
+    judged: list[ColumnClasses], agg: ProfileAggregates, low_cardinality_max: int
+) -> list[ColumnClasses]:
+    """``judged`` with no free-text name kind (:data:`classify.NAME_KINDS`) passing on a column the
+    profile shows as a category (REQ-2147, amended 2026-12-07; ``plausible.is_category``): a region
+    holding east, west and north, all of them also given names, keeps the kind its name gives it."""
+    categories = {c.spec.name for c in agg.columns if plausible.is_category(c, low_cardinality_max)}
+    out = []
+    for j in judged:
+        if j.column in categories:
+            kept = tuple(m for m in j.matches if m.kind.id not in classify.NAME_KINDS)
+            j = replace(j, judgement=replace(j.judgement, matches=kept))
+        out.append(j)
+    return out
+
+
 def suggestions_of(judged: list[ColumnClasses]) -> list[classifications.Suggestion]:
     """A suggestion per column and kind its sampled values matched."""
     return [
@@ -1005,6 +1021,7 @@ async def profile_table(
         judged, classification_attempts = await read_classifications(
             target, read, kinds, settings.classification_sample
         )
+        judged = name_kinds_off_categories(judged, read.agg, settings.low_cardinality_max)
         suggestions = suggestions_of(judged)
         classified_columns(results, judged)
         classified_plausible_types(results, suggestions, table_name, kinds)
