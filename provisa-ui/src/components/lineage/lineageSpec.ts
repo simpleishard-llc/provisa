@@ -69,6 +69,14 @@ export const TITLE_MAX_WIDTH = NODE_MAX_WIDTH + 2 * GROUP_PAD;
 export const boxTitle = (label: string) =>
   ellipsise(label, TITLE_MAX_WIDTH, (t) => groupMinWidth(t.toUpperCase()));
 
+/** REQ-2116: a box's drawn title. A native box's type label goes first when its title would be
+ *  cut, so the source and the native thing it reads keep the room; the hover card names it whole. */
+function drawnTitle(b: LineageBox): string {
+  const whole = boxTitle(b.label);
+  if (whole === b.label || !b.native) return whole;
+  return boxTitle(b.label.slice(`${b.native.typeLabel} · `.length));
+}
+
 /** A native box's source, as its card says it: the source's type and the address it is read from. */
 const nativeText = (b: LineageBox) =>
   b.native ? [b.native.typeLabel, ...b.native.lines].join(" · ") : "";
@@ -94,7 +102,7 @@ export function lineageSpec(
     }
     groups.push({
       id: b.id,
-      label: boxTitle(b.label),
+      label: drawnTitle(b),
       description: nativeText(b),
       // The hover card reads a name before the label (ProvisaGraph `said`): the title whole.
       data: { relation: b.relation ?? "", name: b.label },

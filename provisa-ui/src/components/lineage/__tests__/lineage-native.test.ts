@@ -248,7 +248,8 @@ describe("a native box is titled by its source and the native thing it reads", (
     const spec = lineageSpec(buildLineageModel(graph, undefined), words);
     const group = spec.groups!.find((g) => g.id === "rel:native:pet_store.users")!;
     expect(group.label.endsWith("…")).toBe(true);
-    expect(group.label.startsWith("SQLite · inquiries-sqlite · GET")).toBe(true);
+    // The type label gives way first: the source and the operation keep the room.
+    expect(group.label.startsWith("inquiries-sqlite · GET /v2/")).toBe(true);
     expect(groupMinWidth(group.label.toUpperCase())).toBeLessThanOrEqual(TITLE_MAX_WIDTH);
     expect(group.data?.name).toBe(`SQLite · ${long}`);
     // A title that fits is drawn whole.

@@ -160,7 +160,7 @@ describe("a native box's title", () => {
     const core = elk.cores[elk.cores.length - 1] as TitledCore;
     const box = core.getElementById("rel:native:pet_store.inquiries");
     const title = box.data("title") as string;
-    expect(title.startsWith("SQLITE · INQUIRIES-SQLITE · GET")).toBe(true);
+    expect(title.startsWith("INQUIRIES-SQLITE · GET /V2/")).toBe(true);
     expect(title.endsWith("…")).toBe(true);
     // A group's card sits at the pointer: the event carries where it is.
     act(() => box.emit({ type: "mouseover", renderedPosition: { x: 10, y: 10 } }));
