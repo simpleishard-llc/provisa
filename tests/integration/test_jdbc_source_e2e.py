@@ -43,16 +43,29 @@ async def test_a_postgresql_url_reads_lists_and_writes_in_its_chosen_dialect() -
     try:
         assert pool.dialect_for("gsql") == "postgres"
         assert pool.vector_capability("gsql") is None  # nothing is checked on connect
-        await pool.execute("gsql", f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE")
-        await pool.execute("gsql", f"CREATE SCHEMA {_SCHEMA}")
         await pool.execute(
-            "gsql", f"CREATE TABLE {_SCHEMA}.orders (id integer PRIMARY KEY, region text)"
+            "gsql", pool.bound("gsql", f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE", ())
+        )
+        await pool.execute("gsql", pool.bound("gsql", f"CREATE SCHEMA {_SCHEMA}", ()))
+        await pool.execute(
+            "gsql",
+            pool.bound(
+                "gsql", f"CREATE TABLE {_SCHEMA}.orders (id integer PRIMARY KEY, region text)", ()
+            ),
         )
         await pool.execute(
-            "gsql", f"INSERT INTO {_SCHEMA}.orders VALUES (1, 'east'), (2, 'west'), (3, 'east')"
+            "gsql",
+            pool.bound(
+                "gsql",
+                f"INSERT INTO {_SCHEMA}.orders VALUES (1, 'east'), (2, 'west'), (3, 'east')",
+                (),
+            ),
         )
         result = await pool.execute(
-            "gsql", f"SELECT id FROM {_SCHEMA}.orders WHERE region = $1 ORDER BY id", ["east"]
+            "gsql",
+            pool.bound(
+                "gsql", f"SELECT id FROM {_SCHEMA}.orders WHERE region = $1 ORDER BY id", ["east"]
+            ),
         )
         assert result.rows == [(1,), (3,)]
         driver = pool.get("gsql")
@@ -63,7 +76,9 @@ async def test_a_postgresql_url_reads_lists_and_writes_in_its_chosen_dialect() -
             ("region", "TEXT"),
         ]
     finally:
-        await pool.execute("gsql", f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE")
+        await pool.execute(
+            "gsql", pool.bound("gsql", f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE", ())
+        )
         await pool.close_all()
 
 

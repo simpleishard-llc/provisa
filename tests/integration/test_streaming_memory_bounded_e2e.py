@@ -126,8 +126,17 @@ class _DirectPools:
     def supports_stream(self, source_id: str) -> bool:
         return self._pool.supports_stream(source_id)
 
-    async def open_stream(self, source_id: str, sql: str, params: list | None = None):
-        return await self._pool.open_stream(source_id, sql, params)
+    async def open_stream(self, source_id: str, statement: Any):  # noqa: ANN401 -- a BoundStatement
+        return await self._pool.open_stream(source_id, statement)
+
+
+def _direct_statement():
+    """``_SQL`` written from its tree for the PostgreSQL DIRECT driver, as the DIRECT terminal
+    hands it over (REQ-913)."""
+    from provisa.executor.drivers.postgresql import PostgreSQLDriver
+    from tests.bound_statements import bound
+
+    return bound(_SQL, style=PostgreSQLDriver.bind_style)
 
 
 def _vm_bytes() -> int:
@@ -269,8 +278,7 @@ def _mem_worker(dsn: str, variant: str, q: "mp.Queue", cap: bool, trace_path: st
             stream = rt.execute_native_stream(
                 pools,
                 "src",
-                _SQL,
-                [],
+                _direct_statement(),
                 run=lambda c: asyncio.run_coroutine_threadsafe(c, loop).result(),
             )
             typed = _direct_typed_schema(stream.column_names, stream.column_types)
@@ -286,7 +294,7 @@ def _mem_worker(dsn: str, variant: str, q: "mp.Queue", cap: bool, trace_path: st
                 if cap:
                     _cap_address_space()  # cap AFTER the pool/arena is warm, like the rt variants
                 if variant == "direct_stream":
-                    ds = await drv.open_stream(_SQL)
+                    ds = await drv.open_stream(_direct_statement())
                     n = 0
                     while True:
                         chunk = await ds.fetch(1000)
@@ -295,7 +303,7 @@ def _mem_worker(dsn: str, variant: str, q: "mp.Queue", cap: bool, trace_path: st
                         n += len(chunk)
                     await ds.close()
                     return n
-                res = await drv.execute(_SQL)  # materializing control
+                res = await drv.execute(_direct_statement())  # materializing control
                 return len(res.rows)
 
             q.put(("ok", asyncio.run(_direct()), _peak_rss_bytes()))

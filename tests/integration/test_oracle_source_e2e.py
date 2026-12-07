@@ -112,6 +112,10 @@ async def pool():
 
 async def test_oracle_source_reads_through_pool(pool):
     assert pool.dialect_for(_SID) == "oracle"
-    result = await pool.execute(_SID, "SELECT id, name FROM widgets ORDER BY id")
+    # Written from its tree, every identifier is quoted (REQ-913): it names the table and its
+    # columns in the case Oracle stored them (unquoted at CREATE: upper case).
+    result = await pool.execute(
+        _SID, pool.bound(_SID, "SELECT ID, NAME FROM WIDGETS ORDER BY ID", ())
+    )
     assert result.column_names == ["id", "name"]
     assert result.rows == [(1, "a"), (2, "b"), (3, "c")]

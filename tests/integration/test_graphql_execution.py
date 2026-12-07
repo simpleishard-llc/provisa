@@ -166,7 +166,9 @@ class TestGraphQLExecution:
         assert len(results) == 1
         compiled = results[0]
 
-        result = await execute_direct(exec_pool, "sales-pg", compiled.sql, compiled.params)
+        result = await execute_direct(
+            exec_pool, "sales-pg", exec_pool.bound("sales-pg", compiled.sql, compiled.params)
+        )
         assert "id" in result.column_names
         assert "amount" in result.column_names
         assert "region" in result.column_names
@@ -183,7 +185,9 @@ class TestGraphQLExecution:
         assert len(results) == 1
         compiled = results[0]
 
-        result = await execute_direct(exec_pool, "sales-pg", compiled.sql, compiled.params)
+        result = await execute_direct(
+            exec_pool, "sales-pg", exec_pool.bound("sales-pg", compiled.sql, compiled.params)
+        )
         assert "region" in result.column_names
         region_idx = result.column_names.index("region")
         for row in result.rows:
@@ -199,7 +203,9 @@ class TestGraphQLExecution:
         results = compile_query(doc, ctx)
         compiled = results[0]
 
-        result = await execute_direct(exec_pool, "sales-pg", compiled.sql, compiled.params)
+        result = await execute_direct(
+            exec_pool, "sales-pg", exec_pool.bound("sales-pg", compiled.sql, compiled.params)
+        )
         assert len(result.rows) == 3
         assert "id" in result.column_names
 
@@ -213,7 +219,9 @@ class TestGraphQLExecution:
         results = compile_query(doc, ctx)
         compiled = results[0]
 
-        result = await execute_direct(exec_pool, "sales-pg", compiled.sql, compiled.params)
+        result = await execute_direct(
+            exec_pool, "sales-pg", exec_pool.bound("sales-pg", compiled.sql, compiled.params)
+        )
         assert "amount" in result.column_names
         amount_idx = result.column_names.index("amount")
         amounts = [row[amount_idx] for row in result.rows if row[amount_idx] is not None]
@@ -230,7 +238,9 @@ class TestGraphQLExecution:
         results = compile_query(doc, ctx, flat=True)
         compiled = results[0]
 
-        result = await execute_direct(exec_pool, "sales-pg", compiled.sql, compiled.params)
+        result = await execute_direct(
+            exec_pool, "sales-pg", exec_pool.bound("sales-pg", compiled.sql, compiled.params)
+        )
         # REQ-863: a nested column is named by its response path.
         assert result.column_names == ["id", "customer_id", "customer__name"]
         assert len(result.rows) > 0
@@ -262,7 +272,9 @@ class TestGraphQLExecution:
         compiled = results[0]
         assert compiled.is_connection
 
-        result = await execute_direct(exec_pool, "sales-pg", compiled.sql, compiled.params)
+        result = await execute_direct(
+            exec_pool, "sales-pg", exec_pool.bound("sales-pg", compiled.sql, compiled.params)
+        )
         # Should return at most first+1 rows (for hasNextPage detection)
         assert len(result.rows) <= 6  # 5 + 1 lookahead
 
@@ -277,7 +289,9 @@ class TestGraphQLExecution:
         compiled = results[0]
         assert "DISTINCT ON" in compiled.sql
 
-        result = await execute_direct(exec_pool, "sales-pg", compiled.sql, compiled.params)
+        result = await execute_direct(
+            exec_pool, "sales-pg", exec_pool.bound("sales-pg", compiled.sql, compiled.params)
+        )
         assert "region" in result.column_names
         region_idx = result.column_names.index("region")
         regions = [row[region_idx] for row in result.rows]
@@ -305,7 +319,9 @@ class TestGraphQLExecution:
         compiled = results[0]
         assert "COUNT(*)" in compiled.sql or "count" in compiled.sql.lower()
 
-        result = await execute_direct(exec_pool, "sales-pg", compiled.sql, compiled.params)
+        result = await execute_direct(
+            exec_pool, "sales-pg", exec_pool.bound("sales-pg", compiled.sql, compiled.params)
+        )
         assert len(result.rows) == 1
         # Aggregate result row should have a numeric count value
         row = result.rows[0]

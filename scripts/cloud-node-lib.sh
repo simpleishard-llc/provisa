@@ -352,6 +352,11 @@ set_node_env() {
 # the new settings; the app's own converge_boot_shard then applies the updated pod manifest to
 # GKE, rolling the engine pod to the new images (engine_wake.py:302).
 IMAGE_REGISTRY="ghcr.io/simpleishard-llc"
+# REQ-2006: the demo image the sandbox and regions tiers run (docker/demo.Dockerfile), published
+# beside the engine image: :<release tag> by the release (release-prebuilt.yml demo-image,
+# build-dmg.yml publish-demo-image), :<commit sha> for each commit the Docker Image workflow
+# builds on main (docker-image.yml), which deploy-cloud.sh pulls for the commit it deploys.
+DEMO_IMAGE_REPO="$IMAGE_REGISTRY/provisa-demo"
 
 # $1, when given, is the release to pin (deploy-cloud-release.sh passes the tag it installs);
 # without it the checkout's nearest tag is the release.

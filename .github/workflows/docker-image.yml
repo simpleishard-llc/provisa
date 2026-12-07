@@ -2,7 +2,8 @@ name: Docker Image
 
 # The app image (Dockerfile) built on every push to main, and on dispatch for a release branch, without pushing it
 # anywhere: the release workflows build it only at release time, so a break in the Dockerfile reached
-# a release unseen. The
+# a release unseen. The demo image built on it is pushed for each commit on main (REQ-2006), for
+# the deploy of that commit to cloud.provisa.dev. The
 # built image then draws render_graph's PNGs through its own node, renderer and fonts (REQ-1990),
 # and starts a files source's connector server in its own JVM.
 
@@ -120,6 +121,25 @@ jobs:
           --prepared-work "$RUNNER_TEMP/demo-prepare"
           --image provisa/provisa-demo:ci
           --work "$RUNNER_TEMP/demo-open"
+
+      # REQ-2006: the demo image of each commit built on main, published beside the release's
+      # images as provisa-demo:<commit sha>; a deploy of that commit to cloud.provisa.dev pulls it
+      # onto the sandbox VM (scripts/deploy-cloud.sh push_demo_image). A dispatch on a release
+      # branch builds and opens it without a push.
+      - name: Log in to GHCR
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GHCR }}
+
+      - name: Publish this commit's demo image
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          set -euo pipefail
+          docker tag provisa/provisa-demo:ci "ghcr.io/simpleishard-llc/provisa-demo:$GITHUB_SHA"
+          docker push "ghcr.io/simpleishard-llc/provisa-demo:$GITHUB_SHA"
 
       # The tiers' whole logs when a template does not prepare or a demo does not open: the
       # failure prints only their tails.
