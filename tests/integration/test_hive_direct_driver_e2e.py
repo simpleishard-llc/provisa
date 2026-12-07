@@ -29,6 +29,7 @@ import os
 import pytest
 
 from provisa.executor.drivers.hive import HiveDriver
+from tests.bound_statements import authored
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio, pytest.mark.requires_hive]
 
@@ -38,18 +39,23 @@ _TABLE = "direct_driver_widgets"
 _WIDGETS = [(1, "Widget A"), (2, "Widget B"), (3, "Widget C")]
 
 
+def _hive(sql: str):
+    """The test's own HiveQL, written from its tree for the driver (REQ-913)."""
+    return authored(sql, "hive", HiveDriver.bind_style)
+
+
 async def test_hive_direct_driver_ddl_dml_select() -> None:
     """Real CREATE TABLE / INSERT / SELECT through HiveDriver against a real HiveServer2."""
     driver = HiveDriver()
     await driver.connect(host=_HOST, port=_PORT, database="default", user="hive", password="")
     try:
-        await driver.execute(f"DROP TABLE IF EXISTS {_TABLE}")
-        await driver.execute(f"CREATE TABLE {_TABLE} (id INT, name STRING)")
+        await driver.execute(_hive(f"DROP TABLE IF EXISTS {_TABLE}"))
+        await driver.execute(_hive(f"CREATE TABLE {_TABLE} (id INT, name STRING)"))
         values = ", ".join(f"({wid}, '{name}')" for wid, name in _WIDGETS)
-        await driver.execute(f"INSERT INTO {_TABLE} VALUES {values}")
-        result = await driver.execute(f"SELECT id, name FROM {_TABLE} ORDER BY id")
+        await driver.execute(_hive(f"INSERT INTO {_TABLE} VALUES {values}"))
+        result = await driver.execute(_hive(f"SELECT id, name FROM {_TABLE} ORDER BY id"))
         assert result.column_names == ["id", "name"]
         assert result.rows == _WIDGETS
     finally:
-        await driver.execute(f"DROP TABLE IF EXISTS {_TABLE}")
+        await driver.execute(_hive(f"DROP TABLE IF EXISTS {_TABLE}"))
         await driver.close()

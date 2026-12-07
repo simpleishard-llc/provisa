@@ -32,6 +32,7 @@ import yaml
 from dateutil.relativedelta import relativedelta
 
 from provisa.executor.pool import SourcePool
+from tests.bound_statements import authored, dialect_of
 
 pytestmark = [pytest.mark.integration, pytest.mark.requires_oracle]
 
@@ -106,7 +107,10 @@ async def _read(source_type, port, database, user, password, sql):
         password=password,
     )
     try:
-        return (await pool.execute(f"durations-{source_type}", sql)).rows
+        sid = f"durations-{source_type}"
+        # The test's own SQL in the source's dialect, written from its tree (REQ-913).
+        statement = authored(sql, dialect_of(source_type), pool.bind_style(sid))
+        return (await pool.execute(sid, statement)).rows
     finally:
         await pool.close_all()
 
@@ -119,7 +123,9 @@ async def test_oracle_reads_its_intervals_with_their_months(seeded):
         "FREEPDB1",
         "system",
         "provisa",
-        "SELECT ym, ds FROM durations",
+        # Written from its tree every identifier is quoted: the names are in the case Oracle
+        # stored them (unquoted at CREATE: upper case).
+        "SELECT YM, DS FROM DURATIONS",
     )
     assert rows == [(_YM, _DS)]
 

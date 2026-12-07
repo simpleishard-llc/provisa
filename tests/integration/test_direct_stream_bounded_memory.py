@@ -28,6 +28,7 @@ import tracemalloc
 import pytest
 
 from provisa.executor.drivers.cursor_stream import FETCH_CHUNK_ROWS
+from tests.bound_statements import authored
 
 pytestmark = [pytest.mark.integration]
 
@@ -48,8 +49,8 @@ async def _peak_of(read) -> tuple[int, int]:
         tracemalloc.stop()
 
 
-async def _streamed(driver, sql: str) -> int:
-    stream = await driver.open_stream(sql)
+async def _streamed(driver, statement) -> int:
+    stream = await driver.open_stream(statement)
     rows = 0
     try:
         while batch := await stream.fetch(_BATCH):
@@ -59,16 +60,22 @@ async def _streamed(driver, sql: str) -> int:
     return rows
 
 
-async def _materialized(driver, sql: str) -> int:
-    return len((await driver.execute(sql)).rows)
+async def _materialized(driver, statement) -> int:
+    return len((await driver.execute(statement)).rows)
 
 
-async def _assert_bounded(driver, table: str) -> None:
-    whole = f"SELECT id, label FROM {table}"
+async def _assert_bounded(driver, dialect: str, table: str, id_: str, label: str) -> None:
+    """``table``, ``id_`` and ``label`` as the source stored them: each statement is the test's
+    own SQL in ``dialect``, written from its tree for the driver (REQ-913), every name quoted."""
+
+    def _sql(sql: str):
+        return authored(sql, dialect, driver.bind_style)
+
+    whole = _sql(f"SELECT {id_}, {label} FROM {table}")
     # The smaller read is one whole chunk: a driver that reads FETCH_CHUNK_ROWS rows from the
     # server at a time (Oracle's Arrow batches, REQ-2194) holds a chunk whatever it is asked for,
     # so a read of fewer rows than a chunk measures less than one batch.
-    small = f"SELECT id, label FROM {table} WHERE id <= {FETCH_CHUNK_ROWS}"
+    small = _sql(f"SELECT {id_}, {label} FROM {table} WHERE {id_} <= {FETCH_CHUNK_ROWS}")
     # One read before any is measured: what the process does once, on its first read (pyarrow's
     # first pa.table imports pandas, 32 MB), is not the read's working memory. A shard that had
     # not imported pandas before this test measured it in the first read (run 45940557737).
@@ -84,7 +91,7 @@ async def _assert_bounded(driver, table: str) -> None:
     # The materialized read holds the result; the stream holds a batch.
     assert streamed_peak * 5 < materialized_peak, (streamed_peak, materialized_peak)
     # A stream read to its end gave its connection back: the pool serves the next statement.
-    assert (await driver.execute(f"SELECT COUNT(*) FROM {table}")).rows[0][0] == _ROWS
+    assert (await driver.execute(_sql(f"SELECT COUNT(*) FROM {table}"))).rows[0][0] == _ROWS
 
 
 @pytest.mark.requires_mariadb
@@ -110,7 +117,7 @@ async def test_the_mysql_driver_streams_a_large_result_in_bounded_batches():
         driver = MySQLDriver()
         await driver.connect("localhost", port, "provisa", "root", "provisa", max_pool=2)
         try:
-            await _assert_bounded(driver, _TABLE)
+            await _assert_bounded(driver, "mysql", _TABLE, "id", "label")
         finally:
             await driver.close()
     finally:
@@ -145,7 +152,7 @@ async def test_the_sql_server_driver_streams_a_large_result_in_bounded_batches()
         driver = SQLServerDriver()
         await driver.connect("localhost", port, "master", "sa", "Provisa_2026!", max_pool=2)
         try:
-            await _assert_bounded(driver, _TABLE)
+            await _assert_bounded(driver, "tsql", _TABLE, "id", "label")
         finally:
             await driver.close()
     finally:
@@ -178,7 +185,7 @@ async def test_the_oracle_driver_streams_a_large_result_in_bounded_batches():
         driver = OracleDriver()
         await driver.connect("localhost", port, "FREEPDB1", "system", "provisa", max_pool=2)
         try:
-            await _assert_bounded(driver, _TABLE)
+            await _assert_bounded(driver, "oracle", _TABLE.upper(), "ID", "LABEL")
         finally:
             await driver.close()
     finally:

@@ -82,9 +82,27 @@ async def driver():
         seed.close()
 
 
-_SELECT = (
-    f"SELECT amount, qty, score, ratio, born, seen, at_ltz, at_tz, note, nnote, photo, label, "
-    f"span_ym, span_ds FROM {_TABLE} ORDER BY id"
+def _ora(sql: str):
+    """The test's own Oracle SQL, read once and written from its tree for the driver (REQ-913).
+    Written from its tree every identifier is quoted, so the statements name the tables and
+    columns in the case Oracle stored them (unquoted at CREATE: upper case); a pseudocolumn
+    (ROWID) is written bare, as Oracle reads it only unquoted."""
+    import sqlglot
+    import sqlglot.expressions as exp
+    from sqlglot.dialects.oracle import Oracle
+
+    from provisa.transpiler.transpile import Lowered
+
+    tree = sqlglot.parse_one(sql, read="oracle")
+    for column in list(tree.find_all(exp.Column)):
+        if not column.table and column.name.upper() in Oracle.PSEUDOCOLUMNS:
+            column.replace(exp.Pseudocolumn(this=column.this.copy()))
+    return Lowered(tree, "oracle").bound(OracleDriver.bind_style, ())
+
+
+_SELECT = _ora(
+    "SELECT AMOUNT, QTY, SCORE, RATIO, BORN, SEEN, AT_LTZ, AT_TZ, NOTE, NNOTE, PHOTO, LABEL, "
+    f"SPAN_YM, SPAN_DS FROM {_TABLE.upper()} ORDER BY ID"
 )
 
 _EXPECTED_TYPES = {
@@ -145,7 +163,7 @@ async def test_a_stream_reads_the_same_rows_from_arrow_batches(driver):
 
 
 async def test_a_column_null_by_describe_is_read(driver):
-    result = await driver.execute("SELECT NULL AS nothing, 1 AS one FROM dual")
+    result = await driver.execute(_ora("SELECT NULL AS nothing, 1 AS one FROM DUAL"))
     assert result.column_names == ["nothing", "one"]
     assert result.rows == [(None, 1.0)]
 
@@ -189,7 +207,7 @@ async def cast_driver(driver):
         seed.close()
 
 
-_CAST_SELECT = f"SELECT ROWID AS rid, urid, doc, page FROM {_CAST_TABLE} ORDER BY id"
+_CAST_SELECT = _ora(f"SELECT ROWID AS rid, URID, DOC, PAGE FROM {_CAST_TABLE.upper()} ORDER BY ID")
 
 
 async def test_rowid_urowid_json_and_xmltype_are_cast_in_the_database_and_read(cast_driver):
@@ -225,15 +243,17 @@ async def test_a_streamed_cast_column_reads_the_same_rows(cast_driver):
 async def test_an_object_type_column_is_refused_by_name(cast_driver):
     drv, _ = cast_driver
     with pytest.raises(OracleArrowUnsupported) as refused:
-        await drv.execute(f"SELECT id, at FROM {_CAST_TABLE}")
+        await drv.execute(_ora(f"SELECT ID, AT FROM {_CAST_TABLE.upper()}"))
     assert refused.value.column == "at"
     assert refused.value.type_name == "DB_TYPE_OBJECT"
     # The pool still serves the next statement.
-    assert (await drv.execute(f"SELECT COUNT(*) AS n FROM {_CAST_TABLE}")).rows == [(2.0,)]
+    assert (await drv.execute(_ora(f"SELECT COUNT(*) AS n FROM {_CAST_TABLE.upper()}"))).rows == [
+        (2.0,)
+    ]
 
 
 async def test_a_bfile_is_refused_by_name(driver):
     with pytest.raises(OracleArrowUnsupported) as refused:
-        await driver.execute("SELECT BFILENAME('DATA_PUMP_DIR', 'none') AS f FROM dual")
+        await driver.execute(_ora("SELECT BFILENAME('DATA_PUMP_DIR', 'none') AS f FROM DUAL"))
     assert refused.value.column == "f"
     assert refused.value.type_name == "DB_TYPE_BFILE"
