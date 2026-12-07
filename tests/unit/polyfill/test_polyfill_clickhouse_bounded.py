@@ -30,6 +30,7 @@ from provisa.federation.clickhouse_runtime import ClickHouseFederationRuntime
 from provisa.transpiler.function_macros import FunctionRefused
 from provisa.transpiler.polyfill import GRID, aggregates
 from provisa.transpiler.transpile import transpile
+from provisa.pgwire.client_statement import ClientStatement
 
 
 def _rows(runtime: ClickHouseFederationRuntime, sql: str) -> list[tuple[Any, ...]]:
@@ -175,7 +176,7 @@ def test_the_answer_is_described_as_numeric(runtime):
     assert served == "Nullable(String)"
     types: list[Any] = [_sql_type_to_bvtype("string")]
     oids: list[int | None] = [_type_oid("string")]
-    _describe_casts(sql, types, oids, [-1], [], ["string"])
+    _describe_casts(ClientStatement(sql), types, oids, [-1], [], ["string"])
     assert oids == [1700]
 
 

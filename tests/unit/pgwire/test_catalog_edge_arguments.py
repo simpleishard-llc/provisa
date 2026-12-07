@@ -30,6 +30,7 @@ from provisa.pgwire.catalog import classify
 from provisa.pgwire.catalog_route import CatalogRequest, addressed_statement
 from provisa.transpiler.metadata_facts import catalog_facts
 from tests.unit.pgwire.test_type_conversions import conn, pgwire  # noqa: F401
+from provisa.pgwire.client_statement import ClientStatement
 
 TEXT = 25
 PAST_OID = "4294967296"  # 2^32: one past the greatest oid
@@ -115,7 +116,7 @@ _REQUEST = CatalogRequest(
 @pytest.mark.parametrize("call", _OID_CALLS)
 def test_an_oid_past_the_type_is_oidins_error(conn: Any, call: str):
     sql = _measured(call, oid=f"'{PAST_OID}'::oid")
-    assert classify(sql) == "INTERCEPT"  # the catalog answers it, on every engine
+    assert classify(ClientStatement(sql)) == "INTERCEPT"  # the catalog answers it, on every engine
     res = _run(conn, sql)
     assert res.status == pq.ExecStatus.FATAL_ERROR
     assert res.error_field(pq.DiagnosticField.SQLSTATE) == b"22003"
@@ -179,7 +180,7 @@ def test_a_null_boolean_to_a_strict_function_is_null(conn: Any, call: str):
     given = _run(conn, _measured(call, flag="true::boolean"))
     assert _value(given) is not None  # the call has an answer, so NULL is the argument's
     sql = _measured(call, flag="NULL::boolean")
-    assert classify(sql) == "INTERCEPT"
+    assert classify(ClientStatement(sql)) == "INTERCEPT"
     res = _run(conn, sql)
     assert _value(res) is None
     assert res.ftype(0) == TEXT

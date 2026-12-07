@@ -29,6 +29,7 @@ from provisa.core.pg_error import PostgresError
 from provisa.pgwire.catalog import answer, classify
 from provisa.pgwire.server import _sqlstate_of
 from provisa.transpiler.bind_style import DOLLAR
+from provisa.pgwire.client_statement import ClientStatement
 
 
 def _state():
@@ -42,8 +43,8 @@ def _state():
 
 
 def _answer(sql: str):
-    assert classify(sql) == "INTERCEPT", sql
-    return answer(sql, "testrole", _state())
+    assert classify(ClientStatement(sql)) == "INTERCEPT", sql
+    return answer(ClientStatement(sql), "testrole", _state())
 
 
 def _rows(sql: str) -> list[tuple]:

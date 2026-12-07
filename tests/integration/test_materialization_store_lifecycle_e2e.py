@@ -107,15 +107,15 @@ def test_reactive_set_is_engine_relative_and_write_face_is_engine_native():
     def _src(sid, type_, **kw):
         return Source(id=sid, type=type_, host="h", port=1, database="d", username="u", **kw)
 
-    # openapi has no DuckDB attach connector -> MATERIALIZED -> reactive replica.
-    # postgresql attaches in place -> not reactive.
+    # grpc_remote has no DuckDB attach connector -> MATERIALIZED -> reactive replica.
+    # postgresql attaches in place -> not reactive; neither does openapi, a built-in code source
+    # attached live through its pgwire sidecar (REQ-2267).
     sources = [
-        _src("api", SourceType.openapi),
+        _src("api", SourceType.grpc_remote, base_url="http://x"),
         _src("pg", SourceType.postgresql),
+        _src("oas", SourceType.openapi),
     ]
-    reactive = reactive_sources(engine, sources)
-    assert "api" in reactive
-    assert "pg" not in reactive
+    assert reactive_sources(engine, sources) == {"api"}
 
     # DuckDB store backend is the engine's own native store -> the write face collapses in.
     assert select_write_face(engine, "duckdb") is WriteFace.ENGINE_NATIVE

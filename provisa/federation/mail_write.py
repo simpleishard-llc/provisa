@@ -45,6 +45,7 @@ from sqlglot import exp
 from provisa.transpiler.bind_style import TREE, BoundStatement
 from provisa.core import canonical_mail as cm
 from provisa.executor.drivers.base import DirectDriver
+from provisa.federation.sql_nodes import count_star, placeholders
 from provisa.executor.result import QueryResult
 
 
@@ -184,18 +185,28 @@ def holds(where: exp.Expression, table: str, row: dict[str, Any]) -> bool:
     columns = cm.ir_columns(table)
     with engine_memory.connect() as conn:
         conn.execute("SET TimeZone = 'UTC'")
-        conn.execute(
-            "CREATE TABLE r ("
-            + ", ".join(f'"{name}" {_DUCK_TYPES[kind]}' for name, kind in columns)
-            + ")"
+        scratch = exp.Table(this=exp.to_identifier("r"))
+        defined = exp.Schema(
+            this=scratch.copy(),
+            expressions=[
+                exp.ColumnDef(
+                    this=exp.to_identifier(name, quoted=True),
+                    kind=exp.DataType(this=exp.DataType.Type[_DUCK_TYPES[kind]]),
+                )
+                for name, kind in columns
+            ],
         )
+        conn.execute(exp.Create(this=defined, kind="TABLE").sql(dialect="duckdb"))
         values = [
             json.dumps(row.get(name), default=str) if kind == "json" else row.get(name)
             for name, kind in columns
         ]
-        conn.execute(f"INSERT INTO r VALUES ({', '.join('?' for _ in columns)})", values)
-        predicate = where.sql(dialect="duckdb")
-        answer = conn.execute(f"SELECT count(*) FROM r WHERE {predicate}").fetchone()
+        filled = exp.Insert(
+            this=scratch.copy(), expression=exp.Values(expressions=[placeholders(len(columns))])
+        )
+        conn.execute(filled.sql(dialect="duckdb"), values)
+        counted = exp.select(count_star()).from_(scratch.copy()).where(where.copy())
+        answer = conn.execute(counted.sql(dialect="duckdb")).fetchone()
     return answer is not None and answer[0] == 1
 
 

@@ -499,10 +499,10 @@ def xmlserialize(value: str, document: bool, indent: bool) -> str:
 
 def _xsd_time(text: str, *, zone: bool) -> str:
     """A timestamp's text as XSD writes it: a T between date and time, a zone with its minutes."""
-    written = text.replace(" ", "T", 1)
-    if zone and re.search(r"[+-]\d\d$", written):
-        written += ":00"
-    return written
+    xsd = text.replace(" ", "T", 1)
+    if zone and re.search(r"[+-]\d\d$", xsd):
+        xsd += ":00"
+    return xsd
 
 
 def _infinite(text: str, kind: str) -> None:
@@ -624,13 +624,13 @@ def _ascii_attributes(found: re.Match[str]) -> str:
 
 def _dump(node: Any) -> str:
     """xmlNodeDump of a copy of ``node``, which carries the namespaces it uses and no others."""
-    written = etree.tostring(copy.deepcopy(node), with_tail=False, encoding="unicode")
-    return _TAG.sub(_ascii_attributes, written)
+    dumped = etree.tostring(copy.deepcopy(node), with_tail=False, encoding="unicode")
+    return _TAG.sub(_ascii_attributes, dumped)
 
 
 def _dump_tree(tree: Any) -> str:
-    written = etree.tostring(tree, encoding="unicode")
-    return _TAG.sub(_ascii_attributes, written) + "\n"
+    dumped = etree.tostring(tree, encoding="unicode")
+    return _TAG.sub(_ascii_attributes, dumped) + "\n"
 
 
 def _is_cdata(node: Any) -> bool:

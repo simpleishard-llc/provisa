@@ -1343,15 +1343,11 @@ async def _load_after_tables(  # REQ-1919
 ) -> None:
     """The apply's steps after the tables: what refers to tables."""
 
-    # 6. Relationships (tables must exist first).
-    await _upsert_relationships(conn, config, defer_unregistered=defer_unregistered)
-
-    # 6.5 Metrics (REQ-1317/REQ-1320): governed metric definitions; fact-derived ones preserved.
-    await _upsert_metrics(conn, config)
-
-    # 6.6 Tags (REQ-1373/REQ-1377): registry rows then assignments — tables and relationships
-    # must exist first so assignment FKs resolve. System tags are code-defined intrinsics
-    # (models.SYSTEM_TAGS) and never stored, so a config naming one upserts nothing.
+    # 5.9 Tags (REQ-1373/REQ-1377): registry rows, then the assignments on columns -- before the
+    # relationships, since a column the config tags identifier keeps the tag and is given no key
+    # by a relationship (REQ-2141, amended 2026-12-07: a tag the config sets is kept over the
+    # derived key). System tags are code-defined intrinsics (models.SYSTEM_TAGS) and never
+    # stored, so a config naming one upserts nothing.
     from provisa.core.models import SYSTEM_TAG_IDS, base_tag_id
 
     for tg in config.tags:
@@ -1361,7 +1357,18 @@ async def _load_after_tables(  # REQ-1919
             continue
         await tag_repo.upsert(conn, tg)
     for ta in config.tag_assignments:
-        if ta.object_type in ("term", "rls_rule"):
+        if ta.object_type == "column":
+            await tag_repo.assign(conn, await _resolve_tag_assignment_table(conn, ta))
+
+    # 6. Relationships (tables must exist first).
+    await _upsert_relationships(conn, config, defer_unregistered=defer_unregistered)
+
+    # 6.5 Metrics (REQ-1317/REQ-1320): governed metric definitions; fact-derived ones preserved.
+    await _upsert_metrics(conn, config)
+
+    # 6.6 The other tag assignments: relationships must exist first so assignment FKs resolve.
+    for ta in config.tag_assignments:
+        if ta.object_type in ("column", "term", "rls_rule"):
             continue  # REQ-2145: placed once the glossary has settled; REQ-2208: once rules are
         await tag_repo.assign(conn, await _resolve_tag_assignment_table(conn, ta))
 
@@ -1598,11 +1605,14 @@ async def _declared_term_id(conn: "Connection", term: GlossaryTermConfig) -> int
 
 
 async def _declare_class_terms(conn: "Connection", config: ProvisaConfig) -> None:
-    declared = [t for t in config.tables if t.class_term is not None]
-    if not declared:
-        return
-    for table in declared:
-        assert table.class_term is not None
+    """The class terms the config declares, settled together (REQ-2141 amended 2026-12-07): a
+    term is checked against every table the config grounds in it, whatever their order in the
+    file (glossary_repo.declare_class_terms)."""
+    groundings: dict[int, int] = {}
+    declaring: dict[str, list[str]] = {}  # each class term's name -> the tables declaring it
+    for table in config.tables:
+        if table.class_term is None:
+            continue
         address = f"{table.source_id}.{table.schema_name}.{table.table_name}"
         # REQ-1844: every term name in the catalog is lowercase. REQ-1591: the class term is
         # found from the table's domain, since a name is unique only within a domain.
@@ -1623,14 +1633,17 @@ async def _declare_class_terms(conn: "Connection", config: ProvisaConfig) -> Non
             )
         ).fetchone()
         assert row is not None, f"table {address} was upserted by this load"
-        try:
-            await glossary_repo.declare_class_term(conn, row.id, class_term_id)
-        except (
-            glossary_repo.TableHasNoPrimaryKey,
-            glossary_repo.TermIsProperty,
-            TableInIdentity,
-        ) as exc:
-            raise ValueError(f"table {address} cannot have a class term: {exc}") from exc
+        groundings[row.id] = class_term_id
+        declaring.setdefault(name, []).append(address)
+    if not groundings:
+        return
+    try:
+        await glossary_repo.declare_class_terms(conn, groundings)
+    except glossary_repo.TermIsProperty as exc:
+        tables = ", ".join(declaring[exc.term])
+        raise ValueError(f"table {tables} cannot have a class term: {exc}") from exc
+    except (glossary_repo.TableHasNoPrimaryKey, TableInIdentity) as exc:
+        raise ValueError(f"table {exc.table} cannot have a class term: {exc}") from exc
 
 
 async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-1266, REQ-1919

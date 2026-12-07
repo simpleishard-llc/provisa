@@ -12093,5 +12093,7 @@
   "pt/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "pt/yourData.json::yourData.rest": "REST",
   "pt/yourData.json::yourData.sql": "SQL",
-  "pt/yourData.json::yourData.title": "Your data"
+  "pt/yourData.json::yourData.title": "Your data",
+  "pt/provisaGraph.json::provisaGraph.includeParameterized": "Include parameterized tables",
+  "pt/provisaGraph.json::provisaGraph.parameterizedHidden": "Parameterized tables hidden: {{n}}"
 }

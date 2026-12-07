@@ -102,13 +102,23 @@ def _make_mock_engine(schema_tables: list[str], executed: list[str]) -> MagicMoc
     reports ``schema_tables`` as result rows — the MV lifecycle uses ``engine.execute_engine`` (REQ-234)."""
     engine = MagicMock()
 
-    async def _execute_engine(sql, *args, **kwargs):
-        executed.append(sql)
+    async def _execute_engine(statement, *args, **kwargs):
+        # The engine terminal takes a physical tree (REQ-913): recorded as the engine writes it.
+        from tests.helpers import ran
+
+        executed.append(ran(statement, "trino"))
         result = MagicMock()
         result.rows = [(t,) for t in schema_tables]
         return result
 
+    def _authored(sql: str):
+        # A statement Provisa authors in the engine's own SQL, read once as its tree (REQ-913).
+        import sqlglot
+
+        return sqlglot.parse_one(sql, read="trino")
+
     engine.execute_engine = _execute_engine
+    engine.authored = _authored
     # This engine writes its store as SQL (the scenario's target is an Iceberg catalog): it has
     # no embedded-store broker. A bare MagicMock answers every attribute, so the lifecycle would
     # take it for a broker-backed engine and send the DROP to the mock instead of here.

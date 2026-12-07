@@ -135,3 +135,40 @@ async def test_a_demo_load_grounds_the_class_of_every_keyed_table(plane, monkeyp
                 # REQ-2141: a term grounding a table is a Class, and it is grounded.
                 assert term["table_count"] > 0 and not term["is_abstract"], table
                 assert term["grounding"] == "grounded", table
+
+
+async def _classes(conn) -> dict[str, str | None]:
+    """Each registered table's Class term name, by table name."""
+    rows = (
+        await conn.execute_core(
+            select(registered_tables.c.table_name, glossary_terms.c.name).outerjoin(
+                glossary_terms, glossary_terms.c.id == registered_tables.c.class_term_id
+            )
+        )
+    ).fetchall()
+    return {r.table_name: r.name for r in rows}
+
+
+@pytest.mark.asyncio
+async def test_the_whole_demo_config_boots_with_pet_grounded_in_its_tables(plane, monkeypatch):
+    """config/provisa-install.yaml whole, as ``start-ui-install.sh --demo`` boots it: every source
+    (the petstore API's tables among them), its tags and relationships, in the file's table order
+    (dim_pet before pets), rebuilt from the configuration at each launch (app.py, is_demo).
+    find_pets_by_tags, keyed by id, is a definition table of pet: its key is pet's, so no Property
+    "pet pet" is derived from it."""
+    from provisa.core.config_loader import parse_config, rebuild_from_config
+
+    monkeypatch.setenv("PETSTORE_BASE_URL", "http://127.0.0.1:9/api/v3")  # unreachable: no spec
+    config = parse_config(_REPO / "config" / "provisa-install.yaml")
+    pet_tables = ("pets", "dim_pet", "find_pets_by_tags", "find_pets_by_status", "get_pet_by_id")
+    for _boot in range(2):  # the first launch, then a relaunch rebuilding the same configuration
+        async with plane.acquire() as conn:
+            await rebuild_from_config(config, conn)
+        async with plane.acquire() as conn:
+            classes = await _classes(conn)
+            assert {t: classes[t] for t in pet_tables} == dict.fromkeys(pet_tables, "pet")
+            terms = await glossary_repo.list_terms(conn)
+            [pet] = [t for t in terms if t["name"] == "pet"]
+            assert pet["grounding"] == "grounded"
+            assert [t["name"] for t in terms if t["name"] == "pet pet"] == []
+            assert (await glossary_repo.role_conflicts(conn))["terms"] == []

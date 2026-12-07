@@ -696,7 +696,7 @@ class _TrinoSingleFileConnector(_TrinoConnector):
         # live 2026-09-17: pointing `glob` straight at one file produced a catalog with zero
         # tables. A wildcard matching within the file's own directory works (that directory holds
         # exactly this one file, so the wildcard still resolves to exactly one table).
-        glob = f"{os.path.dirname(path)}/*"
+        glob = "/".join((os.path.dirname(path), "*"))  # a file glob, not SQL
         return {
             "glob": glob,
             "recursive": "false",
@@ -754,17 +754,37 @@ def _lake_post_create(conn, source: Source, catalog_name: str, *, is_iceberg: bo
     path = resolve_secrets(source.path or "")
     if not path:
         return
+    import sqlglot.expressions as exp
+
+    from provisa.federation.sql_nodes import create_schema
+    from provisa.federation.sql_nodes import table as table_node
+
     table = _validate_identifier(source.id.replace("-", "_"))
     cur = conn.cursor()
-    cur.execute(f"CREATE SCHEMA IF NOT EXISTS {catalog_name}.main")
+    cur.execute(create_schema(table_node(catalog_name, "main")).sql("trino"))
     cur.fetchall()
     location = path if "://" in path else f"file://{path}"
-    register_sql = (
-        f"CALL {catalog_name}.system.register_table("
-        f"schema_name => 'main', table_name => '{table}', table_location => '{location}'"
-    )
+
+    def register(**named: str) -> str:
+        """``CALL "catalog".system.register_table(name => 'value', ...)``."""
+        arguments = [
+            exp.Kwarg(this=exp.var(key), expression=exp.Literal.string(value))
+            for key, value in named.items()
+        ]
+        procedure = exp.Dot.build(
+            [
+                exp.to_identifier(catalog_name, quoted=True),
+                exp.to_identifier("system"),
+                exp.Anonymous(this="register_table", expressions=arguments),
+            ]
+        )
+        # REQ-913: writer, SQLGlot reads CALL only as a command; the procedure is a call node
+        # with quoted catalog and literal arguments, written for Trino.
+        return exp.Command(this="CALL", expression=procedure.sql("trino")).sql("trino")
+
+    given = {"schema_name": "main", "table_name": table, "table_location": location}
     try:
-        cur.execute(register_sql + ")")
+        cur.execute(register(**given))
         cur.fetchall()
     except TrinoQueryError as exc:
         # A table whose metadata dir carries more than one same-generation metadata file (here:
@@ -783,7 +803,7 @@ def _lake_post_create(conn, source: Source, catalog_name: str, *, is_iceberg: bo
         versioned = [f for f in candidates if not re.match(r"^v\d+\.metadata\.json$", f)]
         if not versioned:
             raise
-        cur.execute(register_sql + f", metadata_file_name => '{versioned[0]}')")
+        cur.execute(register(**given, metadata_file_name=versioned[0]))
         cur.fetchall()
 
 

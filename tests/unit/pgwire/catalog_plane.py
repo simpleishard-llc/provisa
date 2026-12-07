@@ -30,6 +30,7 @@ from provisa.core.pg_error import PostgresError, from_engine, postgres_error
 from provisa.executor.result import QueryResult
 from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
 from provisa.pgwire import catalog
+from provisa.pgwire.client_statement import ClientStatement
 from provisa.pgwire.catalog_route import addressed_statement
 from provisa.transpiler.metadata_facts import CatalogFacts
 from provisa.transpiler.metadata_functions import MetadataFunctionRefused
@@ -219,7 +220,10 @@ class Plane:
         # plane's own server stands in for, rather than on DuckDB.
         self.engine_is_postgres = engine_is_postgres
 
-    def read(self, sql: str, role_id: str, state: Any, session: Any, _run: Any) -> QueryResult:
+    def read(
+        self, statement: ClientStatement, role_id: str, state: Any, session: Any, _run: Any
+    ) -> QueryResult:
+        sql = statement.text.strip().rstrip(";")
         written = (id(state), role_id)
         if self._written != written:
             write_model(self.engine, role_id, state)

@@ -21,6 +21,7 @@ import pytest
 from provisa.api.flight import flightsql_catalog
 from provisa.pgwire.catalog import answer
 from provisa.proto import FlightSql_pb2 as pb
+from provisa.pgwire.client_statement import ClientStatement
 
 
 def _state(multitenancy: bool):
@@ -70,7 +71,7 @@ def acme():
 
 
 def _catalogs(sql: str, state) -> set:
-    return {row[0] for row in answer(sql, "analyst", state).rows}
+    return {row[0] for row in answer(ClientStatement(sql), "analyst", state).rows}
 
 
 def test_a_tenant_session_sees_its_database_as_every_catalog(acme):

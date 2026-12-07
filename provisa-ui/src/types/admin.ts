@@ -377,6 +377,10 @@ export interface TableColumn {
   isPrimaryKey: boolean;
   isForeignKey: boolean;
   isAlternateKey: boolean;
+  // REQ-2141 (amended 2026-12-07, PROJECTIONS AND DEMO GROUNDING): a view's column projecting a key
+  // of the one table it reads unchanged (dim_pet.id from pets.id), a key of the view the server
+  // derives from its lineage. Read only: no form sets it.
+  isProjectedKey?: boolean;
   scope: string;
   // REQ-1360: metadata-only discoverability flags — set when the owning table has
   // enableAggregates/enableGroupBy AND this column is classification-eligible.
@@ -657,6 +661,7 @@ export const LISTED_COLUMN_FIELDS = [
   "isPrimaryKey",
   "isForeignKey",
   "isAlternateKey", // REQ-2141 (amended 2026-12-07): an alternate key is a key (tableIdentifiers)
+  "isProjectedKey", // REQ-2141 (amended 2026-12-07): a view's projected key is a key (tableIdentifiers)
 ] as const;
 
 /** A table as TableRowsQuery reads it: without its columns. */
@@ -863,7 +868,12 @@ export type RelationshipShape = "direct" | "junction" | "shared_dimension";
 export type RelationKind = "identity" | "lookup" | "hierarchical" | "related";
 
 /** The kinds in the order the kind picker lists them. */
-export const RELATION_KINDS: readonly RelationKind[] = ["identity", "lookup", "hierarchical", "related"];
+export const RELATION_KINDS: readonly RelationKind[] = [
+  "identity",
+  "lookup",
+  "hierarchical",
+  "related",
+];
 
 export interface Relationship {
   id: number;

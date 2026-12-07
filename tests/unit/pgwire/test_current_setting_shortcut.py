@@ -14,6 +14,7 @@ set_config) takes the shortcut; every other statement mentioning current_setting
 import pytest
 
 from provisa.pgwire.catalog import _handle_current_setting
+from provisa.pgwire.client_statement import ClientStatement
 
 SETTINGS = {"search_path": '"$user", public', "server_version_num": "170000"}
 
@@ -32,23 +33,28 @@ GRAFANA = [
 
 @pytest.mark.parametrize("sql", GRAFANA)
 def test_grafana_statements_are_not_shortcut(sql):
-    assert _handle_current_setting(sql, SETTINGS) is None
+    assert _handle_current_setting(ClientStatement(sql), SETTINGS) is None
 
 
 def test_plain_select_still_answers():
-    r = _handle_current_setting("SELECT current_setting('search_path')", SETTINGS)
+    r = _handle_current_setting(ClientStatement("SELECT current_setting('search_path')"), SETTINGS)
     assert r.column_names == ["current_setting"]
     assert r.rows == [('"$user", public',)]
 
 
 def test_alias_is_kept():
-    r = _handle_current_setting("SELECT current_setting('search_path') AS sp", SETTINGS)
+    r = _handle_current_setting(
+        ClientStatement("SELECT current_setting('search_path') AS sp"), SETTINGS
+    )
     assert r.column_names == ["sp"]
 
 
 def test_with_set_config():
     r = _handle_current_setting(
-        "SELECT current_setting('search_path') AS a, set_config('x', 'y', false) AS b", SETTINGS
+        ClientStatement(
+            "SELECT current_setting('search_path') AS a, set_config('x', 'y', false) AS b"
+        ),
+        SETTINGS,
     )
     assert r.column_names == ["a", "b"]
     assert r.rows == [('"$user", public', "y")]
@@ -64,4 +70,4 @@ def test_with_set_config():
     ],
 )
 def test_other_shapes_fall_through(sql):
-    assert _handle_current_setting(sql, SETTINGS) is None
+    assert _handle_current_setting(ClientStatement(sql), SETTINGS) is None

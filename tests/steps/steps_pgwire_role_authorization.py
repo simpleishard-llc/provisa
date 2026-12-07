@@ -15,6 +15,7 @@ import pytest
 from pytest_bdd import given, scenarios, then, when
 
 from provisa.pgwire.catalog import answer
+from provisa.pgwire.client_statement import ClientStatement
 
 
 @dataclass
@@ -78,7 +79,9 @@ def given_role_grant_excludes_secret(shared_data):
 
 @when("the role queries information_schema/pg_catalog through the catalog intercept")
 def when_role_queries_catalog(shared_data, catalog_reads_the_plane):
-    result = answer("SELECT * FROM information_schema.tables", "analyst", shared_data["state"])
+    result = answer(
+        ClientStatement("SELECT * FROM information_schema.tables"), "analyst", shared_data["state"]
+    )
     shared_data["visible"] = {r[2] for r in result.rows}
 
 

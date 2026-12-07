@@ -42,6 +42,7 @@ from provisa.core.schema_org import domains, sources, table_columns
 from provisa.pgwire.catalog_data import _PG_OID_ATTR_META, _TYPEINFO, pg_type_rows
 from provisa.pgwire.catalog_populate import _physical_to_pg_name, _physical_to_pg_oid
 from provisa.pgwire.server import _sql_type_to_bvtype
+from provisa.pgwire.client_statement import ClientStatement
 
 # name: (base IR type, PostgreSQL type OID): one subtype per distinct PostgreSQL type.
 _FIRST_SET = {
@@ -408,10 +409,14 @@ def test_an_undescribed_statements_subtyped_columns_are_sent_as_their_postgresql
     engine = QueryResult(
         rows=[(1, "10.0.0.1")], column_names=["id", "ip"], column_types=["integer", "varchar"]
     )
-    result = ProvisaQueryResult(engine, "SELECT id, ip FROM net.hosts", read_shape=_SHAPE)
+    result = ProvisaQueryResult(
+        engine, ClientStatement("SELECT id, ip FROM net.hosts"), read_shape=_SHAPE
+    )
     assert [BVTYPE_TO_OID[result.column(i)[1]] for i in range(2)] == [23, 869]
     with pytest.raises(RuntimeError, match="returned 2"):
-        ProvisaQueryResult(engine, "SELECT id, ip FROM net.hosts", read_shape=_SHAPE[:1])
+        ProvisaQueryResult(
+            engine, ClientStatement("SELECT id, ip FROM net.hosts"), read_shape=_SHAPE[:1]
+        )
 
 
 _SHAPE = [("id", "integer"), ("ip", "inet")]

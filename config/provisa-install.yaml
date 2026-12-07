@@ -271,8 +271,10 @@ relationships:
   source_table_id: order_by_id
   target_column: id
   target_table_id: pet_by_status
+# pet_by_status.name references pets.name (REQ-2141): one pet name is listed by many status rows.
+# pets.name is no unique key: it carries the identifier tag (tag_assignments), and pets.id is the key.
 - alias: LISTED_AS
-  cardinality: many-to-one
+  cardinality: one-to-many
   id: pets-to-find-pets-by-status
   relation_kind: related
   source_column: name
@@ -499,57 +501,6 @@ sources:
   path: ${env:PETSTORE_BASE_URL:-http://petstore-mock:8080/api/v3}/openapi.json
   type: openapi
 tables:
-- alias: pet_by_tags
-  columns:
-  - description: Tags to filter on - sent to the Petstore API as a query parameter
-    name: _nf_tags
-    data_type: json
-    native_filter_type: query_param
-    native_filter_required: false
-    visible_to: [viewer]
-  - description: Store category the pet is listed under
-    name: category
-    data_type: json
-    visible_to:
-    - data_steward
-    - pet_analyst
-  - description: Pet identifier assigned by the Petstore API
-    name: id
-    is_primary_key: true
-    data_type: integer
-    visible_to:
-    - data_steward
-    - pet_analyst
-  - description: Pet's name as listed in the store
-    name: name
-    data_type: varchar
-    visible_to:
-    - data_steward
-    - pet_analyst
-  - description: Photo URLs published with the listing
-    name: photoUrls
-    data_type: json
-    visible_to:
-    - data_steward
-    - pet_analyst
-  - description: Availability status - available, pending, or sold
-    name: status
-    data_type: varchar
-    visible_to:
-    - data_steward
-    - pet_analyst
-  - description: Tags the store applies to the pet
-    name: tags
-    data_type: json
-    visible_to:
-    - data_steward
-    - pet_analyst
-  description: Pets filtered by tag from Petstore API
-  domain_id: pet-store
-  schema: default
-  source_id: petstore-api
-  class_term: pet
-  table: find_pets_by_tags
 - alias: animal_breed
   columns:
   - description: Breed name to fetch - sent to the GraphQL query as an argument
@@ -1052,6 +1003,57 @@ tables:
   source_id: petstore-api
   class_term: pet
   table: find_pets_by_status
+- alias: pet_by_tags
+  columns:
+  - description: Tags to filter on - sent to the Petstore API as a query parameter
+    name: _nf_tags
+    data_type: json
+    native_filter_type: query_param
+    native_filter_required: false
+    visible_to: [viewer]
+  - description: Store category the pet is listed under
+    name: category
+    data_type: json
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Pet identifier assigned by the Petstore API
+    name: id
+    is_primary_key: true
+    data_type: integer
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Pet's name as listed in the store
+    name: name
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Photo URLs published with the listing
+    name: photoUrls
+    data_type: json
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Availability status - available, pending, or sold
+    name: status
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Tags the store applies to the pet
+    name: tags
+    data_type: json
+    visible_to:
+    - data_steward
+    - pet_analyst
+  description: Pets filtered by tag from Petstore API
+  domain_id: pet-store
+  schema: default
+  source_id: petstore-api
+  class_term: pet
+  table: find_pets_by_tags
 - alias: inventory
   columns:
   - description: Number of pets in the store with that status
@@ -1733,6 +1735,11 @@ tables:
 # REQ-1375: the system pii tag on every demo column that carries contact or identity data — the
 # employee contact object holds email, phone and ssn as nested fields, so the tag sits on the column.
 tag_assignments:
+# REQ-2141: a pet's name identifies a pet without being unique: a soft identifier, not a key.
+- tag_id: identifier
+  object_type: column
+  table_ref: pet-store-sqlite.pet_store.pets
+  column_name: name
 - tag_id: pii
   object_type: column
   table_ref: graphql-demo.graphql.employee

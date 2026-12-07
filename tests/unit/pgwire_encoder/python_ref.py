@@ -39,6 +39,7 @@ from provisa.core import ir_arrow
 from provisa.executor.result import ArrowStreamResult, StreamingQueryResult
 from provisa.pgwire.server import ProvisaQueryResult
 from tests.unit.pgwire_encoder import oracle
+from provisa.pgwire.client_statement import ClientStatement
 
 
 class _Sink:
@@ -79,7 +80,7 @@ def query_result(
     ``force_coerce``: the (column, coercer) pairs set outright (a test of every writer and
     coercer)."""
     stream = ArrowStreamResult(schema, iter(batches), column_types, to_rows=_rows_of)
-    qr = ProvisaQueryResult(stream, sql, shape=shape, read_shape=read_shape)
+    qr = ProvisaQueryResult(stream, ClientStatement(sql), shape=shape, read_shape=read_shape)
     if force_types is not None:
         qr._types = list(force_types)
     if force_coerce is not None:
@@ -177,7 +178,7 @@ def rows_wired_encode(
     """What pgwire sends for the same result as a row result (REQ-2195): each batch's rows as
     column_values gives them, through the product's send path and the encoder's rows form."""
     stream = StreamingQueryResult([_rows_of(b) for b in batches], list(schema.names), column_types)
-    qr = ProvisaQueryResult(stream, sql, shape=shape, read_shape=read_shape)
+    qr = ProvisaQueryResult(stream, ClientStatement(sql), shape=shape, read_shape=read_shape)
     if force_types is not None:
         qr._types = list(force_types)
     if force_coerce is not None:

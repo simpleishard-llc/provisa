@@ -25,6 +25,9 @@ import { erdPlaces, standOf } from "./erd-saved-layout";
 import type { SavedLayout } from "../../api/erdLayouts";
 import { ProvisaGraph, type LayeredOptions } from "../provisa-graph/ProvisaGraph";
 import { GraphOptionsBar } from "../provisa-graph/GraphOptionsBar";
+import { ParameterizedToggle } from "../provisa-graph/ParameterizedToggle";
+import { useIncludeParameterized } from "../provisa-graph/useIncludeParameterized";
+import { isParameterized } from "../nativeParams";
 import type { GraphPlaces } from "../provisa-graph/places";
 
 const NO_TABLES: number[] = [];
@@ -33,7 +36,7 @@ const NO_RELATIONSHIPS: string[] = [];
 const groupOf = (domainId: string) => `d:${domainId}`;
 
 export function ErdPanel({
-  tables,
+  tables: listed,
   relationships,
   domains,
   checkedDomains,
@@ -54,6 +57,18 @@ export function ErdPanel({
   overCap,
 }: ErdPanelProps) {
   const { t } = useTranslation();
+  // REQ-2174 (amended 2026-12-05, PARAMETERIZED TABLES IN GRAPHS): parameterized tables are left
+  // out unless the viewer includes them, and their relationships with them; a table the diagram
+  // is centred on (a focus's, or the one whose panel is open) is always drawn.
+  const [includeParameterized, setIncludeParameterized] = useIncludeParameterized();
+  const tables = useMemo(
+    () =>
+      includeParameterized
+        ? listed
+        : listed.filter((tb) => !isParameterized(tb) || highlightTableIds.includes(tb.id)),
+    [listed, includeParameterized, highlightTableIds],
+  );
+  const hiddenParameterized = listed.length - tables.length;
   const [options, changeOptions] = useErdOptions();
   const { columnDetail, edgeRouting, gridSnap, showOrphans } = options;
   const [collapsedDomains, setCollapsedDomains] = useState<Set<string>>(new Set());
@@ -201,7 +216,17 @@ export function ErdPanel({
           <GraphOptionsBar
             testId="erd"
             tourId="rels-erd-modal"
-            lead={layoutMenu}
+            lead={
+              <>
+                {layoutMenu}
+                <ParameterizedToggle
+                  testId="erd"
+                  include={includeParameterized}
+                  onChange={setIncludeParameterized}
+                  hidden={hiddenParameterized}
+                />
+              </>
+            }
             showWithdrawn={withdrawn}
             options={graphOptions}
             onOptions={setOptions}

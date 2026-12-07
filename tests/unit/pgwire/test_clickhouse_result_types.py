@@ -41,6 +41,7 @@ from provisa.pgwire.server import (
     _type_oid,
     coercer_names,
 )
+from provisa.pgwire.client_statement import ClientStatement
 
 
 def _described(sql: str, served: str) -> tuple[Any, int, list[str]]:
@@ -50,7 +51,7 @@ def _described(sql: str, served: str) -> tuple[Any, int, list[str]]:
     oids: list[int | None] = [_type_oid(served)]
     typmods = [-1]
     coerce: list[tuple[int, Callable[[Any], Any]]] = []
-    _describe_casts(sql, types, oids, typmods, coerce, [served])
+    _describe_casts(ClientStatement(sql), types, oids, typmods, coerce, [served])
     (names,) = coercer_names(coerce, 1)
     return types[0], oids[0] if oids[0] is not None else BVTYPE_TO_OID[types[0]], names
 

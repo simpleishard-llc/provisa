@@ -315,7 +315,8 @@ class _AllValidLLM(LLMClient):
         self.call_count += 1
         low = prompt.lower()
         if "cypher" in low:
-            return "MATCH (n) RETURN n LIMIT 1"
+            # A generated query names every label it reaches (REQ-2376).
+            return "MATCH (n:Persons) RETURN n LIMIT 1"
         if "sql select" in low:
             return "SELECT id, name FROM persons LIMIT 10"
         return "query PersonsQuery { persons { id name } }"

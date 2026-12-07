@@ -34,6 +34,7 @@ from provisa.pgwire.server import (
 )
 from provisa.core.ir_arrow import column_values, row_batch
 from tests.unit.pgwire.result_rows import rows_of
+from provisa.pgwire.client_statement import ClientStatement
 
 
 def _state(rows: list, scrollable: bool = False, size: int = 3) -> _CursorState:
@@ -276,7 +277,7 @@ class TestHandlerDispatch:
 
         def execute_sql(sql, params=None):
             engine_result = EngineResult(rows=rows, column_names=cols)
-            return ProvisaQueryResult(engine_result, sql)
+            return ProvisaQueryResult(engine_result, ClientStatement(sql))
 
         ctx.execute_sql.side_effect = execute_sql
         return ctx

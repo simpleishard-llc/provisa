@@ -187,6 +187,14 @@ def test_reactive_set_excludes_scannable_and_unreachable():
     assert reactive_sources(build_duckdb_engine(), [csv, pg, api]) == {"api"}
 
 
+def test_a_built_in_code_source_attached_live_is_not_reactive():
+    # REQ-2267: OpenAPI, remote GraphQL and OData are attached live through the code host, so no
+    # engine pulls them through into the store.
+    oas = _src("oas", SourceType.openapi)
+    gql = _src("gql", SourceType.graphql_remote)
+    assert reactive_sources(build_duckdb_engine(), [oas, gql]) == set()
+
+
 # ---- reachable materialized-store set (REQ-846) -----------------------------
 
 

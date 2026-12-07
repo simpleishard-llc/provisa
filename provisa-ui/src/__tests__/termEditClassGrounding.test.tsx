@@ -106,6 +106,16 @@ vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
           { columnName: "note" },
         ],
       },
+      // dim_pet (15) is a view projecting pets.id unchanged: the server derives its id as a key
+      // (REQ-2141 amended 2026-12-07, PROJECTIONS AND DEMO GROUNDING).
+      {
+        id: 15,
+        domainId: "sales",
+        tableName: "dim_pet",
+        draft: false,
+        viewSql: "SELECT id, name FROM pets",
+        columns: [{ columnName: "id", isProjectedKey: true }, { columnName: "name" }],
+      },
       ...["meta", "ops", "ontology", "entities"].map((domainId, i) => ({
         id: 21 + i,
         domainId,
@@ -438,6 +448,22 @@ describe("Grounded in tables (REQ-2141)", () => {
       expect(screen.getByTestId("glossary-move-select-13-name")).toBeInTheDocument();
       // a composite unique constraint makes none of its columns a key
       expect(screen.getByTestId("glossary-move-select-13-maker")).toBeInTheDocument();
+    });
+
+    it("shows a view's projected key as a key, as its table's key shows (dim_pet.id from pets.id)", async () => {
+      api.termTables = [{ table_id: 13 }, { table_id: 15 }];
+      api.classTables = [keyed(13), keyed(15)];
+      renderForm(term([ref(13, "pets", "id"), ref(15, "dim_pet", "id")]));
+      await screen.findByTestId("glossary-key-ref-15:id");
+      expect(screen.getByTestId("glossary-key-ref-13:id")).toHaveTextContent(
+        t("glossaryTab.keyColumn"),
+      );
+      expect(screen.getByTestId("glossary-key-ref-15:id")).toHaveTextContent(
+        t("glossaryTab.keyColumn"),
+      );
+      expect(screen.queryByTestId("glossary-move-select-15-id")).toBeNull();
+      // the view's other columns are ordinary columns
+      expect(screen.queryByTestId("glossary-key-ref-15:name")).toBeNull();
     });
 
     it("says on the class that keys and identifiers follow from its tables", async () => {

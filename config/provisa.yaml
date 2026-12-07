@@ -129,8 +129,9 @@ observability:
     result_cache: true
     search_sources: true
 relationships:
+# pet_by_status.name references pets.name (REQ-2141): one pet name is listed by many status rows.
 - alias: LISTED_AS
-  cardinality: many-to-one
+  cardinality: one-to-many
   id: pets-to-find-pets-by-status
   relation_kind: related
   source_column: name
@@ -339,178 +340,6 @@ sources:
   path: ${env:GRAPHQL_DEMO_URL:-http://graphql-demo:4000/graphql}
   type: graphql_remote
 tables:
-- columns:
-  - description: Employee id to fetch - sent to the GraphQL query as an argument
-    name: _nf_id
-    data_type: integer
-    native_filter_type: graphql_arg
-    native_filter_required: true
-    visible_to:
-    - viewer
-  - description: Identifier of the shelter employee
-    name: id
-    is_primary_key: true
-    data_type: integer
-    visible_to:
-    - pet_analyst
-    - data_steward
-  - description: Employee's first name
-    name: first_name
-    data_type: varchar
-    visible_to:
-    - pet_analyst
-    - data_steward
-  - description: Employee's last name
-    name: last_name
-    data_type: varchar
-    visible_to:
-    - pet_analyst
-    - data_steward
-  - description: Date the employee joined the shelter
-    name: hire_date
-    data_type: varchar
-    visible_to:
-    - pet_analyst
-    - data_steward
-  - description: Shelter department the employee works in
-    name: department
-    data_type: varchar
-    visible_to:
-    - pet_analyst
-    - data_steward
-  - description: Employee's contact details
-    name: contact
-    data_type: jsonb
-    visible_to:
-    - pet_analyst
-    - data_steward
-    object_fields:
-    - name: phone
-      type: string
-      visible_to:
-      - pet_analyst
-      - data_steward
-    - name: email
-      type: string
-      visible_to:
-      - pet_analyst
-      - data_steward
-    - name: ssn
-      type: string
-      visible_to:
-      - data_steward
-  description: "Contact details and department for a single staff member \u2014 use\
-    \ to route assignment requests or resolve scheduling conflicts"
-  domain_id: shelter
-  schema: graphql
-  source_id: graphql-demo
-  class_term: employee
-  table: employee
-- columns:
-  - description: Breed name to fetch - sent to the GraphQL query as an argument
-    name: _nf_name
-    data_type: varchar
-    native_filter_type: graphql_arg
-    native_filter_required: true
-    visible_to:
-    - viewer
-  - description: Breed name, unique across the shelter's catalogue
-    name: name
-    is_primary_key: true
-    data_type: varchar
-    visible_to:
-    - pet_analyst
-    - data_steward
-  - description: Species the breed belongs to
-    name: species
-    data_type: varchar
-    visible_to:
-    - pet_analyst
-    - data_steward
-  - description: How much day-to-day care the breed needs
-    name: care_level
-    data_type: varchar
-    visible_to:
-    - pet_analyst
-    - data_steward
-  - description: Typical lifespan of the breed in years
-    name: avg_lifespan_years
-    data_type: integer
-    visible_to:
-    - pet_analyst
-    - data_steward
-  - description: Environment the breed is suited to
-    name: typical_habitat
-    data_type: varchar
-    visible_to:
-    - pet_analyst
-    - data_steward
-  - description: Notes shelter staff keep on the breed
-    name: description
-    data_type: varchar
-    visible_to:
-    - pet_analyst
-    - data_steward
-  alias: animal_breed
-  description: "Care requirements and placement context for a single breed \u2014\
-    \ use before making a staffing assignment or adoption decision"
-  domain_id: shelter
-  schema: graphql
-  source_id: graphql-demo
-  class_term: animal breed
-  table: animalBreed
-- alias: pet_by_tags
-  columns:
-  - description: Tags to filter on - sent to the Petstore API as a query parameter
-    name: _nf_tags
-    data_type: json
-    native_filter_type: query_param
-    native_filter_required: false
-    visible_to:
-    - viewer
-  - description: Pet identifier assigned by the Petstore API
-    name: id
-    is_primary_key: true
-    data_type: integer
-    visible_to:
-    - pet_analyst
-    - data_steward
-  - description: Pet's name as listed in the store
-    name: name
-    data_type: varchar
-    visible_to:
-    - pet_analyst
-    - data_steward
-  - description: Availability status - available, pending, or sold
-    name: status
-    data_type: varchar
-    visible_to:
-    - pet_analyst
-    - data_steward
-  - description: Photo URLs published with the listing
-    name: photoUrls
-    data_type: json
-    visible_to:
-    - pet_analyst
-    - data_steward
-  - description: Tags the store applies to the pet
-    name: tags
-    data_type: json
-    visible_to:
-    - pet_analyst
-    - data_steward
-  - description: Store category the pet is listed under
-    name: category
-    data_type: json
-    visible_to:
-    - pet_analyst
-    - data_steward
-  description: Pets filtered by tag from Petstore API
-  domain_id: pet-store
-  schema: default
-  source_id: petstore-api
-  class_term: pet
-  table: find_pets_by_tags
 - columns:
   - description: Unique identifier for the pet record
     name: id
@@ -792,6 +621,58 @@ tables:
   source_id: petstore-api
   class_term: pet
   table: find_pets_by_status
+- alias: pet_by_tags
+  columns:
+  - description: Tags to filter on - sent to the Petstore API as a query parameter
+    name: _nf_tags
+    data_type: json
+    native_filter_type: query_param
+    native_filter_required: false
+    visible_to:
+    - viewer
+  - description: Pet identifier assigned by the Petstore API
+    name: id
+    is_primary_key: true
+    data_type: integer
+    visible_to:
+    - pet_analyst
+    - data_steward
+  - description: Pet's name as listed in the store
+    name: name
+    data_type: varchar
+    visible_to:
+    - pet_analyst
+    - data_steward
+  - description: Availability status - available, pending, or sold
+    name: status
+    data_type: varchar
+    visible_to:
+    - pet_analyst
+    - data_steward
+  - description: Photo URLs published with the listing
+    name: photoUrls
+    data_type: json
+    visible_to:
+    - pet_analyst
+    - data_steward
+  - description: Tags the store applies to the pet
+    name: tags
+    data_type: json
+    visible_to:
+    - pet_analyst
+    - data_steward
+  - description: Store category the pet is listed under
+    name: category
+    data_type: json
+    visible_to:
+    - pet_analyst
+    - data_steward
+  description: Pets filtered by tag from Petstore API
+  domain_id: pet-store
+  schema: default
+  source_id: petstore-api
+  class_term: pet
+  table: find_pets_by_tags
 - alias: pet_by_id
   columns:
   - description: Pet id to fetch - sent to the Petstore API as a path parameter
@@ -1101,6 +982,59 @@ tables:
   class_term: animal breed
   table: animalBreeds
 - columns:
+  - description: Breed name to fetch - sent to the GraphQL query as an argument
+    name: _nf_name
+    data_type: varchar
+    native_filter_type: graphql_arg
+    native_filter_required: true
+    visible_to:
+    - viewer
+  - description: Breed name, unique across the shelter's catalogue
+    name: name
+    is_primary_key: true
+    data_type: varchar
+    visible_to:
+    - pet_analyst
+    - data_steward
+  - description: Species the breed belongs to
+    name: species
+    data_type: varchar
+    visible_to:
+    - pet_analyst
+    - data_steward
+  - description: How much day-to-day care the breed needs
+    name: care_level
+    data_type: varchar
+    visible_to:
+    - pet_analyst
+    - data_steward
+  - description: Typical lifespan of the breed in years
+    name: avg_lifespan_years
+    data_type: integer
+    visible_to:
+    - pet_analyst
+    - data_steward
+  - description: Environment the breed is suited to
+    name: typical_habitat
+    data_type: varchar
+    visible_to:
+    - pet_analyst
+    - data_steward
+  - description: Notes shelter staff keep on the breed
+    name: description
+    data_type: varchar
+    visible_to:
+    - pet_analyst
+    - data_steward
+  alias: animal_breed
+  description: "Care requirements and placement context for a single breed \u2014\
+    \ use before making a staffing assignment or adoption decision"
+  domain_id: shelter
+  schema: graphql
+  source_id: graphql-demo
+  class_term: animal breed
+  table: animalBreed
+- columns:
   - description: Identifier of the shelter employee
     name: id
     data_type: integer
@@ -1159,6 +1093,73 @@ tables:
   source_id: graphql-demo
   class_term: employee
   table: employees
+- columns:
+  - description: Employee id to fetch - sent to the GraphQL query as an argument
+    name: _nf_id
+    data_type: integer
+    native_filter_type: graphql_arg
+    native_filter_required: true
+    visible_to:
+    - viewer
+  - description: Identifier of the shelter employee
+    name: id
+    is_primary_key: true
+    data_type: integer
+    visible_to:
+    - pet_analyst
+    - data_steward
+  - description: Employee's first name
+    name: first_name
+    data_type: varchar
+    visible_to:
+    - pet_analyst
+    - data_steward
+  - description: Employee's last name
+    name: last_name
+    data_type: varchar
+    visible_to:
+    - pet_analyst
+    - data_steward
+  - description: Date the employee joined the shelter
+    name: hire_date
+    data_type: varchar
+    visible_to:
+    - pet_analyst
+    - data_steward
+  - description: Shelter department the employee works in
+    name: department
+    data_type: varchar
+    visible_to:
+    - pet_analyst
+    - data_steward
+  - description: Employee's contact details
+    name: contact
+    data_type: jsonb
+    visible_to:
+    - pet_analyst
+    - data_steward
+    object_fields:
+    - name: phone
+      type: string
+      visible_to:
+      - pet_analyst
+      - data_steward
+    - name: email
+      type: string
+      visible_to:
+      - pet_analyst
+      - data_steward
+    - name: ssn
+      type: string
+      visible_to:
+      - data_steward
+  description: "Contact details and department for a single staff member \u2014 use\
+    \ to route assignment requests or resolve scheduling conflicts"
+  domain_id: shelter
+  schema: graphql
+  source_id: graphql-demo
+  class_term: employee
+  table: employee
 - columns:
   - description: Identifier of the assignment
     name: id
@@ -1626,3 +1627,9 @@ webhooks:
   url: ${env:PETSTORE_BASE_URL:-http://petstore-mock:8080/api/v3}/store/order
   visible_to:
   - data_steward
+tag_assignments:
+# REQ-2141: a pet's name identifies a pet without being unique: a soft identifier, not a key.
+- tag_id: identifier
+  object_type: column
+  table_ref: pet-store-pg.pet_store.pets
+  column_name: name
