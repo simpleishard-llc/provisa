@@ -341,6 +341,10 @@ fragment ListedTableFields on RegisteredTableType {
     dimensions
     filters
   }
+  uniqueConstraints {
+    name
+    columns
+  }
 }
 
 # The registered tables without their columns, for the pages that name, count or pick tables and
@@ -368,6 +372,7 @@ query TableListQuery($includeWithdrawn: Boolean! = false) {
       requiredBySteward
       isPrimaryKey
       isForeignKey
+      isAlternateKey
     }
   }
 }

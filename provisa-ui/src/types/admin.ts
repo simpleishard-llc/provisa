@@ -638,6 +638,9 @@ export const LISTED_TABLE_FIELDS = [
   "modelingRole",
   "registeredAt",
   "viewMetrics",
+  // REQ-2141 (amended 2026-12-07): a single-column unique constraint's column is a key its
+  // table's Class holds (tableIdentifiers).
+  "uniqueConstraints",
 ] as const;
 
 /** The fields of a column TableListQuery reads. */
@@ -653,6 +656,7 @@ export const LISTED_COLUMN_FIELDS = [
   "requiredBySteward",
   "isPrimaryKey",
   "isForeignKey",
+  "isAlternateKey", // REQ-2141 (amended 2026-12-07): an alternate key is a key (tableIdentifiers)
 ] as const;
 
 /** A table as TableRowsQuery reads it: without its columns. */

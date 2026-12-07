@@ -23,17 +23,26 @@ import type { ClassTable, GlossaryTermDetail } from "../api/glossary";
 
 const t = i18n.getFixedT("en");
 
-const api = vi.hoisted(() => ({ classTables: [] as unknown[] }));
+const api = vi.hoisted(() => ({
+  classTables: [] as unknown[],
+  termTables: [] as { table_id: number }[],
+  tagAssignments: [] as unknown[],
+}));
 const ground = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock("../api/glossary", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api/glossary")>()),
-  listTermTables: vi.fn(async () => []),
+  listTermTables: vi.fn(async () => api.termTables),
   listClassTables: vi.fn(async () => api.classTables),
   groundTermTable: ground,
 }));
 vi.mock("../api/actions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api/actions")>()),
   fetchActions: vi.fn(async () => ({ functions: [] })),
+}));
+// REQ-2141 (amended 2026-12-07): the identifier tags the editor reads.
+vi.mock("../hooks/useTagQueries", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../hooks/useTagQueries")>()),
+  useTagAssignments: () => ({ tagAssignments: api.tagAssignments, loading: false }),
 }));
 vi.mock("../components/admin/claimColumns", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../components/admin/claimColumns")>()),
@@ -42,7 +51,9 @@ vi.mock("../components/admin/claimColumns", async (importOriginal) => ({
 vi.mock("../context/AuthContext", () => ({
   useAuth: () => ({ capabilities: ["glossary_read", "glossary_rw"], actingRoles: "analyst" }),
 }));
-// events (11) is keyed by event_id; alerts.event_ref (12) is declared many-to-one into it. 21-24
+// events (11) is keyed by event_id; alerts.event_ref (12) is declared many-to-one into it. pets
+// (13) has a primary key, an alternate key, a single-column unique constraint, a composite one and
+// a name and a colour, neither declared unique. 21-24
 // are keyed tables of the system domains, which no picker offers (REQ-2382).
 vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../hooks/useAdminQueries")>()),
@@ -61,6 +72,25 @@ vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
         tableName: "alerts",
         draft: false,
         columns: [{ columnName: "event_ref" }, { columnName: "note" }],
+      },
+      {
+        id: 13,
+        domainId: "sales",
+        tableName: "pets",
+        draft: false,
+        columns: [
+          { columnName: "id", isPrimaryKey: true },
+          { columnName: "serial", isAlternateKey: true },
+          { columnName: "chip" },
+          { columnName: "name" },
+          { columnName: "colour" },
+          { columnName: "maker" },
+          { columnName: "model" },
+        ],
+        uniqueConstraints: [
+          { name: "u_chip", columns: ["chip"] },
+          { name: "u_pair", columns: ["maker", "model"] },
+        ],
       },
       ...["meta", "ops", "ontology", "entities"].map((domainId, i) => ({
         id: 21 + i,
@@ -179,6 +209,8 @@ const keyed = (table_id: number, blocking: ClassTable["blocking"] = []): ClassTa
 describe("Grounded in tables (REQ-2141)", () => {
   beforeEach(() => {
     api.classTables = [];
+    api.termTables = [];
+    api.tagAssignments = [];
   });
 
   it("offers a table as the Class of a term whose columns all refer to its rows", async () => {
@@ -360,5 +392,63 @@ describe("Grounded in tables (REQ-2141)", () => {
       expect(hintOf(SELECT)).toHaveTextContent(t("glossaryTab.groundNoKeyedTable")),
     );
     expect(screen.getByTestId(SELECT)).toBeDisabled();
+  });
+
+  describe("a class holds its tables' identifiers (REQ-2141 amended 2026-12-07)", () => {
+    const pets = (columns: string[]) => term(columns.map((c) => ref(13, "pets", c)));
+    const identifierTag = (columnName: string) => ({
+      tagId: "identifier",
+      objectType: "column",
+      tableId: 13,
+      columnName,
+    });
+
+    it("shows each key and identifier-tagged column by its kind, with no Move select", async () => {
+      api.termTables = [{ table_id: 13 }];
+      api.classTables = [keyed(13)];
+      api.tagAssignments = [identifierTag("name")];
+      renderForm(pets(["id", "serial", "chip", "name", "maker"]));
+      await screen.findByTestId("glossary-key-ref-13:name");
+      const kind = (column: string) => screen.getByTestId(`glossary-key-ref-13:${column}`);
+      expect(kind("id")).toHaveTextContent(t("glossaryTab.keyColumn"));
+      expect(kind("serial")).toHaveTextContent(t("glossaryTab.keyColumn"));
+      expect(kind("chip")).toHaveTextContent(t("glossaryTab.keyColumn"));
+      expect(kind("name")).toHaveTextContent(t("glossaryTab.identifierColumn"));
+      for (const column of ["id", "serial", "chip", "name"])
+        expect(screen.queryByTestId(`glossary-move-select-13-${column}`)).toBeNull();
+      // a composite unique constraint makes none of its columns a key
+      expect(screen.getByTestId("glossary-move-select-13-maker")).toBeInTheDocument();
+    });
+
+    it("says on the class that keys and identifiers follow from its tables", async () => {
+      api.termTables = [{ table_id: 13 }];
+      api.classTables = [keyed(13)];
+      renderForm(pets(["id"]));
+      expect(await screen.findByTestId("glossary-class-keys")).toHaveTextContent(
+        t("glossaryTab.classKeys"),
+      );
+      expect(t("glossaryTab.classKeys")).toMatch(/identifier/i);
+    });
+
+    it("makes an untagged name an ordinary column, moved like any other", async () => {
+      api.termTables = [{ table_id: 13 }];
+      api.classTables = [keyed(13)];
+      renderForm(pets(["id", "name"]));
+      expect(await screen.findByTestId("glossary-move-select-13-name")).toBeInTheDocument();
+      expect(screen.queryByTestId("glossary-key-ref-13:name")).toBeNull();
+    });
+
+    it("offers an identifier-tagged column disabled in Claim columns", async () => {
+      api.classTables = [keyed(13)];
+      api.tagAssignments = [identifierTag("name")];
+      renderForm(term([]));
+      await screen.findByTestId("glossary-claim-columns");
+      const listbox = await openSelect("glossary-claim-columns");
+      const option = (label: string) =>
+        within(listbox).getByText(label).closest('[role="option"]') as HTMLElement;
+      for (const column of ["name", "serial", "chip"])
+        expect(option(`sales.pets.${column}`)).toHaveAttribute("data-combobox-disabled");
+      expect(option("sales.pets.colour")).not.toHaveAttribute("data-combobox-disabled");
+    });
   });
 });
