@@ -71,6 +71,7 @@ tables:
 - source_id: book
   domain_id: insurance
   schema: public
+  class_term: county
   table: counties
   description: The counties the insurer writes policies in
   columns:
@@ -81,6 +82,7 @@ tables:
 - source_id: book
   domain_id: insurance
   schema: public
+  class_term: policy
   table: policies
   description: The insurer's policies in force, one row a policy
   columns:
@@ -94,6 +96,7 @@ tables:
 - source_id: govdata
   domain_id: insurance
   schema: disasters
+  class_term: hazard risk
   table: fema_nri_earthquake_by_county
   alias: hazard_risk
   # GraphQL's Aggregate and GroupBy fields, which the example queries (queries/) use.
@@ -117,6 +120,7 @@ tables:
 - source_id: govdata
   domain_id: insurance
   schema: disasters
+  class_term: wildfire risk
   table: wildfire_risk_by_county
   alias: wildfire_risk
   description: The US Forest Service's wildfire risk to each county's buildings
@@ -129,6 +133,7 @@ tables:
 - source_id: govdata
   domain_id: insurance
   schema: disasters
+  class_term: storm damage
   table: disasters_storm_impact_by_county
   alias: storm_damage
   enable_aggregates: true
