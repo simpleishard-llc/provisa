@@ -78,7 +78,8 @@ async def app_state():
 
 async def _drop_catalog(state, name: str) -> None:
     # Dev-stack Trino persists across runs; drop the org catalogs so a rerun starts clean.
-    await state.federation_engine.execute_engine(f"DROP CATALOG IF EXISTS {name}")
+    engine = state.federation_engine
+    await engine.execute_engine(engine.authored(f"DROP CATALOG IF EXISTS {name}"))
 
 
 async def test_two_orgs_isolated_and_simultaneously_queryable(app_state):
@@ -103,7 +104,8 @@ async def test_two_orgs_isolated_and_simultaneously_queryable(app_state):
         assert acme.source_catalogs["sales-pg"] != beta.source_catalogs["sales-pg"]
 
         # Both org catalogs exist in the ONE live coordinator at the SAME time — no restart.
-        cats = await state.federation_engine.execute_engine("SHOW CATALOGS")
+        engine = state.federation_engine
+        cats = await engine.execute_engine(engine.authored("SHOW CATALOGS"))
         names = {row[0] for row in cats.rows}
         assert "org_acme__sales_pg" in names, names
         assert "org_beta__sales_pg" in names, names
@@ -119,8 +121,8 @@ async def test_two_orgs_isolated_and_simultaneously_queryable(app_state):
             token = set_current_org(org_id)
             try:
                 assert state.catalog_for("sales-pg") == expected_cat
-                res = await state.federation_engine.execute_engine(
-                    f"SELECT count(*) FROM {expected_cat}.public.orders"
+                res = await engine.execute_engine(
+                    engine.authored(f"SELECT count(*) FROM {expected_cat}.public.orders")
                 )
                 counts[org_id] = res.rows[0][0]
             finally:

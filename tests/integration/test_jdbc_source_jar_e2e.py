@@ -70,7 +70,8 @@ async def test_a_jdbc_url_reads_lists_and_writes_through_the_customers_driver(hi
     try:
         assert pool.dialect_for("shop") == "sqlite"
         result = await pool.execute(
-            "shop", "SELECT id FROM orders WHERE region = $1 ORDER BY id", ["east"]
+            "shop",
+            pool.bound("shop", "SELECT id FROM orders WHERE region = $1 ORDER BY id", ["east"]),
         )
         assert result.rows == [(1,), (3,)]
         driver = pool.get("shop")
@@ -79,13 +80,16 @@ async def test_a_jdbc_url_reads_lists_and_writes_through_the_customers_driver(hi
             ("id", "INTEGER"),
             ("region", "TEXT"),
         ]
-        stream = await driver.open_stream("SELECT id FROM orders ORDER BY id")
+        stream = await driver.open_stream(
+            pool.bound("shop", "SELECT id FROM orders ORDER BY id", ())
+        )
         assert [await stream.fetch(2), await stream.fetch(2), await stream.fetch(2)] == [
             [(1,), (2,)],
             [(3,)],
             [],
         ]
-        assert (await pool.execute("shop", "INSERT INTO orders VALUES (4, 'north')")).rowcount == 1
+        insert = pool.bound("shop", "INSERT INTO orders VALUES (4, 'north')", ())
+        assert (await pool.execute("shop", insert)).rowcount == 1
     finally:
         await pool.close_all()
 
