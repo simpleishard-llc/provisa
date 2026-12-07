@@ -20,8 +20,9 @@ Two facts are reported per backend and they are not the same fact:
   * ``namespaces`` — the BACKEND can do it: create a second namespace, put the same table in both,
     keep the rows apart.
   * ``scoped`` — PROVISA can reach it: ``Capabilities.enter_org_sql`` returns a statement that
-    scopes an unqualified query to one namespace, which is how ``Database.acquire`` puts a
-    connection into an org's environment.
+    scopes an unqualified query to one namespace. On PostgreSQL, the one control plane Provisa
+    opens (REQ-2014), ``Database`` scopes each transaction to the org's environment itself
+    (REQ-828); on any other backend the probe sends the dialect's statement on the connection.
 
 A backend that has namespaces but no scoping statement is a gap in Provisa's dialect table, not a
 limit of the store — and the assertions say which, so a later dialect entry turns a documented
@@ -152,9 +153,16 @@ async def _probe(url: str, *, via_loader: bool = True) -> dict[str, object]:
 
         # Scoped reads: does Provisa's own enter_org_sql put a connection INSIDE one of them?
         scoped = False
-        if caps.enter_org_sql(_DEV):
+        enter = caps.enter_org_sql(_DEV)
+        if enter and dialect == "postgresql":
             scoped_db = Database(engine, "probe", search_path=_DEV)
             async with scoped_db.acquire() as conn:
+                scoped = await conn.fetchval(f"SELECT v FROM {_TABLE}") == "in-dev"
+        elif enter:
+            # The control plane is PostgreSQL only (REQ-2014), so Database scopes no other
+            # dialect's connection (REQ-828): the statement is sent here, on the one connection.
+            async with plain.acquire() as conn:
+                await conn.execute(enter)
                 scoped = await conn.fetchval(f"SELECT v FROM {_TABLE}") == "in-dev"
         return {"dialect": dialect, "namespaces": namespaces, "scoped": scoped}
     finally:

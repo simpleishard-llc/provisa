@@ -19,6 +19,7 @@ import pytest
 from unittest.mock import MagicMock
 
 from provisa.pgwire.catalog import answer, classify
+from provisa.pgwire.client_statement import ClientStatement
 
 
 def _state():
@@ -32,8 +33,8 @@ def _state():
 
 
 def _rows(sql: str) -> list[tuple]:
-    assert classify(sql) == "INTERCEPT", sql
-    return answer(sql, "testrole", _state()).rows
+    assert classify(ClientStatement(sql)) == "INTERCEPT", sql
+    return answer(ClientStatement(sql), "testrole", _state()).rows
 
 
 def _table_oid() -> int:

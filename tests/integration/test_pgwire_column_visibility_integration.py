@@ -44,6 +44,7 @@ from tests.integration.conftest import no_replica_routes
 from tests.pg_control_plane import fresh_control_plane
 from tests.unit.pgwire.catalog_plane import Plane, plane_engine
 from tests.role_state import with_surfaces
+from provisa.pgwire.client_statement import ClientStatement
 
 pytestmark = [pytest.mark.integration]
 
@@ -237,7 +238,7 @@ class TestJDBCGetColumnsRoleVisibility:
             "SELECT column_name FROM information_schema.columns "
             "WHERE table_schema = 'sales' AND table_name = 'orders'"
         )
-        assert classify(sql) == "INTERCEPT"
+        assert classify(ClientStatement(sql)) == "INTERCEPT"
 
         # Build real compilation context for analyst
         si = _make_si(_TABLES, _COL_TYPES, role_id="analyst")
@@ -257,11 +258,13 @@ class TestJDBCGetColumnsRoleVisibility:
         held = fresh_control_plane()
         try:
             monkeypatch.setattr(catalog, "_read_meta", Plane(plane_engine(held)).read)
-            result = answer(sql, "analyst", state)
+            result = answer(ClientStatement(sql), "analyst", state)
             returned_cols = {row[0] for row in result.rows}
             ((pii, own),) = answer(
-                "SELECT has_column_privilege('sales.orders', 'customer_pii', 'SELECT'), "
-                "has_column_privilege('sales.orders', 'id', 'SELECT')",
+                ClientStatement(
+                    "SELECT has_column_privilege('sales.orders', 'customer_pii', 'SELECT'), "
+                    "has_column_privilege('sales.orders', 'id', 'SELECT')"
+                ),
                 "analyst",
                 state,
             ).rows

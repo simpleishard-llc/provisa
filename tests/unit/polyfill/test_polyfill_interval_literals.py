@@ -46,6 +46,7 @@ from provisa.pgwire.cast_types import interval_of_text
 from provisa.transpiler.function_macros import FunctionRefused
 from provisa.transpiler.polyfill import intervals
 from provisa.transpiler.transpile import transpile
+from provisa.pgwire.client_statement import ClientStatement
 
 #: Each statement and PostgreSQL's text of its answer: a tuple for one of several rows, and
 #: ("error", SQLSTATE) for one PostgreSQL refuses.
@@ -682,7 +683,7 @@ def _described_oid(sql: str, served: Any) -> tuple[int, list[str]]:
     types: list[Any] = [served]
     oids: list[int | None] = [_TEXT_OID]
     coerce: list[Any] = []
-    _describe_casts(sql, types, oids, [-1], coerce)
+    _describe_casts(ClientStatement(sql), types, oids, [-1], coerce)
     (names,) = coercer_names(coerce, 1)
     return oids[0] or 0, names
 

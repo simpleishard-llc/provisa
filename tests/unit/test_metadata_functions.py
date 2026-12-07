@@ -74,6 +74,7 @@ from provisa.transpiler.metadata_views import (
 )
 from provisa.transpiler.transpile import transpile
 from tests.rules import holds, mentions, rule_of
+from provisa.pgwire.client_statement import ClientStatement
 
 _VIEWS = ("table_details", "column_details", "table_keys")
 _FACTS = CatalogFacts("analyst", privileges=((16385, "SELECT"),))
@@ -819,7 +820,7 @@ def test_every_function_with_a_form_reads_no_server():
     ],
 )
 def test_a_visibility_function_is_the_catalogs(name):
-    assert classify(f"SELECT {name}(1)") == "INTERCEPT"
+    assert classify(ClientStatement(f"SELECT {name}(1)")) == "INTERCEPT"
     assert (name, 1) in FORMS
 
 
@@ -839,7 +840,7 @@ def test_a_visibility_function_is_the_catalogs(name):
     ],
 )
 def test_a_privilege_function_is_the_catalogs(call):
-    assert classify(f"SELECT {call}") == "INTERCEPT"
+    assert classify(ClientStatement(f"SELECT {call}")) == "INTERCEPT"
 
 
 @pytest.mark.parametrize(
@@ -852,7 +853,7 @@ def test_a_privilege_function_is_the_catalogs(call):
     ],
 )
 def test_a_cast_sends_no_statement_to_the_catalog(sql):
-    assert classify(sql) == "PASS_THROUGH"
+    assert classify(ClientStatement(sql)) == "PASS_THROUGH"
 
 
 def test_a_type_only_postgresql_has_is_what_the_engine_holds_it_as():

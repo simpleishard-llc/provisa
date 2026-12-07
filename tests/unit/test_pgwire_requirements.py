@@ -18,6 +18,7 @@ import jwt
 import pytest
 from tests.platform_plane import platform_db
 from tests.role_state import RoleState
+from provisa.pgwire.client_statement import ClientStatement
 
 
 # ---------------------------------------------------------------------------
@@ -604,79 +605,85 @@ class TestReq532CatalogIntercept:
         # REQ-532
         from provisa.pgwire.catalog import classify
 
-        assert classify("SELECT * FROM information_schema.tables") == "INTERCEPT"
+        assert classify(ClientStatement("SELECT * FROM information_schema.tables")) == "INTERCEPT"
 
     def test_pg_catalog_pg_namespace_intercepted(self):
         # REQ-532
         from provisa.pgwire.catalog import classify
 
-        assert classify("SELECT * FROM pg_catalog.pg_namespace") == "INTERCEPT"
+        assert classify(ClientStatement("SELECT * FROM pg_catalog.pg_namespace")) == "INTERCEPT"
 
     def test_pg_class_intercepted(self):
         # REQ-532
         from provisa.pgwire.catalog import classify
 
-        assert classify("SELECT * FROM pg_catalog.pg_class") == "INTERCEPT"
+        assert classify(ClientStatement("SELECT * FROM pg_catalog.pg_class")) == "INTERCEPT"
 
     def test_pg_attribute_intercepted(self):
         # REQ-532
         from provisa.pgwire.catalog import classify
 
-        assert classify("SELECT * FROM pg_catalog.pg_attribute") == "INTERCEPT"
+        assert classify(ClientStatement("SELECT * FROM pg_catalog.pg_attribute")) == "INTERCEPT"
 
     def test_pg_type_intercepted(self):
         # REQ-532
         from provisa.pgwire.catalog import classify
 
-        assert classify("SELECT * FROM pg_catalog.pg_type") == "INTERCEPT"
+        assert classify(ClientStatement("SELECT * FROM pg_catalog.pg_type")) == "INTERCEPT"
 
     def test_pg_constraint_intercepted(self):
         # REQ-532
         from provisa.pgwire.catalog import classify
 
-        assert classify("SELECT * FROM pg_catalog.pg_constraint") == "INTERCEPT"
+        assert classify(ClientStatement("SELECT * FROM pg_catalog.pg_constraint")) == "INTERCEPT"
 
     def test_pg_roles_intercepted(self):
         # REQ-532
         from provisa.pgwire.catalog import classify
 
-        assert classify("SELECT * FROM pg_catalog.pg_roles") == "INTERCEPT"
+        assert classify(ClientStatement("SELECT * FROM pg_catalog.pg_roles")) == "INTERCEPT"
 
     def test_pg_settings_intercepted(self):
         # REQ-532
         from provisa.pgwire.catalog import classify
 
-        assert classify("SELECT * FROM pg_catalog.pg_settings") == "INTERCEPT"
+        assert classify(ClientStatement("SELECT * FROM pg_catalog.pg_settings")) == "INTERCEPT"
 
     def test_pg_stat_activity_intercepted(self):
         # REQ-532
         from provisa.pgwire.catalog import classify
 
-        assert classify("SELECT * FROM pg_catalog.pg_stat_activity") == "INTERCEPT"
+        assert classify(ClientStatement("SELECT * FROM pg_catalog.pg_stat_activity")) == "INTERCEPT"
 
     def test_information_schema_columns_intercepted(self):
         # REQ-532
         from provisa.pgwire.catalog import classify
 
-        assert classify("SELECT * FROM information_schema.columns") == "INTERCEPT"
+        assert classify(ClientStatement("SELECT * FROM information_schema.columns")) == "INTERCEPT"
 
     def test_information_schema_key_column_usage_intercepted(self):
         # REQ-532
         from provisa.pgwire.catalog import classify
 
-        assert classify("SELECT * FROM information_schema.key_column_usage") == "INTERCEPT"
+        assert (
+            classify(ClientStatement("SELECT * FROM information_schema.key_column_usage"))
+            == "INTERCEPT"
+        )
 
     def test_information_schema_referential_constraints_intercepted(self):
         # REQ-532
         from provisa.pgwire.catalog import classify
 
-        assert classify("SELECT * FROM information_schema.referential_constraints") == "INTERCEPT"
+        assert (
+            classify(ClientStatement("SELECT * FROM information_schema.referential_constraints"))
+            == "INTERCEPT"
+        )
 
     def test_normal_select_not_intercepted(self):
         # REQ-532: Regular user queries must NOT be intercepted
         from provisa.pgwire.catalog import classify
 
-        assert classify("SELECT * FROM orders") == "PASS_THROUGH"
+        assert classify(ClientStatement("SELECT * FROM orders")) == "PASS_THROUGH"
 
 
 # ---------------------------------------------------------------------------
@@ -751,7 +758,9 @@ class TestReq581ParameterSubstitution:
         # REQ-581
         from provisa.pgwire.server import _substitute_params
 
-        result = _substitute_params("SELECT * FROM t WHERE name = $1", ["Alice"])
+        result = _substitute_params(
+            ClientStatement("SELECT * FROM t WHERE name = $1"), ["Alice"]
+        ).text
         assert "'Alice'" in result
         assert "$1" not in result
 
@@ -759,7 +768,7 @@ class TestReq581ParameterSubstitution:
         # REQ-581
         from provisa.pgwire.server import _substitute_params
 
-        result = _substitute_params("SELECT * FROM t WHERE id = $1", [42])
+        result = _substitute_params(ClientStatement("SELECT * FROM t WHERE id = $1"), [42]).text
         assert "42" in result
         assert "$1" not in result
 
@@ -767,7 +776,7 @@ class TestReq581ParameterSubstitution:
         # REQ-581: Multiple positional params
         from provisa.pgwire.server import _substitute_params
 
-        result = _substitute_params("SELECT $1, $2", ["foo", 99])
+        result = _substitute_params(ClientStatement("SELECT $1, $2"), ["foo", 99]).text
         assert "'foo'" in result
         assert "99" in result
         assert "$1" not in result
@@ -777,7 +786,7 @@ class TestReq581ParameterSubstitution:
         # REQ-581: None → NULL literal
         from provisa.pgwire.server import _substitute_params
 
-        result = _substitute_params("SELECT $1", [None])
+        result = _substitute_params(ClientStatement("SELECT $1"), [None]).text
         assert "NULL" in result
 
     def test_no_params_returns_original_sql(self):
@@ -785,7 +794,7 @@ class TestReq581ParameterSubstitution:
         from provisa.pgwire.server import _substitute_params
 
         sql = "SELECT * FROM t"
-        assert _substitute_params(sql, None) == sql
+        assert _substitute_params(ClientStatement(sql), None).text == sql
 
     def test_high_index_substituted_before_low_to_avoid_partial_match(self):
         # REQ-581: $10 must not be confused with $1 — highest index replaced first
@@ -793,7 +802,7 @@ class TestReq581ParameterSubstitution:
 
         params = ["a"] * 10
         params[9] = "ten"
-        result = _substitute_params("SELECT $10, $1", params)
+        result = _substitute_params(ClientStatement("SELECT $10, $1"), params).text
         assert "'ten'" in result
         assert "'a'" in result
 
@@ -1088,7 +1097,7 @@ class TestReq587TransactionIntercept:
         # REQ-587
         from provisa.pgwire.catalog import classify
 
-        assert classify(sql) == "INTERCEPT", f"Expected INTERCEPT for: {sql}"
+        assert classify(ClientStatement(sql)) == "INTERCEPT", f"Expected INTERCEPT for: {sql}"
 
     def test_session_in_transaction_always_false(self):
         # REQ-587: The server is stateless w.r.t. transactions
@@ -1122,7 +1131,7 @@ class TestReq588ScalarExpressionIntercepts:
         # REQ-588
         from provisa.pgwire.catalog import classify
 
-        assert classify(sql) == "INTERCEPT", f"Expected INTERCEPT for: {sql}"
+        assert classify(ClientStatement(sql)) == "INTERCEPT", f"Expected INTERCEPT for: {sql}"
 
     def test_version_in_settings_returns_postgresql_14(self):
         # REQ-588: version() must return "PostgreSQL 14.0 on Provisa"
@@ -1137,7 +1146,7 @@ class TestReq588ScalarExpressionIntercepts:
         from unittest.mock import MagicMock
 
         # Ensure the query is intercepted
-        assert classify("SELECT current_database()") == "INTERCEPT"
+        assert classify(ClientStatement("SELECT current_database()")) == "INTERCEPT"
 
         fake_state = MagicMock()
 
@@ -1147,7 +1156,7 @@ class TestReq588ScalarExpressionIntercepts:
         fake_state.contexts = {}
         fake_state.schema_build_cache = {"column_types": {}}
 
-        result = answer("SELECT current_database()", "", fake_state)
+        result = answer(ClientStatement("SELECT current_database()"), "", fake_state)
         # Result must contain "provisa"
         assert any("provisa" in str(row) for row in result.rows), (
             f"Expected 'provisa' in result rows, got: {result.rows}"
@@ -1157,7 +1166,7 @@ class TestReq588ScalarExpressionIntercepts:
         # REQ-588: pg_backend_pid() → 0
         from provisa.pgwire.catalog import answer, classify
 
-        assert classify("SELECT pg_backend_pid()") == "INTERCEPT"
+        assert classify(ClientStatement("SELECT pg_backend_pid()")) == "INTERCEPT"
 
         fake_state = MagicMock()
 
@@ -1167,7 +1176,7 @@ class TestReq588ScalarExpressionIntercepts:
         fake_state.contexts = {}
         fake_state.schema_build_cache = {"column_types": {}}
 
-        result = answer("SELECT pg_backend_pid()", "", fake_state)
+        result = answer(ClientStatement("SELECT pg_backend_pid()"), "", fake_state)
         assert any(0 in row for row in result.rows), (
             f"Expected 0 in result rows, got: {result.rows}"
         )

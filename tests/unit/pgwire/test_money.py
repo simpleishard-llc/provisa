@@ -51,6 +51,7 @@ from tests.unit.pgwire.test_extended_protocol_portals import _engine_plan
 from tests.unit.pgwire.test_type_conversions import ROLE, conn, pgwire  # noqa: F401
 
 import sqlglot
+from provisa.pgwire.client_statement import ClientStatement
 
 _TABLE_ID = 1
 
@@ -316,13 +317,13 @@ def test_a_described_money_expression_is_sent_as_it_was_described():
     ctx = _context()
     ctx.physical_to_sql = {}
     shape = derive_result_shape(sql, _MAP, ctx, {_TABLE_ID: _COLUMN_TYPES})
-    description = _StatementDescription(shape, None, sql)
+    description = _StatementDescription(shape, None, ClientStatement(sql))
     engine = QueryResult(
         rows=[(Decimal("2469.1200"), 1.0)],
         column_names=["v", "r"],
         column_types=["decimal(21,4)", "double"],
     )
-    result = ProvisaQueryResult(engine, sql, shape)
+    result = ProvisaQueryResult(engine, ClientStatement(sql), shape)
     for described in (description, result):
         oids = [
             described.column_type_oid(i) or BVTYPE_TO_OID[described.column(i)[1]] for i in range(2)
