@@ -47,7 +47,6 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
-import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.mv.bitemporal import (
@@ -85,9 +84,10 @@ def _spellings(row: dict) -> set[str]:
 def _identity_output(view_sql: str, valid_time: str) -> str | None:
     """The output column of ``view_sql`` that is ``valid_time`` unchanged: a bare column whose
     lineage is that column alone. None when there is none."""
+    from provisa.compiler.view_expand import parsed_view
     from provisa.lineage.columns import resolve_column_lineage
 
-    projections = list(getattr(sqlglot.parse_one(view_sql, read="postgres"), "selects", []) or [])
+    projections = list(getattr(parsed_view(view_sql), "selects", []) or [])
     derivations = resolve_column_lineage(view_sql, "postgres")
     for projection, derivation in zip(projections, derivations, strict=True):
         sources = [s.rsplit(".", 1)[-1] for s in derivation.sources]
@@ -216,9 +216,11 @@ def scoped_definition(mv: "MVDefinition", condition: exp.Expr) -> exp.Select:
     """``SELECT * FROM (<mv's definition>) AS _v WHERE condition``: the rows of ``mv``'s
     definition a scoped build reads."""
     assert mv.semantic_sql is not None  # a scoped build is built from its definition
-    # REQ-913: admin-rule -- the view's definition as its administrator saved it, read once
-    # here to build the scoped statement over it.
-    definition = sqlglot.parse_one(mv.semantic_sql, read="postgres")
+    from provisa.compiler.view_expand import parsed_view
+
+    # The view's definition as its administrator saved it, parsed once and kept by its text;
+    # the scoped statement is built over this caller's own copy (REQ-913).
+    definition = parsed_view(mv.semantic_sql)
     return (
         exp.select(exp.Star())
         .from_(exp.Subquery(this=definition, alias=exp.TableAlias(this=exp.to_identifier("_v"))))
