@@ -16,7 +16,7 @@ from provisa.core import model_change, model_uri
 from provisa.core.builtin_relationship_prefix import BUILTIN_RELATIONSHIP_ID_PREFIXES
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import delete as _delete, func, or_, select, update
+from sqlalchemy import delete as _delete, or_, select, update
 
 from provisa.compiler.sql_types import key_list
 from provisa.core.models import RelationKind, Relationship, hierarchy_refused
@@ -25,7 +25,12 @@ from provisa.core.repositories import table as table_repo
 from provisa.core.relationship_naming import RelationshipNameTaken
 from provisa.core.repositories.integrity import Dependent, ObjectRef, guard, remove_parts
 from provisa.core.repositories.relationship_kind import name_kind, suggested_kind
-from provisa.core.schema_org import registered_tables, relationships, table_columns
+from provisa.core.schema_org import (
+    registered_tables,
+    relationships,
+    table_columns,
+    tag_assignments,
+)
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
@@ -108,6 +113,60 @@ _SAVED_COLUMNS = (
 )
 
 
+async def _mark_referenced_key(
+    conn: "Connection", table_id: int | None, columns: tuple[str, ...]
+) -> None:
+    """REQ-2141 (amended 2026-12-07): the columns a relationship references are a key of their
+    table: its primary key when it has none (several columns: one composite primary key),
+    otherwise an alternate key. A column already in the primary key stays there; a relationship
+    never adds a column to an existing primary key. These keys are defaults (amended 2026-12-07):
+    a column the operator or the config tagged identifier (a soft identifier, not unique) keeps
+    the tag and is made no key."""
+    if table_id is None or not columns:
+        return
+    from provisa.core.class_identifiers import IDENTIFIER_TAG
+
+    tagged = (
+        await conn.execute_core(
+            select(tag_assignments.c.column_name).where(
+                tag_assignments.c.table_id == table_id,
+                tag_assignments.c.object_type == "column",
+                tag_assignments.c.base_tag_id == IDENTIFIER_TAG,
+                tag_assignments.c.column_name.in_(columns),
+            )
+        )
+    ).fetchall()
+    if tagged:
+        return
+    primary = {
+        row[0]
+        for row in (
+            await conn.execute_core(
+                select(table_columns.c.column_name).where(
+                    table_columns.c.table_id == table_id,
+                    table_columns.c.is_primary_key == True,  # noqa: E712
+                )
+            )
+        ).fetchall()
+    }
+    keyed = table_columns.c.table_id == table_id
+    if not primary:
+        await conn.execute_core(
+            update(table_columns)
+            .where(keyed, table_columns.c.column_name.in_(columns))
+            # REQ-2190: a primary key is NOT NULL, as the column's registration records it.
+            .values(is_primary_key=True, not_null=True)
+        )
+        return
+    alternate = [c for c in columns if c not in primary]
+    if alternate:
+        await conn.execute_core(
+            update(table_columns)
+            .where(keyed, table_columns.c.column_name.in_(alternate))
+            .values(is_alternate_key=True)
+        )
+
+
 async def upsert(
     conn: "Connection",
     rel: Relationship,
@@ -121,10 +180,11 @@ async def upsert(
     relationship unconfirmed in place of the suggested kind (a shared dimension's sides are
     association). A stored relationship keeps its kind.
 
-    The source column is marked a foreign key. ``derive_target_key`` also marks a many-to-one or
-    one-to-one target column the target's primary key (or an alternate key where the table has
-    another): an accepted discovery suggestion passes False, marking the foreign key alone
-    (REQ-413: no column is marked a key from a sample or an accepted suggestion).
+    The referencing column (the many side; the source of a one-to-one) is marked a foreign key.
+    ``derive_target_key`` also marks the column it references a key of its table: the primary
+    key where the table has none, else an alternate key (REQ-2141). An accepted discovery
+    suggestion passes False, marking the foreign key alone (REQ-413: no column is marked a key
+    from a sample or an accepted suggestion).
 
     Refuses (:class:`RelationshipWithoutColumns`) a relationship naming no column at an end.
     Refuses (:class:`ReservedRelationshipPrefix`) an id with a built-in prefix: the seed writes
@@ -300,61 +360,50 @@ async def upsert(
                 .values(is_foreign_key=True)
             )
 
-    # Mark source_column as FK on source table
-    if rel.source_column:
+    # REQ-2141 (amended 2026-12-07, THE REFERENCED SIDE IS A KEY; #399): the foreign key is the
+    # referencing column, the many side -- the target of a one-to-many, the source of a
+    # many-to-one, the source of a one-to-one as declared -- never the column it points at. A
+    # junction-backed edge's foreign keys are the junction's (above); both its ends are
+    # referenced. A computed relationship has no target table: its source column is the
+    # reference.
+    from provisa.core.models import Cardinality
+
+    if via_tbl_id:
+        referencing: tuple[int | None, tuple[str, ...]] = (None, ())
+        referenced = [
+            (source_tbl["id"], key_list(rel.source_column)),
+            (target_tbl_id, key_list(rel.target_column)),
+        ]
+    elif target_tbl_id is None:
+        referencing = (source_tbl["id"], key_list(rel.source_column))
+        referenced = []
+    elif rel.cardinality is Cardinality.one_to_many:
+        referencing = (target_tbl_id, key_list(rel.target_column))
+        referenced = [(source_tbl["id"], key_list(rel.source_column))]
+    else:
+        referencing = (source_tbl["id"], key_list(rel.source_column))
+        referenced = [(target_tbl_id, key_list(rel.target_column))]
+
+    fk_table, fk_columns = referencing
+    if fk_columns:
         await conn.execute_core(
             update(table_columns)
             .where(
-                table_columns.c.table_id == source_tbl["id"],
-                table_columns.c.column_name == rel.source_column,
+                table_columns.c.table_id == fk_table,
+                table_columns.c.column_name.in_(fk_columns),
             )
             .values(is_foreign_key=True)
         )
 
-    # Mark target_column as PK (or AK if another PK already exists) on target table.
-    # Applies to many-to-one and one-to-one: target_column is the PK of the target table.
-    # For one-to-many, target_column is a FK in the target — do not mark as PK.
-    from provisa.core.models import Cardinality
+    # The referenced column is a key of its table: its primary key when the table has none,
+    # otherwise an alternate key. A relationship never adds a column to an existing primary key
+    # (a person who judges the column's uniqueness unreliable replaces the alternate key with
+    # the identifier tag). ``derive_target_key`` False (an accepted discovery suggestion, REQ-413)
+    # marks no key.
+    if derive_target_key:
+        for ref_table, ref_columns in referenced:
+            await _mark_referenced_key(conn, ref_table, ref_columns)
 
-    if (
-        derive_target_key
-        and target_tbl_id
-        and rel.target_column
-        and rel.cardinality
-        in (
-            Cardinality.many_to_one,
-            Cardinality.one_to_one,
-        )
-    ):
-        result = await conn.execute_core(
-            select(func.count())
-            .select_from(table_columns)
-            .where(
-                table_columns.c.table_id == target_tbl_id,
-                table_columns.c.is_primary_key == True,  # noqa: E712
-                table_columns.c.column_name != rel.target_column,
-            )
-        )
-        conflicting_pk = result.scalar()
-        if conflicting_pk:
-            await conn.execute_core(
-                update(table_columns)
-                .where(
-                    table_columns.c.table_id == target_tbl_id,
-                    table_columns.c.column_name == rel.target_column,
-                )
-                .values(is_alternate_key=True)
-            )
-        else:
-            await conn.execute_core(
-                update(table_columns)
-                .where(
-                    table_columns.c.table_id == target_tbl_id,
-                    table_columns.c.column_name == rel.target_column,
-                )
-                # REQ-2190: a primary key is NOT NULL, as the column's registration records it.
-                .values(is_primary_key=True, not_null=True)
-            )
     # REQ-2141: a foreign key's ref is its target's Class term; the relationship says which.
     from provisa.core.repositories import glossary as glossary_repo
 

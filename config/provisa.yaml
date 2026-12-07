@@ -129,8 +129,9 @@ observability:
     result_cache: true
     search_sources: true
 relationships:
+# pet_by_status.name references pets.name (REQ-2141): one pet name is listed by many status rows.
 - alias: LISTED_AS
-  cardinality: many-to-one
+  cardinality: one-to-many
   id: pets-to-find-pets-by-status
   relation_kind: related
   source_column: name
@@ -1598,3 +1599,9 @@ webhooks:
   url: ${env:PETSTORE_BASE_URL:-http://petstore-mock:8080/api/v3}/store/order
   visible_to:
   - data_steward
+tag_assignments:
+# REQ-2141: a pet's name identifies a pet without being unique: a soft identifier, not a key.
+- tag_id: identifier
+  object_type: column
+  table_ref: pet-store-pg.pet_store.pets
+  column_name: name
