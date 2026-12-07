@@ -8,15 +8,21 @@
 import { test, expect, BACKEND_URL } from "./coverage";
 import { scopedStorageKey } from "./storageScope";
 
-type CyNode = { id: () => string; length: number };
+type CyBox = { x1: number; y1: number; x2: number; y2: number };
+type CyNode = { id: () => string; length: number; renderedBoundingBox: () => CyBox };
 type CyInstance = {
   nodes: () => CyNode[];
-  $id: (id: string) => { renderedPosition: () => { x: number; y: number }; length: number };
+  $id: (id: string) => {
+    renderedPosition: () => { x: number; y: number };
+    renderedBoundingBox: () => CyBox;
+    length: number;
+  };
 };
 
 async function getOverlayKeys(page: import("@playwright/test").Page): Promise<string[]> {
   return page.evaluate(() => {
-    const od = (window as unknown as Record<string, unknown>).__overlayData as Map<string, unknown> | undefined;
+    const od = (window as unknown as Record<string, unknown>).__overlayData as
+      Map<string, unknown> | undefined;
     return od ? Array.from(od.keys()) : [];
   });
 }
@@ -77,8 +83,10 @@ test("show children for two nodes keeps both visible", async ({ page }) => {
 
   async function openContextMenuForNode(nodeId: string) {
     // Nodes added to the graph start an animated layout (use-graph-layout.ts: 600 ms, 2 s when
-    // aggressive), so a position read while it runs is not where the node ends up, and a click
-    // there lands on another node. The node is clicked once it has stopped moving.
+    // aggressive), so a position read while it runs is not where the node ends up. And once the
+    // children are shown they sit around their parent, so a click at the parent's centre can land
+    // on a child drawn over it (the menu then opened for "Alice Nguyen", an employee). The click
+    // goes to a point of the node no other node covers, read once the whole graph is at rest.
     const seen: { pos: { x: number; y: number } | null } = { pos: null };
     await expect
       .poll(
@@ -86,7 +94,24 @@ test("show children for two nodes keeps both visible", async ({ page }) => {
           const now = await page.evaluate((id) => {
             const cy = (window as unknown as Record<string, unknown>).__cy as CyInstance;
             const node = cy.$id(id);
-            return node.length > 0 ? node.renderedPosition() : null;
+            if (node.length === 0) return null;
+            const own = node.renderedBoundingBox();
+            const others = cy
+              .nodes()
+              .filter((n) => n.id() !== id)
+              .map((n) => n.renderedBoundingBox());
+            const steps = 8;
+            for (let i = 1; i < steps; i += 1) {
+              for (let j = 1; j < steps; j += 1) {
+                const x = own.x1 + ((own.x2 - own.x1) * i) / steps;
+                const y = own.y1 + ((own.y2 - own.y1) * j) / steps;
+                const covered = others.some(
+                  (b) => x >= b.x1 && x <= b.x2 && y >= b.y1 && y <= b.y2,
+                );
+                if (!covered) return { x, y };
+              }
+            }
+            return null;
           }, nodeId);
           const last = seen.pos;
           seen.pos = now;
@@ -97,7 +122,11 @@ test("show children for two nodes keeps both visible", async ({ page }) => {
             Math.abs(now.y - last.y) < 0.5
           );
         },
-        { message: `node ${nodeId} in cytoscape, at rest`, timeout: 15000, intervals: [400] },
+        {
+          message: `node ${nodeId} in cytoscape, at rest, with a point no other node covers`,
+          timeout: 15000,
+          intervals: [400],
+        },
       )
       .toBe(true);
     const pos = seen.pos!;
@@ -122,7 +151,8 @@ test("show children for two nodes keeps both visible", async ({ page }) => {
   // 60s: the Pets children query may be queued behind other backend work; allow generous budget.
   await page.waitForFunction(
     () => {
-      const od = (window as unknown as Record<string, unknown>).__overlayData as Map<string, unknown> | undefined;
+      const od = (window as unknown as Record<string, unknown>).__overlayData as
+        Map<string, unknown> | undefined;
       return od != null && Array.from(od.keys()).some((k) => k.endsWith(":children"));
     },
     { timeout: 60000 },
@@ -152,7 +182,8 @@ test("show children for two nodes keeps both visible", async ({ page }) => {
   // Wait for second node's children to be added (total :children entries should be 2)
   await page.waitForFunction(
     () => {
-      const od = (window as unknown as Record<string, unknown>).__overlayData as Map<string, unknown> | undefined;
+      const od = (window as unknown as Record<string, unknown>).__overlayData as
+        Map<string, unknown> | undefined;
       if (!od) return false;
       return Array.from(od.keys()).filter((k) => k.endsWith(":children")).length >= 2;
     },

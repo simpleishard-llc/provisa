@@ -19,6 +19,8 @@
 
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { get as idbGet, set as idbSet, del as idbDel } from "idb-keyval";
+import { ApolloLink, gql } from "@apollo/client";
+import { lastValueFrom } from "rxjs";
 
 const CACHE_KEY = "apollo-cache";
 const SNAPSHOT = { ROOT_QUERY: { __typename: "Query", roles: [{ __typename: "Role", id: "r1" }] } };
@@ -65,5 +67,34 @@ describe("persisted Apollo cache (IndexedDB)", () => {
 
     await vi.waitFor(async () => expect(await idbGet(CACHE_KEY)).toBeUndefined());
     expect(localStorage.getItem(CACHE_KEY)).toBeNull();
+  });
+
+  it("a changed server model drops the snapshot, so a reload reads the server (#98)", async () => {
+    const { CACHE_VERSION, client } = await loadClientModule();
+    await idbSet(CACHE_KEY, { version: CACHE_VERSION, data: SNAPSHOT });
+    // The version this browser last saw; the save's response carries the next one.
+    localStorage.setItem("admin-schema-version", "1");
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ data: { ping: true } }), {
+          headers: { "content-type": "application/json", "x-schema-version": "2" },
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      // A response through the client's own link chain, as every admin read and write takes.
+      const ping = gql`
+        query Ping {
+          ping
+        }
+      `;
+      await lastValueFrom(ApolloLink.execute(client.link, { query: ping }, { client }));
+      // The snapshot holds the model before the change: restored on a reload, the edit forms
+      // would initialize from the values the save just replaced.
+      await vi.waitFor(async () => expect(await idbGet(CACHE_KEY)).toBeUndefined());
+      expect(localStorage.getItem("admin-schema-version")).toBe("2");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

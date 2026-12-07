@@ -334,6 +334,9 @@ export async function pickTable(page: Page, table: string) {
   const field = tablesField(page);
   await expect(field).toBeEnabled({ timeout: 120000 });
   await field.click();
+  // REQ-2367: the list shows at most 100 options and says how many more match; a source with more
+  // tables (Prometheus serves a few hundred metrics) lists `table` only once typing narrows it.
+  await field.fill(table);
   const option = tableOption(page, table);
   const onItsOwn = page.getByTestId(`option-action-${table}`);
   // Read: it can be picked, or it carries its own Register.
