@@ -101,6 +101,11 @@ class ExportPlan:
     domains: dict[str, list[str]]
     domain_query: str | None
 
+    def runs(self) -> list[str]:
+        """Every query :func:`batches` asks its runner to answer: ``queries`` and
+        ``domain_query``. A runner that lowers its queries ahead of the export lowers these."""
+        return self.queries + ([self.domain_query] if self.domain_query is not None else [])
+
 
 class ScopeRefused(ValueError):
     """The scope names no class or domain the role reads."""

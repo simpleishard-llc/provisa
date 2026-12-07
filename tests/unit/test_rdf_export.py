@@ -600,3 +600,39 @@ def test_an_unknown_class_scope_is_refused_by_name(routed):
     response = _export(routed, {"scope": "class", "value": f"{BASE}/vocab/shop/nothing"})
     assert response.status_code == 404
     assert json.loads(bytes(response.body))["code"] == "sparql.export_scope_refused"
+
+
+def test_the_route_lowers_the_plans_domain_query_with_its_other_queries(routed, monkeypatch):
+    """The plan's rdfs:domain query is run by ``batches`` apart from ``queries``: the route lowers
+    every query the plan runs (``ExportPlan.runs``), so the export and the Graph Store load answer
+    it rather than fail looking it up. The DuckDB model holds no ontology._axioms, so the query
+    stands in with a column of the role's classes, as the ontology's rows stand in above."""
+    from provisa.sparql_query import rdf_export
+
+    stand_in = f"CONSTRUCT {{ ?s <{DOMAIN}> ?o }} WHERE {{ ?s <{_email()}> ?o }}"
+    ran: list[str] = []
+    answer_rows = routed.router.answer_rows
+
+    async def recording(query, lowered, role_id, state, *, cache_hint, serve_cached, as_of):
+        ran.append(query)
+        return await answer_rows(
+            query,
+            lowered,
+            role_id,
+            state,
+            cache_hint=cache_hint,
+            serve_cached=serve_cached,
+            as_of=as_of,
+        )
+
+    monkeypatch.setattr(routed.router, "answer_rows", recording)
+    monkeypatch.setattr(
+        rdf_export,
+        "plan_export",
+        lambda vocab, domains, scope, value=None: dataclasses.replace(
+            _instance_plan(routed.model, scope, value), domain_query=stand_in
+        ),
+    )
+    response = _export(routed, {"scope": "class", "value": CUSTOMER})
+    assert response.status_code == 200, bytes(response.body)
+    assert stand_in in ran

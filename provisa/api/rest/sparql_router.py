@@ -746,7 +746,7 @@ async def _export_of(request: Request, body: RdfExportRequest) -> Any:
         return cypher_error(404, "sparql.export_scope_refused", str(exc), reason=str(exc))
 
     lowered: dict[str, tuple[Any, Any] | None] = {}
-    for query in plan.queries:
+    for query in plan.runs():
         made = await compiled_query(query, surface, role_id, state)
         if isinstance(made, Response):
             return made
