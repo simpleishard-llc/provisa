@@ -172,11 +172,12 @@ def _config() -> dict:
         },
     ]
     # (source, schema, how it is read): the replica, and Postgres live (DuckDB reaches it).
-    # One physical table per registration.
+    # One physical table per registration. Oracle's table is named as Oracle stored it (unquoted
+    # at CREATE: upper case); Provisa writes every Oracle identifier quoted (REQ-1730).
     reads = [
         ("pg", "public", "durations", "rep", 0),
         ("pg", "public", "durations_live", "live", -1),
-        ("ora", "SYSTEM", "durations", "rep", 0),
+        ("ora", "SYSTEM", "DURATIONS", "rep", 0),
     ]
     return {
         "federation_engine": "duckdb",
