@@ -90639,7 +90639,17 @@ Then each unrestricted column appears as a ridge with its quantile marks and nul
     lineage, so the view is another definition table of the same Class. Grounding a Class in a table never
     refuses a column that is a key, an identifier-tagged column or a foreign key of another table the Class
     is or becomes grounded in; such a column stays on the Class. Shipped demo configs ground each Class term
-    in its definition tables, so a demo Class (pet: pets and dim_pet) arrives grounded and needs no picking.' email columns
+    in its definition tables, so a demo Class (pet: pets and dim_pet) arrives grounded and needs no picking. (Amended 2026-12-07, maintainer, CLASSES AND PROPERTIES SHOWN:) Keys and identifiers are never
+    Properties: every key, identifier-tagged column and foreign identifier grounded to a Class is shorthand for
+    that Class''s instances. A term''s role is shown as a word (Class, Property, Concept) beside its name and
+    as a marker on its node in the ontology graph. Hovering the role in the term list or the term node in the
+    graph opens a card that stays open and is keyboard reachable, with links: a Property''s card lists the
+    Classes it is a Property of (no Class where none); a Class''s card lists its identifiers, its Properties
+    (the attribute columns of its definition tables, as an entity''s attributes are derived, REQ-2281) and its
+    related Classes, derived from foreign identifiers in both directions and labelled refers to and referred
+    to by. A long list ends after about twelve with +N more, linking to that section of the term''s page,
+    which shows the full lists. Shipped demo configs ground every Class term of a keyed demo table in that
+    table (vets to vet, breeds to breed), not only pet.' email columns
     When the curator opens the Ontology page
     Then Customer shows the Class badge, Email the Property badge and Party the Concept badge
     When Customer also grounds billing.accounts and no relationship between the two is marked same entity
