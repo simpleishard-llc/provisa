@@ -110,7 +110,8 @@ def landed_type(name: str, declared: str) -> str:
     spelled = " ".join(declared.lower().split())
     decimal = _DECIMAL.match(spelled)
     if decimal is not None:
-        return f"numeric({int(decimal[1])},{int(decimal[2])})"
+        precision, scale = int(decimal[1]), int(decimal[2])
+        return f"numeric({precision},{scale})"
     base = spelled.split("(", 1)[0].strip()
     if base in _SERIAL:
         return "bigint"
@@ -214,7 +215,8 @@ def _landed_decimal(values: list[Any]) -> str:
     """The decimal an unsized numeric column lands as: precision 38, the largest scale among
     ``values``. A value with more digits than 38 is refused by the batch, never rounded."""
     scales = [-v.as_tuple().exponent for v in values if v is not None]
-    return f"numeric({_UNSIZED_PRECISION},{max([0, *scales])})"
+    scale = max([0, *scales])
+    return f"numeric({_UNSIZED_PRECISION},{scale})"
 
 
 def _as_landed(name: str, landed: str, value: Any) -> Any:
