@@ -90644,12 +90644,13 @@ Then each unrestricted column appears as a ridge with its quantile marks and nul
     that Class''s instances. A term''s role is shown as a word (Class, Property, Concept) beside its name and
     as a marker on its node in the ontology graph. Hovering the role in the term list or the term node in the
     graph opens a card that stays open and is keyboard reachable, with links: a Property''s card lists the
-    Classes it is a Property of (no Class where none); a Class''s card lists its identifiers, its Properties
+    Classes it is a Property of (no Class where none); a Class''s card lists its Properties
     (the attribute columns of its definition tables, as an entity''s attributes are derived, REQ-2281) and its
     related Classes, derived from foreign identifiers in both directions and labelled refers to and referred
     to by. A long list ends after about twelve with +N more, linking to that section of the term''s page,
     which shows the full lists. Shipped demo configs ground every Class term of a keyed demo table in that
-    table (vets to vet, breeds to breed), not only pet.' email columns
+    table (vets to vet, breeds to breed), not only pet. (Amended 2026-12-07, maintainer:) A Class''s card does not list its identifiers: they are its own
+    grounded columns, already listed on its page, and a link to the Class itself leads nowhere.' email columns
     When the curator opens the Ontology page
     Then Customer shows the Class badge, Email the Property badge and Party the Concept badge
     When Customer also grounds billing.accounts and no relationship between the two is marked same entity
