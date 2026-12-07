@@ -12,3 +12,7 @@
 # package that writes or rewrites it -- never by the package root, which the pg engine's fake
 # functions import in a Python holding no sqlglot (REQ-1494).
 from provisa.transpiler import semantic_dialect as _semantic_dialect  # noqa: E402, F401
+
+# Oracle by its stock name: Provisa's dialect subclass, registered after semantic_dialect has filled
+# sqlglot's shared tables, which its generator copies (REQ-2242).
+from provisa.transpiler import oracle_dialect as _oracle_dialect  # noqa: E402, F401
