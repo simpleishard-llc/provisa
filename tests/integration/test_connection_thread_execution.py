@@ -195,20 +195,30 @@ def test_flight_direct_stream_is_pumped_on_the_handler_thread_and_returns_its_lo
     seen: list[tuple[str, int]] = []
     handler_idents: set[int] = set()
 
-    class _Pools:
+    from tests.bound_statements import Binds
+
+    class _Pools(Binds):
+        """One PostgreSQL source: a statement reaches it written from its tree in the
+        PostgreSQL driver's bind style (REQ-913)."""
+
+        def __init__(self) -> None:
+            super().__init__("postgresql")
+
         def has(self, source_id: str) -> bool:
             return source_id == "src"
 
         def supports_stream(self, source_id: str) -> bool:
             return source_id == "src"
 
-        async def open_stream(self, source_id, sql, params):
-            del source_id, sql, params
+        async def open_stream(self, source_id, statement):
+            del source_id, statement
             seen.append(("open", threading.get_ident()))
             return _RecordingDirectStream(seen)
 
     engine = EngineRuntime.__new__(EngineRuntime)  # only execute_native_stream is exercised
     location = flight_server(_flight_state(federation_engine=engine, source_pools=_Pools()))
+
+    from provisa.transpiler.transpile import lowered_statement
 
     plan = _Plan(
         route=Route.DIRECT,
@@ -217,6 +227,8 @@ def test_flight_direct_stream_is_pumped_on_the_handler_thread_and_returns_its_lo
         dialect="postgres",
         exec_params=[],
         stamp=_mint_stamp(),
+        # REQ-913: a DIRECT plan carries its statement lowered for its source, as kept as its tree.
+        direct=lowered_statement("SELECT id FROM t", "postgres", generated=False),
     )
 
     async def _govern(

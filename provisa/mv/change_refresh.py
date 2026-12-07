@@ -46,7 +46,6 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
-import sqlglot
 import sqlglot.expressions as exp
 from sqlalchemy import select, update
 
@@ -102,15 +101,16 @@ class Kept:
 
 
 def code_call(sql: str, commands: Mapping[str, dict]) -> tuple[dict, tuple[str, ...]] | None:
-    """The registered code command ``sql`` calls in its FROM and the table names its call gives
+    """The registered code command the view definition ``sql`` calls in its FROM and the table names its call gives
     the command's table parameters, in order; None when it calls none. ``commands`` are the
     registered commands by the name a statement calls them by (``state.tracked_functions``)."""
     from provisa.codesource.commands import CODE_COMMAND
 
+    from provisa.compiler.view_expand import parsed_view
     from provisa.mv.view_inputs import called_commands
 
     called = called_commands(commands)
-    for table in sqlglot.parse_one(sql, read="postgres").find_all(exp.Table):
+    for table in parsed_view(sql).find_all(exp.Table):
         call = table.this
         if not isinstance(call, exp.Anonymous):
             continue

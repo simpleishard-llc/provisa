@@ -115,13 +115,13 @@ async def spool_filtered_rows(
     state: Any,
     source: Any,
     table: Any,
-    predicate: str,
+    where: exp.Expr,
     columns: list[tuple[str, str]],
     *,
     fetched_at: datetime,
     reap: int,
 ) -> tuple[str, int]:
-    """Read the rows ``predicate`` selects from ``source`` in bounded batches through its
+    """Read the rows the filter ``where`` selects from ``source`` in bounded batches through its
     server-side cursor, admit each batch by the region's row rule, stamp it, and spool it to a
     local Arrow IPC file. Returns the file's path (the caller removes it) and the rows spooled.
     The request's deadline is checked between batches; a fetch it cuts leaves nothing behind."""
@@ -145,15 +145,12 @@ async def spool_filtered_rows(
     # REQ-1922: the region's row rule travels with the filter where it can (a rule on this one
     # table's columns), so a row this region may not keep never leaves the source; admit_rows
     # below still judges every fetched row, for a rule no source fetch can carry.
-    import sqlglot
     import sqlglot.expressions as exp
 
     region = fetch_rule(state, table)
-    # REQ-913: the recorded filter, read once; the region's rule joins it as a tree.
-    where = sqlglot.parse_one(predicate, read="postgres")
-    if region is not None:
-        where = exp.and_(where, region)
-    statement = pools.bound(source.id, source_select(table, names, where), [])
+    # REQ-913: the filter and the region's rule joined as trees.
+    fetched = where.copy() if region is None else exp.and_(where.copy(), region)
+    statement = pools.bound(source.id, source_select(table, names, fetched), [])
     reader = DirectTableSource(lambda: open_direct_stream(pools, source.id, statement), columns)
 
     from provisa.core import org_files
@@ -260,18 +257,18 @@ async def replace_filtered_rows(
     cache_table: Any,
     columns: list[tuple[str, str]],
     pk_columns: list[str],
-    predicate: str,
+    where: exp.Expr,
     spool_path: str,
     fetched_at: datetime,
     reap: int,
 ) -> int:
-    """Delete the replica's rows ``predicate`` selects, upsert the spooled rows, and record the
-    filter's fetch, in ONE store transaction. Returns the rows landed."""
-    import sqlglot
-
+    """Delete the replica's rows the filter ``where`` selects, upsert the spooled rows, and record
+    the filter's fetch (under its canonical PostgreSQL text), in ONE store transaction. Returns
+    the rows landed."""
     from provisa.federation.materialize_exec import _ROW_CACHED_AT, _ROW_EXPIRES_AT
     from provisa.federation.query_residency import _duckdb_runtime, _is_duckdb_store
 
+    predicate = where.sql(dialect="postgres")
     digest = filter_hash(predicate)
     if _is_duckdb_store(backend, state):
         runtime = _duckdb_runtime(backend, state)
@@ -282,7 +279,7 @@ async def replace_filtered_rows(
             table,
             full,
             pk_columns,
-            where=sqlglot.parse_one(predicate, read="postgres"),
+            where=where.copy(),
             spool_path=spool_path,
             filter_hash=digest,
             filter_sql=predicate,
@@ -300,7 +297,7 @@ async def replace_filtered_rows(
     dsn = engine.engine.materialize_store()
     dialect = _store_dialect(dsn)
     record = _record_table(schema, table, dialect)
-    where_sql = sqlglot.transpile(predicate, read="postgres", write=dialect)[0]
+    where_sql = where.sql(dialect=dialect)
     stamps = {_ROW_CACHED_AT, _ROW_EXPIRES_AT}
     landed = 0
     async with store_writer.store_connection(dsn) as conn:
@@ -392,7 +389,7 @@ async def ensure_filtered_rows_resident(
                 state,
                 source,
                 table,
-                bound.predicate,
+                bound.where,
                 args.columns,
                 fetched_at=fetched_at,
                 reap=reap,
@@ -407,7 +404,7 @@ async def ensure_filtered_rows_resident(
                     cache_table=cache_table,
                     columns=args.columns,
                     pk_columns=list(bound.pk_columns),
-                    predicate=bound.predicate,
+                    where=bound.where,
                     spool_path=path,
                     fetched_at=fetched_at,
                     reap=reap,

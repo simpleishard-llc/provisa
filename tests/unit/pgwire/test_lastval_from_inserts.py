@@ -244,6 +244,31 @@ async def test_a_read_or_an_update_is_not_asked():
     driver.generated_columns.assert_not_awaited()
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("steps", ["two_step", "code_write", "keyed_write"])
+async def test_a_write_carried_out_in_steps_is_not_asked(steps):
+    """A write the pipeline terminal carries out in steps (its rows read, then written; a code
+    table's command; a keyed write) runs no one statement on the source's driver: there is no
+    lowered statement to add RETURNING to, and the plan is left as it is (REQ-2167, REQ-913)."""
+    import dataclasses
+
+    from provisa.pgwire._pipeline import _Plan, reporting_generated
+    from provisa.transpiler.router import Route
+
+    driver = SimpleNamespace(generated_keys=RETURNING, generated_columns=AsyncMock(return_value=ID))
+    plan = _Plan(
+        route=Route.DIRECT,
+        sql='INSERT INTO "s"."t" ("x") SELECT "x" FROM "c"."u"',
+        source_id="src",
+        dialect="postgres",
+        writes_tables=True,
+    )
+    plan = dataclasses.replace(plan, **{steps: object()})
+    assert await reporting_generated(plan, _state(driver)) is plan
+    driver.generated_columns.assert_not_awaited()
+    assert plan.generated_key is None
+
+
 # --- the session --------------------------------------------------------------------------------
 
 

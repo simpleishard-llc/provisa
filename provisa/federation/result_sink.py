@@ -33,15 +33,12 @@ org's results under a prefix of its own).
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, ClassVar
 from urllib.parse import urlparse
 
 import sqlglot.expressions as exp
-import sqlglot.generator
 from sqlglot.dialects.clickhouse import ClickHouse
-from sqlglot.dialects.dialect import Dialect
 from sqlglot.dialects.duckdb import DuckDB
 
 from provisa.compiler.sql_literals import sql_literal
@@ -326,15 +323,5 @@ def databricks_count(target: ResultTarget) -> str:
 # -- the writer nodes' registration ------------------------------------------------------------
 
 
-def _register(dialect: type[Dialect], node: type[exp.Expr], writer: Callable[..., str]) -> None:
-    """``node`` written by ``writer`` in ``dialect``. A generator's dispatch is built once per
-    generator class (SQLGlot's ``_DISPATCH_CACHE``, the one render's ``_generator_class``), so
-    each built before this module was imported is dropped and built again with the writer."""
-    generator = dialect.generator_class
-    generator.TRANSFORMS[node] = writer
-    sqlglot.generator._DISPATCH_CACHE.pop(generator, None)  # pyright: ignore[reportPrivateUsage]
-    bind_style._generator_class.cache_clear()  # pyright: ignore[reportPrivateUsage]
-
-
-_register(DuckDB, DuckDBCopy, _duckdb_copy_sql)
-_register(ClickHouse, ServerParameter, _server_parameter_sql)
+bind_style.register_writer(DuckDB, DuckDBCopy, _duckdb_copy_sql)
+bind_style.register_writer(ClickHouse, ServerParameter, _server_parameter_sql)

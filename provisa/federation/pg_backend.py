@@ -120,7 +120,7 @@ class PgBackend(NativeEngineBackend):
         by the engine itself, as one statement; any other is streamed into the store."""
         from provisa.core.change_signal import REPLACE, select_landing_shape
         from provisa.federation.replica_parties import PgStatementCopy
-        from provisa.core.landing_filter import where as landing_where
+        from provisa.core.landing_filter import predicate as landing_predicate
         from provisa.transpiler.native_json import source_projection
 
         from provisa.federation.commit_time import SOURCE_COMMITTED_AT
@@ -143,11 +143,8 @@ class PgBackend(NativeEngineBackend):
             columns=args.columns,
             # REQ-1965: a natively array/struct/map column is copied as PostgreSQL's own JSON;
             # REQ-2171: a subtyped one in its own form.
-            projection=", ".join(
-                node.sql(dialect="postgres")
-                for node in source_projection(table.columns, "postgres")
-            ),
-            where=landing_where(table, lambda: "postgres"),  # REQ-2062
+            projection=source_projection(table.columns, "postgres"),
+            where=landing_predicate(table),  # REQ-2062
         )
 
     def replica_target(self, state: Any, *, address: Any, args: Any, engine: Any) -> Any:

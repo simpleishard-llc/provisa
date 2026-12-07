@@ -361,15 +361,20 @@ class FilterBound:
     filter selects are fetched from the source, written into the row-level replica and recorded
     with the filter, which is served from the replica until its TTL passes (REQ-1915).
 
-    ``predicate`` is the filter as PostgreSQL text over the table's own (unqualified) column
-    names, every bound parameter inlined as a literal: the one canonical form the filter is
-    recorded, compared and pushed to the source by."""
+    ``where`` is the filter as a tree over the table's own (unqualified) column names, every
+    bound parameter inlined as a literal: the form it is pushed to the source and applied to the
+    replica by (REQ-913). ``predicate`` is its PostgreSQL text, the one canonical form the filter
+    is recorded and compared by."""
 
     source_id: str
     schema_name: str
     table_name: str
     pk_columns: tuple[str, ...]
-    predicate: str
+    where: exp.Expr
+
+    @property
+    def predicate(self) -> str:
+        return self.where.sql(dialect="postgres")
 
 
 #: The predicate shapes a row-level filter may be made of (maintainer, 2026-10-05).
@@ -498,5 +503,5 @@ def extract_filter_bound(
         schema_name=table.schema_name,
         table_name=table.table_name,
         pk_columns=tuple(c.name for c in table.columns if c.is_primary_key),
-        predicate=combined.sql(dialect="postgres"),
+        where=combined,
     )
