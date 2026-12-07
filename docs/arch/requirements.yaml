@@ -90615,7 +90615,10 @@ Then each unrestricted column appears as a ridge with its quantile marks and nul
     without the curator having to model anything they do not want to.
   scenario: |
     Given a term Customer with a reference to the table crm.customers and none to a column, an
-    abstract term Party linked to it by KIND_OF, and a term Email grounded in two tables' email columns
+    abstract term Party linked to it by KIND_OF, and a term Email grounded in two tables (Amended 2026-12-07, maintainer accepted recommendation, TAG REMOVALS SURVIVE:) Removing a
+    tag that first registration applied is recorded (table, column, tag, who, when), the config export carries
+    the record, and first registration never applies a tag whose removal is recorded, so a rebuild from the
+    export does not bring a removed tag back.' email columns
     When the curator opens the Ontology page
     Then Customer shows the Class badge, Email the Property badge and Party the Concept badge
     When Customer also grounds billing.accounts and no relationship between the two is marked same entity
