@@ -35,8 +35,15 @@ class _FakePools:
     def has(self, src_id):
         return True
 
-    async def execute(self, src_id, sql, params):
-        self.calls.append((src_id, sql, params))
+    def bound(self, src_id, pg_sql, values):
+        """The statement as pool.bound writes it for a PostgreSQL source: its $N kept."""
+        from provisa.transpiler.bind_style import BoundStatement
+
+        text = pg_sql if isinstance(pg_sql, str) else pg_sql.sql(dialect="postgres")
+        return BoundStatement(text, tuple(values), None)
+
+    async def execute(self, src_id, statement):
+        self.calls.append((src_id, statement.text, list(statement.values)))
         return self._result
 
 

@@ -901,12 +901,13 @@ def _unbound(statement: ClientStatement) -> ClientStatement:
 
 
 def _read_meta(
-    statement: ClientStatement, sql: str, role_id: str, state, session: CatalogSession | None, run
+    statement: ClientStatement, role_id: str, state, session: CatalogSession | None, run
 ):
     """The statement as a read of the meta domain, governed as any read is (REQ-2190): ``run``
-    takes the coroutine onto the connection's loop. ``sql`` is its text as answer() reads it."""
+    takes the coroutine onto the connection's loop."""
     from provisa.pgwire._pipeline import _execute_plan, govern_catalog_plan
 
+    sql = statement.text.strip().rstrip(";")
     request = _catalog_request(sql, role_id, state, session)
     # A $N a value was not bound for (Describe of an unbound statement): any value describes it.
     bare = sql if "$" not in sql else _unbound(statement).text
@@ -998,4 +999,4 @@ def answer(
             )
         return _handle_typeinfo_tree(oids)
 
-    return _read_meta(statement, stripped, role_id, state, session, run)
+    return _read_meta(statement, role_id, state, session, run)
