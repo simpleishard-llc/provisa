@@ -12,8 +12,8 @@
 (REQ-1632, REQ-2300).
 
 A real server (DuckDB engine, its own store file, a control plane of its own) over an HTTP API
-the test serves. The model declares one OpenAPI table, ``list_pets``, whose whole collection is
-replicated by the build runner (REQ-1915). Once its replica is built, the server is restarted on
+the test serves. The model declares one OpenAPI table, ``list_pets``, replicated Always, whose
+whole collection is copied by the build runner (REQ-1915). Once its replica is built, the server is restarted on
 the same control plane and store: boot keeps the matching replica as it stands -- its rows, its
 build record -- and the API is not asked for the collection again.
 """
@@ -133,6 +133,11 @@ def _config(spec_path: str, base_url: str) -> dict:
                 "domain_id": "pets",
                 "schema": "default",
                 "table": "list_pets",
+                # Always replicated (REQ-826): an OpenAPI source is a built-in code source the
+                # DuckDB engine attaches live through its sidecar (REQ-2267), and a landing TTL
+                # lands a read's rows per statement, so only the operator's setting asks for the
+                # whole-table replica the build runner makes.
+                "replicate": 0,
                 "columns": [
                     {"name": "id", "data_type": "integer", **visible},
                     {"name": "name", "data_type": "varchar", **visible},
