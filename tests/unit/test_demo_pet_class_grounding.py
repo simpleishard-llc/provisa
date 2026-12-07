@@ -133,3 +133,24 @@ async def test_a_demo_load_leaves_pet_grounded_in_its_tables(cfg_db, path):
             [pet] = [t for t in await glossary_repo.list_terms(conn) if t["name"] == "pet"]
             assert pet["grounding"] == "grounded"
             assert (await glossary_repo.role_conflicts(conn))["terms"] == []
+
+
+@pytest.mark.asyncio
+async def test_the_whole_demo_config_boots_with_pet_grounded_in_its_tables(cfg_db, monkeypatch):
+    """config/provisa-install.yaml whole, as ``start-ui-install.sh --demo`` boots it: every source
+    (the petstore API's tables among them), its tags and relationships, in the file's table order
+    (dim_pet before pets), rebuilt from the configuration at each launch (app.py, is_demo). The
+    pet-store slice above leaves out what the real boot has."""
+    from provisa.core.config_loader import parse_config, rebuild_from_config
+
+    monkeypatch.setenv("PETSTORE_BASE_URL", "http://127.0.0.1:9/api/v3")  # unreachable: no spec
+    config = parse_config(_REPO / "config" / "provisa-install.yaml")
+    for _boot in range(2):  # the first launch, then a relaunch rebuilding the same configuration
+        async with cfg_db.acquire() as conn:
+            await rebuild_from_config(config, conn)
+        async with cfg_db.acquire() as conn:
+            classes = await _classes(conn)
+            assert {t: classes[t] for t in ("pets", "dim_pet")} == {"pets": "pet", "dim_pet": "pet"}
+            [pet] = [t for t in await glossary_repo.list_terms(conn) if t["name"] == "pet"]
+            assert pet["grounding"] == "grounded"
+            assert (await glossary_repo.role_conflicts(conn))["terms"] == []

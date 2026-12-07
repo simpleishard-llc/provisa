@@ -24,12 +24,13 @@ from buenavista.core import BVType
 
 from provisa.executor.result import QueryResult, StreamingQueryResult
 from provisa.pgwire.server import ProvisaQueryResult
+from provisa.pgwire.client_statement import ClientStatement
 
 _INT4, _INT8, _FLOAT8, _DATE = 23, 20, 701, 1082
 
 
 def _oids(sql: str, rows: list[tuple]) -> list[int | None]:
-    result = ProvisaQueryResult(QueryResult(rows=rows, column_names=["v"]), sql)
+    result = ProvisaQueryResult(QueryResult(rows=rows, column_names=["v"]), ClientStatement(sql))
     return [result.column_type_oid(i) for i in range(result.column_count())]
 
 
@@ -53,14 +54,16 @@ def test_a_streamed_null_column_with_later_values_keeps_them():
     stream = StreamingQueryResult(
         iter([[(None,)], [(datetime.date(2026, 1, 2),)]]), column_names=["v"]
     )
-    result = ProvisaQueryResult(stream, sql)
+    result = ProvisaQueryResult(stream, ClientStatement(sql))
     assert result.column_type_oid(0) == _DATE
     assert result.coercers() is None
 
 
 def test_an_untyped_null_column_stays_text():
     """A column the statement declares no type for has none to describe it by."""
-    result = ProvisaQueryResult(QueryResult(rows=[(None,)], column_names=["v"]), "SELECT NULL AS v")
+    result = ProvisaQueryResult(
+        QueryResult(rows=[(None,)], column_names=["v"]), ClientStatement("SELECT NULL AS v")
+    )
     assert result.column(0)[1] is BVType.TEXT
     assert result.column_type_oid(0) is None
 

@@ -1322,8 +1322,8 @@ def rest_same_governance_as_graphql(shared_data):
             f"{name}: a role with no mask must not be given one, got {unfiltered}"
         )
     # One stage, one result: the same filter lands on both entry points' statements.
-    assert ("> 100" in _governed(rest_compiled.sql, "filtered")) == (
-        "> 100" in _governed(direct_compiled.sql, "filtered")
+    assert ("> 100" in _governed(rest_compiled, "filtered")) == (
+        "> 100" in _governed(direct_compiled, "filtered")
     )
 
     # Routing is decided by the same pipeline the REST route calls.

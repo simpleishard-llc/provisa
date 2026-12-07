@@ -26,6 +26,7 @@ from buenavista.core import BVType
 from provisa.pgwire.server import _describe_casts
 from provisa.transpiler.pg_forms_json import jsonb_out
 from tests.unit.pgwire.text_search_replay import outcome
+from provisa.pgwire.client_statement import ClientStatement
 
 _HEADLINE = (
     """SELECT pg_catalog."ts_headline"('{"a": 1, "b": [1, 2]}'::jsonb, 'cat'::tsquery) AS v"""
@@ -37,7 +38,7 @@ def _described(
 ) -> tuple[BVType, int | None, list[Callable[[Any], Any]]]:
     types, oids, typmods = [served], [None], [-1]
     coerce: list[tuple[int, Callable[[Any], Any]]] = []
-    _describe_casts(sql, types, oids, typmods, coerce, (engine_type,))  # type: ignore[arg-type]
+    _describe_casts(ClientStatement(sql), types, oids, typmods, coerce, (engine_type,))  # type: ignore[arg-type]
     return types[0], oids[0], [c for _, c in coerce]
 
 

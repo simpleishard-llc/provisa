@@ -95,10 +95,14 @@ _CTX = SimpleNamespace(tables={"sales.orders": SimpleNamespace(table_id=1, sourc
 _STATE = SimpleNamespace(source_dialects={"shop": "mysql"})
 
 
-def _governed(sql: str, *, two_steps: bool) -> SimpleNamespace:
+def _governed(sql: str, *, two_steps: bool):
+    """The governed write as the compiled path hands it to the write's plan (a GraphQL mutation,
+    a Cypher write): its text and its tree, REQ-913 (``_pipeline._CompiledWrite``)."""
+    from provisa.pgwire._pipeline import _CompiledWrite
+
     gov = _gov(two_steps=two_steps)
     governed_semantic = apply_governance(sql, gov)
-    return SimpleNamespace(
+    return _CompiledWrite(
         governed_semantic=governed_semantic,
         tree=sqlglot.parse_one(governed_semantic, read="postgres"),
         role_id="writer",
@@ -118,7 +122,7 @@ async def _plan(sql: str, *, two_steps: bool, reads: list):
         raise AssertionError("nothing is written while the plan is made")
 
     return await _pipeline._keyed_write_plan(
-        _governed(sql, two_steps=two_steps),  # type: ignore[arg-type]
+        _governed(sql, two_steps=two_steps),
         1,
         params=None,
         audit="the write's",
@@ -174,7 +178,7 @@ async def test_the_terminal_reads_the_keys_then_writes_by_key(monkeypatch):
         return SimpleNamespace(rows=len(values) - 1)
 
     plan = await _pipeline._keyed_write_plan(
-        governed,  # type: ignore[arg-type]
+        governed,
         1,
         params=None,
         audit=None,
@@ -204,3 +208,34 @@ async def test_the_terminal_reads_the_keys_then_writes_by_key(monkeypatch):
     assert '"orders"."region" = \'east\'' in statement  # the read rule, in the write by key
     assert result.rowcount == 2
     assert result.column_names == ["id", "region"]  # the served columns of the rows written
+
+
+async def test_a_compiled_write_to_a_code_table_is_planned_on_its_governed_tree(monkeypatch):
+    """REQ-2100, REQ-913: a GraphQL mutation or a Cypher write on a code table is planned on the
+    governed statement's own tree, as a raw-SQL write is: the compiled path hands its governed
+    tree with its text."""
+    from provisa.codesource import writes
+    from provisa.pgwire import _pipeline
+
+    governed = _governed("DELETE FROM sales.orders WHERE id = 1", two_steps=False)
+    bound = SimpleNamespace(read=None, table={"source_id": "codes"})
+
+    async def _planned(_state, _table_id, _tree, _params):
+        return bound
+
+    async def _read(_tree):  # pragma: no cover - a write with no read
+        raise AssertionError("a write with no read plans none")
+
+    monkeypatch.setattr(writes, "plan", _planned)
+    plan = await _pipeline._code_write_plan(
+        governed,
+        1,
+        tree=governed.tree,
+        params=None,
+        audit=None,
+        state=_STATE,
+        read=_read,  # pyright: ignore[reportArgumentType]  # a fake plan
+    )
+    assert plan.governed_tree is governed.tree
+    assert plan.sql == governed.governed_semantic and plan.source_id == "codes"
+    assert plan.code_write == (bound, None)

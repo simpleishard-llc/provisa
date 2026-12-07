@@ -23,6 +23,7 @@ from provisa.pgwire.catalog import answer
 from provisa.pgwire.catalog_types import described_type_oid
 from provisa.pgwire.server import ProvisaQueryResult
 from tests.unit.pgwire.result_rows import rows_of
+from provisa.pgwire.client_statement import ClientStatement
 
 OID, NAME, CHAR, TEXT, INT4, INT8, FLOAT8, TIMESTAMPTZ = 26, 19, 18, 25, 23, 20, 701, 1184
 VARCHAR = 1043
@@ -43,7 +44,9 @@ def _oids(sql: str) -> dict[str, int]:
     """Each column's name and the type OID the RowDescription gives the client."""
     from buenavista.postgres import BuenaVistaHandler
 
-    result = ProvisaQueryResult(answer(sql, "testrole", _state()), sql)
+    result = ProvisaQueryResult(
+        answer(ClientStatement(sql), "testrole", _state()), ClientStatement(sql)
+    )
     handler = BuenaVistaHandler.__new__(BuenaVistaHandler)
     handler.wfile = io.BytesIO()
     handler.send_row_description(result)
@@ -102,8 +105,10 @@ def test_a_computed_column_is_the_type_it_computes():
 
 def test_a_described_type_is_in_pg_type():
     result = answer(
-        "SELECT oid, typname, typtype, typbasetype FROM pg_catalog.pg_type "
-        "WHERE oid IN (13302, 13297, 19, 26) ORDER BY oid",
+        ClientStatement(
+            "SELECT oid, typname, typtype, typbasetype FROM pg_catalog.pg_type "
+            "WHERE oid IN (13302, 13297, 19, 26) ORDER BY oid"
+        ),
         "testrole",
         _state(),
     )
@@ -173,7 +178,9 @@ def _wire(sql: str) -> list[tuple[int, str, bytes]]:
     """Each column of the first row as (type OID, text form, binary form)."""
     from tests.unit.pgwire import wire_cells as wire
 
-    result = ProvisaQueryResult(answer(sql, "testrole", _state()), sql)
+    result = ProvisaQueryResult(
+        answer(ClientStatement(sql), "testrole", _state()), ClientStatement(sql)
+    )
     row = rows_of(result)[0]
     out = []
     for i, value in enumerate(row):
@@ -253,7 +260,9 @@ def test_every_client_relation_has_postgresqls_columns_and_types():
 def test_pg_authid_lists_the_roles_and_never_a_password():
     state = _state()
     state.roles = {"analyst": {"id": "analyst"}, "admin": {"id": "admin"}}
-    rows = answer("SELECT rolname, rolpassword FROM pg_catalog.pg_authid", "testrole", state).rows
+    rows = answer(
+        ClientStatement("SELECT rolname, rolpassword FROM pg_catalog.pg_authid"), "testrole", state
+    ).rows
     assert rows and {name for name, _ in rows} >= {"analyst", "admin"}
     assert [password for _, password in rows] == [None] * len(rows)
 
@@ -290,14 +299,14 @@ def test_psqls_describe_table_footers_run():
         "FROM pg_catalog.pg_publication p\n"
         f"WHERE p.puballtables AND pg_catalog.pg_relation_is_publishable('{oid}')\nORDER BY 1;"
     )
-    assert answer(statistics, "testrole", _state()).rows == []
-    assert answer(publications, "testrole", _state()).rows == []
+    assert answer(ClientStatement(statistics), "testrole", _state()).rows == []
+    assert answer(ClientStatement(publications), "testrole", _state()).rows == []
 
 
 def test_dbeavers_sequence_query_runs():
     # DBeaver PostgreSequence.java.
     sql = "SELECT * from pg_catalog.pg_sequences WHERE schemaname='public' AND sequencename='s'"
-    assert answer(sql, "testrole", _state()).rows == []
+    assert answer(ClientStatement(sql), "testrole", _state()).rows == []
 
 
 def test_every_statistics_relation_has_postgresqls_columns_and_no_rows():
@@ -310,7 +319,10 @@ def test_every_statistics_relation_has_postgresqls_columns_and_no_rows():
         assert served == {
             col: described_type_oid(oid) for col, _, oid in RELATIONS[(schema, relation)]
         }, relation
-        assert answer(f"SELECT * FROM {schema}.{relation}", "testrole", _state()).rows == []
+        assert (
+            answer(ClientStatement(f"SELECT * FROM {schema}.{relation}"), "testrole", _state()).rows
+            == []
+        )
 
 
 def test_pgadmins_statistics_queries_run():
@@ -324,7 +336,7 @@ def test_pgadmins_statistics_queries_run():
         '   (SELECT sum(xact_commit) FROM pg_catalog.pg_stat_database) AS "Commits",\n'
         '   (SELECT sum(xact_rollback) FROM pg_catalog.pg_stat_database) AS "Rollbacks"\n) t'
     )
-    assert [r[0] for r in answer(tps, "testrole", _state()).rows] == ["tps_stats"]
+    assert [r[0] for r in answer(ClientStatement(tps), "testrole", _state()).rows] == ["tps_stats"]
     tables = (
         'SELECT st.relname AS "Table name", n_tup_ins AS "Tuples inserted", '
         'last_vacuum AS "Last vacuum", vacuum_count AS "Vacuum counter"\n'
@@ -332,7 +344,7 @@ def test_pgadmins_statistics_queries_run():
         "JOIN pg_catalog.pg_class cl on cl.oid=st.relid and cl.relkind IN ('r','s','t','p')\n"
         "WHERE schemaname = 'public' ORDER BY st.relname;"
     )
-    assert answer(tables, "testrole", _state()).rows == []
+    assert answer(ClientStatement(tables), "testrole", _state()).rows == []
 
 
 def test_every_object_type_relation_has_postgresqls_columns():
@@ -361,8 +373,10 @@ def test_psqls_text_search_and_large_object_lists_run():
         "pg_catalog.obj_description(oid, 'pg_largeobject') as \"Description\"\n"
         "FROM pg_catalog.pg_largeobject_metadata\nORDER BY oid"
     )
-    assert [row[1] for row in answer(parsers, "testrole", _state()).rows] == ["default"]
-    assert answer(large_objects, "testrole", _state()).rows == []
+    assert [row[1] for row in answer(ClientStatement(parsers), "testrole", _state()).rows] == [
+        "default"
+    ]
+    assert answer(ClientStatement(large_objects), "testrole", _state()).rows == []
 
 
 def test_the_available_extensions_are_the_installed_ones(monkeypatch):
@@ -388,10 +402,10 @@ def test_the_available_extensions_are_the_installed_ones(monkeypatch):
         "    LEFT JOIN pg_catalog.pg_available_extension_versions av ON (a.name = av.name)\n"
         "GROUP BY a.name, a.installed_version\nORDER BY a.name"
     )
-    assert [tuple(r) for r in answer(dbeaver, "testrole", _state()).rows] == [
+    assert [tuple(r) for r in answer(ClientStatement(dbeaver), "testrole", _state()).rows] == [
         ("vector", "0.8.0", "0.8.0", None)
     ]
-    assert [tuple(r) for r in answer(pgadmin, "testrole", _state()).rows] == [
+    assert [tuple(r) for r in answer(ClientStatement(pgadmin), "testrole", _state()).rows] == [
         ("vector", "0.8.0", ["0.8.0"], ["pg_catalog"], [False], [False])
     ]
 
@@ -411,7 +425,9 @@ def test_every_postgresql_17_relation_is_served_with_its_columns():
 def test_pg_shadow_never_gives_a_password():
     state = _state()
     state.roles = {"analyst": {"id": "analyst"}}
-    rows = answer("SELECT usename, passwd FROM pg_catalog.pg_shadow", "testrole", state).rows
+    rows = answer(
+        ClientStatement("SELECT usename, passwd FROM pg_catalog.pg_shadow"), "testrole", state
+    ).rows
     assert rows and [password for _, password in rows] == [None] * len(rows)
 
 
@@ -419,7 +435,11 @@ def test_the_sql_conformance_tables_hold_postgresqls_rows():
     from provisa.pgcatalog_core.pg17 import STATIC_ROWS
 
     for table, rows in STATIC_ROWS.items():
-        served = answer(f"SELECT count(*) FROM information_schema.{table}", "testrole", _state())
+        served = answer(
+            ClientStatement(f"SELECT count(*) FROM information_schema.{table}"),
+            "testrole",
+            _state(),
+        )
         assert served.rows == [(len(rows),)], table
 
 
@@ -458,15 +478,18 @@ def test_a_client_called_catalog_function_is_answered_on_its_own():
 
     for call, (oid, value) in _ANSWERED_ALONE.items():
         sql = f"SELECT {call} AS v"
-        assert classify(sql) == "INTERCEPT", call
+        assert classify(ClientStatement(sql)) == "INTERCEPT", call
         assert _oids(sql) == {"v": oid}, call
-        assert answer(sql, "testrole", _state()).rows == [(value,)], call
+        assert answer(ClientStatement(sql), "testrole", _state()).rows == [(value,)], call
 
 
 def test_a_statement_reading_a_model_table_is_not_taken_for_a_catalog_function_call():
     from provisa.pgwire.catalog import classify
 
-    assert classify("SELECT pg_relation_size('dogs') AS v, name FROM dogs") == "PASS_THROUGH"
+    assert (
+        classify(ClientStatement("SELECT pg_relation_size('dogs') AS v, name FROM dogs"))
+        == "PASS_THROUGH"
+    )
 
 
 RECORD, VOID = 2249, 2278
@@ -481,7 +504,7 @@ def test_a_record_returning_statistics_function_is_a_null_record():
     ):
         sql = f"SELECT {call} AS v"
         assert _oids(sql) == {"v": RECORD}, call
-        assert answer(sql, "testrole", _state()).rows == [(None,)], call
+        assert answer(ClientStatement(sql), "testrole", _state()).rows == [(None,)], call
 
 
 def test_pg_sleep_sleeps_and_returns_void():
@@ -490,10 +513,10 @@ def test_pg_sleep_sleeps_and_returns_void():
     from provisa.pgwire.catalog import classify
 
     assert _oids('SELECT pg_catalog."pg_sleep"(NULL::double precision) AS v') == {"v": VOID}
-    assert answer("SELECT pg_sleep(NULL)", "testrole", _state()).rows == [(None,)]
-    assert classify("SELECT pg_sleep(0.05)") == "INTERCEPT"
+    assert answer(ClientStatement("SELECT pg_sleep(NULL)"), "testrole", _state()).rows == [(None,)]
+    assert classify(ClientStatement("SELECT pg_sleep(0.05)")) == "INTERCEPT"
     start = time.monotonic()
-    assert answer("SELECT pg_sleep(0.05)", "testrole", _state()).rows == [("",)]
+    assert answer(ClientStatement("SELECT pg_sleep(0.05)"), "testrole", _state()).rows == [("",)]
     assert time.monotonic() - start >= 0.05
 
 
@@ -510,7 +533,7 @@ def test_pg_sleep_ends_with_the_requests_timeout():
     start = time.monotonic()
     try:
         with request_deadline.bound(deadline), pytest.raises(TimeoutError):
-            answer("SELECT pg_sleep(30)", "testrole", _state())
+            answer(ClientStatement("SELECT pg_sleep(30)"), "testrole", _state())
     finally:
         deadline.stop()  # the request is over: a live deadline would leak into later tests
     assert time.monotonic() - start < 5

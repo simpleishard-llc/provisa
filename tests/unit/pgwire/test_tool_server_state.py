@@ -27,6 +27,7 @@ import pytest
 from provisa.pgwire.catalog import CatalogSession, answer
 from provisa.transpiler.metadata_oids import table_oid
 from tests.unit.pgwire.result_rows import rows_of
+from provisa.pgwire.client_statement import ClientStatement
 
 _ROLE = "analyst"
 
@@ -73,7 +74,10 @@ def _state(*tables: SimpleNamespace):
 
 
 def _rows(sql: str, state=None, session=None) -> list[tuple]:
-    return [tuple(r) for r in answer(sql, _ROLE, state or _state(), session=session).rows]
+    return [
+        tuple(r)
+        for r in answer(ClientStatement(sql), _ROLE, state or _state(), session=session).rows
+    ]
 
 
 def _server_session(state, monkeypatch):

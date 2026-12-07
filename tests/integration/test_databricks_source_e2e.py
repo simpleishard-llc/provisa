@@ -31,6 +31,7 @@ _HAVE_CREDS = all(os.environ.get(v) for v in _ENV)
 pytestmark.append(pytest.mark.skipif(not _HAVE_CREDS, reason=f"not set: {unset(*_ENV)}"))
 
 from provisa.executor.pool import SourcePool  # noqa: E402
+from tests.bound_statements import authored  # noqa: E402
 from tests.integration import databricks_uc  # noqa: E402
 from tests.integration.databricks_warehouse import warehouse_running  # noqa: E402
 from tests.integration.live_teardown import run_every, run_name  # noqa: E402
@@ -109,7 +110,10 @@ async def test_databricks_named_source_reads_through_source_pool(seeded):
     assert pool.dialect_for(_SID) == "databricks"  # drives transpile of the direct-read SQL
 
     driver = pool.get(_SID)
-    result = await driver.execute(f"SELECT id, name FROM {seeded} ORDER BY id")
+    # The test's own Databricks SQL, written from its tree for the driver (REQ-913).
+    result = await driver.execute(
+        authored(f"SELECT id, name FROM {seeded} ORDER BY id", "databricks", driver.bind_style)
+    )
     assert result.column_names == ["id", "name"]
     assert result.rows == [(1, "a"), (2, "b"), (3, "c")]
 

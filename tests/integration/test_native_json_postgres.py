@@ -235,7 +235,9 @@ def test_a_replica_lands_every_nested_column_as_jsonb_by_the_same_expressions(pg
     try:
         cur.execute(
             f'INSERT INTO "{schema}".orders_replica ({names}) '
-            f'SELECT {source_projection(columns, "postgres")} FROM "{schema}".orders'
+            # The select list is nodes (REQ-913), written for PostgreSQL here.
+            f"SELECT {', '.join(n.sql(dialect='postgres') for n in source_projection(columns, 'postgres'))} "
+            f'FROM "{schema}".orders'
         )
         cur.execute(f'SELECT amounts, seen_tz, ship_to FROM "{schema}".orders_replica WHERE id = 1')
         amounts, seen_tz, ship_to = cur.fetchone()

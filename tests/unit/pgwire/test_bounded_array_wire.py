@@ -26,6 +26,7 @@ from provisa.executor.result import QueryResult
 from provisa.pgwire.server import _SHAPE_COERCERS, ProvisaQueryResult, _sql_type_to_bvtype
 from tests.unit.pgwire import wire_cells as wire
 from tests.unit.pgwire.result_rows import rows_of
+from provisa.pgwire.client_statement import ClientStatement
 
 
 def _int4(*values: int) -> bytes:
@@ -77,7 +78,7 @@ def test_a_bounded_array_is_sent_as_postgresql_sends_it(declared: str, text: str
 def test_a_bounded_array_from_the_postgresql_runtime_reaches_the_encoder_as_its_text():
     result = ProvisaQueryResult(
         QueryResult(rows=[("[0:2]={1,2,3}",)], column_names=["v"], column_types=["_int4"]),
-        "SELECT v",
+        ClientStatement("SELECT v"),
     )
     assert result.column(0)[1] == BVType.INTEGERARRAY
     (row,) = rows_of(result)

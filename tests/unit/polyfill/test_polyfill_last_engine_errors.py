@@ -38,6 +38,7 @@ from provisa.federation.clickhouse_runtime import ClickHouseFederationRuntime
 from provisa.transpiler.function_macros import FunctionRefused
 from provisa.transpiler.polyfill import GRID
 from provisa.transpiler.transpile import transpile
+from provisa.pgwire.client_statement import ClientStatement
 
 
 def _rows(runtime: ClickHouseFederationRuntime, sql: str) -> list[tuple[Any, ...]]:
@@ -116,7 +117,7 @@ def test_a_jsonb_cast_is_described_as_its_type_on_clickhouse(runtime, sql, oid):
     arrow = {"Nullable(String)": "string", "Nullable(Bool)": "bool"}[served]
     types: list[Any] = [_sql_type_to_bvtype(arrow)]
     oids: list[int | None] = [_type_oid(arrow)]
-    _describe_casts(sql, types, oids, [-1], [], [arrow])
+    _describe_casts(ClientStatement(sql), types, oids, [-1], [], [arrow])
     assert oids == [oid]
 
 

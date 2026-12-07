@@ -17,6 +17,7 @@ from types import SimpleNamespace
 
 from provisa.core import request_deadline
 from provisa.pgwire.server import ProvisaHandler, ProvisaSession
+from provisa.pgwire.client_statement import ClientStatement
 
 
 def _handler(ctxts):
@@ -72,7 +73,7 @@ def test_a_cancel_ends_a_running_pg_sleep_early_with_57014():
         with request_deadline.bound(deadline):
             started.set()
             try:
-                answer("SELECT pg_sleep(30)", "testrole", SimpleNamespace())
+                answer(ClientStatement("SELECT pg_sleep(30)"), "testrole", SimpleNamespace())
             except BaseException as exc:  # noqa: BLE001 - the error is what the test reads
                 raised.append(exc)
 

@@ -440,9 +440,11 @@ def role_without_full_results(shared_data: dict) -> None:
 @when("a query is executed")
 def query_executed_for_cap(shared_data: dict) -> None:
     # An uncapped user query (no LIMIT clause) is what the requirement protects.
-    compiled = CompiledQuery(
-        sql='SELECT "id" FROM "public"."orders"',
-        params=[],
+    # The statement as the compiler builds it, carrying its tree (REQ-913).
+    from tests.sql_text import compiled_query
+
+    compiled = compiled_query(
+        'SELECT "id" FROM "public"."orders"',
         root_field="orders",
         columns=[ColumnRef(alias=None, column="id", field_name="id", nested_in=None)],
         sources={"pg"},

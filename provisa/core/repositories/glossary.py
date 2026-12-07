@@ -3059,6 +3059,13 @@ async def _term_table_addresses(conn: "Connection", term_id: int) -> list[str]:
     return [_address(r) for r in rows]
 
 
+async def refuse_class_on_property_held(conn: "Connection", term_id: int) -> None:
+    """TermIsProperty when ``term_id``, as grounded now, holds non-key column refs (REQ-2141)."""
+    columns = await _non_key_refs(conn, term_id)
+    if columns:
+        raise TermIsProperty(await term_name(conn, term_id), columns)
+
+
 async def refuse_class_on_property(conn: "Connection", term_id: int, table_id: int) -> None:
     """TermIsProperty when grounding ``table_id`` on ``term_id`` would leave it a Class holding
     non-key column refs (REQ-2141)."""
@@ -3398,6 +3405,81 @@ async def declare_class_term(conn: "Connection", table_id: int, term_id: int) ->
     same-entity relationship stands on the one it has (identity.TableInIdentity)."""
     await _keyed_table(conn, table_id)  # refuses a table whose rows are not identifiable
     await refuse_class_on_property(conn, term_id, table_id)
+    await _ground(conn, table_id, term_id)
+
+
+async def declare_class_terms(conn: "Connection", groundings: "Mapping[int, int]") -> None:
+    """A configuration's class terms (``groundings``: table id -> term id), settled together
+    (REQ-2141 amended 2026-12-07, PROJECTIONS AND DEMO GROUNDING): each term is checked against
+    every table it is or becomes grounded in, so no table's place in the file decides whether
+    another's grounding is refused. A ref the term holds only because the table sync named the
+    column for it (:func:`_sync_placed`), placed before the term was a Class, is placed again
+    by the sync once it is one, as the sync places a column registered after the Class
+    (:func:`_property_term`), when its table is not one the term grounds. Every other ref no
+    grounded table targets is refused (TermIsProperty), as for one table: a value column of a
+    table the term grounds, whatever it is named, makes the term a Property there."""
+    by_term: dict[int, set[int]] = {}
+    for table_id, term_id in groundings.items():
+        await _keyed_table(conn, table_id)  # refuses a table whose rows are not identifiable
+        by_term.setdefault(term_id, set()).add(table_id)
+    resync: set[int] = set()
+    for term_id, tables in by_term.items():
+        blocking = await _non_key_columns(conn, term_id, also_grounding=tables)
+        placed = await _sync_placed(
+            conn, term_id, [(t, c) for t, c, _ in blocking if t not in tables]
+        )
+        refused = [address for t, c, address in blocking if (t, c) not in placed]
+        if refused:
+            raise TermIsProperty(await term_name(conn, term_id), refused)
+        resync |= {t for t, _ in placed}
+    for table_id, term_id in groundings.items():
+        await _ground(conn, table_id, term_id)
+    for table_id in sorted(resync):
+        await resync_table_refs(conn, table_id)
+    for term_id in by_term:
+        await refuse_class_on_property_held(conn, term_id)
+
+
+async def _sync_placed(
+    conn: "Connection", term_id: int, columns: "list[tuple[int, str]]"
+) -> set[tuple[int, str]]:
+    """Of ``columns`` (table id, column) held by ``term_id``, those the table sync placed there by
+    name (:func:`sync_table_refs`): the column's business name, in its table's context, normalizes
+    to the term's name. A ref a person moved onto the term names something else."""
+    if not columns:
+        return set()
+    name = await term_name(conn, term_id)
+    tables = {
+        r.id: r.alias or r.table_name
+        for r in (
+            await conn.execute_core(
+                select(
+                    registered_tables.c.id,
+                    registered_tables.c.alias,
+                    registered_tables.c.table_name,
+                ).where(registered_tables.c.id.in_({t for t, _ in columns}))
+            )
+        ).fetchall()
+    }
+    business = {
+        (r.table_id, r.column_name): r.alias or r.column_name
+        for r in (
+            await conn.execute_core(
+                select(
+                    table_columns.c.table_id, table_columns.c.column_name, table_columns.c.alias
+                ).where(table_columns.c.table_id.in_(set(tables)))
+            )
+        ).fetchall()
+    }
+    return {
+        (t, c)
+        for t, c in columns
+        if normalize_term(business[(t, c)], table_context=tables[t]) == name
+    }
+
+
+async def _ground(conn: "Connection", table_id: int, term_id: int) -> None:
+    """Make ``term_id`` ``table_id``'s declared class term, its refusals already passed."""
     held = await _class_term_of(conn, table_id)
     if held is not None and held != term_id:
         await identity.refuse_term_change(conn, table_id)

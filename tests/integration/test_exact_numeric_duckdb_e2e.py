@@ -60,10 +60,18 @@ async def test_an_unsized_numeric_reads_back_exactly_on_duckdb(pg, tmp_path):
 
     p = _libpq(pg.uri)
 
-    class _Pool:
-        async def execute(self, source_id, sql, params=None):
+    from tests.bound_statements import Binds
+
+    class _Pool(Binds):
+        """The PostgreSQL source: a statement reaches it written from its tree in the
+        PostgreSQL driver's dialect and bind style (REQ-913), run here with no values."""
+
+        def __init__(self) -> None:
+            super().__init__("postgresql")
+
+        async def execute(self, source_id, statement):
             with pg.conn.cursor() as cur:
-                cur.execute(sql.text)
+                cur.execute(statement.text)
                 return SimpleNamespace(rows=cur.fetchall())
 
     # Registration: the column's scale is read from its values.

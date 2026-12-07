@@ -13,6 +13,7 @@ once, before the cache (``_RowLevelBounds``)."""
 from __future__ import annotations
 
 import pytest
+import sqlglot
 
 from provisa.api.errors import RowLevelFilterRequired
 from provisa.compiler.pk_bounds import FilterBound
@@ -24,7 +25,7 @@ _FILTER = FilterBound(
     schema_name="provisa",
     table_name="orders",
     pk_columns=("order_id",),
-    predicate='"amount" > 100',
+    where=sqlglot.parse_one('"amount" > 100', read="postgres"),
 )
 
 

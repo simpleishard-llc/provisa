@@ -28,6 +28,7 @@ import sqlglot.generator
 import sqlglot.parser
 
 from provisa.pgwire import governed_plan
+from provisa.pgwire.client_statement import ClientStatement
 
 
 @pytest.fixture
@@ -70,12 +71,12 @@ def test_classifying_a_statement_for_the_pgwire_catalog_parses_its_text_once(sql
     from provisa.pgwire.catalog import classify
 
     sql = "SELECT order_id FROM perf_bench.orders WHERE order_id = 91234567 LIMIT 1"
-    assert classify(sql) == "PASS_THROUGH"
+    assert classify(ClientStatement(sql)) == "PASS_THROUGH"
     after_first = dict(sqlglot_calls)
     for _ in range(5):
-        assert classify(sql) == "PASS_THROUGH"
+        assert classify(ClientStatement(sql)) == "PASS_THROUGH"
     assert sqlglot_calls == after_first
-    assert classify("SELECT oid, nspname FROM pg_namespace") == "INTERCEPT"
+    assert classify(ClientStatement("SELECT oid, nspname FROM pg_namespace")) == "INTERCEPT"
 
 
 def test_a_statement_naming_no_registered_command_is_not_parsed_to_look_for_one(sqlglot_calls):

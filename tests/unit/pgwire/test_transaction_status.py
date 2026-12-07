@@ -17,6 +17,7 @@ import pytest
 
 from provisa.pgwire.catalog import classify
 from provisa.pgwire.server import ProvisaSession, _transaction_open
+from provisa.pgwire.client_statement import ClientStatement
 
 
 @pytest.mark.parametrize(
@@ -47,7 +48,7 @@ def test_duckdb_begin_transaction_isolation_level_read_only_is_intercepted():
     The catalog must classify it as INTERCEPT (a transaction no-op) so it never reaches the
     catalog pipeline that requires state.model_db to have meta.* views."""
     sql = "BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"
-    assert classify(sql) == "INTERCEPT", (
+    assert classify(ClientStatement(sql)) == "INTERCEPT", (
         f"classify({sql!r}) returned non-INTERCEPT; "
         "DuckDB's catalog scan batch will fail on this BEGIN form"
     )
@@ -55,7 +56,7 @@ def test_duckdb_begin_transaction_isolation_level_read_only_is_intercepted():
 
 @pytest.mark.parametrize("sql", ["END", "ABORT"])
 def test_end_and_abort_are_answered_like_commit(sql):
-    assert classify(sql) == "INTERCEPT"
+    assert classify(ClientStatement(sql)) == "INTERCEPT"
 
 
 def test_the_session_reports_the_open_transaction():
@@ -84,4 +85,4 @@ def test_a_temporary_table_statement_is_answered_with_its_tag(sql, kind, rowcoun
 
     plan = SimpleNamespace(writes_tables=False, temp=SimpleNamespace(kind=kind))
     result = QueryResult(rows=[], column_names=[], rowcount=rowcount)
-    assert _status_of(sql, result, plan) == tag
+    assert _status_of(ClientStatement(sql), result, plan) == tag

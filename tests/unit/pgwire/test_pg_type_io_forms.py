@@ -238,7 +238,7 @@ def test_a_form_bound_to_utc_is_refused_by_name_in_another_zone(function: str, z
     session.role_id = "analyst"
     session.zone = SessionZone(zone)
     with pytest.raises(PostgresError) as raised:
-        session._execute_sql_bound(_ZONED_CALLS[function])
+        session._execute_sql_bound(ClientStatement(_ZONED_CALLS[function]))
     assert _sqlstate_of(raised.value) == "0A000"
     assert str(raised.value).startswith(f"{function} does not read this value")
     assert zone in str(raised.value)
@@ -364,10 +364,10 @@ def test_a_set_of_the_session_reaches_the_refusal(set_zone: str):
     session = ProvisaSession()
     session.role_id = "analyst"
     session.user_id = "analyst"
-    session._execute_sql_bound(set_zone)
+    session._execute_sql_bound(ClientStatement(set_zone))
     assert session.zone.current == "Asia/Tokyo"
     with pytest.raises(PostgresError, match="^timestamptz_out does not read this value"):
-        session._execute_sql_bound(_ZONED_CALLS["timestamptz_out"])
+        session._execute_sql_bound(ClientStatement(_ZONED_CALLS["timestamptz_out"]))
 
 
 def test_reset_returns_to_the_zone_the_connection_started_on():

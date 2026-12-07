@@ -26,6 +26,7 @@ from provisa._encoders import pgwire as encoder
 from provisa.core.ir_types import interval_parts, interval_value
 from provisa.pgwire.cast_types import interval_of_text
 from provisa.pgwire.server import _describe_casts, coercer_names
+from provisa.pgwire.client_statement import ClientStatement
 
 _INTERVAL, _JSONB, _TEXT = 1186, 3802, 25
 
@@ -35,7 +36,7 @@ def _described(sql: str, served: BVType) -> tuple[BVType, int, list[str]]:
     oids: list[int | None] = [_TEXT]
     typmods = [-1]
     coerce: list[tuple[int, Callable[[Any], Any]]] = []
-    _describe_casts(sql, types, oids, typmods, coerce)
+    _describe_casts(ClientStatement(sql), types, oids, typmods, coerce)
     (names,) = coercer_names(coerce, 1)
     return types[0], oids[0] or 0, names
 

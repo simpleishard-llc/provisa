@@ -34,6 +34,7 @@ from provisa.core.ir_types import to_physical
 from provisa.core.statement_warnings import collecting
 from provisa.federation.backend import EngineBackend
 from provisa.federation.replica_address import ReplicaRoute, ReplicaRoutes
+from provisa.federation.pg_quoting import pg_table
 from provisa.federation.replica_target import PostgresStoreTarget, _pg_swap, pg_statement_copy
 from provisa.federation.residency import resolve_landing_args
 from provisa.vector.similarity import index_top_k, lower
@@ -178,7 +179,7 @@ def test_the_engine_statement_copy_brings_up_pgvector_and_indexes_the_replica(mo
     cur = _Cursor(dims=3)
     pg_statement_copy(
         cur,
-        source_relation='"fdw"."docs"',
+        source_relation=pg_table("fdw", "docs"),
         schema=_REPLICAS,
         table="src__public__docs",
         columns=[("id", "integer"), ("vec", "vector")],
