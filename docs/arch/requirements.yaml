@@ -99157,7 +99157,13 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     one reference and a count of one more, and a link a steward excluded is shown to nobody after the next refresh. (Amended 2026-12-07, maintainer, ANY TERM KIND:) Any term may be made an entity, whatever OWL role it
     derives: a Class, a Property or an abstract Concept. A Property grounded across many Classes (the name of
     a person, carried by customers, employees and contacts) is still an entity, its instances being the
-    values its grounded columns hold. Make an entity is never restricted to Class terms.'
+    values its grounded columns hold. Make an entity is never restricted to Class terms. (Amended 2026-12-07, maintainer, ATTRIBUTES FROM THE TERM:) An entity need not have attributes. Its
+    attributes are never declared on the entity; they come from its term. An entity whose term is a Property
+    or a Concept has none. An entity whose term is a Class has that Class''s attributes: the columns of the
+    Class''s definition tables other than its keys and identifiers, each named by the Property term grounded
+    in it where there is one. An entity that spans Properties and Classes has the union of the attributes of
+    its Classes. Survivorship stays per attribute (most complete by default, a steward may change it). The
+    attribute role on an entity grounding stated earlier in this requirement is superseded.'
 
 - id: REQ-2282
   status: accepted
