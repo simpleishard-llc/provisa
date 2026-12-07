@@ -264,12 +264,26 @@ class _Row:
         self._mapping = values
 
 
+#: The stamps an environment's own schema holds (config_stamp), unlike its PROD's.
+_ENV_STAMPS = {"model": 41, "build": 42, "settings": 7}
+
+
+async def _stamp_rows(sql: str) -> list[dict]:
+    """The rows config_stamp.read gets from an environment's schema: its own stamps."""
+    assert sql == "SELECT kind, stamp FROM config_stamp", sql
+    return [{"kind": kind, "stamp": stamp} for kind, stamp in _ENV_STAMPS.items()]
+
+
 class _ConnClone:
     """DB double for _install_cloned_env_schema: answers the read of the sources in service
-    (SELECT sources WHERE NOT retired, REQ-2248) and SELECT … WHERE binding=SYNTHETIC."""
+    (SELECT sources WHERE NOT retired, REQ-2248), SELECT … WHERE binding=SYNTHETIC, and the read
+    of the env's own stamps (config_stamp.read)."""
 
     def __init__(self, source_rows: list[_Row]) -> None:
         self._rows = source_rows
+
+    async def fetch(self, sql: str) -> list[dict]:
+        return await _stamp_rows(sql)
 
     async def execute_core(self, stmt):
         # Both queries in _install_cloned_env_schema read from the sources table.
@@ -589,6 +603,22 @@ def test_a_synthetic_bound_env_is_what_a_full_build_of_it_produces(monkeypatch):
         )
 
 
+def test_a_cloned_env_is_loaded_at_its_own_schemas_stamps_not_prods(monkeypatch):
+    """REQ-1914, REQ-2006: a cloned environment's runtime records the ``model`` and ``build``
+    stamps its own schema holds, read before its model, as a full build does. Recorded with
+    PROD's model stamp and no build stamp, the config watcher found every sandbox environment
+    behind its stored stamps and rebuilt it in full a moment after the open: the second open of a
+    demo shared the process with the first sandbox's two environments' full rebuilds and warm-ups
+    (test_demo_open_steady_e2e)."""
+    from provisa.core import config_stamp
+
+    rt = _run_install_cloned(monkeypatch, [_Row(id="zoo-db", binding="own")])
+
+    assert rt.full_builds == [], "an env of no synthetic source is copied, not built"
+    assert rt.model_stamp == _ENV_STAMPS[config_stamp.MODEL] != rt.prod_rt.model_stamp
+    assert getattr(rt, "build_stamp", None) == _ENV_STAMPS[config_stamp.BUILD]
+
+
 def test_walk_registry_derived_source_not_in_catalogs_does_not_crash():
     """Bug B (R508g): __derived__ has no catalog entry in a fresh clone; _attach_tbl must guard
     _NO_REMOTE_SOURCE_IDS before accessing source_catalogs, or it raises KeyError (REQ-1942)."""
@@ -829,6 +859,9 @@ def test_cloned_env_schema_copies_source_catalogs_from_prod(monkeypatch):
             del stmt
             return SimpleNamespace(fetchall=lambda: [])
 
+        async def fetch(self, sql: str) -> list[dict]:
+            return await _stamp_rows(sql)
+
     @asynccontextmanager
     async def _acquire():
         yield _MockConn()
@@ -970,6 +1003,9 @@ def test_cloned_env_test_fake_reloads_masking_rules(monkeypatch):
             del stmt
             return SimpleNamespace(fetchall=lambda: [])
 
+        async def fetch(self, sql: str) -> list[dict]:
+            return await _stamp_rows(sql)
+
     @asynccontextmanager
     async def _acquire():
         yield _MockConn()
@@ -1063,6 +1099,9 @@ def test_cloned_env_non_test_fake_does_not_reload_masking_rules(monkeypatch):
         async def execute_core(self, stmt):
             del stmt
             return SimpleNamespace(fetchall=lambda: [])
+
+        async def fetch(self, sql: str) -> list[dict]:
+            return await _stamp_rows(sql)
 
     @asynccontextmanager
     async def _acquire():
