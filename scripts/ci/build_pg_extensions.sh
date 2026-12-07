@@ -211,26 +211,23 @@ vcpkg_install() {  # $@ vcpkg ports, for this platform's triplet, into $VCPKG_RO
   [ -n "${VCPKG_TARGET_TRIPLET:-}" ] || { echo "FAIL: VCPKG_TARGET_TRIPLET is not set"; exit 1; }
   run_logged "$HOME/vcpkg/vcpkg" install --classic --triplet "$VCPKG_TARGET_TRIPLET" "$@"
 }
-arrow_link() {  # $@ pkg-config modules: their static link line from vcpkg
-  local vi="$HOME/vcpkg/installed/$VCPKG_TARGET_TRIPLET"
-  PKG_CONFIG_PATH="$vi/lib/pkgconfig" pkg-config --static --libs "$@" \
-    || { echo "FAIL: pkg-config --static --libs $* under $vi/lib/pkgconfig" >&2; exit 1; }
-}
-aws_link() {  # the static link line of vcpkg's aws-sdk-cpp s3 + core, as CMake resolves it
-  # vcpkg deletes aws-sdk-cpp's pkg-config files (dry run 46744098356, parquet_s3_fdw on every
-  # platform: "No package 'aws-cpp-sdk-s3' found"); its CMake config is what it ships. A probe
-  # module linked against the two targets gives the transitive archives (aws-crt-cpp, aws-c-*,
-  # s2n, curl, openssl, zlib) and system libraries/frameworks in link order.
-  local probe="$CACHE/aws-link-probe"
+cmake_link() {  # $1 CMake find_package lines, $2 static targets: their link line from vcpkg
+  # The static link line of vcpkg packages as CMake resolves it. vcpkg deletes aws-sdk-cpp's
+  # pkg-config files (dry run 46744098356, parquet_s3_fdw on every platform: "No package
+  # 'aws-cpp-sdk-s3' found"), and Arrow's parquet.pc leaves out Parquet's own dependency thrift
+  # (dry run 47196720668, parquet_fdw linux-x64: "undefined symbol:
+  # _ZTIN6apache6thrift8protocol9TProtocolE"). Their CMake configs are complete: a probe module
+  # linked against the targets gives the transitive archives (thrift, the codecs, aws-crt-cpp,
+  # aws-c-*, s2n, curl, openssl, zlib) and system libraries/frameworks in link order.
+  local probe="$CACHE/link-probe-$ONLY"
   rm -rf "$probe"; mkdir -p "$probe"
-  cat > "$probe/CMakeLists.txt" <<'CMAKE'
+  cat > "$probe/CMakeLists.txt" <<CMAKE
 cmake_minimum_required(VERSION 3.20)
-project(aws_link_probe CXX)
-find_package(aws-cpp-sdk-core CONFIG REQUIRED)
-find_package(aws-cpp-sdk-s3 CONFIG REQUIRED)
-file(WRITE "${CMAKE_BINARY_DIR}/probe.cpp" "int probe() { return 0; }\n")
-add_library(probe MODULE "${CMAKE_BINARY_DIR}/probe.cpp")
-target_link_libraries(probe PRIVATE aws-cpp-sdk-s3 aws-cpp-sdk-core)
+project(link_probe CXX)
+$1
+file(WRITE "\${CMAKE_BINARY_DIR}/probe.cpp" "int probe() { return 0; }\n")
+add_library(probe MODULE "\${CMAKE_BINARY_DIR}/probe.cpp")
+target_link_libraries(probe PRIVATE $2)
 CMAKE
   run_logged cmake -S "$probe" -B "$probe/build" -G "Unix Makefiles" -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_TOOLCHAIN_FILE="$HOME/vcpkg/scripts/buildsystems/vcpkg.cmake" \
@@ -249,20 +246,50 @@ arrow_fdw() {  # $1 name, $2 repo, $3 ref, $4 static link line; Arrow and Parque
   # vcpkg's Arrow (26) needs C++20 of its users (dry run 46744098356, parquet_fdw linux-x64:
   # "arrow/array/data.h: error: 'span' in namespace 'std' does not name a template type"), and
   # parquet::arrow::FileReader::Make returns Result<unique_ptr<FileReader>> instead of filling an
-  # out-parameter. Both edits are idempotent: a cached, already-edited checkout is left as it is.
+  # out-parameter; so does parquet::arrow::OpenFile, whose out-parameter overload is gone
+  # (dry run 47196720668, parquet_s3_fdw: "too many arguments to function
+  # 'parquet::arrow::OpenFile'"). Neither pinned FDW builds against PostgreSQL 17 (dry run
+  # 47196720668, parquet_fdw *-pg17: "common.cpp: too few arguments to function call, expected 3,
+  # have 2"); behind PG_VERSION_NUM >= 170000, as parquet_s3_fdw 1.2.0 does it, the edits pass
+  # PG 17's new arguments: MemoryContextMethods.alloc's flags (MCXT_ALLOC_NO_OOM keeps the NULL
+  # return the caller turns into std::bad_alloc) and create_foreignscan_path's fdw_restrictinfo
+  # (NIL). PG 17 also drops tuplestore_donestoring, a no-op macro since PG 8.x, so its calls go.
+  # The edits are idempotent: a cached, already-edited checkout is left as it is.
   perl -pi -e 's/-std=c\+\+17/-std=c++20/' "$src/Makefile"
   find "$src" -maxdepth 2 -name '*.cpp' -exec perl -0pi -e '
-    s{status\s*=\s*parquet::arrow::FileReader::Make\(\s*(arrow::default_memory_pool\(\)),\s*(parquet::ParquetFileReader::Open(?:File)?\(.*?\)),\s*&(\w+)\);}{{ auto made = parquet::arrow::FileReader::Make($1, $2); status = made.status(); if (status.ok()) $3 = std::move(made).ValueUnsafe(); }}gs' {} +
+    s{status\s*=\s*parquet::arrow::FileReader::Make\(\s*(arrow::default_memory_pool\(\)),\s*(parquet::ParquetFileReader::Open(?:File)?\(.*?\)),\s*&(\w+)\);}{{ auto made = parquet::arrow::FileReader::Make($1, $2); status = made.status(); if (status.ok()) $3 = std::move(made).ValueUnsafe(); }}gs;
+    s{arrow::Status\s+status\s*=\s*parquet::arrow::OpenFile\(\s*([^;]*?),\s*&(\w+)\s*\);}{auto opened = parquet::arrow::OpenFile($1); arrow::Status status = opened.status(); if (status.ok()) $2 = std::move(opened).ValueUnsafe();}gs;
+    s{status\s*=\s*parquet::arrow::OpenFile\(\s*([^;]*?),\s*&(\w+)\s*\);}{{ auto opened = parquet::arrow::OpenFile($1); status = opened.status(); if (status.ok()) $2 = std::move(opened).ValueUnsafe(); }}gs;
+    s{context->methods->alloc\(context, size\)}{context->methods->alloc(context, size\n#if PG_VERSION_NUM >= 170000\n, MCXT_ALLOC_NO_OOM\n#endif\n)}g;
+    s{(NULL,\s*/\*\s*no extra plan\s*\*/)(\s*\(List \*\))}{$1\n#if PG_VERSION_NUM >= 170000\nNIL, /* no fdw_restrictinfo list */\n#endif$2}g;
+    s{^[ \t]*tuplestore_donestoring\([^;]*\);[ \t]*\n}{}mg' {} +
   left="$(find "$src" -maxdepth 2 -name '*.cpp' -exec perl -0ne \
-    'print "$ARGV\n" if /FileReader::Make\([^;]*?,\s*&\w+\s*\)/s' {} +)"
-  [ -z "$left" ] || { echo "FAIL: FileReader::Make out-parameter calls the edit did not rewrite: $left"; exit 1; }
+    'print "$ARGV\n" if /(FileReader::Make|parquet::arrow::OpenFile)\([^;]*?,\s*&\w+\s*\)/s' {} +)"
+  [ -z "$left" ] || { echo "FAIL: FileReader::Make/OpenFile out-parameter calls the edit did not rewrite: $left"; exit 1; }
+  # The Makefile's SHLIB_LINK (-larrow -lparquet, shared) becomes vcpkg's static archives. It is
+  # edited in the Makefile, not set on make's command line: a command-line SHLIB_LINK also drops
+  # PGXS's own `SHLIB_LINK += $(BE_DLLLIBS)`, the macOS `-bundle_loader <bindir>/postgres` that
+  # resolves the backend's symbols (dry run 47196720668, parquet_fdw darwin: "_pg_strerror",
+  # referenced from: Error::Error(char const*, ...) in reader.o ... symbol(s) not found").
+  perl -0pi -e 's/^SHLIB_LINK\s*\+=.*\n//mg; s/^SHLIB_LINK\s*=.*$/SHLIB_LINK = \$(PROVISA_SHLIB_LINK)/mg' \
+    "$src/Makefile"
   echo "  link: $link"
-  # SHLIB_LINK on the command line replaces the Makefile's -larrow -lparquet (shared) with vcpkg's
-  # static archives; CPATH reaches their headers from C and C++ alike.
+  # CPATH reaches the archives' headers from C and C++ alike.
   run_logged env CPATH="$vi/include" make -C "$src" USE_PGXS=1 PG_CONFIG="$PGC" \
-    SHLIB_LINK="-lm $link $cxxlib"
+    PROVISA_SHLIB_LINK="-lm $link $cxxlib"
   run_logged env CPATH="$vi/include" make -C "$src" USE_PGXS=1 PG_CONFIG="$PGC" \
-    SHLIB_LINK="-lm $link $cxxlib" install
+    PROVISA_SHLIB_LINK="-lm $link $cxxlib" install
+  # Linux links a module with its backend symbols unresolved, so a static archive left off the link
+  # line shows only when PostgreSQL loads the module. Nothing of a linked-in library may be left
+  # undefined. (macOS resolves every symbol at link time against -bundle_loader.)
+  if [ "$OS" = linux ]; then
+    local so undef; so="$("$PGC" --pkglibdir)/$name.so"
+    undef="$(nm -DC --undefined-only "$so")"
+    if grep -E ' U ((apache|arrow|parquet|Aws|snappy|re2|absl|google|boost)::|(ZSTD_|LZ4_|LZ4F_|Brotli|BZ2_|aws_|s2n_|curl_|mi_|utf8proc_|EVP_|SSL_))' \
+        <<< "$undef" > "$CACHE/undefined-$name.txt"; then
+      echo "FAIL: $so leaves symbols of its static libraries undefined:"; head -40 "$CACHE/undefined-$name.txt"; exit 1
+    fi
+  fi
 }
 : > "$XLOG"
 case "$ONLY" in
@@ -272,16 +299,19 @@ case "$ONLY" in
     # it has no codec features ("arrow has no feature named zstd", dry run 46717409445).
     vcpkg_install "arrow[core,parquet]"
     # Assigned first: a failing $(...) inside a command's arguments would not stop the script.
-    link="$(arrow_link parquet arrow)"
+    link="$(cmake_link 'find_package(Parquet CONFIG REQUIRED)' \
+      'Parquet::parquet_static Arrow::arrow_static')"
     arrow_fdw parquet_fdw https://github.com/adjust/parquet_fdw \
       "${PARQUET_FDW_REF:-d15664ebdcb1cbb759a7bb39fd26fb2fa2fff3ea}" "$link" ;;
   parquet_s3_fdw)
     echo "== build parquet_s3_fdw (Arrow/Parquet + aws-sdk-cpp s3 from vcpkg, static) =="
     vcpkg_install "arrow[core,parquet]" "aws-sdk-cpp[core,s3]"
-    link="$(arrow_link parquet arrow)"
-    aws="$(aws_link)"
+    link="$(cmake_link 'find_package(Parquet CONFIG REQUIRED)
+find_package(aws-cpp-sdk-core CONFIG REQUIRED)
+find_package(aws-cpp-sdk-s3 CONFIG REQUIRED)' \
+      'Parquet::parquet_static Arrow::arrow_static aws-cpp-sdk-s3 aws-cpp-sdk-core')"
     arrow_fdw parquet_s3_fdw https://github.com/pgspider/parquet_s3_fdw \
-      "${PARQUET_S3_FDW_REF:-v1.1.1}" "$link $aws" ;;
+      "${PARQUET_S3_FDW_REF:-v1.1.1}" "$link" ;;
   pg_analytics)
     echo "== build pg_analytics (pgrx) =="
     src="$CACHE/pg_analytics-pg$PG_MAJOR"

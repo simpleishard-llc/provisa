@@ -111,10 +111,114 @@ def test_parquet_s3_fdw_links_aws_sdk_from_its_cmake_config():
     """vcpkg deletes aws-sdk-cpp's pkg-config files: "No package 'aws-cpp-sdk-s3' found"."""
     text = BUILD.read_text()
     s3 = text[text.index("  parquet_s3_fdw)\n    echo") : text.index("  pg_analytics)")]
-    assert "aws-cpp-sdk" not in s3.split("aws_link")[0].split("arrow_link")[1]
-    assert 'aws="$(aws_link)"' in s3
-    probe = text[text.index("aws_link() {") : text.index("arrow_fdw() {")]
-    assert "find_package(aws-cpp-sdk-s3 CONFIG REQUIRED)" in probe
+    assert "pkg-config" not in s3
+    assert 'link="$(cmake_link ' in s3
+    assert "find_package(aws-cpp-sdk-s3 CONFIG REQUIRED)" in s3
+    assert "aws-cpp-sdk-s3 aws-cpp-sdk-core" in s3
+
+
+def test_the_arrow_fdws_link_parquet_and_its_dependencies_from_cmake():
+    """parquet.pc leaves out thrift: parquet_fdw linux-x64 failed to load, "undefined symbol:
+    _ZTIN6apache6thrift8protocol9TProtocolE" (dry run 47196720668)."""
+    text = BUILD.read_text()
+    assert "pkg-config --static" not in text
+    probe = text[text.index("cmake_link() {") : text.index("arrow_fdw() {")]
+    assert "target_link_libraries(probe PRIVATE $2)" in probe
+    for ext in ("  parquet_fdw)\n    echo", "  parquet_s3_fdw)\n    echo"):
+        case = text[text.index(ext) :]
+        case = case[: case.index(";;")]
+        assert "find_package(Parquet CONFIG REQUIRED)" in case
+        assert "Parquet::parquet_static Arrow::arrow_static" in case
+
+
+def test_a_linux_arrow_fdw_may_not_leave_static_library_symbols_undefined():
+    """Linux links a module with unresolved symbols; the missing thrift showed only at load."""
+    fdw = BUILD.read_text()
+    fdw = fdw[fdw.index("arrow_fdw() {") : fdw.index(': > "$XLOG"')]
+    assert 'nm -DC --undefined-only "$so"' in fdw
+    assert "apache|arrow|parquet|Aws" in fdw
+
+
+def test_the_arrow_fdw_makefile_keeps_pgxs_bundle_loader(tmp_path):
+    """A command-line SHLIB_LINK drops PGXS's `SHLIB_LINK += $(BE_DLLLIBS)`, macOS's
+    -bundle_loader: parquet_fdw darwin failed "_pg_strerror ... symbol(s) not found"."""
+    text = BUILD.read_text()
+    fdw = text[text.index("arrow_fdw() {") : text.index(': > "$XLOG"')]
+    assert " SHLIB_LINK=" not in fdw
+    assert 'PROVISA_SHLIB_LINK="-lm $link $cxxlib"' in fdw
+    edit = re.search(r"perl -0pi -e '(s/\^SHLIB_LINK.*?)' \\\n", fdw, re.S)
+    assert edit is not None
+    mk = tmp_path / "Makefile"
+    mk.write_text(
+        "MODULE_big = parquet_s3_fdw\n"
+        "SHLIB_LINK = -lm -lstdc++ -lparquet -larrow\n"
+        "# Add libraries for S3\n"
+        "SHLIB_LINK += -laws-cpp-sdk-core -laws-cpp-sdk-s3\n"
+        "include $(PGXS)\n"
+    )
+    subprocess.run(["perl", "-0pi", "-e", edit.group(1), str(mk)], check=True)  # noqa: S603,S607
+    out = mk.read_text()
+    assert [line for line in out.splitlines() if line.startswith("SHLIB_LINK")] == [
+        "SHLIB_LINK = $(PROVISA_SHLIB_LINK)"
+    ]
+    subprocess.run(["perl", "-0pi", "-e", edit.group(1), str(mk)], check=True)  # noqa: S603,S607
+    assert mk.read_text() == out
+
+
+def _source_edit(tmp_path, source: str) -> str:
+    text = BUILD.read_text()
+    edit = re.search(r"-exec perl -0pi -e '\n(.*?)' \{\} \+", text, re.S)
+    assert edit is not None
+    src = tmp_path / "x.cpp"
+    src.write_text(source)
+    subprocess.run(["perl", "-0pi", "-e", edit.group(1), str(src)], check=True)  # noqa: S603,S607
+    out = src.read_text()
+    subprocess.run(["perl", "-0pi", "-e", edit.group(1), str(src)], check=True)  # noqa: S603,S607
+    assert src.read_text() == out, "the edit is not idempotent"
+    return out
+
+
+def test_the_open_file_edit_rewrites_both_out_parameter_forms(tmp_path):
+    """parquet::arrow::OpenFile lost its out-parameter: parquet_s3_fdw failed "too many
+    arguments to function 'parquet::arrow::OpenFile'" (dry run 47196720668)."""
+    out = _source_edit(
+        tmp_path,
+        "            status = parquet::arrow::OpenFile(input, pool, &reader);\n"
+        "\t\tarrow::Status status = parquet::arrow::OpenFile(input, entry->pool, &reader);\n",
+    )
+    assert "&reader" not in out
+    assert (
+        "{ auto opened = parquet::arrow::OpenFile(input, pool); status = opened.status(); "
+        "if (status.ok()) reader = std::move(opened).ValueUnsafe(); }" in out
+    )
+    assert (
+        "auto opened = parquet::arrow::OpenFile(input, entry->pool); "
+        "arrow::Status status = opened.status(); "
+        "if (status.ok()) reader = std::move(opened).ValueUnsafe();" in out
+    )
+
+
+def test_the_pg17_edits_pass_the_new_arguments_behind_the_version_check(tmp_path):
+    """parquet_fdw *-pg17 failed "too few arguments to function call, expected 3, have 2"."""
+    out = _source_edit(
+        tmp_path,
+        "\tret = context->methods->alloc(context, size);\n"
+        "    path = (Path *) create_foreignscan_path(root, baserel,\n"
+        "                                            NULL,\t/* no outer rel either */\n"
+        "                                            NULL,\t/* no extra plan */\n"
+        "                                            (List *) fdw_private);\n"
+        "\t\ttuplestore_donestoring(tupstore);\n"
+        "\treturn;\n",
+    )
+    assert (
+        "alloc(context, size\n#if PG_VERSION_NUM >= 170000\n, MCXT_ALLOC_NO_OOM\n#endif\n);" in out
+    )
+    assert (
+        "/* no extra plan */\n#if PG_VERSION_NUM >= 170000\nNIL, /* no fdw_restrictinfo list */\n"
+        "#endif\n" in out
+    )
+    assert "tuplestore_donestoring" not in out
+    assert "\treturn;\n" in out
 
 
 def test_macos_extras_put_homebrew_bison_first_on_path():
