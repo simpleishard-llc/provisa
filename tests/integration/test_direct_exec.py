@@ -42,7 +42,9 @@ class TestDirectExecution:
         result = await execute_direct(
             source_pool,
             "test-pg",
-            'SELECT "id", "amount" FROM "public"."orders" LIMIT 3',
+            source_pool.bound(
+                "test-pg", 'SELECT "id", "amount" FROM "public"."orders" LIMIT 3', ()
+            ),
         )
         assert len(result.rows) <= 3
         assert "id" in result.column_names
@@ -52,8 +54,11 @@ class TestDirectExecution:
         result = await execute_direct(
             source_pool,
             "test-pg",
-            'SELECT "id", "region" FROM "public"."orders" WHERE "region" = $1',
-            ["us-east"],
+            source_pool.bound(
+                "test-pg",
+                'SELECT "id", "region" FROM "public"."orders" WHERE "region" = $1',
+                ["us-east"],
+            ),
         )
         for row in result.rows:
             assert row[1] == "us-east"
@@ -62,8 +67,9 @@ class TestDirectExecution:
         result = await execute_direct(
             source_pool,
             "test-pg",
-            'SELECT "id" FROM "public"."orders" WHERE "id" = $1',
-            [-999],
+            source_pool.bound(
+                "test-pg", 'SELECT "id" FROM "public"."orders" WHERE "id" = $1', [-999]
+            ),
         )
         assert result.rows == []
         assert "id" in result.column_names
@@ -72,11 +78,15 @@ class TestDirectExecution:
         result = await execute_direct(
             source_pool,
             "test-pg",
-            'SELECT "t0"."id", "t1"."name" '
-            'FROM "public"."orders" "t0" '
-            'LEFT JOIN "public"."customers" "t1" '
-            'ON "t0"."customer_id" = "t1"."id" '
-            "LIMIT 5",
+            source_pool.bound(
+                "test-pg",
+                'SELECT "t0"."id", "t1"."name" '
+                'FROM "public"."orders" "t0" '
+                'LEFT JOIN "public"."customers" "t1" '
+                'ON "t0"."customer_id" = "t1"."id" '
+                "LIMIT 5",
+                (),
+            ),
         )
         assert len(result.rows) <= 5
         assert "id" in result.column_names

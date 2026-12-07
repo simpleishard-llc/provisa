@@ -282,7 +282,9 @@ class TestRLSEnforcement:
         rls = RLSContext(rules={ORDERS_TABLE_ID: "region = 'us-east'"})
         with_rls = governed_for_role(compiled.sql, ctx, ROLE_ANALYST, rls=rls)
 
-        result = await execute_direct(source_pool, "test-pg", with_rls, compiled.params)
+        result = await execute_direct(
+            source_pool, "test-pg", source_pool.bound("test-pg", with_rls, compiled.params)
+        )
 
         assert result.rows, "REQ-041: expected at least one us-east row in test data"
         region_idx = _col_index(result, "region")
@@ -314,8 +316,12 @@ class TestRLSEnforcement:
         rls = RLSContext.empty()
         with_rls = governed_for_role(compiled.sql, ctx, ROLE_ANALYST, rls=rls)
 
-        result_all = await execute_direct(source_pool, "test-pg", compiled.sql, [])
-        result_rls = await execute_direct(source_pool, "test-pg", with_rls, compiled.params)
+        result_all = await execute_direct(
+            source_pool, "test-pg", source_pool.bound("test-pg", compiled.sql, [])
+        )
+        result_rls = await execute_direct(
+            source_pool, "test-pg", source_pool.bound("test-pg", with_rls, compiled.params)
+        )
 
         assert len(result_all.rows) == len(result_rls.rows), (
             "REQ-040: empty RLS must not restrict rows"
@@ -329,7 +335,9 @@ class TestRLSEnforcement:
         rls = RLSContext(rules={ORDERS_TABLE_ID: "region = 'nonexistent-region-xyz'"})
         with_rls = governed_for_role(compiled.sql, ctx, ROLE_ANALYST, rls=rls)
 
-        result = await execute_direct(source_pool, "test-pg", with_rls, compiled.params)
+        result = await execute_direct(
+            source_pool, "test-pg", source_pool.bound("test-pg", with_rls, compiled.params)
+        )
         assert result.rows == [], f"REQ-041: expected empty result, got {len(result.rows)} rows"
 
 
@@ -451,7 +459,9 @@ class TestTwoIndependentEnforcementLayers:
         rls = RLSContext(rules={ORDERS_TABLE_ID: "region = 'us-east'"})
         governed = governed_for_role(compiled.sql, ctx, ROLE_ANALYST, rls=rls)
 
-        result = await execute_direct(source_pool, "test-pg", governed, compiled.params)
+        result = await execute_direct(
+            source_pool, "test-pg", source_pool.bound("test-pg", governed, compiled.params)
+        )
         region_idx = _col_index(result, "region")
         for row in result.rows:
             assert row[region_idx] == "us-east", (
@@ -471,7 +481,9 @@ class TestTwoIndependentEnforcementLayers:
         }
         masked = governed_for_role(compiled.sql, ctx, ROLE_ANALYST, masking_rules=masking_rules)
 
-        result = await execute_direct(source_pool, "test-pg", masked, compiled.params)
+        result = await execute_direct(
+            source_pool, "test-pg", source_pool.bound("test-pg", masked, compiled.params)
+        )
 
         assert result.rows, "REQ-038: expected rows for masking verification"
         region_idx = _col_index(result, "region")
@@ -873,7 +885,9 @@ class TestDomainLevelRLS:
         )
         with_rls = governed_for_role(compiled.sql, ctx, ROLE_ANALYST, rls=rls)
 
-        result = await execute_direct(source_pool, "test-pg", with_rls, compiled.params)
+        result = await execute_direct(
+            source_pool, "test-pg", source_pool.bound("test-pg", with_rls, compiled.params)
+        )
         region_idx = _col_index(result, "region")
         for row in result.rows:
             assert row[region_idx] == "us-east", (
