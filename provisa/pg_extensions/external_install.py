@@ -24,7 +24,8 @@ The sequence, and where each step can stop:
 3. Copy the files into a staging directory on the target, then move them into place.
 4. pg_duckdb must be preloaded: the caller extends ``shared_preload_libraries`` (never replacing
    it) and the operator restarts the server. Nothing is restarted here.
-5. ``create_extensions`` runs CREATE EXTENSION per extension and reports each outcome.
+5. ``create_extensions`` runs CREATE EXTENSION per extension (pg_analytics into its own schema,
+   see OWN_SCHEMA) and reports each outcome.
 """
 
 from __future__ import annotations
@@ -45,6 +46,12 @@ _OS = {"Linux": "linux", "Darwin": "darwin"}
 _ARCH = {"x86_64": "x64", "amd64": "x64", "aarch64": "arm64", "arm64": "arm64"}
 # Extensions that load only from shared_preload_libraries.
 PRELOAD = frozenset({"pg_duckdb"})
+# Extensions created into a schema named for themselves. pg_analytics (through its
+# supabase-wrappers ParquetFdw) and parquet_fdw both define parquet_fdw_handler(); in one schema the
+# second CREATE EXTENSION fails because that function is already a member of the first extension.
+# Functions are schema-scoped, so each keeps its own. pg_analytics is not relocatable but its control
+# file names no schema, so CREATE EXTENSION ... SCHEMA places it (REQ-898).
+OWN_SCHEMA = frozenset({"pg_analytics"})
 
 
 class BundleUnavailable(Exception):
@@ -239,6 +246,16 @@ def apply_preload(target: Target, user: str, database: str, libraries: list[str]
     return changed
 
 
+def create_sql(name: str) -> str:
+    """The CREATE EXTENSION for ``name``: into a schema named for it when it is in OWN_SCHEMA."""
+    if name in OWN_SCHEMA:
+        return (
+            f'CREATE SCHEMA IF NOT EXISTS "{name}"; '
+            f'CREATE EXTENSION IF NOT EXISTS "{name}" SCHEMA "{name}" CASCADE'
+        )
+    return f'CREATE EXTENSION IF NOT EXISTS "{name}"'
+
+
 def create_extensions(
     target: Target, user: str, database: str, names: list[str]
 ) -> dict[str, str | None]:
@@ -246,7 +263,7 @@ def create_extensions(
     outcome: dict[str, str | None] = {}
     for name in names:
         try:
-            _psql(target, user, database, f'CREATE EXTENSION IF NOT EXISTS "{name}"')
+            _psql(target, user, database, create_sql(name))
             outcome[name] = None
         except RuntimeError as exc:
             outcome[name] = str(exc)
