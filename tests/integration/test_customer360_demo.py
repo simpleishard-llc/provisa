@@ -491,5 +491,5 @@ def test_a_role_without_the_bridges_delete_grant_may_not_rerun(set_up, hub):
         before = _bridge(hub, table, job.ORG_COLUMNS[:4])
         resp = _rerun(set_up, command, _ROLE)
         assert resp.status_code != 200, f"{command}: {resp.text}"
-        assert "delete grant" in resp.text, resp.text
+        assert f"role {_ROLE!r} is not permitted to delete this table" in resp.text, resp.text
         assert _bridge(hub, table, job.ORG_COLUMNS[:4]) == before, table
