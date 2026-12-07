@@ -137,8 +137,8 @@ async def test_the_scoped_begin_is_reapplied_after_psycopg_rebuilds_its_begin(co
 
 
 async def test_the_scoped_begin_does_not_outlive_the_checkout(control_plane):
-    """After release the pooled connection opens transactions with psycopg's own BEGIN: a raw
-    checkout of the same connection starts on the role's default search_path."""
+    """psycopg's own BEGIN is never rewritten: after release a raw checkout of the same pooled
+    connection opens its transactions on the role's default search_path."""
     schema = org_schema(_ORG)
     engine = control_plane.engine(pool_size=1, max_overflow=0)
     db = Database(engine, name="pgbouncer-test", search_path=schema)
@@ -146,16 +146,82 @@ async def test_the_scoped_begin_does_not_outlive_the_checkout(control_plane):
     async with db.acquire() as conn:
         await conn.fetchval("SELECT 1")
         driver = conn._sc.connection.driver_connection
-        assert driver._begin_statement.endswith(f'SET LOCAL search_path TO "{schema}"'.encode())
-
-    # Checked in: psycopg's cached BEGIN is its own again (empty, so rebuilt from the settings),
-    # which only _unscope_transactions puts back -- RESET search_path sends no BEGIN.
-    assert driver._begin_statement == b""
-    assert driver._get_tx_start_command() == b"BEGIN"
+        assert driver._get_tx_start_command() == b"BEGIN"
 
     with engine.connect() as raw:
         assert raw.connection.driver_connection is driver
         assert raw.exec_driver_sql("SHOW search_path").scalar() == '"$user", public'
+
+
+def _internal_commands(driver) -> list[bytes]:
+    """Every internal command psycopg sends on ``driver`` from here on through its own
+    ``_exec_command`` (its BEGIN, COMMIT, ROLLBACK)."""
+    seen: list[bytes] = []
+    own = driver._exec_command
+
+    def recording(command, *args, **kwargs):
+        seen.append(command if isinstance(command, bytes) else str(command).encode())
+        return own(command, *args, **kwargs)
+
+    driver._exec_command = recording
+    return seen
+
+
+async def test_psycopg_never_sends_a_two_command_begin(control_plane):
+    """psycopg 3.3.5+ refuses an internal command that returns more than one result ("received 2
+    results from command 'BEGIN; SET LOCAL search_path ...'"), which crash-looped a clean install
+    resolving the newest psycopg 3.3. The scoped BEGIN is sent by Provisa itself; every command
+    psycopg sends on its own is a single one, for a standalone statement, an explicit transaction,
+    a savepoint, an executemany and a COPY."""
+    import sqlalchemy as sa
+
+    db, schema = _db_without_url_search_path(control_plane)
+    _probe(control_plane, schema)
+    probe = sa.Table("pgbouncer_probe", sa.MetaData(), sa.Column("val", sa.Integer))
+
+    async with db.acquire() as conn:
+        sent = _internal_commands(conn._sc.connection.driver_connection)
+        _pgbouncer_reset(conn)
+        await conn.fetchval("SELECT count(*) FROM pgbouncer_probe")
+        await conn.executemany("INSERT INTO pgbouncer_probe VALUES ($1)", [(1,)])
+        await conn.bulk_copy(probe, [{"val": 2}])
+        async with conn.transaction():
+            async with conn.transaction():
+                await conn.execute("INSERT INTO pgbouncer_probe VALUES ($1)", 3)
+
+    assert sent, "psycopg sent no internal command (no COMMIT): the recorder is not in its path"
+    assert not [c for c in sent if b";" in c], sent
+    assert _probe_values(control_plane, schema) == [1, 2, 3]
+
+
+async def test_a_transaction_that_runs_nothing_opens_none(control_plane):
+    """The scoped BEGIN goes out with a block's first statement: an empty block leaves the
+    connection idle, not inside a transaction SQLAlchemy never saw begin."""
+    from psycopg import pq
+
+    db, _schema = _db_without_url_search_path(control_plane)
+
+    async with db.acquire() as conn:
+        async with conn.transaction():
+            pass
+        status = conn._sc.connection.driver_connection.pgconn.transaction_status
+
+    assert status == pq.TransactionStatus.IDLE
+
+
+async def test_a_savepoint_first_in_a_transaction_reaches_the_org_schema(control_plane):
+    """A nested block as the outer block's first step opens the transaction with the scoped
+    BEGIN, so the statements inside the savepoint run in the org schema."""
+    db, schema = _db_without_url_search_path(control_plane)
+    _probe(control_plane, schema)
+
+    async with db.acquire() as conn:
+        _pgbouncer_reset(conn)
+        async with conn.transaction():
+            async with conn.transaction():
+                await conn.execute("INSERT INTO pgbouncer_probe VALUES ($1)", 12)
+
+    assert _probe_values(control_plane, schema) == [12]
 
 
 def _probe(control_plane, schema: str) -> None:
@@ -254,3 +320,44 @@ async def test_an_autocommit_read_reaches_the_org_schema(control_plane):
         rows = (await conn.read_alone(sa.select(probe.c.val))).all()
 
     assert [r[0] for r in rows] == [11]
+
+
+async def test_a_standalone_upsert_inserts_in_the_org_schema(control_plane):
+    """upsert's INSERT runs in a savepoint of its own after the UPDATE or existence check has
+    committed: the savepoint opens a new transaction, which still reaches the org schema. The
+    Linux install's first start failed here: seeding provisa-admin raised relation "sources"
+    does not exist (psycopg 3.3.9)."""
+    import sqlalchemy as sa
+
+    db, schema = _db_without_url_search_path(control_plane)
+    _probe(control_plane, schema)
+    probe = sa.Table("pgbouncer_probe", sa.MetaData(), sa.Column("val", sa.Integer))
+
+    async with db.acquire() as conn:
+        _pgbouncer_reset(conn)
+        await conn.upsert(probe, {"val": 13}, index_elements=["val"], update_columns=[])
+
+    assert _probe_values(control_plane, schema) == [13]
+
+
+@pytest.mark.parametrize("reflect", ["reflect_columns", "reflect_columns_many", "has_table"])
+async def test_a_reflection_leaves_no_transaction_outside_the_org_schema(control_plane, reflect):
+    """A catalog reflection (the Inspector) outside transaction() opens no transaction a later
+    statement inherits on the role's default search_path. The Linux install's first start failed
+    here: the meta seed reflected its views, then the first statement of its transaction() raised
+    relation "registered_tables" does not exist (psycopg 3.3.9)."""
+    db, schema = _db_without_url_search_path(control_plane)
+    _probe(control_plane, schema)
+    with control_plane.engine().begin() as raw:
+        raw.exec_driver_sql(f'INSERT INTO "{schema}".pgbouncer_probe VALUES (14)')
+
+    async with db.acquire() as conn:
+        _pgbouncer_reset(conn)
+        if reflect == "reflect_columns_many":
+            await conn.reflect_columns_many(["pgbouncer_probe"], schema=schema)
+        else:
+            await getattr(conn, reflect)("pgbouncer_probe", schema=schema)
+        async with conn.transaction():
+            rows = await conn.fetch("SELECT val FROM pgbouncer_probe")
+
+    assert [r[0] for r in rows] == [14]
