@@ -18,6 +18,7 @@ Supports PG SQL → Trino, and PG SQL → any target dialect for direct executio
 import dataclasses
 import functools
 import re
+import weakref
 from collections.abc import Callable, Sequence
 
 import sqlglot
@@ -38,7 +39,13 @@ from provisa.transpiler import (
     pg_syntax,
     zoned_instants,
 )
-from provisa.transpiler.bind_style import BindStyle, BoundStatement, bound_text
+from provisa.transpiler.bind_style import (
+    BindStyle,
+    BoundStatement,
+    Written,
+    bound_text,
+    written_once,
+)
 from provisa.transpiler import catalog_writers  # noqa: F401 -- the driver statements' writers
 from provisa.transpiler.metadata_server_forms import SERVER_FORM_RAISE
 from provisa.transpiler.native_json import resolve_native_json
@@ -2442,11 +2449,21 @@ class Lowered:  # REQ-913
         """The statement written for a driver of ``style`` with ``values`` (``$1`` first),
         ``wrap`` (a :mod:`bind_style` tree wrapper) applied first. For a ``TREE`` style it also
         carries its own copy of the written tree (:attr:`BoundStatement.tree`), independent of
-        :attr:`tree`; the text is still written once, for the trace and the span."""
-        tree = self.tree.copy()
-        if wrap is not None:
-            tree = wrap(tree)
-        bound = bound_text(tree, self.dialect, self.identify, style, values)
+        :attr:`tree`; the text is still written once, for the trace and the span.
+
+        A statement whose text no value reaches (:attr:`BindStyle.writes_values` false) is
+        written once for its tree, style and count of values (:func:`_written_once`): a repeated
+        request binds its values into it and writes nothing again (REQ-1877). A wrapped statement,
+        a ``TREE`` statement (its own copy of the tree) and a statement whose text carries its
+        values are written per request, from a copy."""
+        if wrap is None and not style.tree and not style.writes_values:
+            written = _written_once(self.tree, self.dialect, self.identify, style, len(values))
+            bound = written.bind(values)
+        else:
+            tree = self.tree.copy()
+            if wrap is not None:
+                tree = wrap(tree)
+            bound = bound_text(tree, self.dialect, self.identify, style, values)
         _traced(self.dialect, bound.text)
 
         def rerender(outer: Callable[[exp.Expr], exp.Expr]) -> BoundStatement:
@@ -2462,6 +2479,40 @@ class Lowered:  # REQ-913
         answers None when the edit does not apply: then None)."""
         changed = edit(self.tree.copy())
         return None if changed is None else dataclasses.replace(self, tree=changed)
+
+
+#: Each kept tree's statements written once (:func:`_written_once`), by the tree's identity:
+#: ``id(tree)`` -> (a weak reference to the tree, {(dialect, identify, style, count): Written}).
+#: An entry leaves with its tree.
+_WRITTEN: dict[
+    int, tuple[weakref.ref[exp.Expr], dict[tuple[str, bool, BindStyle, int], Written]]
+] = {}
+
+
+def _forget_written(ref: weakref.ref[exp.Expr], key: int) -> None:
+    entry = _WRITTEN.get(key)
+    if entry is not None and entry[0] is ref:
+        del _WRITTEN[key]
+
+
+def _written_once(
+    tree: exp.Expr, dialect: str, identify: bool, style: BindStyle, count: int
+) -> Written:  # REQ-913, REQ-1877
+    """``tree`` written for ``style`` and ``count`` values (:func:`bind_style.written_once`),
+    once per tree: a statement is kept as its tree (a plan's DIRECT :class:`Lowered`, its ENGINE
+    physical tree) and never changed after it is kept, so what is written from it is kept with
+    it. Written from a copy, so the kept tree is unchanged."""
+    key = id(tree)
+    entry = _WRITTEN.get(key)
+    if entry is None or entry[0]() is not tree:
+        entry = (weakref.ref(tree, lambda ref: _forget_written(ref, key)), {})
+        _WRITTEN[key] = entry
+    shape = (dialect, identify, style, count)
+    written = entry[1].get(shape)
+    if written is None:
+        written = written_once(tree.copy(), dialect, identify, style, count)
+        entry[1][shape] = written
+    return written
 
 
 def lowered_statement(
