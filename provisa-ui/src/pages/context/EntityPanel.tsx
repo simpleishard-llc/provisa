@@ -373,7 +373,6 @@ export function EntityPanel({
             <Group gap="xs" wrap="nowrap">
               <Tip text={t("entitiesPage.edit")} named>
                 <ActionIcon
-                  variant="subtle"
                   aria-label={t("entitiesPage.edit")}
                   data-testid={`entity-edit-${entity.name}`}
                   onClick={onEdit}
@@ -383,7 +382,6 @@ export function EntityPanel({
               </Tip>
               <Tip text={t("entitiesPage.refresh")} named>
                 <ActionIcon
-                  variant="subtle"
                   aria-label={t("entitiesPage.refresh")}
                   data-testid={`entity-refresh-${entity.name}`}
                   onClick={() => void act(() => refreshEntity(entity.name))}
