@@ -90628,7 +90628,8 @@ Then each unrestricted column appears as a ridge with its quantile marks and nul
     primary key. These keys are what registration derives; the operator may change any of them, and a key
     or tag the operator or the config sets is kept over the derived one. A pet''s name is not unique: it
     identifies a pet without being a unique identifier, so the demo declares pets.name with the identifier
-    tag, not an alternate key, and pets.id stays the primary key.' email columns
+    tag, not an alternate key, and pets.id stays the primary key. The same holds for keys a relationship derives: an operator''s removal of a derived primary or
+    alternate key is recorded, exported, and never derived again on rebuild.' email columns
     When the curator opens the Ontology page
     Then Customer shows the Class badge, Email the Property badge and Party the Concept badge
     When Customer also grounds billing.accounts and no relationship between the two is marked same entity
