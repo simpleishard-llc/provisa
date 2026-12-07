@@ -90634,7 +90634,12 @@ Then each unrestricted column appears as a ridge with its quantile marks and nul
     or tag the operator or the config sets is kept over the derived one. A pet''s name is not unique: it
     identifies a pet without being a unique identifier, so the demo declares pets.name with the identifier
     tag, not an alternate key, and pets.id stays the primary key. The same holds for keys a relationship derives: an operator''s removal of a derived primary or
-    alternate key is recorded, exported, and never derived again on rebuild.' email columns
+    alternate key is recorded, exported, and never derived again on rebuild. (Amended 2026-12-07, maintainer, PROJECTIONS AND DEMO GROUNDING:) A view that projects a table''s
+    key column unchanged (dim_pet.id from pets.id) has that column as its own key, derived from the view''s
+    lineage, so the view is another definition table of the same Class. Grounding a Class in a table never
+    refuses a column that is a key, an identifier-tagged column or a foreign key of another table the Class
+    is or becomes grounded in; such a column stays on the Class. Shipped demo configs ground each Class term
+    in its definition tables, so a demo Class (pet: pets and dim_pet) arrives grounded and needs no picking.' email columns
     When the curator opens the Ontology page
     Then Customer shows the Class badge, Email the Property badge and Party the Concept badge
     When Customer also grounds billing.accounts and no relationship between the two is marked same entity
