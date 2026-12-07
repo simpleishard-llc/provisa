@@ -556,10 +556,13 @@ function GraphCanvas({
       keepTip();
       linger.current = setTimeout(dropTip, TIP_LINGER_MS);
     });
-    // A group's card names it; hovering one lights nothing, and offers its resize handles.
+    // A group's card names it; hovering one lights nothing, and offers its resize handles. The
+    // node or line hovered before it is no longer hovered: the drop its mouseout started is
+    // cancelled here, so the hover ends here.
     cy.on("mouseover", 'node[kind = "group"]', (evt: EventObject) => {
       const at = evt.renderedPosition as { x: number; y: number };
       keepTip();
+      setHover(null);
       setTip({
         h: { kind: "node", id: evt.target.id() },
         x: at.x,
@@ -894,7 +897,12 @@ function GraphCanvas({
         ref={stageRef}
         className="pg-stage"
         style={{ ["--pg-canvas" as string]: tokens.canvas }}
-        onMouseLeave={() => setHoveredGroup(null)}
+        // Out of the graph nothing is hovered and nothing faded: the canvas need not see a mouseout
+        // first. The card is the stage's own (a portal in this tree), so moving onto it is no leave.
+        onMouseLeave={() => {
+          setHoveredGroup(null);
+          dropTip();
+        }}
       >
         <div
           ref={setBox}
