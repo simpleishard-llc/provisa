@@ -90620,12 +90620,13 @@ Then each unrestricted column appears as a ridge with its quantile marks and nul
     the record, and first registration never applies a tag whose removal is recorded, so a rebuild from the
     export does not bring a removed tag back. (Amended 2026-12-07, maintainer, THE REFERENCED SIDE IS A KEY:) In a relationship the foreign key is
     the referencing column (the many side; either side of a one-to-one as declared), never the column it
-    points at. The referenced column is a key of its table: its primary key, an alternate key when the
-    source declares it unique, and otherwise, when its uniqueness is not reliable, a soft identifier carrying
-    the identifier tag. A one-to-many relationship marks its target column the foreign key and its source
-    column the key. A table has one primary key, several columns only when it is composite; a relationship never
-    makes its referenced column a primary key of a table that has one, so pets.name, referenced while
-    pets.id is the primary key, is an alternate key or carries the identifier tag.' email columns
+    points at. The referenced column is a key of its table: its primary key when the table has none, otherwise an
+    alternate key; a person who judges its uniqueness unreliable replaces the alternate key with the
+    identifier tag (a soft identifier). A one-to-many relationship marks its target column the foreign key and its source
+    column the key. A composite primary key is the primary key assigned to several columns; a primary key and an
+    alternate key are two keys, not a composite. A relationship never adds a column to a table''s existing
+    primary key: pets.name, referenced while pets.id is the primary key, is an alternate key and pets.id the
+    primary key.' email columns
     When the curator opens the Ontology page
     Then Customer shows the Class badge, Email the Property badge and Party the Concept badge
     When Customer also grounds billing.accounts and no relationship between the two is marked same entity
