@@ -28539,3 +28539,15 @@ Maintainer 2026-12-04. A named demo, gleif, shows all of GLEIF (the global Legal
 **Code:** —
 
 **Tests:** —
+
+## 5. Query Languages, Compilation & Operations
+
+### REQ-2380 · Cypher {#REQ-2380}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-07. SQL can run a Cypher query as a table: cypher('<Cypher text>') in a FROM clause is replaced, when the statement is compiled, by the Cypher query compiled to SQL, read as a derived table; nothing is called at run time, so it works on every engine. Its columns are the compiled statement's columns, named by the RETURN aliases, as the Cypher compiler already produces them (scalars as typed columns; nodes, relationships and paths as the compiler emits them). It is governed exactly as the same Cypher query sent on its own (V002, row and column rules, the narrowing rule of [REQ-603](#REQ-603)). The Cypher text is a literal and its parameters come only from the statement that contains it. A materialized view may be defined over it; such a view is homed in one region as [REQ-1921](#REQ-1921) allows, so only that region's engine runs the walk, and another region that needs the rows locally defines its own materialized view over the homed view.
+
+**Code:** —
+
+**Tests:** —
