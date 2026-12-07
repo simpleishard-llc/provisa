@@ -92033,7 +92033,11 @@ Then each unrestricted column appears as a ridge with its quantile marks and nul
     lives in 2 classes") A property term may live in several classes, one for each class whose tables
     hold a column grounding it. Its rdfs:domain is the class when there is one, and the union of the
     classes when there are several (an owl:unionOf class), so a reasoner never infers that an instance of
-    one is an instance of the other. The SPARQL explorer''s Properties panel
+    one is an instance of the other.
+    (Amended 2026-12-07, recommended options accepted) The same holds for ranges: a property whose values
+    are of several classes or datatypes has the union of them as its one rdfs:range (owl:unionOf for
+    classes, a datatype union for datatypes), never several rdfs:range statements. A table class and the
+    Class term that types its rows both stay in a domain or range union; neither is collapsed into the other. The SPARQL explorer''s Properties panel
     shows each term-backed property once, listing its classes, and a click queries it across them; the per-class
     properties are grouped under their classes.'
   code:
