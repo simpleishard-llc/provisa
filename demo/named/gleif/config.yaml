@@ -13,9 +13,10 @@
 #   govdata   GLEIF, the global Legal Entity Identifier system, from AskAmerica's ref schema: every
 #             LEI, its direct and ultimate parents, the multi-hop ownership chain, the roll-up of
 #             each organisation to its ultimate parent, the LEI-to-SEC-CIK bridge, the cross-source
-#             organisation crosswalk and each source's spellings of an entity (its aliases). Read live
-#             (REQ-2379): no cache_ttl, no landing filter, no replica and no refresh job; every
-#             query is federated against AskAmerica, so the source needs its API key at run time.
+#             organisation crosswalk and each source's spellings of an entity (its aliases). Landed
+#             whole, once, when the demo's bundle is built, and read from those replicas for good
+#             (REQ-2379 amended 2026-12-06; cache_ttl -1, replicate 0): a visitor's query reads the
+#             saved copy, never AskAmerica, so the key is needed at bundle build, not at run time.
 auth:
   assignments_source: provisa
   default_assignments:
@@ -55,10 +56,14 @@ server:
 sources:
 - id: govdata
   type: govdata
-  # The AskAmerica key: the source is read live, so the server needs it whenever it runs (REQ-2379).
-  username: ${env:ASKAMERICA_API_KEY}
+  # The AskAmerica key, needed only to land the tables: the bundle build has it. A sandbox reads
+  # the landed replicas and never this source, so it runs with none (REQ-2031, REQ-2379).
+  username: ${env:ASKAMERICA_API_KEY:-}
   database: ref
-  description: GLEIF's legal entities and their ownership relationships, from AskAmerica, read live
+  cache_ttl: -1
+  replicate: 0
+  description: GLEIF's legal entities and their ownership relationships, from AskAmerica, landed
+    once when the demo is built
 tables:
 - source_id: govdata
   domain_id: gleif
