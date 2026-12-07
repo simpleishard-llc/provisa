@@ -1604,13 +1604,75 @@ async def _require_table_groundable(
     await _require_term_curatable(conn, term_id, request)
 
 
-async def ground_term_table(
-    conn: "Connection", term_id: int, table_id: int, request: Request
+async def _require_releasable(
+    conn: "Connection", release: "list[tuple[int, str]]", request: Request
 ) -> None:
-    """Gate and ground, shared by the route and the MCP tool."""
+    """Each column a grounding releases (REQ-2141 amended 2026-12-07) passes the ref move's gates:
+    its table's domain is the caller's to curate, and a column the caller is not served is
+    answered as missing (REQ-2152)."""
+    from provisa.api.admin.domain_guard import DomainLookupError, table_domain
+    from provisa.api.admin.read_rights import reader_for_request
+
+    reader = reader_for_request(request)
+    for table_id, column_name in release:
+        try:
+            domain = await table_domain(conn, table_id)
+        except DomainLookupError as exc:
+            raise ApiError(404, "glossary.ref_not_found", "physical ref not found") from exc
+        if not reader.column(table_id, column_name):
+            raise ApiError(404, "glossary.ref_not_found", "physical ref not found")
+        _require_domain(request, domain)
+
+
+async def ground_term_table(
+    conn: "Connection",
+    term_id: int,
+    table_id: int,
+    request: Request,
+    *,
+    release: "list[tuple[int, str]] | None" = None,
+    resolve: "dict[str, Any] | None" = None,
+) -> None:
+    """Gate and ground, shared by the route and the MCP tool. ``release``: the term's columns that
+    leave it with the grounding, held by no term (REQ-2141 amended 2026-12-07). A release that
+    takes a restricting tag off a column is undone unless ``resolve`` confirms each lost tag
+    (``confirm_tag_loss``), as a ref move is (REQ-2145)."""
     await _require_table_groundable(conn, term_id, table_id, request)
+    released = release or []
+    await _require_releasable(conn, released, request)
+    from provisa.core.term_tags import (
+        TagLossRefused,
+        TermTagRefused,
+        inherited_snapshot,
+        tag_changes_of_moves,
+    )
+
+    told = resolve or {}
     try:
-        await glossary_repo.ground_table(conn, term_id, table_id)
+        async with conn.transaction():
+            table_ids = {t for t, _ in released}
+            tags_before = await inherited_snapshot(conn, table_ids) if released else {}
+            await glossary_repo.ground_table(conn, term_id, table_id, release=released)
+            if released:
+                await tag_changes_of_moves(
+                    conn,
+                    tags_before,
+                    table_ids,
+                    confirm_tag_loss=told.get("confirm_tag_loss") or (),
+                    carry_tags=bool(told.get("carry_tags")),
+                )
+    except TagLossRefused as exc:
+        raise ApiError(409, exc.code, str(exc), columns=exc.columns) from exc
+    except TermTagRefused as exc:
+        raise ApiError(409, exc.code, str(exc), **exc.params) from exc
+    except glossary_repo.KeyColumnDerived as exc:
+        raise ApiError(
+            409,
+            "glossary.key_column_derived",
+            str(exc),
+            # "class" is a keyword, so the param is passed by mapping
+            **cast("dict[str, Any]", {"column": exc.column, "table": exc.table, "class": exc.cls}),
+        ) from exc
     except glossary_repo.TableHasNoPrimaryKey as exc:
         raise ApiError(400, "glossary.table_no_primary_key", str(exc), table=exc.table) from exc
     except glossary_repo.TermIsProperty as exc:
@@ -1634,6 +1696,9 @@ async def ground_term_table(
             term_id=exc.term_id,
             term_name=exc.term_name,
         ) from exc
+    except ValueError as exc:
+        # A released column the term does not hold (glossary_repo._release_refs).
+        raise ApiError(400, "glossary.invalid", str(exc)) from exc
 
 
 async def unground_term_table(
@@ -2129,9 +2194,14 @@ async def add_term_table(request: Request, term_id: int) -> dict:
     org_id = require_active_org_id(request)
     body = await request.json()
     table_id = int(body["table_id"])
+    # REQ-2141 (amended 2026-12-07): the term's columns the grounding releases, if any.
+    release = [(int(r["table_id"]), str(r["column_name"])) for r in body.get("release") or ()]
+    resolve = {k: body[k] for k in ("confirm_tag_loss", "carry_tags") if k in body}
     pool = await _pool()
     async with pool.acquire() as conn:
-        await ground_term_table(cast("Connection", conn), term_id, table_id, request)
+        await ground_term_table(
+            cast("Connection", conn), term_id, table_id, request, release=release, resolve=resolve
+        )
     await _notify(org_id, "ontology table grounded")
     return {"ok": True, "term_id": term_id, "table_id": table_id}
 

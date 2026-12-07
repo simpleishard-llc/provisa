@@ -2937,7 +2937,7 @@ class _Asked(dict[int, int]):
     def __bool__(self) -> bool:  # kept, not replaced by ``assume or {}``
         return True
 
-    def __contains__(self, key: object) -> bool:
+    def __contains__(self, key: object) -> bool:  # object-ok: dict.__contains__ takes any key
         self.asked.add(key)
         return False
 
@@ -3196,17 +3196,58 @@ async def _name_grounding(conn: "Connection", term_id: int, table_id: int) -> No
     )
 
 
-async def ground_table(conn: "Connection", term_id: int, table_id: int) -> None:
+async def _release_refs(
+    conn: "Connection", term_id: int, table_id: int, release: "Iterable[tuple[int, str]]"
+) -> None:
+    """REQ-2141 (amended 2026-12-07): each named column ref of ``term_id`` leaves it, held by no
+    term, as the term becomes ``table_id``'s Class. Only a column that would block that grounding
+    (:func:`_non_key_columns`) is released: one the term does not hold is refused, and a key or a
+    reference to the table's rows comes with the table and is never released by hand
+    (KeyColumnDerived)."""
+    release = list(release)
+    if not release:
+        return
+    held = {(r.table_id, r.column_name): r for r in await _held_refs(conn, term_id)}
+    blocking = {
+        (t, c) for t, c, _ in await _non_key_columns(conn, term_id, also_grounding=(table_id,))
+    }
+    for at in release:
+        row = held.get(at)
+        if row is None:
+            raise ValueError(f"term {term_id} holds no column {at[1]!r} of table {at[0]}")
+        if at not in blocking:
+            raise KeyColumnDerived(at[1], _address(row), await term_name(conn, term_id))
+    for ref_table, column_name in release:
+        await conn.execute_core(
+            _delete(glossary_term_refs).where(
+                (glossary_term_refs.c.table_id == ref_table)
+                & (glossary_term_refs.c.column_name == column_name)
+                & (glossary_term_refs.c.term_id == term_id)
+            )
+        )
+
+
+async def ground_table(
+    conn: "Connection",
+    term_id: int,
+    table_id: int,
+    *,
+    release: "Iterable[tuple[int, str]]" = (),
+) -> None:
     """Make ``term_id`` the class term of ``table_id``.
 
     Refused by name: a table without a primary key, whose rows are not identifiable instances,
     a term holding column refs a Class may not (a Property, REQ-2141), and a table a curated
     class (or this term) already grounds -- a table has one class term. A table's draft gives
     way. The table's key refs, and the foreign keys referring to it, move onto the term.
+    ``release``: the term's column refs, as (table id, column), that leave it with the grounding
+    and are held by no term (REQ-2141 amended 2026-12-07), so a term holding attribute columns
+    can be made the table's Class in one change.
     """
     if not await term_exists(conn, term_id):
         raise TermNotFound(f"term {term_id} not found")
     address = await _keyed_table(conn, table_id)
+    await _release_refs(conn, term_id, table_id, release)
     await refuse_class_on_property(conn, term_id, table_id)
     held = (
         await conn.execute_core(

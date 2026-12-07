@@ -1294,6 +1294,62 @@ async def test_a_term_whose_columns_all_refer_to_a_tables_rows_is_grounded_in_it
             assert (await glossary_repo.get_term_by_ref(conn, owners, "pet"))["id"] == favourite
 
 
+async def _ground_releasing(term_id: int, table_id: int, release: list[dict]) -> dict:
+    return await glossary_router.add_term_table(
+        _with_json(_request(), {"table_id": table_id, "release": release}), term_id
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_grounding_releases_the_terms_attribute_columns_in_one_change(
+    control_plane, monkeypatch
+):
+    """REQ-2141 (amended 2026-12-07): a term holding a value column is made a table's Class when
+    the grounding releases that column; the column is then held by no term."""
+    async with _pets(control_plane, monkeypatch) as (db, pet, pets):
+        owners = await _id_of("owners")
+        await _ground_releasing(pet, pets, [{"table_id": owners, "column_name": "pet"}])
+        async with db.acquire() as conn:
+            assert await _class_of(conn, "pets") == "pet"
+            assert await glossary_repo.get_term_by_ref(conn, owners, "pet") is None
+            held = sorted(r["address"] for r in await _refs(conn, pet))
+        assert held == sorted([*_PET_ROWS, "__derived__.m.pet_companions.companion_pet_id"])
+
+
+@pytest.mark.asyncio
+async def test_a_release_the_term_does_not_hold_or_of_a_key_is_refused_and_changes_nothing(
+    control_plane, monkeypatch
+):
+    async with _pets(control_plane, monkeypatch) as (db, pet, pets):
+        owners = await _id_of("owners")
+        visits = await _id_of("visits")
+        # owners.id is no column of "pet"
+        with pytest.raises(ApiError) as err:
+            await _ground_releasing(
+                pet,
+                pets,
+                [
+                    {"table_id": owners, "column_name": "pet"},
+                    {"table_id": owners, "column_name": "id"},
+                ],
+            )
+        assert (err.value.status_code, err.value.code) == (400, "glossary.invalid")
+        # visits.pet_id refers to a pet's row: it comes with the table, never released by hand
+        with pytest.raises(ApiError) as err:
+            await _ground_releasing(
+                pet,
+                pets,
+                [
+                    {"table_id": owners, "column_name": "pet"},
+                    {"table_id": visits, "column_name": "pet_id"},
+                ],
+            )
+        assert (err.value.status_code, err.value.code) == (409, "glossary.key_column_derived")
+        async with db.acquire() as conn:
+            assert await _class_of(conn, "pets") is None
+            assert (await glossary_repo.get_term_by_ref(conn, owners, "pet"))["id"] == pet
+
+
 async def _id_of(table: str) -> int:
     from provisa.api.admin.glossary_router import _pool
 
