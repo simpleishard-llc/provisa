@@ -28551,3 +28551,15 @@ Maintainer 2026-12-07. SQL can run a Cypher query as a table: cypher('<Cypher te
 **Code:** —
 
 **Tests:** —
+
+## 10. UI & Admin Surfaces
+
+### REQ-2381 · Admin UI {#REQ-2381}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-07. A graph result opens already laid out with few edge crossings. Before a graph is first displayed, its layout is computed off screen several times from different seeds, each candidate is scored by the number of edges that cross, and the one with the fewest crossings is the one shown; the user never sees a layout being redrawn. The search is bounded by a time budget so a large graph still opens promptly; when the budget is spent the best layout found so far is shown. A layout with no crossings is shown as soon as it is found. It applies to the first layout of a result on the graph work surfaces (Cypher, SPARQL graph and ontology views); a later layout the user asks for keeps the user's own choice of layout mode.
+
+**Code:** —
+
+**Tests:** —
