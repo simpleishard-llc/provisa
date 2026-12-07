@@ -13,7 +13,14 @@ a role, and those of every term that is a kind of it.
 
 * A column grounding of a term (``glossary_term_refs``) feeds every entity whose term is that term
   or a broader one (KIND_OF, transitively), once a steward confirmed its role: name, identifier
-  (with its kind) or attribute (with its name and its own survivorship rule).
+  (with its kind), alias or authoritative key.
+* REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): no grounding is an attribute. An
+  entity's attributes come from its term: the attribute columns of each Class its kind-of closure
+  holds (:func:`entity_attributes`, :func:`provisa.core.class_attributes.class_attribute_columns`),
+  none for a Property or a Concept, each chosen by its own survivorship rule (most complete unless
+  a steward chose another, ``entities.attribute_survivorship``). A grounding stored with the
+  attribute role before the amendment is read as unconfirmed, and confirming it is refused by
+  name.
 * REQ-2281 (amended 2026-12-02, supersedes the surrogate grounding role): there is no surrogate
   role. Each row is located by its table's key, declared or inferred (REQ-2141,
   :func:`table_keys`); a table with no key is unresolvable (:func:`unresolvable_tables`, reported
@@ -24,11 +31,10 @@ a role, and those of every term that is a kind of it.
   A grounding stored with the retired role before the amendment is read as unconfirmed, so it
   feeds no build (V1: no migration rewrites it), and confirming the role is refused by name.
 * The role is suggested from the column: a column classified as an identifier kind an identifier,
-  other text a name (a unique text name too), anything else an attribute; an integer key column
-  is suggested nothing.
-* REQ-2281 (amended 2026-12-02): an integer column is an attribute, and an identifier only of a
-  named kind the org declares numeric (a classification kind of the numeric family); it is never a
-  name. An identifier names its kind, normalized (lowercase, underscores).
+  other text a name (a unique text name too); anything else is suggested nothing.
+* REQ-2281 (amended 2026-12-02): an integer column is an identifier only of a named kind the org
+  declares numeric (a classification kind of the numeric family); it is never a name. An
+  identifier names its kind, normalized (lowercase, underscores).
 * REQ-2281 (amended 2026-12-04, AN ENTITY OWNS ITS PROPERTIES): a Property term grounded on a
   column of a table the entity's Class grounds, or of a reference table related to those (by an
   identity relationship or a shared identifier key space), is a source of the entity without being
@@ -68,11 +74,12 @@ from provisa.core.glossary import key_role, name_role
 from provisa.core.models import EDGE_KINDS, RelationKind
 from provisa.core.repositories.glossary import inferred_key, table_key
 from provisa.entities.model import (
+    ATTRIBUTE_ROLE,
     KEY_ROLE,
     MATCHED_ROLES,
     RETIRED_ROLE,
     ROLES,
-    SURVIVORSHIP,
+    SUPERSEDED_ROLES,
     EntityRefused,
 )
 from provisa.security.masking import is_text_type
@@ -327,10 +334,11 @@ def is_text_array(row: dict) -> bool:
 
 
 def _without_retired_role(row: dict) -> dict:
-    """REQ-2281 (amended 2026-12-02, supersedes the surrogate grounding role): a grounding stored
-    with the retired role before the amendment stays in the store (V1 adds no migration) and is
-    read as unconfirmed: no role, so it is no source and no build reads it."""
-    if row["role"] != RETIRED_ROLE:
+    """REQ-2281 (amended 2026-12-02, supersedes the surrogate grounding role; amended 2026-12-07,
+    ATTRIBUTES FROM THE TERM, supersedes the attribute role): a grounding stored with a superseded
+    role before its amendment stays in the store (V1 adds no migration) and is read as
+    unconfirmed: no role, so it is no source and no build reads it."""
+    if row["role"] not in SUPERSEDED_ROLES:
         return row
     return {**row, "role": None, "key_space": None, "survivorship": None}
 
@@ -515,10 +523,6 @@ def is_text(data_type: str | None) -> bool:
 KIND_FORM = re.compile(r"^[a-z0-9]+(?:_[a-z0-9]+)*$")
 
 
-def _attribute(row: dict) -> dict[str, Any]:
-    return {"role": "attribute", "key_space": row["column_name"], "survivorship": "most_complete"}
-
-
 def _value_kind_column(column_name: str, data_type: str | None) -> bool:
     """REQ-2281 (amended 2026-12-05): whether a column is a value kind -- never a name or alias.
     True when its data type is a date, time, timestamp, interval, numeric, decimal, float, double,
@@ -543,7 +547,9 @@ def suggest(
     """The role suggested for grounding ``row`` (a :func:`term_groundings` row) whose column a
     steward classified as identifier kind ``kind`` (None: none; for an integer column, only a
     declared numeric code kind, :func:`with_suggestions`); None where the column suggests no role.
-    A prose column is an attribute, never a name or identifier (REQ-2281 amended 2026-12-01). An
+    No column is suggested an attribute: an entity's attributes come from its term (REQ-2281
+    amended 2026-12-07, ATTRIBUTES FROM THE TERM). A prose column is suggested nothing, never a
+    name or identifier (REQ-2281 amended 2026-12-01). An
     integer column that is its table's key (``key``: declared or inferred), or unique, or named an
     id or key, is suggested nothing: it only locates its table's rows (REQ-2281 amended
     2026-12-02, "integer key columns are never groundings"). A table's inferred key, ranked
@@ -551,14 +557,14 @@ def suggest(
     code, number or reference an identifier, a name a name. Otherwise the column's
     classification, then its name speaks (REQ-2281 amended 2026-12-01): a text code is an
     identifier (its kind left for the steward to name), a name, label or title a name, a nickname
-    or a description an attribute, and other text a name -- a unique text name included, since
+    or a description nothing, and other text a name -- a unique text name included, since
     uniqueness makes a column no surrogate (there is none, amended 2026-12-02).  A value-kind
     column -- one typed as date, time, timestamp, interval, numeric, decimal, float, double, real
     or money, or whose name reads as a value-kind suffix (*_at, *_on, *_date, *_time, amount,
-    count, quantity, total, price) -- is an attribute, never a name (REQ-2281 amended
+    count, quantity, total, price) -- is suggested nothing, never a name (REQ-2281 amended
     2026-12-05)."""
     if prose:
-        return _attribute(row)
+        return None
     data_type = row.get("data_type")
     integer = is_integer_type(data_type)
     if integer and (key or _unique(row) or _key_named(row["column_name"])):
@@ -572,13 +578,13 @@ def suggest(
     if by_name == "identifier" and not integer:
         return {"role": "identifier", "key_space": None}
     if by_name == "attribute":
-        return _attribute(row)
-    # REQ-2281 (amended 2026-12-05): a value-kind data type is an attribute, never a name.
+        return None
+    # REQ-2281 (amended 2026-12-05): a value-kind data type is never a name.
     if is_value_kind_type(data_type):
-        return _attribute(row)
+        return None
     if is_text(data_type):
         return {"role": "name", "key_space": None}
-    return _attribute(row)
+    return None
 
 
 def _key_named(column: str) -> bool:
@@ -730,24 +736,106 @@ async def _confirmed(conn: "Connection", term_id: int) -> list[dict]:
     ]
 
 
+#: REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): the rule that chooses an attribute's
+#: value where its entity's steward chose none -- "survivorship stays per attribute (most complete
+#: by default, a steward may change it)".
+DEFAULT_ATTRIBUTE_SURVIVORSHIP = "most_complete"
+
+
+async def entity_attributes(conn: "Connection", term_id: int) -> list[dict]:
+    """REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): the attributes of the entity of
+    ``term_id``, never declared on it but derived from its term: the union of the attribute
+    columns (:func:`provisa.core.class_attributes.class_attribute_columns`) of every Class of its
+    kind-of closure, each once. An entity whose closure holds no Class (its term a Property or a
+    Concept) has none. Each as its table (id, registered name, domain), column, data type, the
+    term naming it (the Property grounded in the column, else the Class) and its attribute name
+    (``attribute``)."""
+    from provisa.core.class_attributes import class_attribute_columns
+
+    out: list[dict] = []
+    held: set[tuple[int, str]] = set()
+    for t in await kind_of_closure(conn, term_id):
+        for a in await class_attribute_columns(conn, t):
+            if (a.table_id, a.column_name) in held:
+                continue
+            held.add((a.table_id, a.column_name))
+            out.append(
+                {
+                    "term_id": t if a.property_term_id is None else a.property_term_id,
+                    "table_id": a.table_id,
+                    "table_name": a.table_name,
+                    "domain_id": a.domain_id,
+                    "column_name": a.column_name,
+                    "data_type": a.data_type,
+                    "attribute": a.name,
+                }
+            )
+    return out
+
+
+async def _attribute_sources(
+    conn: "Connection", term_id: int, chosen: dict[str, str]
+) -> list[dict]:
+    """The entity's attributes (:func:`entity_attributes`) as source rows: role ``attribute``,
+    key space the attribute's name, the survivorship rule its steward chose (``chosen``, by
+    attribute name), else :data:`DEFAULT_ATTRIBUTE_SURVIVORSHIP`, and its table's registration."""
+    attributes = await entity_attributes(conn, term_id)
+    if not attributes:
+        return []
+    tables = {
+        r.id: r
+        for r in (
+            await conn.execute_core(
+                select(
+                    registered_tables.c.id,
+                    registered_tables.c.source_id,
+                    registered_tables.c.schema_name,
+                    registered_tables.c.watermark_column,
+                ).where(registered_tables.c.id.in_({a["table_id"] for a in attributes}))
+            )
+        ).fetchall()
+    }
+    return [
+        {
+            **a,
+            "source_id": tables[a["table_id"]].source_id,
+            "schema_name": tables[a["table_id"]].schema_name,
+            "watermark_column": tables[a["table_id"]].watermark_column,
+            "role": ATTRIBUTE_ROLE,
+            "key_space": a["attribute"],
+            "survivorship": chosen.get(a["attribute"], DEFAULT_ATTRIBUTE_SURVIVORSHIP),
+            "separator": None,
+            "text_array": False,
+        }
+        for a in attributes
+    ]
+
+
 async def entity_sources(conn: "Connection", name: str | None = None) -> list[dict]:
-    """Every confirmed grounding feeding an entity in service (entity ``name``, or every one):
-    its entity, the term it grounds, its table's id, registered name, source, schema and domain,
+    """Every source feeding an entity in service (entity ``name``, or every one): each confirmed
+    grounding and (REQ-2281 amended 2026-12-07, ATTRIBUTES FROM THE TERM) each attribute
+    (:func:`entity_attributes`, role ``attribute``). Each with its entity, the term it grounds (an
+    attribute: the term naming it), its table's id, registered name, source, schema and domain,
     the column that dates its rows, its column and its role, key space (an identifier's kind, an
-    attribute's name) and attribute rule, its table's key columns (``key_columns``: what locates
-    its rows) and the identity relationships' columns joining its rows to another source's
-    (``locators``, :func:`row_locators`), and whether it grounds a Property the entity owns rather
-    than a term of its kind-of closure (``owned``, :func:`owned_groundings`). A foreign key (:func:`foreign_keys`) is no source, and
-    neither is a grounding whose table has no key (:func:`unresolvable_tables`)."""
-    stmt = select(entities.c.name, entities.c.term_id).where(entities.c.retired.is_(False))
+    attribute's name) and an attribute's survivorship rule, its table's key columns
+    (``key_columns``: what locates its rows) and the identity relationships' columns joining its
+    rows to another source's (``locators``, :func:`row_locators`), and whether it grounds a
+    Property the entity owns rather than a term of its kind-of closure (``owned``,
+    :func:`owned_groundings`; never an attribute, which is no grounding). A foreign key
+    (:func:`foreign_keys`) is no source, and neither is a source whose table has no key
+    (:func:`unresolvable_tables`)."""
+    stmt = select(entities.c.name, entities.c.term_id, entities.c.attribute_survivorship).where(
+        entities.c.retired.is_(False)
+    )
     if name is not None:
         stmt = stmt.where(entities.c.name == name)
     out: list[dict] = []
     for e in (await conn.execute_core(stmt.order_by(entities.c.name))).fetchall():
         confirmed = await _confirmed(conn, e.term_id)
+        attributes = await _attribute_sources(conn, e.term_id, e.attribute_survivorship)
         closure = set(await kind_of_closure(conn, e.term_id))
-        keys = await table_keys(conn, sorted({g["table_id"] for g in confirmed}))
-        keyed = [g for g in confirmed if keys[g["table_id"]]]
+        keys = await table_keys(conn, sorted({g["table_id"] for g in [*confirmed, *attributes]}))
+        keyed = [g for g in [*confirmed, *attributes] if keys[g["table_id"]]]
         locators = await row_locators(conn, keyed)
         for g in keyed:
             out.append(
@@ -770,7 +858,7 @@ async def entity_sources(conn: "Connection", name: str | None = None) -> list[di
                     "key_columns": keys[g["table_id"]],
                     "locators": locators.get(g["table_id"], ()),
                     # REQ-2281 (amended 2026-12-04): a Property the entity owns, not of its closure.
-                    "owned": g["term_id"] not in closure,
+                    "owned": g["role"] != ATTRIBUTE_ROLE and g["term_id"] not in closure,
                 }
             )
     return out
@@ -818,13 +906,19 @@ async def _grounded_term(conn: "Connection", table_id: int, column_name: str) ->
     return None if row is None else row.term_id
 
 
-def check_role(
-    role: str, key_space: str | None, survivorship: str | None, separator: str | None = None
-) -> None:
-    """Refuse a role, key space, attribute rule and separator that do not fit together, by name:
-    the retired surrogate role (REQ-2281 amended 2026-12-02), a name, an alias or an authoritative
-    key with a key space (amended 2026-12-03), an identifier with no kind or one not in :data:`KIND_FORM`, an attribute
-    without its name and rule, and a separator on any role but an alias, or an empty one."""
+def check_role(role: str, key_space: str | None, separator: str | None = None) -> None:
+    """Refuse a role, key space and separator that do not fit together, by name: the retired
+    surrogate role (REQ-2281 amended 2026-12-02), the superseded attribute role (amended
+    2026-12-07, ATTRIBUTES FROM THE TERM), a name, an alias or an authoritative key with a key
+    space (amended 2026-12-03), an identifier with no kind or one not in :data:`KIND_FORM`, and a
+    separator on any role but an alias, or an empty one."""
+    if role == ATTRIBUTE_ROLE:
+        raise EntityRefused(
+            "No grounding is an attribute: an entity's attributes come from its term, the "
+            "attribute columns of its Classes",
+            "entity.attribute_role_superseded",
+            role=role,
+        )
     if role == RETIRED_ROLE:
         raise EntityRefused(
             "There is no surrogate role: a row is located by its table's key, and integer key "
@@ -845,7 +939,7 @@ def check_role(
     if (role in ("name", "alias", KEY_ROLE)) != (key_space is None):
         raise EntityRefused(
             "A name, an alias and an authoritative key have no key space; an identifier names "
-            "its kind and an attribute its name",
+            "its kind",
             "entity.bad_key_space",
             role=role,
         )
@@ -855,12 +949,6 @@ def check_role(
             "words joined by underscores",
             "entity.bad_identifier_kind",
             kind=key_space,
-        )
-    if (role == "attribute") != (survivorship is not None):
-        raise EntityRefused(
-            "An attribute, and only an attribute, names the survivorship rule that chooses it",
-            "entity.bad_attribute_rule",
-            role=role,
         )
     if separator is not None and role != "alias":
         raise EntityRefused(
@@ -874,12 +962,6 @@ def check_role(
             "nothing",
             "entity.empty_separator",
             role=role,
-        )
-    if survivorship is not None and survivorship not in SURVIVORSHIP:
-        raise EntityRefused(
-            f"Survivorship {survivorship!r} is not one of {', '.join(sorted(SURVIVORSHIP))}",
-            "entity.bad_survivorship",
-            survivorship=survivorship,
         )
 
 
@@ -898,7 +980,6 @@ async def confirm_role(
     *,
     role: str,
     key_space: str | None,
-    survivorship: str | None = None,
     separator: str | None = None,
     by: str | None,
 ) -> int:
@@ -914,7 +995,7 @@ async def confirm_role(
             tableId=table_id,
             column=column_name,
         )
-    check_role(role, key_space, survivorship, separator)
+    check_role(role, key_space, separator)
     await refuse_foreign_key(conn, table_id, column_name, term_id)
     await refuse_by_type(conn, table_id, column_name, role, key_space)
     if role == "alias":
@@ -935,7 +1016,7 @@ async def confirm_role(
             "term_id": term_id,
             "role": role,
             "key_space": key_space,
-            "survivorship": survivorship,
+            "survivorship": None,
             "separator": separator,
             "confirmed_by": by,
             "confirmed_at": _now(),
@@ -1015,10 +1096,10 @@ async def refuse_by_type(
 ) -> None:
     """Refuse, naming the column, a role a column does not take by its type.
     REQ-2281 (amended 2026-12-02): an integer key column is a grounding only as an authoritative
-    key (:func:`refuse_key_role`); any other integer column is an attribute, and an identifier only
-    of a declared numeric code kind (:func:`numeric_kinds`); never a name.
+    key (:func:`refuse_key_role`); any other integer column is an identifier only of a declared
+    numeric code kind (:func:`numeric_kinds`); never a name.
     REQ-2281 (amended 2026-12-05): a value-kind column (date, time, timestamp, interval, numeric,
-    decimal, float, double, real, money) is an attribute; name and alias are refused for it."""
+    decimal, float, double, real, money) is never a name or an alias."""
     if role == KEY_ROLE:
         await refuse_key_role(conn, table_id, column_name)
         return
@@ -1035,8 +1116,7 @@ async def refuse_by_type(
             return
         if role == "name":
             raise EntityRefused(
-                f"Column {column_name!r} is an integer column, so it cannot be a name grounding; "
-                "it may be an attribute",
+                f"Column {column_name!r} is an integer column, so it cannot be a name grounding",
                 "entity.integer_name",
                 column=column_name,
             )
@@ -1049,11 +1129,11 @@ async def refuse_by_type(
                 kind=kind,
             )
         return
-    # REQ-2281 (amended 2026-12-05): a value-kind type is an attribute; name and alias refused.
+    # REQ-2281 (amended 2026-12-05): a value-kind type is never a name or an alias.
     if is_value_kind_type(data_type) and role in ("name", "alias"):
         raise EntityRefused(
             f"Column {column_name!r} holds a value type ({data_type}), so it cannot be a "
-            f"{role} grounding; it may be an attribute",
+            f"{role} grounding",
             "entity.value_kind_name",
             column=column_name,
             role=role,
@@ -1230,8 +1310,7 @@ async def refuse_prose(conn: "Connection", table_id: int, column_name: str, role
     if found:
         raise EntityRefused(
             f"Column {column_name!r} is prose (tagged {PROSE_TAG} or longer than "
-            f"{PROSE_LENGTH} characters), so it cannot be a {role} grounding; it may be an "
-            "attribute",
+            f"{PROSE_LENGTH} characters), so it cannot be a {role} grounding",
             "entity.prose_not_name",
             column=column_name,
             role=role,

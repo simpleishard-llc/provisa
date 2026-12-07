@@ -1117,6 +1117,9 @@ entities = Table(
     Column("tenant_id", Uuid),
     # REQ-2281 (amended 2026-12-03): the kind in the term's entity block, resolved or keyed.
     Column("kind", Text, nullable=False, server_default="resolved"),
+    # REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): the survivorship rule a steward
+    # chose per attribute, {attribute name: rule}; an attribute absent takes most_complete.
+    Column("attribute_survivorship", JSON, nullable=False, server_default="{}"),
     CheckConstraint("kind IN ('resolved', 'keyed')", name="entities_kind_check"),
     CheckConstraint("disclosure IN ('count', 'hidden')", name="entities_disclosure_check"),
     CheckConstraint(

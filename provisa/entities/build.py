@@ -604,7 +604,9 @@ def _table_observations(entity: Entity, groundings: list[Grounding]) -> exp.Sele
             where=kept,
         )
 
-    by_column = {g.column_name: g for g in groundings}
+    # An alias column's grounding, by column: a column may also be an attribute of the entity
+    # (REQ-2281 amended 2026-12-07, ATTRIBUTES FROM THE TERM), observed once per role.
+    by_column = {g.column_name: g for g in groundings if g.role == "alias"}
     parts = [
         observed(
             g.column_name,
@@ -614,7 +616,7 @@ def _table_observations(entity: Entity, groundings: list[Grounding]) -> exp.Sele
             _observed_norm(entity, g),
             _negative(entity, g, col("raw_value")),
         )
-        for g in sorted(groundings, key=lambda g: g.column_name)
+        for g in sorted(groundings, key=lambda g: (g.column_name, g.role))
     ]
     # A row locator's value is compared as its text alone: equal values in one space are one row.
     parts.extend(

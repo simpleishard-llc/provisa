@@ -1016,15 +1016,14 @@ class GlossaryTermRetirement(BaseModel):  # REQ-2144
 class EntityGroundingConfig(BaseModel):  # REQ-2281
     """A column grounded to an entity's term, with its confirmed role: a table by its virtual name
     (alias, else table name, as a relationship names it), the column, the role, the key space (an
-    identifier's kind, an attribute's name), an attribute's survivorship rule and a delimited alias
-    column's separator. ``term`` names a narrower term (a kind of the entity's) the column grounds
-    instead; unset, the entity's own."""
+    identifier's kind) and a delimited alias column's separator. ``term`` names a narrower term (a
+    kind of the entity's) the column grounds instead; unset, the entity's own. No grounding is an
+    attribute (REQ-2281 amended 2026-12-07): an entity's attributes come from its term."""
 
     table: str
     column: str
     role: str
     key_space: str | None = None
-    survivorship: str | None = None
     term: str | None = None
     # REQ-2281 (amended 2026-12-03, column aliases): a delimited alias column's separator, the
     # literal its text is split on. Only an alias grounding on a text column states one; confirming
@@ -1078,6 +1077,9 @@ class EntityBlockConfig(
     # REQ-2374: unset takes the entity's design default (entities.model.DEFAULT_BLOCK_SIZE_LIMIT).
     block_size_limit: int | None = None
     closed: bool = False
+    # REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): the survivorship rule chosen per
+    # attribute (attribute name: rule); an attribute left out is chosen most_complete.
+    attribute_survivorship: dict[str, str] = Field(default_factory=dict)
 
 
 class GlossaryTermConfig(BaseModel):  # REQ-1641

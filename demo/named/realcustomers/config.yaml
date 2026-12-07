@@ -313,7 +313,6 @@ glossary_terms:
     groundings:
     - {table: customers, column: customer_name, role: name}
     - {table: customers, column: lei, role: identifier, key_space: lei, term: customer lei}
-    - {table: accounts, column: customer_id, role: attribute, key_space: customer_id, survivorship: most_complete}
     - {table: gleif_entities, column: lei, role: identifier, key_space: lei, term: gleif entity}
     - {table: gleif_entities, column: legal_name, role: name, term: gleif entity}
     - {table: gleif_parents, column: child_lei, role: identifier, key_space: lei, term: gleif parent}

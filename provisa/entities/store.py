@@ -252,6 +252,7 @@ def _entity_row(row: Any) -> dict:
     out = dict(row._mapping)
     out["normalization"] = dict(out["normalization"] or {})
     out["canonical"] = list(out["canonical"] or [])
+    out["attribute_survivorship"] = dict(out["attribute_survivorship"])
     return out
 
 
@@ -301,12 +302,14 @@ async def update_entity(
     block_size_limit: int | None = None,
     canonical: "list[dict] | None" = None,
     closed: bool | None = None,
+    attribute_survivorship: "dict[str, str] | None" = None,
 ) -> None:
     """Change an entity's normalization, disclosure, survivorship rule, fuzzy-matching threshold,
-    name frequency threshold, blocking keys, block size limit, canonical sources or whether it is
-    closed; None leaves one as it is. ``no_fuzzy`` turns fuzzy matching off,
-    ``no_name_frequency`` lets every equal name merge, ``default_blocking`` blocks by the roles'
-    defaults (REQ-2374)."""
+    name frequency threshold, blocking keys, block size limit, canonical sources, whether it is
+    closed or the survivorship rule of each of its attributes (``attribute_survivorship``,
+    {attribute name: rule}, replacing the rules chosen before; REQ-2281 amended 2026-12-07); None
+    leaves one as it is. ``no_fuzzy`` turns fuzzy matching off, ``no_name_frequency`` lets every
+    equal name merge, ``default_blocking`` blocks by the roles' defaults (REQ-2374)."""
     await _require(conn, name)
     values: dict[str, Any] = {}
     if normalization is not None:
@@ -338,6 +341,10 @@ async def update_entity(
         values["canonical"] = await _check_canonical(conn, name, canonical)
     if closed is not None:
         values["closed"] = bool(closed)
+    if attribute_survivorship is not None:
+        values["attribute_survivorship"] = await _check_attribute_survivorship(
+            conn, name, attribute_survivorship
+        )
     if closed is not None or canonical is not None:
         held = await _require(conn, name)
         if values.get("closed", held["closed"]) and not values.get("canonical", held["canonical"]):
@@ -348,6 +355,30 @@ async def update_entity(
             )
     if values:
         await conn.execute_core(update(entities).where(entities.c.name == name).values(**values))
+
+
+async def _check_attribute_survivorship(
+    conn: "Connection", name: str, chosen: dict[str, str]
+) -> dict[str, str]:
+    """REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): a steward's survivorship rule per
+    attribute, each naming one of the entity's attributes (derived from its term,
+    :func:`provisa.entities.groundings.entity_attributes`) and one of :data:`SURVIVORSHIP`; anything
+    else is refused by name."""
+    from provisa.entities.groundings import entity_attributes
+
+    entity = await _require(conn, name)
+    held = {a["attribute"] for a in await entity_attributes(conn, entity["term_id"])}
+    for attribute, rule in chosen.items():
+        if attribute not in held:
+            raise EntityRefused(
+                f"Entity {name!r} has no attribute {attribute!r}: its attributes come from its "
+                "term",
+                "entity.unknown_attribute",
+                entity=name,
+                attribute=attribute,
+            )
+        _check_survivorship(rule)
+    return dict(sorted(chosen.items()))
 
 
 async def _check_canonical(conn: "Connection", name: str, listed: list[dict]) -> list[dict]:
