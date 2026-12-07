@@ -3853,8 +3853,6 @@
   "pt/groundingRoles.json::groundingRoles.aliasList": "A list: one alias per element",
   "pt/groundingRoles.json::groundingRoles.aliasListHelp": "The column holds arrays of text: each element is an alias of the name in the same row.",
   "pt/groundingRoles.json::groundingRoles.aliasReadAs": "Read as",
-  "pt/groundingRoles.json::groundingRoles.attributeHelp": "The name the hub row carries this value under.",
-  "pt/groundingRoles.json::groundingRoles.attributeLabel": "Attribute name",
   "pt/groundingRoles.json::groundingRoles.columnOf": "Grounds {{term}} · {{type}} · suggested: {{suggested}}",
   "pt/groundingRoles.json::groundingRoles.createKind": "Create kind {{kind}}",
   "pt/groundingRoles.json::groundingRoles.keyLocates": "A key of its table: it locates the table's rows. As the authoritative key it makes the entity keyed, one entity record per row.",
@@ -3875,7 +3873,6 @@
   "pt/groundingRoles.json::groundingRoles.separatorHelp": "Each value is a list of aliases of the name in the same row, split on this exact text; each piece is trimmed and empty pieces are dropped. Leave it empty when each value is one alias.",
   "pt/groundingRoles.json::groundingRoles.separatorLabel": "Separator",
   "pt/groundingRoles.json::groundingRoles.separatorPlaceholder": "None: one alias per value",
-  "pt/groundingRoles.json::groundingRoles.survivorshipLabel": "Chosen by",
   "pt/groundingRoles.json::groundingRoles.typeUnknown": "type unknown",
   "pt/grpcPage.json::grpcPage.aggregateColumns": "Aggregate columns (blank = every eligible column)",
   "pt/grpcPage.json::grpcPage.aggregateFunctions": "Aggregate functions",
@@ -12095,5 +12092,8 @@
   "pt/yourData.json::yourData.sql": "SQL",
   "pt/yourData.json::yourData.title": "Your data",
   "pt/provisaGraph.json::provisaGraph.includeParameterized": "Include parameterized tables",
-  "pt/provisaGraph.json::provisaGraph.parameterizedHidden": "Parameterized tables hidden: {{n}}"
+  "pt/provisaGraph.json::provisaGraph.parameterizedHidden": "Parameterized tables hidden: {{n}}",
+  "pt/entitiesPage.json::entitiesPage.attributesTitle": "Attributes",
+  "pt/entitiesPage.json::entitiesPage.attributesIntro": "From the term: the columns of its Classes' tables other than keys and identifiers, each named by the Property grounded in it. Each attribute's value is chosen by its own rule.",
+  "pt/entitiesPage.json::entitiesPage.noAttributes": "None: the term is a Property or a Concept, or its Classes have no attribute columns."
 }

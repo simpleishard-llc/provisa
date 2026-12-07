@@ -32,10 +32,9 @@ const grounding = (over: Partial<TermGrounding>): TermGrounding => ({
   key: false,
   role: null,
   key_space: null,
-  survivorship: null,
   separator: null,
   text_array: false,
-  suggested: { role: "attribute", key_space: "start_date" },
+  suggested: null,
   source: false,
   not_a_source: "role_unconfirmed",
   references: null,
@@ -50,7 +49,7 @@ describe("GroundingRolesFields value-kind column layout (1280)", () => {
   });
 
   it("renders a varchar start_date as value_kind with no Name or Alias option", () => {
-    const g = grounding({ value_kind: true, suggested: { role: "attribute", key_space: "start_date" } });
+    const g = grounding({ value_kind: true, suggested: null });
     const key = groundingKey(g);
     render(
       <GroundingRolesFields
@@ -69,7 +68,7 @@ describe("GroundingRolesFields value-kind column layout (1280)", () => {
   });
 
   it("renders a date-typed column as value_kind", () => {
-    const g = grounding({ data_type: "date", value_kind: true, suggested: { role: "attribute", key_space: "start_date" } });
+    const g = grounding({ data_type: "date", value_kind: true, suggested: null });
     const key = groundingKey(g);
     render(
       <GroundingRolesFields
@@ -94,7 +93,7 @@ describe("GroundingRolesFields value-kind column layout (1900)", () => {
       column_name: "score",
       data_type: "numeric",
       value_kind: true,
-      suggested: { role: "attribute", key_space: "score" },
+      suggested: null,
     });
     const key = groundingKey(g);
     render(

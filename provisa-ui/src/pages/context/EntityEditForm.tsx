@@ -14,7 +14,8 @@
 // (REQ-2374), the canonical setting (name and identifier groundings in order of precedence: the
 // order picked), whether the entity is closed, and its groundings' roles. A role is confirmed at
 // once in a domain where the steward may create relationships, else asked of that domain's
-// stewards as a request.
+// stewards as a request. Amended 2026-12-07 (ATTRIBUTES FROM THE TERM): its attributes come from
+// its term and are not edited here; only the survivorship rule of each is chosen.
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -47,6 +48,8 @@ import {
   FieldGroup,
   FormChecks,
   FormField,
+  FormFold,
+  FormFolds,
   FormFooter,
   FormLayout,
 } from "../../components/form/FormLayout";
@@ -108,6 +111,9 @@ export function EntityEditForm({
     entity.groundings.map((g) => [groundingKey(g), initialChoice(g, false)]),
   );
   const [choices, setChoices] = useState<Record<string, GroundingRoleChoice | null>>(held);
+  const [attributeRules, setAttributeRules] = useState<Record<string, EntitySurvivorship>>(() =>
+    Object.fromEntries(entity.attributes.map((a) => [a.attribute, a.survivorship])),
+  );
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
 
@@ -175,6 +181,7 @@ export function EntityEditForm({
         // Every key picked is an option, and every option is a place.
         canonical: canonical.map((key) => places.get(key)!),
         closed,
+        attribute_survivorship: attributeRules,
       });
       await onSaved(requested);
     } catch (e) {
@@ -321,6 +328,39 @@ export function EntityEditForm({
             />
           </FormField>
         </FormChecks>
+        {entity.attributes.length > 0 && (
+          <FormFolds id="entity-edit-attributes">
+            <FormFold
+              value="attributes"
+              title={t("entitiesPage.attributesTitle")}
+              note={t("entitiesPage.attributesIntro")}
+              defaultOpen
+            >
+            {entity.attributes.map((a) => (
+              <FormField
+                key={a.attribute}
+                size="medium"
+                hint={a.columns.map((c) => `${c.table_name}.${c.column_name}`).join(", ")}
+              >
+                <Select
+                  label={a.attribute}
+                  data={ENTITY_SURVIVORSHIP.map((s) => ({
+                    value: s,
+                    label: t(`entitiesPage.survivorship.${s}`),
+                  }))}
+                  value={attributeRules[a.attribute]}
+                  allowDeselect={false}
+                  onChange={(v) =>
+                    v !== null &&
+                    setAttributeRules((all) => ({ ...all, [a.attribute]: v as EntitySurvivorship }))
+                  }
+                  data-testid={`entity-edit-attribute-survivorship-${a.attribute}`}
+                />
+              </FormField>
+            ))}
+            </FormFold>
+          </FormFolds>
+        )}
         <GroundingRolesFields
           groundings={entity.groundings}
           kinds={entity.kinds}

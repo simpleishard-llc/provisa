@@ -9,10 +9,11 @@
 // permission from the copyright holder.
 
 // REQ-2281 (amended 2026-12-01): a grounding's role choice -- the role, the key space it takes (an
-// identifier's kind, an attribute's name; a name and an alias take none), an attribute's
-// survivorship rule and an alias text column's separator (amended 2026-12-03) -- as
-// GroundingRolesFields edits it and the server takes it. Amended 2026-12-02: there is no surrogate
-// role, and an integer key column is a grounding only as an authoritative key (amended 2026-12-03).
+// identifier's kind; a name and an alias take none) and an alias text column's separator (amended
+// 2026-12-03) -- as GroundingRolesFields edits it and the server takes it. Amended 2026-12-02:
+// there is no surrogate role, and an integer key column is a grounding only as an authoritative key
+// (amended 2026-12-03). Amended 2026-12-07 (ATTRIBUTES FROM THE TERM): no grounding is an
+// attribute; an entity's attributes come from its term.
 
 import {
   GROUNDING_ROLES,
@@ -31,38 +32,27 @@ export const groundingKey = (g: { table_id: number; column_name: string }) =>
 export function initialChoice(g: TermGrounding, suggest: boolean): GroundingRoleChoice | null {
   if (g.references !== null) return null;
   if (g.role !== null)
-    return {
-      role: g.role,
-      key_space: g.key_space,
-      survivorship: g.survivorship,
-      separator: g.separator,
-    };
-  return suggest && g.suggested !== null ? { survivorship: null, ...g.suggested } : null;
+    return { role: g.role, key_space: g.key_space, separator: g.separator };
+  return suggest && g.suggested !== null ? { ...g.suggested } : null;
 }
 
 /** REQ-2281 (amended 2026-12-02, 2026-12-05): the roles grounding ``g`` is offered. An integer
  * key column (its table's key, declared or inferred) is offered only the authoritative key
  * (amended 2026-12-03): otherwise it locates its table's rows. A text key column is also offered
- * the authoritative key, and any other column never is. Another integer column is an attribute,
- * and an identifier only when the org declares a numeric code kind; never a name, nor an alias
- * (amended 2026-12-03: an alias column holds text or arrays of text). A value-kind column (typed
- * or named as a date, time, timestamp, number, etc., amended 2026-12-05) is an attribute; Name
- * and Alias are not offered, and Identifier only when the org declares an identifier kind. */
+ * the authoritative key, and any other column never is. Another integer column is an identifier
+ * only when the org declares a numeric code kind; never a name, nor an alias (amended 2026-12-03:
+ * an alias column holds text or arrays of text). A value-kind column (typed or named as a date,
+ * time, timestamp, number, etc., amended 2026-12-05) is offered no Name or Alias, and Identifier
+ * only when the org declares an identifier kind. No column is offered an attribute (amended
+ * 2026-12-07): an entity's attributes come from its term. */
 export function rolesFor(g: TermGrounding, kinds: IdentifierKind[]): GroundingRole[] {
   const key: GroundingRole[] = g.key ? ["key"] : [];
   if (g.integer) {
     if (g.key) return key;
-    return GROUNDING_ROLES.filter(
-      (r) => r === "attribute" || (r === "identifier" && kinds.some((k) => k.numeric)),
-    );
+    return kinds.some((k) => k.numeric) ? ["identifier"] : [];
   }
   if (g.value_kind) {
-    return [
-      ...GROUNDING_ROLES.filter(
-        (r) => r === "attribute" || (r === "identifier" && kinds.length > 0),
-      ),
-      ...key,
-    ];
+    return [...(kinds.length > 0 ? (["identifier"] as GroundingRole[]) : []), ...key];
   }
   return [...GROUNDING_ROLES.filter((r) => r !== "key"), ...key];
 }
@@ -122,22 +112,19 @@ export function nearKinds(kinds: IdentifierKind[], typed: string): IdentifierKin
     .map(({ k }) => k);
 }
 
-/** The choice for role ``role`` of grounding ``g``: the key space and rule the role takes. */
+/** The choice for role ``role`` of grounding ``g``: the key space the role takes. */
 export function choiceFor(g: TermGrounding, role: GroundingRole): GroundingRoleChoice {
   switch (role) {
     case "name":
     case "key":
-      return { role, key_space: null, survivorship: null };
+      return { role, key_space: null };
     case "alias":
-      return { role, key_space: null, survivorship: null, separator: null };
+      return { role, key_space: null, separator: null };
     case "identifier":
       return {
         role,
         key_space: g.suggested?.role === "identifier" ? g.suggested.key_space : null,
-        survivorship: null,
       };
-    case "attribute":
-      return { role, key_space: g.column_name, survivorship: "most_complete" };
   }
 }
 
@@ -149,7 +136,6 @@ export function cleanChoice(c: GroundingRoleChoice): GroundingRoleChoice {
   return {
     role: c.role,
     key_space: c.role === "name" || c.role === "alias" || c.role === "key" ? null : key,
-    survivorship: c.role === "attribute" ? (c.survivorship ?? null) : null,
     separator: c.role === "alias" ? separator : null,
   };
 }
@@ -162,7 +148,6 @@ export function sameChoice(a: GroundingRoleChoice | null, b: GroundingRoleChoice
   return (
     x.role === y.role &&
     x.key_space === y.key_space &&
-    x.survivorship === y.survivorship &&
     x.separator === y.separator
   );
 }

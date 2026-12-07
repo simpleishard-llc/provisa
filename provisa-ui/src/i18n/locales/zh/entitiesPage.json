@@ -137,6 +137,9 @@
     "hiddenEdges": "在您无法读取的域中：{{count}}",
     "saved": "已保存。",
     "savedRequested_one": "已保存。{{count}} 项角色更改已发送给其域的数据管理员。",
-    "savedRequested_other": "已保存。{{count}} 项角色更改已发送给各自域的数据管理员。"
+    "savedRequested_other": "已保存。{{count}} 项角色更改已发送给各自域的数据管理员。",
+    "attributesTitle": "属性",
+    "attributesIntro": "来自术语：其类的表中除键和标识符以外的列，每列以其中锚定的属性命名。每个属性的值按其自身规则选取。",
+    "noAttributes": "无：该术语是属性或概念，或其类没有属性列。"
   }
 }

@@ -511,6 +511,32 @@ export function EntityPanel({
                 </Text>
               )}
             </PanelSection>
+            {/* REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): derived from the term. */}
+            <PanelSection
+              title={t("entitiesPage.attributesTitle")}
+              description={t("entitiesPage.attributesIntro")}
+              data-testid="entity-attributes"
+            >
+              {entity.attributes.length === 0 ? (
+                <Text c="dimmed" fz="sm">
+                  {t("entitiesPage.noAttributes")}
+                </Text>
+              ) : (
+                <List size="sm">
+                  {entity.attributes.map((a) => (
+                    <List.Item key={a.attribute} data-testid={`entity-attribute-${a.attribute}`}>
+                      <Code>{a.attribute}</Code>{" "}
+                      <Badge variant="light">{t(`entitiesPage.survivorship.${a.survivorship}`)}</Badge>{" "}
+                      <Text span fz="xs" c="dimmed">
+                        {a.columns.map((c) => `${c.table_name}.${c.column_name}`).join(", ")}
+                        {a.hidden_columns > 0 &&
+                          ` · ${t("entitiesPage.hiddenSources", { count: a.hidden_columns })}`}
+                      </Text>
+                    </List.Item>
+                  ))}
+                </List>
+              )}
+            </PanelSection>
             <PanelSection
               title={t("entitiesPage.canonicalTitle")}
               description={t("entitiesPage.canonicalIntro")}
