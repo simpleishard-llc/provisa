@@ -784,6 +784,12 @@ def _orders_a_window(column: exp.Column, select: exp.Expr) -> bool:
     return False
 
 
+def _yields_no_row(query: exp.Expr) -> bool:
+    """Whether ``query`` is a SELECT whose WHERE is FALSE: no row of what it reads comes out."""
+    where = query.args.get("where") if isinstance(query, exp.Select) else None
+    return where is not None and isinstance(where.this, exp.Boolean) and where.this.this is False
+
+
 def _is_filter(query: exp.Expr) -> bool:
     """Whether ``query`` is the subquery of an IN / NOT IN / EXISTS / NOT EXISTS: one that
     decides which rows of the statement around it appear, and gives it none of its own."""
@@ -886,6 +892,15 @@ def _unrelated_in(
         if _is_filter(scope.expression):
             for instance in resolver.choices(scope).reach:
                 filter_of.setdefault(instance, id(scope))
+    # REQ-603 (amended 2026-12-07): an instance read where no row comes out -- a query whose
+    # WHERE is FALSE, as a Cypher walk no relationship reaches reads its far end -- gives the
+    # statement none of its rows, so it is matched with nothing and combined with nothing.
+    unread = {
+        instance
+        for scope in scopes
+        if _yields_no_row(scope.expression)
+        for instance in resolver.choices(scope).reach
+    }
     by_query = {id(s.expression): s for s in scopes}
     edges: set[frozenset[int]] = set()  # registered pairings, by instance pair
     # Each set of instances combined, by the choice of union branches it may be (_Choice).
@@ -898,7 +913,7 @@ def _unrelated_in(
             found.append(item)
 
     def exempt(instance: int) -> bool:
-        return exempt_table(table_of[instance])
+        return instance in unread or exempt_table(table_of[instance])
 
     def pair(
         left: set[_Base],
