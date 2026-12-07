@@ -99180,7 +99180,11 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     Class''s definition tables other than its keys and identifiers, each named by the Property term grounded
     in it where there is one. An entity that spans Properties and Classes has the union of the attributes of
     its Classes. Survivorship stays per attribute (most complete by default, a steward may change it). The
-    attribute role on an entity grounding stated earlier in this requirement is superseded.'
+    attribute role on an entity grounding stated earlier in this requirement is superseded. (Amended 2026-12-07, maintainer accepted the recommended option, LOCATOR SOURCES:) A table an identity
+    relationship joins to an entity''s source tables is also a source of the entity, with role locator, when its
+    joining column holds a reference to a term in the entity''s kind-of closure: its rows are located through that
+    relationship and linked by that column, and it observes no value of its own. Billing''s accounts.customer_id
+    stays linked to the customer this way, through IS_CUSTOMER.'
 
 - id: REQ-2282
   status: accepted
