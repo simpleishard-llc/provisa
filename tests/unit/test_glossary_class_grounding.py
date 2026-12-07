@@ -1281,9 +1281,13 @@ async def test_a_term_whose_columns_all_refer_to_a_tables_rows_is_grounded_in_it
             "blocking": [],
             "unread": 0,
         }
-        # none of them refers to a visit's row
+        # none of them refers to a visit's row; pets.name, which pets' first registration tagged an
+        # identifier, is a soft identifier of pet and never blocks it from being a table's Class
+        # (REQ-2141 amended 2026-12-07)
         assert listed[visits]["groundable"] is False
-        assert [await _address_of(c) for c in listed[visits]["blocking"]] == _PET_ROWS
+        assert [await _address_of(c) for c in listed[visits]["blocking"]] == [
+            a for a in _PET_ROWS if a != "__derived__.m.pets.name"
+        ]
         await _ground(pet, pets)
         async with db.acquire() as conn:
             assert await _class_of(conn, "pets") == "pet"
