@@ -105,6 +105,23 @@ jobs:
             git clone https://github.com/microsoft/vcpkg "$HOME/vcpkg"
             "$HOME/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
           fi
+          # vcpkg's source tarballs live outside ~/vcpkg, in a cache of their own (next steps).
+          mkdir -p "$HOME/vcpkg-downloads"
+          echo "VCPKG_DOWNLOADS=$HOME/vcpkg-downloads" >> "$GITHUB_ENV"
+
+      # vcpkg's source downloads are kept across runs: archive.apache.org throttles CI, and thrift's
+      # tarball timed out three times there (dry run 47841488112, parquet_fdw linux-arm64-pg17).
+      # The newest saved set is restored; vcpkg still checks each file's SHA512 before using it.
+      - name: Restore vcpkg source downloads
+        id: vcpkg-downloads
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/vcpkg-downloads
+            !~/vcpkg-downloads/temp
+          key: vcpkg-downloads-${{ matrix.target.os }}-${{ matrix.target.arch }}-${{ matrix.ext }}-
+          restore-keys: |
+            vcpkg-downloads-${{ matrix.target.os }}-${{ matrix.target.arch }}-${{ matrix.ext }}-
 
       - name: Cache the PG source build
         uses: actions/cache@v4
@@ -119,6 +136,26 @@ jobs:
           PG_EXT_ONLY: ${{ matrix.ext }}
           VCPKG_TARGET_TRIPLET: ${{ matrix.target.triplet }}
         run: bash scripts/ci/build_pg_extensions.sh
+
+      # Saved even when the build failed, so what one run fetched no later run fetches again. The
+      # key names the files present (vcpkg names each tarball by its version), so an unchanged set
+      # writes no new entry; temp/ holds partial downloads and is left out.
+      - name: Name the vcpkg source downloads
+        id: vcpkg-downloads-key
+        if: always()
+        env:
+          PREFIX: vcpkg-downloads-${{ matrix.target.os }}-${{ matrix.target.arch }}-${{ matrix.ext }}-
+        run: |
+          files="$(cd "${VCPKG_DOWNLOADS:?}" && find . -path ./temp -prune -o -type f -print | LC_ALL=C sort | shasum -a 256 | cut -c1-16)"
+          echo "key=$PREFIX$files" >> "$GITHUB_OUTPUT"
+      - name: Save vcpkg source downloads
+        if: always() && steps.vcpkg-downloads-key.outputs.key != steps.vcpkg-downloads.outputs.cache-matched-key
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/vcpkg-downloads
+            !~/vcpkg-downloads/temp
+          key: ${{ steps.vcpkg-downloads-key.outputs.key }}
 
       - name: Smoke-test ${{ matrix.ext }} alone
         run: >-

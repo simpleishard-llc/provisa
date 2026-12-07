@@ -236,3 +236,48 @@ def test_a_plain_darwin_runtime_loads_its_own_libpq():
     plain = text[text.index("  plain)") : text.index("  *) echo")]
     assert "@executable_path/../lib/" in plain
     assert "codesign -f -s -" in plain
+
+
+def _extras_step(steps, name):
+    return next(s for s in steps if s.get("name") == name)
+
+
+def test_extras_keep_vcpkg_source_downloads_across_runs():
+    """vcpkg's thrift download from archive.apache.org timed out three times (dry run 47841488112,
+    parquet_fdw linux-arm64-pg17). The downloads are cached on their own, restored before the build
+    and saved after it even when it fails, so a tarball fetched once is never fetched again."""
+    steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["extras"]["steps"]
+    names = [s.get("name") for s in steps]
+    ensure = _extras_step(steps, "Ensure vcpkg")
+    assert 'echo "VCPKG_DOWNLOADS=$HOME/vcpkg-downloads" >> "$GITHUB_ENV"' in ensure["run"]
+
+    restore = _extras_step(steps, "Restore vcpkg source downloads")
+    save = _extras_step(steps, "Save vcpkg source downloads")
+    build = names.index("Build ${{ matrix.ext }}")
+    assert (
+        names.index("Ensure vcpkg")
+        < names.index(restore["name"])
+        < build
+        < names.index(save["name"])
+    )
+
+    prefix = "vcpkg-downloads-${{ matrix.target.os }}-${{ matrix.target.arch }}-${{ matrix.ext }}-"
+    assert restore["uses"] == "actions/cache/restore@v4"
+    assert restore["with"]["restore-keys"].strip() == prefix
+    assert restore["with"]["path"] == save["with"]["path"]
+    assert "~/vcpkg-downloads" in restore["with"]["path"].split()
+    assert "!~/vcpkg-downloads/temp" in restore["with"]["path"].split()
+
+    # Saved on a failed build too, under a key named by the files present, and only when that set
+    # differs from the one restored: a run that downloads nothing new writes no cache entry.
+    key = _extras_step(steps, "Name the vcpkg source downloads")
+    assert key["id"] == "vcpkg-downloads-key"
+    assert key["if"] == "always()"
+    assert key["env"]["PREFIX"] == prefix
+    assert "LC_ALL=C sort" in key["run"]
+    assert save["uses"] == "actions/cache/save@v4"
+    assert save["with"]["key"] == "${{ steps.vcpkg-downloads-key.outputs.key }}"
+    assert save["if"] == (
+        "always() && steps.vcpkg-downloads-key.outputs.key"
+        " != steps.vcpkg-downloads.outputs.cache-matched-key"
+    )
