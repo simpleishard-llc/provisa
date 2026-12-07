@@ -758,6 +758,17 @@ async def _upsert(
     if withdrawn is not None:  # REQ-1921: a configuration's, as the store holds it
         values["withdrawn"] = withdrawn
         _update_columns.append("withdrawn")
+    # REQ-2141 (FIRST REGISTRATION TAGS): whether this save creates the table, read before the
+    # table row is written. Only that registration applies the model's tags; a sync never does.
+    _first_registration = (
+        await conn.execute_core(
+            select(registered_tables.c.id).where(
+                registered_tables.c.source_id == table.source_id,
+                registered_tables.c.schema_name == table.schema_name,
+                registered_tables.c.table_name == table.table_name,
+            )
+        )
+    ).first() is None
     table_id = await conn.upsert_returning(
         registered_tables,
         values,
@@ -998,6 +1009,14 @@ async def _upsert(
     await write_grant_repo.replace_for_table(
         conn, table_id, list(table.write_grants), unheld=_control_plane
     )
+    if _first_registration:
+        # REQ-2141 (FIRST REGISTRATION TAGS): before the glossary refs, so a column tagged
+        # technical is excluded from them from the start (REQ-1387).
+        from provisa.core.registration_tags import apply_first_registration, registered_columns
+
+        await apply_first_registration(
+            conn, table_id, await registered_columns(conn, table_id, table.columns)
+        )
     # REQ-1387: this is the single write path for table_columns, so the glossary term
     # lifecycle (create/link on add, remove-or-deprecate on departure) rides it here —
     # every registration source gets it and none can forget it. Native-filter pseudo-columns
