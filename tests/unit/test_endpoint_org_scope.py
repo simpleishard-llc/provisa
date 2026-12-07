@@ -34,6 +34,8 @@ class _Replica:
 def test_an_endpoint_is_stopped_as_the_bound_orgs_and_no_other(monkeypatch, bind_org):
     acme, globex = _Replica(), _Replica()
     monkeypatch.setattr(pr, "_ENDPOINTS", {("acme", "src"): acme, ("globex", "src"): globex})
+    served = {("acme", "src"): ("acme", "src"), ("globex", "src"): ("globex", "src")}
+    monkeypatch.setattr(pr, "_SERVED_BY", served)
     bind_org("acme")
     pr.stop_endpoint("src")
     assert acme.closed and not globex.closed
