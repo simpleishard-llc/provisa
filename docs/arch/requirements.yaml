@@ -48041,7 +48041,12 @@
 
     Then the term is deprecated instead and the abstract term is not left dangling
 
-    '
+     (Amended 2026-12-07, maintainer, ENTITY COVERAGE GAP:) An entity that does not cover every
+    instance has a gap, however it is resolved: by an MDM hub''s keys with no matching in Provisa, or by the
+    matching ladder. Context Health counts, per entity and per source, the records of the entity''s grounded
+    tables that resolve to no hub row (the unresolved rung, or in a keyed entity no link to an authoritative
+    row), and each count opens the list. How a gap is addressed is the operator''s choice: fix it in the MDM
+    hub, add a rung, or accept it; Provisa only shows it.'
   integration_test: required
   integration_test_reason: Term derivation, ref lifecycle, and deprecation are only verifiable against
     a real catalog registration/deletion flow.

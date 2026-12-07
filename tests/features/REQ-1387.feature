@@ -11,4 +11,4 @@ Feature: REQ-1387 — Business Glossary & Ontology
     When the last physical ref of a term is deleted from the semantic layer
     Then the term is removed
     But if an abstract term is connected to the rooted graph through the term
-    Then the term is deprecated instead and the abstract term is not left dangling
+    Then the term is deprecated instead and the abstract term is not left dangling (Amended 2026-12-07, maintainer, ENTITY COVERAGE GAP:) An entity that does not cover every instance has a gap, however it is resolved: by an MDM hub's keys with no matching in Provisa, or by the matching ladder. Context Health counts, per entity and per source, the records of the entity's grounded tables that resolve to no hub row (the unresolved rung, or in a keyed entity no link to an authoritative row), and each count opens the list. How a gap is addressed is the operator's choice: fix it in the MDM hub, add a rung, or accept it; Provisa only shows it.
