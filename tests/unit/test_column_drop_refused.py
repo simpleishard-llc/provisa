@@ -194,7 +194,13 @@ async def test_a_column_nothing_refers_to_is_retired_keeping_its_tags(plane):
                 )
             )
         await table_repo.upsert(conn, _table("orders", "id", "customer_id", "amount"))
-        tagged = (await conn.execute_core(select(tag_assignments.c.column_name))).fetchall()
+        # The orders table's tags: customers.name carries the identifier tag its table's first
+        # registration applied (REQ-2141, FIRST REGISTRATION TAGS).
+        tagged = (
+            await conn.execute_core(
+                select(tag_assignments.c.column_name).where(tag_assignments.c.table_id == orders)
+            )
+        ).fetchall()
     assert await _columns(plane, "orders") == ["amount", "customer_id", "id"]
     assert sorted(t[0] for t in tagged) == ["amount", "note"]
     async with plane.acquire() as conn:

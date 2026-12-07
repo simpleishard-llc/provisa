@@ -24,6 +24,7 @@ from provisa.core import domain_policy
 from provisa.core.ir_types import names_null_type
 from provisa.core.models import Table
 from provisa.core.numeric_type import ReportedNumericMalformed, stored_type_of
+from provisa.core.registration_tags import RegisteredColumn, apply_first_registration
 from provisa.core.repositories import data_product as data_product_repo
 from provisa.core.repositories import glossary as glossary_repo
 from provisa.core.repositories import retirement
@@ -758,6 +759,17 @@ async def _upsert(
     if withdrawn is not None:  # REQ-1921: a configuration's, as the store holds it
         values["withdrawn"] = withdrawn
         _update_columns.append("withdrawn")
+    # REQ-2141 (FIRST REGISTRATION TAGS): whether this save creates the table, read before the
+    # table row is written. Only that registration applies the model's tags; a sync never does.
+    _first_registration = (
+        await conn.execute_core(
+            select(registered_tables.c.id).where(
+                registered_tables.c.source_id == table.source_id,
+                registered_tables.c.schema_name == table.schema_name,
+                registered_tables.c.table_name == table.table_name,
+            )
+        )
+    ).first() is None
     table_id = await conn.upsert_returning(
         registered_tables,
         values,
@@ -931,12 +943,39 @@ async def _upsert(
         refuse_non_text_constant(_name, _masks, _stored[_name][0])
     # Replace columns: delete existing, insert new
     await conn.execute_core(_delete(table_columns).where(table_columns.c.table_id == table_id))
+    # REQ-2141 (FIRST REGISTRATION TAGS): each column as this registration writes it, for the tags
+    # a first registration applies. A single-column unique constraint's column is a key (REQ-1093).
+    _unique = {
+        u.columns[0] for u in getattr(table, "unique_constraints", []) if len(u.columns) == 1
+    }
+    _registered: list[RegisteredColumn] = []
     for col in table.columns:
         object_fields_raw = getattr(col, "object_fields", [])
         object_fields = [
             f.model_dump() if hasattr(f, "model_dump") else f for f in object_fields_raw
         ]
         _data_type, _subtype = _stored[col.name]
+        _is_pk = getattr(col, "is_primary_key", False) or (
+            declared is not None and col.name in declared.primary_key  # REQ-2170
+        )
+        _is_fk = (
+            getattr(col, "is_foreign_key", False) or _derived_keys.get(col.name, (False, False))[0]
+        )
+        _is_ak = (
+            getattr(col, "is_alternate_key", False)
+            or _derived_keys.get(col.name, (False, False))[1]
+            or (declared is not None and col.name in declared.alternate_columns)
+        )
+        if getattr(col, "native_filter_type", None) is None and not col.name.startswith("_nf_"):
+            # Native-filter pseudo-columns derive no terms (REQ-1387) and take no tag.
+            _registered.append(
+                RegisteredColumn(
+                    name=col.name,
+                    business_name=getattr(col, "alias", None) or col.name,
+                    data_type=_data_type,
+                    key=_is_pk or _is_fk or _is_ak or col.name in _unique,
+                )
+            )
         await conn.execute_core(
             table_columns.insert().values(
                 table_id=table_id,
@@ -951,9 +990,7 @@ async def _upsert(
                 native_filter_type=getattr(col, "native_filter_type", None),
                 native_filter_required=getattr(col, "native_filter_required", None),
                 required_by_steward=getattr(col, "required_by_steward", False),  # REQ-1986
-                is_primary_key=getattr(col, "is_primary_key", False)
-                # REQ-2170: the key its source declares
-                or (declared is not None and col.name in declared.primary_key),
+                is_primary_key=_is_pk,
                 not_null=getattr(col, "not_null", False)
                 or getattr(col, "is_primary_key", False)
                 or col.name in _not_null
@@ -961,11 +998,8 @@ async def _upsert(
                     declared is not None
                     and (col.name in declared.primary_key or col.name in declared.not_null)
                 ),
-                is_foreign_key=getattr(col, "is_foreign_key", False)
-                or _derived_keys.get(col.name, (False, False))[0],
-                is_alternate_key=getattr(col, "is_alternate_key", False)
-                or _derived_keys.get(col.name, (False, False))[1]
-                or (declared is not None and col.name in declared.alternate_columns),
+                is_foreign_key=_is_fk,
+                is_alternate_key=_is_ak,
                 object_fields=object_fields,
                 # REQ-1959: stored only when it is a scope; the last gate on every write path.
                 scope=require_column_scope(col.name, getattr(col, "scope", SCOPE_DOMAIN)),
@@ -998,6 +1032,10 @@ async def _upsert(
     await write_grant_repo.replace_for_table(
         conn, table_id, list(table.write_grants), unheld=_control_plane
     )
+    if _first_registration:
+        # REQ-2141 (FIRST REGISTRATION TAGS): before the glossary refs, so a column tagged
+        # technical is excluded from them from the start (REQ-1387).
+        await apply_first_registration(conn, table_id, _registered)
     # REQ-1387: this is the single write path for table_columns, so the glossary term
     # lifecycle (create/link on add, remove-or-deprecate on departure) rides it here —
     # every registration source gets it and none can forget it. Native-filter pseudo-columns

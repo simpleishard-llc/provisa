@@ -1003,6 +1003,9 @@ CREATE TABLE IF NOT EXISTS tag_assignments (
     decided_by      TEXT,
     decided_at      TIMESTAMPTZ,
     evidence        JSONB,
+    -- REQ-2141 (FIRST REGISTRATION TAGS): who applied the tag -- 'model', a table's first
+    -- registration, or 'person'.
+    tag_origin      TEXT NOT NULL DEFAULT 'person' CHECK (tag_origin IN ('model', 'person')),
     -- REQ-1467: over the BASE id, so one column carries one entity type. A UNIQUE over the full
     -- tag_id would accept entity:customer and entity:employee on the same column, which is a
     -- contradiction — the column's values are entity names of ONE type.
@@ -1014,6 +1017,8 @@ ALTER TABLE tag_assignments ADD COLUMN IF NOT EXISTS review_on TEXT;
 ALTER TABLE tag_assignments ADD COLUMN IF NOT EXISTS decided_by TEXT;
 ALTER TABLE tag_assignments ADD COLUMN IF NOT EXISTS decided_at TIMESTAMPTZ;
 ALTER TABLE tag_assignments ADD COLUMN IF NOT EXISTS evidence JSONB;
+ALTER TABLE tag_assignments ADD COLUMN IF NOT EXISTS tag_origin TEXT NOT NULL DEFAULT 'person'
+    CHECK (tag_origin IN ('model', 'person'));
 
 DO $$ BEGIN
     ALTER TABLE tag_assignments ADD COLUMN IF NOT EXISTS reason TEXT;
@@ -3385,9 +3390,13 @@ CREATE TABLE IF NOT EXISTS reference_document_tags (
     decided_by      TEXT,
     decided_at      TIMESTAMPTZ,
     evidence        JSONB,
+    -- REQ-2141 (FIRST REGISTRATION TAGS): as tag_assignments'; a library tag is always a person's.
+    tag_origin      TEXT NOT NULL DEFAULT 'person' CHECK (tag_origin IN ('model', 'person')),
     tenant_id       UUID,
     UNIQUE (base_tag_id, object_key)
 );
+ALTER TABLE reference_document_tags ADD COLUMN IF NOT EXISTS tag_origin TEXT NOT NULL
+    DEFAULT 'person' CHECK (tag_origin IN ('model', 'person'));
 
 -- REQ-2208: citations of reference library documents and their sections. One shape for whatever
 -- cites the library: a tag's definition (citer_kind 'tag', object_key ''), and each assignment of

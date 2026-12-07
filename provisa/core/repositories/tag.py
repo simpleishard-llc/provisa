@@ -24,6 +24,7 @@ from collections.abc import Sequence
 
 from provisa.core import model_change, model_uri
 from provisa.core.ontology_exclusion import excludes
+from provisa.core.registration_tags import MODEL, PERSON
 from typing import TYPE_CHECKING
 
 from sqlalchemy import delete as _delete, func, select, update
@@ -252,7 +253,21 @@ async def assign(  # REQ-1377, REQ-1919
     conn: "Connection", assignment: TagAssignment
 ) -> None:
     """Put the tag on the object, or change that assignment. REQ-2094: its why is stamped with
-    who decided it, when and on what evidence when the tag or its why changes."""
+    who decided it, when and on what evidence when the tag or its why changes. REQ-2141 (FIRST
+    REGISTRATION TAGS): every save here is a person's, and a person's save of a tag the model
+    applied makes it theirs."""
+    await _put(conn, assignment, PERSON)
+
+
+async def assign_at_first_registration(conn: "Connection", assignment: TagAssignment) -> None:
+    """REQ-2141 (FIRST REGISTRATION TAGS): put a tag a table's first registration applies, of
+    origin model (:mod:`provisa.core.registration_tags`), its only caller. Not a writer a
+    configuration or a person reaches (REQ-1919): the origin is who applied the tag, Provisa or a
+    person, never where a write came from."""
+    await _put(conn, assignment, MODEL)
+
+
+async def _put(conn: "Connection", assignment: TagAssignment, tag_origin: str) -> None:
     model_change.name("assign", model_change.uri(model_uri.tag_uri, assignment.tag_id))  # REQ-1524
     why = await _stamped_why(conn, assignment)
     await conn.upsert(
@@ -273,6 +288,7 @@ async def assign(  # REQ-1377, REQ-1919
             if why.get("decided_at")
             else None,
             "evidence": why.get("evidence"),
+            "tag_origin": tag_origin,
         },
         index_elements=["base_tag_id", "object_key"],
         # tag_id updates: re-assigning entity:employee where entity:customer sat is a
@@ -288,6 +304,7 @@ async def assign(  # REQ-1377, REQ-1919
             "decided_by",
             "decided_at",
             "evidence",
+            "tag_origin",
         ],
     )
     await _follow_exclusion(conn, assignment.tag_id, assignment.object_type, assignment.table_id)

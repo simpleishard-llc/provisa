@@ -88,7 +88,10 @@ async def test_a_technical_column_seeds_no_term_and_holds_no_ref(control_plane):
 @pytest.mark.asyncio
 async def test_tagging_an_existing_column_removes_its_ref_and_its_term(control_plane):
     async with _conn(control_plane) as conn:
-        table_id = await table_repo.upsert(conn, _tbl(["order_total", "load_ts"]))
+        # REQ-2141 (FIRST REGISTRATION TAGS): a column a later sync adds is not tagged, so
+        # load_ts holds a term until a person tags it.
+        table_id = await table_repo.upsert(conn, _tbl(["order_total"]))
+        await table_repo.upsert(conn, _tbl(["order_total", "load_ts"]))
         term = await _term_of(conn, table_id, "load_ts")
         assert term is not None
         await tag_repo.assign(conn, _technical(table_id, "load_ts"))
@@ -99,7 +102,10 @@ async def test_tagging_an_existing_column_removes_its_ref_and_its_term(control_p
 @pytest.mark.asyncio
 async def test_an_excluded_column_is_in_no_approval_queue_and_not_counted(control_plane):
     async with _conn(control_plane) as conn:
-        table_id = await table_repo.upsert(conn, _tbl(["order_total", "load_ts"]))
+        # REQ-2141 (FIRST REGISTRATION TAGS): a column a later sync adds is not tagged, so
+        # load_ts holds a term until a person tags it.
+        table_id = await table_repo.upsert(conn, _tbl(["order_total"]))
+        await table_repo.upsert(conn, _tbl(["order_total", "load_ts"]))
         term = await _term_of(conn, table_id, "load_ts")
         assert term is not None
         await glossary_repo.set_definition(conn, term["id"], "When the row loaded")
