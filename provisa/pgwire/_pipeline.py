@@ -811,15 +811,43 @@ async def _kept_lowering(memo: dict[str, Any], lower: Callable[[], Any]) -> Any:
     the governed statement and the role's compilation context — both fixed for a governed
     statement (a kept one answers only while that context is the same object) — so it is derived
     once and kept in the statement's ``memo``; every later execution, whatever its bound values,
-    reuses it. Each execution gets its own copy: the optimize stage changes the tree it is handed
-    (REQ-913).
+    reuses it. The tree returned is the kept one and is never changed: a stage that changes the
+    tree it is handed is handed a copy (REQ-913), and a repeat no stage changes copies nothing
+    (REQ-1877).
 
     REQ-1882: the lowering is sqlglot rewrite work; off-loaded (see ``_off_loop``)."""
     lowered = memo.get("catalog_physical")
     if lowered is None:
         lowered = await _off_loop(lower)
         memo["catalog_physical"] = lowered
-    return lowered.copy()
+    return lowered
+
+
+def _kept_lowering_text(memo: dict[str, Any]) -> str:
+    """The kept lowering's (:func:`_kept_lowering`) PostgreSQL text, written once: the kept tree
+    is never changed, so its text is kept with it (REQ-913, REQ-1877)."""
+    text = memo.get("catalog_physical_sql")
+    if text is None:
+        text = memo["catalog_physical"].sql(dialect="postgres")
+        memo["catalog_physical_sql"] = text
+    return text
+
+
+def _kept_binds(memo: dict[str, Any]) -> bool:
+    """Whether the kept lowering (:func:`_kept_lowering`) names a parameter column, the one thing
+    ``bind_statement`` changes a statement for (``nf_extractor.bind_parameters``: a statement
+    naming no ``_nf_`` column is returned as it is). Decided once on the kept tree (REQ-913)."""
+    binds = memo.get("catalog_physical_binds")
+    if binds is None:
+        import sqlglot.expressions as exp
+
+        from provisa.compiler.nf_extractor import _NF_PREFIX
+
+        binds = any(
+            c.name.startswith(_NF_PREFIX) for c in memo["catalog_physical"].find_all(exp.Column)
+        )
+        memo["catalog_physical_binds"] = binds
+    return binds
 
 
 async def _kept_engine_form(
@@ -1046,6 +1074,7 @@ async def _optimize_and_route_cached(
     extra_selections: dict | None = None,
     read_args: dict | None = None,
     building: str | None = None,
+    kept_shape: str | None = None,
 ):
     """REQ-1877 routing addendum: cache `_optimize_and_route`'s output for the ONE case proven
     safe — see `provisa/compiler/compiled_query_cache.py`'s "ROUTING-DECISION CACHING" section
@@ -1062,8 +1091,17 @@ async def _optimize_and_route_cached(
     role, schema generation), proven by the module docstring's earlier `validate_sql` write-up
     applying identically to `extract_sources`/`decide_route` (structural, no literal or live
     dependency) once the live branch is ruled out.
+
+    ``kept_shape``: set when ``exec_tree`` is a kept statement (``_kept_lowering``), never
+    changed: its PostgreSQL text, kept with it. A cache hit then reads the tree and copies
+    nothing; ``_optimize_and_route``, which changes the tree it is handed, is handed a copy
+    (REQ-913, REQ-1877). None: ``exec_tree`` is the caller's to change, and its text is written
+    here.
     """
     from provisa.api.data.materialization import would_materialize_optimize
+
+    def _routed_tree() -> Any:
+        return exec_tree if kept_shape is None else exec_tree.copy()
 
     # A request's route hint is the request's own: its decision is not the shape's to keep. A
     # statement a view answers depends on the view being fresh now: never the shape's to keep.
@@ -1077,7 +1115,7 @@ async def _optimize_and_route_cached(
         is not None
     ):
         return await _optimize_and_route(
-            exec_tree,
+            _routed_tree(),
             governed_sql,
             gov_ctx,
             ctx,
@@ -1096,8 +1134,9 @@ async def _optimize_and_route_cached(
 
     from provisa.compiler.compiled_query_cache import RoutingOutcome
 
-    # The key is the statement's shape: written here, as the cache's key, not read again.
-    _shape = exec_tree.sql(dialect="postgres")
+    # The key is the statement's shape: written here, as the cache's key, not read again; a kept
+    # statement's is kept with it.
+    _shape = exec_tree.sql(dialect="postgres") if kept_shape is None else kept_shape
     _rt_key = _routing_key(
         _shape,
         role_id,
@@ -1118,7 +1157,7 @@ async def _optimize_and_route_cached(
         return exec_tree, decision, False, set(_cached.sources), ()
 
     result = await _optimize_and_route(
-        exec_tree,
+        _routed_tree(),
         governed_sql,
         gov_ctx,
         ctx,
@@ -3403,11 +3442,13 @@ async def route_governed(
 
     # REQ-1882: both stages are sqlglot-parse-based regex/AST rewrite work; off-load the combined
     # call (see _off_loop's own docstring).
-    _physical = await _kept_lowering(
-        governed.memo,
-        # REQ-913: lowered on a copy of the governed tree, which the stages below change in place.
-        lambda: lowered_to_catalog_physical(governed.tree.copy(), ctx),
-    )
+    _physical = (
+        await _kept_lowering(
+            governed.memo,
+            # REQ-913: lowered on a copy of the governed tree.
+            lambda: lowered_to_catalog_physical(governed.tree.copy(), ctx),
+        )
+    ).copy()  # REQ-913: the stages below change it in place; the kept lowering never changes
     # REQ-1986: the one step that binds the statement's parameters -- each read's calls, by
     # equality, IN, OR or a join on the parameter; every other condition on one refused.
     # REQ-2031: a table kept for good is read from its landed rows, a parameter filtering them.
@@ -6812,12 +6853,20 @@ async def _route_compiled(
     # REQ-1882: off-loaded, same rationale as the raw-SQL path's rewrite call above.
     _exec_tree = await _kept_lowering(
         memo,
-        # REQ-913: lowered on a copy of the governed tree, which the stages below change in place.
+        # REQ-913: lowered on a copy of the governed tree.
         lambda: lowered_to_catalog_physical(governed_tree.copy(), ctx),
     )
+    # REQ-913, REQ-1877: the kept lowering is never changed. Each stage below that changes the
+    # tree it is handed is handed a copy the first time one would change it (``_exec_tree is
+    # _kept`` until then); a repeat no stage changes reads the kept tree and copies nothing.
+    _kept = _exec_tree
     _view_map = getattr(state, "view_sql_map", None)
-    if _view_map:
+    # A view the statement does not reference is answered by none of the view stages: they change
+    # only a reference to a view (read_views_at, answered_views).
+    if _view_map and _kept_refs_view(memo, governed_tree, _view_map, gov_ctx):
         from provisa.mv.view_read import answered_views, read_views_at
+
+        _exec_tree = _exec_tree.copy()
 
         # Optimization, as on the raw-SQL stage: a view governance kept as its reference is
         # answered here (REQ-1163: a bitemporal view is read at its reference's time, else the
@@ -6826,11 +6875,15 @@ async def _route_compiled(
         _exec_tree = answered_views(_exec_tree, _view_map, state, as_of=travel.default)
     # REQ-2109: a table updated in place is read from its version log at its reference's time.
     from provisa.mv.bitemporal_capture import read_logs
-    from provisa.mv.time_travel import read_snapshots
+    from provisa.mv.time_travel import as_travel, read_snapshots
 
-    _exec_tree = read_logs(_exec_tree, state, ctx, travel)
-    # REQ-372: an Iceberg or Delta table read at a recorded time reads that snapshot.
-    _exec_tree = read_snapshots(_exec_tree, ctx, travel)
+    # Both change a statement only for a request that reads other than current state.
+    if as_travel(travel).travels():
+        if _exec_tree is _kept:
+            _exec_tree = _exec_tree.copy()
+        _exec_tree = read_logs(_exec_tree, state, ctx, travel)
+        # REQ-372: an Iceberg or Delta table read at a recorded time reads that snapshot.
+        _exec_tree = read_snapshots(_exec_tree, ctx, travel)
     from provisa.api.data.materialization import bind_statement
     from provisa.vector import similarity as _similarity
 
@@ -6841,6 +6894,9 @@ async def _route_compiled(
         )
     # REQ-1986: the one step that binds the statement's parameters, as on the raw-SQL stage.
     # REQ-2031: a table kept for good is read from its landed rows, a parameter filtering them.
+    # It changes a statement that names a parameter column, in place.
+    if _exec_tree is _kept and _kept_binds(memo):
+        _exec_tree = _exec_tree.copy()
     _bound = await bind_statement(
         _exec_tree,
         exec_params,
@@ -6886,6 +6942,7 @@ async def _route_compiled(
         steward_hint=steward_hint,
         extra_selections=extra_selections,
         read_args=_read_args,
+        kept_shape=_kept_lowering_text(memo) if _exec_tree is _kept else None,
     )
     # REQ-1910: the sources are known now — a window opened on one of them covers this request.
     await extend_trace_scope_to_sources(state, role_id, frozenset(sources))
@@ -7012,9 +7069,15 @@ async def _route_compiled(
         return _exec_sql, _tree, state.federation_engine.render(_tree.copy())
 
     async def _engine_forms(_routed: Any) -> tuple[str, Any, str]:
-        # The routed statement written once, as the key its engine form is kept under.
+        # The routed statement written once, as the key its engine form is kept under: the kept
+        # lowering's kept text when no stage changed it. _engine_form changes the tree it is
+        # handed: the kept lowering is handed as a copy (REQ-913).
+        _unchanged = _routed is _kept
         _engine_sql, _tree, _physical = await _kept_engine_form(
-            memo, _routed.sql(dialect="postgres"), state, lambda: _engine_form(_routed)
+            memo,
+            _kept_lowering_text(memo) if _unchanged else _routed.sql(dialect="postgres"),
+            state,
+            lambda: _engine_form(_routed.copy() if _unchanged else _routed),
         )
         # REQ-041/402: RLS is added to the governed semantic SQL as a
         # current_setting('provisa.<var>') predicate; PostgreSQL resolves it
@@ -7040,9 +7103,12 @@ async def _route_compiled(
     # instead. A single-source neo4j query now always falls through to Route.ENGINE.
     await _await_source_servers(decision, sources, state)
     if decision.route == Route.ENGINE:
-        from provisa.api.data.materialization import land_direct_reads
+        from provisa.api.data.materialization import land_direct_reads, tables_landed_direct
 
-        # REQ-2100: a code source's own statement the engine runs after all is landed for it.
+        # REQ-2100: a code source's own statement the engine runs after all is landed for it,
+        # in place.
+        if _exec_tree is _kept and tables_landed_direct(state, _table_ids, _exec_tree):
+            _exec_tree = _exec_tree.copy()
         _exec_tree, exec_params = await land_direct_reads(
             _exec_tree, exec_params, state, _table_ids
         )
