@@ -34,6 +34,8 @@ import sqlglot.expressions as exp
 from sqlglot.dialects.hive import Hive
 from sqlglot.dialects.snowflake import Snowflake
 
+from provisa.transpiler import bind_style
+
 #: The listings Hive's SHOW is written for.
 _LISTED = frozenset({"SCHEMAS", "TABLES"})
 
@@ -48,7 +50,7 @@ def _show_sql(self: Any, node: exp.Show) -> str:  # noqa: ANN401 -- the generato
     return f"SHOW {listed}" + (f" IN {self.sql(db)}" if db is not None else "")
 
 
-Hive.Generator.TRANSFORMS[exp.Show] = _show_sql
+bind_style.register_writer(Hive, exp.Show, _show_sql)
 
 
 #: A Snowflake object operation's statement around its object, by the operation's verb.
@@ -76,7 +78,7 @@ def _object_operation_sql(self: Any, node: ObjectOperation) -> str:  # noqa: ANN
     return " ".join(part for part in (before, self.sql(node, "this"), after) if part)
 
 
-Snowflake.Generator.TRANSFORMS[ObjectOperation] = _object_operation_sql
+bind_style.register_writer(Snowflake, ObjectOperation, _object_operation_sql)
 
 #: The nodes written as built: no PostgreSQL form of theirs to lower.
 UNLOWERED: tuple[type[exp.Expr], ...] = (exp.Show, ObjectOperation)

@@ -45,6 +45,7 @@ from provisa.core import engine_memory
 
 from provisa.federation.connector import Connector
 from provisa.federation.engine import build_duckdb_engine
+from provisa.transpiler import bind_style
 
 _log = logging.getLogger(__name__)
 
@@ -468,7 +469,7 @@ def _load_extension_sql(self: Any, node: LoadExtension) -> str:  # noqa: ANN401 
     return written
 
 
-DuckDB.Generator.TRANSFORMS[LoadExtension] = _load_extension_sql
+bind_style.register_writer(DuckDB, LoadExtension, _load_extension_sql)
 
 
 def load_node(extension: str) -> LoadExtension:
