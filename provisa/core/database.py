@@ -1207,11 +1207,16 @@ class Connection:
         from sqlalchemy import inspect as _sa_inspect
 
         eff_schema = schema if self.capabilities.schemas else None
-        insp = _sa_inspect(self._sc)
-        pk = set(insp.get_pk_constraint(table, schema=eff_schema).get("constrained_columns") or [])
-        return self._column_records(
-            insp.get_columns(table, schema=eff_schema), pk, table, eff_schema
-        )
+        with self._cancellable():  # the transaction the Inspector opens is scoped (REQ-828)
+            insp = _sa_inspect(self._sc)
+            pk = set(
+                insp.get_pk_constraint(table, schema=eff_schema).get("constrained_columns") or []
+            )
+            out = self._column_records(
+                insp.get_columns(table, schema=eff_schema), pk, table, eff_schema
+            )
+        self._commit_if_autocommit()
+        return out
 
     # Async only to keep the awaitable call-site contract; runs synchronously on the request thread.
     async def reflect_columns_many(
@@ -1227,18 +1232,26 @@ class Connection:
 
         eff_schema = schema if self.capabilities.schemas else None
         names = list(dict.fromkeys(tables))
-        insp = _sa_inspect(self._sc)
-        # ObjectKind.ANY: views (the meta schema's relations are) as well as tables.
-        columns = insp.get_multi_columns(schema=eff_schema, filter_names=names, kind=ObjectKind.ANY)
-        pks = insp.get_multi_pk_constraint(
-            schema=eff_schema, filter_names=names, kind=ObjectKind.ANY
-        )
         reflected: dict[str, list[dict]] = {}
-        for name in names:
-            key = (eff_schema, name)
-            if key in columns:
-                pk = set((pks.get(key) or {}).get("constrained_columns") or [])
-                reflected[name] = self._column_records(columns[key], pk, name, eff_schema)
+        # The Inspector's catalog reads open a transaction like any statement here: opened by
+        # _cancellable it is scoped to the org search_path and, outside transaction(), committed,
+        # so no later statement runs in a transaction psycopg opened on the role's default path
+        # (REQ-828; the Linux install's meta seed: relation "registered_tables" does not exist).
+        with self._cancellable():
+            insp = _sa_inspect(self._sc)
+            # ObjectKind.ANY: views (the meta schema's relations are) as well as tables.
+            columns = insp.get_multi_columns(
+                schema=eff_schema, filter_names=names, kind=ObjectKind.ANY
+            )
+            pks = insp.get_multi_pk_constraint(
+                schema=eff_schema, filter_names=names, kind=ObjectKind.ANY
+            )
+            for name in names:
+                key = (eff_schema, name)
+                if key in columns:
+                    pk = set((pks.get(key) or {}).get("constrained_columns") or [])
+                    reflected[name] = self._column_records(columns[key], pk, name, eff_schema)
+        self._commit_if_autocommit()
         return reflected
 
     def _column_records(
@@ -1424,7 +1437,10 @@ class Connection:
         from sqlalchemy import inspect as _sa_inspect
 
         eff_schema = schema if self.capabilities.schemas else None
-        return bool(_sa_inspect(self._sc).has_table(table, schema=eff_schema))
+        with self._cancellable():  # the transaction the Inspector opens is scoped (REQ-828)
+            out = bool(_sa_inspect(self._sc).has_table(table, schema=eff_schema))
+        self._commit_if_autocommit()
+        return out
 
     # Async only to keep the awaitable call-site contract; runs synchronously on the request thread.
     async def read_alone(self, stmt: Any) -> Any:

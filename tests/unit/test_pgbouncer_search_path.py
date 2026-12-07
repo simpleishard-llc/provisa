@@ -338,3 +338,26 @@ async def test_a_standalone_upsert_inserts_in_the_org_schema(control_plane):
         await conn.upsert(probe, {"val": 13}, index_elements=["val"], update_columns=[])
 
     assert _probe_values(control_plane, schema) == [13]
+
+
+@pytest.mark.parametrize("reflect", ["reflect_columns", "reflect_columns_many", "has_table"])
+async def test_a_reflection_leaves_no_transaction_outside_the_org_schema(control_plane, reflect):
+    """A catalog reflection (the Inspector) outside transaction() opens no transaction a later
+    statement inherits on the role's default search_path. The Linux install's first start failed
+    here: the meta seed reflected its views, then the first statement of its transaction() raised
+    relation "registered_tables" does not exist (psycopg 3.3.9)."""
+    db, schema = _db_without_url_search_path(control_plane)
+    _probe(control_plane, schema)
+    with control_plane.engine().begin() as raw:
+        raw.exec_driver_sql(f'INSERT INTO "{schema}".pgbouncer_probe VALUES (14)')
+
+    async with db.acquire() as conn:
+        _pgbouncer_reset(conn)
+        if reflect == "reflect_columns_many":
+            await conn.reflect_columns_many(["pgbouncer_probe"], schema=schema)
+        else:
+            await getattr(conn, reflect)("pgbouncer_probe", schema=schema)
+        async with conn.transaction():
+            rows = await conn.fetch("SELECT val FROM pgbouncer_probe")
+
+    assert [r[0] for r in rows] == [14]
