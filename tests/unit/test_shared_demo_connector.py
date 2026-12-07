@@ -36,6 +36,7 @@ def demo_orgs(monkeypatch):
     monkeypatch.setattr(demo_bundles, "own_demo_directory", lambda org: opened.get(org))
     monkeypatch.setattr(pr, "_ENDPOINTS", {})
     monkeypatch.setattr(pr, "_ENDPOINT_USERS", {})
+    monkeypatch.setattr(pr, "_SERVED_BY", {})
     closed: list[tuple[str, str]] = []
     # The registry stops a server it forgets by retiring its replica (REQ-1824).
     monkeypatch.setattr(pr.ConnectorReplica, "retire", lambda self: closed.append(self._key))
@@ -104,3 +105,32 @@ def test_a_template_stopping_leaves_the_sandboxes_their_server(demo_orgs):
     assert closed == [], "a sandbox still reads it"
     pr.stop_org_servers("sbxa00000000001")
     assert closed == [first._key]
+
+
+def test_a_statement_in_a_sandbox_requests_the_catalog_of_the_server_it_shares(demo_orgs):
+    """REQ-1992, REQ-2379: a statement knows the source by its id alone, and a sandbox's source
+    is served under its template's key. The statement's wait found no server under the sandbox's
+    own key and returned at once, so a server started when saved never had its catalog
+    requested: its attach stayed STARTING and the engine was sent a statement naming a schema
+    nobody attached ('Table with name ... current_gleif_parents does not exist')."""
+    shared = _as("sbxa00000000001", pr._endpoint_replica, _drop(V1))
+    assert shared._key[0] == "sbxtplfiles"
+    asked: list[str] = []
+    shared.require_serving = lambda: asked.append("sbxa00000000001")  # type: ignore[method-assign]
+    _as("sbxa00000000001", pr.await_serving, "drop", "files", 0)
+    assert asked == ["sbxa00000000001"], "the statement asked the server it reads through"
+    _as("sbxb00000000002", pr.await_serving, "drop", "files", 0)
+    assert asked == ["sbxa00000000001"], "a sandbox that never asked for the server has none yet"
+
+
+def test_a_source_deleted_in_a_sandbox_stops_its_shared_server_only_when_last(demo_orgs):
+    closed = demo_orgs
+    template = "sbxtplfiles"
+    first = _as(template, pr._endpoint_replica, _drop(V1))
+    _as("sbxa00000000001", pr._endpoint_replica, _drop(V1))
+    _as("sbxa00000000001", pr.stop_endpoint, "drop")
+    assert closed == [], "its template still reads it"
+    assert ("sbxa00000000001", "drop") not in pr._SERVED_BY
+    _as(template, pr.stop_endpoint, "drop")
+    assert closed == [first._key] and pr._ENDPOINTS == {} and pr._ENDPOINT_USERS == {}
+    assert pr._SERVED_BY == {}

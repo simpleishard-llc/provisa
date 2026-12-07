@@ -1820,6 +1820,11 @@ _ENDPOINTS: dict[tuple[str, str], ConnectorReplica] = {}
 _ENDPOINT_USERS: dict[tuple[str, str], set[str]] = {}
 held(__name__, "_ENDPOINTS", _ENDPOINTS)
 held(__name__, "_ENDPOINT_USERS", _ENDPOINT_USERS)
+#: The server each source (by org and id) is read through: its ``server_key`` when its replica
+#: was asked for. A statement knows only the source's id, and a demo org's source is served under
+#: its template's key, never its own (REQ-1992).
+_SERVED_BY: dict[tuple[str, str], tuple[str, str]] = {}
+held(__name__, "_SERVED_BY", _SERVED_BY)
 #: The sources (by org and id) being deleted: no server is started for one (REQ-1824).
 _DELETING: set[tuple[str, str]] = set()
 held(__name__, "_DELETING", _DELETING)
@@ -1907,6 +1912,7 @@ def _endpoint_replica(source: Any) -> ConnectorReplica:
                         raise InstalledBundleInUse(source.id, stype, held_by)
             replica = ConnectorReplica(source, allocator=_ENDPOINT_ALLOCATOR, key=key)
             _ENDPOINTS[key] = replica
+        _SERVED_BY[source_key(source.id)] = key
         _reap_on_exit()
     return replica
 
@@ -1978,9 +1984,11 @@ def await_serving(source_id: str, source_type: str, timeout: float) -> None:
         return
     from provisa.core.org_scope import source_key
 
-    replica = _ENDPOINTS.get(source_key(source_id))
-    if replica is None:
-        return
+    with _ENDPOINTS_LOCK:
+        key = _SERVED_BY.get(source_key(source_id))
+        if key is None:  # no server was started for the source: the engine's attach starts it
+            return
+        replica = _ENDPOINTS[key]
     deadline = time.monotonic() + timeout
     while True:
         try:
@@ -2116,6 +2124,7 @@ def stop_all_servers() -> None:
         replica.retire()
     _ENDPOINTS.clear()
     _ENDPOINT_USERS.clear()
+    _SERVED_BY.clear()
 
 
 def stop_org_servers(org_id: str) -> None:
@@ -2131,6 +2140,8 @@ def stop_org_servers(org_id: str) -> None:
                 if key in _ENDPOINTS:
                     mine.append(key)
         replicas = [_ENDPOINTS.pop(key) for key in mine]
+        for read_by in [sk for sk in _SERVED_BY if sk[0] == org_id]:
+            del _SERVED_BY[read_by]
     for replica in replicas:
         replica.retire()
 
@@ -2147,12 +2158,21 @@ def stop_endpoint(source_id: str) -> None:
     that was never re-scanned for its new format because the old server was still answering)."""
     from provisa.core.org_scope import source_key
 
+    read_by = source_key(source_id)
     with _ENDPOINTS_LOCK:
-        replica = _ENDPOINTS.pop(source_key(source_id), None)
-    if replica is not None:
-        # Retired, not closed: a caller still holding it (a start in flight, an index read)
-        # starts no server on it that nothing would ever stop (REQ-1824).
-        replica.retire()
+        key = _SERVED_BY.pop(read_by, None)
+        if key is None:  # no server was ever started for the source
+            return
+        users = _ENDPOINT_USERS.get(key)
+        if users is not None:  # a server several orgs share goes when the last of them stops
+            users.discard(read_by[0])
+            if users:
+                return
+            del _ENDPOINT_USERS[key]
+        replica = _ENDPOINTS.pop(key)
+    # Retired, not closed: a caller still holding it (a start in flight, an index read)
+    # starts no server on it that nothing would ever stop (REQ-1824).
+    replica.retire()
 
 
 @contextmanager
