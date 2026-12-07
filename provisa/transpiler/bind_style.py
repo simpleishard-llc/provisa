@@ -35,6 +35,7 @@ from dataclasses import dataclass, field
 from typing import Any, cast
 
 import sqlglot.expressions as exp
+import sqlglot.generator
 from sqlglot.dialects.dialect import Dialect
 from sqlglot.dialects.hive import Hive
 from sqlglot.dialects.trino import Trino
@@ -569,6 +570,22 @@ def _generator_class(base: type[Generator], percent: bool, colons: bool) -> type
 
         attributes["maybe_comment"] = maybe_comment
     return type(f"Bound{base.__name__}", (base,), attributes)
+
+
+def register_writer(
+    dialect: type[Dialect], node: type[exp.Expr], writer: Callable[..., str]
+) -> None:
+    """``node`` written by ``writer`` in ``dialect``. SQLGlot builds a generator class's dispatch
+    once, from its TRANSFORMS, the first time the class writes (``_DISPATCH_CACHE``), and
+    :func:`_generator_class` copies TRANSFORMS once per bound class: a writer set on TRANSFORMS
+    after either was built is never called. Both are dropped here, for the generator and every
+    class derived from it, and built again with the writer on their next write."""
+    generator = dialect.generator_class
+    generator.TRANSFORMS[node] = writer
+    cache = sqlglot.generator._DISPATCH_CACHE  # pyright: ignore[reportPrivateUsage]
+    for built in [cls for cls in cache if issubclass(cls, generator)]:
+        del cache[built]
+    _generator_class.cache_clear()
 
 
 def _writer_of(name: str, tree: exp.Expr) -> tuple[type[Generator], Dialect]:

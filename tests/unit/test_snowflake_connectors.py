@@ -55,13 +55,13 @@ def test_stage_and_external_table_ddl_stage_creds_and_validate():
         "credential": {"access_key_id": "AK", "secret_access_key": "SK", "endpoint": None},
     }
     stmts = stage_and_external_table_ddl("db", "sch", "orders", "stg", d)
-    joined = " | ".join(stmts)
+    joined = " | ".join(stmts)  # written by SQLGlot's Snowflake generator (REQ-913)
     assert 'CREATE STAGE IF NOT EXISTS "db"."sch"."stg"' in joined
-    assert "URL = 's3://b/dir/'" in joined  # file URI → directory as the stage URL
-    assert "AWS_KEY_ID = 'AK'" in joined and "AWS_SECRET_KEY = 'SK'" in joined
+    assert "URL='s3://b/dir/'" in joined  # file URI → directory as the stage URL
+    assert "AWS_KEY_ID='AK'" in joined and "AWS_SECRET_KEY='SK'" in joined
     assert 'CREATE OR REPLACE EXTERNAL TABLE "db"."sch"."orders"' in joined
-    assert "FILE_FORMAT = (TYPE = PARQUET)" in joined
-    assert "PATTERN = '.*orders.parquet'" in joined  # single-file → PATTERN match
+    assert "FILE_FORMAT=(TYPE=PARQUET)" in joined
+    assert "PATTERN='.*orders.parquet'" in joined  # single-file → PATTERN match
     assert stmts[-1].startswith("SELECT * FROM") and "LIMIT 1" in stmts[-1]  # validation probe
 
 
@@ -72,8 +72,8 @@ def test_stage_ddl_s3_compatible_endpoint():
         "credential": {"access_key_id": "AK", "secret_access_key": "SK", "endpoint": "https://r2"},
     }
     joined = " | ".join(stage_and_external_table_ddl("db", "sch", "t", "stg", d))
-    assert "ENDPOINT = 'r2'" in joined  # scheme stripped — Snowflake wants a bare host
-    assert "URL = 's3compat://b/data/'" in joined  # directory URI → no PATTERN, s3compat scheme
+    assert "ENDPOINT='r2'" in joined  # scheme stripped — Snowflake wants a bare host
+    assert "URL='s3compat://b/data/'" in joined  # directory URI → no PATTERN, s3compat scheme
 
 
 def test_stage_ddl_requires_location():

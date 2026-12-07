@@ -35,13 +35,17 @@ import zipfile
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from typing import Any, ClassVar
 
 import duckdb
+import sqlglot.expressions as exp
+from sqlglot.dialects.duckdb import DuckDB
 
 from provisa.core import engine_memory
 
 from provisa.federation.connector import Connector
 from provisa.federation.engine import build_duckdb_engine
+from provisa.transpiler import bind_style
 
 _log = logging.getLogger(__name__)
 
@@ -448,13 +452,40 @@ def _snowflake_driver() -> dict[str, str]:
 _EXTENSION_ENV: dict[str, Callable[[], dict[str, str]]] = {"snowflake": _snowflake_driver}
 
 
-def load_statement(extension: str) -> str:
-    """The statement that loads ``extension``: DuckDB 2.0 keeps a named repository's extension
-    under ``repositories/<repository>/`` and finds it only with ``LOAD <name> FROM <repository>``."""
-    repository = extension_repository(extension)
+class LoadExtension(exp.Expression):
+    """DuckDB's ``LOAD <extension> [FROM <repository>]`` (``this`` and ``repository``, identifier
+    nodes), which SQLGlot reads only as a Command."""
+
+    arg_types: ClassVar[dict[str, bool]] = {"this": True, "repository": False}
+
+
+def _load_extension_sql(self: Any, node: LoadExtension) -> str:  # noqa: ANN401 -- the generator
+    repository = node.args.get("repository")
+    written = f"LOAD {self.sql(node, 'this')}"
     if repository is not None:
-        return f"LOAD {extension} FROM {repository}"
-    return f"LOAD {extension}"
+        # REQ-913: writer -- DuckDB's LOAD, which SQLGlot reads only as a Command, written once at
+        # emission around its extension's and repository's identifier nodes.
+        written += f" FROM {self.sql(repository)}"
+    return written
+
+
+bind_style.register_writer(DuckDB, LoadExtension, _load_extension_sql)
+
+
+def load_node(extension: str) -> LoadExtension:
+    """The statement that loads ``extension``, as a node: DuckDB 2.0 keeps a named repository's
+    extension under ``repositories/<repository>/`` and finds it only with
+    ``LOAD <name> FROM <repository>``."""
+    repository = extension_repository(extension)
+    return LoadExtension(
+        this=exp.to_identifier(extension),
+        repository=None if repository is None else exp.to_identifier(repository),
+    )
+
+
+def load_statement(extension: str) -> str:
+    """:func:`load_node` written for DuckDB."""
+    return load_node(extension).sql("duckdb")
 
 
 #: How a source checkout stages the extensions Provisa builds patched (scripts/stage_duckdb_extensions.py
@@ -509,15 +540,13 @@ def load_staged(con: duckdb.DuckDBPyConnection, extension: str) -> bool:
     it does not know cannot be loaded from (a machine that never staged it)."""
     directory = extension_directory()
     if directory:
-        con.execute(f"SET extension_directory = '{directory}'")
-    statement = f"LOAD {extension}"
+        setting = exp.column("extension_directory").eq(exp.Literal.string(directory))
+        con.execute(exp.Set(expressions=[exp.SetItem(this=setting)]).sql("duckdb"))
     repository = extension_repository(extension)
-    if repository is not None:
-        if not repository_known(con, repository):
-            return False
-        statement += f" FROM {repository}"
+    if repository is not None and not repository_known(con, repository):
+        return False
     try:
-        con.execute(statement)
+        con.execute(load_statement(extension))
     except duckdb.IOException:
         return False
     return True

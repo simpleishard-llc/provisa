@@ -42,11 +42,10 @@ from __future__ import annotations
 from collections.abc import Callable, Collection, Iterable, Mapping
 from typing import TYPE_CHECKING, Any
 
-import sqlglot
 from sqlglot import exp
 
 from provisa.compiler.sql_types import key_list
-from provisa.compiler.view_expand import view_of, view_table
+from provisa.compiler.view_expand import parsed_view, view_of, view_table
 from provisa.core.read_refusal import ReadRefused
 
 if TYPE_CHECKING:
@@ -79,10 +78,6 @@ class ViewAwaitsRuleRebuild(ReadRefused):
             "inputs; this role can read it once that build has published"
         )
         self.params = {"view": view}
-
-
-def _parse(sql: str) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
-    return sqlglot.parse_one(sql, read="postgres")
 
 
 def _top_scope(node: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
@@ -118,7 +113,7 @@ def rule_inputs(definition: str, table_map: Mapping[str, int]) -> list[tuple[str
     else -- inside a derived table, a subquery, another view -- is none of these."""
     from provisa.compiler.naming import table_id_of  # noqa: PLC0415
 
-    select = _parse(definition)
+    select = parsed_view(definition)
     if not _projection(select):
         return []
     assert isinstance(select, exp.Select)  # _projection admits only a SELECT
@@ -186,7 +181,7 @@ def with_rule_inputs(definition: str, kept: Collection[tuple[str, int, str]]) ->
     :func:`rule_input` name: the statement a build lands."""
     if not kept:
         return definition
-    select = _parse(definition)
+    select = parsed_view(definition)
     assert isinstance(select, exp.Select)  # kept only for a projection (rule_inputs)
     for alias, _, column in kept:
         select = select.select(
@@ -269,7 +264,7 @@ class _Lineage:
                 elif not relation.db and relation.name in ctes:
                     scope.derived[alias] = ctes[relation.name]
                 elif (view := view_of(relation, self.views, self.view_names)) is not None:
-                    scope.derived[alias] = self.of_query(_parse(self.views[view]), {})
+                    scope.derived[alias] = self.of_query(parsed_view(self.views[view]), {})
                 elif (table_id := table_id_of(relation, self.table_map)) is not None:
                     scope.tables[alias] = table_id
             elif isinstance(relation, exp.Subquery):
@@ -285,7 +280,7 @@ class _Lineage:
         inputs: set[tuple[int, str]] = set()
         for table in command_table_arguments(call, command):
             if (view := view_of(table, self.views, self.view_names)) is not None:
-                for lineage in self.of_query(_parse(self.views[view]), {}).values():
+                for lineage in self.of_query(parsed_view(self.views[view]), {}).values():
                     inputs |= lineage
             elif (table_id := table_id_of(table, self.table_map)) is not None:
                 inputs |= {(table_id, column) for column in self.columns_of(table_id)}
@@ -367,7 +362,7 @@ def output_lineage(
     transform's outputs each from all of its inputs (REQ-2131); a code command's each from every
     column of the tables it is given (REQ-2249)."""
     lineage = _Lineage(table_map, columns_of, views, transforms, commands)
-    return lineage.of_query(_parse(definition), {})
+    return lineage.of_query(parsed_view(definition), {})
 
 
 def tables_read(
@@ -388,7 +383,7 @@ def tables_read(
     found: set[int] = set()
     pending, seen = [definition], set()
     while pending:
-        tables = list(_parse(pending.pop()).find_all(exp.Table))
+        tables = list(parsed_view(pending.pop()).find_all(exp.Table))
         while tables:
             table = tables.pop()
             if (command := _command_of(table, lowered)) is not None:
@@ -434,7 +429,7 @@ def command_inputs(
 
     lowered = {name.lower(): command for name, command in commands.items()}
     found: dict[int, str] = {}
-    for call in _parse(definition).find_all(exp.Table):
+    for call in parsed_view(definition).find_all(exp.Table):
         command = _command_of(call, lowered)
         if command is None:
             continue

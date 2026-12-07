@@ -32,6 +32,7 @@ pytestmark.append(pytest.mark.skipif(not _HAVE_CREDS, reason=f"not set: {unset(*
 
 from provisa.executor.pool import SourcePool  # noqa: E402
 from provisa.executor.result import is_arrow  # noqa: E402
+from tests.bound_statements import authored  # noqa: E402
 
 from tests.integration.live_teardown import run_name  # noqa: E402
 
@@ -112,7 +113,13 @@ async def test_snowflake_named_source_reads_through_source_pool(seeded):
     assert pool.has(_SID)
     assert pool.dialect_for(_SID) == "snowflake"
     driver = pool.get(_SID)
-    result = await driver.execute(f"SELECT id, name, price FROM {seeded} ORDER BY id")
+    # The test's own Snowflake SQL, written from its tree for the driver (REQ-913). Snowflake is
+    # written with every identifier quoted, so the names are spelled as Snowflake folded them.
+    result = await driver.execute(
+        authored(
+            f"SELECT ID, NAME, PRICE FROM {seeded} ORDER BY ID", "snowflake", driver.bind_style
+        )
+    )
     # REQ-2194: read through the connector's Arrow fetch, handed on as the Arrow table.
     assert is_arrow(result)
     assert result.column_names == ["ID", "NAME", "PRICE"]  # unquoted identifiers upper-cased
