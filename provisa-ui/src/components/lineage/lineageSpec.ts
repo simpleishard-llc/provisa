@@ -23,6 +23,7 @@ import type {
   GraphNodeSpec,
   GraphSpec,
 } from "../provisa-graph/model";
+import { GROUP_PAD, NODE_MAX_WIDTH, ellipsise, groupMinWidth } from "../provisa-graph/model";
 import type { NodeType } from "../provisa-graph/tokens";
 import type { EdgeWords, LineageBox, LineageLayoutModel, LineageRow, Role } from "./lineage-layout";
 import { edgeText } from "./lineage-layout";
@@ -59,6 +60,15 @@ function rowNotes(r: LineageRow, words: LineageWords, described: string | null):
     .join(" · ");
 }
 
+/** The widest a relation's title makes its box: the widest a field's box is, with the group's
+ *  padding. A longer title (a native box's source and operation, a replica's freshness) is cut with
+ *  an ellipsis; the hover card names it whole. */
+export const TITLE_MAX_WIDTH = NODE_MAX_WIDTH + 2 * GROUP_PAD;
+
+/** ``label`` as a group's title is drawn (uppercase, groupMinWidth), cut to TITLE_MAX_WIDTH. */
+export const boxTitle = (label: string) =>
+  ellipsise(label, TITLE_MAX_WIDTH, (t) => groupMinWidth(t.toUpperCase()));
+
 /** A native box's source, as its card says it: the source's type and the address it is read from. */
 const nativeText = (b: LineageBox) =>
   b.native ? [b.native.typeLabel, ...b.native.lines].join(" · ") : "";
@@ -84,9 +94,10 @@ export function lineageSpec(
     }
     groups.push({
       id: b.id,
-      label: b.label,
+      label: boxTitle(b.label),
       description: nativeText(b),
-      data: { relation: b.relation ?? "" },
+      // The hover card reads a name before the label (ProvisaGraph `said`): the title whole.
+      data: { relation: b.relation ?? "", name: b.label },
     });
     for (const r of b.rows) {
       const described = b.relation && describe ? describe(b.relation, r.label) : null;
