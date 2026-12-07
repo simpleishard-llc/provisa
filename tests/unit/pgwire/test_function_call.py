@@ -23,10 +23,15 @@ from provisa.pgwire.function_call import (
 )
 from provisa.security.rights import Capability
 from provisa.executor.result import QueryResult
+from tests.bound_statements import Binds
 
 
-class _FakePools:
+class _FakePools(Binds):
+    """A stand-in pool over a PostgreSQL source: it runs a statement written for its driver
+    (REQ-913), as ``SourcePool.execute`` does."""
+
     def __init__(self, result=None):
+        super().__init__("postgresql")
         self._result = result or QueryResult(
             rows=[(1, "ada")], column_names=["id", "name"], column_types=["integer", "text"]
         )
@@ -35,8 +40,8 @@ class _FakePools:
     def has(self, src_id):
         return True
 
-    async def execute(self, src_id, sql, params):
-        self.calls.append((src_id, sql, params))
+    async def execute(self, src_id, statement):
+        self.calls.append((src_id, statement.text, list(statement.values)))
         return self._result
 
 
@@ -151,7 +156,7 @@ async def test_maybe_invoke_routes_registered_call():
     assert qr.rows == [(1, "ada")]
     # The executor built the source-native call with the parsed arg.
     _src, sql, params = st.source_pools.calls[0]
-    assert sql == 'SELECT * FROM "public"."create_order"($1)'
+    assert sql == 'SELECT * FROM "public"."create_order"(%(p1)s)'
     assert params == [5]
 
 

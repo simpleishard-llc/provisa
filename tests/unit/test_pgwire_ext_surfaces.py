@@ -148,6 +148,14 @@ def test_ann_index_rejected_loudly(monkeypatch, am: str) -> None:
         rewrite_surface_operators(f"CREATE INDEX ON t USING {am} (emb vector_l2_ops)")
 
 
+def test_ann_method_read_on_the_index_not_the_text(monkeypatch) -> None:
+    # REQ-913: the index's USING access method is read on the tree; a string saying it is no index.
+    _enable(monkeypatch, "pgvector")
+    assert "USING hnsw" in rewrite_surface_operators("SELECT 'USING hnsw' AS note")
+    with pytest.raises(ValueError, match="does not create a hnsw index"):
+        rewrite_surface_operators("CREATE INDEX i ON t USING HNSW (emb)")
+
+
 def test_ann_access_methods_not_advertised() -> None:
     # pg_am must never gain ivfflat/hnsw — index acceleration is not implemented.
     from provisa.pgwire import catalog_populate

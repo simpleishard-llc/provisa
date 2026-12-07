@@ -30,13 +30,25 @@ from provisa.pgwire.generated_keys import (
     RETURNING,
     GeneratedKey,
     answered_lastval,
-    inserted_table,
-    returning_rewrite,
+    inserted_table_of,
+    returning_added,
 )
 from provisa.transpiler.bind_style import FORMAT
 from tests.bound_statements import authored, bound
 
 ID = (GeneratedColumn("id", 1),)
+
+
+def returning_rewrite(sql: str, columns: tuple[GeneratedColumn, ...]):
+    """The client's INSERT ``sql`` as the pipeline changes its tree (``returning_added``),
+    written, with how its result is read; None when it is left as it is."""
+    insert = sqlglot.parse_one(sql, read="postgres")
+    key = returning_added(insert, columns)
+    return None if key is None else (insert.sql(dialect="postgres"), key)
+
+
+def inserted_table(sql: str, dialect: str):
+    return inserted_table_of(sqlglot.parse_one(sql, read=dialect))
 
 
 def _returning(sql: str) -> list[str]:

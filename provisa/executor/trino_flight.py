@@ -243,8 +243,12 @@ def render_param(param: Any) -> str:
     if isinstance(param, datetime.date):
         return "DATE '%s'" % param.strftime("%Y-%m-%d")
     if isinstance(param, list):
+        # REQ-913: writer, a value's literal in EXECUTE IMMEDIATE's USING list, written once at
+        # the one render by the ExecuteImmediate writer node as the Trino client writes it
         return "ARRAY[%s]" % ",".join(map(render_param, param))
     if isinstance(param, tuple):
+        # REQ-913: writer, a value's literal in EXECUTE IMMEDIATE's USING list, written once at
+        # the one render by the ExecuteImmediate writer node as the Trino client writes it
         return "ROW(%s)" % ",".join(map(render_param, param))
     if isinstance(param, dict):
         keys = list(param.keys())

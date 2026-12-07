@@ -95,20 +95,6 @@ def _name(identifier: exp.Expr) -> str:
     return identifier.name if identifier.args.get("quoted") else identifier.name.lower()
 
 
-def _insert(sql: str, dialect: str) -> exp.Insert | None:
-    try:
-        tree = sqlglot.parse_one(sql, read=dialect)
-    except ParseError:
-        return None
-    return tree if isinstance(tree, exp.Insert) else None
-
-
-def inserted_table(sql: str, dialect: str) -> tuple[str | None, str] | None:
-    """The (schema, table) an INSERT writes, None for any other statement."""
-    insert = _insert(sql, dialect)
-    return None if insert is None else inserted_table_of(insert)
-
-
 def inserted_table_of(tree: exp.Expr) -> tuple[str | None, str] | None:
     """The (schema, table) the INSERT ``tree`` writes, None for any other statement."""
     if not isinstance(tree, exp.Insert):
@@ -174,25 +160,13 @@ def _generating(
     return (None, every) if every is not None else None
 
 
-def returning_rewrite(
-    sql: str, columns: tuple[GeneratedColumn, ...]
-) -> tuple[str, GeneratedKey] | None:
-    """A PostgreSQL INSERT written to return the ``columns`` it makes the source generate, after
-    what the client's own RETURNING asks for, and how its result is read; None when no row
-    generates one.
-
-    An INSERT with ON CONFLICT is not rewritten: the source draws a value for a row it then skips
-    or updates, which nothing it returns shows, so the session's value is left as it was."""
-    insert = _insert(sql, "postgres")
-    if insert is None:
-        return None
-    key = returning_added(insert, columns)
-    return None if key is None else (insert.sql(dialect="postgres"), key)
-
-
 def returning_added(insert: exp.Expr, columns: tuple[GeneratedColumn, ...]) -> GeneratedKey | None:
-    """:func:`returning_rewrite` on the INSERT tree ``insert``, changed in place: how its result
-    is read, or None (``insert`` unchanged) when it is no INSERT or no row generates one."""
+    """The PostgreSQL INSERT tree ``insert``, changed in place to return the ``columns`` it makes
+    the source generate, after what the client's own RETURNING asks for: how its result is read,
+    or None (``insert`` unchanged) when it is no INSERT or no row generates one.
+
+    An INSERT with ON CONFLICT is not changed: the source draws a value for a row it then skips
+    or updates, which nothing it returns shows, so the session's value is left as it was."""
     if not isinstance(insert, exp.Insert) or insert.args.get("conflict") is not None:
         return None
     generating = _generating(insert, columns)
@@ -221,6 +195,7 @@ def answered_lastval(sql: str, value: int) -> str | None:
     """``sql`` with each lastval() call answered by ``value``, the session's last generated
     value; None when it calls none. A call that is a whole select item keeps the column name
     PostgreSQL gives it."""
+    # REQ-913: walk-test, decides only whether the statement is parsed and walked for lastval()
     if _LASTVAL.search(sql) is None:
         return None
     try:

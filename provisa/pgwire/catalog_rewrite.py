@@ -40,7 +40,7 @@ from provisa.pgwire.catalog_server_answers import ANSWERED as SERVER_ANSWERED
 from provisa.pgwire.catalog_types import one_column_function
 from provisa.core.pg_error import from_engine
 from provisa.transpiler import function_macros
-from provisa.transpiler.metadata_oids import SYSTEM_SCHEMA_OIDS
+from provisa.pgcatalog_core.types import INFORMATION_SCHEMA_OID, PG_CATALOG_OID
 from provisa.transpiler.pg_functions import readable_tree, typed_calls_tree
 from provisa.transpiler.pg_literals import postgres_literals_tree
 from provisa.transpiler.pg_money import lowered_tree
@@ -463,11 +463,33 @@ def _element_type(to: exp.DataType) -> str | None:
     return name[1:] if name.startswith("_") else None
 
 
+#: An array literal's number element, as PostgreSQL's numeric input reads one.
+_NUMBER_ELEMENT = re.compile(r"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?")
+#: The words PostgreSQL's boolean input reads, for a bool[] literal's elements.
+_BOOLEAN_ELEMENTS = {
+    **dict.fromkeys(("t", "true", "y", "yes", "on"), True),
+    **dict.fromkeys(("f", "false", "n", "no", "off"), False),
+}
+
+
+def _array_element(text: str, element: str) -> exp.Expr:
+    """An element of a '{...}'::type[] literal of a type whose elements are not strings, as the
+    literal node it reads as: NULL, a number, or a boolean."""
+    if text.upper() == "NULL":
+        return exp.Null()
+    if _NUMBER_ELEMENT.fullmatch(text):
+        return exp.Literal.number(text.lstrip("+"))
+    said = text.lower()
+    if said in ("true", "false") or (element == "bool" and said in _BOOLEAN_ELEMENTS):
+        return exp.Boolean(this=_BOOLEAN_ELEMENTS[said])
+    raise PostgresError("22P02", f'invalid input syntax for type {element}: "{text}"')
+
+
 def _array_literal(text: str, element: str) -> exp.Expr:
     """A '{...}'::type[] literal as a list: its elements strings where the type's are."""
     elements = [e.strip() for e in text[1:-1].split(",") if e.strip()]
     if element not in _TEXT_ELEMENTS:
-        return exp.Array(expressions=[sqlglot.parse_one(e, read="postgres") for e in elements])
+        return exp.Array(expressions=[_array_element(e, element) for e in elements])
     written = [
         exp.Null() if e.strip('"').upper() == "NULL" else exp.Literal.string(e.strip('"'))
         for e in elements
@@ -783,7 +805,17 @@ def _rewrite_for_duckdb(sql: str, role_id: str, database: str) -> str:
                             expression=exp.cast(args[0].transform(_transform), "BIGINT"),
                         )
                     )
-                    .where(f"relkind IN ('r', 'p') AND relnamespace NOT IN {SYSTEM_SCHEMA_OIDS}")
+                    .where(
+                        exp.column("relkind").isin(exp.Literal.string("r"), exp.Literal.string("p"))
+                    )
+                    .where(
+                        exp.not_(
+                            exp.column("relnamespace").isin(
+                                exp.Literal.number(PG_CATALOG_OID),
+                                exp.Literal.number(INFORMATION_SCHEMA_OID),
+                            )
+                        )
+                    )
                 )
             if fn == "pg_get_indexdef" and len(args) >= 2:
                 return _index_column_name(
