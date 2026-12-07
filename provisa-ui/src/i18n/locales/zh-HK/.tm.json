@@ -12093,5 +12093,7 @@
   "zh-HK/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "zh-HK/yourData.json::yourData.rest": "REST",
   "zh-HK/yourData.json::yourData.sql": "SQL",
-  "zh-HK/yourData.json::yourData.title": "Your data"
+  "zh-HK/yourData.json::yourData.title": "Your data",
+  "zh-HK/provisaGraph.json::provisaGraph.includeParameterized": "Include parameterized tables",
+  "zh-HK/provisaGraph.json::provisaGraph.parameterizedHidden": "Parameterized tables hidden: {{n}}"
 }

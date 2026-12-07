@@ -31,6 +31,8 @@
     },
     "overCap": "Cette vue contient {{count}} nœuds, au-delà des {{cap}} que le graphe affiche. Sélectionnez moins de domaines ou utilisez le filtre.",
     "overCapDomains": "Sélectionner des domaines",
-    "overCapFilter": "Filtrer"
+    "overCapFilter": "Filtrer",
+    "includeParameterized": "Inclure les tables paramétrées",
+    "parameterizedHidden": "Tables paramétrées masquées : {{n}}"
   }
 }

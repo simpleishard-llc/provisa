@@ -31,6 +31,8 @@
     },
     "overCap": "Diese Ansicht enthält {{count}} Knoten, mehr als die {{cap}}, die das Diagramm zeichnet. Wählen Sie weniger Domänen aus oder verwenden Sie den Filter.",
     "overCapDomains": "Domänen auswählen",
-    "overCapFilter": "Filtern"
+    "overCapFilter": "Filtern",
+    "includeParameterized": "Parametrisierte Tabellen einbeziehen",
+    "parameterizedHidden": "Ausgeblendete parametrisierte Tabellen: {{n}}"
   }
 }

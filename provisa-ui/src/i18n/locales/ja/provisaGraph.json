@@ -31,6 +31,8 @@
     },
     "overCap": "このビューには {{count}} 個のノードがあり、グラフが描画できる {{cap}} 個を超えています。ドメインを減らすか、フィルターを使用してください。",
     "overCapDomains": "ドメインを選択",
-    "overCapFilter": "フィルター"
+    "overCapFilter": "フィルター",
+    "includeParameterized": "パラメーター付きテーブルを含める",
+    "parameterizedHidden": "非表示のパラメーター付きテーブル: {{n}}"
   }
 }

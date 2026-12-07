@@ -24,6 +24,9 @@ import { Link, useNavigate } from "react-router-dom";
 import { SummaryMultiSelect } from "./SummaryMultiSelect";
 import { GRAPH_NODE_CAPS } from "../provisa-graph/cap";
 import { OverCapHint } from "../provisa-graph/OverCapHint";
+import { useWithoutParameterized } from "./useWithoutParameterized";
+import { HopsControl } from "./HopsControl";
+import { depthOf, depthValue } from "./hops";
 import { useDomainFilter } from "../../context/DomainFilterContext";
 import { AttractionSlider } from "../../pages/tables/profile3d/Attraction";
 import { ATTRACTION_MAX, ATTRACTION_MIN } from "../../pages/tables/profile3d/attractionState";
@@ -98,15 +101,8 @@ const NOT_IN_2D: ReadonlySet<LayerId> = new Set(["related", "lineage"]);
  * while chosen though the opening read, nearer the focus, found nothing in them. */
 const GROUNDING: ReadonlySet<LayerId> = new Set(["columns", "data"]);
 
-/** The depths a focus can be read to, in steps between terms; Infinity is All, the connected part
- * to its end (REQ-2174, amended 2026-11-12). */
-const DEPTHS = [1, 2, 3, 4, Infinity];
-
-/** A depth as the control and the remembered scope hold it: All as "all". */
 /** A term's node id's prefix (ontologyData.termNode). */
 const TERM_NODE = termNode(0).slice(0, -1);
-const depthValue = (d: number) => (d === Infinity ? "all" : String(d));
-const depthOf = (v: string) => (v === "all" ? Infinity : Number(v));
 
 export function GraphExplorer({
   data,
@@ -466,6 +462,8 @@ export function GraphExplorer({
       ),
     [focusKey, queryOwnFocus],
   );
+  // REQ-2174 (amended 2026-12-05): parameterized tables are drawn on asking, a centre always.
+  const params = useWithoutParameterized(data, [...filters.focus, ...stated], testId);
   const shown = useMemo(() => {
     // The page's search, when it drives the focus: what it matches, by title or definition.
     const items = search === undefined ? null : searchItems(search);
@@ -492,7 +490,7 @@ export function GraphExplorer({
         ? { domains: [], edgeTypes: [], hiddenStatuses: [], tags: narrowed.tags, sensitivities: [] }
         : narrowed),
     };
-    const all = visibleGraph(data, on, narrowing, expanded, reachScope);
+    const all = visibleGraph(params.graph, on, narrowing, expanded, reachScope);
     // Lateral term edges are drawn on asking; they never place a node.
     const g = lateral
       ? all
@@ -512,6 +510,7 @@ export function GraphExplorer({
     return { nodes, edges: g.edges.filter((e) => kept.has(e.a) && kept.has(e.b)) };
   }, [
     data,
+    params.graph,
     on,
     filters,
     narrowed,
@@ -643,22 +642,7 @@ export function GraphExplorer({
     ? t("graph3d.hopsFrom", { focus: focusNode.label })
     : t("graph3d.hopsFromMatches");
   const depthControl = hasFocus && (
-    <Group gap={4} wrap="nowrap">
-      <Text size="xs" c="dimmed" data-testid={`${testId}-depth-label`}>
-        {hopsLabel}
-      </Text>
-      <SegmentedControl
-        size="xs"
-        value={depthValue(depth)}
-        onChange={(v) => setDepth(depthOf(v))}
-        data={DEPTHS.map((d) => ({
-          value: depthValue(d),
-          label: d === Infinity ? t("graph3d.hopsAll") : String(d),
-        }))}
-        aria-label={hopsLabel}
-        data-testid={`${testId}-depth`}
-      />
-    </Group>
+    <HopsControl testId={testId} label={hopsLabel} depth={depth} onChange={setDepth} />
   );
   // REQ-2174 (amended 2026-11-07): the tables related to those drawn, one step; the 3D view's.
   const relatedControl = !flat && offered.has("related") && (
@@ -760,6 +744,7 @@ export function GraphExplorer({
       <div className="g3d-panel" data-testid={testId}>
         <Group justify="flex-end" gap="xs" className="g3d-panel-bar">
           {depthControl}
+          {params.control}
           {relatedControl}
           <DimensionToggle flat={flat} onChange={setFlat} testId={testId} />
           {onExpand && <ExpandButton onClick={onExpand} testId={`${testId}-expand`} />}
@@ -781,6 +766,7 @@ export function GraphExplorer({
         />
         {!entityMap && <DimensionToggle flat={flat} onChange={setFlat} testId={testId} />}
         {depthControl}
+        {params.control}
         {restControl}
         {relatedControl}
         {/* A 2D graph is a lane diagram: it has one layout, no floor, never turns, and draws no

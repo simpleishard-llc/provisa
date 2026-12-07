@@ -71,6 +71,8 @@ const NOT_A_FORM: Readonly<Record<string, string>> = {
   "components/graph/GraphSidebar.tsx": "renaming a favourite in place in the sidebar list",
   "components/EditorTabStrip.tsx": "renaming an editor tab in place in the tab strip",
   "components/provisa-graph/GraphOptionsBar.tsx": "a graph's options row above its canvas",
+  "components/provisa-graph/ParameterizedToggle.tsx":
+    "the Include parameterized tables tick in a graph's control row, applied on its click",
   "components/sql-modeling/JoinCanvas.tsx": "a join picker on the modeling canvas",
   "components/SqlModelingModal.tsx": "the toolbar of the modeling workbench",
   "pages/sql/ColumnFilterMenu.tsx": "the filter popover of a result column",

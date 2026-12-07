@@ -31,6 +31,8 @@
     },
     "overCap": "此视图包含 {{count}} 个节点，超过图可绘制的 {{cap}} 个。请选择更少的域，或使用筛选。",
     "overCapDomains": "选择域",
-    "overCapFilter": "筛选"
+    "overCapFilter": "筛选",
+    "includeParameterized": "包含参数化表",
+    "parameterizedHidden": "已隐藏的参数化表：{{n}}"
   }
 }

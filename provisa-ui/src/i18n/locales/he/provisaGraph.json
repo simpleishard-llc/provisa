@@ -31,6 +31,8 @@
     },
     "overCap": "התצוגה כוללת {{count}} צמתים, יותר מ-{{cap}} שהגרף מצייר. בחרו פחות דומיינים, או השתמשו בסינון.",
     "overCapDomains": "בחירת דומיינים",
-    "overCapFilter": "סינון"
+    "overCapFilter": "סינון",
+    "includeParameterized": "לכלול טבלאות עם פרמטרים",
+    "parameterizedHidden": "טבלאות עם פרמטרים מוסתרות: {{n}}"
   }
 }
