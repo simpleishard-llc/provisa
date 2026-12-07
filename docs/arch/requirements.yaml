@@ -1562,7 +1562,7 @@
     (ROW_NUMBER, RANK, DENSE_RANK and the like) computed over rows already joined by registered equalities
     is not a match between those tables, and the guard lets it through, as in picking the latest row per
     group with WHERE n = 1. A condition comparing columns of two joined tables other than by a registered
-    equality (a.x <> b.y, a.x < b.y) is still refused (maintainer 2026-11-07).'
+    equality (a.x <> b.y, a.x < b.y) is still refused (maintainer 2026-11-07). (Amended 2026-12-07, maintainer: A WALK THAT REACHES NOTHING ANSWERS) A Cypher variable-length walk between two nodes whose label no relationship reaches (an ontology Class, or any label with no registered relationship) is answered, not refused: it returns no rows, as two nodes with nothing joining them do. V002 still refuses a join that names tables with no approved condition; it does not apply to a walk the compiler cannot extend because no relationship type reaches its labels.'
   use_case: V002 enforces approved navigation paths so joins between sensitive tables require explicit
     steward registration and approval, providing an audit surface for cross-table data access.
   code:
