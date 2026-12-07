@@ -291,6 +291,54 @@ def _on_domain_bases(annotate):  # REQ-2204
     return annotator
 
 
+#: The inputs PostgreSQL resolves to one type (parse_coerce.c select_common_type) for each
+#: conditional expression: the arguments sqlglot's own annotators coerce.
+_CONDITIONAL_INPUTS = {
+    exp.Coalesce: lambda e: [e.this, *e.expressions],
+    exp.Nullif: lambda e: [e.this, e.expression],
+    exp.Case: lambda e: [i.args["true"] for i in e.args["ifs"]] + [e.args.get("default")],
+    exp.If: lambda e: [e.args.get("true"), e.args.get("false")],
+}
+
+
+def _untyped(node: exp.Expr | None) -> bool:
+    """An input PostgreSQL types by the others: absent, NULL, or a string literal (unknown)."""
+    return (
+        node is None
+        or isinstance(node, exp.Null)
+        or (isinstance(node, exp.Literal) and node.is_string)
+    )
+
+
+def _user_type_of(inputs: list) -> exp.DataType | None:
+    """The user-defined type (``"char"``, a domain) every typed input has, which the untyped
+    inputs take, as select_common_type resolves them; None where the inputs are not so."""
+    typed = [node.type for node in inputs if not _untyped(node)]
+    if not typed or any(
+        t is None or t.this != exp.DataType.Type.USERDEFINED or t.args.get("kind") is None
+        for t in typed
+    ):
+        return None
+    if len({pg_type_name(t) for t in typed}) != 1:
+        return None
+    return typed[0]
+
+
+def _keeping_user_types(annotate, inputs):
+    """A conditional expression's annotation that keeps a user-defined type's name: sqlglot's
+    coercion (``_maybe_coerce``) answers a user-defined type by its enum alone, so
+    ``nullif(a.attidentity, '')`` (pgjdbc's getColumns, REQ-883) lost the name "char"."""
+
+    def annotator(annotator_, expression: exp.Expr) -> exp.Expr:
+        user_type = _user_type_of(inputs(expression))
+        if user_type is None:
+            return annotate(annotator_, expression)
+        annotator_._set_type(expression, user_type.copy())
+        return expression
+
+    return annotator
+
+
 @functools.cache
 def _expression_metadata() -> dict:
     from sqlglot.dialects.postgres import Postgres
@@ -298,6 +346,10 @@ def _expression_metadata() -> dict:
     metadata = {**Postgres.EXPRESSION_METADATA, exp.Div: {"annotator": _integer_division}}
     for op in (exp.Add, exp.Sub, exp.Mul, exp.Div, exp.Mod):
         metadata[op] = {"annotator": _on_domain_bases(metadata[op]["annotator"])}
+    for conditional, inputs in _CONDITIONAL_INPUTS.items():
+        metadata[conditional] = {
+            "annotator": _keeping_user_types(metadata[conditional]["annotator"], inputs)
+        }
     return metadata
 
 
