@@ -3442,16 +3442,22 @@ async def route_governed(
 
     # REQ-1882: both stages are sqlglot-parse-based regex/AST rewrite work; off-load the combined
     # call (see _off_loop's own docstring).
-    _physical = (
-        await _kept_lowering(
-            governed.memo,
-            # REQ-913: lowered on a copy of the governed tree.
-            lambda: lowered_to_catalog_physical(governed.tree.copy(), ctx),
-        )
-    ).copy()  # REQ-913: the stages below change it in place; the kept lowering never changes
+    _physical = await _kept_lowering(
+        governed.memo,
+        # REQ-913: lowered on a copy of the governed tree.
+        lambda: lowered_to_catalog_physical(governed.tree.copy(), ctx),
+    )
+    # REQ-913, REQ-1877: the kept lowering is never changed. Each stage below that changes the
+    # tree it is handed is handed a copy the first time one would change it (``_physical is
+    # _kept`` until then); a repeat no stage changes reads the kept tree, its kept text, and
+    # copies nothing -- as the compiled path (_route_compiled) does.
+    _kept = _physical
     # REQ-1986: the one step that binds the statement's parameters -- each read's calls, by
     # equality, IN, OR or a join on the parameter; every other condition on one refused.
     # REQ-2031: a table kept for good is read from its landed rows, a parameter filtering them.
+    # It changes a statement that names a parameter column, in place.
+    if _kept_binds(governed.memo):
+        _physical = _physical.copy()
     _bound = await bind_statement(
         _physical,
         embedded_params,
@@ -3488,6 +3494,7 @@ async def route_governed(
         steward_hint=route_hint,
         read_args=_read_args,
         building=building,
+        kept_shape=_kept_lowering_text(governed.memo) if _physical is _kept else None,
     )
     # REQ-1910: the sources are known now — a window opened on one of them covers this request.
     await extend_trace_scope_to_sources(state, role_id, frozenset(_sources))
@@ -3708,9 +3715,12 @@ async def route_governed(
 
     await _await_source_servers(decision, _sources, state)
     if decision.route == Route.ENGINE:
-        from provisa.api.data.materialization import land_direct_reads
+        from provisa.api.data.materialization import land_direct_reads, tables_landed_direct
 
-        # REQ-2100: a code source's own statement the engine runs after all is landed for it.
+        # REQ-2100: a code source's own statement the engine runs after all is landed for it,
+        # in place.
+        if _qualified is _kept and tables_landed_direct(state, _table_ids, _qualified):
+            _qualified = _qualified.copy()
         _qualified, exec_params = await land_direct_reads(
             _qualified, exec_params, state, _table_ids
         )
@@ -3719,9 +3729,13 @@ async def route_governed(
         # answered here, BEFORE the unknown-catalog check and transpile (mv/view_read.py). Same
         # stage the compiled path runs (_route_compiled). _qualified is catalog-physical; a view
         # ref is source-less so it survives the rewrites unchanged and still matches its key.
-        if _view_map:
+        # A view the statement does not reference is answered by none of the view stages: they
+        # change only a reference to a view (read_views_at, answered_views).
+        if _view_map and _kept_refs_view(governed.memo, governed.tree, _view_map, gov_ctx):
             from provisa.mv.view_read import answered_views, read_views_at
 
+            if _qualified is _kept:
+                _qualified = _qualified.copy()
             # REQ-1163: a bitemporal view reference that says its own time is read at it; the
             # rest at the request's.
             _qualified = read_views_at(_qualified, state, _travel)
@@ -3734,18 +3748,30 @@ async def route_governed(
             _qualified = lowered_to_catalog_physical(_view_tree, ctx)
         # REQ-2109: a table updated in place is read from its version log under as_of.
         from provisa.mv.bitemporal_capture import read_logs
+        from provisa.mv.time_travel import as_travel, read_snapshots
 
-        _qualified = read_logs(_qualified, state, ctx, _travel)
-        # REQ-372: an Iceberg or Delta table read at a recorded time reads that snapshot.
-        from provisa.mv.time_travel import read_snapshots
-
-        _qualified = read_snapshots(_qualified, ctx, _travel)
+        # Both change a statement only for a request that reads other than current state.
+        if as_travel(_travel).travels():
+            if _qualified is _kept:
+                _qualified = _qualified.copy()
+            _qualified = read_logs(_qualified, state, ctx, _travel)
+            # REQ-372: an Iceberg or Delta table read at a recorded time reads that snapshot.
+            _qualified = read_snapshots(_qualified, ctx, _travel)
 
         # The routed statement written once: the key its physical tree is kept under, and the
-        # stage EXPLAIN reports. The physical tree is derived from the tree itself.
-        _routed_sql = _qualified.sql(dialect="postgres")
+        # stage EXPLAIN reports -- the kept lowering's kept text when no stage changed it. The
+        # physical tree is derived from the tree itself; _engine_physical changes the tree it is
+        # handed, so the kept lowering is handed as a copy (REQ-913).
+        _unchanged = _qualified is _kept
+        _routed_sql = (
+            _kept_lowering_text(governed.memo) if _unchanged else _qualified.sql(dialect="postgres")
+        )
+        _routed = _qualified
         physical_tree, physical_sql = await _kept_physical(
-            governed.memo, _routed_sql, state, lambda: _engine_physical(_qualified)
+            governed.memo,
+            _routed_sql,
+            state,
+            lambda: _engine_physical(_routed.copy() if _unchanged else _routed),
         )
         _stages = None
         if explain is not None:
@@ -3868,12 +3894,16 @@ async def route_governed(
         _direct, sql_to_run = _kept_direct
 
         async def _engine_landing() -> Any:
-            # Derived only when the probe lands it: the key its physical tree is kept under.
+            # Derived only when the probe lands it: the key its physical tree is kept under. The
+            # kept lowering (unchanged by routing) is keyed by its kept text and handed as a copy.
+            _unchanged = _qualified is _kept
             landing, _ = await _kept_physical(
                 governed.memo,
-                _qualified.sql(dialect="postgres"),
+                _kept_lowering_text(governed.memo)
+                if _unchanged
+                else _qualified.sql(dialect="postgres"),
                 state,
-                lambda: _engine_physical(_qualified),
+                lambda: _engine_physical(_qualified.copy() if _unchanged else _qualified),
             )
             return landing
 
