@@ -24,7 +24,7 @@ This module holds the engine parties and the one place the target for a store is
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from provisa.core import request_deadline
 from provisa.federation.data_replicator import (
@@ -38,6 +38,9 @@ from provisa.federation.data_replicator import (
 )
 from provisa.federation.replica_address import ReplicaAddress
 from provisa.federation.replica_target import PostgresStoreTarget
+
+if TYPE_CHECKING:
+    import sqlglot.expressions as exp
 
 _NO_COPY = EngineCaps(reaches_source=False, runs=frozenset())
 
@@ -76,16 +79,16 @@ class PgStatementCopy:
         *,
         address: ReplicaAddress,
         columns: list[tuple[str, str]],
-        projection: str = "*",
-        where: str = "",
+        projection: list[exp.Expr],
+        where: exp.Expr | None,
     ) -> None:
         self._backend = backend
         self._state = state
         self._source = merged_source
         self._address = address
         self._columns = columns
-        self._projection = projection
-        self._where = where  # REQ-2062: the table's landing filter, " WHERE ..." or ""
+        self._projection = projection  # the select list, nodes (``*`` reads the columns by name)
+        self._where = where  # REQ-2062: the table's landing filter as a tree, or None
 
     async def copy(self, prior_hash: str | None) -> BuildOutcome:
         import asyncio
@@ -99,6 +102,7 @@ class PgStatementCopy:
         )
 
     def _copy(self, prior_hash: str | None) -> tuple[int, str, bool]:
+        from provisa.federation.pg_quoting import pg_table
         from provisa.federation.replica_target import pg_statement_copy
 
         runtime = self._backend._runtime_for(self._state)
@@ -112,12 +116,9 @@ class PgStatementCopy:
         try:
             cur = con.cursor()
             runtime._ensure_foreign_table(cur, details, self._source.table_name)
-            local, name = details["local_schema"], self._source.table_name
             return pg_statement_copy(
                 cur,
-                source_relation='"{}"."{}"'.format(
-                    local.replace('"', '""'), name.replace('"', '""')
-                ),
+                source_relation=pg_table(details["local_schema"], self._source.table_name),
                 schema=self._address.schema,
                 table=self._address.table,
                 columns=self._columns,

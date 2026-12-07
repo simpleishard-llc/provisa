@@ -125,6 +125,8 @@ async def test_the_engine_reads_only_the_rows_that_pass_it():
 
 def test_postgres_copies_only_the_rows_that_pass_it(monkeypatch):
     from provisa.federation import replica_guard
+    from provisa.core.landing_filter import predicate
+    from provisa.federation.pg_quoting import pg_table
     from provisa.federation.replica_target import pg_statement_copy
 
     # The store's own check that the target is an ordinary table; a fake cursor has no catalog.
@@ -144,12 +146,12 @@ def test_postgres_copies_only_the_rows_that_pass_it(monkeypatch):
 
     pg_statement_copy(
         _Cursor(),
-        source_relation='"govdata_fdw"."vulnerabilities"',
+        source_relation=pg_table("govdata_fdw", "vulnerabilities"),
         schema="org_x_replicas",
         table="govdata__cyber_vuln__vulnerabilities",
         columns=[(c, "text") for c in _COLS],
         prior_hash=None,
-        where=where(_table("cvss >= 9"), lambda: "postgres"),
+        where=predicate(_table("cvss >= 9")),
     )
     (insert,) = [s for s in statements if s.startswith("INSERT INTO")]
     assert insert.endswith('FROM "govdata_fdw"."vulnerabilities" WHERE "cvss" >= 9')

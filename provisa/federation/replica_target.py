@@ -29,7 +29,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 import pyarrow as pa
 import sqlglot.expressions as exp
@@ -41,6 +41,9 @@ from provisa.federation.sql_nodes import columns as column_nodes
 from provisa.transpiler.form_templates import fill
 from provisa.federation.sql_nodes import drop_table
 from provisa.federation.sql_nodes import schema as schema_node
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 log = logging.getLogger(__name__)
 
@@ -1022,21 +1025,21 @@ _CONTENT_HASH = (
 def pg_statement_copy(
     cur: Any,
     *,
-    source_relation: str,
+    source_relation: exp.Table,
     schema: str,
     table: str,
     columns: list[tuple[str, str]],
     prior_hash: str | None,
-    projection: str = "*",
-    where: str = "",
+    projection: "Sequence[exp.Expr]" = (exp.Star(),),
+    where: exp.Expr | None = None,
 ) -> tuple[int, str, bool]:
     """Build the replica ``schema.table`` from ``source_relation`` as PostgreSQL's own statements,
     in one transaction on ``cur``'s connection: fill a build table with ``INSERT ... SELECT``,
     hash its content, and swap it in — unless the hash equals ``prior_hash``, in which case the
     transaction is rolled back and the replica left as it was. No row leaves the server.
 
-    ``source_relation`` is the already-quoted relation the engine reads the source through (its
-    postgres_fdw foreign table). Returns ``(rows copied, content hash, changed)``.
+    ``source_relation`` is the relation the engine reads the source through (its postgres_fdw
+    foreign table), a table node. Returns ``(rows copied, content hash, changed)``.
 
     The content hash is computed by the server: each row's md5 over its text form, the two
     halves summed, with the row count. Summing does not depend on order. It is the same kind
@@ -1044,17 +1047,28 @@ def pg_statement_copy(
     of a row, the other Provisa's — so it is prefixed and only ever compared with the hash of
     this replica's previous engine-side build.
 
-    ``where`` is the table's landing filter (REQ-2062), `` WHERE ...``, or ``""``.
-    ``projection`` is the select list over ``source_relation`` when it is not the columns by
-    name: a natively array, struct or map column read as the JSON PostgreSQL produces
-    (REQ-1965)."""
+    ``where`` is the table's landing filter (REQ-2062) as a predicate tree, or None.
+    ``projection`` is the select list over ``source_relation`` (nodes) when it is not ``*``: a
+    natively array, struct or map column read as the JSON PostgreSQL produces (REQ-1965). The
+    INSERT ... SELECT is built as one tree and written once for PostgreSQL (REQ-913)."""
     from provisa.federation.replica_guard import require_pg_replica_table, require_replicas_schema
 
     require_replicas_schema(schema, table, action="build the replica at")
     build = build_table_name(table)
     ddl, _ = _pg_build_ddl(schema, build, columns)
-    names = ", ".join(_q(name) for name, _ in columns)
-    target = f"{_q(schema)}.{_q(build)}"
+    names = [name for name, _ in columns]
+    # ``*`` reads the columns by name, in the build table's order.
+    by_name = len(projection) == 1 and isinstance(projection[0], exp.Star)
+    selected = column_nodes(names) if by_name else [node.copy() for node in projection]
+    read = exp.select(*selected).from_(source_relation.copy())
+    if where is not None:
+        # Every name in the filter quoted: a column named as a keyword of PostgreSQL's SQL is read
+        # as that keyword unquoted (core.landing_filter), and each is a column's own name.
+        filtered = where.copy()
+        for name in filtered.find_all(exp.Identifier):
+            name.set("quoted", True)
+        read = read.where(filtered)
+    fill_build = exp.Insert(this=schema_node(pg_table(schema, build), names), expression=read)
     vectors = vector_columns(columns)
     cur.execute("BEGIN")
     try:
@@ -1064,10 +1078,7 @@ def pg_statement_copy(
         require_pg_replica_table(cur, schema, table, action="build the replica at")
         cur.execute(_pg_drop(schema, build))
         cur.execute(ddl)
-        selected = names if projection == "*" else projection
-        cur.execute(
-            f"INSERT INTO {target} ({names}) SELECT {selected} FROM {source_relation}{where}"
-        )
+        cur.execute(fill_build.sql("postgres"))
         copied = cur.rowcount
         hashed = fill(
             _CONTENT_HASH,
