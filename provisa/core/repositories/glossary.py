@@ -28,7 +28,7 @@ both (``core.glossary.agent_view``).
 
 from provisa.core import model_change, model_uri
 from provisa.core.model_row_rules import as_delete
-from provisa.core.class_identifiers import table_identifiers
+from provisa.core.class_identifiers import projected_keys, table_identifiers
 from provisa.core.ontology_exclusion import excluded_columns
 from collections.abc import Collection
 from typing import TYPE_CHECKING, Any
@@ -463,13 +463,30 @@ async def inferred_key(conn: "Connection", table_id: int) -> tuple[str, int] | N
     return column, rank
 
 
+async def _projected_primary(conn: "Connection", table_id: int) -> set[str]:
+    """REQ-2141 (amended 2026-12-07, PROJECTIONS AND DEMO GROUNDING): the columns of view
+    ``table_id`` projecting the whole key of the table it reads unchanged (:func:`projected_keys`),
+    the view's own key derived from its lineage; empty when the view projects no whole key."""
+    projected = await projected_keys(conn, table_id)
+    if not projected:
+        return set()
+    [source] = {s for s, _ in projected.values()}  # a projecting view reads one table
+    key = await table_key(conn, source)
+    if not key or not key <= {c for _, c in projected.values()}:
+        return set()
+    return {output for output, (_, column) in projected.items() if column in key}
+
+
 async def table_key(conn: "Connection", table_id: int) -> set[str]:
-    """The table's own key columns: its declared primary key, else its inferred key (REQ-2141);
-    empty for a table with neither. REQ-2281 (amended 2026-12-02): what locates an entity
-    source's rows."""
+    """The table's own key columns: its declared primary key, else the key a view projects
+    unchanged (:func:`_projected_primary`), else its inferred key (REQ-2141); empty for a table
+    with none. REQ-2281 (amended 2026-12-02): what locates an entity source's rows."""
     declared = await _primary_keys(conn, table_id)
     if declared:
         return declared
+    projected = await _projected_primary(conn, table_id)
+    if projected:
+        return projected
     key = await inferred_key(conn, table_id)
     return set() if key is None else {key[0]}
 
@@ -492,6 +509,13 @@ async def _key_targets(
     own = await class_of(table_id)
     if own is not None:
         out = dict.fromkeys(await table_identifiers(conn, table_id), own)
+    # REQ-2141 (amended 2026-12-07, PROJECTIONS AND DEMO GROUNDING): a view's column projecting
+    # the key of the table it reads unchanged is that table's key, a reference to its rows, so it
+    # is on that table's Class, as a foreign key is: the view is another definition table of it.
+    for col, (source, _) in (await projected_keys(conn, table_id)).items():
+        parent = await class_of(source)
+        if parent is not None:
+            out[col] = parent
     for col, target in (await _references(conn, table_id)).items():
         parent = await class_of(target)
         if parent is not None:
@@ -848,6 +872,17 @@ async def rehome_keys(
         for c in columns
         if (found := key_word(c.alias or c.column_name)) is not None and found.concept in concepts
     }
+    # REQ-2141 (amended 2026-12-07, PROJECTIONS AND DEMO GROUNDING): and every view projecting
+    # the key of one of them, whose projected key is on that table's Class.
+    views = (
+        await conn.execute_core(
+            select(registered_tables.c.id).where(registered_tables.c.view_sql.is_not(None))
+        )
+    ).fetchall()
+    for view in views:
+        projected = await projected_keys(conn, view.id)
+        if any(source in table_ids for source, _ in projected.values()):
+            tables.add(view.id)
     # REQ-2141: a relationship keys its target (relationship.upsert marks the target column the
     # primary key), so a table its first sync found unkeyed -- employees, keyed only by
     # assignments.employee_id -- derives its draft Class here, as its sync would have.
@@ -3064,7 +3099,7 @@ async def class_tables(conn: "Connection", term_id: int) -> list[dict]:
     }
     out = []
     for r in tables:
-        keyed = r.id in declared or await inferred_key(conn, r.id) is not None
+        keyed = r.id in declared or bool(await table_key(conn, r.id))
         blocking = []
         if keyed and held:
             targets = dict(base)
