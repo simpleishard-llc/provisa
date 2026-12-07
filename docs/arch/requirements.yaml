@@ -90623,7 +90623,9 @@ Then each unrestricted column appears as a ridge with its quantile marks and nul
     points at. The referenced column is a key of its table: its primary key, an alternate key when the
     source declares it unique, and otherwise, when its uniqueness is not reliable, a soft identifier carrying
     the identifier tag. A one-to-many relationship marks its target column the foreign key and its source
-    column the key.' email columns
+    column the key. A table has one primary key, several columns only when it is composite; a relationship never
+    makes its referenced column a primary key of a table that has one, so pets.name, referenced while
+    pets.id is the primary key, is an alternate key or carries the identifier tag.' email columns
     When the curator opens the Ontology page
     Then Customer shows the Class badge, Email the Property badge and Party the Concept badge
     When Customer also grounds billing.accounts and no relationship between the two is marked same entity
