@@ -27,6 +27,7 @@ from buenavista.postgres import BVTYPE_TO_OID
 
 from provisa.pgwire.server import _describe_casts, _sql_type_to_bvtype
 from provisa.transpiler.transpile import transpile, transpile_to_trino
+from provisa.pgwire.client_statement import ClientStatement
 
 
 def _array_text_casts(sql: str, dialect: str) -> list[exp.Cast]:
@@ -263,7 +264,7 @@ def test_a_trino_array_type_is_sent_as_postgresqls(served, oid):
 def _described(sql: str, served: str) -> tuple[BVType, int | None]:
     types = [_sql_type_to_bvtype(served)]
     oids: list[int | None] = [None]
-    _describe_casts(sql, types, oids, [-1], [], [served])
+    _describe_casts(ClientStatement(sql), types, oids, [-1], [], [served])
     return types[0], oids[0]
 
 

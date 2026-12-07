@@ -19,6 +19,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from provisa.pgwire.catalog import answer, classify
+from provisa.pgwire.client_statement import ClientStatement
 
 
 @dataclass
@@ -63,47 +64,47 @@ def _make_state(tables: dict, col_types: dict) -> Any:
 
 class TestClassify:
     def test_set_intercepted(self):
-        assert classify("SET search_path TO public") == "INTERCEPT"
+        assert classify(ClientStatement("SET search_path TO public")) == "INTERCEPT"
 
     def test_set_case_insensitive(self):
-        assert classify("set client_encoding = 'UTF8'") == "INTERCEPT"
+        assert classify(ClientStatement("set client_encoding = 'UTF8'")) == "INTERCEPT"
 
     def test_show_intercepted(self):
-        assert classify("SHOW server_version") == "INTERCEPT"
+        assert classify(ClientStatement("SHOW server_version")) == "INTERCEPT"
 
     def test_begin_intercepted(self):
-        assert classify("BEGIN") == "INTERCEPT"
+        assert classify(ClientStatement("BEGIN")) == "INTERCEPT"
 
     def test_commit_intercepted(self):
-        assert classify("COMMIT") == "INTERCEPT"
+        assert classify(ClientStatement("COMMIT")) == "INTERCEPT"
 
     def test_rollback_intercepted(self):
-        assert classify("ROLLBACK") == "INTERCEPT"
+        assert classify(ClientStatement("ROLLBACK")) == "INTERCEPT"
 
     def test_information_schema_intercepted(self):
-        assert classify("SELECT * FROM information_schema.tables") == "INTERCEPT"
+        assert classify(ClientStatement("SELECT * FROM information_schema.tables")) == "INTERCEPT"
 
     def test_pg_catalog_intercepted(self):
-        assert classify("SELECT * FROM pg_catalog.pg_namespace") == "INTERCEPT"
+        assert classify(ClientStatement("SELECT * FROM pg_catalog.pg_namespace")) == "INTERCEPT"
 
     def test_plain_select_passthrough(self):
-        assert classify("SELECT 1") == "PASS_THROUGH"
+        assert classify(ClientStatement("SELECT 1")) == "PASS_THROUGH"
 
     def test_user_table_passthrough(self):
-        assert classify("SELECT id FROM dogs") == "PASS_THROUGH"
+        assert classify(ClientStatement("SELECT id FROM dogs")) == "PASS_THROUGH"
 
     def test_current_setting_intercepted(self):
-        assert classify("SELECT current_setting('server_version')") == "INTERCEPT"
+        assert classify(ClientStatement("SELECT current_setting('server_version')")) == "INTERCEPT"
 
     def test_pg_advisory_unlock_all_intercepted(self):
         # asyncpg's pool connection-release reset query always includes this call; DuckDB's
         # pgwire catalog doesn't implement it natively, so it must be intercepted rather than
         # PASS_THROUGH to the engine, or a real client's pool release raises a Catalog Error
         # right after a perfectly successful query (confirmed live on perf-bench).
-        assert classify("SELECT pg_advisory_unlock_all()") == "INTERCEPT"
+        assert classify(ClientStatement("SELECT pg_advisory_unlock_all()")) == "INTERCEPT"
 
     def test_pg_advisory_unlock_all_case_insensitive(self):
-        assert classify("SELECT PG_ADVISORY_UNLOCK_ALL()") == "INTERCEPT"
+        assert classify(ClientStatement("SELECT PG_ADVISORY_UNLOCK_ALL()")) == "INTERCEPT"
 
 
 class TestAnswerSetTxn:
@@ -111,25 +112,29 @@ class TestAnswerSetTxn:
         return _make_state({}, {})
 
     def test_set_returns_empty_result(self):
-        result = answer("SET search_path TO public", "testrole", self._empty_state())
+        result = answer(
+            ClientStatement("SET search_path TO public"), "testrole", self._empty_state()
+        )
         assert result.rows == []
         assert result.column_names == []
 
     def test_begin_returns_empty_result(self):
-        result = answer("BEGIN", "testrole", self._empty_state())
+        result = answer(ClientStatement("BEGIN"), "testrole", self._empty_state())
         assert result.rows == []
         assert result.column_names == []
 
     def test_commit_returns_empty_result(self):
-        result = answer("COMMIT", "testrole", self._empty_state())
+        result = answer(ClientStatement("COMMIT"), "testrole", self._empty_state())
         assert result.rows == []
 
     def test_rollback_returns_empty_result(self):
-        result = answer("ROLLBACK", "testrole", self._empty_state())
+        result = answer(ClientStatement("ROLLBACK"), "testrole", self._empty_state())
         assert result.rows == []
 
     def test_pg_advisory_unlock_all_returns_void_row(self):
-        result = answer("SELECT pg_advisory_unlock_all()", "testrole", self._empty_state())
+        result = answer(
+            ClientStatement("SELECT pg_advisory_unlock_all()"), "testrole", self._empty_state()
+        )
         assert result.rows == [(None,)]
         assert result.column_names == ["pg_advisory_unlock_all"]
 
@@ -139,13 +144,13 @@ class TestAnswerShow:
         return _make_state({}, {})
 
     def test_show_server_version(self):
-        result = answer("SHOW server_version", "testrole", self._empty_state())
+        result = answer(ClientStatement("SHOW server_version"), "testrole", self._empty_state())
         assert result.column_names == ["server_version"]
         assert len(result.rows) == 1
         assert "provisa" in result.rows[0][0]
 
     def test_show_all(self):
-        result = answer("SHOW ALL", "testrole", self._empty_state())
+        result = answer(ClientStatement("SHOW ALL"), "testrole", self._empty_state())
         assert result.column_names == ["name", "setting"]
         assert len(result.rows) > 0
 
@@ -170,27 +175,35 @@ class TestAnswerInformationSchema:
 
     def test_is_tables_returns_row(self):
         state = self._state_with_table()
-        result = answer("SELECT * FROM information_schema.tables", "testrole", state)
+        result = answer(
+            ClientStatement("SELECT * FROM information_schema.tables"), "testrole", state
+        )
         names = [r[2] for r in result.rows]
         assert "dogs" in names
 
     def test_is_columns_returns_columns(self):
         state = self._state_with_table()
-        result = answer("SELECT * FROM information_schema.columns", "testrole", state)
+        result = answer(
+            ClientStatement("SELECT * FROM information_schema.columns"), "testrole", state
+        )
         col_names = [r[3] for r in result.rows]
         assert "id" in col_names
         assert "name" in col_names
 
     def test_is_schemata_returns_schema(self):
         state = self._state_with_table()
-        result = answer("SELECT * FROM information_schema.schemata", "testrole", state)
+        result = answer(
+            ClientStatement("SELECT * FROM information_schema.schemata"), "testrole", state
+        )
         schemas = [r[1] for r in result.rows]
         assert "public" in schemas
 
     def test_is_columns_where_table(self):
         state = self._state_with_table()
         result = answer(
-            "SELECT column_name FROM information_schema.columns WHERE table_name = 'dogs'",
+            ClientStatement(
+                "SELECT column_name FROM information_schema.columns WHERE table_name = 'dogs'"
+            ),
             "testrole",
             state,
         )
@@ -212,54 +225,54 @@ class TestAnswerPgCatalog:
 
     def test_pg_namespace(self):
         state = self._state_with_table()
-        result = answer("SELECT * FROM pg_catalog.pg_namespace", "testrole", state)
+        result = answer(ClientStatement("SELECT * FROM pg_catalog.pg_namespace"), "testrole", state)
         ns_names = [r[1] for r in result.rows]
         assert "pg_catalog" in ns_names
         assert "public" in ns_names
 
     def test_pg_class(self):
         state = self._state_with_table()
-        result = answer("SELECT * FROM pg_catalog.pg_class", "testrole", state)
+        result = answer(ClientStatement("SELECT * FROM pg_catalog.pg_class"), "testrole", state)
         rel_names = [r[1] for r in result.rows]
         assert "cats" in rel_names
 
     def test_pg_attribute(self):
         state = self._state_with_table()
-        result = answer("SELECT * FROM pg_catalog.pg_attribute", "testrole", state)
+        result = answer(ClientStatement("SELECT * FROM pg_catalog.pg_attribute"), "testrole", state)
         att_names = [r[1] for r in result.rows]
         assert "id" in att_names
 
     def test_pg_type(self):
         state = self._state_with_table()
-        result = answer("SELECT * FROM pg_catalog.pg_type", "testrole", state)
+        result = answer(ClientStatement("SELECT * FROM pg_catalog.pg_type"), "testrole", state)
         assert len(result.rows) > 0
         type_names = [r[1] for r in result.rows]
         assert "int4" in type_names
 
     def test_pg_database(self):
         state = self._state_with_table()
-        result = answer("SELECT * FROM pg_catalog.pg_database", "testrole", state)
+        result = answer(ClientStatement("SELECT * FROM pg_catalog.pg_database"), "testrole", state)
         db_names = [r[1] for r in result.rows]
         assert "provisa" in db_names
 
     def test_pg_settings(self):
         state = self._state_with_table()
-        result = answer("SELECT * FROM pg_catalog.pg_settings", "testrole", state)
+        result = answer(ClientStatement("SELECT * FROM pg_catalog.pg_settings"), "testrole", state)
         assert len(result.rows) > 0
 
     def test_pg_roles_contains_role(self):
         state = self._state_with_table()
-        result = answer("SELECT * FROM pg_catalog.pg_roles", "testrole", state)
+        result = answer(ClientStatement("SELECT * FROM pg_catalog.pg_roles"), "testrole", state)
         rolnames = [r[0] for r in result.rows]  # PostgreSQL's order: rolname first, oid last
         assert "testrole" in rolnames
 
     def test_join_pg_class_pg_namespace(self):
         state = self._state_with_table()
         result = answer(
-            """SELECT c.relname, n.nspname
+            ClientStatement("""SELECT c.relname, n.nspname
                FROM pg_catalog.pg_class c
                JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-               WHERE n.nspname = 'public'""",
+               WHERE n.nspname = 'public'"""),
             "testrole",
             state,
         )
@@ -269,7 +282,7 @@ class TestAnswerPgCatalog:
     def test_pg_get_expr_rewritten_to_null(self):
         state = self._state_with_table()
         result = answer(
-            "SELECT pg_get_expr(adbin, adrelid) FROM pg_catalog.pg_attrdef",
+            ClientStatement("SELECT pg_get_expr(adbin, adrelid) FROM pg_catalog.pg_attrdef"),
             "testrole",
             state,
         )
@@ -286,7 +299,9 @@ class TestAnswerPgCatalog:
         """
         state = self._state_with_table()
         result = answer(
-            "SELECT c.oid, c.* FROM pg_catalog.pg_constraint AS c WHERE c.conrelid = NULL",
+            ClientStatement(
+                "SELECT c.oid, c.* FROM pg_catalog.pg_constraint AS c WHERE c.conrelid = NULL"
+            ),
             "testrole",
             state,
         )
@@ -308,7 +323,9 @@ class TestAnswerPgCatalog:
 
         state = self._state_with_table()
         result = answer(
-            "SELECT c.oid, c.* FROM pg_catalog.pg_constraint AS c WHERE c.conrelid = NULL",
+            ClientStatement(
+                "SELECT c.oid, c.* FROM pg_catalog.pg_constraint AS c WHERE c.conrelid = NULL"
+            ),
             "testrole",
             state,
         )
@@ -393,20 +410,28 @@ class TestDBeaverERDiagram:
         return _make_pet_store_state()
 
     def _pets_oid(self, state):
-        result = answer("SELECT oid, relname FROM pg_catalog.pg_class", "testrole", state)
+        result = answer(
+            ClientStatement("SELECT oid, relname FROM pg_catalog.pg_class"), "testrole", state
+        )
         return next(r[0] for r in result.rows if r[1] == "pets")
 
     def _meta_ns_oid(self, state):
-        result = answer("SELECT oid, nspname FROM pg_catalog.pg_namespace", "testrole", state)
+        result = answer(
+            ClientStatement("SELECT oid, nspname FROM pg_catalog.pg_namespace"), "testrole", state
+        )
         return next(r[0] for r in result.rows if r[1] == "meta")
 
     def test_meta_schema_in_pg_namespace(self, state):
-        result = answer("SELECT oid, nspname FROM pg_catalog.pg_namespace", "testrole", state)
+        result = answer(
+            ClientStatement("SELECT oid, nspname FROM pg_catalog.pg_namespace"), "testrole", state
+        )
         names = [r[1] for r in result.rows]
         assert "meta" in names, f"meta missing from pg_namespace: {names}"
 
     def test_pg_class_returns_snake_case_names(self, state):
-        result = answer("SELECT relname FROM pg_catalog.pg_class", "testrole", state)
+        result = answer(
+            ClientStatement("SELECT relname FROM pg_catalog.pg_class"), "testrole", state
+        )
         names = [r[0] for r in result.rows]
         assert "pets" in names
         assert "registered_tables" in names
@@ -415,8 +440,10 @@ class TestDBeaverERDiagram:
     def test_pg_attribute_returns_columns_for_pets(self, state):
         pets_oid = self._pets_oid(state)
         result = answer(
-            f"SELECT attname, attnum FROM pg_catalog.pg_attribute"
-            f" WHERE attrelid={pets_oid} AND attnum>0 AND attisdropped=false",
+            ClientStatement(
+                f"SELECT attname, attnum FROM pg_catalog.pg_attribute"
+                f" WHERE attrelid={pets_oid} AND attnum>0 AND attisdropped=false"
+            ),
             "testrole",
             state,
         )
@@ -430,11 +457,11 @@ class TestDBeaverERDiagram:
         """DBeaver bulk query: pg_attribute JOIN pg_class WHERE relnamespace=meta_oid."""
         meta_oid = self._meta_ns_oid(state)
         result = answer(
-            f"""SELECT c.oid, a.attname, a.atttypid, a.attnum
+            ClientStatement(f"""SELECT c.oid, a.attname, a.atttypid, a.attnum
                 FROM pg_catalog.pg_attribute a, pg_catalog.pg_class c
                 WHERE a.attrelid=c.oid AND c.relnamespace={meta_oid}
                 AND a.attnum>0 AND NOT a.attisdropped
-                ORDER BY c.oid, a.attnum""",
+                ORDER BY c.oid, a.attnum"""),
             "testrole",
             state,
         )
@@ -449,8 +476,10 @@ class TestDBeaverERDiagram:
     def test_pg_constraint_returns_fk_for_pets(self, state):
         pets_oid = self._pets_oid(state)
         result = answer(
-            f"SELECT oid, conname, contype, conrelid, confrelid, conkey, confkey"
-            f" FROM pg_catalog.pg_constraint WHERE conrelid={pets_oid}",
+            ClientStatement(
+                f"SELECT oid, conname, contype, conrelid, confrelid, conkey, confkey"
+                f" FROM pg_catalog.pg_constraint WHERE conrelid={pets_oid}"
+            ),
             "testrole",
             state,
         )
@@ -467,8 +496,10 @@ class TestDBeaverERDiagram:
         """conkey must point to registered_table_id's attnum (4th col → 4)."""
         pets_oid = self._pets_oid(state)
         attr_result = answer(
-            f"SELECT attname, attnum FROM pg_catalog.pg_attribute"
-            f" WHERE attrelid={pets_oid} AND attnum>0 ORDER BY attnum",
+            ClientStatement(
+                f"SELECT attname, attnum FROM pg_catalog.pg_attribute"
+                f" WHERE attrelid={pets_oid} AND attnum>0 ORDER BY attnum"
+            ),
             "testrole",
             state,
         )
@@ -476,7 +507,9 @@ class TestDBeaverERDiagram:
         expected_attnum = attnum_map["registered_table_id"]
 
         con_result = answer(
-            f"SELECT conkey FROM pg_catalog.pg_constraint WHERE conrelid={pets_oid} AND contype='f'",
+            ClientStatement(
+                f"SELECT conkey FROM pg_catalog.pg_constraint WHERE conrelid={pets_oid} AND contype='f'"
+            ),
             "testrole",
             state,
         )
@@ -498,10 +531,12 @@ class TestIndexVectorSubscripts:
 
     def test_the_first_key_column_is_indkey_0(self, state):
         result = answer(
-            "SELECT a.attname FROM pg_catalog.pg_index i "
-            "JOIN pg_catalog.pg_class c ON c.oid = i.indrelid "
-            "JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0] "
-            "WHERE i.indisprimary AND c.relname = 'pets'",
+            ClientStatement(
+                "SELECT a.attname FROM pg_catalog.pg_index i "
+                "JOIN pg_catalog.pg_class c ON c.oid = i.indrelid "
+                "JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0] "
+                "WHERE i.indisprimary AND c.relname = 'pets'"
+            ),
             "testrole",
             state,
         )
@@ -511,13 +546,15 @@ class TestIndexVectorSubscripts:
         # pgAdmin's indexes/sql/default/column_details.sql: attnum from 1 to array_upper + 1,
         # each column indkey[attnum - 1] and its options indoption[attnum - 1].
         result = answer(
-            "SELECT i.attnum, a.attname, i.indoption[i.attnum - 1] AS option FROM "
-            "(SELECT *, generate_series(1, array_upper(indkey, 1) + 1) AS attnum "
-            "FROM pg_catalog.pg_index) i "
-            "JOIN pg_catalog.pg_class c ON c.oid = i.indrelid "
-            "JOIN pg_catalog.pg_attribute a "
-            "ON a.attrelid = i.indrelid AND a.attnum = i.indkey[i.attnum - 1] "
-            "WHERE i.indisprimary AND c.relname = 'pets'",
+            ClientStatement(
+                "SELECT i.attnum, a.attname, i.indoption[i.attnum - 1] AS option FROM "
+                "(SELECT *, generate_series(1, array_upper(indkey, 1) + 1) AS attnum "
+                "FROM pg_catalog.pg_index) i "
+                "JOIN pg_catalog.pg_class c ON c.oid = i.indrelid "
+                "JOIN pg_catalog.pg_attribute a "
+                "ON a.attrelid = i.indrelid AND a.attnum = i.indkey[i.attnum - 1] "
+                "WHERE i.indisprimary AND c.relname = 'pets'"
+            ),
             "testrole",
             state,
         )
@@ -525,10 +562,12 @@ class TestIndexVectorSubscripts:
 
     def test_a_vectors_bounds_and_subscripts_start_at_0(self, state):
         result = answer(
-            "SELECT array_lower(i.indkey, 1), array_upper(i.indkey, 1), "
-            "generate_subscripts(i.indkey, 1), i.indkey[0:0] "
-            "FROM pg_catalog.pg_index i JOIN pg_catalog.pg_class c ON c.oid = i.indrelid "
-            "WHERE i.indisprimary AND c.relname = 'pets'",
+            ClientStatement(
+                "SELECT array_lower(i.indkey, 1), array_upper(i.indkey, 1), "
+                "generate_subscripts(i.indkey, 1), i.indkey[0:0] "
+                "FROM pg_catalog.pg_index i JOIN pg_catalog.pg_class c ON c.oid = i.indrelid "
+                "WHERE i.indisprimary AND c.relname = 'pets'"
+            ),
             "testrole",
             state,
         )
@@ -536,9 +575,11 @@ class TestIndexVectorSubscripts:
 
     def test_an_arrays_bounds_start_at_1(self, state):
         result = answer(
-            "SELECT array_lower(conkey, 1), array_upper(conkey, 1), conkey[1] "
-            "FROM pg_catalog.pg_constraint WHERE contype = 'p' "
-            "AND conrelid = (SELECT oid FROM pg_catalog.pg_class WHERE relname = 'pets')",
+            ClientStatement(
+                "SELECT array_lower(conkey, 1), array_upper(conkey, 1), conkey[1] "
+                "FROM pg_catalog.pg_constraint WHERE contype = 'p' "
+                "AND conrelid = (SELECT oid FROM pg_catalog.pg_class WHERE relname = 'pets')"
+            ),
             "testrole",
             state,
         )
@@ -581,7 +622,7 @@ class TestPgjdbcIndexInfo:
         return _make_pet_store_state()
 
     def test_get_index_info_lists_the_primary_keys_column(self, state):
-        result = answer(_PGJDBC_GET_INDEX_INFO, "testrole", state)
+        result = answer(ClientStatement(_PGJDBC_GET_INDEX_INFO), "testrole", state)
         rows = [dict(zip([c.lower() for c in result.column_names], r)) for r in result.rows]
         assert [
             (
@@ -602,10 +643,12 @@ class TestPgjdbcIndexInfo:
 
     def test_pg_expandarray_gives_each_element_and_its_ordinal(self, state):
         result = answer(
-            "SELECT e.x, e.n FROM pg_catalog.pg_index i "
-            "JOIN pg_catalog.pg_class c ON c.oid = i.indrelid, "
-            "information_schema._pg_expandarray(i.indkey) e "
-            "WHERE i.indisprimary AND c.relname = 'pets'",
+            ClientStatement(
+                "SELECT e.x, e.n FROM pg_catalog.pg_index i "
+                "JOIN pg_catalog.pg_class c ON c.oid = i.indrelid, "
+                "information_schema._pg_expandarray(i.indkey) e "
+                "WHERE i.indisprimary AND c.relname = 'pets'"
+            ),
             "testrole",
             state,
         )
@@ -620,7 +663,7 @@ class TestDerivedSystemViews:
         return _make_pet_store_state()
 
     def _rows(self, sql, state):
-        return [tuple(r) for r in answer(sql, "testrole", state).rows]
+        return [tuple(r) for r in answer(ClientStatement(sql), "testrole", state).rows]
 
     def test_pg_indexes_gives_each_key_index_and_its_definition(self, state):
         rows = self._rows(

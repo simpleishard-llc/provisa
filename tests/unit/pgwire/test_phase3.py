@@ -35,6 +35,7 @@ import pytest_asyncio
 from provisa.pgwire.catalog import classify
 from provisa.pgwire.catalog_populate import _build_catalog_db
 from provisa.pgwire.server import ProvisaConnection, ProvisaServer  # noqa: F401
+from provisa.pgwire.client_statement import ClientStatement
 
 
 def _free_port() -> int:
@@ -290,7 +291,7 @@ def test_a_join_to_a_column_that_is_no_key_is_not_published_as_a_foreign_key():
 
 
 def test_classify_copy_is_passthrough():
-    assert classify("COPY dogs FROM STDIN") == "PASS_THROUGH"
+    assert classify(ClientStatement("COPY dogs FROM STDIN")) == "PASS_THROUGH"
 
 
 # ── wire-level COPY rejection ────────────────────────────────────────────────

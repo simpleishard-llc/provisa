@@ -28,6 +28,7 @@ from provisa.pgcatalog_core.pg17_overloads import FUNCTION_OVERLOADS
 from tests.unit.pgwire.pg17_answers import RECORDED
 from tests.unit.pgwire.pg17_signatures import SIGNATURES
 from tests.unit.pgwire.test_type_conversions import conn, pgwire  # noqa: F401
+from provisa.pgwire.client_statement import ClientStatement
 
 BOOL, BYTEA, NAME, INT8, INT4, TEXT, OID = 16, 17, 19, 20, 23, 25, 26
 FLOAT8, NUMERIC, TEXT_ARRAY, TIMESTAMPTZ, TIMESTAMP = 701, 1700, 1009, 1184, 1114
@@ -529,12 +530,12 @@ def test_a_bad_identifier_is_refused(text):
 def test_a_cast_alone_stays_the_engines():
     from provisa.pgwire.catalog import classify
 
-    assert classify("SELECT '(1,2)'::point AS v") == "PASS_THROUGH"
-    assert classify("SELECT '1'::money AS v") == "PASS_THROUGH"
+    assert classify(ClientStatement("SELECT '(1,2)'::point AS v")) == "PASS_THROUGH"
+    assert classify(ClientStatement("SELECT '1'::money AS v")) == "PASS_THROUGH"
     # REQ-2190: whatever type a statement casts to, it reads no table: the engine's.
-    assert classify("SELECT center('<(1,2),3>'::circle) AS v") == "PASS_THROUGH"
-    assert classify("SELECT inet_server_port(), NULL::box") == "PASS_THROUGH"
-    assert classify("SELECT current_query(), 'x'::name") == "PASS_THROUGH"
+    assert classify(ClientStatement("SELECT center('<(1,2),3>'::circle) AS v")) == "PASS_THROUGH"
+    assert classify(ClientStatement("SELECT inet_server_port(), NULL::box")) == "PASS_THROUGH"
+    assert classify(ClientStatement("SELECT current_query(), 'x'::name")) == "PASS_THROUGH"
 
 
 def test_a_statement_with_no_rewrite_is_returned_as_written():

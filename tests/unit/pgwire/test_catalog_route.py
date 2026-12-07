@@ -28,6 +28,7 @@ from provisa.transpiler.metadata_functions import MetadataFunctionRefused
 from provisa.transpiler.metadata_settings import CatalogViewRefused
 from provisa.transpiler.metadata_views import catalog_view_name
 from provisa.transpiler.router import Route
+from provisa.pgwire.client_statement import ClientStatement
 
 _REQUEST = CatalogRequest(
     role_id="reader",
@@ -279,7 +280,7 @@ async def test_a_catalog_statements_route_is_never_kept_for_its_shape(monkeypatc
 )
 def test_a_column_privilege_alone_is_the_catalogs_and_not_the_engines(sql):
     """DuckDB has these, and answers TRUE: only the form knows what the role is not served."""
-    assert classify(sql) == "INTERCEPT"
+    assert classify(ClientStatement(sql)) == "INTERCEPT"
 
 
 _CATALOG_VIEW, _USER_TABLE = 90, 7

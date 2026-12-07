@@ -30,6 +30,7 @@ from provisa.executor import trino_flight as trf
 from provisa.executor.result import ArrowResult
 from provisa.pgwire.server import ProvisaQueryResult
 from buenavista.core import wire_type_name
+from provisa.pgwire.client_statement import ClientStatement
 
 
 def _type(raw: str, *args: dict) -> dict:
@@ -71,7 +72,8 @@ def _cells(message: bytes) -> list[bytes | None]:
 def _wire_text(table: pa.Table) -> list[str | None]:
     """Each row's cell as pgwire writes it in text format from the engine's Arrow."""
     result = ProvisaQueryResult(
-        ArrowResult(table, trf.column_types(table.schema), to_rows=trf.trino_rows), "SELECT v"
+        ArrowResult(table, trf.column_types(table.schema), to_rows=trf.trino_rows),
+        ClientStatement("SELECT v"),
     )
     types = [wire_type_name(result.column(0)[1])]
     out: list[str | None] = []

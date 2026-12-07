@@ -38,6 +38,7 @@ from provisa.executor.result import QueryResult
 from provisa.pgwire import _pipeline
 from provisa.transpiler.router import Route
 from tests.helpers import RendersTrees
+from provisa.pgwire.client_statement import ClientStatement
 
 
 @pytest.mark.parametrize(
@@ -527,7 +528,7 @@ def test_pgwire_says_a_late_warning_once_after_the_rows():
     early, late = cut_warning(RowLimit(9, TABLE)), cut_warning(RowLimit(3, ROLE))
     plan = _plan(limit=None)
     plan.warnings = [early]
-    result = ProvisaQueryResult(_answer(1), "SELECT 1", plan=plan)
+    result = ProvisaQueryResult(_answer(1), ClientStatement("SELECT 1"), plan=plan)
     assert result.warnings == (early,) and result.late_warnings() == []
     plan.warnings.append(late)
     assert result.late_warnings() == [late]

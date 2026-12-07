@@ -23,6 +23,7 @@ from pytest_bdd import given, when, then, parsers, scenario, scenarios
 from provisa.auth.models import AuthIdentity
 from provisa.core.egress import CountingWriter
 from tests.platform_plane import platform_db
+from provisa.pgwire.client_statement import ClientStatement
 
 _SECRET = "test-signing-key-at-least-32-bytes-long"
 
@@ -1163,7 +1164,7 @@ def pgwire_receives_txn_command(shared_data):
 
     results = {}
     for sql in shared_data["txn_sqls"]:
-        results[sql] = classify(sql)
+        results[sql] = classify(ClientStatement(sql))
     shared_data["classify_results"] = results
 
 
@@ -1181,7 +1182,7 @@ def empty_success_for_txn_commands(shared_data):
     mock_state = MagicMock()
     mock_state.contexts = {}
     for sql in ["BEGIN", "COMMIT", "ROLLBACK", "START TRANSACTION"]:
-        result = answer(sql, "test_role", mock_state)
+        result = answer(ClientStatement(sql), "test_role", mock_state)
         assert result.rows == [], f"answer({sql!r}) must return empty rows; got {result.rows!r}"
         assert result.column_names == [], (
             f"answer({sql!r}) must return empty column_names; got {result.column_names!r}"
@@ -1219,9 +1220,9 @@ def catalog_intercepts_scalar(shared_data):
 
     results = {}
     for name, sql in shared_data["scalar_sqls"].items():
-        disposition = classify(sql)
+        disposition = classify(ClientStatement(sql))
         if disposition == "INTERCEPT":
-            result = answer(sql, shared_data["role_id"], mock_state)
+            result = answer(ClientStatement(sql), shared_data["role_id"], mock_state)
             results[name] = (disposition, result)
         else:
             results[name] = (disposition, None)

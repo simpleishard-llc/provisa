@@ -36,6 +36,7 @@ from provisa.transpiler.function_macros import RowRefused
 from provisa.transpiler.polyfill import GRID
 from provisa.transpiler.polyfill.clickhouse import typed_null_columns
 from provisa.transpiler.transpile import transpile
+from provisa.pgwire.client_statement import ClientStatement
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts" / "conformance"))
 
@@ -273,7 +274,9 @@ def _described_oids(runtime: ClickHouseFederationRuntime, sql: str) -> list[int 
     served = runtime.run_sync(transpile(sql, "clickhouse", generated=False)).column_types
     types = [_sql_type_to_bvtype(t) for t in served]
     oids: list[int | None] = [_type_oid(t) for t in served]
-    _describe_casts(sql, types, oids, [-1] * len(served), [], served, [False] * len(served))
+    _describe_casts(
+        ClientStatement(sql), types, oids, [-1] * len(served), [], served, [False] * len(served)
+    )
     # A column no oid describes is sent as its wire type's (pgwire's RowDescription).
     return [BVTYPE_TO_OID[t] if o is None else o for t, o in zip(types, oids)]
 
