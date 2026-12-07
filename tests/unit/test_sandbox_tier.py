@@ -373,8 +373,8 @@ def test_the_demos_connector_bundles_are_located_outside_any_request(monkeypatch
         monkeypatch.setenv(
             f"PROVISA_DEMO_{region}_PG_URL", f"postgresql://{region.lower()}/provisa"
         )
-    # The gleif demo reads govdata live, so its model names the AskAmerica key, as the sandbox
-    # tier's nodes are given it (terraform/gcp-saas: askamerica_api_key). No call is made with it.
+    # The sandbox tier's nodes are given the AskAmerica key (terraform/gcp-saas: askamerica_api_key).
+    # No call is made with it.
     monkeypatch.setenv("ASKAMERICA_API_KEY", "unit-test-key")
     import httpx
 

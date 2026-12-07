@@ -12,7 +12,7 @@
 # checked against the demo by tests/unit/test_named_demo_tour.py, and the words of each step are
 # tour.steps.<key> in the UI's tour.json, in every language.
 #
-# The track: the scenario and the source, read live; how the pieces fit (the entities, the
+# The track: the scenario and the source, landed at bundle build; how the pieces fit (the entities, the
 # ownership edges and the PARENT_OF relationship that makes them a graph); the solution, asked of
 # Polly (each answer stored when the bundle is built, REQ-2012) and walked in Cypher over one
 # family, since the whole graph of about three million LEIs cannot be drawn; one parent's mentions
@@ -21,7 +21,7 @@ landing:
   route: /graph
   capability: query_development
 steps:
-# The scenario: GLEIF from AskAmerica, read live.
+# The scenario: GLEIF from AskAmerica, landed once when the bundle is built.
 - key: gleifScenario
   route: /sources
   capability: source_registration
